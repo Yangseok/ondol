@@ -105,7 +105,15 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 
 `src/maintenance.rs` — main에서 tokio::spawn, 기동 직후 1회 + 1시간 주기:
 휴면 전환 / 탈퇴 유예 만료 영구삭제(첨부 파일 정리 포함) / 만료 토큰 정리.
-단일 인스턴스 전제 — 다중 배포 시 advisory lock 필요(미해결 과제).
+진입점은 `run_locked()` — advisory lock(727002)을 잡은 인스턴스만 실행 (D-025).
+
+## 다중 인스턴스 배포 (D-024/D-025)
+
+- **세션**: PostgreSQL 공유(D-017) → sticky session 불필요. **업로드**: NFS 마운트(`UPLOAD_DIR` 지정)
+- **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
+- **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard(IP 차단/관리자 IP 제한)에 적용
+- **`GET /health`**: DB ping 포함 LB 헬스체크, ip_guard 면제. **graceful shutdown**: SIGINT/SIGTERM
+- **운영 수칙**: 인스턴스 수 × `DB_MAX_CONNECTIONS` ≤ PG max_connections, HTTPS 종단 시 `SESSION_SECURE=1`
 
 FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성은 DB에 의존(D-005).
 
@@ -139,7 +147,7 @@ docker compose up -d          # PostgreSQL
 cargo run                     # http://127.0.0.1:3000 (admin/admin123)
 ```
 
-설정(.env): `DATABASE_URL`, `BIND_ADDR`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `SMTP_*` — 상세는 `.env.example`.
+설정(.env): `DATABASE_URL`, `BIND_ADDR`, `SITE_URL`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `DB_MAX_CONNECTIONS`, `TRUSTED_PROXIES`, `SESSION_SECURE`, `SMTP_*` — 상세는 `.env.example`.
 
 스모크 테스트는 curl로: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
 대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순으로 확인.

@@ -5,6 +5,28 @@
 
 use crate::AppState;
 
+/// 스케줄러 advisory lock 키 (D-025) — 다중 인스턴스 중 1개만 실행
+const LOCK_MAINTENANCE: i64 = 727_002;
+
+/// 다중 인스턴스 안전 진입점: pg_try_advisory_lock을 잡은 인스턴스만 run()을 수행한다.
+/// advisory lock은 커넥션(세션) 단위이므로 잠금/해제를 같은 커넥션에서 수행해야 한다.
+pub async fn run_locked(state: &AppState) -> anyhow::Result<()> {
+    let mut conn = state.pool.acquire().await?;
+    let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
+        .bind(LOCK_MAINTENANCE)
+        .fetch_one(&mut *conn)
+        .await?;
+    if !got {
+        return Ok(()); // 다른 인스턴스가 실행 중 — 이번 주기는 건너뜀
+    }
+    let result = run(state).await;
+    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(LOCK_MAINTENANCE)
+        .execute(&mut *conn)
+        .await;
+    result
+}
+
 async fn setting_i64(state: &AppState, key: &str, default: i64) -> i64 {
     crate::handlers::setting_value(state, key, &default.to_string())
         .await

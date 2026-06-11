@@ -91,9 +91,30 @@ pub async fn verify_captcha(session: &Session, input: &str) -> crate::error::Res
 // ----- IP 차단 / 관리자 IP 제한 (D-021) -----
 
 use axum::extract::{ConnectInfo, State};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use crate::AppState;
+
+/// 실제 클라이언트 IP 결정 (D-025).
+/// 접속 IP가 TRUSTED_PROXIES에 속할 때만 X-Forwarded-For를 믿는다 —
+/// 직접 접속한 클라이언트가 XFF 헤더로 IP를 위조하는 것을 막기 위함.
+/// XFF는 "client, proxy1, proxy2" 형태이므로 오른쪽부터 신뢰 프록시를 걷어내고
+/// 처음 만나는 비신뢰 IP를 클라이언트로 본다.
+pub fn client_ip(config: &crate::config::Config, peer: IpAddr, headers: &axum::http::HeaderMap) -> IpAddr {
+    if config.trusted_proxies.is_empty() || !config.trusted_proxies.contains(&peer) {
+        return peer;
+    }
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        for part in xff.split(',').rev() {
+            if let Ok(ip) = part.trim().parse::<IpAddr>() {
+                if !config.trusted_proxies.contains(&ip) {
+                    return ip;
+                }
+            }
+        }
+    }
+    peer
+}
 
 pub async fn ip_guard(
     State(state): State<AppState>,
@@ -101,7 +122,11 @@ pub async fn ip_guard(
     request: Request,
     next: Next,
 ) -> Response {
-    let ip = addr.ip().to_string();
+    // LB 헬스체크는 차단 목록과 무관하게 항상 응답해야 한다
+    if request.uri().path() == "/health" {
+        return next.run(request).await;
+    }
+    let ip = client_ip(&state.config, addr.ip(), request.headers()).to_string();
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT key, value FROM site_settings WHERE key IN ('banned_ips', 'admin_ips')",
     )

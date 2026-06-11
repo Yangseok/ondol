@@ -184,7 +184,7 @@
 ## D-023: 설문/팝업·배너, 임시저장/복사/일괄삭제, 휴면/탈퇴 유예 + 스케줄러
 
 - **날짜**: 2026-06-11
-- **백그라운드 스케줄러**: `src/maintenance.rs` — tokio interval(1시간, 기동 직후 1회 포함)로 ①휴면 전환 ②탈퇴 유예 만료 영구삭제(첨부 파일 정리 후 CASCADE) ③만료 토큰 정리. 단일 프로세스 전제(다중 인스턴스 배포 시 중복 실행 — advisory lock 필요, 미해결 과제)
+- **백그라운드 스케줄러**: `src/maintenance.rs` — tokio interval(1시간, 기동 직후 1회 포함)로 ①휴면 전환 ②탈퇴 유예 만료 영구삭제(첨부 파일 정리 후 CASCADE) ③만료 토큰 정리. ~~단일 프로세스 전제(다중 인스턴스 배포 시 중복 실행)~~ → D-025에서 advisory lock으로 해소
 - **휴면회원**: `users.last_login_at/is_dormant`. `dormant_days` 설정(기본 365, 0=꺼짐), 관리자 제외. 휴면 회원이 로그인하면 자동 해제 + 알림. 로그인 차단은 하지 않음(표시/관리 목적)
 - **탈퇴 유예**: `users.deleted_at` 소프트 삭제. `withdraw_grace_days`(기본 7, 0=즉시 영구삭제). 유예 중 세션은 무효화되지만 로그인하면 자동 철회 + 알림. 만료 시 스케줄러가 글/댓글 포함 영구 삭제
 - **설문조사**: `polls/poll_items/poll_votes`(UNIQUE poll+user). 활성 설문 중 최신 1개를 홈에 표시, 회원 1인 1표, 투표 후/비로그인은 결과 막대그래프
@@ -202,11 +202,27 @@
   - 나머지 멀티 인스턴스 필수 작업(스케줄러/부트스트랩 advisory lock, X-Forwarded-For, 헬스체크, graceful shutdown, 풀 크기/secure cookie 설정화)은 **ROADMAP Phase 6**으로 등재
 - **이유**: NFS는 현 규모에서 충분하고 즉시 적용 가능. 앱 쪽 위험 요소는 중복 실행(데이터 정합성)과 IP 오인(차단 오작동)이 가장 크므로 Phase 6 최우선 항목으로 배치
 
+## D-025: Phase 6 — 다중 인스턴스 배포 지원 구현
+
+- **날짜**: 2026-06-12
+- **결정**:
+  - **advisory lock 키**: `727_001`(db::init), `727_002`(maintenance) — 임의 고정값, 한 곳씩만 사용
+    - `db::init`은 `pg_advisory_lock`(블로킹) — 동시 기동 시 한 인스턴스씩 순서대로 init 수행(멱등이라 안전), 시드 중복 차단
+    - `maintenance::run_locked`는 `pg_try_advisory_lock`(논블로킹) — 못 잡으면 이번 주기 건너뜀(다른 인스턴스가 수행 중). 잠금/해제는 **같은 커넥션**에서 (`pool.acquire()`로 커넥션 고정 — advisory lock은 세션 단위)
+  - **클라이언트 IP 복원**: `.env TRUSTED_PROXIES`(쉼표 구분 IP 목록). 접속 소켓 IP가 이 목록에 있을 때만 `X-Forwarded-For`를 신뢰 — 직접 접속 클라이언트의 XFF 위조 차단. XFF는 오른쪽(가장 가까운 프록시)부터 신뢰 목록을 걷어내고 처음 만나는 비신뢰 IP를 채택 (`security::client_ip`). 미설정 시 기존 ConnectInfo 그대로
+  - **헬스체크**: `GET /health` — `SELECT 1`로 DB까지 확인, 실패 시 503. `ip_guard`에서 차단 검사 없이 통과(LB가 차단 IP여도 헬스체크는 응답)
+  - **graceful shutdown**: `with_graceful_shutdown` + SIGINT/SIGTERM 대기 — 롤링 배포 시 처리 중 요청 완료 후 종료
+  - **풀 크기**: `.env DB_MAX_CONNECTIONS`(기본 10) → SeaORM `ConnectOptions::max_connections`. 운영 수칙: 인스턴스 수 × 풀 크기 ≤ PG `max_connections`
+  - **secure cookie**: `.env SESSION_SECURE=1` 시 세션 쿠키에 `Secure` 속성 (프록시 HTTPS 종단 환경용, http 개발 환경 기본 0)
+- **검증**: /health 200, XFF 차단(신뢰 프록시 경유 시만 적용·미설정 시 위조 무시), SIGTERM 정상 종료, psql로 727001 점유 시 두 번째 인스턴스가 해제까지 기동 대기 — 모두 확인
+- **대안**: 스케줄러 분리 배포(별도 cron 바이너리) — 현 규모에서 과함. IP 복원에 tower-http `SetRequestIp` 류 미들웨어 — CIDR 미지원 등 요구와 안 맞아 직접 구현(20줄)
+
 ## 미해결 과제 (결정 대기)
 
-- ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → **ROADMAP Phase 6으로 이동** (D-024)
+- ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
+- TRUSTED_PROXIES의 CIDR 표기 지원 여부 (현재는 개별 IP만 — LB IP가 가변 대역이면 필요)
 - 산술 캡차 → 이미지 캡차/Turnstile 교체 여부 (D-021)
 - 대량 메일 발송 큐/비동기화 (D-013 추후 과제)
 - 관리자 초기 비밀번호(admin123) 변경 정책
 - 에디터 이미지의 base64 본문 저장 → 업로드 API 전환 여부 (D-008 주의사항)
-- 다음 구현 순서는 [ROADMAP.md](ROADMAP.md) Phase 2 (회원 레벨/게시판별 권한)
+- 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 (Phase 1~6 완료 — 보류 항목: 소셜 로그인, 백업/복원)

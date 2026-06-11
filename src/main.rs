@@ -39,9 +39,28 @@ async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     let config = config::Config::from_env();
 
-    let db = Database::connect(&config.database_url).await?;
+    // 풀 크기 설정화 (D-025): 인스턴스 수 × DB_MAX_CONNECTIONS ≤ PG max_connections 가 되도록 운영
+    let mut connect_opts = sea_orm::ConnectOptions::new(&config.database_url);
+    connect_opts.max_connections(config.db_max_connections);
+    let db = Database::connect(connect_opts).await?;
     let pool = db.get_postgres_connection_pool().clone();
-    db::init(&db).await?;
+
+    // DB 부트스트랩 경합 방지 (D-025): 동시에 기동한 인스턴스 중 1개씩만 init을 수행
+    // (advisory lock은 커넥션 단위이므로 같은 커넥션에서 잠금/해제)
+    {
+        const LOCK_DB_INIT: i64 = 727_001;
+        let mut lock_conn = pool.acquire().await?;
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(LOCK_DB_INIT)
+            .execute(&mut *lock_conn)
+            .await?;
+        let init_result = db::init(&db).await;
+        let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(LOCK_DB_INIT)
+            .execute(&mut *lock_conn)
+            .await;
+        init_result?;
+    }
 
     let tera = Arc::new(Tera::new("templates/**/*.html")?);
     let state = AppState { db, pool: pool.clone(), tera, config: config.clone() };
@@ -55,15 +74,18 @@ async fn main() -> anyhow::Result<()> {
             .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
             .await;
     });
-    let session_layer = SessionManagerLayer::new(session_store).with_secure(false);
+    // SESSION_SECURE=1 (프록시 HTTPS 종단) 시 쿠키에 Secure 속성 부여 (D-025)
+    let session_layer =
+        SessionManagerLayer::new(session_store).with_secure(config.session_secure);
 
     // 백그라운드 유지보수 (D-023): 시작 직후 1회 + 1시간 주기 (휴면/탈퇴 유예/토큰 정리)
+    // 다중 인스턴스에서는 advisory lock을 잡은 1개만 실행된다 (D-025)
     let sched_state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             interval.tick().await;
-            if let Err(e) = maintenance::run(&sched_state).await {
+            if let Err(e) = maintenance::run_locked(&sched_state).await {
                 eprintln!("[maintenance] 오류: {e}");
             }
         }
@@ -71,6 +93,8 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/", get(handlers::home::index))
+        // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
+        .route("/health", get(handlers::health))
         // 회원
         .route(
             "/register",
@@ -231,10 +255,33 @@ async fn main() -> anyhow::Result<()> {
         config.bind_addr, config.max_upload_mb
     );
     // IP 차단/통계를 위해 클라이언트 주소(ConnectInfo)를 함께 전달한다 (D-021)
+    // SIGTERM/Ctrl+C 시 처리 중인 요청을 마치고 종료한다 — 롤링 배포 시 요청 유실 방지 (D-025)
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
+    println!("rBoard CMS 종료 완료");
     Ok(())
+}
+
+/// Ctrl+C(SIGINT) 또는 SIGTERM(systemd/k8s 종료 신호)을 기다린다
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.ok();
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM 핸들러 설치 실패")
+            .recv()
+            .await;
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
 }

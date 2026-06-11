@@ -23,6 +23,17 @@ use crate::error::Result;
 use crate::security::CSRF_KEY;
 use crate::AppState;
 
+/// LB 헬스체크용 (D-025): DB까지 확인해 인스턴스 투입 가능 여부를 판단한다
+pub async fn health(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match sqlx::query("SELECT 1").execute(&state.pool).await {
+        Ok(_) => (axum::http::StatusCode::OK, "ok").into_response(),
+        Err(_) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, "db unavailable").into_response(),
+    }
+}
+
 /// 사이트 환경설정 (site_settings 테이블, 기본값 보장)
 #[derive(Serialize)]
 pub struct SiteInfo {
