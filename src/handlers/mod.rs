@@ -1,0 +1,165 @@
+pub mod admin;
+pub mod comment;
+pub mod faq;
+pub mod feed;
+pub mod home;
+pub mod inquiry;
+pub mod message;
+pub mod notification;
+pub mod page;
+pub mod poll;
+pub mod post;
+pub mod search;
+pub mod user;
+
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+use serde::Serialize;
+use tera::Context;
+use tower_sessions::Session;
+
+use crate::auth::CurrentUser;
+use crate::entities::{menus, messages, notifications, site_settings};
+use crate::error::Result;
+use crate::security::CSRF_KEY;
+use crate::AppState;
+
+/// 사이트 환경설정 (site_settings 테이블, 기본값 보장)
+#[derive(Serialize)]
+pub struct SiteInfo {
+    pub name: String,
+    pub description: String,
+    pub footer: String,
+    pub theme: String,
+}
+
+/// 모든 페이지 공통 컨텍스트: 현재 사용자, 메뉴, 테마, 알림 수, CSRF 토큰
+pub async fn page_context(
+    state: &AppState,
+    session: &Session,
+    user: &Option<CurrentUser>,
+) -> Result<Context> {
+    let mut ctx = Context::new();
+    ctx.insert("user", user);
+
+    // CSRF 토큰 발급 (D-016): 세션에 없으면 생성. 모든 POST 폼이 이 값을 함께 보낸다
+    let csrf = match session.get::<String>(CSRF_KEY).await? {
+        Some(t) => t,
+        None => {
+            let t = uuid::Uuid::new_v4().to_string();
+            session.insert(CSRF_KEY, &t).await?;
+            t
+        }
+    };
+    ctx.insert("csrf_token", &csrf);
+
+    let menu_list = menus::Entity::find()
+        .order_by_asc(menus::Column::SortOrder)
+        .order_by_asc(menus::Column::Id)
+        .all(&state.db)
+        .await?;
+    ctx.insert("menus", &menu_list);
+
+    // 사이트 설정 일괄 로드 (이름/설명/푸터/테마)
+    let settings: std::collections::HashMap<String, String> = site_settings::Entity::find()
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|s| (s.key, s.value))
+        .collect();
+    let get = |k: &str, d: &str| settings.get(k).cloned().unwrap_or_else(|| d.to_string());
+    let site = SiteInfo {
+        name: get("site_name", "rBoard"),
+        description: get("site_description", ""),
+        footer: get("footer_text", ""),
+        theme: get("theme", "default"),
+    };
+    ctx.insert("theme", &site.theme);
+    ctx.insert("site", &site);
+
+    let (unread, unread_msg) = match user {
+        Some(u) => (
+            notifications::Entity::find()
+                .filter(notifications::Column::UserId.eq(u.id))
+                .filter(notifications::Column::IsRead.eq(false))
+                .count(&state.db)
+                .await? as i64,
+            messages::Entity::find()
+                .filter(messages::Column::ReceiverId.eq(u.id))
+                .filter(messages::Column::IsRead.eq(false))
+                .count(&state.db)
+                .await? as i64,
+        ),
+        None => (0, 0),
+    };
+    ctx.insert("unread_count", &unread);
+    ctx.insert("unread_msg_count", &unread_msg);
+
+    // 방문자 통계 (D-021): 세션당 하루 1회만 기록
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let marked: Option<String> = session.get("visit_mark").await?;
+    if marked.as_deref() != Some(today.as_str()) {
+        let visitor_id: String = match session.get::<String>("visitor_id").await? {
+            Some(v) => v,
+            None => {
+                let v = uuid::Uuid::new_v4().to_string();
+                session.insert("visitor_id", &v).await?;
+                v
+            }
+        };
+        sqlx::query(
+            "INSERT INTO visitor_log (visit_date, visitor_key) VALUES (CURRENT_DATE, $1) ON CONFLICT DO NOTHING",
+        )
+        .bind(&visitor_id)
+        .execute(&state.pool)
+        .await?;
+        session.insert("visit_mark", &today).await?;
+    }
+    Ok(ctx)
+}
+
+pub fn render(state: &AppState, template: &str, ctx: &Context) -> Result<axum::response::Html<String>> {
+    Ok(axum::response::Html(state.tera.render(template, ctx)?))
+}
+
+// ----- Phase 4 공통 헬퍼 (D-021) -----
+
+/// site_settings 단일 키 조회 (없으면 기본값)
+pub async fn setting_value(state: &AppState, key: &str, default: &str) -> Result<String> {
+    Ok(site_settings::Entity::find_by_id(key.to_string())
+        .one(&state.db)
+        .await?
+        .map(|s| s.value)
+        .unwrap_or_else(|| default.to_string()))
+}
+
+/// 금지어 검사: 걸린 단어를 돌려준다 (대소문자 무시)
+pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
+    for word in banned_csv.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        let lower = word.to_lowercase();
+        if texts.iter().any(|t| t.to_lowercase().contains(&lower)) {
+            return Some(word.to_string());
+        }
+    }
+    None
+}
+
+/// 도배 방지: 마지막 글/댓글 작성 후 설정 간격이 지났는지 (true = 작성 가능)
+pub async fn check_write_interval(state: &AppState, session: &Session) -> Result<bool> {
+    let interval: i64 = setting_value(state, "write_interval_sec", "30")
+        .await?
+        .parse()
+        .unwrap_or(30);
+    if interval <= 0 {
+        return Ok(true);
+    }
+    let last: Option<i64> = session.get("last_write_at").await?;
+    let now = chrono::Utc::now().timestamp();
+    Ok(last.map(|l| now - l >= interval).unwrap_or(true))
+}
+
+pub async fn mark_write(session: &Session) -> Result<()> {
+    session
+        .insert("last_write_at", chrono::Utc::now().timestamp())
+        .await?;
+    Ok(())
+}

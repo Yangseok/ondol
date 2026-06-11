@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}1:1 문의{% endblock title %}
+{% block content %}
+<h1>1:1 문의</h1>
+
+<h2>문의하기</h2>
+<form method="post" action="/inquiry" class="form">
+  {% include "partials/csrf.html" %}
+  <label>제목 <input type="text" name="title" required maxlength="200"></label>
+  <label>내용 <textarea name="content" rows="6" required></textarea></label>
+  <button type="submit" class="btn btn-primary">접수</button>
+</form>
+
+<h2>내 문의 내역</h2>
+{% if inquiries | length == 0 %}
+<p class="empty">문의 내역이 없습니다.</p>
+{% endif %}
+{% for i in inquiries %}
+<details class="faq-item">
+  <summary>
+    <strong>{{ i.title }}</strong>
+    <span class="date">{{ i.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+    {% if i.answer %}<span class="badge">답변완료</span>{% else %}<span class="cat-badge">대기</span>{% endif %}
+  </summary>
+  <div class="comment-content" style="padding:10px 4px">{{ i.content }}</div>
+  {% if i.answer %}
+  <div class="comment" style="background:var(--c-thead); border-radius:6px; padding:10px">
+    <strong>답변</strong>
+    <div class="comment-content">{{ i.answer }}</div>
+  </div>
+  {% endif %}
+</details>
+{% endfor %}
+{% endblock content %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}1:1 문의 관리{% endblock title %}
+{% block content %}
+<h1>1:1 문의 관리</h1>
+{% include "admin/_nav.html" %}
+
+{% if inquiries | length == 0 %}<p class="empty">문의가 없습니다.</p>{% endif %}
+{% for i in inquiries %}
+<details class="faq-item" {% if not i.answer %}open{% endif %}>
+  <summary>
+    <strong>{{ i.title }}</strong>
+    — {{ i.nickname }}({{ i.username }})
+    <span class="date">{{ i.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+    {% if i.answer %}<span class="badge">답변완료</span>{% else %}<span class="cat-badge">대기</span>{% endif %}
+  </summary>
+  <div class="comment-content" style="padding:10px 4px">{{ i.content }}</div>
+  <form method="post" action="/admin/inquiries/{{ i.id }}/answer" class="form" style="margin-top:8px">
+    {% include "partials/csrf.html" %}
+    <label>답변 <textarea name="answer" rows="3" required>{% if i.answer %}{{ i.answer }}{% endif %}</textarea></label>
+    <button type="submit" class="btn btn-primary btn-sm">{% if i.answer %}답변 수정{% else %}답변 등록{% endif %}</button>
+  </form>
+</details>
+{% endfor %}
+{% endblock content %}

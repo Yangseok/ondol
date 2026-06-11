@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}통합검색{% endblock title %}
+{% block content %}
+<h1>통합검색</h1>
+<form method="get" action="/search" class="search-form" style="justify-content:flex-start">
+  <input type="text" name="q" value="{{ q }}" placeholder="전체 게시판에서 검색" style="width:320px">
+  <button type="submit" class="btn btn-primary">검색</button>
+</form>
+
+{% if popular | length > 0 %}
+<p class="desc">인기검색어:
+  {% for k in popular %}<a href="/search?q={{ k.keyword }}" class="cat">{{ k.keyword }} ({{ k.cnt }})</a> {% endfor %}
+</p>
+{% endif %}
+
+{% if q %}
+<p class="desc">"{{ q }}" 검색 결과 {{ results | length }}건 (최대 50건)</p>
+<table class="list-table">
+  <thead>
+    <tr><th>게시판</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr>
+  </thead>
+  <tbody>
+    {% if results | length == 0 %}
+    <tr><td colspan="4" class="empty">검색 결과가 없습니다.</td></tr>
+    {% endif %}
+    {% for r in results %}
+    <tr>
+      <td><a href="/board/{{ r.board_slug }}">{{ r.board_name }}</a></td>
+      <td>
+        <a href="/post/{{ r.id }}">{{ r.title_hl | safe }}</a>
+        {% if r.comment_count > 0 %}<span class="comment-count">[{{ r.comment_count }}]</span>{% endif %}
+      </td>
+      <td>{{ r.nickname }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock content %}

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}팝업/배너 관리{% endblock title %}
+{% block content %}
+<h1>팝업/배너 관리</h1>
+{% include "admin/_nav.html" %}
+
+<h2>레이어 팝업 (홈에 표시, "오늘 하루 보지 않기" 지원)</h2>
+<table class="list-table">
+  <thead><tr><th>ID</th><th>제목</th><th>상태</th><th></th></tr></thead>
+  <tbody>
+    {% if popup_list | length == 0 %}<tr><td colspan="4" class="empty">팝업이 없습니다.</td></tr>{% endif %}
+    {% for p in popup_list %}
+    <tr>
+      <td>{{ p.id }}</td>
+      <td>{{ p.title }}</td>
+      <td>{% if p.is_active %}<span class="badge">활성</span>{% else %}중지{% endif %}</td>
+      <td class="actions">
+        <form method="post" action="/admin/promo/popup/{{ p.id }}/toggle" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{% if p.is_active %}중지{% else %}활성화{% endif %}</button>
+        </form>
+        <form method="post" action="/admin/promo/popup/{{ p.id }}/delete" class="inline"
+              onsubmit="return confirm('삭제하시겠습니까?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/admin/promo/popup" class="form">
+  {% include "partials/csrf.html" %}
+  <label>제목 <input type="text" name="title" required></label>
+  <label>내용 (HTML 가능) <textarea name="content" rows="4"></textarea></label>
+  <button type="submit" class="btn btn-primary">팝업 추가</button>
+</form>
+
+<h2>배너 (홈 상단)</h2>
+<table class="list-table">
+  <thead><tr><th>ID</th><th>제목</th><th>이미지</th><th>링크</th><th class="num">순서</th><th></th></tr></thead>
+  <tbody>
+    {% if banner_list | length == 0 %}<tr><td colspan="6" class="empty">배너가 없습니다.</td></tr>{% endif %}
+    {% for b in banner_list %}
+    <tr>
+      <td>{{ b.id }}</td>
+      <td>{{ b.title }}</td>
+      <td><img src="{{ b.image_url }}" alt="" style="height:32px"></td>
+      <td>{{ b.link_url }}</td>
+      <td class="num">{{ b.sort_order }}</td>
+      <td>
+        <form method="post" action="/admin/promo/banner/{{ b.id }}/delete" class="inline"
+              onsubmit="return confirm('삭제하시겠습니까?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/admin/promo/banner" class="form">
+  {% include "partials/csrf.html" %}
+  <label>제목 <input type="text" name="title" required></label>
+  <label>이미지 URL (글에 업로드한 이미지의 /uploads/... 주소도 가능) <input type="text" name="image_url" required></label>
+  <label>링크 URL (선택) <input type="text" name="link_url"></label>
+  <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
+  <button type="submit" class="btn btn-primary">배너 추가</button>
+</form>
+{% endblock content %}

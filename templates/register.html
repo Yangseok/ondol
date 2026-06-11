@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}회원가입{% endblock title %}
+{% block content %}
+<div class="auth-box">
+  <h1>회원가입</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/register" class="form">
+    {% include "partials/csrf.html" %}
+    <label>아이디 (영문/숫자/밑줄, 3자 이상)
+      <input type="text" name="username" required value="{% if form %}{{ form.username }}{% endif %}">
+    </label>
+    <label>비밀번호 (6자 이상)
+      <input type="password" name="password" required>
+    </label>
+    <label>비밀번호 확인
+      <input type="password" name="password2" required>
+    </label>
+    <label>닉네임
+      <input type="text" name="nickname" required value="{% if form %}{{ form.nickname }}{% endif %}">
+    </label>
+    <label>이메일 (선택)
+      <input type="email" name="email" value="{% if form %}{{ form.email }}{% endif %}">
+    </label>
+    <label>자동등록 방지: <strong>{{ captcha_q }}</strong> = ?
+      <input type="text" name="captcha" required inputmode="numeric" autocomplete="off">
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" name="agree_terms" value="1" required>
+      <a href="/page/terms" target="_blank">이용약관</a>에 동의합니다 (필수)
+    </label>
+    <label class="checkbox">
+      <input type="checkbox" name="agree_privacy" value="1" required>
+      <a href="/page/privacy" target="_blank">개인정보 수집·이용</a>에 동의합니다 (필수)
+    </label>
+    <button type="submit" class="btn btn-primary btn-block">가입하기</button>
+  </form>
+  <p class="auth-alt">이미 계정이 있으신가요? <a href="/login">로그인</a></p>
+</div>
+{% endblock content %}

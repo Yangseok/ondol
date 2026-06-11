@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}알림{% endblock title %}
+{% block content %}
+<div class="board-head">
+  <h1>알림</h1>
+  <form method="post" action="/notifications/read-all">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn">모두 읽음 처리</button>
+  </form>
+</div>
+
+<div class="notif-list">
+  {% if notifications | length == 0 %}
+  <p class="empty">알림이 없습니다.</p>
+  {% endif %}
+  {% for n in notifications %}
+  <a href="/notifications/{{ n.id }}/go" class="notif-item {% if not n.is_read %}unread{% endif %}">
+    <span class="notif-msg">{{ n.message }}</span>
+    <span class="date">{{ n.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endblock content %}

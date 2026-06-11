@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}자주 묻는 질문{% endblock title %}
+{% block content %}
+<h1>자주 묻는 질문 (FAQ)</h1>
+{% if faqs | length == 0 %}
+<p class="empty">등록된 FAQ가 없습니다.</p>
+{% endif %}
+{% for f in faqs %}
+<details class="faq-item">
+  <summary><strong>Q. {{ f.question }}</strong></summary>
+  <div class="comment-content" style="padding:10px 4px">{{ f.answer }}</div>
+</details>
+{% endfor %}
+{% endblock content %}

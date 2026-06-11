@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}{% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}{% endblock title %}
+{% block content %}
+<h1>{{ board.name }} - {% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}</h1>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+
+{# 멀티파트 폼은 본문이 커서 CSRF 토큰을 쿼리 스트링으로 보낸다 (D-016) #}
+<form method="post" enctype="multipart/form-data"
+      action="{% if mode == 'edit' %}/post/{{ post.id }}/edit{% else %}/board/{{ board.slug }}/write{% endif %}?csrf_token={{ csrf_token }}"
+      class="form" id="post-form">
+  {% if categories | length > 0 %}
+  <label>
+    카테고리
+    <select name="category">
+      <option value="">선택 안함</option>
+      {% for c in categories %}
+      <option value="{{ c }}" {% if post and post.category == c %}selected{% endif %}>{{ c }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  {% if not user %}
+  <div class="level-grid">
+    <label>이름 <input type="text" name="guest_name" required maxlength="20"></label>
+    <label>비밀번호 (글 삭제용, 4자 이상) <input type="password" name="guest_password" required minlength="4"></label>
+    <label>자동등록 방지: <strong>{{ captcha_q }}</strong> = ?
+      <input type="text" name="captcha" required inputmode="numeric" autocomplete="off">
+    </label>
+  </div>
+  {% endif %}
+  {% if reply_to %}
+  <input type="hidden" name="reply_to" value="{{ reply_to }}">
+  <p class="desc">↳ 답변글을 작성합니다.</p>
+  {% endif %}
+  <label>
+    제목
+    <input type="text" name="title" required maxlength="200"
+           value="{% if post %}{{ post.title }}{% elif reply_title %}{{ reply_title }}{% endif %}">
+  </label>
+  <label>내용</label>
+  <input type="hidden" name="content" id="content-field">
+  <textarea id="content-src" style="display:none">{% if post %}{{ post.content }}{% endif %}</textarea>
+  <div id="editor"></div>
+  <label class="file-label">
+    첨부파일 (여러 개 선택 가능)
+    <input type="file" name="files" multiple>
+  </label>
+  <div class="form-checks">
+    <label class="checkbox">
+      <input type="checkbox" name="is_secret" value="1" {% if post and post.is_secret %}checked{% endif %}>
+      🔒 비밀글 (작성자와 관리자만 열람)
+    </label>
+    {% if can_notice %}
+    <label class="checkbox">
+      <input type="checkbox" name="is_notice" value="1" {% if post and post.is_notice %}checked{% endif %}>
+      📌 공지로 고정 (목록 상단)
+    </label>
+    {% endif %}
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{% if mode == "edit" and post and not post.is_draft %}수정하기{% else %}등록하기{% endif %}</button>
+    {% if user %}
+    <button type="submit" name="save_draft" value="1" class="btn">임시저장</button>
+    {% endif %}
+    <a href="{% if mode == 'edit' %}/post/{{ post.id }}{% else %}/board/{{ board.slug }}{% endif %}" class="btn">취소</a>
+  </div>
+</form>
+
+{% if mode == "edit" and attachments | length > 0 %}
+<div class="attachments">
+  <strong>기존 첨부파일</strong>
+  <ul>
+    {% for a in attachments %}
+    <li>
+      <a href="/attachment/{{ a.id }}">{{ a.filename }}</a>
+      <form method="post" action="/attachment/{{ a.id }}/delete" class="inline"
+            onsubmit="return confirm('첨부파일을 삭제하시겠습니까?');">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">삭제</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script>
+  const editor = new toastui.Editor({
+    el: document.querySelector('#editor'),
+    initialEditType: 'wysiwyg',
+    previewStyle: 'vertical',
+    height: '420px',
+    initialValue: document.getElementById('content-src').value,
+    usageStatistics: false
+  });
+  document.getElementById('post-form').addEventListener('submit', function () {
+    document.getElementById('content-field').value = editor.getHTML();
+  });
+</script>
+{% endblock content %}

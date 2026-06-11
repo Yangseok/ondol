@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}설문조사 관리{% endblock title %}
+{% block content %}
+<h1>설문조사 관리</h1>
+{% include "admin/_nav.html" %}
+<p class="desc">활성 설문 중 가장 최근 것이 홈에 표시됩니다.</p>
+
+<table class="list-table">
+  <thead><tr><th>ID</th><th>질문</th><th class="num">총 투표</th><th>상태</th><th>생성일</th><th></th></tr></thead>
+  <tbody>
+    {% if polls | length == 0 %}<tr><td colspan="6" class="empty">설문이 없습니다.</td></tr>{% endif %}
+    {% for p in polls %}
+    <tr>
+      <td>{{ p.id }}</td>
+      <td>{{ p.question }}</td>
+      <td class="num">{{ p.total_votes }}</td>
+      <td>{% if p.is_active %}<span class="badge">활성</span>{% else %}중지{% endif %}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="actions">
+        <form method="post" action="/admin/polls/{{ p.id }}/toggle" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{% if p.is_active %}중지{% else %}활성화{% endif %}</button>
+        </form>
+        <form method="post" action="/admin/polls/{{ p.id }}/delete" class="inline"
+              onsubmit="return confirm('설문과 투표 기록이 삭제됩니다.');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>새 설문 만들기</h2>
+<form method="post" action="/admin/polls" class="form">
+  {% include "partials/csrf.html" %}
+  <label>질문 <input type="text" name="question" required></label>
+  <label>항목 (한 줄에 하나씩, 2개 이상)
+    <textarea name="items" rows="4" required placeholder="항목 1&#10;항목 2"></textarea>
+  </label>
+  <button type="submit" class="btn btn-primary">생성</button>
+</form>
+{% endblock content %}

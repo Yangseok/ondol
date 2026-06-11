@@ -1,0 +1,202 @@
+# 의사결정 기록 (Decision Log)
+
+> 이 파일은 프로젝트의 기술/아키텍처 의사결정을 기록한다.
+> **새 결정이 내려지면 반드시 이 파일에 추가한다.** (세션이 바뀌어도 맥락이 유지되도록)
+> 형식: `## D-번호: 제목` / 날짜 / 결정 / 이유 / 대안 검토
+
+## D-001: 기술 스택 — Rust + Axum + Tera
+
+- **날짜**: 2026-06-11
+- **결정**: 웹 프레임워크 Axum 0.8, 템플릿 Tera(서버사이드 렌더링), 세션 tower-sessions, 비밀번호 bcrypt
+- **이유**: 그누보드 스타일 CMS는 SSR 게시판 구조가 자연스럽고, Axum은 tower 생태계와 호환되는 사실상 표준
+- **대안**: actix-web(생태계 분리), askama(컴파일 타임 템플릿 — 동적 수정 불편)
+
+## D-002: 데이터베이스 — PostgreSQL (실서버 확정)
+
+- **날짜**: 2026-06-11
+- **결정**: 운영 DB는 PostgreSQL. 개발 환경도 동일하게 PostgreSQL(docker-compose) 사용
+- **이유**: 실서버 PostgreSQL 확정. "개발 SQLite / 운영 PG" 혼용은 방언 차이로 운영에서만 터지는 버그를 만들기 때문에 개발도 PG로 통일
+- **경과**: 최초 MVP는 SQLite로 구현했다가 전환함 (플레이스홀더 `?`→`$n`, AUTOINCREMENT→BIGSERIAL, last_insert_rowid→RETURNING 등)
+
+## D-003: 데이터 접근 — SeaORM + sqlx 하이브리드
+
+- **날짜**: 2026-06-11
+- **결정**: 단순 쿼리(단건 조회, INSERT/UPDATE/DELETE, count)는 **SeaORM**, 복잡한 쿼리(조인+집계+검색+페이지네이션)는 **sqlx 원시 SQL**
+- **이유**: SeaORM은 sqlx 위에서 동작하므로 커넥션 풀 하나를 공유 가능(`db.get_postgres_connection_pool()`). 단순 쿼리는 타입 안전하게, 복잡한 쿼리는 SQL을 직접 제어
+- **규칙**:
+  - 새 단순 CRUD → `src/entities/` 엔티티 사용
+  - 조인/집계/검색이 섞이면 → sqlx `query_as` + `FromRow` 구조체 (`$1, $2` 바인딩)
+  - `AppState`는 `db: DatabaseConnection`(SeaORM)과 `pool: PgPool`(sqlx) 둘 다 보유
+
+## D-004: 스키마 관리 — 당분간 raw DDL, 운영 전 sea-orm-migration
+
+- **날짜**: 2026-06-11
+- **결정**: 현재는 `src/db.rs`의 `CREATE TABLE IF NOT EXISTS`로 부트스트랩. 운영 배포 전 `sea-orm-migration`으로 전환 예정 (**미완료 TODO**)
+- **이유**: MVP 단계에서 마이그레이션 크레이트는 과한 보일러플레이트
+
+## D-005: 삭제 정합성 — FK ON DELETE CASCADE
+
+- **날짜**: 2026-06-11
+- **결정**: 게시판→글→댓글, 회원→글/댓글 삭제는 애플리케이션 코드가 아닌 DB FK CASCADE로 처리
+- **이유**: 누락 위험 없는 정합성. 핸들러 코드 단순화 (PostgreSQL 전환 때 적용)
+
+## D-006: 시간 처리 — UTC 저장, KST 표시
+
+- **날짜**: 2026-06-11
+- **결정**: DB는 `TIMESTAMPTZ`(UTC), 화면 표시는 Tera `date` 필터의 `timezone="Asia/Seoul"`
+- **이유**: 저장은 표준(UTC), 표시는 사용자 시간대 — 서버 이전/다국적 확장에 안전
+
+## D-007: 세션 저장소 — 임시 MemoryStore → **D-017로 해소됨**
+
+- **날짜**: 2026-06-11
+- **결정**: 최초 MemoryStore로 시작했으나 같은 날 D-017에서 PostgreSQL 저장소로 교체 완료
+
+## D-008: 웹 에디터 — Toast UI Editor + ammonia 정화
+
+- **날짜**: 2026-06-11
+- **결정**: 글 본문은 Toast UI Editor(CDN, WYSIWYG)로 작성하고 HTML로 저장. 저장 시 서버에서 `ammonia`로 정화(스크립트 등 제거) 후 템플릿에서 `| safe`로 렌더
+- **이유**: 한국형 CMS에 적합한 무료(MIT) 에디터. XSS 방어는 클라이언트가 아닌 서버 정화가 원칙
+- **주의**: 에디터의 붙여넣기 이미지가 base64 data URL로 본문에 들어가므로 ammonia url_schemes에 `data` 추가. 본문 크기는 20MB 제한이 상한
+- **대안**: Quill(한글 IME 이슈 보고), CKEditor(라이선스)
+
+## D-009: 파일 업로드 — 로컬 uploads/ 디렉터리 + UUID 파일명
+
+- **날짜**: 2026-06-11
+- **결정**: 첨부파일은 `uploads/`에 `uuid.확장자`로 저장, 메타데이터는 attachments 테이블. 다운로드는 `/attachment/{id}`(원본명, RFC5987 인코딩), 이미지 인라인은 `/uploads/` 정적 서빙. 요청 본문 20MB 제한
+- **이유**: MVP에 오브젝트 스토리지는 과함. 경로 추측 방지를 위해 UUID 사용
+- **추후**: 다중 서버/대용량이면 S3 호환 스토리지로 이전
+
+## D-010: 대댓글 — 인접 리스트(parent_id + depth) + Rust DFS 정렬
+
+- **날짜**: 2026-06-11
+- **결정**: comments에 `parent_id`(자기참조 FK, CASCADE)와 `depth`(최대 8) 컬럼. 목록은 평면 조회 후 Rust에서 DFS로 트리 순서 정렬, 들여쓰기는 depth×28px
+- **이유**: 글 하나의 댓글 수 규모에선 재귀 CTE보다 단순. 부모 삭제 시 하위 답글도 CASCADE 삭제(그누보드와 동일하게 안내 후 삭제)
+
+## D-011: 알림 — notifications 테이블 + 클릭 시 읽음 처리 후 이동
+
+- **날짜**: 2026-06-11
+- **결정**: 댓글 작성 시 수신자 = 글 작성자 + 부모 댓글 작성자 + 전체 관리자 (작성 본인 제외, 중복 제거). 헤더에 미읽음 배지, `/notifications`에서 클릭하면 읽음 처리 후 해당 글 `#comments`로 리다이렉트
+- **이유**: 폴링/웹소켓 없는 페이지 새로고침 기반이 SSR 구조와 일치
+
+## D-012: 포인트 제도 — 가입 1000 / 글 10 / 댓글 5, 삭제 시 회수
+
+- **날짜**: 2026-06-11
+- **결정**: 모든 적립/차감은 `src/points.rs`의 `give()`를 통해서만 수행하고 point_history에 기록. 글/댓글 삭제 시 동일 포인트 회수. 관리자는 회원 상세에서 임의 지급/차감 가능
+- **이유**: 단일 경로 강제로 users.point와 history의 정합성 유지
+
+## D-013: 메일 발송 — lettre + SMTP 환경변수
+
+- **날짜**: 2026-06-11
+- **결정**: `lettre`(STARTTLS) 사용, 설정은 SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASS/SMTP_FROM 환경변수. 미설정 시 발송 버튼 비활성 + 안내. 전체 회원 또는 개별 회원 선택 발송
+- **이유**: 설정 파일보다 환경변수가 컨테이너 배포에 적합
+- **추후**: 대량 발송 시 큐(백그라운드 작업)로 전환 필요
+
+## D-014: 테마/스킨 — CSS 변수 전역 테마 + 게시판별 skin
+
+- **날짜**: 2026-06-11
+- **결정**: 색상을 style.css의 `:root` CSS 변수로 추출하고, `/static/themes/{default,dark,forest}.css`가 변수를 재정의(전역 테마, site_settings에 저장). 게시판별로는 `skin` 컬럼(list/gallery) — gallery는 첫 이미지 첨부를 썸네일로 쓰는 카드 그리드
+- **이유**: 템플릿 복제 없이 CSS만으로 테마 전환. 그누보드의 스킨 개념을 단순화
+- **추후**: 새 테마 추가 시 admin.rs의 `THEMES` 배열과 themes/*.css 파일을 함께 추가
+
+## D-015: 환경 설정 — .env 파일 (dotenvy) + src/config.rs
+
+- **날짜**: 2026-06-11
+- **결정**: 설정은 `.env` 파일(dotenvy로 로드) 또는 시스템 환경변수로 주입. `src/config.rs`의 `Config::from_env()`가 단일 진입점이고 `AppState.config`로 전 핸들러에서 접근. `.env`는 gitignore, 키 목록과 기본값은 `.env.example`에 커밋
+- **키**: `DATABASE_URL`, `BIND_ADDR`(기본 127.0.0.1:3000), `MAX_UPLOAD_MB`(기본 20, DefaultBodyLimit), `UPLOAD_DIR`(기본 uploads), `SMTP_*`(mail.rs가 직접 환경변수 조회)
+- **이유**: 12-factor 방식 — 코드 수정 없이 환경별(개발/운영) 설정 분리, 컨테이너 배포 호환
+- **부가**: 업로드 용량 초과 시 500 대신 `?error=upload`로 작성 폼에 리다이렉트해 안내 메시지 표시
+- **규칙**: 새 설정 추가 시 `Config` 구조체 + `.env.example` + 이 문서를 함께 갱신한다
+
+## D-016: CSRF 방어 — 세션 토큰 + 미들웨어 일괄 검사
+
+- **날짜**: 2026-06-11
+- **결정**: `page_context()`가 세션에 UUID 토큰을 발급해 모든 템플릿에 `csrf_token`으로 제공. `src/security.rs`의 axum 미들웨어가 모든 POST를 검사 — urlencoded 폼은 본문을 버퍼링(1MB 상한)해 `csrf_token` 필드 확인 후 본문 복원, 멀티파트(파일 업로드)는 본문이 크므로 **쿼리 스트링**의 토큰 확인. 불일치 시 403
+- **규칙**: 새 POST 폼에는 반드시 `{% include "partials/csrf.html" %}` 추가. 멀티파트 폼은 action에 `?csrf_token={{ csrf_token }}`. curl 테스트는 폼 페이지 GET으로 토큰을 먼저 얻어야 함
+- **대안**: 핸들러별 토큰 필드 검사(누락 위험), Double-submit 쿠키(세션 방식이 더 강함)
+
+## D-017: 세션 PostgreSQL 저장소 + 자동 로그인 (D-007 해소)
+
+- **날짜**: 2026-06-11
+- **결정**: `tower-sessions-sqlx-store`(PostgresStore, sqlx 풀 공유)로 교체. 서버 재시작에도 로그인 유지 확인. 만료 세션은 1시간 주기 백그라운드 정리. 로그인 폼 "로그인 유지" 체크 시 `Expiry::OnInactivity(30일)`, 미체크 시 브라우저 종료 시 만료. 로그인/가입 시 `session.cycle_id()`로 세션 고정 공격 방지
+- **비고**: 세션 테이블(`tower_sessions.session`)은 store의 `migrate()`가 자동 생성
+
+## D-018: 조회수 중복 방지 — 세션 기반
+
+- **날짜**: 2026-06-11
+- **결정**: 세션에 본 글 id 목록(최대 200개 FIFO)을 저장해 같은 세션의 재조회는 hit를 올리지 않음
+- **대안**: IP 기반(공유 IP 오차), 별도 테이블(글마다 행 누적) — 그누보드도 세션/쿠키 방식
+
+## D-019: 회원 레벨/게시판별 권한 제도 (Phase 2)
+
+- **날짜**: 2026-06-11
+- **결정**:
+  - **회원 레벨 1~10**: `users.level` (가입 기본 2). 비로그인=1. `is_admin`은 별도 플래그로 유지하고 코드에서 항상 실효 레벨 10으로 취급 (`CurrentUser.level`에서 계산)
+  - **게시판별 권한**: `boards.{list,read,write,comment,download}_level` — 목록/읽기/쓰기/댓글/다운로드 각각 필요 레벨. 권한 부족 시 목록은 홈으로, 읽기는 목록으로(`?error=read` 안내) 리다이렉트. 홈의 게시판 목록·최근 글도 list_level로 필터(제목 노출 방지)
+  - **게시판별 포인트**: `boards.point_{write,comment,download}` — 글/댓글 적립량은 게시판마다, 다운로드는 차감량(0=무료, 작성자/관리자 무료, 같은 세션 재다운로드 중복 차감 없음, 잔액 부족 시 403)
+  - **부관리자**: `boards.manager_id` — 해당 게시판의 글/댓글 관리(수정/삭제)와 레벨 무시 권한. 전역 /admin 접근은 불가
+  - 권한 판단 헬퍼는 `auth.rs`의 `level_of()` / `is_board_admin()`로 일원화
+- **마이그레이션**: 기존 `admin_only_write`는 DO 블록(컬럼 존재 검사)으로 `write_level=10` 이전 후 컬럼 삭제 — 부트스트랩 DDL이 매번 돌아도 안전
+- **대안**: 역할(role) 테이블 — 그누보드 호환 수준에서는 레벨 숫자가 단순하고 충분
+
+## D-020: Phase 3 체감 기능 묶음 설계
+
+- **날짜**: 2026-06-11
+- **공지 고정글**: `posts.is_notice`. 게시판 관리 권한자(전체/부관리자)만 지정. 목록에서 페이지와 무관하게 항상 상단 별도 표시(메인 목록에서는 제외)
+- **비밀글**: `posts.is_secret`. 작성자/게시판 관리 권한자만 열람, 그 외는 목록으로 안내 리다이렉트. 검색(q) 시 비밀글은 결과에서 제외해 제목/본문 유출 방지
+- **추천/비추천**: `post_votes`(UNIQUE post+user) + `posts.likes/dislikes` 비정규화 카운터. 1인 1회, 본인 글 불가, 변경 불가
+- **비밀번호 재설정**: `password_resets`(uuid 토큰 PK, 1시간 만료, 1회용). 계정 존재 여부와 무관하게 동일 안내(계정 탐색 방지). SMTP 미설정 시 기능 비활성 안내
+- **페이지 관리**: `pages`(slug, Toast UI 편집, ammonia 정화) → `/page/{slug}`. 메뉴 관리에서 연결
+- **스크랩**: `scraps`(UNIQUE user+post), 토글 방식, `/scraps` 목록
+- **신고**: `reports`(post_id/comment_id 택1), 관리자 신고함에서 처리 완료 표시. 삭제는 기존 글/댓글 삭제 기능 활용
+- **쪽지**: `messages`. 받은/보낸 쪽지함, 읽음 처리, 헤더 미읽음 배지(알림과 별도). 실시간 아님(새로고침 기반)
+- **프로필 이미지**: `users.avatar`(uploads/ 저장, 2MB, 이미지 확장자만). 글/댓글 작성자 옆 표시
+- **환경설정**: site_settings 확장(site_name/site_description/footer_text). page_context가 일괄 로드해 `site` 객체로 전 템플릿 제공
+- **보류**: 비회원 글쓰기 — 캡차 없이는 스팸 통로라 Phase 4(캡차)와 함께 구현하기로 함
+
+## D-021: Phase 4 운영/스팸 방어 묶음 설계
+
+- **날짜**: 2026-06-11
+- **캡차**: 산술 문제(세션 저장, 1회용) — `security::new_captcha/verify_captcha`. 회원가입·비회원 글/댓글에 적용. 단순 봇만 차단하므로 정교한 봇 대응이 필요하면 이미지 캡차/Cloudflare Turnstile로 교체
+- **도배 방지**: 세션 기반 마지막 작성 시각 + `write_interval_sec` 설정(기본 30초, 0=해제). 관리자 면제
+- **금지어**: `banned_words` 설정(쉼표 구분, 대소문자 무시) — 글 제목/본문/댓글에 적용
+- **비회원 글쓰기/댓글**: posts/comments의 user_id NULL 허용 + guest_name/guest_password(bcrypt). `write_level/comment_level=1`인 게시판에서만 가능, 캡차 필수. 표시는 "이름 (손님)". 비회원 글은 비밀번호 검증으로 삭제(수정은 미지원), 포인트/알림 미발생. 모든 작성자 조인은 LEFT JOIN + COALESCE로 전환
+- **회원 차단**: `users.is_blocked` — 로그인 거부 + 기존 세션도 `current_user`에서 무력화
+- **IP 차단/관리자 IP 제한**: `banned_ips`(전체 차단), `admin_ips`(빈 값=제한 없음, /admin 한정) 설정. `security::ip_guard` 미들웨어(최외곽) + `into_make_service_with_connect_info`로 클라이언트 IP 획득. **주의: 리버스 프록시 뒤에서는 프록시 IP가 잡히므로 X-Forwarded-For 처리가 필요(미해결 과제)**
+- **통합검색**: `/search` — 목록 권한(list_level) 게시판만, 비밀글 제외(본인 글 예외), 헤더에 검색창
+- **방문자 통계**: `visitor_log`(날짜+방문자키 UNIQUE) — 세션당 하루 1회 page_context에서 기록, 대시보드에 오늘/어제/전체/최근 7일
+
+## D-022: Phase 5 확장 기능 묶음 설계
+
+- **날짜**: 2026-06-11
+- **이메일 인증 가입**: `require_email_verification` 설정(기본 꺼짐) + SMTP 가능 시에만 작동. 가입 시 `email_tokens`(24시간, 1회용) 발급해 메일 발송, 인증 전 로그인 거부. 기존 회원은 `email_verified=true`로 마이그레이션
+- **약관 동의**: 가입 폼에 이용약관/개인정보 동의 체크 필수(서버 검증). `terms`/`privacy` 페이지를 시드하고 가입 폼에서 링크 — 내용은 관리자가 페이지 관리에서 수정
+- **답변글**: `posts.reply_root`(스레드 최상위)+`reply_depth`(최대 8). 목록 정렬 `ORDER BY COALESCE(reply_root,id) DESC, id ASC`로 원글 아래 답변 모음, ↳ 들여쓰기. 원글 작성자(회원)에게 알림. 답변글은 공지 지정 불가
+- **댓글 좋아요**: `comment_votes`(UNIQUE comment+user) + `comments.likes` 카운터. 1인 1회, 본인 불가
+- **비밀댓글**: `comments.is_secret` — 관리 권한자/글 작성자/댓글 작성자만 열람, 그 외는 서버에서 "🔒 비밀댓글입니다."로 마스킹 후 렌더
+- **RSS/사이트맵**: `/rss/{slug}`(공개 게시판, 비밀글 제외, 20건, 태그 제거 요약 200자), `/sitemap.xml`(홈+공개 게시판+페이지+최근 글 500). XML 수동 생성 + 이스케이프
+- **인기검색어/강조**: `search_log`에 검색어 기록, 최근 30일 TOP 10 표시. 결과 제목은 HTML 이스케이프 후 `<mark>` 삽입(서버 측, XSS 안전)
+- **FAQ / 1:1 문의**: `faqs`(공개 /faq), `inquiries`(회원 /inquiry, 관리자 답변 시 알림 발송)
+- **글 이동**: 게시판 관리 권한자가 스레드(원글+답변글) 전체를 다른 게시판으로. 카테고리는 초기화
+- **보류 항목과 사유**: 소셜 로그인(OAuth 앱 키 등 외부 설정 필요), 설문조사/팝업·배너(요청 시), 임시저장/일괄 삭제(요청 시), 휴면회원/탈퇴 유예(스케줄러 필요), 백업/복원(pg_dump 운영 절차로 대체 권장)
+
+## D-023: 설문/팝업·배너, 임시저장/복사/일괄삭제, 휴면/탈퇴 유예 + 스케줄러
+
+- **날짜**: 2026-06-11
+- **백그라운드 스케줄러**: `src/maintenance.rs` — tokio interval(1시간, 기동 직후 1회 포함)로 ①휴면 전환 ②탈퇴 유예 만료 영구삭제(첨부 파일 정리 후 CASCADE) ③만료 토큰 정리. 단일 프로세스 전제(다중 인스턴스 배포 시 중복 실행 — advisory lock 필요, 미해결 과제)
+- **휴면회원**: `users.last_login_at/is_dormant`. `dormant_days` 설정(기본 365, 0=꺼짐), 관리자 제외. 휴면 회원이 로그인하면 자동 해제 + 알림. 로그인 차단은 하지 않음(표시/관리 목적)
+- **탈퇴 유예**: `users.deleted_at` 소프트 삭제. `withdraw_grace_days`(기본 7, 0=즉시 영구삭제). 유예 중 세션은 무효화되지만 로그인하면 자동 철회 + 알림. 만료 시 스케줄러가 글/댓글 포함 영구 삭제
+- **설문조사**: `polls/poll_items/poll_votes`(UNIQUE poll+user). 활성 설문 중 최신 1개를 홈에 표시, 회원 1인 1표, 투표 후/비로그인은 결과 막대그래프
+- **팝업/배너**: `popups`(레이어, ammonia 정화, localStorage로 "오늘 하루 보지 않기"), `banners`(이미지 URL+링크, 홈 상단). 관리는 /admin/promo
+- **임시저장**: `posts.is_draft`. 작성 폼의 "임시저장" 버튼(회원만) → `/drafts` 초안함. 목록/검색/RSS/사이트맵/최근글/글수 집계에서 모두 제외, 열람은 작성자/관리 권한자만. 발행 시 created_at 갱신 + 그때 포인트 적립
+- **글 복사**: 관리 권한자, 단일 글 + 첨부파일(물리 파일을 새 이름으로 복사해 독립 삭제 가능). 댓글은 복사하지 않음
+- **일괄 삭제**: `/admin/posts` 게시판별 체크박스(최대 100건 표시). 다중 값 폼 파싱은 `axum-extra::Form`(serde_html_form) 사용 — axum 기본 Form은 `Vec<i64>` 미지원
+
+## 미해결 과제 (결정 대기)
+
+- 리버스 프록시 뒤 배포 시 IP 차단의 X-Forwarded-For 처리 (D-021 주의사항)
+- 다중 인스턴스 배포 시 스케줄러 중복 실행 방지 (D-023 — pg advisory lock 도입)
+- 산술 캡차 → 이미지 캡차/Turnstile 교체 여부 (D-021)
+- 대량 메일 발송 큐/비동기화 (D-013 추후 과제)
+- 관리자 초기 비밀번호(admin123) 변경 정책
+- 에디터 이미지의 base64 본문 저장 → 업로드 API 전환 여부 (D-008 주의사항)
+- 다음 구현 순서는 [ROADMAP.md](ROADMAP.md) Phase 2 (회원 레벨/게시판별 권한)

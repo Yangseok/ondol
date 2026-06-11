@@ -1,0 +1,34 @@
+use sea_orm::entity::prelude::*;
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, DeriveEntityModel, Serialize)]
+#[sea_orm(table_name = "users")]
+pub struct Model {
+    #[sea_orm(primary_key)]
+    pub id: i64,
+    pub username: String,
+    #[serde(skip_serializing)]
+    pub password_hash: String,
+    pub nickname: String,
+    pub email: String,
+    pub is_admin: bool,
+    /// 회원 레벨 1~10 (D-019). 가입 기본 2, 관리자는 코드에서 항상 10으로 취급
+    pub level: i64,
+    pub point: i64,
+    /// 프로필 이미지 저장 파일명 (uploads/ 내, 빈 문자열이면 없음)
+    pub avatar: String,
+    /// 차단된 회원은 로그인/세션 인증이 거부된다 (D-021)
+    pub is_blocked: bool,
+    /// 이메일 인증 완료 여부 (D-022, 인증 기능 꺼져 있으면 항상 true)
+    pub email_verified: bool,
+    /// 휴면/탈퇴 유예 (D-023)
+    pub last_login_at: Option<DateTimeWithTimeZone>,
+    pub is_dormant: bool,
+    pub deleted_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DateTimeWithTimeZone,
+}
+
+#[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+pub enum Relation {}
+
+impl ActiveModelBehavior for ActiveModel {}

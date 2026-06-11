@@ -1,0 +1,20 @@
+/* 다크 테마 */
+:root {
+  --c-bg: #15181d;
+  --c-surface: #1e232b;
+  --c-text: #e3e7ec;
+  --c-muted: #8b96a3;
+  --c-border: #313945;
+  --c-border-light: #2a313b;
+  --c-header: #11141a;
+  --c-header-text: #9aa7b5;
+  --c-primary: #4d96e0;
+  --c-primary-dark: #3b7fc4;
+  --c-danger: #e06055;
+  --c-danger-dark: #c64b40;
+  --c-thead: #262d37;
+  --c-btn: #2a313b;
+  --c-btn-border: #3d4654;
+}
+.error { background: #3a2422; }
+.success { background: #1f3328; color: #7fd6a4; }

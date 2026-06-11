@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}신고 관리{% endblock title %}
+{% block content %}
+<h1>신고 관리</h1>
+{% include "admin/_nav.html" %}
+
+<table class="list-table">
+  <thead>
+    <tr><th>ID</th><th>유형</th><th>대상</th><th>사유</th><th>신고자</th><th>일시</th><th>상태</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% if reports | length == 0 %}
+    <tr><td colspan="8" class="empty">신고가 없습니다.</td></tr>
+    {% endif %}
+    {% for r in reports %}
+    <tr {% if r.resolved %}style="opacity:.55"{% endif %}>
+      <td>{{ r.id }}</td>
+      <td>{% if r.post_id %}게시글{% else %}댓글{% endif %}</td>
+      <td>
+        {% if r.target_post_id %}
+        <a href="/post/{{ r.target_post_id }}{% if r.comment_id %}#comment-{{ r.comment_id }}{% endif %}">{{ r.summary }}</a>
+        {% else %}(삭제됨){% endif %}
+      </td>
+      <td>{{ r.reason }}</td>
+      <td>{{ r.reporter }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td>{% if r.resolved %}처리됨{% else %}<span class="badge">대기</span>{% endif %}</td>
+      <td>
+        {% if not r.resolved %}
+        <form method="post" action="/admin/reports/{{ r.id }}/resolve" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">처리 완료</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="desc">대상 글/댓글의 삭제는 해당 글에서 직접 처리하세요. "처리 완료"는 신고 건을 닫기만 합니다.</p>
+{% endblock content %}

@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}홈{% endblock title %}
+{% block content %}
+{% if banners | length > 0 %}
+<div class="banner-row">
+  {% for b in banners %}
+  {% if b.link_url %}<a href="{{ b.link_url }}"><img src="{{ b.image_url }}" alt="{{ b.title }}"></a>
+  {% else %}<img src="{{ b.image_url }}" alt="{{ b.title }}">{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<h1>게시판</h1>
+{% for g in board_groups %}
+<h2 class="group-name">{{ g.name }}</h2>
+<table class="list-table">
+  <thead>
+    <tr><th>게시판</th><th>설명</th><th class="num">글 수</th></tr>
+  </thead>
+  <tbody>
+    {% for b in g.boards %}
+    <tr>
+      <td><a href="/board/{{ b.slug }}" class="strong">{{ b.name }}</a></td>
+      <td>{{ b.description }}</td>
+      <td class="num">{{ b.post_count }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+
+{% if poll %}
+<div class="poll-box">
+  <h2>📊 {{ poll.question }}</h2>
+  {% if poll_voted or not user %}
+  {# 결과 보기 #}
+  {% for i in poll_items %}
+  <div class="poll-item">
+    <span>{{ i.title }}</span>
+    <div class="poll-bar-bg">
+      <div class="poll-bar" style="width: {% if poll_total > 0 %}{{ i.votes * 100 / poll_total | round }}{% else %}0{% endif %}%"></div>
+    </div>
+    <span class="date">{{ i.votes }}표</span>
+  </div>
+  {% endfor %}
+  <p class="desc">총 {{ poll_total }}표{% if not user %} — <a href="/login">로그인</a> 후 투표할 수 있습니다{% endif %}</p>
+  {% else %}
+  <form method="post" action="/poll/{{ poll.id }}/vote" class="form">
+    {% include "partials/csrf.html" %}
+    {% for i in poll_items %}
+    <label class="checkbox"><input type="radio" name="item_id" value="{{ i.id }}" required> {{ i.title }}</label>
+    {% endfor %}
+    <button type="submit" class="btn btn-primary btn-sm">투표하기</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<h2>최근 게시물</h2>
+{% if recent_posts | length == 0 %}
+<p class="empty">아직 게시물이 없습니다.</p>
+{% else %}
+<table class="list-table">
+  <thead>
+    <tr><th>게시판</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr>
+  </thead>
+  <tbody>
+    {% for p in recent_posts %}
+    <tr>
+      <td><a href="/board/{{ p.board_slug }}">{{ p.board_name }}</a></td>
+      <td><a href="/post/{{ p.id }}">{{ p.title }}</a></td>
+      <td>{{ p.nickname }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% for p in popups %}
+<div class="popup-layer" id="popup-{{ p.id }}" style="display:none">
+  <div class="popup-inner">
+    <strong>{{ p.title }}</strong>
+    <div class="post-content">{{ p.content | safe }}</div>
+    <div class="form-actions">
+      <button class="btn btn-sm" onclick="popupHide({{ p.id }}, true)">오늘 하루 보지 않기</button>
+      <button class="btn btn-primary btn-sm" onclick="popupHide({{ p.id }}, false)">닫기</button>
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% if popups | length > 0 %}
+<script>
+function popupHide(id, today) {
+  if (today) localStorage.setItem('popup_hide_' + id, Date.now() + 86400000);
+  document.getElementById('popup-' + id).style.display = 'none';
+}
+document.querySelectorAll('.popup-layer').forEach(function (el) {
+  var id = el.id.replace('popup-', '');
+  var until = parseInt(localStorage.getItem('popup_hide_' + id) || '0', 10);
+  if (Date.now() > until) el.style.display = 'flex';
+});
+</script>
+{% endif %}
+{% endblock content %}

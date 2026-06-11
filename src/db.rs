@@ -1,0 +1,376 @@
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait,
+    PaginatorTrait,
+};
+
+use crate::entities::{board_groups, boards, menus, site_settings, users};
+
+pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
+    // 스키마는 원시 SQL(DDL)로 생성한다. 운영 규모가 커지면 sea-orm-migration으로 이전 (D-004).
+    db.execute_unprepared(
+        r#"
+        CREATE TABLE IF NOT EXISTS users (
+            id BIGSERIAL PRIMARY KEY,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            nickname TEXT NOT NULL,
+            email TEXT NOT NULL DEFAULT '',
+            is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS board_groups (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS boards (
+            id BIGSERIAL PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS posts (
+            id BIGSERIAL PRIMARY KEY,
+            board_id BIGINT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            hit BIGINT NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ
+        );
+        CREATE TABLE IF NOT EXISTS comments (
+            id BIGSERIAL PRIMARY KEY,
+            post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            content TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS menus (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            url TEXT NOT NULL,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS notifications (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            message TEXT NOT NULL,
+            post_id BIGINT REFERENCES posts(id) ON DELETE CASCADE,
+            is_read BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS point_history (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            amount BIGINT NOT NULL,
+            reason TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS attachments (
+            id BIGSERIAL PRIMARY KEY,
+            post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            filename TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            size BIGINT NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS site_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS post_votes (
+            id BIGSERIAL PRIMARY KEY,
+            post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            value BIGINT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(post_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS password_resets (
+            token TEXT PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at TIMESTAMPTZ NOT NULL,
+            used BOOLEAN NOT NULL DEFAULT FALSE
+        );
+        CREATE TABLE IF NOT EXISTS pages (
+            id BIGSERIAL PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS scraps (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(user_id, post_id)
+        );
+        CREATE TABLE IF NOT EXISTS reports (
+            id BIGSERIAL PRIMARY KEY,
+            reporter_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            post_id BIGINT REFERENCES posts(id) ON DELETE CASCADE,
+            comment_id BIGINT REFERENCES comments(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL,
+            resolved BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id BIGSERIAL PRIMARY KEY,
+            sender_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            receiver_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            content TEXT NOT NULL,
+            is_read BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS point BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS level BIGINT NOT NULL DEFAULT 2;
+        UPDATE users SET level = 10 WHERE is_admin AND level < 10;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES board_groups(id) ON DELETE SET NULL;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '';
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS skin TEXT NOT NULL DEFAULT 'list';
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS list_level BIGINT NOT NULL DEFAULT 1;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS read_level BIGINT NOT NULL DEFAULT 1;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS write_level BIGINT NOT NULL DEFAULT 2;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS comment_level BIGINT NOT NULL DEFAULT 2;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS download_level BIGINT NOT NULL DEFAULT 2;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS point_write BIGINT NOT NULL DEFAULT 10;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS point_comment BIGINT NOT NULL DEFAULT 5;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS point_download BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE boards ADD COLUMN IF NOT EXISTS manager_id BIGINT REFERENCES users(id) ON DELETE SET NULL;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT '';
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_notice BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS dislikes BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT '';
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+        -- 비회원 글쓰기 (D-021): user_id NULL 허용 + 손님 이름/비밀번호
+        ALTER TABLE posts ALTER COLUMN user_id DROP NOT NULL;
+        ALTER TABLE comments ALTER COLUMN user_id DROP NOT NULL;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS guest_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS guest_password TEXT NOT NULL DEFAULT '';
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS guest_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS guest_password TEXT NOT NULL DEFAULT '';
+        CREATE TABLE IF NOT EXISTS visitor_log (
+            id BIGSERIAL PRIMARY KEY,
+            visit_date DATE NOT NULL,
+            visitor_key TEXT NOT NULL,
+            UNIQUE(visit_date, visitor_key)
+        );
+        -- Phase 5 (D-022)
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
+        CREATE TABLE IF NOT EXISTS email_tokens (
+            token TEXT PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            expires_at TIMESTAMPTZ NOT NULL,
+            used BOOLEAN NOT NULL DEFAULT FALSE
+        );
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_root BIGINT REFERENCES posts(id) ON DELETE CASCADE;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_depth BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE TABLE IF NOT EXISTS comment_votes (
+            id BIGSERIAL PRIMARY KEY,
+            comment_id BIGINT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(comment_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS search_log (
+            id BIGSERIAL PRIMARY KEY,
+            keyword TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS faqs (
+            id BIGSERIAL PRIMARY KEY,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS inquiries (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            answer TEXT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            answered_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_posts_thread ON posts(board_id, reply_root, id);
+        CREATE INDEX IF NOT EXISTS idx_search_log ON search_log(created_at, keyword);
+        -- Phase 5 추가분 (D-023)
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS is_dormant BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_draft BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE TABLE IF NOT EXISTS polls (
+            id BIGSERIAL PRIMARY KEY,
+            question TEXT NOT NULL,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS poll_items (
+            id BIGSERIAL PRIMARY KEY,
+            poll_id BIGINT NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            votes BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS poll_votes (
+            id BIGSERIAL PRIMARY KEY,
+            poll_id BIGINT NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            UNIQUE(poll_id, user_id)
+        );
+        CREATE TABLE IF NOT EXISTS popups (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL DEFAULT '',
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS banners (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            image_url TEXT NOT NULL,
+            link_url TEXT NOT NULL DEFAULT '',
+            sort_order BIGINT NOT NULL DEFAULT 0,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_receiver ON messages(receiver_id, is_read);
+        CREATE INDEX IF NOT EXISTS idx_scraps_user ON scraps(user_id, id DESC);
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES comments(id) ON DELETE CASCADE;
+        ALTER TABLE comments ADD COLUMN IF NOT EXISTS depth BIGINT NOT NULL DEFAULT 0;
+        -- 레거시 마이그레이션 (D-019): admin_only_write 게시판은 write_level 10으로 옮기고 컬럼 제거
+        DO $$ BEGIN
+          IF EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_name = 'boards' AND column_name = 'admin_only_write') THEN
+            UPDATE boards SET write_level = 10 WHERE admin_only_write;
+            ALTER TABLE boards DROP COLUMN admin_only_write;
+          END IF;
+        END $$;
+        CREATE INDEX IF NOT EXISTS idx_posts_board ON posts(board_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
+        CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
+        CREATE INDEX IF NOT EXISTS idx_point_history_user ON point_history(user_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_attachments_post ON attachments(post_id);
+        "#,
+    )
+    .await?;
+
+    // 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
+    if users::Entity::find().count(db).await? == 0 {
+        users::ActiveModel {
+            username: Set("admin".to_string()),
+            password_hash: Set(bcrypt::hash("admin123", bcrypt::DEFAULT_COST)?),
+            nickname: Set("관리자".to_string()),
+            email: Set("admin@example.com".to_string()),
+            is_admin: Set(true),
+            level: Set(10),
+            point: Set(0),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+    }
+
+    if board_groups::Entity::find().count(db).await? == 0 {
+        for (name, order) in [("안내", 1), ("커뮤니티", 2)] {
+            board_groups::ActiveModel {
+                name: Set(name.to_string()),
+                sort_order: Set(order),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+
+    if boards::Entity::find().count(db).await? == 0 {
+        let groups = board_groups::Entity::find().all(db).await?;
+        let gid = |name: &str| groups.iter().find(|g| g.name == name).map(|g| g.id);
+        // (slug, 이름, 설명, 그룹, 카테고리, 쓰기레벨)
+        for (slug, name, desc, group, cats, write_level) in [
+            ("notice", "공지사항", "사이트 공지사항 게시판입니다.", "안내", "", 10),
+            ("free", "자유게시판", "자유롭게 글을 쓰는 공간입니다.", "커뮤니티", "잡담|정보|후기", 2),
+            ("qna", "질문답변", "질문과 답변을 나누는 게시판입니다.", "커뮤니티", "질문|답변", 2),
+        ] {
+            boards::ActiveModel {
+                slug: Set(slug.to_string()),
+                name: Set(name.to_string()),
+                description: Set(desc.to_string()),
+                group_id: Set(gid(group)),
+                categories: Set(cats.to_string()),
+                skin: Set("list".to_string()),
+                list_level: Set(1),
+                read_level: Set(1),
+                write_level: Set(write_level),
+                comment_level: Set(2),
+                download_level: Set(2),
+                point_write: Set(10),
+                point_comment: Set(5),
+                point_download: Set(0),
+                manager_id: Set(None),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+
+    if menus::Entity::find().count(db).await? == 0 {
+        for (title, url, order) in [("홈", "/", 1), ("공지사항", "/board/notice", 2), ("자유게시판", "/board/free", 3)] {
+            menus::ActiveModel {
+                title: Set(title.to_string()),
+                url: Set(url.to_string()),
+                sort_order: Set(order),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+
+    // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다
+    if crate::entities::pages::Entity::find().count(db).await? == 0 {
+        for (slug, title, content) in [
+            ("terms", "이용약관", "<p>이용약관을 입력하세요. (관리자 → 페이지 관리에서 수정)</p>"),
+            ("privacy", "개인정보처리방침", "<p>개인정보처리방침을 입력하세요. (관리자 → 페이지 관리에서 수정)</p>"),
+        ] {
+            crate::entities::pages::ActiveModel {
+                slug: Set(slug.to_string()),
+                title: Set(title.to_string()),
+                content: Set(content.to_string()),
+                ..Default::default()
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+
+    for (key, value) in [
+        ("theme", "default"),
+        ("site_name", "rBoard"),
+        ("site_description", "Rust로 만든 그누보드 스타일 게시판"),
+        ("footer_text", "rBoard CMS — Rust로 만든 그누보드 스타일 게시판"),
+        ("write_interval_sec", "30"),
+        ("banned_words", ""),
+        ("banned_ips", ""),
+        ("admin_ips", ""),
+        ("require_email_verification", "0"),
+        ("dormant_days", "365"),
+        ("withdraw_grace_days", "7"),
+    ] {
+        if site_settings::Entity::find_by_id(key.to_string()).one(db).await?.is_none() {
+            site_settings::ActiveModel {
+                key: Set(key.to_string()),
+                value: Set(value.to_string()),
+            }
+            .insert(db)
+            .await?;
+        }
+    }
+    Ok(())
+}

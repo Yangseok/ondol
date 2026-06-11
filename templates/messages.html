@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}쪽지함{% endblock title %}
+{% block content %}
+<h1>쪽지함</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
+
+<nav class="admin-nav">
+  <a href="/messages" class="btn {% if box_type == 'inbox' %}btn-primary{% endif %}">받은 쪽지</a>
+  <a href="/messages/sent" class="btn {% if box_type == 'sent' %}btn-primary{% endif %}">보낸 쪽지</a>
+</nav>
+
+<div class="notif-list">
+  {% if messages | length == 0 %}
+  <p class="empty">쪽지가 없습니다.</p>
+  {% endif %}
+  {% for m in messages %}
+  <div class="message-item {% if box_type == 'inbox' and not m.is_read %}unread{% endif %}">
+    <div class="message-meta">
+      <span class="strong">{% if box_type == 'inbox' %}{{ m.other_nickname }}님으로부터{% else %}{{ m.other_nickname }}님에게{% endif %}</span>
+      <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+      {% if box_type == 'inbox' and not m.is_read %}
+      <form method="post" action="/messages/{{ m.id }}/read" class="inline">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn" style="color: var(--c-primary)">읽음</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/messages/{{ m.id }}/delete" class="inline"
+            onsubmit="return confirm('쪽지를 삭제하시겠습니까?');">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">삭제</button>
+      </form>
+    </div>
+    <div class="comment-content">{{ m.content }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>쪽지 보내기</h2>
+<form method="post" action="/messages" class="form">
+  {% include "partials/csrf.html" %}
+  <label>받는 사람 아이디(username) <input type="text" name="to" required></label>
+  <label>내용 <textarea name="content" rows="4" required></textarea></label>
+  <button type="submit" class="btn btn-primary">보내기</button>
+</form>
+{% endblock content %}

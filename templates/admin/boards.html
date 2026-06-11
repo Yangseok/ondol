@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}게시판 관리{% endblock title %}
+{% block content %}
+<h1>게시판 관리</h1>
+{% include "admin/_nav.html" %}
+
+<table class="list-table">
+  <thead>
+    <tr><th>ID</th><th>주소(slug)</th><th>이름</th><th>그룹</th><th>스킨</th><th>쓰기 레벨</th><th>부관리자</th><th class="num">글 수</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for b in boards %}
+    <tr>
+      <td>{{ b.id }}</td>
+      <td><a href="/board/{{ b.slug }}">{{ b.slug }}</a></td>
+      <td>{{ b.name }}</td>
+      <td>{% if b.group_name %}{{ b.group_name }}{% else %}-{% endif %}</td>
+      <td>{{ b.skin }}</td>
+      <td>Lv.{{ b.write_level }}</td>
+      <td>{% if b.manager_name %}{{ b.manager_name }}{% else %}-{% endif %}</td>
+      <td class="num">{{ b.post_count }}</td>
+      <td class="actions">
+        <a href="/admin/boards/{{ b.id }}/edit" class="btn btn-sm">수정</a>
+        <form method="post" action="/admin/boards/{{ b.id }}/delete" class="inline"
+              onsubmit="return confirm('게시판과 모든 글이 삭제됩니다. 계속하시겠습니까?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>새 게시판 만들기</h2>
+<form method="post" action="/admin/boards" class="form">
+  {% include "partials/csrf.html" %}
+  <label>주소(slug) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
+  <label>이름 <input type="text" name="name" required></label>
+  <label>설명 <input type="text" name="description"></label>
+  <label>그룹
+    <select name="group_id">
+      <option value="">(없음)</option>
+      {% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>카테고리 (| 로 구분, 예: 잡담|정보|질문) <input type="text" name="categories"></label>
+  <label>스킨
+    <select name="skin">
+      <option value="list">일반 목록</option>
+      <option value="gallery">갤러리</option>
+    </select>
+  </label>
+  <p class="desc">권한 레벨·포인트·부관리자는 생성 후 "수정" 화면에서 설정합니다 (기본: 읽기 Lv.1 / 쓰기·댓글 Lv.2).</p>
+  <button type="submit" class="btn btn-primary">생성</button>
+</form>
+{% endblock content %}

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}페이지 관리{% endblock title %}
+{% block content %}
+<h1>페이지 관리</h1>
+{% include "admin/_nav.html" %}
+<p class="desc">회사소개 등 자유 페이지를 만들고 메뉴 관리에서 <code>/page/주소</code>로 연결하세요.</p>
+
+<table class="list-table">
+  <thead>
+    <tr><th>ID</th><th>주소</th><th>제목</th><th>수정일</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% if pages | length == 0 %}
+    <tr><td colspan="5" class="empty">페이지가 없습니다.</td></tr>
+    {% endif %}
+    {% for p in pages %}
+    <tr>
+      <td>{{ p.id }}</td>
+      <td><a href="/page/{{ p.slug }}">/page/{{ p.slug }}</a></td>
+      <td>{{ p.title }}</td>
+      <td class="date">{{ p.updated_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="actions">
+        <a href="/admin/pages/{{ p.id }}/edit" class="btn btn-sm">수정</a>
+        <form method="post" action="/admin/pages/{{ p.id }}/delete" class="inline"
+              onsubmit="return confirm('페이지를 삭제하시겠습니까?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2>새 페이지 만들기</h2>
+<form method="post" action="/admin/pages" class="form">
+  {% include "partials/csrf.html" %}
+  <label>주소(slug, 영문/숫자) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
+  <label>제목 <input type="text" name="title" required></label>
+  <button type="submit" class="btn btn-primary">생성 후 내용 편집</button>
+</form>
+{% endblock content %}

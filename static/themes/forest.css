@@ -1,0 +1,9 @@
+/* 포레스트(녹색) 테마 */
+:root {
+  --c-bg: #f3f6f3;
+  --c-header: #2d4a36;
+  --c-header-text: #c8dccb;
+  --c-primary: #2f855a;
+  --c-primary-dark: #276c4a;
+  --c-thead: #edf3ee;
+}

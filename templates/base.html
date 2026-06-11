@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="{{ site.description }}">
+  <title>{% block title %}{{ site.name }}{% endblock title %} - {{ site.name }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/themes/{{ theme }}.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="/" class="logo">{{ site.name }}</a>
+    <nav class="nav main-menu">
+      {% for m in menus %}<a href="{{ m.url }}">{{ m.title }}</a>{% endfor %}
+    </nav>
+    <form method="get" action="/search" class="nav-search">
+      <input type="text" name="q" placeholder="검색" aria-label="통합검색">
+    </form>
+    <nav class="nav">
+      {% if user %}
+        <a href="/notifications" class="notif-link">알림{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
+        <a href="/messages">쪽지{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
+        <a href="/profile" class="nick">{{ user.nickname }}님</a>
+        {% if user.is_admin %}<a href="/admin">관리자</a>{% endif %}
+        <a href="/logout">로그아웃</a>
+      {% else %}
+        <a href="/login">로그인</a>
+        <a href="/register">회원가입</a>
+      {% endif %}
+    </nav>
+  </div>
+</header>
+<main class="container">
+{% block content %}{% endblock content %}
+</main>
+<footer class="site-footer">
+  <div class="container">{{ site.footer }}</div>
+</footer>
+</body>
+</html>

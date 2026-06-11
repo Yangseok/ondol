@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div class="board-head">
+  <div>
+    <h1>{{ board.name }}</h1>
+    <p class="desc">{{ board.description }}</p>
+  </div>
+  {% if can_write %}
+  <a href="/board/{{ board.slug }}/write" class="btn btn-primary">글쓰기</a>
+  {% endif %}
+</div>
+
+{% if error_msg %}<p class="error">{{ error_msg }}</p>{% endif %}
+
+{% if categories | length > 0 %}
+<div class="cat-tabs">
+  <a href="/board/{{ board.slug }}" class="cat {% if cat == '' %}current{% endif %}">전체</a>
+  {% for c in categories %}
+  <a href="/board/{{ board.slug }}?cat={{ c }}" class="cat {% if cat == c %}current{% endif %}">{{ c }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<form method="get" action="/board/{{ board.slug }}" class="search-form">
+  {% if cat %}<input type="hidden" name="cat" value="{{ cat }}">{% endif %}
+  <input type="text" name="q" value="{{ q }}" placeholder="제목/내용 검색">
+  <button type="submit" class="btn">검색</button>
+</form>
+
+{% if board.skin == "gallery" %}
+<div class="gallery">
+  {% if posts | length == 0 %}<p class="empty">게시물이 없습니다.</p>{% endif %}
+  {% for p in posts %}
+  <a href="/post/{{ p.id }}" class="gallery-card">
+    <div class="gallery-thumb">
+      {% if p.thumb %}<img src="/uploads/{{ p.thumb }}" alt="">{% else %}<span class="no-thumb">No Image</span>{% endif %}
+    </div>
+    <div class="gallery-body">
+      <div class="gallery-title">
+        {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
+        {{ p.title }}
+        {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+      </div>
+      <div class="gallery-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}</div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<table class="list-table">
+  <thead>
+    <tr><th class="num">번호</th><th>제목</th><th>글쓴이</th><th>작성일</th><th class="num">조회</th></tr>
+  </thead>
+  <tbody>
+    {% for p in notices %}
+    <tr class="notice-row">
+      <td class="num"><span class="badge">공지</span></td>
+      <td>
+        {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}" class="strong">{{ p.title }}</a>
+        {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+      </td>
+      <td>{{ p.nickname }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="num">{{ p.hit }}</td>
+    </tr>
+    {% endfor %}
+    {% if posts | length == 0 and notices | length == 0 %}
+    <tr><td colspan="5" class="empty">게시물이 없습니다.</td></tr>
+    {% endif %}
+    {% for p in posts %}
+    <tr>
+      <td class="num">{{ p.id }}</td>
+      <td>
+        {% if p.reply_depth > 0 %}<span style="margin-left: {{ p.reply_depth * 14 }}px" class="reply-arrow-inline">↳</span> {% endif %}
+        {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
+        {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}">{{ p.title }}</a>
+        {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+        {% if p.likes > 0 %}<span class="like-count">👍{{ p.likes }}</span>{% endif %}
+        {% if p.thumb %}<span class="has-file">📎</span>{% endif %}
+      </td>
+      <td>{{ p.nickname }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="num">{{ p.hit }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<div class="pagination">
+  {% for p in range(start=1, end=total_pages + 1) %}
+    {% if p == page %}
+      <span class="page current">{{ p }}</span>
+    {% else %}
+      <a class="page" href="/board/{{ board.slug }}?page={{ p }}{% if q %}&q={{ q }}{% endif %}{% if cat %}&cat={{ cat }}{% endif %}">{{ p }}</a>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endblock content %}

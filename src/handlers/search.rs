@@ -1,0 +1,104 @@
+use axum::extract::{Query, State};
+use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use tower_sessions::Session;
+
+use crate::auth::{current_user, level_of};
+use crate::error::Result;
+use crate::AppState;
+
+use super::{page_context, render};
+
+#[derive(Deserialize)]
+pub struct SearchParams {
+    pub q: Option<String>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SearchRow {
+    id: i64,
+    title: String,
+    nickname: String,
+    board_name: String,
+    board_slug: String,
+    created_at: DateTime<Utc>,
+    comment_count: i64,
+    #[sqlx(skip)]
+    #[sqlx(default)]
+    title_hl: String,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct PopularKeyword {
+    keyword: String,
+    cnt: i64,
+}
+
+/// 검색어 강조 (D-022): HTML 이스케이프 후 <mark> 삽입
+fn highlight(title: &str, q: &str) -> String {
+    let escaped_title = tera::escape_html(title);
+    let escaped_q = tera::escape_html(q);
+    if escaped_q.is_empty() {
+        return escaped_title;
+    }
+    escaped_title.replace(&escaped_q, &format!("<mark>{}</mark>", escaped_q))
+}
+
+/// 전체 게시판 통합검색 (D-021): 목록 권한이 있는 게시판만, 비밀글 제외
+pub async fn search(
+    State(state): State<AppState>,
+    session: Session,
+    Query(params): Query<SearchParams>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let q = params.q.unwrap_or_default().trim().to_string();
+
+    let mut results: Vec<SearchRow> = if q.is_empty() {
+        Vec::new()
+    } else {
+        // 인기검색어 집계용 로그 (D-022)
+        sqlx::query("INSERT INTO search_log (keyword) VALUES ($1)")
+            .bind(&q)
+            .execute(&state.pool)
+            .await?;
+        let like = format!("%{}%", q);
+        sqlx::query_as::<_, SearchRow>(
+            r#"SELECT p.id, p.title,
+                      COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
+                      b.name AS board_name, b.slug AS board_slug, p.created_at,
+                      (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
+               FROM posts p
+               JOIN boards b ON b.id = p.board_id
+               LEFT JOIN users u ON u.id = p.user_id
+               WHERE b.list_level <= $1
+                 AND (p.title ILIKE $2 OR p.content ILIKE $2)
+                 AND (NOT p.is_secret OR (p.user_id IS NOT NULL AND p.user_id = $3))
+                 AND NOT p.is_draft
+               ORDER BY p.id DESC LIMIT 50"#,
+        )
+        .bind(level_of(&user))
+        .bind(&like)
+        .bind(user.as_ref().map(|u| u.id).unwrap_or(0))
+        .fetch_all(&state.pool)
+        .await?
+    };
+    for r in results.iter_mut() {
+        r.title_hl = highlight(&r.title, &q);
+    }
+
+    // 인기검색어 TOP 10 (최근 30일, D-022)
+    let popular = sqlx::query_as::<_, PopularKeyword>(
+        r#"SELECT keyword, COUNT(*) AS cnt FROM search_log
+           WHERE created_at > now() - interval '30 days'
+           GROUP BY keyword ORDER BY cnt DESC, keyword LIMIT 10"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("q", &q);
+    ctx.insert("results", &results);
+    ctx.insert("popular", &popular);
+    Ok(render(&state, "search.html", &ctx)?.into_response())
+}

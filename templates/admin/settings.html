@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}설정/테마{% endblock title %}
+{% block content %}
+<h1>사이트 설정</h1>
+{% include "admin/_nav.html" %}
+
+<form method="post" action="/admin/settings" class="form">
+  {% include "partials/csrf.html" %}
+  <label>사이트 이름 <input type="text" name="site_name" required value="{{ site.name }}"></label>
+  <label>사이트 설명 (메타 태그) <input type="text" name="site_description" value="{{ site.description }}"></label>
+  <label>푸터 문구 <input type="text" name="footer_text" value="{{ site.footer }}"></label>
+  <label>테마
+    <select name="theme">
+      {% for t in themes %}
+      <option value="{{ t }}" {% if theme == t %}selected{% endif %}>{{ t }}</option>
+      {% endfor %}
+    </select>
+  </label>
+
+  <h2>운영 / 스팸 방어</h2>
+  <label>글/댓글 작성 간격 제한 (초, 0=제한 없음 — 도배 방지)
+    <input type="number" name="write_interval_sec" min="0" value="{{ op_interval }}">
+  </label>
+  <label>금지어 (쉼표로 구분 — 글/댓글에 포함되면 등록 거부)
+    <input type="text" name="banned_words" value="{{ op_banned_words }}" placeholder="예: 도박,홍보,대출">
+  </label>
+  <label>차단 IP (쉼표로 구분 — 사이트 전체 접근 차단)
+    <input type="text" name="banned_ips" value="{{ op_banned_ips }}" placeholder="예: 1.2.3.4, 5.6.7.8">
+  </label>
+  <label>관리자 허용 IP (쉼표로 구분, 빈 값=제한 없음 — /admin 접근 제한. 본인 IP를 빼면 잠깁니다!)
+    <input type="text" name="admin_ips" value="{{ op_admin_ips }}">
+  </label>
+  <label class="checkbox">
+    <input type="checkbox" name="require_email_verification" value="1" {% if op_email_verify %}checked{% endif %}>
+    ✉ 이메일 인증 가입 (SMTP 설정 필요 — 가입 시 인증 메일의 링크를 눌러야 로그인 가능)
+  </label>
+
+  <h2>회원 수명주기</h2>
+  <label>휴면 전환 기준 (일, 0=비활성 — 마지막 로그인 후 경과 시 휴면 표시, 재로그인하면 자동 해제)
+    <input type="number" name="dormant_days" min="0" value="{{ op_dormant_days }}">
+  </label>
+  <label>탈퇴 유예 기간 (일, 0=즉시 영구삭제 — 유예 중 로그인하면 탈퇴 철회, 만료 시 글/댓글 포함 영구 삭제)
+    <input type="number" name="withdraw_grace_days" min="0" value="{{ op_grace_days }}">
+  </label>
+  <button type="submit" class="btn btn-primary">저장</button>
+</form>
+
+<h2>게시판 스킨</h2>
+<p class="desc">게시판별 스킨(일반 목록/갤러리)은 <a href="/admin/boards">게시판 관리</a>에서 게시판마다 설정합니다.</p>
+{% endblock content %}

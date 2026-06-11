@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}게시판 수정{% endblock title %}
+{% block content %}
+<h1>게시판 수정 — {{ board.name }}</h1>
+{% include "admin/_nav.html" %}
+
+<form method="post" action="/admin/boards/{{ board.id }}/edit" class="form">
+  {% include "partials/csrf.html" %}
+  <label>주소(slug) <input type="text" value="{{ board.slug }}" disabled></label>
+  <label>이름 <input type="text" name="name" required value="{{ board.name }}"></label>
+  <label>설명 <input type="text" name="description" value="{{ board.description }}"></label>
+  <label>그룹
+    <select name="group_id">
+      <option value="">(없음)</option>
+      {% for g in groups %}
+      <option value="{{ g.id }}" {% if board.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>카테고리 (| 로 구분) <input type="text" name="categories" value="{{ board.categories }}"></label>
+  <label>스킨
+    <select name="skin">
+      <option value="list" {% if board.skin == "list" %}selected{% endif %}>일반 목록</option>
+      <option value="gallery" {% if board.skin == "gallery" %}selected{% endif %}>갤러리</option>
+    </select>
+  </label>
+  <h2>권한 레벨 (1=비회원 포함, 2=일반회원, 10=관리자)</h2>
+  <div class="level-grid">
+    <label>목록 보기
+      <select name="list_level">
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.list_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>글 읽기
+      <select name="read_level">
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.read_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>글 쓰기
+      <select name="write_level">
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.write_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>댓글 쓰기
+      <select name="comment_level">
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.comment_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>다운로드
+      <select name="download_level">
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.download_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+
+  <h2>포인트</h2>
+  <div class="level-grid">
+    <label>글 작성 적립 <input type="number" name="point_write" value="{{ board.point_write }}"></label>
+    <label>댓글 작성 적립 <input type="number" name="point_comment" value="{{ board.point_comment }}"></label>
+    <label>다운로드 차감 (0=무료) <input type="number" name="point_download" min="0" value="{{ board.point_download }}"></label>
+  </div>
+
+  <h2>부관리자</h2>
+  <label>회원 아이디(username) — 빈 값이면 해제. 이 게시판의 글/댓글 관리 권한을 가집니다
+    <input type="text" name="manager" value="{% if manager_name %}{{ manager_name }}{% endif %}">
+  </label>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">저장</button>
+    <a href="/admin/boards" class="btn">취소</a>
+  </div>
+</form>
+{% endblock content %}

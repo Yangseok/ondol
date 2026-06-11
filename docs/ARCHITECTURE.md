@@ -1,0 +1,146 @@
+# rBoard 아키텍처
+
+> 그누보드 스타일 CMS. 의사결정 배경은 [DECISIONS.md](DECISIONS.md) 참고.
+> 구조가 바뀌면 이 문서를 갱신한다.
+
+## 스택 한눈에
+
+| 영역 | 선택 | 비고 |
+|------|------|------|
+| 언어/런타임 | Rust + Tokio | edition 2021 |
+| 웹 프레임워크 | Axum 0.8 (multipart) | 경로 문법 `{id}`, 본문 크기는 MAX_UPLOAD_MB |
+| 설정 | .env (dotenvy) + src/config.rs | D-015, 키 목록은 .env.example |
+| DB | PostgreSQL 16 | 개발은 docker-compose |
+| 데이터 접근 | SeaORM(단순) + sqlx(복잡) | 풀 공유 (D-003) |
+| 템플릿 | Tera (SSR) | `templates/**/*.html`, 한국어 UI |
+| 에디터 | Toast UI Editor (CDN) | HTML 저장 + ammonia 정화 (D-008) |
+| 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
+| CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |
+| 메일 | lettre (SMTP, 환경변수) | D-013 |
+| 비밀번호 | bcrypt | DEFAULT_COST |
+
+## 요청 흐름
+
+```
+브라우저 → Axum Router (main.rs)
+  → SessionManagerLayer (tower-sessions)
+  → handler (src/handlers/*)
+      ├─ auth::current_user(db, session)      세션의 user_id → CurrentUser
+      ├─ handlers::page_context(state, user)  공통 컨텍스트: user/메뉴/테마/알림배지
+      ├─ SeaORM (state.db)    단순 CRUD
+      ├─ sqlx   (state.pool)  조인/집계/검색/페이지네이션
+      └─ Tera 렌더 (handlers::render) → Html 응답 또는 Redirect(303)
+```
+
+## 디렉터리
+
+```
+src/
+  main.rs          라우팅, AppState{db, pool, tera, config}, DB 연결
+  config.rs        .env/환경변수 → Config (D-015)
+  db.rs            스키마 DDL 부트스트랩 + 시드
+  auth.rs          CurrentUser, current_user()
+  error.rs         AppError(anyhow 래퍼) → 500 응답
+  points.rs        포인트 적립/차감 단일 경로 (D-012)
+  security.rs      CSRF 미들웨어 (D-016)
+  mail.rs          SMTP 발송 (lettre, 환경변수 설정)
+  entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
+                   board_groups, menus, notifications, point_history,
+                   attachments, site_settings
+  handlers/
+    mod.rs         page_context() / render() 공통 헬퍼
+    home.rs        / (그룹별 게시판 목록 + 최근 글)
+    user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴
+    post.rs        목록(카테고리/검색/갤러리) / 보기 / 멀티파트 쓰기·수정 /
+                   삭제, 첨부 다운로드·삭제, 댓글 트리 정렬, HTML 정화
+    comment.rs     댓글/대댓글 작성(+알림·포인트), 삭제
+    notification.rs 알림 목록 / 읽음+이동 / 모두 읽음
+    message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
+    page.rs        자유 페이지 보기 (/page/{slug})
+    search.rs      통합검색 + 인기검색어 + 강조 (/search)
+    feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml)
+    faq.rs         FAQ 공개 페이지 (/faq)
+    inquiry.rs     1:1 문의 (/inquiry)
+    poll.rs        설문 투표 (/poll/{id}/vote)
+  maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
+    admin.rs       대시보드, 게시판 CRUD+수정, 그룹, 메뉴, 회원(목록/상세/
+                   포인트), 메일 발송, 테마 설정
+templates/         Tera. base.html(메뉴/테마/알림배지), admin/_nav.html 공통
+static/style.css   CSS 변수 기반 (D-014)
+static/themes/     default.css, dark.css, forest.css
+uploads/           첨부파일 저장소 (gitignore, uuid 파일명)
+docker-compose.yml 개발용 PostgreSQL 16
+```
+
+## DB 스키마 (27 테이블 + 세션 테이블)
+
+- `users` (id, username UNIQUE, password_hash, nickname, email, is_admin, **level 1~10**, **point**, created_at)
+- `board_groups` (id, name, sort_order)
+- `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery, **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**, created_at)
+- `posts` (id, board_id FK, user_id FK, title, content(HTML), hit, **category**, created_at, updated_at)
+- `comments` (id, post_id FK, user_id FK, content, **parent_id 자기참조 FK**, **depth**, created_at)
+- `menus` (id, title, url, sort_order)
+- `notifications` (id, user_id FK, message, post_id FK, is_read, created_at)
+- `point_history` (id, user_id FK, amount, reason, created_at)
+- `attachments` (id, post_id FK, filename, stored_name, size, created_at)
+- `site_settings` (key PK, value) — theme, site_name, site_description, footer_text
+- `post_votes` (post+user UNIQUE, value ±1) — 추천/비추천 (D-020)
+- `password_resets` (token PK, user_id, expires_at, used)
+- `pages` (slug UNIQUE, title, content HTML) — 자유 페이지
+- `scraps` (user+post UNIQUE), `reports` (post_id/comment_id 택1, resolved)
+- `messages` (sender, receiver, is_read) — 쪽지
+- `visitor_log` (visit_date+visitor_key UNIQUE) — 방문자 통계 (D-021)
+- `email_tokens` (token PK) — 가입 이메일 인증 (D-022)
+- `comment_votes` (comment+user UNIQUE) — 댓글 좋아요 (D-022)
+- `search_log` (keyword, created_at) — 인기검색어 (D-022)
+- `faqs`, `inquiries` (1:1 문의 + 답변) — D-022
+- `polls`/`poll_items`/`poll_votes` — 설문조사 (D-023)
+- `popups`, `banners` — 레이어 팝업/홈 배너 (D-023)
+
+posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021), reply_root/reply_depth (D-022), **is_draft** (D-023).
+comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
+site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
+
+## 백그라운드 스케줄러 (D-023)
+
+`src/maintenance.rs` — main에서 tokio::spawn, 기동 직후 1회 + 1시간 주기:
+휴면 전환 / 탈퇴 유예 만료 영구삭제(첨부 파일 정리 포함) / 만료 토큰 정리.
+단일 인스턴스 전제 — 다중 배포 시 advisory lock 필요(미해결 과제).
+
+FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성은 DB에 의존(D-005).
+
+## 권한 모델 (D-019: 레벨 기반)
+
+- **레벨**: 비로그인=1, 가입 기본=2, 관리자=항상 10 (`users.level`, `CurrentUser.level`이 실효값)
+- **비회원 작성** (D-021): write/comment_level이 1인 게시판은 비회원도 작성 가능 (캡차+이름/비밀번호). 작성자 조인은 반드시 LEFT JOIN + `COALESCE(u.nickname, x.guest_name || ' (손님)')`
+- **차단**: is_blocked 회원은 로그인 거부+세션 무력화. banned_ips는 전체 403, admin_ips는 /admin 한정 허용 목록
+- **게시판별 필요 레벨**: `boards.{list,read,write,comment,download}_level` — 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터
+- **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)
+- **부관리자** (`boards.manager_id`): 해당 게시판 글/댓글 관리 + 레벨 무시. 전역 /admin 접근 불가
+- **전체 관리자**(is_admin): 모든 글/댓글 관리, /admin 전체, 본인 계정 강등·삭제 불가
+- 판단은 반드시 `auth::level_of()` / `auth::is_board_admin()` 헬퍼 사용
+
+## 코딩 컨벤션
+
+- 핸들러 반환: 페이지는 `Html<String>`/`Response`, 폼 처리 후엔 `Redirect`(PRG)
+- 모든 페이지 핸들러는 `page_context(&state, &session, &user)`로 컨텍스트 시작 (메뉴/테마/알림 배지/CSRF 토큰이 base.html과 폼에 필요)
+- **새 POST 폼에는 반드시 `{% include "partials/csrf.html" %}`** — 멀티파트 폼은 action에 `?csrf_token={{ csrf_token }}` (D-016)
+- sqlx 쿼리는 `$n` 바인딩 + `FromRow` 구조체를 핸들러 파일 상단에 정의
+- 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
+- 포인트 변동은 반드시 `points::give()` 사용 (D-012)
+- 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
+- 글쓰기/수정 폼은 multipart — curl 테스트 시 `<`로 시작하는 값은 `--form-string` 사용
+
+## 실행/검증
+
+```bash
+cp .env.example .env          # 최초 1회: 설정 파일 생성 후 값 수정
+docker compose up -d          # PostgreSQL
+cargo run                     # http://127.0.0.1:3000 (admin/admin123)
+```
+
+설정(.env): `DATABASE_URL`, `BIND_ADDR`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `SMTP_*` — 상세는 `.env.example`.
+
+스모크 테스트는 curl로: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
+대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순으로 확인.
+서버 재시작 시 메모리 세션이 초기화되므로 테스트 중 재시작했다면 재로그인 필요.

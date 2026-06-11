@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}내 정보{% endblock title %}
+{% block content %}
+<h1>내 정보</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
+
+<div class="profile-grid">
+  <div>
+    <h2>프로필 이미지</h2>
+    <div class="avatar-row">
+      {% if me.avatar %}<img class="avatar-lg" src="/uploads/{{ me.avatar }}" alt="">{% else %}<span class="no-thumb">없음</span>{% endif %}
+      <form method="post" action="/profile/avatar?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="inline">
+        <input type="file" name="avatar" accept="image/*" required>
+        <button type="submit" class="btn btn-sm">업로드 (2MB 이하)</button>
+      </form>
+    </div>
+
+    <h2>회원 정보 수정</h2>
+    <form method="post" action="/profile" class="form">
+      {% include "partials/csrf.html" %}
+      <label>아이디 <input type="text" value="{{ me.username }}" disabled></label>
+      <label>닉네임 <input type="text" name="nickname" required value="{{ me.nickname }}"></label>
+      <label>이메일 <input type="email" name="email" value="{{ me.email }}"></label>
+      <label>새 비밀번호 (변경 시에만 입력) <input type="password" name="new_password"></label>
+      <label>새 비밀번호 확인 <input type="password" name="new_password2"></label>
+      <label>현재 비밀번호 (필수) <input type="password" name="current_password" required></label>
+      <button type="submit" class="btn btn-primary">수정하기</button>
+    </form>
+
+    <h2>회원 탈퇴</h2>
+    <form method="post" action="/profile/delete" class="form"
+          onsubmit="return confirm('탈퇴하면 작성한 글/댓글이 모두 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?');">
+      {% include "partials/csrf.html" %}
+      <label>비밀번호 확인 <input type="password" name="password" required></label>
+      <button type="submit" class="btn btn-danger">탈퇴하기</button>
+    </form>
+  </div>
+
+  <div>
+    <p><a href="/scraps" class="btn">★ 내 스크랩 보기</a> <a href="/messages" class="btn">✉ 쪽지함</a> <a href="/drafts" class="btn">📝 임시저장 글</a> <a href="/inquiry" class="btn">💬 1:1 문의</a></p>
+    <h2>포인트: {{ me.point }}점</h2>
+    <table class="list-table">
+      <thead><tr><th>내역</th><th class="num">포인트</th><th>일시</th></tr></thead>
+      <tbody>
+        {% if point_history | length == 0 %}
+        <tr><td colspan="3" class="empty">포인트 내역이 없습니다.</td></tr>
+        {% endif %}
+        {% for h in point_history %}
+        <tr>
+          <td>{{ h.reason }}</td>
+          <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
+          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock content %}

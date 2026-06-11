@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }}{% endblock title %}
+{% block content %}
+<p class="breadcrumb"><a href="/board/{{ board.slug }}">&larr; {{ board.name }}</a></p>
+
+{% if post.is_draft %}<p class="error">📝 임시저장 상태의 글입니다. 수정 화면에서 "등록하기"를 눌러야 공개됩니다.</p>{% endif %}
+<article class="post">
+  <h1>
+    {% if post.is_notice %}<span class="badge">공지</span>{% endif %}
+    {% if post.category %}<span class="cat-badge">{{ post.category }}</span>{% endif %}
+    {% if post.is_secret %}🔒 {% endif %}{{ post.title }}
+  </h1>
+  <div class="post-meta">
+    <span>{% if post.avatar %}<img class="avatar" src="/uploads/{{ post.avatar }}" alt="">{% endif %}{{ post.nickname }}</span>
+    <span>{{ post.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+    {% if post.updated_at %}<span>(수정: {{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}
+    <span>조회 {{ post.hit }}</span>
+  </div>
+  <div class="post-content">{{ post.content | safe }}</div>
+
+  {% if attachments | length > 0 %}
+  <div class="attachments">
+    <strong>첨부파일</strong>
+    {% if not can_download %}<span class="date">(다운로드는 레벨 {{ board.download_level }} 이상)</span>{% endif %}
+    {% if board.point_download > 0 %}<span class="date">(다운로드당 {{ board.point_download }}포인트 차감)</span>{% endif %}
+    <ul>
+      {% for a in attachments %}
+      <li><a href="/attachment/{{ a.id }}">{{ a.filename }}</a> <span class="date">({{ a.size }} bytes)</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</article>
+
+<div class="vote-bar">
+  {% if user and user.id != post.user_id %}
+  <form method="post" action="/post/{{ post.id }}/vote" class="inline">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="value" value="1">
+    <button type="submit" class="btn {% if my_vote and my_vote == 1 %}btn-primary{% endif %}" {% if my_vote %}disabled{% endif %}>👍 추천 {{ post.likes }}</button>
+  </form>
+  <form method="post" action="/post/{{ post.id }}/vote" class="inline">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="value" value="-1">
+    <button type="submit" class="btn {% if my_vote and my_vote == -1 %}btn-danger{% endif %}" {% if my_vote %}disabled{% endif %}>👎 비추천 {{ post.dislikes }}</button>
+  </form>
+  {% else %}
+  <span class="btn" style="cursor:default">👍 {{ post.likes }} · 👎 {{ post.dislikes }}</span>
+  {% endif %}
+  {% if user %}
+  <form method="post" action="/post/{{ post.id }}/scrap" class="inline">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn {% if scrapped %}btn-primary{% endif %}">{% if scrapped %}★ 스크랩됨{% else %}☆ 스크랩{% endif %}</button>
+  </form>
+  <details class="report-box">
+    <summary class="btn">🚨 신고</summary>
+    <form method="post" action="/post/{{ post.id }}/report" class="form report-form">
+      {% include "partials/csrf.html" %}
+      <input type="text" name="reason" required placeholder="신고 사유를 입력하세요">
+      <button type="submit" class="btn btn-danger btn-sm">신고하기</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+<div class="post-actions">
+  {% if user and user.level >= board.write_level %}
+  <a href="/board/{{ board.slug }}/write?reply_to={{ post.id }}" class="btn">↳ 답변글</a>
+  {% endif %}
+  {% if move_boards | length > 0 %}
+  <form method="post" action="/post/{{ post.id }}/move" class="inline move-form">
+    {% include "partials/csrf.html" %}
+    <select name="board_id">
+      {% for b in move_boards %}
+      <option value="{{ b.id }}" {% if b.id == board.id %}selected{% endif %}>{{ b.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm">이동</button>
+    <button type="submit" formaction="/post/{{ post.id }}/copy" class="btn btn-sm">복사</button>
+  </form>
+  {% endif %}
+</div>
+
+{% if can_edit %}
+<div class="post-actions">
+  <a href="/post/{{ post.id }}/edit" class="btn">수정</a>
+  <form method="post" action="/post/{{ post.id }}/delete" onsubmit="return confirm('정말 삭제하시겠습니까?');">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-danger">삭제</button>
+  </form>
+</div>
+{% endif %}
+
+{% if not post.user_id %}
+<details class="report-box">
+  <summary class="btn">비회원 글 삭제 (비밀번호)</summary>
+  <form method="post" action="/post/{{ post.id }}/guest-delete" class="form report-form"
+        onsubmit="return confirm('글을 삭제하시겠습니까?');">
+    {% include "partials/csrf.html" %}
+    <input type="password" name="password" required placeholder="작성 시 입력한 비밀번호">
+    <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+  </form>
+</details>
+{% endif %}
+
+<section class="comments" id="comments">
+  <h2>댓글 {{ comments | length }}개</h2>
+  {% if comment_error %}<p class="error">{{ comment_error }}</p>{% endif %}
+  {% for c in comments %}
+  <div class="comment" style="margin-left: {{ c.depth * 28 }}px" id="comment-{{ c.id }}">
+    {% if c.depth > 0 %}<span class="reply-arrow">↳</span>{% endif %}
+    <div class="comment-meta">
+      <span class="strong">{% if c.avatar %}<img class="avatar" src="/uploads/{{ c.avatar }}" alt="">{% endif %}{{ c.nickname }}</span>
+      {% if c.is_secret %}<span title="비밀댓글">🔒</span>{% endif %}
+      <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+      {% if user and (not c.user_id or user.id != c.user_id) %}
+      <form method="post" action="/comment/{{ c.id }}/like" class="inline">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn" style="color:var(--c-primary)">👍{% if c.likes > 0 %} {{ c.likes }}{% endif %}</button>
+      </form>
+      {% elif c.likes > 0 %}
+      <span class="date">👍 {{ c.likes }}</span>
+      {% endif %}
+      {% if can_comment %}
+      <a class="reply-link" href="/post/{{ post.id }}?reply={{ c.id }}#comment-form">답글</a>
+      {% endif %}
+      {% if user and (user.is_admin or (c.user_id and user.id == c.user_id)) %}
+      <form method="post" action="/comment/{{ c.id }}/delete" class="inline" onsubmit="return confirm('댓글을 삭제하시겠습니까? 하위 답글도 함께 삭제됩니다.');">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">삭제</button>
+      </form>
+      {% endif %}
+      {% if user and (not c.user_id or user.id != c.user_id) %}
+      <details class="report-box-sm">
+        <summary>신고</summary>
+        <form method="post" action="/comment/{{ c.id }}/report" class="inline report-form">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="reason" required placeholder="사유">
+          <button type="submit" class="link-btn">접수</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    <div class="comment-content">{{ c.content }}</div>
+  </div>
+  {% endfor %}
+
+  {% if can_comment or (not user and board.comment_level <= 1) %}
+  <form method="post" action="/post/{{ post.id }}/comment" class="comment-form" id="comment-form">
+    {% include "partials/csrf.html" %}
+    {% if reply_id %}
+    <p class="replying">↳ <strong>{{ reply_nick }}</strong>님의 댓글에 답글 작성 중
+      <a href="/post/{{ post.id }}#comment-form">(취소)</a></p>
+    <input type="hidden" name="parent_id" value="{{ reply_id }}">
+    {% endif %}
+    {% if not user %}
+    <div class="level-grid">
+      <label>이름 <input type="text" name="guest_name" required maxlength="20"></label>
+      <label>비밀번호 <input type="password" name="guest_password" required minlength="4"></label>
+      <label>자동등록 방지: <strong>{{ captcha_q }}</strong> = ?
+        <input type="text" name="captcha" required inputmode="numeric" autocomplete="off"></label>
+    </div>
+    {% endif %}
+    <textarea name="content" rows="3" required placeholder="댓글을 입력하세요"></textarea>
+    <label class="checkbox" style="font-size:13px">
+      <input type="checkbox" name="is_secret" value="1"> 🔒 비밀댓글 (글 작성자와 관리자만 열람)
+    </label>
+    <button type="submit" class="btn btn-primary">{% if reply_id %}답글 등록{% else %}댓글 등록{% endif %}</button>
+  </form>
+  {% elif user %}
+  <p class="empty">댓글을 쓰려면 레벨 {{ board.comment_level }} 이상이 필요합니다.</p>
+  {% else %}
+  <p class="empty"><a href="/login">로그인</a> 후 댓글을 쓸 수 있습니다.</p>
+  {% endif %}
+</section>
+{% endblock content %}

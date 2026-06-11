@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}회원 메일 발송{% endblock title %}
+{% block content %}
+<h1>회원 메일 발송</h1>
+{% include "admin/_nav.html" %}
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
+
+{% if not smtp_configured %}
+<p class="error">SMTP가 설정되지 않았습니다. 서버 실행 시 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM 환경변수를 지정하세요.</p>
+{% endif %}
+
+<form method="post" action="/admin/mail" class="form">
+  {% include "partials/csrf.html" %}
+  <label>받는 사람
+    <select name="target">
+      <option value="all">전체 회원 (이메일 등록자 {{ members | length }}명)</option>
+      {% for m in members %}
+      <option value="{{ m.id }}">{{ m.nickname }} &lt;{{ m.email }}&gt;</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>제목 <input type="text" name="subject" required></label>
+  <label>내용 <textarea name="body" rows="10" required></textarea></label>
+  <button type="submit" class="btn btn-primary" {% if not smtp_configured %}disabled{% endif %}>발송하기</button>
+</form>
+{% endblock content %}

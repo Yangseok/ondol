@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}관리자{% endblock title %}
+{% block content %}
+<h1>관리자 대시보드</h1>
+{% include "admin/_nav.html" %}
+<div class="stats">
+  <div class="stat"><div class="stat-num">{{ stat_members }}</div><div class="stat-label">회원</div></div>
+  <div class="stat"><div class="stat-num">{{ stat_boards }}</div><div class="stat-label">게시판</div></div>
+  <div class="stat"><div class="stat-num">{{ stat_posts }}</div><div class="stat-label">게시물</div></div>
+  <div class="stat"><div class="stat-num">{{ stat_comments }}</div><div class="stat-label">댓글</div></div>
+</div>
+
+<h2>방문자 통계</h2>
+<div class="stats">
+  <div class="stat"><div class="stat-num">{{ visitors_today }}</div><div class="stat-label">오늘</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_yesterday }}</div><div class="stat-label">어제</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_total }}</div><div class="stat-label">전체</div></div>
+</div>
+{% if visitors_week | length > 0 %}
+<table class="list-table" style="max-width:360px; margin-top:12px">
+  <thead><tr><th>날짜</th><th class="num">방문자</th></tr></thead>
+  <tbody>
+    {% for d in visitors_week %}
+    <tr><td>{{ d.day }}</td><td class="num">{{ d.cnt }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock content %}
