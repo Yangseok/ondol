@@ -11,8 +11,10 @@
     <div class="avatar-row">
       {% if me.avatar %}<img class="avatar-lg" src="/uploads/{{ me.avatar }}" alt="">{% else %}<span class="no-thumb">없음</span>{% endif %}
       <form method="post" action="/profile/avatar?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="inline">
-        <input type="file" name="avatar" accept="image/*" required>
-        <button type="submit" class="btn btn-sm">업로드 (2MB 이하)</button>
+        {# 파일 선택 즉시 업로드 — 아래 "수정하기"와는 별개 폼이므로 선택만 하고 두면 반영되지 않는 혼동 방지 #}
+        <input type="file" name="avatar" accept="image/*" required onchange="this.form.submit()">
+        <button type="submit" class="btn btn-sm">업로드</button>
+        <p class="desc" style="margin:4px 0 0">이미지를 선택하면 바로 업로드됩니다 (8MB 이하)</p>
       </form>
     </div>
 

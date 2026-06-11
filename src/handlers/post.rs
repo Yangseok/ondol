@@ -932,21 +932,46 @@ pub async fn vote(
         .filter(post_votes::Column::UserId.eq(u.id))
         .one(&state.db)
         .await?;
-    if already.is_none() {
-        post_votes::ActiveModel {
-            post_id: Set(id),
-            user_id: Set(u.id),
-            value: Set(value),
-            ..Default::default()
-        }
-        .insert(&state.db)
-        .await?;
-        let col = if value > 0 { posts::Column::Likes } else { posts::Column::Dislikes };
+
+    let inc = |col: posts::Column| {
         posts::Entity::update_many()
             .col_expr(col, Expr::col(col).add(1))
             .filter(posts::Column::Id.eq(id))
-            .exec(&state.db)
+    };
+    let dec = |col: posts::Column| {
+        posts::Entity::update_many()
+            .col_expr(col, Expr::col(col).sub(1))
+            .filter(posts::Column::Id.eq(id))
+    };
+    let col_of = |v: i64| if v > 0 { posts::Column::Likes } else { posts::Column::Dislikes };
+
+    match already {
+        // 첫 투표
+        None => {
+            post_votes::ActiveModel {
+                post_id: Set(id),
+                user_id: Set(u.id),
+                value: Set(value),
+                ..Default::default()
+            }
+            .insert(&state.db)
             .await?;
+            inc(col_of(value)).exec(&state.db).await?;
+        }
+        // 같은 버튼 다시 누름 → 투표 취소
+        Some(v) if v.value == value => {
+            post_votes::Entity::delete_by_id(v.id).exec(&state.db).await?;
+            dec(col_of(value)).exec(&state.db).await?;
+        }
+        // 다른 버튼 누름 → 추천↔비추천 변경
+        Some(v) => {
+            let old = v.value;
+            let mut am: post_votes::ActiveModel = v.into();
+            am.value = Set(value);
+            am.update(&state.db).await?;
+            dec(col_of(old)).exec(&state.db).await?;
+            inc(col_of(value)).exec(&state.db).await?;
+        }
     }
     Ok(Redirect::to(&format!("/post/{}", id)))
 }

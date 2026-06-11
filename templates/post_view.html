@@ -37,12 +37,14 @@
   <form method="post" action="/post/{{ post.id }}/vote" class="inline">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="1">
-    <button type="submit" class="btn {% if my_vote and my_vote == 1 %}btn-primary{% endif %}" {% if my_vote %}disabled{% endif %}>👍 추천 {{ post.likes }}</button>
+    <button type="submit" class="btn {% if my_vote and my_vote == 1 %}btn-primary{% endif %}"
+            title="{% if my_vote and my_vote == 1 %}다시 누르면 추천 취소{% elif my_vote %}비추천에서 추천으로 변경{% else %}추천{% endif %}">👍 추천 {{ post.likes }}</button>
   </form>
   <form method="post" action="/post/{{ post.id }}/vote" class="inline">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="-1">
-    <button type="submit" class="btn {% if my_vote and my_vote == -1 %}btn-danger{% endif %}" {% if my_vote %}disabled{% endif %}>👎 비추천 {{ post.dislikes }}</button>
+    <button type="submit" class="btn {% if my_vote and my_vote == -1 %}btn-danger{% endif %}"
+            title="{% if my_vote and my_vote == -1 %}다시 누르면 비추천 취소{% elif my_vote %}추천에서 비추천으로 변경{% else %}비추천{% endif %}">👎 비추천 {{ post.dislikes }}</button>
   </form>
   {% else %}
   <span class="btn" style="cursor:default">👍 {{ post.likes }} · 👎 {{ post.dislikes }}</span>

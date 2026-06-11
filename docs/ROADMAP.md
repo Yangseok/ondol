@@ -64,6 +64,18 @@
 - [ ] 소셜 로그인 — 카카오/네이버/구글 OAuth 앱 키 발급 등 외부 설정이 선행되어야 함
 - [ ] 백업/복원 — `pg_dump`/`pg_restore` 운영 절차로 대체 권장 (앱 내 구현은 비권장)
 
+## Phase 6 — 분산 배포(다중 인스턴스) 준비 (← 다음 작업, D-024)
+
+세션은 PostgreSQL 공유(D-017)라 sticky session 불필요. 업로드 파일은 **NFS 마운트로 결정**(코드 수정 없음, 운영에서 `UPLOAD_DIR`을 마운트 경로로 지정).
+
+- [ ] 스케줄러 중복 실행 방지 — `maintenance::run`을 PostgreSQL advisory lock(`pg_try_advisory_lock`)으로 감싸 1개 인스턴스만 실행
+- [ ] DB 부트스트랩 경합 방지 — `db::init`도 advisory lock으로 보호 (동시 기동 시 시드 중복 차단)
+- [ ] 클라이언트 IP 복원 — 신뢰 프록시(.env `TRUSTED_PROXIES`) 설정 시 `X-Forwarded-For`에서 실제 IP 추출, 미설정 시 기존 ConnectInfo (IP 차단/관리자 IP 제한/방문자 통계에 적용)
+- [ ] 헬스체크 엔드포인트 — `GET /health` (DB ping 포함, LB 헬스체크용)
+- [ ] graceful shutdown — SIGTERM 시 처리 중 요청 완료 후 종료 (`with_graceful_shutdown`)
+- [ ] DB 풀 크기 설정화 — .env `DB_MAX_CONNECTIONS` (인스턴스 수 × 풀 ≤ PG max_connections 관리)
+- [ ] 프록시 뒤 HTTPS — `SESSION_SECURE=1` 설정 시 `with_secure(true)` 적용
+
 ## 메모
 
 - 우선순위 근거: Phase 1은 보안 부채, Phase 2는 스키마 전제 조건이라 뒤로 미루면 재작업 비용이 커짐

@@ -100,6 +100,30 @@ h2 { font-size: 17px; margin: 28px 0 10px; }
 .post-meta span { margin-right: 12px; }
 .post-content { padding: 20px 4px; word-break: break-word; min-height: 120px; }
 .post-content img { max-width: 100%; height: auto; }
+/* 웹 에디터(Toast UI)로 작성된 콘텐츠 표시용 (테이블/헤딩/코드블럭/인용 등) */
+.post-content h1 { font-size: 24px; margin: 22px 0 10px; border-bottom: 1px solid var(--c-border-light); padding-bottom: 6px; }
+.post-content h2 { font-size: 20px; margin: 20px 0 8px; border-bottom: 1px solid var(--c-border-light); padding-bottom: 4px; }
+.post-content h3 { font-size: 17px; margin: 16px 0 6px; }
+.post-content h4, .post-content h5, .post-content h6 { font-size: 15px; margin: 12px 0 4px; }
+.post-content table { border-collapse: collapse; margin: 12px 0; width: auto; max-width: 100%; }
+.post-content th, .post-content td { border: 1px solid var(--c-border); padding: 7px 12px; }
+.post-content thead th { background: var(--c-thead); font-weight: 600; }
+.post-content pre {
+  background: var(--c-thead); border: 1px solid var(--c-border-light); border-radius: 6px;
+  padding: 12px 14px; overflow-x: auto; font-size: 13px; line-height: 1.5; margin: 12px 0;
+}
+.post-content code {
+  background: var(--c-thead); border-radius: 3px; padding: 1px 5px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.92em;
+}
+.post-content pre code { background: none; border: none; padding: 0; }
+.post-content blockquote {
+  margin: 12px 0; padding: 4px 14px; border-left: 4px solid var(--c-border);
+  color: var(--c-muted);
+}
+.post-content ul, .post-content ol { padding-left: 24px; margin: 8px 0; }
+.post-content hr { border: none; border-top: 1px solid var(--c-border-light); margin: 16px 0; }
+.post-content p { margin: 8px 0; }
 .post-actions { display: flex; gap: 8px; margin: 8px 0 20px; }
 .breadcrumb { font-size: 13px; }
 

@@ -143,13 +143,15 @@
 - **날짜**: 2026-06-11
 - **공지 고정글**: `posts.is_notice`. 게시판 관리 권한자(전체/부관리자)만 지정. 목록에서 페이지와 무관하게 항상 상단 별도 표시(메인 목록에서는 제외)
 - **비밀글**: `posts.is_secret`. 작성자/게시판 관리 권한자만 열람, 그 외는 목록으로 안내 리다이렉트. 검색(q) 시 비밀글은 결과에서 제외해 제목/본문 유출 방지
-- **추천/비추천**: `post_votes`(UNIQUE post+user) + `posts.likes/dislikes` 비정규화 카운터. 1인 1회, 본인 글 불가, 변경 불가
+- **추천/비추천**: `post_votes`(UNIQUE post+user) + `posts.likes/dislikes` 비정규화 카운터. 1인 1회, 본인 글 불가
+  - *(2026-06-12 변경)* 사용 검토 피드백으로 **변경/취소 허용**: 다른 버튼 → 전환(카운터 이동), 같은 버튼 재클릭 → 취소
 - **비밀번호 재설정**: `password_resets`(uuid 토큰 PK, 1시간 만료, 1회용). 계정 존재 여부와 무관하게 동일 안내(계정 탐색 방지). SMTP 미설정 시 기능 비활성 안내
 - **페이지 관리**: `pages`(slug, Toast UI 편집, ammonia 정화) → `/page/{slug}`. 메뉴 관리에서 연결
 - **스크랩**: `scraps`(UNIQUE user+post), 토글 방식, `/scraps` 목록
 - **신고**: `reports`(post_id/comment_id 택1), 관리자 신고함에서 처리 완료 표시. 삭제는 기존 글/댓글 삭제 기능 활용
 - **쪽지**: `messages`. 받은/보낸 쪽지함, 읽음 처리, 헤더 미읽음 배지(알림과 별도). 실시간 아님(새로고침 기반)
-- **프로필 이미지**: `users.avatar`(uploads/ 저장, 2MB, 이미지 확장자만). 글/댓글 작성자 옆 표시
+- **프로필 이미지**: `users.avatar`(uploads/ 저장, 이미지 확장자만). 글/댓글 작성자 옆 표시
+  - *(2026-06-12 변경)* 제한 2MB→**8MB** (폰 사진 대응), 실패 시 조용히 무시하던 것을 **사유 메시지 표시**로 수정 (type/size/none)
 - **환경설정**: site_settings 확장(site_name/site_description/footer_text). page_context가 일괄 로드해 `site` 객체로 전 템플릿 제공
 - **보류**: 비회원 글쓰기 — 캡차 없이는 스팸 통로라 Phase 4(캡차)와 함께 구현하기로 함
 
@@ -191,10 +193,18 @@
 - **글 복사**: 관리 권한자, 단일 글 + 첨부파일(물리 파일을 새 이름으로 복사해 독립 삭제 가능). 댓글은 복사하지 않음
 - **일괄 삭제**: `/admin/posts` 게시판별 체크박스(최대 100건 표시). 다중 값 폼 파싱은 `axum-extra::Form`(serde_html_form) 사용 — axum 기본 Form은 `Vec<i64>` 미지원
 
+## D-024: 분산 배포 전략 — 업로드는 NFS, 앱 수정 항목은 Phase 6
+
+- **날짜**: 2026-06-12
+- **결정**:
+  - **업로드 파일은 NFS 마운트로 공유** — 코드 수정 없이 운영에서 `UPLOAD_DIR`을 마운트 경로로 지정. S3 전환(D-009 추후안)은 NFS가 한계에 달할 때 재검토
+  - 세션은 이미 PostgreSQL 공유(D-017)라 sticky session 불필요 — LB는 단순 라운드로빈 가능
+  - 나머지 멀티 인스턴스 필수 작업(스케줄러/부트스트랩 advisory lock, X-Forwarded-For, 헬스체크, graceful shutdown, 풀 크기/secure cookie 설정화)은 **ROADMAP Phase 6**으로 등재
+- **이유**: NFS는 현 규모에서 충분하고 즉시 적용 가능. 앱 쪽 위험 요소는 중복 실행(데이터 정합성)과 IP 오인(차단 오작동)이 가장 크므로 Phase 6 최우선 항목으로 배치
+
 ## 미해결 과제 (결정 대기)
 
-- 리버스 프록시 뒤 배포 시 IP 차단의 X-Forwarded-For 처리 (D-021 주의사항)
-- 다중 인스턴스 배포 시 스케줄러 중복 실행 방지 (D-023 — pg advisory lock 도입)
+- ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → **ROADMAP Phase 6으로 이동** (D-024)
 - 산술 캡차 → 이미지 캡차/Turnstile 교체 여부 (D-021)
 - 대량 메일 발송 큐/비동기화 (D-013 추후 과제)
 - 관리자 초기 비밀번호(admin123) 변경 정책

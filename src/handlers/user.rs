@@ -268,7 +268,17 @@ fn current_user_view(u: &users::Model) -> crate::auth::CurrentUser {
     }
 }
 
-pub async fn profile_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+#[derive(Deserialize)]
+pub struct ProfileParams {
+    pub error: Option<String>,
+    pub msg: Option<String>,
+}
+
+pub async fn profile_form(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<ProfileParams>,
+) -> Result<Response> {
     let Some(u) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
@@ -276,7 +286,18 @@ pub async fn profile_form(State(state): State<AppState>, session: Session) -> Re
         .one(&state.db)
         .await?
         .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
-    profile_page(&state, &session, me, "", "").await
+    // 아바타 업로드 실패 사유 표시 (이전에는 조용히 실패해 "등록 안 됨"으로 보였음)
+    let error = match params.error.as_deref() {
+        Some("avatar_type") => "이미지 파일(jpg/jpeg/png/gif/webp)만 업로드할 수 있습니다.",
+        Some("avatar_size") => "이미지가 너무 큽니다. 8MB 이하로 올려 주세요.",
+        Some("avatar_none") => "업로드할 파일이 전달되지 않았습니다. 파일을 선택한 뒤 업로드를 눌러 주세요.",
+        _ => "",
+    };
+    let message = match params.msg.as_deref() {
+        Some("avatar") => "프로필 이미지가 등록되었습니다.",
+        _ => "",
+    };
+    profile_page(&state, &session, me, error, message).await
 }
 
 pub async fn profile_update(
@@ -516,11 +537,14 @@ pub async fn avatar_upload(
         }
     }
     let Some((filename, bytes)) = data else {
-        return Ok(Redirect::to("/profile"));
+        return Ok(Redirect::to("/profile?error=avatar_none"));
     };
     let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
-    if !["jpg", "jpeg", "png", "gif", "webp"].contains(&ext.as_str()) || bytes.len() > 2 * 1024 * 1024 {
-        return Ok(Redirect::to("/profile"));
+    if !["jpg", "jpeg", "png", "gif", "webp"].contains(&ext.as_str()) {
+        return Ok(Redirect::to("/profile?error=avatar_type"));
+    }
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Ok(Redirect::to("/profile?error=avatar_size"));
     }
     tokio::fs::create_dir_all(&state.config.upload_dir).await.map_err(anyhow::Error::from)?;
     let stored = format!("avatar-{}.{}", uuid::Uuid::new_v4(), ext);
@@ -537,7 +561,7 @@ pub async fn avatar_upload(
             let _ = tokio::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(&old)).await;
         }
     }
-    Ok(Redirect::to("/profile"))
+    Ok(Redirect::to("/profile?msg=avatar"))
 }
 
 // ----- 이메일 인증 (D-022) -----
