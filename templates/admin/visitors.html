@@ -5,6 +5,14 @@
 {% include "admin/_nav.html" %}
 <p class="desc">방문자는 세션당 하루 1회 기록됩니다. IP는 신뢰 프록시(TRUSTED_PROXIES) 설정 시 X-Forwarded-For에서 복원된 실 IP입니다.</p>
 
+<p>
+  <button type="button" class="btn btn-sm chart-btn btn-primary" data-chart="total">일별 방문자 추이</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="device">기기 분포 추이</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="os">운영체제 분포 추이</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="browser">브라우저 분포 추이</button>
+</p>
+<div style="position:relative; height:300px; margin-bottom:24px"><canvas id="visitor-chart"></canvas></div>
+
 <div class="profile-grid">
   <div>
     <h2>최근 30일 일별 방문자</h2>
@@ -66,4 +74,46 @@
     {% endfor %}
   </tbody>
 </table>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script>
+  // 최근 30일 집계 (서버에서 내려준 JSON — visitors_page 핸들러 참고)
+  const DATA = {{ chart_data | json_encode() | safe }};
+  const PALETTE = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2', '#edc948', '#b07aa1', '#9c755f', '#bab0ac'];
+  const labels = DATA.days.map(d => d.slice(5));  // "MM-DD"
+  Chart.defaults.color = getComputedStyle(document.body).color;  // 다크 테마 호환
+
+  let chart = null;
+  function chartOptions(stacked) {
+    return {
+      responsive: true,
+      maintainAspectRatio: false,
+      scales: {
+        x: { stacked },
+        y: { stacked, beginAtZero: true, ticks: { precision: 0 } }
+      }
+    };
+  }
+  function render(kind, btn) {
+    document.querySelectorAll('.chart-btn').forEach(b => b.classList.remove('btn-primary'));
+    btn.classList.add('btn-primary');
+    if (chart) chart.destroy();
+    const el = document.getElementById('visitor-chart');
+    if (kind === 'total') {
+      chart = new Chart(el, {
+        type: 'line',
+        data: { labels, datasets: [{ label: '방문자', data: DATA.total, borderColor: PALETTE[0], backgroundColor: PALETTE[0] + '33', fill: true, tension: 0.3 }] },
+        options: chartOptions(false)
+      });
+    } else {
+      // 기기/OS/브라우저: 일별 누적 막대 (합계가 많은 순으로 정렬해 색을 고정)
+      const entries = Object.entries(DATA[kind])
+        .sort((a, b) => b[1].reduce((s, v) => s + v, 0) - a[1].reduce((s, v) => s + v, 0));
+      const datasets = entries.map(([name, arr], i) => ({ label: name, data: arr, backgroundColor: PALETTE[i % PALETTE.length] }));
+      chart = new Chart(el, { type: 'bar', data: { labels, datasets }, options: chartOptions(true) });
+    }
+  }
+  document.querySelectorAll('.chart-btn').forEach(b => b.addEventListener('click', () => render(b.dataset.chart, b)));
+  render('total', document.querySelector('.chart-btn'));
+</script>
 {% endblock content %}

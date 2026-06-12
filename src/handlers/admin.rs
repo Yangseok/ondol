@@ -329,12 +329,45 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
         v
     };
 
+    // 그래프 데이터 (D-029): 최근 30일을 일별 × (전체/기기/OS/브라우저)로 집계해
+    // JSON으로 내려주고, 템플릿의 Chart.js가 버튼 전환으로 그린다 (페이지 이동 없음)
+    let day_rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT visit_date::text, user_agent FROM visitor_log WHERE visit_date > CURRENT_DATE - 30 LIMIT 20000",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let today = chrono::Utc::now().date_naive();
+    let days: Vec<String> = (0..30)
+        .rev()
+        .map(|i| (today - chrono::Duration::days(i)).format("%Y-%m-%d").to_string())
+        .collect();
+    let day_idx: std::collections::HashMap<&str, usize> =
+        days.iter().enumerate().map(|(i, d)| (d.as_str(), i)).collect();
+    let mut total = vec![0i64; days.len()];
+    let mut by_device: std::collections::HashMap<&'static str, Vec<i64>> = Default::default();
+    let mut by_os: std::collections::HashMap<&'static str, Vec<i64>> = Default::default();
+    let mut by_browser: std::collections::HashMap<&'static str, Vec<i64>> = Default::default();
+    let len = days.len();
+    for (date, ua) in &day_rows {
+        let Some(&i) = day_idx.get(date.as_str()) else { continue };
+        total[i] += 1;
+        let (b, o, d) = parse_user_agent(ua);
+        by_device.entry(d).or_insert_with(|| vec![0; len])[i] += 1;
+        by_os.entry(o).or_insert_with(|| vec![0; len])[i] += 1;
+        by_browser.entry(b).or_insert_with(|| vec![0; len])[i] += 1;
+    }
+    let chart_data = serde_json::json!({
+        "days": days, "total": total,
+        "device": by_device, "os": by_os, "browser": by_browser,
+    });
+
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("recent", &recent);
     ctx.insert("daily", &daily);
     ctx.insert("browser_stats", &sorted_desc(browser_cnt));
     ctx.insert("os_stats", &sorted_desc(os_cnt));
     ctx.insert("device_stats", &sorted_desc(device_cnt));
+    ctx.insert("chart_data", &chart_data);
     Ok(render(&state, "admin/visitors.html", &ctx)?.into_response())
 }
 
