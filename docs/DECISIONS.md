@@ -260,6 +260,30 @@
   - **브라우저/OS 분류는 표시 시점에 서버에서 간이 파싱**(`parse_user_agent` — Edge/Opera/Samsung/Whale/Chrome/Firefox/Safari/IE/봇 + Windows/Android/iOS/macOS/Linux). 원본 UA는 그대로 저장하므로 분류 로직을 바꿔도 과거 데이터에 소급 적용됨
 - **대안**: UA 파싱 크레이트(woothee 등) — 의존성 추가 대비 이득이 작아 직접 분류(뼈대 프로젝트의 의존성 최소화, D-026). 정밀 분석이 필요하면 그때 교체
 
+## D-030: 뼈대-파생 사이트 관리 전략 — 업스트림 머지 모델
+
+- **날짜**: 2026-06-12 (사용자 채택)
+- **결정**:
+  - 뼈대 저장소(원격: NAS)가 **업스트림**. 파생 사이트는 뼈대를 clone해 자체 저장소로 시작하고 `git remote add upstream <뼈대>`를 건다
+  - 뼈대는 **태그(v0.x)로 릴리스**하고 CHANGELOG를 유지. 파생 사이트는 태그 단위로 `git merge`해 개선/보안 수정을 받는다 (보안 수정은 즉시, 기능은 분기별)
+  - **수정 영역 분리**: 파생 사이트는 templates(오버레이)/static/.env/site_settings/자기 크레이트만 수정. 코어(crates/rboard-core) 수정 금지 — 코어 수정이 필요하면 뼈대에 일반화해 반영 후 머지로 받는다
+  - 뼈대 README에 파생 사이트 목록(+기반 버전)을 유지 — 보안 수정 전파 체크리스트
+  - 파생 사이트는 `docs/SITE.md`에 기반 뼈대 버전과 차이점을 기록
+- **배포(단일 서버 다중 사이트)**: nginx 도메인별 vhost → 사이트별 포트(systemd 유닛), PostgreSQL 인스턴스 1개에 사이트별 DB 분리, 사이트별 .env/uploads. 배포 절차 = merge → `cargo build --release` → `systemctl restart` (graceful shutdown + 기동 시 자동 마이그레이션)
+- **대안**: 템플릿 복사(동기화 불가, 보안 수정 전파 안 됨 — 기각), git submodule(앱 뼈대에 부적합 — 기각)
+
+## D-031: 워크스페이스 전환 — rboard-core 라이브러리 + 사이트 크레이트
+
+- **날짜**: 2026-06-12
+- **결정**: 파생 사이트가 4~5개를 넘을 전망이라 코어/사이트를 크레이트로 분리
+  - `crates/rboard-core`(라이브러리): 기존 src/ 전부. `run<S: SiteHooks>(site)`가 진입점, `core_router()`가 전체 라우트
+  - `sites/main`(bin, 패키지명 rboard): 레퍼런스 사이트. 워크스페이스 default-member라 루트 `cargo run` 그대로 동작
+  - **SiteHooks 트레이트** (확장 지점, 전부 기본 구현 있음): `name()`(배너), `routes()`(코어에 merge — 경로 중복 시 기동 패닉으로 즉시 발견), `init_db()`(코어 init과 같은 advisory lock 안), `hourly()`(maintenance와 같은 잠금 안 — 다중 인스턴스 1개만)
+  - **템플릿 오버레이**: `.env SITE_TEMPLATE_DIR` — 코어 템플릿(TEMPLATE_DIR, 기본 templates/) 로드 후 같은 상대 경로의 사이트 템플릿으로 덮어씀. 파생 사이트는 바꿀 파일만 둔다. `STATIC_DIR`도 설정화
+  - **의존성 재노출**: rboard-core가 axum/sea_orm/sqlx/tera/tokio/anyhow/chrono/serde를 `pub use` — 사이트가 자체 버전을 추가해 타입 불일치 나는 것을 차단. 사이트는 `rboard_core::axum::...`으로 사용
+- **이유**: 업스트림 머지(D-030)만으로는 사이트 수가 늘수록 코어 충돌 위험 증가. 크레이트 경계가 "코어 수정 금지" 규칙을 컴파일러 수준에서 강제한다
+- **검증**: 기본 사이트 부팅/홈/헬스 200, login.html 오버레이 반영(다른 템플릿은 코어 유지), 커스텀 사이트로 4개 훅 전부 동작 확인(배너 이름, /site-test 라우트, site_test_marker 테이블, hourly 출력)
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

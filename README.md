@@ -2,7 +2,17 @@
 
 Axum + **PostgreSQL** + SeaORM/sqlx 하이브리드 + Tera 템플릿 기반의 한국형 게시판 CMS입니다.
 
+**이 저장소는 여러 파생 서비스의 뼈대(베이스 스켈레톤)입니다** — 구조는
+`crates/rboard-core`(코어 라이브러리) + `sites/main`(레퍼런스 사이트) 워크스페이스이며,
+파생 사이트 제작·머지·배포 절차는 [docs/DERIVED-SITES.md](docs/DERIVED-SITES.md)를 따릅니다.
+
 > 상세 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 기술 의사결정 이력은 [docs/DECISIONS.md](docs/DECISIONS.md) 참고.
+
+## 파생 사이트 목록 (보안 수정 시 전파 체크리스트 — D-030)
+
+| 사이트 | 저장소 | 기반 버전 |
+|---|---|---|
+| (아직 없음) | | |
 
 ## 실행
 

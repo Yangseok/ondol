@@ -1,0 +1,10 @@
+[package]
+name = "rboard"
+version = "0.1.0"
+edition = "2021"
+description = "rBoard 레퍼런스 사이트 — 파생 사이트는 이 크레이트를 본보기로 만든다 (D-031)"
+
+[dependencies]
+rboard-core = { path = "../../crates/rboard-core" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+anyhow = "1"

@@ -2055,6 +2055,15 @@ dependencies = [
 name = "rboard"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "rboard-core",
+ "tokio",
+]
+
+[[package]]
+name = "rboard-core"
+version = "0.1.0"
+dependencies = [
  "ammonia",
  "anyhow",
  "axum",

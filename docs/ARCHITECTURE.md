@@ -5,6 +5,7 @@
 >
 > **이 저장소는 여러 서비스의 뼈대(베이스 스켈레톤)로 쓰인다 (D-026)** — 파생 서비스가 복제해 시작하는
 > 기반이므로, 서비스 특화 하드코딩을 피하고 설정·확장 지점으로 일반화한다.
+> 파생 사이트 제작·머지·배포 절차는 [DERIVED-SITES.md](DERIVED-SITES.md) 참고 (D-030/D-031).
 
 ## 스택 한눈에
 
@@ -35,11 +36,16 @@
       └─ Tera 렌더 (handlers::render) → Html 응답 또는 Redirect(303)
 ```
 
-## 디렉터리
+## 디렉터리 (D-031: 워크스페이스 — 코어 라이브러리 + 사이트 크레이트)
 
 ```
+Cargo.toml         워크스페이스 (default-member = sites/main → 루트 cargo run 그대로)
+sites/main/        레퍼런스 사이트 (bin "rboard") — SiteHooks 확장 예시 주석 포함
+crates/rboard-core/  뼈대 라이브러리 (아래 src/ = crates/rboard-core/src/)
 src/
-  main.rs          라우팅, AppState{db, pool, tera, config}, DB 연결
+  lib.rs           pub run<S: SiteHooks>() 진입점, core_router(), AppState,
+                   SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
+                   주요 의존성 재노출(axum/sea_orm/...)
   config.rs        .env/환경변수 → Config (D-015)
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()

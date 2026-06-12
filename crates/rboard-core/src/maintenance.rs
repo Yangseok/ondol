@@ -10,7 +10,8 @@ const LOCK_MAINTENANCE: i64 = 727_002;
 
 /// 다중 인스턴스 안전 진입점: pg_try_advisory_lock을 잡은 인스턴스만 run()을 수행한다.
 /// advisory lock은 커넥션(세션) 단위이므로 잠금/해제를 같은 커넥션에서 수행해야 한다.
-pub async fn run_locked(state: &AppState) -> anyhow::Result<()> {
+/// 사이트 전용 hourly 훅(D-031)도 같은 잠금 안에서 이어서 실행한다.
+pub async fn run_locked<S: crate::SiteHooks>(state: &AppState, site: &S) -> anyhow::Result<()> {
     let mut conn = state.pool.acquire().await?;
     let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
         .bind(LOCK_MAINTENANCE)
@@ -19,7 +20,10 @@ pub async fn run_locked(state: &AppState) -> anyhow::Result<()> {
     if !got {
         return Ok(()); // 다른 인스턴스가 실행 중 — 이번 주기는 건너뜀
     }
-    let result = run(state).await;
+    let result = match run(state).await {
+        Ok(()) => site.hourly(state).await,
+        Err(e) => Err(e),
+    };
     let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(LOCK_MAINTENANCE)
         .execute(&mut *conn)

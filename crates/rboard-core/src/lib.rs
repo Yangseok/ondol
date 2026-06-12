@@ -1,14 +1,31 @@
-mod auth;
-mod config;
-mod db;
-mod entities;
-mod error;
-mod handlers;
-mod mail;
-mod maintenance;
-mod points;
-mod security;
+//! rBoard 코어 (D-026/D-031): 여러 파생 사이트가 공유하는 뼈대 라이브러리.
+//! 파생 사이트(bin 크레이트)는 `SiteHooks`를 구현해 `run()`에 넘기는 것으로 시작한다.
+//! 확장 방법은 docs/DERIVED-SITES.md 참고.
 
+// 파생 사이트가 코어와 동일한 버전의 의존성을 쓰도록 재노출 (D-031).
+// 사이트 크레이트는 `rboard_core::axum::...`처럼 사용 — 버전 불일치(타입 충돌)를 원천 차단한다.
+pub use anyhow;
+pub use axum;
+pub use chrono;
+pub use sea_orm;
+pub use serde;
+pub use serde_json;
+pub use sqlx;
+pub use tera;
+pub use tokio;
+
+pub mod auth;
+pub mod config;
+pub mod db;
+pub mod entities;
+pub mod error;
+pub mod handlers;
+pub mod mail;
+pub mod maintenance;
+pub mod points;
+pub mod security;
+
+use std::future::Future;
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
@@ -33,8 +50,77 @@ pub struct AppState {
     pub config: config::Config,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
+/// 필요한 것만 골라 재정의한다. 코어 파일을 수정하지 않는 것이 원칙 — 코어 수정이
+/// 필요해 보이면 뼈대(업스트림)에 일반화해 반영한 뒤 머지로 받는다 (D-030).
+pub trait SiteHooks: Send + Sync + Sized + 'static {
+    /// 기동 배너 등에 쓰는 사이트 이름
+    fn name(&self) -> &'static str {
+        "rBoard"
+    }
+
+    /// 사이트 전용 라우트 — 코어 라우터에 merge된다.
+    /// 코어와 같은 경로를 등록하면 기동 시 패닉(axum 중복 라우트)하므로 새 경로만 추가할 것.
+    fn routes(&self) -> Router<AppState> {
+        Router::new()
+    }
+
+    /// 코어 `db::init` 직후, 같은 advisory lock 안에서 실행되는 사이트 전용
+    /// 스키마/시드. 코어와 같은 방식(IF NOT EXISTS)으로 멱등하게 작성할 것.
+    fn init_db(&self, _db: &DatabaseConnection) -> impl Future<Output = anyhow::Result<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// 1시간 주기 유지보수 직후, 같은 advisory lock 안에서 실행되는 사이트 전용 작업
+    /// (다중 인스턴스에서도 1개 인스턴스만 실행됨)
+    fn hourly(&self, _state: &AppState) -> impl Future<Output = anyhow::Result<()>> + Send {
+        async { Ok(()) }
+    }
+}
+
+/// 아무 확장도 하지 않는 기본 사이트 — 레퍼런스 사이트(sites/main)가 사용
+pub struct DefaultSite;
+impl SiteHooks for DefaultSite {}
+
+/// 템플릿 로드 (D-031): 코어 템플릿(TEMPLATE_DIR)을 먼저 읽고,
+/// SITE_TEMPLATE_DIR이 있으면 같은 이름의 템플릿을 사이트 것으로 덮어쓴다(오버레이).
+/// 파생 사이트는 바꾸고 싶은 템플릿 파일만 사이트 디렉터리에 두면 된다.
+fn build_tera(config: &config::Config) -> anyhow::Result<Tera> {
+    let mut tera = Tera::new(&format!("{}/**/*.html", config.template_dir))?;
+    if let Some(site_dir) = &config.site_template_dir {
+        let base = std::path::Path::new(site_dir);
+        let mut files: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
+        collect_templates(base, base, &mut files)?;
+        let count = files.len();
+        tera.add_template_files(files)?;
+        println!("사이트 템플릿 오버레이: {site_dir} ({count}개)");
+    }
+    Ok(tera)
+}
+
+/// dir 아래 *.html 을 재귀 수집 — 템플릿 이름은 base 기준 상대 경로 (코어와 동일 규칙)
+fn collect_templates(
+    base: &std::path::Path,
+    dir: &std::path::Path,
+    out: &mut Vec<(std::path::PathBuf, Option<String>)>,
+) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_templates(base, &path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()) == Some("html") {
+            let name = path
+                .strip_prefix(base)?
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/");
+            out.push((path.clone(), Some(name)));
+        }
+    }
+    Ok(())
+}
+
+/// 서버 기동 진입점: 파생 사이트는 `rboard_core::run(MySite).await` 한 줄로 시작한다
+pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // .env 파일을 프로세스 환경변수로 로드 (파일이 없으면 시스템 환경변수만 사용)
     dotenvy::dotenv().ok();
     let config = config::Config::from_env();
@@ -47,6 +133,7 @@ async fn main() -> anyhow::Result<()> {
 
     // DB 부트스트랩 경합 방지 (D-025): 동시에 기동한 인스턴스 중 1개씩만 init을 수행
     // (advisory lock은 커넥션 단위이므로 같은 커넥션에서 잠금/해제)
+    // 사이트 전용 init_db도 같은 잠금 안에서 실행한다 (D-031)
     {
         const LOCK_DB_INIT: i64 = 727_001;
         let mut lock_conn = pool.acquire().await?;
@@ -54,7 +141,10 @@ async fn main() -> anyhow::Result<()> {
             .bind(LOCK_DB_INIT)
             .execute(&mut *lock_conn)
             .await?;
-        let init_result = db::init(&db).await;
+        let init_result = match db::init(&db).await {
+            Ok(()) => site.init_db(&db).await,
+            Err(e) => Err(e),
+        };
         let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
             .bind(LOCK_DB_INIT)
             .execute(&mut *lock_conn)
@@ -62,8 +152,9 @@ async fn main() -> anyhow::Result<()> {
         init_result?;
     }
 
-    let tera = Arc::new(Tera::new("templates/**/*.html")?);
+    let tera = Arc::new(build_tera(&config)?);
     let state = AppState { db, pool: pool.clone(), tera, config: config.clone() };
+    let site = Arc::new(site);
 
     // 세션을 PostgreSQL에 저장 (D-017): 서버를 재시작해도 로그인이 유지된다
     let session_store = PostgresStore::new(pool.clone());
@@ -92,18 +183,54 @@ async fn main() -> anyhow::Result<()> {
 
     // 백그라운드 유지보수 (D-023): 시작 직후 1회 + 1시간 주기 (휴면/탈퇴 유예/토큰 정리)
     // 다중 인스턴스에서는 advisory lock을 잡은 1개만 실행된다 (D-025)
+    // 사이트 전용 hourly 훅도 같은 잠금 안에서 이어서 실행한다 (D-031)
     let sched_state = state.clone();
+    let sched_site = site.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
             interval.tick().await;
-            if let Err(e) = maintenance::run_locked(&sched_state).await {
+            if let Err(e) = maintenance::run_locked(&sched_state, sched_site.as_ref()).await {
                 eprintln!("[maintenance] 오류: {e}");
             }
         }
     });
 
-    let app = Router::new()
+    let app = core_router()
+        // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
+        .merge(site.routes())
+        .nest_service("/static", ServeDir::new(&config.static_dir))
+        .nest_service("/uploads", ServeDir::new(&config.upload_dir))
+        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
+        .layer(axum::middleware::from_fn(security::csrf_protect))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
+        .layer(session_layer)
+        .layer(DefaultBodyLimit::max(config.max_body_bytes()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
+    println!(
+        "{} 실행 중: http://{} (업로드 한도 {}MB)",
+        site.name(),
+        config.bind_addr,
+        config.max_upload_mb
+    );
+    // IP 차단/통계를 위해 클라이언트 주소(ConnectInfo)를 함께 전달한다 (D-021)
+    // SIGTERM/Ctrl+C 시 처리 중인 요청을 마치고 종료한다 — 롤링 배포 시 요청 유실 방지 (D-025)
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
+    println!("{} 종료 완료", site.name());
+    Ok(())
+}
+
+/// 뼈대가 제공하는 전체 라우트 (게시판/회원/관리자/피드 등)
+fn core_router() -> Router<AppState> {
+    Router::new()
         .route("/", get(handlers::home::index))
         // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
         .route("/health", get(handlers::health))
@@ -256,31 +383,6 @@ async fn main() -> anyhow::Result<()> {
             "/admin/settings",
             get(handlers::admin::settings_form).post(handlers::admin::settings_update),
         )
-        .nest_service("/static", ServeDir::new("static"))
-        .nest_service("/uploads", ServeDir::new(&config.upload_dir))
-        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
-        .layer(axum::middleware::from_fn(security::csrf_protect))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
-        .layer(session_layer)
-        .layer(DefaultBodyLimit::max(config.max_body_bytes()))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
-        .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
-    println!(
-        "rBoard CMS 실행 중: http://{} (업로드 한도 {}MB)",
-        config.bind_addr, config.max_upload_mb
-    );
-    // IP 차단/통계를 위해 클라이언트 주소(ConnectInfo)를 함께 전달한다 (D-021)
-    // SIGTERM/Ctrl+C 시 처리 중인 요청을 마치고 종료한다 — 롤링 배포 시 요청 유실 방지 (D-025)
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await?;
-    println!("rBoard CMS 종료 완료");
-    Ok(())
 }
 
 /// Ctrl+C(SIGINT) 또는 SIGTERM(systemd/k8s 종료 신호)을 기다린다

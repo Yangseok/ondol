@@ -1,0 +1,95 @@
+# 파생 사이트 제작·운영 가이드 (D-030/D-031)
+
+rBoard는 여러 서비스의 뼈대(베이스 스켈레톤)다. 이 문서는 뼈대 위에 새 사이트를 만들고,
+뼈대 개선을 계속 받아오고, 한 서버에 여러 사이트를 배포하는 절차를 정리한다.
+
+## 1. 새 파생 사이트 시작하기
+
+```bash
+# 1) 뼈대를 clone해 새 저장소로
+git clone <NAS의 rboard 저장소> mysite && cd mysite
+git remote rename origin upstream            # 뼈대 = upstream
+git remote add origin <NAS의 mysite 저장소>  # 사이트 자체 저장소
+git push -u origin main
+
+# 2) 사이트 크레이트 만들기 (sites/main을 본보기로)
+cp -r sites/main sites/mysite
+#    sites/mysite/Cargo.toml: name = "mysite" 로 변경
+#    루트 Cargo.toml: members/default-members에 "sites/mysite" 추가(또는 교체)
+
+# 3) .env 구성 (사이트별 DB/포트/업로드 경로)
+cp .env.example .env
+#    DATABASE_URL=postgres://...:5432/mysite  ← 사이트 전용 DB
+#    BIND_ADDR=127.0.0.1:3002                 ← 사이트 전용 포트
+#    UPLOAD_DIR=uploads
+#    SITE_TEMPLATE_DIR=site-templates         ← 템플릿을 바꿀 거라면
+
+cargo run   # 첫 기동 시 스키마 생성 + admin 비밀번호 콘솔 출력
+```
+
+마지막으로 `docs/SITE.md`를 만들어 **기반 뼈대 버전**(예: v0.1)과 **뼈대와 달라진 점**을 기록한다.
+
+## 2. 커스터마이징 — 수정해도 되는 곳 / 안 되는 곳
+
+| 자유롭게 수정 | 수정 금지 (뼈대 영역) |
+|---|---|
+| `sites/<자기 사이트>/` (라우트·테이블·로직) | `crates/rboard-core/` |
+| `site-templates/` (오버레이 — 바꿀 파일만) | `templates/` (코어 템플릿) |
+| `.env`, 관리자 설정(site_settings) | `docs/`의 뼈대 결정(D-번호) |
+| `static/` 추가 파일·테마 | 코어 static 파일 수정 |
+
+- **화면 변경**: 코어 템플릿을 직접 고치지 말고, 같은 상대 경로로 `SITE_TEMPLATE_DIR`에 복사해 수정한다 (예: `site-templates/base.html`). 기동 시 코어 템플릿을 덮어쓴다.
+- **기능 추가**: `SiteHooks` 구현 — `routes()`(새 경로만, 코어와 겹치면 기동 시 패닉), `init_db()`(사이트 전용 테이블, IF NOT EXISTS로 멱등하게), `hourly()`(주기 작업). 예시는 `sites/main/src/main.rs` 주석 참고.
+- **의존성**: axum/sea_orm 등은 `rboard_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
+- **코어를 고치고 싶다면**: 그것은 뼈대가 일반화가 덜 된 신호다. 뼈대 저장소에서 설정/확장 지점으로 구현하고 태그를 발행한 뒤 머지로 받는다.
+
+## 3. 뼈대 개선 받아오기 (업스트림 머지)
+
+```bash
+git fetch upstream --tags
+git merge v0.2          # 뼈대 릴리스 태그 단위로 머지
+cargo build && cargo run   # 확인 후
+git push origin main
+```
+
+- 보안 수정 태그는 **즉시**, 기능 태그는 분기별 정도로 머지한다.
+- 위의 수정 영역 분리를 지켰다면 충돌은 거의 없다. 충돌이 났다면 대부분 코어를 직접 고쳤다는 뜻 — 그 변경을 뼈대로 옮기는 것을 검토한다.
+- DB 스키마는 기동 시 자동 마이그레이션(멱등 부트스트랩)되므로 별도 마이그레이션 절차가 없다.
+
+## 4. 뼈대 쪽 운영 규칙
+
+- 새 결정은 DECISIONS.md에 D-번호로 (기존 규칙 그대로)
+- 릴리스: `git tag v0.x && git push upstream --tags` + CHANGELOG 한 줄
+- README에 **파생 사이트 목록**(사이트명 / 저장소 / 기반 버전)을 유지 — 보안 수정 시 전파 체크리스트로 사용
+
+## 5. 배포 — 한 서버에 여러 사이트
+
+```
+nginx (80/443, 도메인별 server 블록)
+  ├── site-a.com → proxy_pass 127.0.0.1:3001   (systemd: rboard-site-a)
+  └── site-b.com → proxy_pass 127.0.0.1:3002   (systemd: rboard-site-b)
+PostgreSQL 1개 인스턴스: DB site_a / site_b 분리 (백업도 사이트 단위 pg_dump)
+```
+
+- 사이트별로: 작업 디렉터리(저장소 clone), `.env`(포트/DB/업로드), systemd 유닛 1개
+- nginx에는 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` —
+  앱 `.env`에 `TRUSTED_PROXIES=127.0.0.1`, HTTPS 종단 시 `SESSION_SECURE=1` (ROADMAP 배포 체크리스트 참고)
+- 배포 절차: `git merge → cargo build --release → systemctl restart <unit>`
+  (graceful shutdown이라 처리 중 요청 유실 없음, 기동 시 자동 마이그레이션)
+
+systemd 유닛 예시 (`/etc/systemd/system/rboard-mysite.service`):
+
+```ini
+[Unit]
+Description=rBoard - mysite
+After=network.target postgresql.service
+
+[Service]
+WorkingDirectory=/srv/mysite
+ExecStart=/srv/mysite/target/release/mysite
+Restart=on-failure
+# .env는 WorkingDirectory에서 자동 로드됨
+
+[Install]
+WantedBy=multi-user.target
+```

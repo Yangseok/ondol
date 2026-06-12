@@ -24,6 +24,12 @@ pub struct Config {
     pub db_max_connections: u32,
     /// 프록시에서 HTTPS 종단 시 1로 설정 — 세션 쿠키에 Secure 속성을 붙인다
     pub session_secure: bool,
+    /// 코어 템플릿 디렉터리 (D-031, 기본 "templates")
+    pub template_dir: String,
+    /// 사이트 템플릿 오버레이 디렉터리 (D-031) — 설정 시 같은 이름의 코어 템플릿을 덮어쓴다
+    pub site_template_dir: Option<String>,
+    /// 정적 파일 디렉터리 (기본 "static")
+    pub static_dir: String,
 }
 
 impl Config {
@@ -50,6 +56,11 @@ impl Config {
                 .collect(),
             db_max_connections: env_or("DB_MAX_CONNECTIONS", "10").parse().unwrap_or(10),
             session_secure: matches!(env_or("SESSION_SECURE", "0").as_str(), "1" | "true"),
+            template_dir: env_or("TEMPLATE_DIR", "templates"),
+            site_template_dir: std::env::var("SITE_TEMPLATE_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
+            static_dir: env_or("STATIC_DIR", "static"),
         }
     }
 

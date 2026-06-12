@@ -1,0 +1,28 @@
+[package]
+name = "rboard-core"
+version = "0.1.0"
+edition = "2021"
+description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 뼈대 (D-026/D-031)"
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+axum-extra = { version = "0.10", features = ["form"] }
+tokio = { version = "1", features = ["full"] }
+sea-orm = { version = "1", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono"] }
+chrono = { version = "0.4", features = ["serde"] }
+tera = "1"
+tower-sessions = "0.14"
+tower-sessions-sqlx-store = { version = "0.15", features = ["postgres"] }
+form_urlencoded = "1"
+tower-http = { version = "0.6", features = ["fs"] }
+bcrypt = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ipnet = "2"
+anyhow = "1"
+dotenvy = "0.15"
+ammonia = "4"
+uuid = { version = "1", features = ["v4"] }
+percent-encoding = "2"
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
