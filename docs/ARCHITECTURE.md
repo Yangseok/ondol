@@ -2,6 +2,9 @@
 
 > 그누보드 스타일 CMS. 의사결정 배경은 [DECISIONS.md](DECISIONS.md) 참고.
 > 구조가 바뀌면 이 문서를 갱신한다.
+>
+> **이 저장소는 여러 서비스의 뼈대(베이스 스켈레톤)로 쓰인다 (D-026)** — 파생 서비스가 복제해 시작하는
+> 기반이므로, 서비스 특화 하드코딩을 피하고 설정·확장 지점으로 일반화한다.
 
 ## 스택 한눈에
 
@@ -43,7 +46,7 @@ src/
   error.rs         AppError(anyhow 래퍼) → 500 응답
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   security.rs      CSRF 미들웨어 (D-016)
-  mail.rs          SMTP 발송 (lettre, 환경변수 설정)
+  mail.rs          SMTP 발송 (lettre) + 대량 발송 큐 워커 (D-027)
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
                    attachments, site_settings
@@ -68,7 +71,10 @@ src/
 templates/         Tera. base.html(메뉴/테마/알림배지), admin/_nav.html 공통
 static/style.css   CSS 변수 기반 (D-014)
 static/themes/     default.css, dark.css, forest.css
-uploads/           첨부파일 저장소 (gitignore, uuid 파일명)
+uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별 하위 폴더 (D-027):
+  attach/          게시판 첨부파일
+  avatar/          프로필 이미지
+  editor/          에디터 본문 이미지 (POST /upload/editor-image, 회원 전용)
 docker-compose.yml 개발용 PostgreSQL 16
 ```
 
@@ -145,7 +151,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 ```bash
 cp .env.example .env          # 최초 1회: 설정 파일 생성 후 값 수정
 docker compose up -d          # PostgreSQL
-cargo run                     # http://127.0.0.1:3000 (admin/admin123)
+cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번호는 최초 기동 시 콘솔 출력, D-027)
 ```
 
 설정(.env): `DATABASE_URL`, `BIND_ADDR`, `SITE_URL`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `DB_MAX_CONNECTIONS`, `TRUSTED_PROXIES`, `SESSION_SECURE`, `SMTP_*` — 상세는 `.env.example`.

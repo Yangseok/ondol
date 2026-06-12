@@ -546,9 +546,11 @@ pub async fn avatar_upload(
     if bytes.len() > 8 * 1024 * 1024 {
         return Ok(Redirect::to("/profile?error=avatar_size"));
     }
-    tokio::fs::create_dir_all(&state.config.upload_dir).await.map_err(anyhow::Error::from)?;
-    let stored = format!("avatar-{}.{}", uuid::Uuid::new_v4(), ext);
-    tokio::fs::write(std::path::Path::new(&state.config.upload_dir).join(&stored), &bytes)
+    // 용도별 하위 폴더 (D-027): 프로필 이미지는 avatar/. 과거 루트 저장 파일도 상대경로라 호환
+    let upload_dir = std::path::Path::new(&state.config.upload_dir);
+    tokio::fs::create_dir_all(upload_dir.join("avatar")).await.map_err(anyhow::Error::from)?;
+    let stored = format!("avatar/{}.{}", uuid::Uuid::new_v4(), ext);
+    tokio::fs::write(upload_dir.join(&stored), &bytes)
         .await
         .map_err(anyhow::Error::from)?;
 

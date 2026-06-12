@@ -10,6 +10,7 @@ pub mod page;
 pub mod poll;
 pub mod post;
 pub mod search;
+pub mod upload;
 pub mod user;
 
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};

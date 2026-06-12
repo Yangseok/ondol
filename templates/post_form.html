@@ -89,13 +89,34 @@
 
 <script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
 <script>
+  // 이미지 붙여넣기/선택 시 base64 인라인 대신 서버 업로드 (D-027, 회원 전용)
+  // 실패하거나 비회원이면 기존 base64 방식으로 폴백한다
+  function base64Fallback(blob, callback) {
+    const reader = new FileReader();
+    reader.onload = () => callback(reader.result, '이미지');
+    reader.readAsDataURL(blob);
+  }
   const editor = new toastui.Editor({
     el: document.querySelector('#editor'),
     initialEditType: 'wysiwyg',
     previewStyle: 'vertical',
     height: '420px',
     initialValue: document.getElementById('content-src').value,
-    usageStatistics: false
+    usageStatistics: false,
+    hooks: {
+      addImageBlobHook: function (blob, callback) {
+        {% if user %}
+        const fd = new FormData();
+        fd.append('image', blob, blob.name || 'image.png');
+        fetch('/upload/editor-image?csrf_token={{ csrf_token }}', { method: 'POST', body: fd })
+          .then(r => r.ok ? r.json() : Promise.reject(r))
+          .then(j => callback(j.url, blob.name || '이미지'))
+          .catch(() => base64Fallback(blob, callback));
+        {% else %}
+        base64Fallback(blob, callback);
+        {% endif %}
+      }
+    }
   });
   document.getElementById('post-form').addEventListener('submit', function () {
     document.getElementById('content-field').value = editor.getHTML();

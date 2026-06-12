@@ -167,8 +167,10 @@ async fn save_attachments(state: &AppState, post_id: i64, files: &[(String, Byte
     if files.is_empty() {
         return Ok(());
     }
-    let upload_dir = &state.config.upload_dir;
-    tokio::fs::create_dir_all(upload_dir).await.map_err(anyhow::Error::from)?;
+    // 용도별 하위 폴더 (D-027): 게시판 첨부는 attach/. stored_name에 상대경로로 저장되므로
+    // 과거 루트에 저장된 파일도 그대로 호환된다.
+    let upload_dir = std::path::Path::new(&state.config.upload_dir);
+    tokio::fs::create_dir_all(upload_dir.join("attach")).await.map_err(anyhow::Error::from)?;
     for (filename, data) in files {
         let ext: String = filename
             .rsplit('.')
@@ -180,11 +182,11 @@ async fn save_attachments(state: &AppState, post_id: i64, files: &[(String, Byte
             .collect::<String>()
             .to_lowercase();
         let stored = if ext.is_empty() {
-            Uuid::new_v4().to_string()
+            format!("attach/{}", Uuid::new_v4())
         } else {
-            format!("{}.{}", Uuid::new_v4(), ext)
+            format!("attach/{}.{}", Uuid::new_v4(), ext)
         };
-        tokio::fs::write(std::path::Path::new(upload_dir).join(&stored), data)
+        tokio::fs::write(upload_dir.join(&stored), data)
             .await
             .map_err(anyhow::Error::from)?;
         attachments::ActiveModel {
@@ -1250,14 +1252,16 @@ pub async fn copy_post(
         .filter(attachments::Column::PostId.eq(post.id))
         .all(&state.db)
         .await?;
+    let dir = std::path::Path::new(&state.config.upload_dir);
+    tokio::fs::create_dir_all(dir.join("attach")).await.map_err(anyhow::Error::from)?;
     for f in &files {
+        // stored_name이 "attach/uuid.ext" 형태이므로 확장자는 마지막 '.' 뒤만 취한다
         let ext = f.stored_name.rsplit('.').next().unwrap_or("");
-        let new_name = if ext.is_empty() || ext == f.stored_name {
-            Uuid::new_v4().to_string()
+        let new_name = if ext.is_empty() || ext.contains('/') || ext == f.stored_name {
+            format!("attach/{}", Uuid::new_v4())
         } else {
-            format!("{}.{}", Uuid::new_v4(), ext)
+            format!("attach/{}.{}", Uuid::new_v4(), ext)
         };
-        let dir = std::path::Path::new(&state.config.upload_dir);
         if tokio::fs::copy(dir.join(&f.stored_name), dir.join(&new_name)).await.is_ok() {
             attachments::ActiveModel {
                 post_id: Set(copied.id),

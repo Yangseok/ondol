@@ -78,6 +78,18 @@ async fn main() -> anyhow::Result<()> {
     let session_layer =
         SessionManagerLayer::new(session_store).with_secure(config.session_secure);
 
+    // 대량 메일 큐 워커 (D-027): 60초 주기 배치 발송, advisory lock으로 1개 인스턴스만 처리
+    let mail_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            if let Err(e) = mail::process_queue(&mail_state).await {
+                eprintln!("[mail-queue] 오류: {e}");
+            }
+        }
+    });
+
     // 백그라운드 유지보수 (D-023): 시작 직후 1회 + 1시간 주기 (휴면/탈퇴 유예/토큰 정리)
     // 다중 인스턴스에서는 advisory lock을 잡은 1개만 실행된다 (D-025)
     let sched_state = state.clone();
@@ -137,6 +149,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/rss/{slug}", get(handlers::feed::rss))
         .route("/sitemap.xml", get(handlers::feed::sitemap))
         .route("/drafts", get(handlers::post::drafts_page))
+        .route("/upload/editor-image", post(handlers::upload::editor_image))
         .route("/poll/{id}/vote", post(handlers::poll::vote))
         // 알림
         .route("/notifications", get(handlers::notification::list))
@@ -253,7 +266,7 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     println!(
-        "rBoard CMS 실행 중: http://{} (관리자: admin / admin123, 업로드 한도 {}MB)",
+        "rBoard CMS 실행 중: http://{} (업로드 한도 {}MB)",
         config.bind_addr, config.max_upload_mb
     );
     // IP 차단/통계를 위해 클라이언트 주소(ConnectInfo)를 함께 전달한다 (D-021)

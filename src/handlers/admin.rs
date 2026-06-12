@@ -682,7 +682,22 @@ async fn mail_page(state: &AppState, session: &Session, user: CurrentUser, error
         .order_by_asc(users::Column::Id)
         .all(&state.db)
         .await?;
+    // 발송 큐 현황 (D-027)
+    #[derive(Serialize, sqlx::FromRow)]
+    struct QueueStat {
+        status: String,
+        cnt: i64,
+    }
+    let stats = sqlx::query_as::<_, QueueStat>(
+        "SELECT status, COUNT(*) AS cnt FROM mail_queue GROUP BY status",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let stat_of = |s: &str| stats.iter().find(|r| r.status == s).map(|r| r.cnt).unwrap_or(0);
     let mut ctx = page_context(state, session, &Some(user)).await?;
+    ctx.insert("queue_pending", &stat_of("pending"));
+    ctx.insert("queue_sent", &stat_of("sent"));
+    ctx.insert("queue_failed", &stat_of("failed"));
     ctx.insert("members", &members);
     ctx.insert("smtp_configured", &mail::config_from_env().is_some());
     if !error.is_empty() {
@@ -702,9 +717,9 @@ pub async fn mail_send(
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let Some(cfg) = mail::config_from_env() else {
+    if mail::config_from_env().is_none() {
         return mail_page(&state, &session, user, "SMTP가 설정되지 않았습니다. SMTP_HOST/SMTP_USER/SMTP_PASS 환경변수를 설정하세요.", "").await;
-    };
+    }
     if form.subject.trim().is_empty() || form.body.trim().is_empty() {
         return mail_page(&state, &session, user, "제목과 내용을 입력해 주세요.", "").await;
     }
@@ -729,15 +744,16 @@ pub async fn mail_send(
         return mail_page(&state, &session, user, "받는 사람이 없습니다.", "").await;
     }
 
-    let mut sent = 0usize;
-    let mut failed = 0usize;
+    // 동기 발송 대신 큐 적재 (D-027): 백그라운드 워커가 60초 주기로 배치 발송한다
     for m in &recipients {
-        match mail::send(&cfg, &m.email, form.subject.trim(), form.body.trim()).await {
-            Ok(_) => sent += 1,
-            Err(_) => failed += 1,
-        }
+        sqlx::query("INSERT INTO mail_queue (to_email, subject, body) VALUES ($1, $2, $3)")
+            .bind(&m.email)
+            .bind(form.subject.trim())
+            .bind(form.body.trim())
+            .execute(&state.pool)
+            .await?;
     }
-    let msg = format!("발송 완료: 성공 {}건, 실패 {}건", sent, failed);
+    let msg = format!("{}건을 발송 큐에 등록했습니다. 잠시 후 순차 발송됩니다.", recipients.len());
     mail_page(&state, &session, user, "", &msg).await
 }
 

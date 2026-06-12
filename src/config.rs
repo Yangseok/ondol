@@ -17,9 +17,9 @@ pub struct Config {
     pub upload_dir: String,
     /// 외부에서 접근하는 사이트 주소 (비밀번호 재설정 메일 링크 등에 사용)
     pub site_url: String,
-    /// 신뢰하는 프록시(LB) IP 목록 — 비어있지 않고 접속 IP가 여기 속하면
-    /// X-Forwarded-For에서 실제 클라이언트 IP를 복원한다 (D-025)
-    pub trusted_proxies: Vec<std::net::IpAddr>,
+    /// 신뢰하는 프록시(LB) 목록 — 단일 IP("10.0.0.1") 또는 CIDR("10.0.0.0/24") 혼용 가능.
+    /// 비어있지 않고 접속 IP가 여기 속하면 X-Forwarded-For에서 실제 클라이언트 IP를 복원한다 (D-025/D-027)
+    pub trusted_proxies: Vec<ipnet::IpNet>,
     /// DB 커넥션 풀 최대 크기 (인스턴스 수 × 이 값 ≤ PG max_connections 가 되도록 운영)
     pub db_max_connections: u32,
     /// 프록시에서 HTTPS 종단 시 1로 설정 — 세션 쿠키에 Secure 속성을 붙인다
@@ -39,7 +39,14 @@ impl Config {
             site_url: env_or("SITE_URL", "http://127.0.0.1:3000"),
             trusted_proxies: env_or("TRUSTED_PROXIES", "")
                 .split(',')
-                .filter_map(|s| s.trim().parse().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| {
+                    // CIDR("10.0.0.0/24") 우선, 아니면 단일 IP("10.0.0.1" → /32 또는 /128)
+                    s.parse::<ipnet::IpNet>()
+                        .ok()
+                        .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
+                })
                 .collect(),
             db_max_connections: env_or("DB_MAX_CONNECTIONS", "10").parse().unwrap_or(10),
             session_secure: matches!(env_or("SESSION_SECURE", "0").as_str(), "1" | "true"),

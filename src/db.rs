@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, EntityTrait,
-    PaginatorTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, PaginatorTrait, QueryFilter,
 };
 
 use crate::entities::{board_groups, boards, menus, site_settings, users};
@@ -251,6 +251,18 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             ALTER TABLE boards DROP COLUMN admin_only_write;
           END IF;
         END $$;
+        CREATE TABLE IF NOT EXISTS mail_queue (
+            id BIGSERIAL PRIMARY KEY,
+            to_email TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts BIGINT NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            sent_at TIMESTAMPTZ
+        );
+        CREATE INDEX IF NOT EXISTS idx_mail_queue_status ON mail_queue(status, id);
         CREATE INDEX IF NOT EXISTS idx_posts_board ON posts(board_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
         CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
@@ -262,9 +274,15 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
 
     // 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
     if users::Entity::find().count(db).await? == 0 {
+        // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
+        // 최초 1회만 콘솔에 출력한다 — 고정 비밀번호(admin123)가 배포본에 남는 것을 방지
+        let (password, generated) = match std::env::var("ADMIN_INITIAL_PASSWORD") {
+            Ok(p) if !p.trim().is_empty() => (p.trim().to_string(), false),
+            _ => (uuid::Uuid::new_v4().simple().to_string()[..16].to_string(), true),
+        };
         users::ActiveModel {
             username: Set("admin".to_string()),
-            password_hash: Set(bcrypt::hash("admin123", bcrypt::DEFAULT_COST)?),
+            password_hash: Set(bcrypt::hash(&password, bcrypt::DEFAULT_COST)?),
             nickname: Set("관리자".to_string()),
             email: Set("admin@example.com".to_string()),
             is_admin: Set(true),
@@ -274,6 +292,21 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         }
         .insert(db)
         .await?;
+        if generated {
+            println!("=============================================================");
+            println!("  최초 관리자 계정 생성: admin / {password}");
+            println!("  이 비밀번호는 지금만 표시됩니다. 로그인 후 변경하세요.");
+            println!("=============================================================");
+        }
+    } else if let Some(admin) = users::Entity::find()
+        .filter(users::Column::Username.eq("admin"))
+        .one(db)
+        .await?
+    {
+        // 과거 시드(admin123)가 그대로면 기동 때마다 경고
+        if bcrypt::verify("admin123", &admin.password_hash).unwrap_or(false) {
+            eprintln!("[경고] admin 비밀번호가 기본값(admin123)입니다. /profile에서 즉시 변경하세요.");
+        }
     }
 
     if board_groups::Entity::find().count(db).await? == 0 {
