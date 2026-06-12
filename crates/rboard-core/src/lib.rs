@@ -290,6 +290,9 @@ fn core_router() -> Router<AppState> {
         )
         .route("/shop/orders", get(handlers::shop::my_orders))
         .route("/shop/order/{id}", get(handlers::shop::order_view))
+        .route("/shop/order/{id}/cancel", post(handlers::shop::order_cancel))
+        .route("/shop/item/{id}/review", post(handlers::shop::review_create))
+        .route("/shop/review/{id}/delete", post(handlers::shop::review_delete))
         // 알림
         .route("/notifications", get(handlers::notification::list))
         .route("/notifications/{id}/go", get(handlers::notification::go))
@@ -331,6 +334,12 @@ fn core_router() -> Router<AppState> {
             get(handlers::admin::shop_product_edit_form).post(handlers::admin::shop_product_edit),
         )
         .route("/admin/shop/products/{id}/delete", post(handlers::admin::shop_product_delete))
+        .route(
+            "/admin/shop/products/{id}/options",
+            post(handlers::admin::shop_option_create),
+        )
+        .route("/admin/shop/options/{id}/edit", post(handlers::admin::shop_option_edit))
+        .route("/admin/shop/options/{id}/delete", post(handlers::admin::shop_option_delete))
         .route("/admin/shop/categories", post(handlers::admin::shop_category_create))
         .route("/admin/shop/categories/{id}/delete", post(handlers::admin::shop_category_delete))
         .route("/admin/shop/orders", get(handlers::admin::shop_orders))

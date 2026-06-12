@@ -17,6 +17,7 @@
         <a href="/shop/item/{{ i.product_id }}">
           {% if i.image %}<img class="avatar" src="/uploads/{{ i.image }}" alt="">{% endif %}{{ i.name }}
         </a>
+        {% if i.option_name %}<span class="date">[{{ i.option_name }}]</span>{% endif %}
         {% if i.qty > i.stock %}<span class="error" style="font-size:12px"> (재고 {{ i.stock }}개)</span>{% endif %}
       </td>
       <td class="num">{{ i.price }}원</td>
@@ -40,11 +41,12 @@
 </table>
 
 {% if items | length > 0 %}
+<p>상품 금액 {{ subtotal }}원 + 배송비 {% if ship_fee > 0 %}{{ ship_fee }}원{% else %}무료{% endif %}</p>
 <h2>총 결제 금액: {{ total }}원</h2>
 {% if user %}
 <a href="/shop/checkout" class="btn btn-primary">주문하기</a>
 {% else %}
-<p class="empty"><a href="/login">로그인</a> 후 주문할 수 있습니다. (장바구니는 유지되지 않으니 로그인 후 다시 담아주세요)</p>
+<p class="empty"><a href="/login">로그인</a> 후 주문할 수 있습니다. (담아둔 상품은 로그인하면 자동으로 옮겨집니다)</p>
 {% endif %}
 {% endif %}
 {% endblock content %}

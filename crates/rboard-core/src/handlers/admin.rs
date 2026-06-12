@@ -151,11 +151,15 @@ pub struct SettingsForm {
     pub dormant_days: String,
     #[serde(default)]
     pub withdraw_grace_days: String,
-    /// 상점 (D-032)
+    /// 상점 (D-032/D-033)
     #[serde(default)]
     pub shop_bank_account: String,
     #[serde(default)]
     pub shop_point_rate: String,
+    #[serde(default)]
+    pub shop_ship_fee: String,
+    #[serde(default)]
+    pub shop_free_ship_threshold: String,
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -193,7 +197,19 @@ pub async fn dashboard(State(state): State<AppState>, session: Session) -> Resul
     .fetch_all(&state.pool)
     .await?;
 
+    // 상점 주문 현황 (D-033)
+    let pending_orders: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM shop_orders WHERE status = 'pending'")
+            .fetch_one(&state.pool)
+            .await?;
+    let paid_orders: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM shop_orders WHERE status IN ('paid','shipping')")
+            .fetch_one(&state.pool)
+            .await?;
+
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("stat_pending_orders", &pending_orders);
+    ctx.insert("stat_active_orders", &paid_orders);
     ctx.insert("stat_members", &member_cnt);
     ctx.insert("stat_boards", &board_cnt);
     ctx.insert("stat_posts", &post_cnt);
@@ -950,6 +966,8 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
     ctx.insert("op_grace_days", &super::setting_value(&state, "withdraw_grace_days", "7").await?);
     ctx.insert("op_shop_bank", &super::setting_value(&state, "shop_bank_account", "").await?);
     ctx.insert("op_shop_point_rate", &super::setting_value(&state, "shop_point_rate", "1").await?);
+    ctx.insert("op_shop_ship_fee", &super::setting_value(&state, "shop_ship_fee", "0").await?);
+    ctx.insert("op_shop_free_ship", &super::setting_value(&state, "shop_free_ship_threshold", "0").await?);
     Ok(render(&state, "admin/settings.html", &ctx)?.into_response())
 }
 
@@ -1009,6 +1027,10 @@ pub async fn settings_update(
     upsert(&state, "shop_bank_account", form.shop_bank_account.trim()).await?;
     let rate = form.shop_point_rate.trim().parse::<i64>().unwrap_or(1).clamp(0, 100);
     upsert(&state, "shop_point_rate", &rate.to_string()).await?;
+    let fee = form.shop_ship_fee.trim().parse::<i64>().unwrap_or(0).max(0);
+    upsert(&state, "shop_ship_fee", &fee.to_string()).await?;
+    let free = form.shop_free_ship_threshold.trim().parse::<i64>().unwrap_or(0).max(0);
+    upsert(&state, "shop_free_ship_threshold", &free.to_string()).await?;
     Ok(Redirect::to("/admin/settings"))
 }
 
@@ -1804,9 +1826,25 @@ pub async fn shop_product_edit_form(
         sqlx::query_as("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, id")
             .fetch_all(&state.pool)
             .await?;
+    // 옵션 (D-033): 옵션이 1개라도 있으면 재고는 옵션 단위로 관리된다
+    #[derive(Serialize, sqlx::FromRow)]
+    struct OptRow {
+        id: i64,
+        name: String,
+        extra_price: i64,
+        stock: i64,
+        sort_order: i64,
+    }
+    let options = sqlx::query_as::<_, OptRow>(
+        "SELECT id, name, extra_price, stock, sort_order FROM shop_product_options WHERE product_id = $1 ORDER BY sort_order, id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("product", &product);
     ctx.insert("categories", &categories);
+    ctx.insert("options", &options);
     Ok(render(&state, "admin/shop_product_edit.html", &ctx)?.into_response())
 }
 
@@ -1886,29 +1924,44 @@ pub async fn shop_product_delete(
 }
 
 /// GET /admin/shop/orders — 주문 목록
-pub async fn shop_orders(State(state): State<AppState>, session: Session) -> Result<Response> {
+#[derive(Deserialize)]
+pub struct ShopOrdersParams {
+    pub status: Option<String>,
+}
+
+pub async fn shop_orders(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<ShopOrdersParams>,
+) -> Result<Response> {
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let filter = params.status.unwrap_or_default();
     #[derive(Serialize, sqlx::FromRow)]
     struct Row {
         id: i64,
         order_no: String,
         orderer_name: String,
+        depositor_name: String,
         phone: String,
         total: i64,
         status: String,
+        courier: String,
+        tracking_no: String,
         created_at: DateTime<Utc>,
         username: Option<String>,
         item_count: i64,
     }
     let mut rows = sqlx::query_as::<_, Row>(
-        r#"SELECT o.id, o.order_no, o.orderer_name, o.phone, o.total, o.status, o.created_at,
-                  u.username,
+        r#"SELECT o.id, o.order_no, o.orderer_name, o.depositor_name, o.phone, o.total, o.status,
+                  o.courier, o.tracking_no, o.created_at, u.username,
                   (SELECT COUNT(*) FROM shop_order_items i WHERE i.order_id = o.id) AS item_count
            FROM shop_orders o LEFT JOIN users u ON u.id = o.user_id
+           WHERE ($1 = '' OR o.status = $1)
            ORDER BY o.id DESC LIMIT 200"#,
     )
+    .bind(&filter)
     .fetch_all(&state.pool)
     .await?;
     #[derive(Serialize)]
@@ -1924,12 +1977,17 @@ pub async fn shop_orders(State(state): State<AppState>, session: Session) -> Res
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("orders", &views);
     ctx.insert("statuses", &super::shop::STATUS_LABELS);
+    ctx.insert("status_filter", &filter);
     Ok(render(&state, "admin/shop_orders.html", &ctx)?.into_response())
 }
 
 #[derive(Deserialize)]
 pub struct OrderStatusForm {
     pub status: String,
+    #[serde(default)]
+    pub courier: String,
+    #[serde(default)]
+    pub tracking_no: String,
 }
 
 /// POST /admin/shop/orders/{id}/status — 상태 변경
@@ -1947,33 +2005,48 @@ pub async fn shop_order_status(
     if !super::shop::STATUS_LABELS.iter().any(|(s, _)| *s == new_status) {
         return Ok(Redirect::to("/admin/shop/orders"));
     }
-    let Some((old_status, user_id, total, order_no)): Option<(String, Option<i64>, i64, String)> =
-        sqlx::query_as("SELECT status, user_id, total, order_no FROM shop_orders WHERE id = $1")
+    let Some((old_status, user_id, total, ship_fee, order_no)): Option<(String, Option<i64>, i64, i64, String)> =
+        sqlx::query_as("SELECT status, user_id, total, ship_fee, order_no FROM shop_orders WHERE id = $1")
             .bind(id)
             .fetch_optional(&state.pool)
             .await?
     else {
         return Ok(Redirect::to("/admin/shop/orders"));
     };
-    if old_status == new_status {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    }
     // 취소된 주문은 되살리지 않는다 (재고/포인트 정합이 깨지므로 새 주문으로 처리)
     if old_status == "cancelled" {
         return Ok(Redirect::to("/admin/shop/orders"));
     }
-
-    sqlx::query("UPDATE shop_orders SET status = $1 WHERE id = $2")
+    // 운송장은 상태와 무관하게 입력되면 갱신
+    if !form.courier.trim().is_empty() || !form.tracking_no.trim().is_empty() {
+        sqlx::query("UPDATE shop_orders SET courier = $1, tracking_no = $2 WHERE id = $3")
+            .bind(form.courier.trim())
+            .bind(form.tracking_no.trim())
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if old_status == new_status {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    }
+    // 사용자가 동시에 취소했을 수 있으므로 조건부 UPDATE
+    let affected = sqlx::query("UPDATE shop_orders SET status = $1 WHERE id = $2 AND status = $3")
         .bind(new_status)
         .bind(id)
+        .bind(&old_status)
         .execute(&state.pool)
-        .await?;
+        .await?
+        .rows_affected();
+    if affected == 0 {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    }
 
+    // 적립 기준은 상품 금액(배송비 제외) — D-033
     let point_rate: i64 = super::setting_value(&state, "shop_point_rate", "1")
         .await?
         .parse()
         .unwrap_or(1);
-    let earn = total * point_rate / 100;
+    let earn = (total - ship_fee).max(0) * point_rate / 100;
 
     // 입금대기 → 결제완료: 구매 포인트 적립
     if old_status == "pending" && new_status == "paid" {
@@ -1981,21 +2054,112 @@ pub async fn shop_order_status(
             points::give(&state.db, uid, earn, &format!("상품 구매 적립 ({order_no})")).await?;
         }
     }
-    // 취소: 재고 복원, 결제완료 이후였다면 적립 포인트 회수
+    // 취소: 재고 복원(옵션 인지), 결제완료 이후였다면 적립 포인트 회수
     if new_status == "cancelled" {
-        sqlx::query(
-            r#"UPDATE shop_products p SET stock = p.stock + i.qty
-               FROM shop_order_items i
-               WHERE i.order_id = $1 AND i.product_id = p.id"#,
-        )
-        .bind(id)
-        .execute(&state.pool)
-        .await?;
+        super::shop::restore_stock(&state, id).await?;
         if old_status != "pending" {
             if let Some(uid) = user_id {
                 points::give(&state.db, uid, -earn, &format!("주문 취소 적립 회수 ({order_no})")).await?;
             }
         }
     }
+    // 주문자에게 상태 변경 알림 (D-033)
+    super::shop::notify_order(
+        &state,
+        user_id,
+        format!("주문 {}이(가) '{}' 상태가 되었습니다.", order_no, super::shop::status_label(new_status)),
+    )
+    .await?;
     Ok(Redirect::to("/admin/shop/orders"))
+}
+
+// ----- 상품 옵션 관리 (D-033) -----
+
+#[derive(Deserialize)]
+pub struct ShopOptionForm {
+    pub name: String,
+    #[serde(default)]
+    pub extra_price: Option<i64>,
+    #[serde(default)]
+    pub stock: Option<i64>,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+}
+
+/// POST /admin/shop/products/{id}/options — 옵션 추가
+pub async fn shop_option_create(
+    State(state): State<AppState>,
+    session: Session,
+    Path(product_id): Path<i64>,
+    Form(form): Form<ShopOptionForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.name.trim().is_empty() {
+        sqlx::query(
+            "INSERT INTO shop_product_options (product_id, name, extra_price, stock, sort_order) VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(product_id)
+        .bind(form.name.trim())
+        .bind(form.extra_price.unwrap_or(0))
+        .bind(form.stock.unwrap_or(0).max(0))
+        .bind(form.sort_order.unwrap_or(0))
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Redirect::to(&format!("/admin/shop/products/{product_id}/edit")))
+}
+
+/// POST /admin/shop/options/{id}/edit — 옵션 수정 (이름/추가금/재고/순서)
+pub async fn shop_option_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<ShopOptionForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((product_id,)) = row else {
+        return Ok(Redirect::to("/admin/shop/products"));
+    };
+    if !form.name.trim().is_empty() {
+        sqlx::query(
+            "UPDATE shop_product_options SET name = $1, extra_price = $2, stock = $3, sort_order = $4 WHERE id = $5",
+        )
+        .bind(form.name.trim())
+        .bind(form.extra_price.unwrap_or(0))
+        .bind(form.stock.unwrap_or(0).max(0))
+        .bind(form.sort_order.unwrap_or(0))
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Redirect::to(&format!("/admin/shop/products/{product_id}/edit")))
+}
+
+/// POST /admin/shop/options/{id}/delete — 장바구니의 해당 옵션 항목은 CASCADE 삭제,
+/// 주문 이력은 option_name 스냅샷이라 보존된다
+pub async fn shop_option_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    sqlx::query("DELETE FROM shop_product_options WHERE id = $1").bind(id).execute(&state.pool).await?;
+    Ok(Redirect::to(&match row {
+        Some((pid,)) => format!("/admin/shop/products/{pid}/edit"),
+        None => "/admin/shop/products".to_string(),
+    }))
 }

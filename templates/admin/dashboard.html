@@ -8,6 +8,8 @@
   <div class="stat"><div class="stat-num">{{ stat_boards }}</div><div class="stat-label">게시판</div></div>
   <div class="stat"><div class="stat-num">{{ stat_posts }}</div><div class="stat-label">게시물</div></div>
   <div class="stat"><div class="stat-num">{{ stat_comments }}</div><div class="stat-label">댓글</div></div>
+  <div class="stat"><a href="/admin/shop/orders?status=pending" style="color:inherit"><div class="stat-num">{{ stat_pending_orders }}</div><div class="stat-label">입금대기 주문</div></a></div>
+  <div class="stat"><a href="/admin/shop/orders?status=paid" style="color:inherit"><div class="stat-num">{{ stat_active_orders }}</div><div class="stat-label">배송 처리중</div></a></div>
 </div>
 
 <h2>방문자 통계</h2>

@@ -2,6 +2,8 @@
 {% block title %}{{ product.name }}{% endblock title %}
 {% block content %}
 <p class="breadcrumb"><a href="/shop">&larr; 상점</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
 
 <div class="profile-grid">
   <div>
@@ -14,15 +16,30 @@
   <div>
     <h1>{{ product.name }}</h1>
     {% if product.category_name %}<p class="desc">{{ product.category_name }}</p>{% endif %}
+    {% if rating_avg %}<p>★ {{ rating_avg | round(precision=1) }} <span class="date">({{ reviews | length }}개 후기)</span></p>{% endif %}
     {% if product.summary %}<p>{{ product.summary }}</p>{% endif %}
-    <h2>{{ product.price }}원</h2>
+    <h2>{{ product.price }}원{% if options | length > 0 %}<span class="date" style="font-size:13px"> + 옵션 추가금</span>{% endif %}</h2>
+    {% if options | length == 0 %}
     <p class="desc">재고: {% if product.stock > 0 %}{{ product.stock }}개{% else %}<strong>품절</strong>{% endif %}</p>
+    {% endif %}
 
-    {% if product.stock > 0 %}
-    <form method="post" action="/shop/cart" class="form" style="max-width:240px">
+    {% if in_stock %}
+    <form method="post" action="/shop/cart" class="form" style="max-width:300px">
       {% include "partials/csrf.html" %}
       <input type="hidden" name="product_id" value="{{ product.id }}">
-      <label>수량 <input type="number" name="qty" min="1" max="{{ product.stock }}" value="1"></label>
+      {% if options | length > 0 %}
+      <label>옵션
+        <select name="option_id" required>
+          <option value="">— 선택 —</option>
+          {% for o in options %}
+          <option value="{{ o.id }}" {% if o.stock <= 0 %}disabled{% endif %}>
+            {{ o.name }}{% if o.extra_price > 0 %} (+{{ o.extra_price }}원){% elif o.extra_price < 0 %} ({{ o.extra_price }}원){% endif %}{% if o.stock <= 0 %} — 품절{% else %} — 재고 {{ o.stock }}{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+      </label>
+      {% endif %}
+      <label>수량 <input type="number" name="qty" min="1" max="999" value="1"></label>
       <button type="submit" class="btn btn-primary">🛒 장바구니 담기</button>
     </form>
     {% else %}
@@ -36,4 +53,45 @@
 <h2>상품 설명</h2>
 <div class="post-content">{{ product.content | safe }}</div>
 {% endif %}
+
+<section id="reviews">
+  <h2>구매 후기 {{ reviews | length }}개{% if rating_avg %} · 평균 ★ {{ rating_avg | round(precision=1) }}{% endif %}</h2>
+  {% for r in reviews %}
+  <div class="comment">
+    <div class="comment-meta">
+      <span class="strong">{{ r.nickname }}</span>
+      <span>{% for i in range(start=0, end=r.rating) %}★{% endfor %}</span>
+      <span class="date">{{ r.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+      {% if user and (user.is_admin or user.id == r.user_id) %}
+      <form method="post" action="/shop/review/{{ r.id }}/delete" class="inline" onsubmit="return confirm('후기를 삭제하시겠습니까?');">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">삭제</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="comment-content">{{ r.content }}</div>
+  </div>
+  {% endfor %}
+  {% if reviews | length == 0 %}<p class="empty">아직 후기가 없습니다.</p>{% endif %}
+
+  {% if can_review %}
+  <h2>후기 작성</h2>
+  <form method="post" action="/shop/item/{{ product.id }}/review" class="comment-form">
+    {% include "partials/csrf.html" %}
+    <label>별점
+      <select name="rating">
+        <option value="5">★★★★★ (5점)</option>
+        <option value="4">★★★★ (4점)</option>
+        <option value="3">★★★ (3점)</option>
+        <option value="2">★★ (2점)</option>
+        <option value="1">★ (1점)</option>
+      </select>
+    </label>
+    <textarea name="content" rows="3" required placeholder="구매 후기를 남겨주세요"></textarea>
+    <button type="submit" class="btn btn-primary">후기 등록</button>
+  </form>
+  {% elif user %}
+  <p class="desc">후기는 구매 확정(결제완료 이후) 회원이 상품당 1회 작성할 수 있습니다.</p>
+  {% endif %}
+</section>
 {% endblock content %}

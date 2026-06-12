@@ -7,6 +7,12 @@
   {% if user %}<a href="/shop/orders" class="btn">📦 주문 내역</a>{% endif %}
 </p>
 
+<form method="get" action="/shop" class="inline" style="margin-bottom:8px">
+  {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
+  <input type="text" name="q" value="{{ q }}" placeholder="상품명 검색">
+  <button type="submit" class="btn btn-sm">검색</button>
+</form>
+
 <p class="cat-tabs">
   <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">전체</a>
   {% for c in categories %}
@@ -15,7 +21,7 @@
 </p>
 
 {% if products | length == 0 %}
-<p class="empty">등록된 상품이 없습니다.</p>
+<p class="empty">{% if q %}"{{ q }}" 검색 결과가 없습니다.{% else %}등록된 상품이 없습니다.{% endif %}</p>
 {% endif %}
 <div class="gallery">
   {% for p in products %}
@@ -27,11 +33,23 @@
       <div class="gallery-title">{{ p.name }}</div>
       <div class="gallery-meta">
         {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong>{{ p.price }}원</strong>
-        {% if p.stock <= 0 %} · <span style="color:var(--c-danger, #e15759)">품절</span>{% endif %}
+        {% if p.effective_stock <= 0 %} · <span style="color:#e15759">품절</span>{% endif %}
       </div>
+      {% if p.review_count > 0 %}
+      <div class="gallery-meta">★ {{ p.rating | round(precision=1) }} ({{ p.review_count }})</div>
+      {% endif %}
       {% if p.summary %}<div class="gallery-meta">{{ p.summary | truncate(length=40) }}</div>{% endif %}
     </div>
   </a>
   {% endfor %}
 </div>
+
+{% if total_pages > 1 %}
+<p class="cat-tabs" style="margin-top:14px">
+  {% for pg in range(start=1, end=total_pages + 1) %}
+  <a href="/shop?page={{ pg }}{% if current_category %}&category={{ current_category }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+     class="btn btn-sm {% if pg == page %}btn-primary{% endif %}">{{ pg }}</a>
+  {% endfor %}
+</p>
+{% endif %}
 {% endblock content %}

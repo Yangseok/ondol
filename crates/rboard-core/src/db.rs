@@ -311,6 +311,36 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_shop_cart_owner ON shop_cart(owner_key);
         CREATE INDEX IF NOT EXISTS idx_shop_orders_user ON shop_orders(user_id, id DESC);
+        -- 상점 운영화 (D-033): 옵션/배송비/입금자/운송장/후기
+        CREATE TABLE IF NOT EXISTS shop_product_options (
+            id BIGSERIAL PRIMARY KEY,
+            product_id BIGINT NOT NULL REFERENCES shop_products(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            extra_price BIGINT NOT NULL DEFAULT 0,
+            stock BIGINT NOT NULL DEFAULT 0,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        ALTER TABLE shop_cart ADD COLUMN IF NOT EXISTS option_id BIGINT REFERENCES shop_product_options(id) ON DELETE CASCADE;
+        -- 옵션 도입으로 유니크 키 교체: (owner, product) → (owner, product, 옵션[없으면 0])
+        ALTER TABLE shop_cart DROP CONSTRAINT IF EXISTS shop_cart_owner_key_product_id_key;
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_shop_cart_owner_item
+            ON shop_cart(owner_key, product_id, COALESCE(option_id, 0));
+        ALTER TABLE shop_order_items ADD COLUMN IF NOT EXISTS option_id BIGINT REFERENCES shop_product_options(id) ON DELETE SET NULL;
+        ALTER TABLE shop_order_items ADD COLUMN IF NOT EXISTS option_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS depositor_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS ship_fee BIGINT NOT NULL DEFAULT 0;
+        ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS courier TEXT NOT NULL DEFAULT '';
+        ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS tracking_no TEXT NOT NULL DEFAULT '';
+        CREATE TABLE IF NOT EXISTS shop_reviews (
+            id BIGSERIAL PRIMARY KEY,
+            product_id BIGINT NOT NULL REFERENCES shop_products(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            rating BIGINT NOT NULL DEFAULT 5,
+            content TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(product_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_reviews_product ON shop_reviews(product_id, id DESC);
         CREATE TABLE IF NOT EXISTS mail_queue (
             id BIGSERIAL PRIMARY KEY,
             to_email TEXT NOT NULL,

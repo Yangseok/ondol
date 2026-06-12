@@ -7,9 +7,10 @@
 {% if order.status == "pending" %}
 <p class="success">주문이 접수되었습니다.
   {% if bank_account %}아래 계좌로 <strong>{{ order.total }}원</strong>을 입금해 주시면 확인 후 배송이 시작됩니다.<br>
-  입금 계좌: <strong>{{ bank_account }}</strong>{% else %}입금 확인 후 배송이 시작됩니다.{% endif %}
+  입금 계좌: <strong>{{ bank_account }}</strong> / 입금자명: <strong>{{ order.depositor_name }}</strong>{% else %}입금 확인 후 배송이 시작됩니다.{% endif %}
 </p>
 {% endif %}
+{% if order.status == "cancelled" %}<p class="error">취소된 주문입니다.</p>{% endif %}
 
 <div class="profile-grid">
   <div>
@@ -19,9 +20,23 @@
         <tr><th>주문번호</th><td>{{ order.order_no }}</td></tr>
         <tr><th>주문일</th><td>{{ order.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td></tr>
         <tr><th>상태</th><td><strong>{{ order_status_label }}</strong></td></tr>
-        <tr><th>총 금액</th><td>{{ order.total }}원</td></tr>
+        <tr><th>상품 금액</th><td>{{ order.total - order.ship_fee }}원</td></tr>
+        <tr><th>배송비</th><td>{% if order.ship_fee > 0 %}{{ order.ship_fee }}원{% else %}무료{% endif %}</td></tr>
+        <tr><th>총 금액</th><td><strong>{{ order.total }}원</strong></td></tr>
+        <tr><th>입금자명</th><td>{{ order.depositor_name }}</td></tr>
+        {% if order.tracking_no %}
+        <tr><th>배송 조회</th><td>{{ order.courier }} {{ order.tracking_no }}</td></tr>
+        {% endif %}
       </tbody>
     </table>
+    {% if can_cancel %}
+    <form method="post" action="/shop/order/{{ order.id }}/cancel"
+          onsubmit="return confirm('주문을 취소하시겠습니까?');">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-danger">주문 취소</button>
+    </form>
+    <p class="desc">입금 전(입금대기) 상태에서만 직접 취소할 수 있습니다. 입금 후에는 관리자에게 문의해 주세요.</p>
+    {% endif %}
   </div>
   <div>
     <h2>배송 정보</h2>
@@ -42,7 +57,10 @@
   <tbody>
     {% for i in items %}
     <tr>
-      <td>{% if i.product_id %}<a href="/shop/item/{{ i.product_id }}">{{ i.product_name }}</a>{% else %}{{ i.product_name }} <span class="date">(판매 종료)</span>{% endif %}</td>
+      <td>
+        {% if i.product_id %}<a href="/shop/item/{{ i.product_id }}">{{ i.product_name }}</a>{% else %}{{ i.product_name }} <span class="date">(판매 종료)</span>{% endif %}
+        {% if i.option_name %}<span class="date">[{{ i.option_name }}]</span>{% endif %}
+      </td>
       <td class="num">{{ i.price }}원</td>
       <td class="num">{{ i.qty }}</td>
       <td class="num">{{ i.price * i.qty }}원</td>

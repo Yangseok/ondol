@@ -218,6 +218,8 @@ pub async fn login(
                 .insert(&state.db)
                 .await?;
             }
+            // 비회원 장바구니 병합 (D-033) — cycle_id 전에 세션의 visitor_id를 읽어야 한다
+            crate::handlers::shop::merge_guest_cart(&state, &session, uid).await?;
             // 세션 고정(fixation) 방지: 로그인 시 세션 id 교체
             session.cycle_id().await?;
             session.insert("user_id", uid).await?;

@@ -3,21 +3,28 @@
 {% block content %}
 <h1>주문 관리</h1>
 {% include "admin/_nav.html" %}
-<p class="desc">입금 확인 시 "결제완료"로 변경하면 구매 포인트가 적립됩니다. 취소 시 재고가 복원되고, 결제완료 이후 취소는 적립 포인트도 회수됩니다. (취소된 주문은 되살릴 수 없음)</p>
+<p class="desc">입금 확인 시 "결제완료"로 변경하면 구매 포인트(배송비 제외)가 적립됩니다. 취소 시 재고가 복원되고, 결제완료 이후 취소는 적립 포인트도 회수됩니다. 상태를 바꾸면 주문자에게 알림이 발송됩니다.</p>
+
+<p class="cat-tabs">
+  <a href="/admin/shop/orders" class="btn btn-sm {% if not status_filter %}btn-primary{% endif %}">전체</a>
+  {% for s in statuses %}
+  <a href="/admin/shop/orders?status={{ s.0 }}" class="btn btn-sm {% if status_filter == s.0 %}btn-primary{% endif %}">{{ s.1 }}</a>
+  {% endfor %}
+</p>
 
 <table class="list-table">
-  <thead><tr><th>주문번호</th><th>주문자</th><th>연락처</th><th class="num">품목</th><th class="num">금액</th><th>주문일</th><th>상태</th><th></th></tr></thead>
+  <thead><tr><th>주문번호</th><th>주문자(입금자)</th><th>연락처</th><th class="num">품목</th><th class="num">금액</th><th>주문일</th><th>상태 / 운송장</th></tr></thead>
   <tbody>
-    {% if orders | length == 0 %}<tr><td colspan="8" class="empty">주문이 없습니다.</td></tr>{% endif %}
+    {% if orders | length == 0 %}<tr><td colspan="7" class="empty">주문이 없습니다.</td></tr>{% endif %}
     {% for o in orders %}
     <tr>
       <td><a href="/shop/order/{{ o.id }}">{{ o.order_no }}</a></td>
-      <td>{{ o.orderer_name }}{% if o.username %} <span class="date">({{ o.username }})</span>{% endif %}</td>
+      <td>{{ o.orderer_name }}{% if o.depositor_name and o.depositor_name != o.orderer_name %} <span class="date">(입금: {{ o.depositor_name }})</span>{% endif %}
+        {% if o.username %} <span class="date">@{{ o.username }}</span>{% endif %}</td>
       <td>{{ o.phone }}</td>
       <td class="num">{{ o.item_count }}</td>
       <td class="num">{{ o.total }}원</td>
       <td class="date">{{ o.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
-      <td><strong>{{ o.status_label }}</strong></td>
       <td>
         {% if o.status != "cancelled" %}
         <form method="post" action="/admin/shop/orders/{{ o.id }}/status" class="inline">
@@ -27,8 +34,12 @@
             <option value="{{ s.0 }}" {% if o.status == s.0 %}selected{% endif %}>{{ s.1 }}</option>
             {% endfor %}
           </select>
-          <button type="submit" class="btn btn-sm">변경</button>
+          <input type="text" name="courier" value="{{ o.courier }}" placeholder="택배사" style="width:80px">
+          <input type="text" name="tracking_no" value="{{ o.tracking_no }}" placeholder="송장번호" style="width:120px">
+          <button type="submit" class="btn btn-sm">저장</button>
         </form>
+        {% else %}
+        <strong>{{ o.status_label }}</strong>
         {% endif %}
       </td>
     </tr>

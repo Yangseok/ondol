@@ -25,4 +25,42 @@
   <label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if product.is_active %}checked{% endif %}> 판매중</label>
   <button type="submit" class="btn btn-primary">저장</button>
 </form>
+
+<h2>옵션 관리</h2>
+<p class="desc">옵션이 1개라도 있으면 재고는 <strong>옵션 단위</strong>로 관리됩니다 (위의 상품 재고는 무시됨). 추가금은 음수(할인)도 가능합니다.</p>
+<table class="list-table">
+  <thead><tr><th>옵션명</th><th class="num">추가금</th><th class="num">재고</th><th class="num">순서</th><th></th></tr></thead>
+  <tbody>
+    {% if options | length == 0 %}<tr><td colspan="5" class="empty">옵션이 없습니다 (상품 재고로 관리됨).</td></tr>{% endif %}
+    {% for o in options %}
+    <tr>
+      <td><input type="text" name="name" value="{{ o.name }}" required form="opt-{{ o.id }}"></td>
+      <td class="num"><input type="number" name="extra_price" value="{{ o.extra_price }}" form="opt-{{ o.id }}" style="width:90px"></td>
+      <td class="num"><input type="number" name="stock" min="0" value="{{ o.stock }}" form="opt-{{ o.id }}" style="width:72px"></td>
+      <td class="num"><input type="number" name="sort_order" value="{{ o.sort_order }}" form="opt-{{ o.id }}" style="width:60px"></td>
+      <td>
+        <form method="post" action="/admin/shop/options/{{ o.id }}/edit" id="opt-{{ o.id }}" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">저장</button>
+        </form>
+        <form method="post" action="/admin/shop/options/{{ o.id }}/delete" class="inline"
+              onsubmit="return confirm('옵션을 삭제하시겠습니까? 장바구니의 해당 옵션도 제거됩니다 (주문 이력은 보존).');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/admin/shop/products/{{ product.id }}/options" class="form" style="max-width:480px">
+  {% include "partials/csrf.html" %}
+  <div class="level-grid">
+    <label>옵션명 <input type="text" name="name" required placeholder="예: 빨강/L"></label>
+    <label>추가금(원) <input type="number" name="extra_price" value="0"></label>
+    <label>재고 <input type="number" name="stock" min="0" value="0"></label>
+    <label>순서 <input type="number" name="sort_order" value="0"></label>
+  </div>
+  <button type="submit" class="btn btn-primary">옵션 추가</button>
+</form>
 {% endblock content %}

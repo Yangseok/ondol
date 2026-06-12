@@ -47,8 +47,14 @@
   <label>무통장 입금 계좌 안내 (주문서/주문 상세에 표시 — 예: 국민은행 000-00-000000 홍길동)
     <input type="text" name="shop_bank_account" value="{{ op_shop_bank }}">
   </label>
-  <label>구매 포인트 적립률 (%, 0~100 — 입금 확인 시 주문 금액 기준 적립)
+  <label>구매 포인트 적립률 (%, 0~100 — 입금 확인 시 상품 금액(배송비 제외) 기준 적립)
     <input type="number" name="shop_point_rate" min="0" max="100" value="{{ op_shop_point_rate }}">
+  </label>
+  <label>기본 배송비 (원, 0=무료배송)
+    <input type="number" name="shop_ship_fee" min="0" value="{{ op_shop_ship_fee }}">
+  </label>
+  <label>무료배송 기준 금액 (원, 0=비활성 — 상품 금액이 이 값 이상이면 배송비 무료)
+    <input type="number" name="shop_free_ship_threshold" min="0" value="{{ op_shop_free_ship }}">
   </label>
   <button type="submit" class="btn btn-primary">저장</button>
 </form>
