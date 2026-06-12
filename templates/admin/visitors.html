@@ -19,6 +19,15 @@
     </table>
   </div>
   <div>
+    <h2>기기 분포 (30일)</h2>
+    <table class="list-table">
+      <thead><tr><th>기기</th><th class="num">방문</th></tr></thead>
+      <tbody>
+        {% for s in device_stats %}
+        <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
     <h2>브라우저 분포 (30일)</h2>
     <table class="list-table">
       <thead><tr><th>브라우저</th><th class="num">방문</th></tr></thead>
@@ -42,13 +51,14 @@
 
 <h2>최근 접속 100건</h2>
 <table class="list-table">
-  <thead><tr><th>접속 시각</th><th>IP</th><th>브라우저</th><th>OS</th><th>유입경로(Referer)</th></tr></thead>
+  <thead><tr><th>접속 시각</th><th>IP</th><th>기기</th><th>브라우저</th><th>OS</th><th>유입경로(Referer)</th></tr></thead>
   <tbody>
-    {% if recent | length == 0 %}<tr><td colspan="5" class="empty">기록이 없습니다.</td></tr>{% endif %}
+    {% if recent | length == 0 %}<tr><td colspan="6" class="empty">기록이 없습니다.</td></tr>{% endif %}
     {% for v in recent %}
     <tr>
       <td class="date">{{ v.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
       <td>{{ v.ip }}</td>
+      <td>{{ v.device }}</td>
       <td title="{{ v.user_agent }}">{{ v.browser }}</td>
       <td>{{ v.os }}</td>
       <td class="date">{% if v.referer %}{{ v.referer | truncate(length=60) }}{% else %}(직접 접속){% endif %}</td>

@@ -202,10 +202,11 @@ pub async fn dashboard(State(state): State<AppState>, session: Session) -> Resul
 
 // ----- 접속자 통계 (D-029, 그누보드 접속자집계 대응) -----
 
-/// User-Agent 문자열에서 (브라우저, OS)를 추정한다 — 표시용 간이 분류
-fn parse_user_agent(ua: &str) -> (&'static str, &'static str) {
+/// User-Agent 문자열에서 (브라우저, OS, 기기)를 추정한다 — 표시용 간이 분류
+fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'static str) {
     let lower = ua.to_lowercase();
-    let browser = if lower.contains("bot") || lower.contains("crawl") || lower.contains("spider") {
+    let is_bot = lower.contains("bot") || lower.contains("crawl") || lower.contains("spider");
+    let browser = if is_bot {
         "봇"
     } else if ua.contains("Edg/") {
         "Edge"
@@ -241,7 +242,21 @@ fn parse_user_agent(ua: &str) -> (&'static str, &'static str) {
     } else {
         "기타"
     };
-    (browser, os)
+    // 기기: iPad/안드로이드 태블릿(Android인데 Mobile 표기 없음)은 태블릿,
+    // Mobile 표기가 있으면 모바일, 그 외는 데스크탑.
+    // 한계: iPadOS 13+의 Safari는 데스크탑(Macintosh) UA를 보내므로 데스크탑으로 집계됨
+    let device = if is_bot {
+        "봇"
+    } else if ua.contains("iPad") || ua.contains("Tablet") || (ua.contains("Android") && !ua.contains("Mobile")) {
+        "태블릿"
+    } else if ua.contains("Mobile") || ua.contains("iPhone") {
+        "모바일"
+    } else if ua.is_empty() {
+        "기타"
+    } else {
+        "데스크탑"
+    };
+    (browser, os, device)
 }
 
 pub async fn visitors_page(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -263,6 +278,7 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
         ip: String,
         browser: &'static str,
         os: &'static str,
+        device: &'static str,
         referer: String,
         user_agent: String,
     }
@@ -273,8 +289,8 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
     .await?
     .into_iter()
     .map(|v| {
-        let (browser, os) = parse_user_agent(&v.user_agent);
-        VisitRow { created_at: v.created_at, ip: v.ip, browser, os, referer: v.referer, user_agent: v.user_agent }
+        let (browser, os, device) = parse_user_agent(&v.user_agent);
+        VisitRow { created_at: v.created_at, ip: v.ip, browser, os, device, referer: v.referer, user_agent: v.user_agent }
     })
     .collect();
 
@@ -300,10 +316,12 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
     .await?;
     let mut browser_cnt: std::collections::HashMap<&'static str, i64> = Default::default();
     let mut os_cnt: std::collections::HashMap<&'static str, i64> = Default::default();
+    let mut device_cnt: std::collections::HashMap<&'static str, i64> = Default::default();
     for (ua,) in &agents {
-        let (b, o) = parse_user_agent(ua);
+        let (b, o, d) = parse_user_agent(ua);
         *browser_cnt.entry(b).or_default() += 1;
         *os_cnt.entry(o).or_default() += 1;
+        *device_cnt.entry(d).or_default() += 1;
     }
     let sorted_desc = |m: std::collections::HashMap<&'static str, i64>| {
         let mut v: Vec<(&'static str, i64)> = m.into_iter().collect();
@@ -316,6 +334,7 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
     ctx.insert("daily", &daily);
     ctx.insert("browser_stats", &sorted_desc(browser_cnt));
     ctx.insert("os_stats", &sorted_desc(os_cnt));
+    ctx.insert("device_stats", &sorted_desc(device_cnt));
     Ok(render(&state, "admin/visitors.html", &ctx)?.into_response())
 }
 
