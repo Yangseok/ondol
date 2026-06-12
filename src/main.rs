@@ -181,6 +181,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/attachment/{id}/delete", post(handlers::post::attachment_delete))
         // 관리자
         .route("/admin", get(handlers::admin::dashboard))
+        .route("/admin/visitors", get(handlers::admin::visitors_page))
         .route(
             "/admin/boards",
             get(handlers::admin::boards).post(handlers::admin::board_create),
@@ -257,8 +258,9 @@ async fn main() -> anyhow::Result<()> {
         )
         .nest_service("/static", ServeDir::new("static"))
         .nest_service("/uploads", ServeDir::new(&config.upload_dir))
-        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → CSRF (CSRF가 세션을 읽어야 하므로 세션 안쪽)
+        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
         .layer(session_layer)
         .layer(DefaultBodyLimit::max(config.max_body_bytes()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))

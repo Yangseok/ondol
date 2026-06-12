@@ -76,7 +76,47 @@
 - [x] DB 풀 크기 설정화 — .env `DB_MAX_CONNECTIONS` (기본 10, 인스턴스 수 × 풀 ≤ PG max_connections 관리)
 - [x] 프록시 뒤 HTTPS — .env `SESSION_SECURE=1` 시 세션 쿠키 `with_secure(true)` 적용
 
-추후 필요 시: `TRUSTED_PROXIES` CIDR 표기 지원 (현재는 개별 IP만)
+추후 필요 시: ~~`TRUSTED_PROXIES` CIDR 표기 지원~~ → D-027에서 구현 완료 (단일 IP/CIDR 혼용)
+
+## 실서버 배포 체크리스트
+
+### 리버스 프록시(nginx 등) 뒤에서 실 IP 저장하기 (D-025/D-027/D-028)
+
+실 IP의 근원은 **TCP 소켓 주소**다. 프록시가 없으면 소켓 IP가 곧 실 IP(위조 불가)지만,
+프록시 뒤에서는 모든 요청의 소켓 IP가 프록시 자신이 되므로 **프록시가 부착한 `X-Forwarded-For`를
+신뢰 목록 기반으로 복원**하는 것이 유일한 방법이다. 적용 대상: IP 차단, 관리자 IP 제한,
+로그인 IP 기록(`users.last_login_ip`), 접속자 통계(`visitor_log.ip`).
+
+**1) 프록시가 XFF를 달도록 설정** (nginx 예시):
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Host $host;
+}
+```
+
+**2) 앱의 .env에 프록시 IP/대역 등록** (이걸 빼먹으면 모든 접속이 프록시 IP로 기록됨):
+
+```bash
+TRUSTED_PROXIES=127.0.0.1          # 같은 서버의 nginx면 루프백
+#TRUSTED_PROXIES=10.0.0.0/24       # 별도 LB 대역이면 CIDR
+SESSION_SECURE=1                   # 프록시에서 HTTPS 종단 시
+```
+
+**동작 원리(보안)**: 접속 소켓 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF를 믿고,
+XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 IP를 채택한다 —
+클라이언트가 직접 XFF를 위조해도 소켓 IP가 신뢰 목록에 없으므로 무시된다.
+**`TRUSTED_PROXIES` 미설정(기본) 시 XFF는 완전히 무시**되고 소켓 IP가 그대로 쓰인다.
+
+### 그 외 오픈 전 확인
+
+- [ ] `ADMIN_INITIAL_PASSWORD` 미설정으로 기동(랜덤 생성) 또는 기동 후 즉시 admin 비밀번호 변경 — admin123 경고가 안 뜨는지 확인 (D-027)
+- [ ] `DB_MAX_CONNECTIONS` ≤ PG `max_connections` 확인, `BIND_ADDR`을 프록시만 접근 가능하게(127.0.0.1) (D-025)
+- [ ] SMTP 설정 (비밀번호 재설정/이메일 인증/대량 메일 큐)
+- [ ] `pg_dump` 정기 백업 cron 구성 (앱 외부 운영 절차, D-022)
+- [ ] 업로드 디렉터리 권한/용량 모니터링 (`UPLOAD_DIR`)
 
 ## 메모
 

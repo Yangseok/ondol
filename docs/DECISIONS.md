@@ -250,6 +250,16 @@
 - **마지막 로그인 IP** (그누보드 `mb_login_ip` 대응): `users.last_login_ip` — 로그인 성공 시 `security::client_ip()`(소켓 IP, 신뢰 프록시 설정 시 XFF 복원)로 기록. 관리자 회원 상세에 "마지막 로그인 (시각 + IP)" 표시
   - 참고: "실 IP"의 근원은 TCP 소켓 주소(ConnectInfo)다. 프록시 미사용 시 소켓 IP가 곧 실 IP(위조 불가), 프록시 뒤에서는 신뢰 프록시가 부착한 XFF 외에 방법 없음 (D-025/D-027 정책 그대로 적용)
 
+## D-029: 접속자 통계 상세 (그누보드 접속자집계 대응)
+
+- **날짜**: 2026-06-12
+- **결정**:
+  - `visitor_log`에 `ip`/`user_agent`/`referer`/`created_at` 추가. 기록 지점을 `page_context`에서 **미들웨어 `handlers::visitor_track`로 이동** — IP·헤더는 요청 단계에서만 접근 가능하기 때문. 계층 순서: 세션 안쪽, CSRF 바깥쪽
+  - 기록 규칙은 기존과 동일(세션당 하루 1회). GET이 아니거나 `/static` `/uploads` `/health` `/favicon` `/rss` `/sitemap` 경로는 제외. IP는 `security::client_ip()`(신뢰 프록시 시 XFF 복원) 사용, UA/리퍼러는 300자 절단
+  - `/admin/visitors` 페이지: 최근 접속 100건(시각/IP/브라우저/OS/유입경로), 최근 30일 일별 방문자, 브라우저/OS 분포(표본 5000건)
+  - **브라우저/OS 분류는 표시 시점에 서버에서 간이 파싱**(`parse_user_agent` — Edge/Opera/Samsung/Whale/Chrome/Firefox/Safari/IE/봇 + Windows/Android/iOS/macOS/Linux). 원본 UA는 그대로 저장하므로 분류 로직을 바꿔도 과거 데이터에 소급 적용됨
+- **대안**: UA 파싱 크레이트(woothee 등) — 의존성 추가 대비 이득이 작아 직접 분류(뼈대 프로젝트의 의존성 최소화, D-026). 정밀 분석이 필요하면 그때 교체
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

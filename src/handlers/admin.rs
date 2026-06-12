@@ -200,6 +200,125 @@ pub async fn dashboard(State(state): State<AppState>, session: Session) -> Resul
     Ok(render(&state, "admin/dashboard.html", &ctx)?.into_response())
 }
 
+// ----- 접속자 통계 (D-029, 그누보드 접속자집계 대응) -----
+
+/// User-Agent 문자열에서 (브라우저, OS)를 추정한다 — 표시용 간이 분류
+fn parse_user_agent(ua: &str) -> (&'static str, &'static str) {
+    let lower = ua.to_lowercase();
+    let browser = if lower.contains("bot") || lower.contains("crawl") || lower.contains("spider") {
+        "봇"
+    } else if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("OPR/") || ua.contains("Opera") {
+        "Opera"
+    } else if ua.contains("SamsungBrowser") {
+        "Samsung Internet"
+    } else if ua.contains("Whale/") {
+        "Whale"
+    } else if ua.contains("Chrome/") || ua.contains("CriOS") {
+        "Chrome"
+    } else if ua.contains("Firefox/") || ua.contains("FxiOS") {
+        "Firefox"
+    } else if ua.contains("Safari/") {
+        "Safari"
+    } else if ua.contains("MSIE") || ua.contains("Trident") {
+        "IE"
+    } else if ua.is_empty() {
+        "(없음)"
+    } else {
+        "기타"
+    };
+    let os = if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("iPhone") || ua.contains("iPad") {
+        "iOS"
+    } else if ua.contains("Mac OS X") {
+        "macOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "기타"
+    };
+    (browser, os)
+}
+
+pub async fn visitors_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_admin(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+
+    // 최근 접속 100건 (시각/IP/브라우저/OS/유입경로)
+    #[derive(sqlx::FromRow)]
+    struct RawVisit {
+        created_at: DateTime<Utc>,
+        ip: String,
+        user_agent: String,
+        referer: String,
+    }
+    #[derive(Serialize)]
+    struct VisitRow {
+        created_at: DateTime<Utc>,
+        ip: String,
+        browser: &'static str,
+        os: &'static str,
+        referer: String,
+        user_agent: String,
+    }
+    let recent: Vec<VisitRow> = sqlx::query_as::<_, RawVisit>(
+        "SELECT created_at, ip, user_agent, referer FROM visitor_log ORDER BY id DESC LIMIT 100",
+    )
+    .fetch_all(&state.pool)
+    .await?
+    .into_iter()
+    .map(|v| {
+        let (browser, os) = parse_user_agent(&v.user_agent);
+        VisitRow { created_at: v.created_at, ip: v.ip, browser, os, referer: v.referer, user_agent: v.user_agent }
+    })
+    .collect();
+
+    // 최근 30일 일별 방문자
+    #[derive(Serialize, sqlx::FromRow)]
+    struct DayCount {
+        day: String,
+        cnt: i64,
+    }
+    let daily = sqlx::query_as::<_, DayCount>(
+        r#"SELECT visit_date::text AS day, COUNT(*) AS cnt
+           FROM visitor_log WHERE visit_date > CURRENT_DATE - 30
+           GROUP BY visit_date ORDER BY visit_date DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    // 최근 30일 브라우저/OS 분포 (최대 5000건 표본)
+    let agents: Vec<(String,)> = sqlx::query_as(
+        "SELECT user_agent FROM visitor_log WHERE visit_date > CURRENT_DATE - 30 ORDER BY id DESC LIMIT 5000",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut browser_cnt: std::collections::HashMap<&'static str, i64> = Default::default();
+    let mut os_cnt: std::collections::HashMap<&'static str, i64> = Default::default();
+    for (ua,) in &agents {
+        let (b, o) = parse_user_agent(ua);
+        *browser_cnt.entry(b).or_default() += 1;
+        *os_cnt.entry(o).or_default() += 1;
+    }
+    let sorted_desc = |m: std::collections::HashMap<&'static str, i64>| {
+        let mut v: Vec<(&'static str, i64)> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v
+    };
+
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("recent", &recent);
+    ctx.insert("daily", &daily);
+    ctx.insert("browser_stats", &sorted_desc(browser_cnt));
+    ctx.insert("os_stats", &sorted_desc(os_cnt));
+    Ok(render(&state, "admin/visitors.html", &ctx)?.into_response())
+}
+
 // ----- 게시판 관리 -----
 
 pub async fn boards(State(state): State<AppState>, session: Session) -> Result<Response> {

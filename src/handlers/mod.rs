@@ -24,6 +24,71 @@ use crate::error::Result;
 use crate::security::CSRF_KEY;
 use crate::AppState;
 
+/// 방문자 기록 미들웨어 (D-021, 상세 기록은 D-029): 세션당 하루 1회,
+/// IP(신뢰 프록시면 XFF 복원)/브라우저(User-Agent)/유입경로(Referer)를 함께 남긴다.
+/// page_context가 아닌 미들웨어인 이유: 헤더와 접속 주소는 요청 단계에서만 접근 가능.
+pub async fn visitor_track(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    session: Session,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path();
+    let is_page = request.method() == axum::http::Method::GET
+        && !["/static", "/uploads", "/health", "/favicon", "/rss", "/sitemap"]
+            .iter()
+            .any(|p| path.starts_with(p));
+    if is_page {
+        // 기록 실패가 페이지 응답을 막으면 안 되므로 오류는 무시
+        let _ = record_visit(&state, &session, addr.ip(), request.headers()).await;
+    }
+    next.run(request).await
+}
+
+async fn record_visit(
+    state: &AppState,
+    session: &Session,
+    peer: std::net::IpAddr,
+    headers: &axum::http::HeaderMap,
+) -> Result<()> {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let marked: Option<String> = session.get("visit_mark").await?;
+    if marked.as_deref() == Some(today.as_str()) {
+        return Ok(());
+    }
+    let visitor_id: String = match session.get::<String>("visitor_id").await? {
+        Some(v) => v,
+        None => {
+            let v = uuid::Uuid::new_v4().to_string();
+            session.insert("visitor_id", &v).await?;
+            v
+        }
+    };
+    let header_str = |name: axum::http::header::HeaderName| -> String {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .chars()
+            .take(300)
+            .collect()
+    };
+    let ip = crate::security::client_ip(&state.config, peer, headers).to_string();
+    sqlx::query(
+        r#"INSERT INTO visitor_log (visit_date, visitor_key, ip, user_agent, referer)
+           VALUES (CURRENT_DATE, $1, $2, $3, $4) ON CONFLICT DO NOTHING"#,
+    )
+    .bind(&visitor_id)
+    .bind(&ip)
+    .bind(header_str(axum::http::header::USER_AGENT))
+    .bind(header_str(axum::http::header::REFERER))
+    .execute(&state.pool)
+    .await?;
+    session.insert("visit_mark", &today).await?;
+    Ok(())
+}
+
 /// LB 헬스체크용 (D-025): DB까지 확인해 인스턴스 투입 가능 여부를 판단한다
 pub async fn health(
     axum::extract::State(state): axum::extract::State<AppState>,
@@ -106,26 +171,6 @@ pub async fn page_context(
     ctx.insert("unread_count", &unread);
     ctx.insert("unread_msg_count", &unread_msg);
 
-    // 방문자 통계 (D-021): 세션당 하루 1회만 기록
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let marked: Option<String> = session.get("visit_mark").await?;
-    if marked.as_deref() != Some(today.as_str()) {
-        let visitor_id: String = match session.get::<String>("visitor_id").await? {
-            Some(v) => v,
-            None => {
-                let v = uuid::Uuid::new_v4().to_string();
-                session.insert("visitor_id", &v).await?;
-                v
-            }
-        };
-        sqlx::query(
-            "INSERT INTO visitor_log (visit_date, visitor_key) VALUES (CURRENT_DATE, $1) ON CONFLICT DO NOTHING",
-        )
-        .bind(&visitor_id)
-        .execute(&state.pool)
-        .await?;
-        session.insert("visit_mark", &today).await?;
-    }
     Ok(ctx)
 }
 

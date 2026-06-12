@@ -160,6 +160,11 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             visitor_key TEXT NOT NULL,
             UNIQUE(visit_date, visitor_key)
         );
+        -- 접속자 상세 (D-029): IP/브라우저/유입경로
+        ALTER TABLE visitor_log ADD COLUMN IF NOT EXISTS ip TEXT NOT NULL DEFAULT '';
+        ALTER TABLE visitor_log ADD COLUMN IF NOT EXISTS user_agent TEXT NOT NULL DEFAULT '';
+        ALTER TABLE visitor_log ADD COLUMN IF NOT EXISTS referer TEXT NOT NULL DEFAULT '';
+        ALTER TABLE visitor_log ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
         -- Phase 5 (D-022)
         ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE;
         CREATE TABLE IF NOT EXISTS email_tokens (
