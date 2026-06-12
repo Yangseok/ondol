@@ -263,6 +263,54 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- 상점 (D-032, 영카트 대응 MVP)
+        CREATE TABLE IF NOT EXISTS shop_categories (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS shop_products (
+            id BIGSERIAL PRIMARY KEY,
+            category_id BIGINT REFERENCES shop_categories(id) ON DELETE SET NULL,
+            name TEXT NOT NULL,
+            price BIGINT NOT NULL DEFAULT 0,
+            stock BIGINT NOT NULL DEFAULT 0,
+            summary TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            image TEXT NOT NULL DEFAULT '',
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS shop_cart (
+            id BIGSERIAL PRIMARY KEY,
+            owner_key TEXT NOT NULL,
+            product_id BIGINT NOT NULL REFERENCES shop_products(id) ON DELETE CASCADE,
+            qty BIGINT NOT NULL DEFAULT 1,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(owner_key, product_id)
+        );
+        CREATE TABLE IF NOT EXISTS shop_orders (
+            id BIGSERIAL PRIMARY KEY,
+            order_no TEXT NOT NULL UNIQUE,
+            user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            orderer_name TEXT NOT NULL,
+            phone TEXT NOT NULL,
+            address TEXT NOT NULL,
+            memo TEXT NOT NULL DEFAULT '',
+            total BIGINT NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS shop_order_items (
+            id BIGSERIAL PRIMARY KEY,
+            order_id BIGINT NOT NULL REFERENCES shop_orders(id) ON DELETE CASCADE,
+            product_id BIGINT REFERENCES shop_products(id) ON DELETE SET NULL,
+            product_name TEXT NOT NULL,
+            price BIGINT NOT NULL,
+            qty BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_shop_cart_owner ON shop_cart(owner_key);
+        CREATE INDEX IF NOT EXISTS idx_shop_orders_user ON shop_orders(user_id, id DESC);
         CREATE TABLE IF NOT EXISTS mail_queue (
             id BIGSERIAL PRIMARY KEY,
             to_email TEXT NOT NULL,
@@ -366,7 +414,12 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
     }
 
     if menus::Entity::find().count(db).await? == 0 {
-        for (title, url, order) in [("홈", "/", 1), ("공지사항", "/board/notice", 2), ("자유게시판", "/board/free", 3)] {
+        for (title, url, order) in [
+            ("홈", "/", 1),
+            ("공지사항", "/board/notice", 2),
+            ("자유게시판", "/board/free", 3),
+            ("상점", "/shop", 4),
+        ] {
             menus::ActiveModel {
                 title: Set(title.to_string()),
                 url: Set(url.to_string()),

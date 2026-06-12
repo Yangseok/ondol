@@ -278,6 +278,18 @@ fn core_router() -> Router<AppState> {
         .route("/drafts", get(handlers::post::drafts_page))
         .route("/upload/editor-image", post(handlers::upload::editor_image))
         .route("/poll/{id}/vote", post(handlers::poll::vote))
+        // 상점 (D-032)
+        .route("/shop", get(handlers::shop::list))
+        .route("/shop/item/{id}", get(handlers::shop::item))
+        .route("/shop/cart", get(handlers::shop::cart_page).post(handlers::shop::cart_add))
+        .route("/shop/cart/{id}/update", post(handlers::shop::cart_update))
+        .route("/shop/cart/{id}/delete", post(handlers::shop::cart_delete))
+        .route(
+            "/shop/checkout",
+            get(handlers::shop::checkout_form).post(handlers::shop::checkout),
+        )
+        .route("/shop/orders", get(handlers::shop::my_orders))
+        .route("/shop/order/{id}", get(handlers::shop::order_view))
         // 알림
         .route("/notifications", get(handlers::notification::list))
         .route("/notifications/{id}/go", get(handlers::notification::go))
@@ -309,6 +321,20 @@ fn core_router() -> Router<AppState> {
         // 관리자
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
+        // 상점 관리 (D-032)
+        .route(
+            "/admin/shop/products",
+            get(handlers::admin::shop_products).post(handlers::admin::shop_product_create),
+        )
+        .route(
+            "/admin/shop/products/{id}/edit",
+            get(handlers::admin::shop_product_edit_form).post(handlers::admin::shop_product_edit),
+        )
+        .route("/admin/shop/products/{id}/delete", post(handlers::admin::shop_product_delete))
+        .route("/admin/shop/categories", post(handlers::admin::shop_category_create))
+        .route("/admin/shop/categories/{id}/delete", post(handlers::admin::shop_category_delete))
+        .route("/admin/shop/orders", get(handlers::admin::shop_orders))
+        .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
         .route(
             "/admin/boards",
             get(handlers::admin::boards).post(handlers::admin::board_create),

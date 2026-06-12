@@ -42,6 +42,14 @@
   <label>탈퇴 유예 기간 (일, 0=즉시 영구삭제 — 유예 중 로그인하면 탈퇴 철회, 만료 시 글/댓글 포함 영구 삭제)
     <input type="number" name="withdraw_grace_days" min="0" value="{{ op_grace_days }}">
   </label>
+
+  <h2>상점</h2>
+  <label>무통장 입금 계좌 안내 (주문서/주문 상세에 표시 — 예: 국민은행 000-00-000000 홍길동)
+    <input type="text" name="shop_bank_account" value="{{ op_shop_bank }}">
+  </label>
+  <label>구매 포인트 적립률 (%, 0~100 — 입금 확인 시 주문 금액 기준 적립)
+    <input type="number" name="shop_point_rate" min="0" max="100" value="{{ op_shop_point_rate }}">
+  </label>
   <button type="submit" class="btn btn-primary">저장</button>
 </form>
 

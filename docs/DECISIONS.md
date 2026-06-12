@@ -284,6 +284,21 @@
 - **이유**: 업스트림 머지(D-030)만으로는 사이트 수가 늘수록 코어 충돌 위험 증가. 크레이트 경계가 "코어 수정 금지" 규칙을 컴파일러 수준에서 강제한다
 - **검증**: 기본 사이트 부팅/홈/헬스 200, login.html 오버레이 반영(다른 템플릿은 코어 유지), 커스텀 사이트로 4개 훅 전부 동작 확인(배너 이름, /site-test 라우트, site_test_marker 테이블, hourly 출력)
 
+## D-032: 상점(영카트 대응) MVP
+
+- **날짜**: 2026-06-12
+- **범위**: 상품/카테고리, 장바구니, 무통장입금 주문, 재고, 구매 포인트, 관리자(상품·카테고리·주문)
+- **결정**:
+  - **테이블 5개**: `shop_categories`, `shop_products`(price/stock/summary/content/image/is_active), `shop_cart`(UNIQUE owner_key+product), `shop_orders`(order_no/배송정보/total/status), `shop_order_items`(**상품명·가격 스냅샷** — 상품 삭제·가격 변경에도 주문 이력 보존, product_id는 SET NULL)
+  - **장바구니는 비회원 가능**: owner_key = 회원 `u:{id}` / 비회원 `s:{visitor_id}`(세션). 로그인 시 비회원 장바구니 병합은 미구현(미해결 과제)
+  - **주문은 회원 전용**, 결제는 무통장입금 — 계좌는 `shop_bank_account` 설정으로 주문서/주문상세에 안내. PG(카드) 연동은 외부 키 필요로 보류
+  - **재고**: 주문 트랜잭션에서 `UPDATE ... SET stock = stock - $qty WHERE stock >= $qty` 조건부 차감 — 동시 주문에도 음수 불가, 부족 시 전체 롤백 후 장바구니로 안내
+  - **상태 흐름**: pending(입금대기) → paid(결제완료) → shipping → done, pending/paid → cancelled. **취소된 주문은 되살리지 않음**(재고/포인트 정합). paid 전환 시 `shop_point_rate`%(기본 1) 포인트 적립, 취소 시 재고 복원 + (paid 이후였다면) 적립 회수 — 모두 points::give 경로(D-012)
+  - 상품 이미지는 `uploads/shop/`(D-027 폴더 규칙), 상품 설명은 ammonia 정화 후 저장
+- **검증**: 등록→목록/상세→담기/수량변경→주문(재고 10→8, 장바구니 비움)→입금확인(+300P, 이력 기록)→취소(재고 복원, -300P, 재변경 차단)→비회원 담기 가능/주문은 로그인 유도→재고 부족 시 롤백+안내 — 전부 통과
+- **버그 교훈**: `SELECT 1`은 INT4라 i64 디코딩 실패(SUM과 동일 유형) — 컬럼을 직접 SELECT하거나 `::BIGINT` 캐스팅
+- **미해결**: 로그인 시 비회원 장바구니 병합, 상품 옵션(사이즈/색상), 배송비 정책, 비회원 주문, PG 연동, 상품 후기
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

@@ -71,6 +71,7 @@ src/
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)
     poll.rs        설문 투표 (/poll/{id}/vote)
+    shop.rs        상점 (D-032): 상품 목록/상세, 장바구니(비회원 가능), 무통장 주문
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
     admin.rs       대시보드, 게시판 CRUD+수정, 그룹, 메뉴, 회원(목록/상세/
                    포인트), 메일 발송, 테마 설정

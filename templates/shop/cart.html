@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}장바구니{% endblock title %}
+{% block content %}
+<p class="breadcrumb"><a href="/shop">&larr; 상점</a></p>
+<h1>장바구니</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<table class="list-table">
+  <thead><tr><th>상품</th><th class="num">단가</th><th class="num">수량</th><th class="num">합계</th><th></th></tr></thead>
+  <tbody>
+    {% if items | length == 0 %}
+    <tr><td colspan="5" class="empty">장바구니가 비어 있습니다. <a href="/shop">상점 둘러보기</a></td></tr>
+    {% endif %}
+    {% for i in items %}
+    <tr>
+      <td>
+        <a href="/shop/item/{{ i.product_id }}">
+          {% if i.image %}<img class="avatar" src="/uploads/{{ i.image }}" alt="">{% endif %}{{ i.name }}
+        </a>
+        {% if i.qty > i.stock %}<span class="error" style="font-size:12px"> (재고 {{ i.stock }}개)</span>{% endif %}
+      </td>
+      <td class="num">{{ i.price }}원</td>
+      <td class="num">
+        <input type="number" name="qty" min="1" max="999" value="{{ i.qty }}" form="cart-{{ i.id }}" style="width:64px">
+      </td>
+      <td class="num">{{ i.subtotal }}원</td>
+      <td>
+        <form method="post" action="/shop/cart/{{ i.id }}/update" id="cart-{{ i.id }}" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">변경</button>
+        </form>
+        <form method="post" action="/shop/cart/{{ i.id }}/delete" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if items | length > 0 %}
+<h2>총 결제 금액: {{ total }}원</h2>
+{% if user %}
+<a href="/shop/checkout" class="btn btn-primary">주문하기</a>
+{% else %}
+<p class="empty"><a href="/login">로그인</a> 후 주문할 수 있습니다. (장바구니는 유지되지 않으니 로그인 후 다시 담아주세요)</p>
+{% endif %}
+{% endif %}
+{% endblock content %}

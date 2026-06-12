@@ -10,6 +10,7 @@ pub mod page;
 pub mod poll;
 pub mod post;
 pub mod search;
+pub mod shop;
 pub mod upload;
 pub mod user;
 

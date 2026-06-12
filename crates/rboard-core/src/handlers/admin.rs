@@ -151,6 +151,11 @@ pub struct SettingsForm {
     pub dormant_days: String,
     #[serde(default)]
     pub withdraw_grace_days: String,
+    /// 상점 (D-032)
+    #[serde(default)]
+    pub shop_bank_account: String,
+    #[serde(default)]
+    pub shop_point_rate: String,
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -943,6 +948,8 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
     ctx.insert("op_email_verify", &(super::setting_value(&state, "require_email_verification", "0").await? == "1"));
     ctx.insert("op_dormant_days", &super::setting_value(&state, "dormant_days", "365").await?);
     ctx.insert("op_grace_days", &super::setting_value(&state, "withdraw_grace_days", "7").await?);
+    ctx.insert("op_shop_bank", &super::setting_value(&state, "shop_bank_account", "").await?);
+    ctx.insert("op_shop_point_rate", &super::setting_value(&state, "shop_point_rate", "1").await?);
     Ok(render(&state, "admin/settings.html", &ctx)?.into_response())
 }
 
@@ -998,6 +1005,10 @@ pub async fn settings_update(
     upsert(&state, "dormant_days", &dormant.to_string()).await?;
     let grace = form.withdraw_grace_days.trim().parse::<i64>().unwrap_or(7).max(0);
     upsert(&state, "withdraw_grace_days", &grace.to_string()).await?;
+    // 상점 (D-032)
+    upsert(&state, "shop_bank_account", form.shop_bank_account.trim()).await?;
+    let rate = form.shop_point_rate.trim().parse::<i64>().unwrap_or(1).clamp(0, 100);
+    upsert(&state, "shop_point_rate", &rate.to_string()).await?;
     Ok(Redirect::to("/admin/settings"))
 }
 
@@ -1585,4 +1596,406 @@ pub async fn posts_bulk_delete(
         "/admin/posts?board_id={}",
         form.board_id.unwrap_or(0)
     )))
+}
+
+// ----- 상점 관리 (D-032) -----
+
+#[derive(Serialize, sqlx::FromRow)]
+struct ShopProductRow {
+    id: i64,
+    name: String,
+    price: i64,
+    stock: i64,
+    image: String,
+    is_active: bool,
+    category_name: Option<String>,
+    order_count: i64,
+}
+
+/// GET /admin/shop/products — 상품 목록 + 카테고리 관리 + 등록 폼
+pub async fn shop_products(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_admin(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let products = sqlx::query_as::<_, ShopProductRow>(
+        r#"SELECT p.id, p.name, p.price, p.stock, p.image, p.is_active, c.name AS category_name,
+                  (SELECT COUNT(*) FROM shop_order_items i WHERE i.product_id = p.id) AS order_count
+           FROM shop_products p LEFT JOIN shop_categories c ON c.id = p.category_id
+           ORDER BY p.id DESC"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let categories: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, id")
+            .fetch_all(&state.pool)
+            .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("products", &products);
+    ctx.insert("categories", &categories);
+    Ok(render(&state, "admin/shop_products.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ShopCategoryForm {
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+}
+
+pub async fn shop_category_create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<ShopCategoryForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.name.trim().is_empty() {
+        sqlx::query("INSERT INTO shop_categories (name, sort_order) VALUES ($1, $2)")
+            .bind(form.name.trim())
+            .bind(form.sort_order.unwrap_or(0))
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
+pub async fn shop_category_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    // 소속 상품은 category_id가 NULL로 남는다 (ON DELETE SET NULL)
+    sqlx::query("DELETE FROM shop_categories WHERE id = $1").bind(id).execute(&state.pool).await?;
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
+/// 상품 등록/수정 멀티파트 폼 파싱 (CSRF는 쿼리 스트링 — D-016)
+struct ShopProductInput {
+    name: String,
+    category_id: Option<i64>,
+    price: i64,
+    stock: i64,
+    summary: String,
+    content: String,
+    is_active: bool,
+    image: Option<(String, axum::body::Bytes)>,
+}
+
+async fn parse_product_multipart(mut multipart: axum::extract::Multipart) -> ShopProductInput {
+    let mut input = ShopProductInput {
+        name: String::new(),
+        category_id: None,
+        price: 0,
+        stock: 0,
+        summary: String::new(),
+        content: String::new(),
+        is_active: false,
+        image: None,
+    };
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let name = field.name().unwrap_or("").to_string();
+        if name == "image" {
+            let filename = field.file_name().unwrap_or("").to_string();
+            if let Ok(bytes) = field.bytes().await {
+                if !bytes.is_empty() {
+                    input.image = Some((filename, bytes));
+                }
+            }
+            continue;
+        }
+        let Ok(value) = field.text().await else { continue };
+        match name.as_str() {
+            "name" => input.name = value.trim().to_string(),
+            "category_id" => input.category_id = value.parse().ok().filter(|v| *v > 0),
+            "price" => input.price = value.parse().unwrap_or(0).max(0),
+            "stock" => input.stock = value.parse().unwrap_or(0).max(0),
+            "summary" => input.summary = value.trim().to_string(),
+            "content" => input.content = super::post::sanitize_html(&value),
+            "is_active" => input.is_active = value == "1",
+            _ => {}
+        }
+    }
+    input
+}
+
+/// 상품 이미지를 uploads/shop/ 에 저장하고 상대 경로를 돌려준다 (이미지가 아니면 None)
+async fn save_product_image(
+    state: &AppState,
+    image: &Option<(String, axum::body::Bytes)>,
+) -> Result<Option<String>> {
+    let Some((filename, bytes)) = image else { return Ok(None) };
+    let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
+    if !["jpg", "jpeg", "png", "gif", "webp"].contains(&ext.as_str()) || bytes.len() > 8 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let dir = std::path::Path::new(&state.config.upload_dir);
+    tokio::fs::create_dir_all(dir.join("shop")).await.map_err(anyhow::Error::from)?;
+    let stored = format!("shop/{}.{}", uuid::Uuid::new_v4(), ext);
+    tokio::fs::write(dir.join(&stored), bytes).await.map_err(anyhow::Error::from)?;
+    Ok(Some(stored))
+}
+
+/// POST /admin/shop/products — 상품 등록
+pub async fn shop_product_create(
+    State(state): State<AppState>,
+    session: Session,
+    multipart: axum::extract::Multipart,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let input = parse_product_multipart(multipart).await;
+    if input.name.is_empty() {
+        return Ok(Redirect::to("/admin/shop/products"));
+    }
+    let image = save_product_image(&state, &input.image).await?.unwrap_or_default();
+    sqlx::query(
+        r#"INSERT INTO shop_products (category_id, name, price, stock, summary, content, image, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#,
+    )
+    .bind(input.category_id)
+    .bind(&input.name)
+    .bind(input.price)
+    .bind(input.stock)
+    .bind(&input.summary)
+    .bind(&input.content)
+    .bind(&image)
+    .bind(input.is_active)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
+/// GET /admin/shop/products/{id}/edit — 수정 폼
+pub async fn shop_product_edit_form(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = require_admin(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Edit {
+        id: i64,
+        category_id: Option<i64>,
+        name: String,
+        price: i64,
+        stock: i64,
+        summary: String,
+        content: String,
+        image: String,
+        is_active: bool,
+    }
+    let Some(product) = sqlx::query_as::<_, Edit>(
+        "SELECT id, category_id, name, price, stock, summary, content, image, is_active FROM shop_products WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?
+    else {
+        return Ok(Redirect::to("/admin/shop/products").into_response());
+    };
+    let categories: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, id")
+            .fetch_all(&state.pool)
+            .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("product", &product);
+    ctx.insert("categories", &categories);
+    Ok(render(&state, "admin/shop_product_edit.html", &ctx)?.into_response())
+}
+
+/// POST /admin/shop/products/{id}/edit — 상품 수정 (새 이미지 업로드 시 기존 파일 삭제)
+pub async fn shop_product_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    multipart: axum::extract::Multipart,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let input = parse_product_multipart(multipart).await;
+    if input.name.is_empty() {
+        return Ok(Redirect::to("/admin/shop/products"));
+    }
+    sqlx::query(
+        r#"UPDATE shop_products SET category_id = $1, name = $2, price = $3, stock = $4,
+           summary = $5, content = $6, is_active = $7 WHERE id = $8"#,
+    )
+    .bind(input.category_id)
+    .bind(&input.name)
+    .bind(input.price)
+    .bind(input.stock)
+    .bind(&input.summary)
+    .bind(&input.content)
+    .bind(input.is_active)
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    if let Some(new_image) = save_product_image(&state, &input.image).await? {
+        let old: Option<(String,)> = sqlx::query_as("SELECT image FROM shop_products WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+        sqlx::query("UPDATE shop_products SET image = $1 WHERE id = $2")
+            .bind(&new_image)
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+        if let Some((old_path,)) = old {
+            if !old_path.is_empty() {
+                let _ = tokio::fs::remove_file(
+                    std::path::Path::new(&state.config.upload_dir).join(&old_path),
+                )
+                .await;
+            }
+        }
+    }
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
+/// POST /admin/shop/products/{id}/delete — 주문 이력은 스냅샷(product_name/price)이라 보존된다
+pub async fn shop_product_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let old: Option<(String,)> = sqlx::query_as("SELECT image FROM shop_products WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    sqlx::query("DELETE FROM shop_products WHERE id = $1").bind(id).execute(&state.pool).await?;
+    if let Some((image,)) = old {
+        if !image.is_empty() {
+            let _ = tokio::fs::remove_file(
+                std::path::Path::new(&state.config.upload_dir).join(&image),
+            )
+            .await;
+        }
+    }
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
+/// GET /admin/shop/orders — 주문 목록
+pub async fn shop_orders(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_admin(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Row {
+        id: i64,
+        order_no: String,
+        orderer_name: String,
+        phone: String,
+        total: i64,
+        status: String,
+        created_at: DateTime<Utc>,
+        username: Option<String>,
+        item_count: i64,
+    }
+    let mut rows = sqlx::query_as::<_, Row>(
+        r#"SELECT o.id, o.order_no, o.orderer_name, o.phone, o.total, o.status, o.created_at,
+                  u.username,
+                  (SELECT COUNT(*) FROM shop_order_items i WHERE i.order_id = o.id) AS item_count
+           FROM shop_orders o LEFT JOIN users u ON u.id = o.user_id
+           ORDER BY o.id DESC LIMIT 200"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    #[derive(Serialize)]
+    struct View {
+        #[serde(flatten)]
+        row: Row,
+        status_label: &'static str,
+    }
+    let views: Vec<View> = rows
+        .drain(..)
+        .map(|r| View { status_label: super::shop::status_label(&r.status), row: r })
+        .collect();
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("orders", &views);
+    ctx.insert("statuses", &super::shop::STATUS_LABELS);
+    Ok(render(&state, "admin/shop_orders.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct OrderStatusForm {
+    pub status: String,
+}
+
+/// POST /admin/shop/orders/{id}/status — 상태 변경
+/// 입금확인(→paid) 시 구매 포인트 적립(shop_point_rate %), 취소 시 재고 복원 + 적립 회수
+pub async fn shop_order_status(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<OrderStatusForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let new_status = form.status.as_str();
+    if !super::shop::STATUS_LABELS.iter().any(|(s, _)| *s == new_status) {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    }
+    let Some((old_status, user_id, total, order_no)): Option<(String, Option<i64>, i64, String)> =
+        sqlx::query_as("SELECT status, user_id, total, order_no FROM shop_orders WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?
+    else {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    };
+    if old_status == new_status {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    }
+    // 취소된 주문은 되살리지 않는다 (재고/포인트 정합이 깨지므로 새 주문으로 처리)
+    if old_status == "cancelled" {
+        return Ok(Redirect::to("/admin/shop/orders"));
+    }
+
+    sqlx::query("UPDATE shop_orders SET status = $1 WHERE id = $2")
+        .bind(new_status)
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+
+    let point_rate: i64 = super::setting_value(&state, "shop_point_rate", "1")
+        .await?
+        .parse()
+        .unwrap_or(1);
+    let earn = total * point_rate / 100;
+
+    // 입금대기 → 결제완료: 구매 포인트 적립
+    if old_status == "pending" && new_status == "paid" {
+        if let Some(uid) = user_id {
+            points::give(&state.db, uid, earn, &format!("상품 구매 적립 ({order_no})")).await?;
+        }
+    }
+    // 취소: 재고 복원, 결제완료 이후였다면 적립 포인트 회수
+    if new_status == "cancelled" {
+        sqlx::query(
+            r#"UPDATE shop_products p SET stock = p.stock + i.qty
+               FROM shop_order_items i
+               WHERE i.order_id = $1 AND i.product_id = p.id"#,
+        )
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+        if old_status != "pending" {
+            if let Some(uid) = user_id {
+                points::give(&state.db, uid, -earn, &format!("주문 취소 적립 회수 ({order_no})")).await?;
+            }
+        }
+    }
+    Ok(Redirect::to("/admin/shop/orders"))
 }

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name }}{% endblock title %}
+{% block content %}
+<p class="breadcrumb"><a href="/shop">&larr; 상점</a></p>
+
+<div class="profile-grid">
+  <div>
+    {% if product.image %}
+    <img src="/uploads/{{ product.image }}" alt="" style="width:100%; border-radius:6px; border:1px solid var(--c-border)">
+    {% else %}
+    <div class="gallery-thumb" style="height:280px; border-radius:6px">이미지 없음</div>
+    {% endif %}
+  </div>
+  <div>
+    <h1>{{ product.name }}</h1>
+    {% if product.category_name %}<p class="desc">{{ product.category_name }}</p>{% endif %}
+    {% if product.summary %}<p>{{ product.summary }}</p>{% endif %}
+    <h2>{{ product.price }}원</h2>
+    <p class="desc">재고: {% if product.stock > 0 %}{{ product.stock }}개{% else %}<strong>품절</strong>{% endif %}</p>
+
+    {% if product.stock > 0 %}
+    <form method="post" action="/shop/cart" class="form" style="max-width:240px">
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="product_id" value="{{ product.id }}">
+      <label>수량 <input type="number" name="qty" min="1" max="{{ product.stock }}" value="1"></label>
+      <button type="submit" class="btn btn-primary">🛒 장바구니 담기</button>
+    </form>
+    {% else %}
+    <p class="empty">품절된 상품입니다.</p>
+    {% endif %}
+    <p><a href="/shop/cart" class="btn btn-sm">장바구니 보기{% if cart_count > 0 %} ({{ cart_count }}){% endif %}</a></p>
+  </div>
+</div>
+
+{% if product.content %}
+<h2>상품 설명</h2>
+<div class="post-content">{{ product.content | safe }}</div>
+{% endif %}
+{% endblock content %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}상품 수정{% endblock title %}
+{% block content %}
+<p class="breadcrumb"><a href="/admin/shop/products">&larr; 상품 관리</a></p>
+<h1>상품 수정 — {{ product.name }}</h1>
+
+<form method="post" action="/admin/shop/products/{{ product.id }}/edit?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="form">
+  <label>상품명 <input type="text" name="name" required value="{{ product.name }}"></label>
+  <label>카테고리
+    <select name="category_id">
+      <option value="">(없음)</option>
+      {% for c in categories %}
+      <option value="{{ c.0 }}" {% if product.category_id == c.0 %}selected{% endif %}>{{ c.1 }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>가격 (원) <input type="number" name="price" min="0" required value="{{ product.price }}"></label>
+  <label>재고 (개) <input type="number" name="stock" min="0" required value="{{ product.stock }}"></label>
+  <label>한 줄 소개 <input type="text" name="summary" maxlength="100" value="{{ product.summary }}"></label>
+  <label>상품 설명 (HTML 가능) <textarea name="content" rows="8">{{ product.content }}</textarea></label>
+  <label>대표 이미지 교체 (비우면 기존 유지)
+    {% if product.image %}<img class="avatar-lg" src="/uploads/{{ product.image }}" alt="">{% endif %}
+    <input type="file" name="image" accept="image/*">
+  </label>
+  <label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if product.is_active %}checked{% endif %}> 판매중</label>
+  <button type="submit" class="btn btn-primary">저장</button>
+</form>
+{% endblock content %}
