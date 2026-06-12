@@ -421,6 +421,27 @@ pub async fn group_create(
     Ok(Redirect::to("/admin/groups"))
 }
 
+pub async fn group_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<GroupForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let name = form.name.trim();
+    if !name.is_empty() {
+        if let Some(group) = board_groups::Entity::find_by_id(id).one(&state.db).await? {
+            let mut am: board_groups::ActiveModel = group.into();
+            am.name = Set(name.to_string());
+            am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.update(&state.db).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/groups"))
+}
+
 pub async fn group_delete(
     State(state): State<AppState>,
     session: Session,
@@ -469,6 +490,29 @@ pub async fn menu_create(
         }
         .insert(&state.db)
         .await?;
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
+pub async fn menu_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<MenuForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let title = form.title.trim();
+    let url = form.url.trim();
+    if !title.is_empty() && !url.is_empty() {
+        if let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? {
+            let mut am: menus::ActiveModel = menu.into();
+            am.title = Set(title.to_string());
+            am.url = Set(url.to_string());
+            am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.update(&state.db).await?;
+        }
     }
     Ok(Redirect::to("/admin/menus"))
 }
@@ -1076,7 +1120,8 @@ pub async fn polls_list(State(state): State<AppState>, session: Session) -> Resu
     }
     let rows = sqlx::query_as::<_, PollRow>(
         r#"SELECT p.id, p.question, p.is_active, p.created_at,
-                  COALESCE((SELECT SUM(i.votes) FROM poll_items i WHERE i.poll_id = p.id), 0) AS total_votes
+                  -- SUM(BIGINT)은 NUMERIC을 반환하므로 i64 디코딩을 위해 BIGINT로 캐스팅
+                  COALESCE((SELECT SUM(i.votes) FROM poll_items i WHERE i.poll_id = p.id), 0)::BIGINT AS total_votes
            FROM polls p ORDER BY p.id DESC"#,
     )
     .fetch_all(&state.pool)

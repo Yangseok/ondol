@@ -15,10 +15,15 @@
     {% for g in groups %}
     <tr>
       <td>{{ g.id }}</td>
-      <td>{{ g.name }}</td>
-      <td class="num">{{ g.sort_order }}</td>
+      {# 행 내 입력은 form 속성으로 마지막 칸의 수정 폼에 연결된다 (테이블 행을 가로지르는 form 중첩은 불가) #}
+      <td><input type="text" name="name" value="{{ g.name }}" required form="group-{{ g.id }}"></td>
+      <td class="num"><input type="number" name="sort_order" value="{{ g.sort_order }}" form="group-{{ g.id }}" style="width:72px"></td>
       <td class="num">{{ g.board_count }}</td>
       <td>
+        <form method="post" action="/admin/groups/{{ g.id }}/edit" id="group-{{ g.id }}" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">저장</button>
+        </form>
         <form method="post" action="/admin/groups/{{ g.id }}/delete" class="inline"
               onsubmit="return confirm('그룹을 삭제하면 소속 게시판은 (없음) 상태가 됩니다. 계속하시겠습니까?');">
           {% include "partials/csrf.html" %}

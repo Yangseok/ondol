@@ -181,11 +181,13 @@ async fn main() -> anyhow::Result<()> {
             "/admin/groups",
             get(handlers::admin::groups).post(handlers::admin::group_create),
         )
+        .route("/admin/groups/{id}/edit", post(handlers::admin::group_edit))
         .route("/admin/groups/{id}/delete", post(handlers::admin::group_delete))
         .route(
             "/admin/menus",
             get(handlers::admin::menus_page).post(handlers::admin::menu_create),
         )
+        .route("/admin/menus/{id}/edit", post(handlers::admin::menu_edit))
         .route("/admin/menus/{id}/delete", post(handlers::admin::menu_delete))
         .route("/admin/members", get(handlers::admin::members))
         .route(

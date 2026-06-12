@@ -16,10 +16,15 @@
     {% for m in menu_list %}
     <tr>
       <td>{{ m.id }}</td>
-      <td>{{ m.title }}</td>
-      <td><a href="{{ m.url }}">{{ m.url }}</a></td>
-      <td class="num">{{ m.sort_order }}</td>
+      {# 행 내 입력은 form 속성으로 마지막 칸의 수정 폼에 연결된다 (테이블 행을 가로지르는 form 중첩은 불가) #}
+      <td><input type="text" name="title" value="{{ m.title }}" required form="menu-{{ m.id }}"></td>
+      <td><input type="text" name="url" value="{{ m.url }}" required form="menu-{{ m.id }}" style="width:100%"></td>
+      <td class="num"><input type="number" name="sort_order" value="{{ m.sort_order }}" form="menu-{{ m.id }}" style="width:72px"></td>
       <td>
+        <form method="post" action="/admin/menus/{{ m.id }}/edit" id="menu-{{ m.id }}" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">저장</button>
+        </form>
         <form method="post" action="/admin/menus/{{ m.id }}/delete" class="inline"
               onsubmit="return confirm('메뉴를 삭제하시겠습니까?');">
           {% include "partials/csrf.html" %}

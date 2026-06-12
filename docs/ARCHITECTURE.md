@@ -134,6 +134,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 모든 페이지 핸들러는 `page_context(&state, &session, &user)`로 컨텍스트 시작 (메뉴/테마/알림 배지/CSRF 토큰이 base.html과 폼에 필요)
 - **새 POST 폼에는 반드시 `{% include "partials/csrf.html" %}`** — 멀티파트 폼은 action에 `?csrf_token={{ csrf_token }}` (D-016)
 - sqlx 쿼리는 `$n` 바인딩 + `FromRow` 구조체를 핸들러 파일 상단에 정의
+- **`SUM(BIGINT)`은 NUMERIC을 반환** — i64로 받으려면 `::BIGINT` 캐스팅 필수 (COUNT는 BIGINT라 캐스팅 불필요)
 - 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
