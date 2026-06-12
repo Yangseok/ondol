@@ -167,6 +167,8 @@ pub async fn login_form(State(state): State<AppState>, session: Session) -> Resu
 pub async fn login(
     State(state): State<AppState>,
     session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Result<Response> {
     let found = users::Entity::find()
@@ -190,12 +192,14 @@ pub async fn login(
             return Ok(render(&state, "login.html", &ctx)?.into_response());
         }
         if bcrypt::verify(&form.password, &u.password_hash)? {
-            // 휴면 해제 / 탈퇴 철회 / 마지막 로그인 기록 (D-023)
+            // 휴면 해제 / 탈퇴 철회 / 마지막 로그인 기록 (D-023, IP는 D-028)
             let was_dormant = u.is_dormant;
             let was_withdrawing = u.deleted_at.is_some();
             let uid = u.id;
             let mut am: users::ActiveModel = u.into();
             am.last_login_at = Set(Some(chrono::Utc::now().fixed_offset()));
+            am.last_login_ip =
+                Set(crate::security::client_ip(&state.config, addr.ip(), &headers).to_string());
             am.is_dormant = Set(false);
             am.deleted_at = Set(None);
             am.update(&state.db).await?;

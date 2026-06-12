@@ -90,5 +90,32 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM email_tokens WHERE expires_at < now() OR used")
         .execute(&state.pool)
         .await?;
+
+    // 4. 에디터 고아 이미지 정리 (D-028): 업로드 후 24시간이 지났는데
+    //    어떤 본문(글/페이지/팝업)에서도 참조되지 않으면 파일과 추적 행을 삭제.
+    //    본문 LIKE 검색이 진실의 원천이므로 글 수정·삭제·복사 어떤 경로로 참조가
+    //    사라져도(또는 복사로 늘어나도) 별도 연동 코드 없이 정확하다.
+    let orphans: Vec<(i64, String)> = sqlx::query_as(
+        r#"SELECT e.id, e.stored_name FROM editor_images e
+           WHERE e.created_at < now() - interval '24 hours'
+             AND NOT EXISTS (SELECT 1 FROM posts  p WHERE p.content LIKE '%' || e.stored_name || '%')
+             AND NOT EXISTS (SELECT 1 FROM pages  g WHERE g.content LIKE '%' || e.stored_name || '%')
+             AND NOT EXISTS (SELECT 1 FROM popups o WHERE o.content LIKE '%' || e.stored_name || '%')"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    for (id, stored) in &orphans {
+        let _ = tokio::fs::remove_file(
+            std::path::Path::new(&state.config.upload_dir).join(stored),
+        )
+        .await;
+        sqlx::query("DELETE FROM editor_images WHERE id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+    if !orphans.is_empty() {
+        println!("[maintenance] 에디터 고아 이미지 {}건 정리", orphans.len());
+    }
     Ok(())
 }

@@ -23,6 +23,8 @@ pub struct Model {
     pub email_verified: bool,
     /// 휴면/탈퇴 유예 (D-023)
     pub last_login_at: Option<DateTimeWithTimeZone>,
+    /// 마지막 로그인 IP (D-028, 그누보드 lo_ip) — 신뢰 프록시 설정 시 XFF 복원 IP
+    pub last_login_ip: String,
     pub is_dormant: bool,
     pub deleted_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

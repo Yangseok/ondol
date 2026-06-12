@@ -203,6 +203,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_search_log ON search_log(created_at, keyword);
         -- Phase 5 추가분 (D-023)
         ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_ip TEXT NOT NULL DEFAULT '';
         ALTER TABLE users ADD COLUMN IF NOT EXISTS is_dormant BOOLEAN NOT NULL DEFAULT FALSE;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
         ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_draft BOOLEAN NOT NULL DEFAULT FALSE;
@@ -251,6 +252,12 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             ALTER TABLE boards DROP COLUMN admin_only_write;
           END IF;
         END $$;
+        CREATE TABLE IF NOT EXISTS editor_images (
+            id BIGSERIAL PRIMARY KEY,
+            stored_name TEXT NOT NULL UNIQUE,
+            user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         CREATE TABLE IF NOT EXISTS mail_queue (
             id BIGSERIAL PRIMARY KEY,
             to_email TEXT NOT NULL,

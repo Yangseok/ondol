@@ -11,6 +11,7 @@
       {% include "partials/csrf.html" %}
       <label>아이디 <input type="text" value="{{ member.username }}" disabled></label>
       <label>가입일 <input type="text" value="{{ member.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}" disabled></label>
+      <label>마지막 로그인 <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}기록 없음{% endif %}" disabled></label>
       <label>닉네임 <input type="text" name="nickname" required value="{{ member.nickname }}"></label>
       <label>이메일 <input type="email" name="email" value="{{ member.email }}"></label>
       <label>레벨 (1~10){% if member.is_admin %} — 관리자는 항상 10으로 취급{% endif %}

@@ -23,9 +23,9 @@ pub async fn editor_image(
     session: Session,
     mut multipart: Multipart,
 ) -> Result<Response> {
-    if current_user(&state.db, &session).await?.is_none() {
+    let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(json_error(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
-    }
+    };
 
     let mut data: Option<(String, axum::body::Bytes)> = None;
     while let Ok(Some(field)) = multipart.next_field().await {
@@ -55,6 +55,14 @@ pub async fn editor_image(
     tokio::fs::write(upload_dir.join(&stored), &bytes)
         .await
         .map_err(anyhow::Error::from)?;
+
+    // 고아 파일 정리용 추적 (D-028): 본문 어디에서도 참조되지 않으면
+    // 24시간 후 maintenance 스케줄러가 파일과 함께 삭제한다
+    sqlx::query("INSERT INTO editor_images (stored_name, user_id) VALUES ($1, $2)")
+        .bind(&stored)
+        .bind(user.id)
+        .execute(&state.pool)
+        .await?;
 
     Ok(Json(serde_json::json!({ "url": format!("/uploads/{stored}") })).into_response())
 }

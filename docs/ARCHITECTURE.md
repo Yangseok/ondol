@@ -110,7 +110,8 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 ## 백그라운드 스케줄러 (D-023)
 
 `src/maintenance.rs` — main에서 tokio::spawn, 기동 직후 1회 + 1시간 주기:
-휴면 전환 / 탈퇴 유예 만료 영구삭제(첨부 파일 정리 포함) / 만료 토큰 정리.
+휴면 전환 / 탈퇴 유예 만료 영구삭제(첨부 파일 정리 포함) / 만료 토큰 정리 /
+에디터 고아 이미지 정리(업로드 24시간 경과 + 본문 미참조, D-028).
 진입점은 `run_locked()` — advisory lock(727002)을 잡은 인스턴스만 실행 (D-025).
 
 ## 다중 인스턴스 배포 (D-024/D-025)
