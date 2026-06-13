@@ -165,6 +165,56 @@ pub fn reply_notification(
     })
 }
 
+// ───────────────────────── 글 수정 (D-036) ─────────────────────────
+
+/// 수정된 글 — 임시저장 유지/발행 판정을 포함한 불변식
+#[derive(Debug)]
+pub struct EditedPost {
+    pub title: Title,
+    pub content: Content,
+    pub category: String,
+    pub is_secret: bool,
+    pub is_notice: bool,
+    /// 수정 후에도 초안으로 둘지 (초안이었고 계속 임시저장 요청)
+    pub keep_draft: bool,
+    /// 초안을 이번에 발행하는지 (작성시각 갱신 + 포인트 적립 대상)
+    pub publishing: bool,
+}
+
+impl EditedPost {
+    #[allow(clippy::too_many_arguments)]
+    pub fn compose(
+        title_raw: &str,
+        sanitized_content: &str,
+        requested_category: &str,
+        allowed_categories: &[String],
+        is_secret: bool,
+        requested_notice: bool,
+        can_notice: bool,
+        was_notice: bool,
+        was_draft: bool,
+        requested_save_draft: bool,
+    ) -> Result<EditedPost, PostError> {
+        let title = Title::new(title_raw)?;
+        let content = Content::new(sanitized_content)?;
+        let category = if allowed_categories.iter().any(|c| c == requested_category) {
+            requested_category.to_string()
+        } else {
+            String::new()
+        };
+        Ok(EditedPost {
+            title,
+            content,
+            category,
+            is_secret,
+            // 공지 토글은 게시판 관리 권한자만, 아니면 기존값 유지
+            is_notice: if can_notice { requested_notice } else { was_notice },
+            keep_draft: was_draft && requested_save_draft,
+            publishing: was_draft && !requested_save_draft,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +283,47 @@ mod tests {
         assert!(p.awards_points());
         let g = NewPost::compose(1, guest(), "t", "c", "", &[], false, false, false, None, false).unwrap();
         assert!(!g.awards_points(), "비회원 글은 포인트 없음");
+    }
+
+    #[test]
+    fn edit_publishes_draft_when_save_draft_off() {
+        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, true, false).unwrap();
+        assert!(e.publishing, "초안 + 임시저장 해제 = 발행");
+        assert!(!e.keep_draft);
+    }
+
+    #[test]
+    fn edit_keeps_draft_when_requested() {
+        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, true, true).unwrap();
+        assert!(e.keep_draft);
+        assert!(!e.publishing);
+    }
+
+    #[test]
+    fn edit_of_published_post_never_publishes_or_drafts() {
+        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, false, true).unwrap();
+        assert!(!e.publishing);
+        assert!(!e.keep_draft, "이미 발행된 글은 임시저장 요청을 무시");
+    }
+
+    #[test]
+    fn edit_notice_toggle_requires_permission() {
+        // 권한 없으면 기존 공지값 유지
+        let e = EditedPost::compose("t", "c", "", &[], false, true, false, false, false, false).unwrap();
+        assert!(!e.is_notice);
+        let e2 = EditedPost::compose("t", "c", "", &[], false, false, false, true, false, false).unwrap();
+        assert!(e2.is_notice, "권한 없으면 기존 공지 유지");
+        // 권한 있으면 요청대로
+        let e3 = EditedPost::compose("t", "c", "", &[], false, true, true, false, false, false).unwrap();
+        assert!(e3.is_notice);
+    }
+
+    #[test]
+    fn edit_rejects_empty_title() {
+        assert_eq!(
+            EditedPost::compose("  ", "c", "", &[], false, false, false, false, false, false).unwrap_err(),
+            PostError::EmptyTitle
+        );
     }
 
     #[test]

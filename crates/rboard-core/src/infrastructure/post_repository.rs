@@ -4,8 +4,9 @@
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait};
 
+use crate::application::edit_post::PostEditRepository;
 use crate::application::write_post::PostRepository;
-use crate::domain::post::{NewPost, PostAuthor, ReplyNotify, ReplyTarget};
+use crate::domain::post::{EditedPost, NewPost, PostAuthor, ReplyNotify, ReplyTarget};
 use crate::entities::{notifications, posts};
 
 pub struct SeaOrmPostRepository {
@@ -85,6 +86,58 @@ impl PostRepository for SeaOrmPostRepository {
         }
         .insert(&self.db)
         .await?;
+        Ok(())
+    }
+}
+
+impl PostEditRepository for SeaOrmPostRepository {
+    async fn update_post(
+        &self,
+        post_id: i64,
+        edit: &EditedPost,
+        award_to: Option<i64>,
+        point_write: i64,
+    ) -> anyhow::Result<()> {
+        let now = chrono::Utc::now().fixed_offset();
+        let mut am = posts::ActiveModel {
+            id: Set(post_id),
+            title: Set(edit.title.as_str().to_string()),
+            content: Set(edit.content.as_str().to_string()),
+            category: Set(edit.category.clone()),
+            is_notice: Set(edit.is_notice),
+            is_secret: Set(edit.is_secret),
+            is_draft: Set(edit.keep_draft),
+            updated_at: Set(Some(now)),
+            ..Default::default()
+        };
+        // 초안 발행 시 작성 시각 갱신 (목록 정렬용)
+        if edit.publishing {
+            am.created_at = Set(now);
+        }
+        am.update(&self.db).await?;
+
+        // 발행 전환이면 원작성자에게 글 포인트 적립 (D-023)
+        if let Some(uid) = award_to {
+            crate::points::give(&self.db, uid, point_write, "게시글 작성")
+                .await
+                .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
+        }
+        Ok(())
+    }
+
+    async fn delete_post(
+        &self,
+        post_id: i64,
+        refund_to: Option<i64>,
+        point_write: i64,
+    ) -> anyhow::Result<()> {
+        // 첨부/댓글 등은 FK ON DELETE CASCADE로 함께 삭제 (D-005)
+        posts::Entity::delete_by_id(post_id).exec(&self.db).await?;
+        if let Some(uid) = refund_to {
+            crate::points::give(&self.db, uid, -point_write, "게시글 삭제 회수")
+                .await
+                .map_err(|e| anyhow::anyhow!("포인트 회수 실패: {}", e.message))?;
+        }
         Ok(())
     }
 }

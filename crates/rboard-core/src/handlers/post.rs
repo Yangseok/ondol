@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use uuid::Uuid;
 
+use crate::application::edit_post::{
+    DeletePostService, EditPostRequest, EditPostService,
+};
 use crate::application::write_post::{PostRequest, WritePostService};
 use crate::auth::{current_user, is_board_admin, level_of};
 use crate::domain::post::PostAuthor;
@@ -717,46 +720,36 @@ pub async fn edit(
     let Ok(input) = parse_post_multipart(multipart).await else {
         return Ok(Redirect::to(&format!("/post/{}/edit?error=upload", id)));
     };
-    let title = input.title.trim().to_string();
     let content = sanitize_html(input.content.trim());
-    if title.is_empty() || content.is_empty() {
-        return Ok(Redirect::to(&format!("/post/{}/edit", id)));
-    }
-    let category = if board_categories(&board).contains(&input.category) {
-        input.category
-    } else {
-        String::new()
-    };
-
     let user = current_user(&state.db, &session).await?;
-    let can_notice = is_board_admin(&user, &board);
-    // 임시저장 (D-023): 초안 유지 또는 발행 — 발행 시 작성 시각 갱신 + 포인트 적립
-    let keep_draft = input.save_draft && post.is_draft;
-    let publishing = post.is_draft && !input.save_draft;
-    let mut am = posts::ActiveModel {
-        id: Set(post.id),
-        title: Set(title),
-        content: Set(content),
-        category: Set(category),
-        is_notice: Set(if can_notice { input.is_notice } else { post.is_notice }),
-        is_secret: Set(input.is_secret),
-        is_draft: Set(keep_draft),
-        updated_at: Set(Some(Utc::now().fixed_offset())),
-        ..Default::default()
+
+    // 재검증·초안발행·포인트는 유스케이스에 위임 (DDD, D-036)
+    let service = EditPostService::new(SeaOrmPostRepository::new(state.db.clone()));
+    let result = service
+        .edit(EditPostRequest {
+            post_id: post.id,
+            author_id: post.user_id,
+            point_write: board.point_write,
+            title: input.title.clone(),
+            sanitized_content: content,
+            category: input.category.clone(),
+            allowed_categories: board_categories(&board),
+            is_secret: input.is_secret,
+            requested_notice: input.is_notice,
+            can_notice: is_board_admin(&user, &board),
+            was_notice: post.is_notice,
+            was_draft: post.is_draft,
+            requested_save_draft: input.save_draft,
+        })
+        .await?;
+    let outcome = match result {
+        Ok(o) => o,
+        Err(_) => return Ok(Redirect::to(&format!("/post/{}/edit", id))),
     };
-    if publishing {
-        am.created_at = Set(Utc::now().fixed_offset());
-    }
-    am.update(&state.db).await?;
 
     save_attachments(&state, post.id, &input.files).await?;
-    if keep_draft {
+    if outcome.keep_draft {
         return Ok(Redirect::to("/drafts"));
-    }
-    if publishing {
-        if let Some(author_id) = post.user_id {
-            points::give(&state.db, author_id, board.point_write, "게시글 작성").await?;
-        }
     }
     Ok(Redirect::to(&format!("/post/{}", id)))
 }
@@ -769,7 +762,7 @@ pub async fn delete(
     let Some((post, board)) = owned_post(&state, &session, id).await? else {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     };
-    // 업로드 파일은 디스크에서도 지운다 (DB 행은 CASCADE로 삭제됨)
+    // 업로드 파일은 디스크에서도 지운다 (DB 행은 삭제 시 CASCADE)
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(post.id))
         .all(&state.db)
@@ -777,10 +770,10 @@ pub async fn delete(
     for f in &files {
         let _ = tokio::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(&f.stored_name)).await;
     }
-    posts::Entity::delete_by_id(post.id).exec(&state.db).await?;
-    if let Some(author_id) = post.user_id {
-        points::give(&state.db, author_id, -board.point_write, "게시글 삭제 회수").await?;
-    }
+    // 삭제 + 포인트 회수는 유스케이스에 위임 (DDD, D-036)
+    DeletePostService::new(SeaOrmPostRepository::new(state.db.clone()))
+        .delete(post.id, post.user_id, board.point_write)
+        .await?;
     Ok(Redirect::to(&format!("/board/{}", board.slug)))
 }
 
