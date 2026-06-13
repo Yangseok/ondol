@@ -327,7 +327,11 @@
   - **계획(ROADMAP Phase 8)**: PSA 파일 저장소(`FileStore` 트레이트 → 추후 S3, D-009 추후안 실현), 서비스/리포지토리 계층 분리(SoC — 핸들러에서 도메인 로직 분리), 자동 테스트 도입(도메인 순수 함수부터), SiteHooks 폐기(deprecation) 정책 명문화
 - **방침**: 동작하는 뼈대를 한 번에 갈아엎지 않고 **점진 적용** — 갭이 큰 순서로 작은 단위 도입, 매 단계 `cargo check` 검증, 새 추상화마다 DESIGN-PRINCIPLES.md 현황표 갱신
 - **대안**: 서비스/리포지토리 계층까지 한 번에 도입 — 거대 리팩터(post/admin/shop 전반)라 회귀 위험이 커 단계화. async-trait 크레이트 — dyn async를 깔끔히 하지만 의존성 추가 대비 이득이 작아 박싱 future 직접 사용
-- **후속 (2026-06-13, 자동 테스트 — Phase 8)**: 적용한 원칙이 실제 동작함을 검증하는 단위 테스트 14건 추가 — `error`(예외 변환 상태코드/내부오류 은닉), `mail`(Mailer PSA: SmtpMailer/LogMailer is_enabled, LogMailer 무발송 Ok), `security`(client_ip XFF 위조 방지 3종), `handlers`(금지어), `admin`(UA 파싱). 전부 DB 불필요한 순수 함수라 빠르고 안정적. **자동 실행**: `.claude/hooks/run-tests.sh`를 Stop 훅에 추가 — 작업 완료 시 `cargo test` 자동 실행, 실패하면 결과를 보여주고 블록(수동 클릭 테스트 대체). .rs 변경이 없으면 마커(`.claude/.last-test-ok`)로 빌드를 건너뛴다. 핸들러 통합/DB 테스트는 다음 단계
+- **후속 (2026-06-13, 자동 테스트 — Phase 8)**:
+  - **단위 테스트 14건** — `error`(예외 변환 상태코드/내부오류 은닉), `mail`(Mailer PSA: SmtpMailer/LogMailer is_enabled, LogMailer 무발송 Ok), `security`(client_ip XFF 위조 방지 3종), `handlers`(금지어), `admin`(UA 파싱). DB 불필요 순수 함수라 빠르고 안정적
+  - **기능(통합) 테스트 4건** (`crates/rboard-core/tests/features.rs`) — 사용자 요구("기능이 잘 동작하는지" 자동 검증). 실제 PostgreSQL + HTTP 서버(임의 포트)를 띄우고 reqwest(쿠키 보존)로 end-to-end 검증: ①헬스체크 ②익명 /admin 차단(홈 리다이렉트) ③회원가입(산술 캡차 풀이 + CSRF) → 글쓰기(멀티파트) → 댓글 → 포인트 적립(가입1000+글10+댓글5=1015 DB 확인) ④틀린 비밀번호 거부. **DB 미가동 시 각 테스트는 조용히 skip**(자동 실행 훅이 빨갛지 않도록). CSRF 토큰은 폼 HTML(숨은 필드 또는 멀티파트 action 쿼리)에서 추출, 캡차는 노출된 문제를 파싱해 계산
+  - **테스트 가능화 리팩터**: `run()`에서 라우터+미들웨어 조립을 `pub async fn build_app(state, site_routes)`로 추출 — run()과 통합 테스트가 공유(DRY). 배경 워커(메일/유지보수)는 run()에 남김
+  - **자동 실행**: `.claude/hooks/run-tests.sh`를 Stop 훅에 추가 — 작업 완료 시 `cargo test` 자동 실행, 실패하면 결과를 보여주고 블록(수동 클릭 테스트 대체). .rs 변경이 없으면 마커(`.claude/.last-test-ok`)로 빌드 skip. 통합 테스트용 dev-dependency: reqwest(배포 바이너리 미포함)
 
 ## 미해결 과제 (결정 대기)
 

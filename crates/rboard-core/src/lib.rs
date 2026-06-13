@@ -161,19 +161,6 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     let state = AppState { db, pool: pool.clone(), tera, config: config.clone(), mailer };
     let site = Arc::new(site);
 
-    // 세션을 PostgreSQL에 저장 (D-017): 서버를 재시작해도 로그인이 유지된다
-    let session_store = PostgresStore::new(pool.clone());
-    session_store.migrate().await?;
-    let deletion_store = session_store.clone();
-    tokio::task::spawn(async move {
-        let _ = deletion_store
-            .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
-            .await;
-    });
-    // SESSION_SECURE=1 (프록시 HTTPS 종단) 시 쿠키에 Secure 속성 부여 (D-025)
-    let session_layer =
-        SessionManagerLayer::new(session_store).with_secure(config.session_secure);
-
     // 대량 메일 큐 워커 (D-027): 60초 주기 배치 발송, advisory lock으로 1개 인스턴스만 처리
     let mail_state = state.clone();
     tokio::spawn(async move {
@@ -201,18 +188,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         }
     });
 
-    let app = core_router()
-        // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
-        .merge(site.routes())
-        .nest_service("/static", ServeDir::new(&config.static_dir))
-        .nest_service("/uploads", ServeDir::new(&config.upload_dir))
-        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
-        .layer(axum::middleware::from_fn(security::csrf_protect))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
-        .layer(session_layer)
-        .layer(DefaultBodyLimit::max(config.max_body_bytes()))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
-        .with_state(state);
+    // HTTP 앱(라우터+계층) 조립은 run()과 테스트가 공유한다 (build_app, D-034)
+    let app = build_app(state, site.routes()).await?;
 
     let listener = tokio::net::TcpListener::bind(&config.bind_addr).await?;
     println!(
@@ -231,6 +208,38 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     .await?;
     println!("{} 종료 완료", site.name());
     Ok(())
+}
+
+/// HTTP 앱(라우터 + 미들웨어 계층)을 조립한다 — `run()`과 통합 테스트가 공유한다 (DRY, D-034).
+/// 세션 저장소 마이그레이션과 만료 세션 정리 태스크는 포함하되, 메일 큐/유지보수 같은
+/// 도메인 백그라운드 워커는 포함하지 않는다(그건 `run()`의 책임).
+pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow::Result<Router> {
+    // 세션을 PostgreSQL에 저장 (D-017): 서버를 재시작해도 로그인이 유지된다
+    let session_store = PostgresStore::new(state.pool.clone());
+    session_store.migrate().await?;
+    let deletion_store = session_store.clone();
+    tokio::task::spawn(async move {
+        let _ = deletion_store
+            .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
+            .await;
+    });
+    // SESSION_SECURE=1 (프록시 HTTPS 종단) 시 쿠키에 Secure 속성 부여 (D-025)
+    let session_layer =
+        SessionManagerLayer::new(session_store).with_secure(state.config.session_secure);
+
+    let app = core_router()
+        // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
+        .merge(site_routes)
+        .nest_service("/static", ServeDir::new(&state.config.static_dir))
+        .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
+        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
+        .layer(axum::middleware::from_fn(security::csrf_protect))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
+        .layer(session_layer)
+        .layer(DefaultBodyLimit::max(state.config.max_body_bytes()))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
+        .with_state(state);
+    Ok(app)
 }
 
 /// 뼈대가 제공하는 전체 라우트 (게시판/회원/관리자/피드 등)

@@ -46,7 +46,8 @@ Cargo.toml         워크스페이스 (default-member = sites/main → 루트 ca
 sites/main/        레퍼런스 사이트 (bin "rboard") — SiteHooks 확장 예시 주석 포함
 crates/rboard-core/  뼈대 라이브러리 (아래 src/ = crates/rboard-core/src/)
 src/
-  lib.rs           pub run<S: SiteHooks>() 진입점, core_router(),
+  lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립 —
+                   run()과 통합 테스트가 공유, D-034), core_router(),
                    AppState(db/pool/tera/config/**mailer** 주입 — IoC/DI, D-034),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
                    주요 의존성 재노출(axum/sea_orm/...)
@@ -170,6 +171,10 @@ cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번�
 
 설정(.env): `DATABASE_URL`, `BIND_ADDR`, `SITE_URL`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `DB_MAX_CONNECTIONS`, `TRUSTED_PROXIES`, `SESSION_SECURE`, `SMTP_*` — 상세는 `.env.example`.
 
-스모크 테스트는 curl로: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
-대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순으로 확인.
-서버 재시작 시 메모리 세션이 초기화되므로 테스트 중 재시작했다면 재로그인 필요.
+자동 테스트 (D-034): `cargo test` — 단위(순수 함수)와 기능(통합) 테스트가 함께 돈다.
+기능 테스트(`crates/rboard-core/tests/features.rs`)는 실제 PostgreSQL+HTTP 서버를 띄워
+가입·글·댓글·권한·포인트를 end-to-end로 검증한다(DB 없으면 자동 skip). 작업을 마칠 때마다
+Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다. 새 기능을 추가하면 features.rs에 흐름을 더한다.
+
+수동 스모크 테스트는 curl로도 가능: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
+대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순.
