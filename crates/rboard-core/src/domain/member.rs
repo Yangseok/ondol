@@ -139,6 +139,54 @@ pub fn evaluate_login(
     Ok(LoginGrant { user_id: id, reactivated_message })
 }
 
+// ──────────────────── 계정 관리: 프로필 수정 / 탈퇴 (D-036) ────────────────────
+
+/// 계정 관리 오류(프로필 수정·탈퇴 공통)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountError {
+    /// 현재 비밀번호 불일치
+    WrongPassword,
+    EmptyNickname,
+    DuplicateNickname,
+    ShortNewPassword,
+    NewPasswordMismatch,
+}
+
+/// 새 비밀번호 입력 검증 — 비어있으면 변경 안 함(None), 있으면 6자 이상 + 확인 일치
+pub fn validate_new_password(
+    new_password: &str,
+    new_password2: &str,
+) -> Result<Option<String>, AccountError> {
+    if new_password.is_empty() {
+        return Ok(None);
+    }
+    if new_password.len() < 6 {
+        return Err(AccountError::ShortNewPassword);
+    }
+    if new_password != new_password2 {
+        return Err(AccountError::NewPasswordMismatch);
+    }
+    Ok(Some(new_password.to_string()))
+}
+
+/// 탈퇴 처리 방식
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Withdrawal {
+    /// 유예 기간 동안 소프트 삭제(로그인하면 철회 가능)
+    SoftDelete,
+    /// 즉시 영구 삭제
+    HardDelete,
+}
+
+/// 탈퇴 유예일수에 따른 처리 방식 (grace>0이면 소프트 삭제)
+pub fn withdraw_decision(grace_days: i64) -> Withdrawal {
+    if grace_days > 0 {
+        Withdrawal::SoftDelete
+    } else {
+        Withdrawal::HardDelete
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +270,23 @@ mod tests {
         assert_eq!(m.username.as_str(), "user_1");
         assert_eq!(m.nickname.as_str(), "길동");
         assert_eq!(m.password(), "secret1");
+    }
+
+    #[test]
+    fn new_password_empty_means_no_change() {
+        assert_eq!(validate_new_password("", "").unwrap(), None);
+    }
+
+    #[test]
+    fn new_password_must_be_long_and_matching() {
+        assert_eq!(validate_new_password("12345", "12345").unwrap_err(), AccountError::ShortNewPassword);
+        assert_eq!(validate_new_password("secret1", "secret2").unwrap_err(), AccountError::NewPasswordMismatch);
+        assert_eq!(validate_new_password("secret1", "secret1").unwrap(), Some("secret1".to_string()));
+    }
+
+    #[test]
+    fn withdraw_grace_decides_soft_vs_hard() {
+        assert_eq!(withdraw_decision(7), Withdrawal::SoftDelete);
+        assert_eq!(withdraw_decision(0), Withdrawal::HardDelete);
     }
 }

@@ -151,6 +151,41 @@ async fn profile_nickname_update() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdraw_soft_deletes_account() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    // 탈퇴 유예 기본 7일 → 소프트 삭제(deleted_at 설정)
+    let res = app
+        .post_form(&u.client, "/profile/delete", "/profile", &[("password", PW)])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (soft,): (bool,) =
+        rboard_core::sqlx::query_as("SELECT deleted_at IS NOT NULL FROM users WHERE username = $1")
+            .bind(&u.username)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(soft, "유예 탈퇴는 소프트 삭제여야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdraw_wrong_password_keeps_account() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let res = app
+        .post_form(&u.client, "/profile/delete", "/profile", &[("password", "WRONG")])
+        .await;
+    assert_eq!(res.status(), 200, "비밀번호 틀리면 프로필 화면 유지");
+    let (soft,): (bool,) =
+        rboard_core::sqlx::query_as("SELECT deleted_at IS NOT NULL FROM users WHERE username = $1")
+            .bind(&u.username)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(!soft, "비밀번호 틀리면 탈퇴되지 않아야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn find_password_disabled_without_smtp() {
     let Some(app) = TestApp::spawn().await else { return };
     // 테스트 환경은 SMTP 미설정 → LogMailer.is_enabled()=false → 기능 비활성 안내 (PSA, D-034)

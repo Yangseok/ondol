@@ -9,6 +9,9 @@ use serde::Deserialize;
 use tower_sessions::Session;
 
 use crate::application::login_member::LoginService;
+use crate::application::manage_member::{
+    UpdateProfileRequest, UpdateProfileService, WithdrawService,
+};
 use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::current_user;
 use crate::entities::{point_history, users};
@@ -290,47 +293,41 @@ pub async fn profile_update(
     let Some(u) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
+
+    // 검증/중복/갱신은 유스케이스에 위임 (DDD, D-036)
+    let service = UpdateProfileService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    let result = service
+        .update(UpdateProfileRequest {
+            user_id: u.id,
+            current_password: form.current_password.clone(),
+            nickname: form.nickname.clone(),
+            email: form.email.clone(),
+            new_password: form.new_password.clone(),
+            new_password2: form.new_password2.clone(),
+        })
+        .await?;
+
+    // 렌더용으로 (성공 시 갱신된) 회원 정보를 읽는다
     let me = users::Entity::find_by_id(u.id)
         .one(&state.db)
         .await?
         .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
+    match result {
+        Ok(()) => profile_page(&state, &session, me, "", "회원 정보가 수정되었습니다.").await,
+        Err(e) => profile_page(&state, &session, me, profile_error_message(&e), "").await,
+    }
+}
 
-    if !bcrypt::verify(&form.current_password, &me.password_hash)? {
-        return profile_page(&state, &session, me, "현재 비밀번호가 올바르지 않습니다.", "").await;
+/// 도메인 계정 오류 → 프로필 화면 안내 문구
+fn profile_error_message(e: &crate::domain::member::AccountError) -> &'static str {
+    use crate::domain::member::AccountError::*;
+    match e {
+        WrongPassword => "현재 비밀번호가 올바르지 않습니다.",
+        EmptyNickname => "닉네임을 입력해 주세요.",
+        DuplicateNickname => "이미 사용 중인 닉네임입니다.",
+        ShortNewPassword => "새 비밀번호는 6자 이상이어야 합니다.",
+        NewPasswordMismatch => "새 비밀번호가 일치하지 않습니다.",
     }
-
-    let nickname = form.nickname.trim().to_string();
-    if nickname.is_empty() {
-        return profile_page(&state, &session, me, "닉네임을 입력해 주세요.", "").await;
-    }
-    let dup = users::Entity::find()
-        .filter(users::Column::Nickname.eq(&nickname))
-        .filter(users::Column::Id.ne(me.id))
-        .one(&state.db)
-        .await?;
-    if dup.is_some() {
-        return profile_page(&state, &session, me, "이미 사용 중인 닉네임입니다.", "").await;
-    }
-
-    let mut new_hash = None;
-    if !form.new_password.is_empty() {
-        if form.new_password.len() < 6 {
-            return profile_page(&state, &session, me, "새 비밀번호는 6자 이상이어야 합니다.", "").await;
-        }
-        if form.new_password != form.new_password2 {
-            return profile_page(&state, &session, me, "새 비밀번호가 일치하지 않습니다.", "").await;
-        }
-        new_hash = Some(bcrypt::hash(&form.new_password, bcrypt::DEFAULT_COST)?);
-    }
-
-    let mut am: users::ActiveModel = me.into();
-    am.nickname = Set(nickname);
-    am.email = Set(form.email.trim().to_string());
-    if let Some(h) = new_hash {
-        am.password_hash = Set(h);
-    }
-    let updated = am.update(&state.db).await?;
-    profile_page(&state, &session, updated, "", "회원 정보가 수정되었습니다.").await
 }
 
 pub async fn profile_delete(
@@ -341,29 +338,27 @@ pub async fn profile_delete(
     let Some(u) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
-    let me = users::Entity::find_by_id(u.id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
-
-    if !bcrypt::verify(&form.password, &me.password_hash)? {
-        return profile_page(&state, &session, me, "비밀번호가 올바르지 않아 탈퇴할 수 없습니다.", "").await;
-    }
     // 탈퇴 유예 (D-023): grace > 0이면 소프트 삭제(유예 중 로그인하면 철회), 0이면 즉시 삭제
     let grace: i64 = super::setting_value(&state, "withdraw_grace_days", "7")
         .await?
         .parse()
         .unwrap_or(7);
-    if grace > 0 {
-        let mut am: users::ActiveModel = me.into();
-        am.deleted_at = Set(Some(chrono::Utc::now().fixed_offset()));
-        am.update(&state.db).await?;
-    } else {
-        // 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제된다.
-        users::Entity::delete_by_id(me.id).exec(&state.db).await?;
+
+    // 비밀번호 확인 + 소프트/하드 삭제는 유스케이스에 위임 (DDD, D-036)
+    let service = WithdrawService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    match service.withdraw(u.id, &form.password, grace).await? {
+        Ok(()) => {
+            session.flush().await?;
+            Ok(Redirect::to("/").into_response())
+        }
+        Err(_) => {
+            let me = users::Entity::find_by_id(u.id)
+                .one(&state.db)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
+            profile_page(&state, &session, me, "비밀번호가 올바르지 않아 탈퇴할 수 없습니다.", "").await
+        }
     }
-    session.flush().await?;
-    Ok(Redirect::to("/").into_response())
 }
 
 // ----- 비밀번호 찾기/재설정 (D-020) -----

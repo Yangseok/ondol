@@ -5,6 +5,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::application::login_member::{MemberAuthRecord, MemberAuthRepository};
+use crate::application::manage_member::MemberAccountRepository;
 use crate::application::register_member::MemberRepository;
 use crate::domain::member::{MemberAuthState, NewMember};
 use crate::entities::{notifications, users};
@@ -109,6 +110,64 @@ impl MemberAuthRepository for SeaOrmMemberRepository {
             .insert(&self.db)
             .await?;
         }
+        Ok(())
+    }
+}
+
+impl MemberAccountRepository for SeaOrmMemberRepository {
+    async fn password_hash(&self, user_id: i64) -> anyhow::Result<Option<String>> {
+        Ok(users::Entity::find_by_id(user_id)
+            .one(&self.db)
+            .await?
+            .map(|u| u.password_hash))
+    }
+
+    fn verify_password(&self, password: &str, hash: &str) -> bool {
+        bcrypt::verify(password, hash).unwrap_or(false)
+    }
+
+    async fn nickname_taken(&self, nickname: &str, exclude_id: i64) -> anyhow::Result<bool> {
+        let found = users::Entity::find()
+            .filter(users::Column::Nickname.eq(nickname))
+            .filter(users::Column::Id.ne(exclude_id))
+            .one(&self.db)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    async fn update_profile(
+        &self,
+        user_id: i64,
+        nickname: &str,
+        email: &str,
+        new_password: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let Some(u) = users::Entity::find_by_id(user_id).one(&self.db).await? else {
+            return Ok(());
+        };
+        let mut am: users::ActiveModel = u.into();
+        am.nickname = Set(nickname.to_string());
+        am.email = Set(email.to_string());
+        if let Some(pw) = new_password {
+            am.password_hash = Set(bcrypt::hash(pw, bcrypt::DEFAULT_COST)?);
+        }
+        am.update(&self.db).await?;
+        Ok(())
+    }
+
+    async fn soft_delete(&self, user_id: i64) -> anyhow::Result<()> {
+        let Some(u) = users::Entity::find_by_id(user_id).one(&self.db).await? else {
+            return Ok(());
+        };
+        let mut am: users::ActiveModel = u.into();
+        am.deleted_at = Set(Some(chrono::Utc::now().fixed_offset()));
+        am.update(&self.db).await?;
+        Ok(())
+    }
+
+    async fn hard_delete(&self, user_id: i64) -> anyhow::Result<()> {
+        // 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제 (D-005)
+        users::Entity::delete_by_id(user_id).exec(&self.db).await?;
         Ok(())
     }
 }
