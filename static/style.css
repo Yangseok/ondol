@@ -273,3 +273,25 @@ mark { background: #ffe9a8; padding: 0 2px; border-radius: 2px; }
   .blog-card { flex-direction: column; }
   .blog-card .blog-cover, .blog-card .blog-cover img { width: 100%; flex-basis: auto; }
 }
+
+/* ── 위키 (D-038) ───────────────────────────── */
+.wiki-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; border-bottom: 2px solid var(--c-border); padding-bottom: 12px; }
+.wiki-title { margin: 0; }
+.wiki-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wiki-actions form.inline { margin: 0; }
+.wiki-content { line-height: 1.8; }
+.wiki-content a.wiki-link { color: var(--c-primary); text-decoration: none; border-bottom: 1px dotted var(--c-primary); }
+.wiki-content a.wiki-link:hover { text-decoration: none; border-bottom-style: solid; }
+.wiki-content a.wiki-link.new { color: var(--c-danger); border-bottom-color: var(--c-danger); }
+.wiki-meta { color: var(--c-muted); font-size: 0.85rem; margin: 18px 0; }
+.wiki-backlinks { margin-top: 24px; padding: 14px 16px; background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 8px; }
+.wiki-backlinks h3 { margin: 0 0 8px; font-size: 0.95rem; }
+.wiki-backlinks ul { margin: 0; padding-left: 18px; }
+.wiki-layout { display: grid; grid-template-columns: 1fr 280px; gap: 28px; align-items: start; }
+.wiki-all { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 10px; padding: 16px; }
+.wiki-all h2 { font-size: 1rem; margin: 0 0 10px; }
+.wiki-page-list { margin: 0; padding-left: 18px; max-height: 70vh; overflow: auto; }
+.wiki-page-list li { margin: 4px 0; }
+.wiki-go { display: flex; gap: 8px; }
+.rev-badge { font-size: 0.7em; color: var(--c-muted); vertical-align: middle; }
+@media (max-width: 720px) { .wiki-layout { grid-template-columns: 1fr; } }

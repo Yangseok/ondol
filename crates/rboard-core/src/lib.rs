@@ -317,6 +317,16 @@ fn core_router() -> Router<AppState> {
         // 게시판/게시물
         .route("/board/{slug}", get(handlers::post::list))
         .route("/board/{slug}/tag/{tag}", get(handlers::post::tag_list))
+        // 위키 (D-038)
+        .route("/wiki", get(handlers::wiki::index))
+        .route("/wiki/{title}", get(handlers::wiki::view))
+        .route(
+            "/wiki/{title}/edit",
+            get(handlers::wiki::edit_form).post(handlers::wiki::edit),
+        )
+        .route("/wiki/{title}/history", get(handlers::wiki::history))
+        .route("/wiki/{title}/rev/{id}", get(handlers::wiki::revision))
+        .route("/wiki/{title}/revert/{id}", post(handlers::wiki::revert))
         .route(
             "/board/{slug}/write",
             get(handlers::post::write_form).post(handlers::post::write),

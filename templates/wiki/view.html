@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock title %}
+{% block meta_description %}위키 문서: {{ title }}{% endblock meta_description %}
+{% block head %}
+<meta property="og:title" content="{{ title }}">
+<meta property="og:type" content="article">
+<meta property="og:url" content="{{ site_url }}/wiki/{{ title }}">
+<link rel="canonical" href="{{ site_url }}/wiki/{{ title }}">
+{% endblock head %}
+{% block content %}
+<div class="wiki-head">
+  <h1 class="wiki-title">{{ title }}</h1>
+  <div class="wiki-actions">
+    <a href="/wiki" class="btn">📚 위키 홈</a>
+    {% if exists %}<a href="/wiki/{{ title }}/history" class="btn">📜 역사</a>{% endif %}
+    {% if can_edit %}<a href="/wiki/{{ title }}/edit" class="btn btn-primary">{% if exists %}편집{% else %}새로 만들기{% endif %}</a>{% endif %}
+  </div>
+</div>
+
+{% if exists %}
+<article class="wiki-content post-content">{{ content_html | safe }}</article>
+<div class="wiki-meta">마지막 수정: {{ page.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</div>
+{% if backlinks | length > 0 %}
+<section class="wiki-backlinks">
+  <h3>이 문서를 가리키는 문서</h3>
+  <ul>
+    {% for b in backlinks %}<li><a href="/wiki/{{ b }}">{{ b }}</a></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% else %}
+<p class="empty">아직 작성되지 않은 문서입니다.
+  {% if can_edit %}<a href="/wiki/{{ title }}/edit">지금 만들기 →</a>
+  {% elif not user %}편집하려면 <a href="/login">로그인</a>하세요.{% endif %}
+</p>
+{% endif %}
+{% endblock content %}

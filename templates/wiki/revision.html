@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} (r{{ rev_id }}){% endblock title %}
+{% block content %}
+<div class="wiki-head">
+  <h1>{{ title }} <span class="rev-badge">r{{ rev_id }}</span></h1>
+  <div class="wiki-actions">
+    <a href="/wiki/{{ title }}/history" class="btn">← 역사</a>
+    <a href="/wiki/{{ title }}" class="btn">현재 문서</a>
+    {% if can_edit %}
+    <form method="post" action="/wiki/{{ title }}/revert/{{ rev_id }}" class="inline"
+          onsubmit="return confirm('이 판으로 되돌리시겠습니까?');">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-primary">이 판으로 되돌리기</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<p class="wiki-meta">이 판: {{ editor_name }} · {{ created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }} (과거 버전)</p>
+<article class="wiki-content post-content">{{ content_html | safe }}</article>
+{% endblock content %}

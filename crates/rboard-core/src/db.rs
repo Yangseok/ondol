@@ -184,6 +184,23 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             PRIMARY KEY (post_id, tag)
         );
         CREATE INDEX IF NOT EXISTS idx_post_tags_tag ON post_tags(tag);
+        -- 위키 (D-038): 제목 식별 문서 + 편집 이력(리비전)
+        CREATE TABLE IF NOT EXISTS wiki_pages (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL UNIQUE,
+            content TEXT NOT NULL DEFAULT '',
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS wiki_revisions (
+            id BIGSERIAL PRIMARY KEY,
+            page_id BIGINT NOT NULL REFERENCES wiki_pages(id) ON DELETE CASCADE,
+            content TEXT NOT NULL,
+            editor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            editor_name TEXT NOT NULL DEFAULT '',
+            comment TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_wiki_rev_page ON wiki_revisions(page_id, id DESC);
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS comment_votes (

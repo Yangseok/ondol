@@ -13,6 +13,7 @@ pub mod search;
 pub mod shop;
 pub mod upload;
 pub mod user;
+pub mod wiki;
 
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
 use serde::Serialize;

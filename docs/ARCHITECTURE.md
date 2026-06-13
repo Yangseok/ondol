@@ -55,8 +55,8 @@ src/
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
-  domain/          순수 도메인 (DDD, D-035~D-037) — shop/order/post/comment/member/point/blog
-                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). blog.rs: 발췌/첫이미지/태그 파싱(D-037)
+  domain/          순수 도메인 (DDD, D-035~D-038) — shop/order/post/comment/member/point/blog/wiki
+                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
@@ -121,6 +121,7 @@ docker-compose.yml 개발용 PostgreSQL 16
 
 posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021), reply_root/reply_depth (D-022), **is_draft** (D-023), **summary/cover_image** (블로그 스킨, D-037).
 - `post_tags` (post_id FK, tag, PK(post_id,tag)) — 블로그 태그 (D-037). 태그 페이지 `/board/{slug}/tag/{tag}`
+- `wiki_pages` (title UNIQUE, content, updated_at) / `wiki_revisions` (page_id FK, content, editor_id/name, comment) — 위키 (D-038). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id}), `[[위키링크]]`
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
 

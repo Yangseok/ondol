@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} 편집{% endblock title %}
+{% block content %}
+<h1>{{ title }} — 편집</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+
+<form method="post" action="/wiki/{{ title }}/edit" class="form" id="wiki-form">
+  {% include "partials/csrf.html" %}
+  <input type="hidden" name="content" id="content-field">
+  <textarea id="content-src" style="display:none">{{ content }}</textarea>
+  <div id="editor"></div>
+  <label>편집 요약
+    <input type="text" name="comment" maxlength="200" placeholder="무엇을 바꿨는지 간단히">
+  </label>
+  <p class="desc">다른 문서로 링크하려면 <code>[[문서 제목]]</code> 또는 <code>[[문서 제목|표시 텍스트]]</code> 를 입력하세요.</p>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">저장</button>
+    <a href="/wiki/{{ title }}" class="btn">취소</a>
+  </div>
+</form>
+
+<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script>
+  function base64Fallback(blob, callback) {
+    const reader = new FileReader();
+    reader.onload = () => callback(reader.result, '이미지');
+    reader.readAsDataURL(blob);
+  }
+  const editor = new toastui.Editor({
+    el: document.querySelector('#editor'),
+    initialEditType: 'wysiwyg',
+    previewStyle: 'vertical',
+    height: '460px',
+    initialValue: document.getElementById('content-src').value,
+    usageStatistics: false,
+    hooks: {
+      addImageBlobHook: function (blob, callback) {
+        const fd = new FormData();
+        fd.append('image', blob, blob.name || 'image.png');
+        fetch('/upload/editor-image?csrf_token={{ csrf_token }}', { method: 'POST', body: fd })
+          .then(r => r.ok ? r.json() : Promise.reject(r))
+          .then(j => callback(j.url, blob.name || '이미지'))
+          .catch(() => base64Fallback(blob, callback));
+      }
+    }
+  });
+  document.getElementById('wiki-form').addEventListener('submit', function () {
+    document.getElementById('content-field').value = editor.getHTML();
+  });
+</script>
+{% endblock content %}
