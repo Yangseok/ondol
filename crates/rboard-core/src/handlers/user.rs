@@ -8,6 +8,7 @@ use sea_orm::{
 use serde::Deserialize;
 use tower_sessions::Session;
 
+use crate::application::login_member::LoginService;
 use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::current_user;
 use crate::entities::{point_history, users};
@@ -175,72 +176,43 @@ pub async fn login(
     headers: axum::http::HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Result<Response> {
-    let found = users::Entity::find()
-        .filter(users::Column::Username.eq(form.username.trim()))
-        .one(&state.db)
-        .await?;
+    // 실 클라이언트 IP는 요청 단계에서만 얻을 수 있어 컨트롤러가 계산해 넘긴다 (D-028)
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
 
-    if let Some(u) = found {
-        // 차단 회원 (D-021)
-        if u.is_blocked {
-            let user = current_user(&state.db, &session).await?;
-            let mut ctx = page_context(&state, &session, &user).await?;
-            ctx.insert("error", "차단된 계정입니다. 관리자에게 문의하세요.");
-            return Ok(render(&state, "login.html", &ctx)?.into_response());
-        }
-        // 이메일 미인증 (D-022)
-        if !u.email_verified {
-            let user = current_user(&state.db, &session).await?;
-            let mut ctx = page_context(&state, &session, &user).await?;
-            ctx.insert("error", "이메일 인증이 완료되지 않은 계정입니다. 가입 시 받은 메일의 링크를 확인해 주세요.");
-            return Ok(render(&state, "login.html", &ctx)?.into_response());
-        }
-        if bcrypt::verify(&form.password, &u.password_hash)? {
-            // 휴면 해제 / 탈퇴 철회 / 마지막 로그인 기록 (D-023, IP는 D-028)
-            let was_dormant = u.is_dormant;
-            let was_withdrawing = u.deleted_at.is_some();
-            let uid = u.id;
-            let mut am: users::ActiveModel = u.into();
-            am.last_login_at = Set(Some(chrono::Utc::now().fixed_offset()));
-            am.last_login_ip =
-                Set(crate::security::client_ip(&state.config, addr.ip(), &headers).to_string());
-            am.is_dormant = Set(false);
-            am.deleted_at = Set(None);
-            am.update(&state.db).await?;
-            if was_dormant || was_withdrawing {
-                let msg = if was_withdrawing {
-                    "탈퇴 신청이 철회되었습니다. 계정이 다시 활성화되었습니다."
-                } else {
-                    "휴면 상태가 해제되었습니다."
-                };
-                crate::entities::notifications::ActiveModel {
-                    user_id: Set(uid),
-                    message: Set(msg.to_string()),
-                    post_id: Set(None),
-                    ..Default::default()
-                }
-                .insert(&state.db)
-                .await?;
-            }
+    // 인증 판정/로그인 기록은 유스케이스에 위임 (DDD, D-036)
+    let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    match service.authenticate(form.username.trim(), &form.password, &ip).await? {
+        Ok(grant) => {
             // 비회원 장바구니 병합 (D-033) — cycle_id 전에 세션의 visitor_id를 읽어야 한다
-            crate::handlers::shop::merge_guest_cart(&state, &session, uid).await?;
+            crate::handlers::shop::merge_guest_cart(&state, &session, grant.user_id).await?;
             // 세션 고정(fixation) 방지: 로그인 시 세션 id 교체
             session.cycle_id().await?;
-            session.insert("user_id", uid).await?;
+            session.insert("user_id", grant.user_id).await?;
             // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
             if form.remember.is_some() {
                 session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(
                     tower_sessions::cookie::time::Duration::days(30),
                 )));
             }
-            return Ok(Redirect::to("/").into_response());
+            Ok(Redirect::to("/").into_response())
+        }
+        Err(e) => {
+            let user = current_user(&state.db, &session).await?;
+            let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert("error", login_error_message(&e));
+            Ok(render(&state, "login.html", &ctx)?.into_response())
         }
     }
+}
 
-    let user = current_user(&state.db, &session).await?;
-    let mut ctx = page_context(&state, &session, &user).await?;
-    ctx.insert("error", "아이디 또는 비밀번호가 올바르지 않습니다.");
-    Ok(render(&state, "login.html", &ctx)?.into_response())
+/// 도메인 로그인 오류 → 사용자 안내 문구
+fn login_error_message(e: &crate::domain::member::LoginError) -> &'static str {
+    use crate::domain::member::LoginError::*;
+    match e {
+        Blocked => "차단된 계정입니다. 관리자에게 문의하세요.",
+        EmailUnverified => "이메일 인증이 완료되지 않은 계정입니다. 가입 시 받은 메일의 링크를 확인해 주세요.",
+        BadCredentials => "아이디 또는 비밀번호가 올바르지 않습니다.",
+    }
 }
 
 pub async fn logout(session: Session) -> Result<Redirect> {

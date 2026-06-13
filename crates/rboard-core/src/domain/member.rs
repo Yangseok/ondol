@@ -82,9 +82,108 @@ impl NewMember {
     }
 }
 
+// ───────────────────────── 로그인 (D-036) ─────────────────────────
+
+/// 로그인 거부 사유
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginError {
+    Blocked,
+    EmailUnverified,
+    BadCredentials,
+}
+
+pub const WITHDRAW_REACTIVATED: &str = "탈퇴 신청이 철회되었습니다. 계정이 다시 활성화되었습니다.";
+pub const DORMANT_REACTIVATED: &str = "휴면 상태가 해제되었습니다.";
+
+/// 로그인 판정에 필요한 회원 상태
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberAuthState {
+    pub is_blocked: bool,
+    pub email_verified: bool,
+    pub is_dormant: bool,
+    pub is_withdrawing: bool,
+}
+
+/// 로그인 허용 결과 — 휴면/탈퇴 복원 시 안내 메시지를 함께 돌려준다
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginGrant {
+    pub user_id: i64,
+    pub reactivated_message: Option<&'static str>,
+}
+
+/// 로그인 가능 여부 판정 (순수). 차단 → 이메일인증 → 비밀번호 순으로 거른다.
+/// 휴면/탈퇴 유예 중이던 계정이 로그인하면 복원되며 안내 메시지를 부여한다(탈퇴 우선).
+pub fn evaluate_login(
+    user: Option<(i64, MemberAuthState)>,
+    password_ok: bool,
+) -> Result<LoginGrant, LoginError> {
+    let Some((id, st)) = user else {
+        return Err(LoginError::BadCredentials);
+    };
+    if st.is_blocked {
+        return Err(LoginError::Blocked);
+    }
+    if !st.email_verified {
+        return Err(LoginError::EmailUnverified);
+    }
+    if !password_ok {
+        return Err(LoginError::BadCredentials);
+    }
+    let reactivated_message = if st.is_withdrawing {
+        Some(WITHDRAW_REACTIVATED)
+    } else if st.is_dormant {
+        Some(DORMANT_REACTIVATED)
+    } else {
+        None
+    };
+    Ok(LoginGrant { user_id: id, reactivated_message })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn active() -> MemberAuthState {
+        MemberAuthState { is_blocked: false, email_verified: true, is_dormant: false, is_withdrawing: false }
+    }
+
+    #[test]
+    fn login_unknown_user_is_bad_credentials() {
+        assert_eq!(evaluate_login(None, false).unwrap_err(), LoginError::BadCredentials);
+    }
+
+    #[test]
+    fn login_blocked_takes_precedence_over_password() {
+        let st = MemberAuthState { is_blocked: true, ..active() };
+        // 비밀번호가 맞아도 차단이 우선
+        assert_eq!(evaluate_login(Some((1, st)), true).unwrap_err(), LoginError::Blocked);
+    }
+
+    #[test]
+    fn login_unverified_email_blocks() {
+        let st = MemberAuthState { email_verified: false, ..active() };
+        assert_eq!(evaluate_login(Some((1, st)), true).unwrap_err(), LoginError::EmailUnverified);
+    }
+
+    #[test]
+    fn login_wrong_password_is_bad_credentials() {
+        assert_eq!(evaluate_login(Some((1, active())), false).unwrap_err(), LoginError::BadCredentials);
+    }
+
+    #[test]
+    fn login_success_without_reactivation() {
+        let g = evaluate_login(Some((1, active())), true).unwrap();
+        assert_eq!(g, LoginGrant { user_id: 1, reactivated_message: None });
+    }
+
+    #[test]
+    fn login_reactivates_dormant_and_withdraw_with_priority() {
+        let dormant = MemberAuthState { is_dormant: true, ..active() };
+        assert_eq!(evaluate_login(Some((1, dormant)), true).unwrap().reactivated_message, Some(DORMANT_REACTIVATED));
+        // 탈퇴 유예가 휴면보다 우선
+        let both = MemberAuthState { is_dormant: true, is_withdrawing: true, ..active() };
+        assert_eq!(evaluate_login(Some((1, both)), true).unwrap().reactivated_message, Some(WITHDRAW_REACTIVATED));
+    }
 
     #[test]
     fn username_rules() {

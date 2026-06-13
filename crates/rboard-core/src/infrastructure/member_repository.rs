@@ -4,9 +4,10 @@
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
+use crate::application::login_member::{MemberAuthRecord, MemberAuthRepository};
 use crate::application::register_member::MemberRepository;
-use crate::domain::member::NewMember;
-use crate::entities::users;
+use crate::domain::member::{MemberAuthState, NewMember};
+use crate::entities::{notifications, users};
 
 pub struct SeaOrmMemberRepository {
     db: DatabaseConnection,
@@ -56,5 +57,58 @@ impl MemberRepository for SeaOrmMemberRepository {
             .map_err(|e| anyhow::anyhow!("가입 포인트 적립 실패: {}", e.message))?;
 
         Ok(created.id)
+    }
+}
+
+impl MemberAuthRepository for SeaOrmMemberRepository {
+    async fn find_auth(&self, username: &str) -> anyhow::Result<Option<MemberAuthRecord>> {
+        let found = users::Entity::find()
+            .filter(users::Column::Username.eq(username.trim()))
+            .one(&self.db)
+            .await?;
+        Ok(found.map(|u| MemberAuthRecord {
+            id: u.id,
+            password_hash: u.password_hash,
+            state: MemberAuthState {
+                is_blocked: u.is_blocked,
+                email_verified: u.email_verified,
+                is_dormant: u.is_dormant,
+                is_withdrawing: u.deleted_at.is_some(),
+            },
+        }))
+    }
+
+    fn verify_password(&self, password: &str, hash: &str) -> bool {
+        bcrypt::verify(password, hash).unwrap_or(false)
+    }
+
+    async fn record_login(
+        &self,
+        user_id: i64,
+        ip: &str,
+        reactivated_message: Option<&str>,
+    ) -> anyhow::Result<()> {
+        // 마지막 로그인 기록 + 휴면/탈퇴 복원 (D-023/D-028)
+        let Some(u) = users::Entity::find_by_id(user_id).one(&self.db).await? else {
+            return Ok(());
+        };
+        let mut am: users::ActiveModel = u.into();
+        am.last_login_at = Set(Some(chrono::Utc::now().fixed_offset()));
+        am.last_login_ip = Set(ip.to_string());
+        am.is_dormant = Set(false);
+        am.deleted_at = Set(None);
+        am.update(&self.db).await?;
+
+        if let Some(msg) = reactivated_message {
+            notifications::ActiveModel {
+                user_id: Set(user_id),
+                message: Set(msg.to_string()),
+                post_id: Set(None),
+                ..Default::default()
+            }
+            .insert(&self.db)
+            .await?;
+        }
+        Ok(())
     }
 }

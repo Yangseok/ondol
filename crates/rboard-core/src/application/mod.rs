@@ -4,6 +4,7 @@
 //! 리포지토리로 DB 없이 유스케이스를 단위 테스트할 수 있다. 핸들러(표현 층)는 여기를
 //! 호출만 하고, 구체 리포지토리(인프라 층)는 합성 시점에 주입된다.
 
+pub mod login_member;
 pub mod place_order;
 pub mod register_member;
 pub mod write_comment;
