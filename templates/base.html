@@ -7,6 +7,7 @@
   <title>{% block title %}{{ site.name }}{% endblock title %} - {{ site.name }}</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/themes/{{ theme }}.css">
+  {% block head %}{% endblock head %}
 </head>
 <body>
 <header class="site-header">

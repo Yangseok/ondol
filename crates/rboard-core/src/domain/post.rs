@@ -88,6 +88,10 @@ pub struct NewPost {
     pub reply_root: Option<i64>,
     pub reply_depth: i64,
     pub is_draft: bool,
+    // 블로그 스킨 (D-037) — compose는 기본값으로 두고, 응용 층이 본문에서 파생해 채운다
+    pub summary: String,
+    pub cover_image: String,
+    pub tags: Vec<String>,
 }
 
 impl NewPost {
@@ -136,6 +140,9 @@ impl NewPost {
             reply_depth,
             // 임시저장은 회원만
             is_draft: requested_draft && is_member,
+            summary: String::new(),
+            cover_image: String::new(),
+            tags: Vec::new(),
         })
     }
 
@@ -179,6 +186,10 @@ pub struct EditedPost {
     pub keep_draft: bool,
     /// 초안을 이번에 발행하는지 (작성시각 갱신 + 포인트 적립 대상)
     pub publishing: bool,
+    // 블로그 스킨 (D-037)
+    pub summary: String,
+    pub cover_image: String,
+    pub tags: Vec<String>,
 }
 
 impl EditedPost {
@@ -211,6 +222,9 @@ impl EditedPost {
             is_notice: if can_notice { requested_notice } else { was_notice },
             keep_draft: was_draft && requested_save_draft,
             publishing: was_draft && !requested_save_draft,
+            summary: String::new(),
+            cover_image: String::new(),
+            tags: Vec::new(),
         })
     }
 }

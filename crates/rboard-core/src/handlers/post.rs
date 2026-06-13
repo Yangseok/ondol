@@ -31,6 +31,19 @@ use crate::security::{new_captcha, verify_captcha};
 
 const PER_PAGE: i64 = 15;
 
+// 목록 카드/행 공통 SELECT (블로그 요약·대표이미지 포함). 뒤에 JOIN/WHERE를 붙여 재사용한다.
+const LIST_SELECT: &str = r#"SELECT p.id, p.title, p.hit, p.category, p.is_notice, p.is_secret, p.likes,
+              p.reply_depth, p.created_at, p.summary, p.cover_image,
+              COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
+              (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
+              (SELECT a.stored_name FROM attachments a
+                WHERE a.post_id = p.id
+                  AND (a.filename ILIKE '%.jpg' OR a.filename ILIKE '%.jpeg'
+                       OR a.filename ILIKE '%.png' OR a.filename ILIKE '%.gif'
+                       OR a.filename ILIKE '%.webp')
+                ORDER BY a.id LIMIT 1) AS thumb
+       FROM posts p LEFT JOIN users u ON u.id = p.user_id"#;
+
 // 목록은 작성자 닉네임 조인 + 댓글 수/썸네일 집계 + 검색 + 카테고리 + 페이지네이션이 섞인
 // 복잡한 쿼리라 sqlx 원시 SQL을 사용한다 (D-003).
 #[derive(Serialize, sqlx::FromRow)]
@@ -47,6 +60,9 @@ struct PostRow {
     nickname: String,
     comment_count: i64,
     thumb: Option<String>,
+    // 블로그 스킨 (D-037)
+    summary: String,
+    cover_image: String,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -67,6 +83,8 @@ pub struct PostDetail {
     pub updated_at: Option<DateTime<Utc>>,
     pub nickname: String,
     pub avatar: String,
+    pub summary: String,
+    pub cover_image: String,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -117,6 +135,10 @@ struct PostInput {
     captcha: String,
     reply_to: String,
     save_draft: bool,
+    // 블로그 스킨 (D-037)
+    summary: String,
+    cover_image: String,
+    tags: String,
     files: Vec<(String, Bytes)>,
 }
 
@@ -132,6 +154,9 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
         captcha: String::new(),
         reply_to: String::new(),
         save_draft: false,
+        summary: String::new(),
+        cover_image: String::new(),
+        tags: String::new(),
         files: Vec::new(),
     };
     while let Some(field) = multipart.next_field().await.map_err(anyhow::Error::from)? {
@@ -146,6 +171,9 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
             "captcha" => input.captcha = field.text().await.map_err(anyhow::Error::from)?,
             "reply_to" => input.reply_to = field.text().await.map_err(anyhow::Error::from)?,
             "save_draft" => input.save_draft = true,
+            "summary" => input.summary = field.text().await.map_err(anyhow::Error::from)?,
+            "cover_image" => input.cover_image = field.text().await.map_err(anyhow::Error::from)?,
+            "tags" => input.tags = field.text().await.map_err(anyhow::Error::from)?,
             "files" => {
                 let filename = field.file_name().unwrap_or("").to_string();
                 if !filename.is_empty() {
@@ -265,18 +293,6 @@ pub async fn list(
     let total_pages = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
     let page = page.min(total_pages);
 
-    const LIST_SELECT: &str = r#"SELECT p.id, p.title, p.hit, p.category, p.is_notice, p.is_secret, p.likes,
-                  p.reply_depth, p.created_at,
-                  COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
-                  (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
-                  (SELECT a.stored_name FROM attachments a
-                    WHERE a.post_id = p.id
-                      AND (a.filename ILIKE '%.jpg' OR a.filename ILIKE '%.jpeg'
-                           OR a.filename ILIKE '%.png' OR a.filename ILIKE '%.gif'
-                           OR a.filename ILIKE '%.webp')
-                    ORDER BY a.id LIMIT 1) AS thumb
-           FROM posts p LEFT JOIN users u ON u.id = p.user_id"#;
-
     // 공지 고정글: 페이지와 무관하게 목록 상단에 항상 표시
     let notices = sqlx::query_as::<_, PostRow>(&format!(
         "{LIST_SELECT} WHERE p.board_id = $1 AND p.is_notice AND NOT p.is_draft ORDER BY p.id DESC"
@@ -316,11 +332,73 @@ pub async fn list(
     ctx.insert("cat", &cat);
     ctx.insert("can_write", &can_write);
     ctx.insert("notices", &notices);
+    // 블로그 스킨 (D-037): 사이드바 인기 태그 클라우드
+    if board.skin == "blog" {
+        #[derive(Serialize, sqlx::FromRow)]
+        struct TagCount {
+            tag: String,
+            count: i64,
+        }
+        let cloud: Vec<TagCount> = sqlx::query_as(
+            r#"SELECT pt.tag, COUNT(*) AS count FROM post_tags pt
+               JOIN posts p ON p.id = pt.post_id
+               WHERE p.board_id = $1 AND NOT p.is_draft
+               GROUP BY pt.tag ORDER BY count DESC, pt.tag LIMIT 30"#,
+        )
+        .bind(board.id)
+        .fetch_all(&state.pool)
+        .await?;
+        ctx.insert("tag_cloud", &cloud);
+    }
     match params.error.as_deref() {
         Some("read") => ctx.insert("error_msg", &format!("이 게시판의 글을 읽으려면 레벨 {} 이상이 필요합니다.", board.read_level)),
         Some("secret") => ctx.insert("error_msg", "비밀글은 작성자와 관리자만 열람할 수 있습니다."),
         _ => {}
     }
+    Ok(render(&state, "board.html", &ctx)?.into_response())
+}
+
+/// GET /board/{slug}/tag/{tag} — 블로그 태그별 글 목록 (board.html 블로그 카드 재사용)
+pub async fn tag_list(
+    State(state): State<AppState>,
+    session: Session,
+    Path((slug, tag)): Path<(String, String)>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(board) = find_board(&state, &slug).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    if level_of(&user) < board.list_level {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let privileged = is_board_admin(&user, &board);
+    let posts = sqlx::query_as::<_, PostRow>(&format!(
+        r#"{LIST_SELECT}
+           JOIN post_tags pt ON pt.post_id = p.id
+           WHERE p.board_id = $1 AND pt.tag = $2
+             AND NOT p.is_notice AND NOT p.is_draft
+             AND (NOT $3 OR NOT p.is_secret)
+           ORDER BY p.id DESC LIMIT 100"#
+    ))
+    .bind(board.id)
+    .bind(&tag)
+    .bind(!privileged)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let can_write = user.is_some() && level_of(&user) >= board.write_level;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("board", &board);
+    ctx.insert("categories", &Vec::<String>::new());
+    ctx.insert("posts", &posts);
+    ctx.insert("notices", &Vec::<PostRow>::new());
+    ctx.insert("total", &(posts.len() as i64));
+    ctx.insert("page", &1i64);
+    ctx.insert("total_pages", &1i64);
+    ctx.insert("q", &"");
+    ctx.insert("cat", &"");
+    ctx.insert("can_write", &can_write);
+    ctx.insert("active_tag", &tag);
     Ok(render(&state, "board.html", &ctx)?.into_response())
 }
 
@@ -456,6 +534,9 @@ pub async fn write(
         reply_to_raw: input.reply_to.clone(),
         requested_draft: input.save_draft,
         point_write: board.point_write,
+        summary: input.summary.clone(),
+        cover_image: input.cover_image.clone(),
+        tags_raw: input.tags.clone(),
     };
     let outcome = match service.create(request).await? {
         Ok(o) => o,
@@ -643,6 +724,60 @@ pub async fn view(
         ctx.insert("reply_id", &rid);
         ctx.insert("reply_nick", &rnick);
     }
+
+    // 블로그 스킨 (D-037): 태그 · 이전/다음 글 · 관련 글 · OG 메타
+    let tags: Vec<String> = sqlx::query_scalar("SELECT tag FROM post_tags WHERE post_id = $1 ORDER BY tag")
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+    ctx.insert("tags", &tags);
+    ctx.insert("site_url", &state.config.site_url);
+    if board.skin == "blog" {
+        #[derive(Serialize, sqlx::FromRow)]
+        struct NavPost {
+            id: i64,
+            title: String,
+        }
+        // 같은 게시판의 발행글 기준 이전(더 오래된)/다음(더 최신) 글
+        let prev: Option<NavPost> = sqlx::query_as(
+            "SELECT id, title FROM posts WHERE board_id = $1 AND id < $2 AND NOT is_draft AND NOT is_notice ORDER BY id DESC LIMIT 1",
+        )
+        .bind(board.id)
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+        let next: Option<NavPost> = sqlx::query_as(
+            "SELECT id, title FROM posts WHERE board_id = $1 AND id > $2 AND NOT is_draft AND NOT is_notice ORDER BY id ASC LIMIT 1",
+        )
+        .bind(board.id)
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+        ctx.insert("prev_post", &prev);
+        ctx.insert("next_post", &next);
+
+        // 관련 글: 태그를 공유하는 같은 게시판의 다른 글(없으면 같은 카테고리)
+        #[derive(Serialize, sqlx::FromRow)]
+        struct RelatedPost {
+            id: i64,
+            title: String,
+            cover_image: String,
+            created_at: DateTime<Utc>,
+        }
+        let related: Vec<RelatedPost> = sqlx::query_as(
+            r#"SELECT DISTINCT p.id, p.title, p.cover_image, p.created_at
+               FROM posts p JOIN post_tags pt ON pt.post_id = p.id
+               WHERE p.board_id = $1 AND p.id <> $2 AND NOT p.is_draft AND NOT p.is_secret
+                 AND pt.tag IN (SELECT tag FROM post_tags WHERE post_id = $2)
+               ORDER BY p.id DESC LIMIT 4"#,
+        )
+        .bind(board.id)
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+        ctx.insert("related", &related);
+    }
+
     Ok(render(&state, "post_view.html", &ctx)?.into_response())
 }
 
@@ -650,7 +785,7 @@ pub async fn fetch_detail(state: &AppState, id: i64) -> Result<Option<PostDetail
     Ok(sqlx::query_as::<_, PostDetail>(
         r#"SELECT p.id, p.board_id, p.user_id, p.title, p.content, p.hit, p.category,
                   p.is_notice, p.is_secret, p.likes, p.dislikes, p.is_draft,
-                  p.created_at, p.updated_at,
+                  p.created_at, p.updated_at, p.summary, p.cover_image,
                   COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                   COALESCE(u.avatar, '') AS avatar
            FROM posts p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1"#,
@@ -702,6 +837,12 @@ pub async fn edit_form(
     ctx.insert("attachments", &files);
     ctx.insert("mode", "edit");
     ctx.insert("can_notice", &is_board_admin(&user, &board));
+    // 블로그 태그 프리필 (D-037)
+    let tags: Vec<String> = sqlx::query_scalar("SELECT tag FROM post_tags WHERE post_id = $1 ORDER BY tag")
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+    ctx.insert("tags_str", &tags.join(", "));
     if params.error.as_deref() == Some("upload") {
         ctx.insert("error", &format!("업로드에 실패했습니다. 첨부파일 총 용량이 {}MB를 넘지 않는지 확인하세요.", state.config.max_upload_mb));
     }
@@ -740,6 +881,9 @@ pub async fn edit(
             was_notice: post.is_notice,
             was_draft: post.is_draft,
             requested_save_draft: input.save_draft,
+            summary: input.summary.clone(),
+            cover_image: input.cover_image.clone(),
+            tags_raw: input.tags.clone(),
         })
         .await?;
     let outcome = match result {

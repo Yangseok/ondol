@@ -175,6 +175,15 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         );
         ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_root BIGINT REFERENCES posts(id) ON DELETE CASCADE;
         ALTER TABLE posts ADD COLUMN IF NOT EXISTS reply_depth BIGINT NOT NULL DEFAULT 0;
+        -- 블로그 스킨 (D-037): 대표 이미지/요약/태그
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS summary TEXT NOT NULL DEFAULT '';
+        ALTER TABLE posts ADD COLUMN IF NOT EXISTS cover_image TEXT NOT NULL DEFAULT '';
+        CREATE TABLE IF NOT EXISTS post_tags (
+            post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+            tag TEXT NOT NULL,
+            PRIMARY KEY (post_id, tag)
+        );
+        CREATE INDEX IF NOT EXISTS idx_post_tags_tag ON post_tags(tag);
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS comment_votes (

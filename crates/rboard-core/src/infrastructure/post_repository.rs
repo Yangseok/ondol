@@ -13,6 +13,23 @@ pub struct SeaOrmPostRepository {
     db: DatabaseConnection,
 }
 
+/// 글의 태그를 새 목록으로 교체한다 (post_tags, D-037)
+async fn replace_tags(db: &DatabaseConnection, post_id: i64, tags: &[String]) -> anyhow::Result<()> {
+    let pool = db.get_postgres_connection_pool();
+    sqlx::query("DELETE FROM post_tags WHERE post_id = $1")
+        .bind(post_id)
+        .execute(pool)
+        .await?;
+    for tag in tags {
+        sqlx::query("INSERT INTO post_tags (post_id, tag) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(post_id)
+            .bind(tag)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
 impl SeaOrmPostRepository {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
@@ -62,10 +79,15 @@ impl PostRepository for SeaOrmPostRepository {
             reply_root: Set(new.reply_root),
             reply_depth: Set(new.reply_depth),
             is_draft: Set(new.is_draft),
+            summary: Set(new.summary.clone()),
+            cover_image: Set(new.cover_image.clone()),
             ..Default::default()
         }
         .insert(&self.db)
         .await?;
+
+        // 태그 저장 (D-037)
+        replace_tags(&self.db, created.id, &new.tags).await?;
 
         if new.awards_points() {
             if let Some(uid) = new.author.member_id() {
@@ -107,6 +129,8 @@ impl PostEditRepository for SeaOrmPostRepository {
             is_notice: Set(edit.is_notice),
             is_secret: Set(edit.is_secret),
             is_draft: Set(edit.keep_draft),
+            summary: Set(edit.summary.clone()),
+            cover_image: Set(edit.cover_image.clone()),
             updated_at: Set(Some(now)),
             ..Default::default()
         };
@@ -115,6 +139,9 @@ impl PostEditRepository for SeaOrmPostRepository {
             am.created_at = Set(now);
         }
         am.update(&self.db).await?;
+
+        // 태그 갱신 (D-037): 기존 태그를 새 태그로 교체
+        replace_tags(&self.db, post_id, &edit.tags).await?;
 
         // 발행 전환이면 원작성자에게 글 포인트 적립 (D-023)
         if let Some(uid) = award_to {

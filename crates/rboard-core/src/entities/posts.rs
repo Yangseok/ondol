@@ -28,6 +28,10 @@ pub struct Model {
     pub reply_depth: i64,
     /// 임시저장 글 (D-023): 작성자만 보이며 목록/검색/피드에서 제외
     pub is_draft: bool,
+    /// 블로그 스킨 (D-037): 요약(발췌), 대표 이미지 URL
+    #[sea_orm(column_type = "Text")]
+    pub summary: String,
+    pub cover_image: String,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: Option<DateTimeWithTimeZone>,
 }

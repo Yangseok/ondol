@@ -22,6 +22,7 @@
     <select name="skin">
       <option value="list" {% if board.skin == "list" %}selected{% endif %}>일반 목록</option>
       <option value="gallery" {% if board.skin == "gallery" %}selected{% endif %}>갤러리</option>
+      <option value="blog" {% if board.skin == "blog" %}selected{% endif %}>블로그</option>
     </select>
   </label>
   <h2>권한 레벨 (1=비회원 포함, 2=일반회원, 10=관리자)</h2>

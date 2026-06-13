@@ -46,6 +46,10 @@ pub struct PostRequest {
     pub reply_to_raw: String,
     pub requested_draft: bool,
     pub point_write: i64,
+    // 블로그 스킨 (D-037) — 비면 본문에서 자동 파생
+    pub summary: String,
+    pub cover_image: String,
+    pub tags_raw: String,
 }
 
 pub struct WritePostService<R> {
@@ -62,7 +66,7 @@ impl<R: PostRepository> WritePostService<R> {
         req: PostRequest,
     ) -> anyhow::Result<Result<WriteOutcome, PostError>> {
         let parent = self.repo.find_parent(req.board_id, &req.reply_to_raw).await?;
-        let new = match NewPost::compose(
+        let mut new = match NewPost::compose(
             req.board_id,
             req.author,
             &req.title,
@@ -78,6 +82,16 @@ impl<R: PostRepository> WritePostService<R> {
             Ok(n) => n,
             Err(e) => return Ok(Err(e)),
         };
+        // 블로그 필드 파생 (D-037): 입력이 비면 본문에서 발췌/첫 이미지 추출
+        let blog = crate::domain::blog::derive_fields(
+            &req.summary,
+            &req.cover_image,
+            &req.tags_raw,
+            &req.sanitized_content,
+        );
+        new.summary = blog.summary;
+        new.cover_image = blog.cover_image;
+        new.tags = blog.tags;
         let is_draft = new.is_draft;
         let post_id = self.repo.create(&new, req.point_write).await?;
 
@@ -141,6 +155,9 @@ mod tests {
             reply_to_raw: reply_to.into(),
             requested_draft: draft,
             point_write: 10,
+            summary: String::new(),
+            cover_image: String::new(),
+            tags_raw: String::new(),
         }
     }
 

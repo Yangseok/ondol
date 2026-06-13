@@ -316,6 +316,7 @@ fn core_router() -> Router<AppState> {
         .route("/notifications/read-all", post(handlers::notification::read_all))
         // 게시판/게시물
         .route("/board/{slug}", get(handlers::post::list))
+        .route("/board/{slug}/tag/{tag}", get(handlers::post::tag_list))
         .route(
             "/board/{slug}/write",
             get(handlers::post::write_form).post(handlers::post::write),

@@ -44,6 +44,10 @@ pub struct EditPostRequest {
     pub was_notice: bool,
     pub was_draft: bool,
     pub requested_save_draft: bool,
+    // 블로그 스킨 (D-037)
+    pub summary: String,
+    pub cover_image: String,
+    pub tags_raw: String,
 }
 
 pub struct EditPostService<R> {
@@ -56,7 +60,7 @@ impl<R: PostEditRepository> EditPostService<R> {
     }
 
     pub async fn edit(&self, req: EditPostRequest) -> anyhow::Result<Result<EditOutcome, PostError>> {
-        let edit = match EditedPost::compose(
+        let mut edit = match EditedPost::compose(
             &req.title,
             &req.sanitized_content,
             &req.category,
@@ -71,6 +75,16 @@ impl<R: PostEditRepository> EditPostService<R> {
             Ok(e) => e,
             Err(e) => return Ok(Err(e)),
         };
+        // 블로그 필드 파생 (D-037)
+        let blog = crate::domain::blog::derive_fields(
+            &req.summary,
+            &req.cover_image,
+            &req.tags_raw,
+            &req.sanitized_content,
+        );
+        edit.summary = blog.summary;
+        edit.cover_image = blog.cover_image;
+        edit.tags = blog.tags;
         let keep_draft = edit.keep_draft;
         // 발행 전환일 때만 원작성자에게 적립
         let award_to = if edit.publishing { req.author_id } else { None };
@@ -142,6 +156,9 @@ mod tests {
             was_notice: false,
             was_draft,
             requested_save_draft: save_draft,
+            summary: String::new(),
+            cover_image: String::new(),
+            tags_raw: String::new(),
         }
     }
 
