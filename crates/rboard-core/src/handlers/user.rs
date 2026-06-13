@@ -8,10 +8,12 @@ use sea_orm::{
 use serde::Deserialize;
 use tower_sessions::Session;
 
+use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::current_user;
 use crate::entities::{point_history, users};
 use crate::error::Result;
-use crate::{points, AppState};
+use crate::infrastructure::member_repository::SeaOrmMemberRepository;
+use crate::AppState;
 
 use super::{page_context, render};
 
@@ -68,73 +70,61 @@ pub async fn register(
     Form(form): Form<RegisterForm>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let mut error = String::new();
 
     let username = form.username.trim();
     let nickname = form.nickname.trim();
-    // 이메일 인증 가입 (D-022): 설정이 켜져 있고 SMTP가 가능할 때만 작동
+    // 이메일 인증 가입 (D-022): 설정이 켜져 있고 SMTP가 가능할 때만 (횡단 정책)
     let verify_email = super::setting_value(&state, "require_email_verification", "0").await? == "1"
         && state.mailer.is_enabled();
 
-    if form.agree_terms.is_none() || form.agree_privacy.is_none() {
-        error = "이용약관과 개인정보 수집·이용에 동의해 주세요.".to_string();
-    } else if !crate::security::verify_captcha(&session, &form.captcha).await? {
-        error = "자동등록 방지 답이 올바르지 않습니다.".to_string();
-    } else if verify_email && form.email.trim().is_empty() {
-        error = "이메일 인증 가입이 활성화되어 있습니다. 이메일을 입력해 주세요.".to_string();
-    } else if username.len() < 3 || !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        error = "아이디는 3자 이상의 영문/숫자/밑줄만 가능합니다.".to_string();
-    } else if form.password.len() < 6 {
-        error = "비밀번호는 6자 이상이어야 합니다.".to_string();
-    } else if form.password != form.password2 {
-        error = "비밀번호가 일치하지 않습니다.".to_string();
-    } else if nickname.is_empty() {
-        error = "닉네임을 입력해 주세요.".to_string();
+    // 약관 동의/캡차/이메일 필수는 컨트롤러가 거른다(도메인 외 정책). 형식/중복/생성은 유스케이스.
+    let policy_error: Option<&str> =
+        if form.agree_terms.is_none() || form.agree_privacy.is_none() {
+            Some("이용약관과 개인정보 수집·이용에 동의해 주세요.")
+        } else if !crate::security::verify_captcha(&session, &form.captcha).await? {
+            Some("자동등록 방지 답이 올바르지 않습니다.")
+        } else if verify_email && form.email.trim().is_empty() {
+            Some("이메일 인증 가입이 활성화되어 있습니다. 이메일을 입력해 주세요.")
+        } else {
+            None
+        };
+
+    let outcome: std::result::Result<i64, String> = if let Some(msg) = policy_error {
+        Err(msg.to_string())
     } else {
-        let exists = users::Entity::find()
-            .filter(
-                users::Column::Username
-                    .eq(username)
-                    .or(users::Column::Nickname.eq(nickname)),
-            )
-            .one(&state.db)
-            .await?;
-        if exists.is_some() {
-            error = "이미 사용 중인 아이디 또는 닉네임입니다.".to_string();
+        let service = RegisterMemberService::new(SeaOrmMemberRepository::new(state.db.clone()));
+        let request = RegisterRequest {
+            username: form.username.clone(),
+            password: form.password.clone(),
+            password2: form.password2.clone(),
+            nickname: form.nickname.clone(),
+            email: form.email.clone(),
+            email_verified: !verify_email,
+        };
+        match service.register(request).await? {
+            Ok(id) => Ok(id),
+            Err(e) => Err(reg_error_message(&e).to_string()),
         }
-    }
+    };
 
-    if !error.is_empty() {
-        let mut ctx = page_context(&state, &session, &user).await?;
-        ctx.insert("error", &error);
-        ctx.insert("captcha_q", &crate::security::new_captcha(&session).await?);
-        ctx.insert("form", &[("username", username), ("nickname", nickname), ("email", form.email.trim())]
-            .into_iter().collect::<std::collections::HashMap<_, _>>());
-        return Ok(render(&state, "register.html", &ctx)?.into_response());
-    }
-
-    let created = users::ActiveModel {
-        username: Set(username.to_string()),
-        password_hash: Set(bcrypt::hash(&form.password, bcrypt::DEFAULT_COST)?),
-        nickname: Set(nickname.to_string()),
-        email: Set(form.email.trim().to_string()),
-        is_admin: Set(false),
-        point: Set(0),
-        email_verified: Set(!verify_email),
-        ..Default::default()
-    }
-    .insert(&state.db)
-    .await?;
-
-    points::give(&state.db, created.id, points::SIGNUP, "회원가입 축하 포인트").await?;
+    let created_id = match outcome {
+        Ok(id) => id,
+        Err(error) => {
+            let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert("error", &error);
+            ctx.insert("captcha_q", &crate::security::new_captcha(&session).await?);
+            ctx.insert("form", &[("username", username), ("nickname", nickname), ("email", form.email.trim())]
+                .into_iter().collect::<std::collections::HashMap<_, _>>());
+            return Ok(render(&state, "register.html", &ctx)?.into_response());
+        }
+    };
 
     // 이메일 인증 가입: 로그인시키지 않고 인증 메일 발송 (D-022)
     if verify_email {
-        // verify_email은 state.mailer.is_enabled()를 이미 전제한다 (위 산출 조건)
         let token = uuid::Uuid::new_v4().to_string();
         crate::entities::email_tokens::ActiveModel {
             token: Set(token.clone()),
-            user_id: Set(created.id),
+            user_id: Set(created_id),
             expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(24)).fixed_offset()),
             used: Set(false),
         }
@@ -143,11 +133,11 @@ pub async fn register(
         let link = format!("{}/verify-email?token={}", state.config.site_url, token);
         let body = format!(
             "{}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{}",
-            created.nickname, link
+            nickname, link
         );
         let _ = state
             .mailer
-            .send(&created.email, "[가입 인증] 이메일 주소를 확인해 주세요", &body)
+            .send(form.email.trim(), "[가입 인증] 이메일 주소를 확인해 주세요", &body)
             .await;
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
@@ -156,8 +146,20 @@ pub async fn register(
     }
 
     session.cycle_id().await?;
-    session.insert("user_id", created.id).await?;
+    session.insert("user_id", created_id).await?;
     Ok(Redirect::to("/").into_response())
+}
+
+/// 도메인 가입 오류 → 사용자 안내 문구
+fn reg_error_message(e: &crate::domain::member::RegError) -> &'static str {
+    use crate::domain::member::RegError::*;
+    match e {
+        InvalidUsername => "아이디는 3자 이상의 영문/숫자/밑줄만 가능합니다.",
+        ShortPassword => "비밀번호는 6자 이상이어야 합니다.",
+        PasswordMismatch => "비밀번호가 일치하지 않습니다.",
+        EmptyNickname => "닉네임을 입력해 주세요.",
+        Duplicate => "이미 사용 중인 아이디 또는 닉네임입니다.",
+    }
 }
 
 pub async fn login_form(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
