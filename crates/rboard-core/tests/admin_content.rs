@@ -91,6 +91,7 @@ async fn admin_creates_page_visible_publicly() {
     assert_eq!(res.status(), 303);
     let page = app.get_text(&format!("/page/{slug}")).await;
     assert!(page.contains(&title), "공개 페이지에 제목이 보여야 함");
+    assert!(page.contains("og:title"), "페이지에 OpenGraph 메타(SEO)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -77,6 +77,16 @@ async fn admin_creates_product_shown_on_shop() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn product_detail_has_og_meta() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid = app.create_product(10000, 5).await;
+    let view = app.get_text(&format!("/shop/item/{pid}")).await;
+    assert!(view.contains("og:title"), "상품 상세에 OpenGraph 메타");
+    assert!(view.contains(r#"og:type" content="product""#), "og:type=product");
+    assert!(view.contains("rel=\"canonical\""), "canonical 링크");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn checkout_decrements_stock_and_empties_cart() {
     let Some(app) = TestApp::spawn().await else { return };
     let pid = app.create_product(10000, 5).await;

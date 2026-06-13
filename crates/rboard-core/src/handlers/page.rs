@@ -25,6 +25,9 @@ pub async fn view(
         return Ok(Redirect::to("/").into_response());
     };
     let mut ctx = page_context(&state, &session, &user).await?;
+    // SEO 요약: 본문에서 발췌 (D-037)
+    ctx.insert("page_summary", &crate::domain::blog::excerpt(&page.content, 200));
+    ctx.insert("site_url", &state.config.site_url);
     ctx.insert("page", &page);
     Ok(render(&state, "page_view.html", &ctx)?.into_response())
 }

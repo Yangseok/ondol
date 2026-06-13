@@ -283,6 +283,7 @@ pub async fn item(
     let owner = cart_owner(&session, &user).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("product", &product);
+    ctx.insert("site_url", &state.config.site_url);
     ctx.insert("options", &options);
     ctx.insert("in_stock", &in_stock);
     ctx.insert("reviews", &reviews);
