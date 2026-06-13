@@ -74,7 +74,7 @@ pub async fn register(
     let nickname = form.nickname.trim();
     // 이메일 인증 가입 (D-022): 설정이 켜져 있고 SMTP가 가능할 때만 작동
     let verify_email = super::setting_value(&state, "require_email_verification", "0").await? == "1"
-        && crate::mail::config_from_env().is_some();
+        && state.mailer.is_enabled();
 
     if form.agree_terms.is_none() || form.agree_privacy.is_none() {
         error = "이용약관과 개인정보 수집·이용에 동의해 주세요.".to_string();
@@ -130,23 +130,25 @@ pub async fn register(
 
     // 이메일 인증 가입: 로그인시키지 않고 인증 메일 발송 (D-022)
     if verify_email {
-        if let Some(cfg) = crate::mail::config_from_env() {
-            let token = uuid::Uuid::new_v4().to_string();
-            crate::entities::email_tokens::ActiveModel {
-                token: Set(token.clone()),
-                user_id: Set(created.id),
-                expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(24)).fixed_offset()),
-                used: Set(false),
-            }
-            .insert(&state.db)
-            .await?;
-            let link = format!("{}/verify-email?token={}", state.config.site_url, token);
-            let body = format!(
-                "{}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{}",
-                created.nickname, link
-            );
-            let _ = crate::mail::send(&cfg, &created.email, "[가입 인증] 이메일 주소를 확인해 주세요", &body).await;
+        // verify_email은 state.mailer.is_enabled()를 이미 전제한다 (위 산출 조건)
+        let token = uuid::Uuid::new_v4().to_string();
+        crate::entities::email_tokens::ActiveModel {
+            token: Set(token.clone()),
+            user_id: Set(created.id),
+            expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(24)).fixed_offset()),
+            used: Set(false),
         }
+        .insert(&state.db)
+        .await?;
+        let link = format!("{}/verify-email?token={}", state.config.site_url, token);
+        let body = format!(
+            "{}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{}",
+            created.nickname, link
+        );
+        let _ = state
+            .mailer
+            .send(&created.email, "[가입 인증] 이메일 주소를 확인해 주세요", &body)
+            .await;
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
         ctx.insert("message", "가입 인증 메일을 보냈습니다. 메일의 링크를 눌러 가입을 완료한 뒤 로그인해 주세요.");
@@ -413,7 +415,7 @@ pub struct ResetPasswordForm {
 pub async fn find_password_form(State(state): State<AppState>, session: Session) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
-    ctx.insert("smtp_configured", &crate::mail::config_from_env().is_some());
+    ctx.insert("smtp_configured", &state.mailer.is_enabled());
     Ok(render(&state, "find_password.html", &ctx)?.into_response())
 }
 
@@ -425,11 +427,11 @@ pub async fn find_password(
     let user = current_user(&state.db, &session).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
 
-    let Some(cfg) = crate::mail::config_from_env() else {
+    if !state.mailer.is_enabled() {
         ctx.insert("smtp_configured", &false);
         ctx.insert("error", "메일 발송(SMTP)이 설정되지 않아 비밀번호 찾기를 사용할 수 없습니다. 관리자에게 문의하세요.");
         return Ok(render(&state, "find_password.html", &ctx)?.into_response());
-    };
+    }
     ctx.insert("smtp_configured", &true);
 
     let found = crate::entities::users::Entity::find()
@@ -455,7 +457,7 @@ pub async fn find_password(
                 "{}님, 아래 링크에서 비밀번호를 재설정할 수 있습니다 (1시간 유효):\n\n{}\n\n본인이 요청하지 않았다면 이 메일을 무시하세요.",
                 target.nickname, link
             );
-            let _ = crate::mail::send(&cfg, &target.email, "[rBoard] 비밀번호 재설정 안내", &body).await;
+            let _ = state.mailer.send(&target.email, "[rBoard] 비밀번호 재설정 안내", &body).await;
         }
     }
     ctx.insert("message", "입력하신 정보와 일치하는 계정이 있으면 재설정 링크를 메일로 보냈습니다.");

@@ -15,7 +15,7 @@ use crate::entities::{
     users,
 };
 use crate::error::Result;
-use crate::{mail, points, AppState};
+use crate::{points, AppState};
 
 use super::{page_context, render};
 
@@ -891,7 +891,7 @@ async fn mail_page(state: &AppState, session: &Session, user: CurrentUser, error
     ctx.insert("queue_sent", &stat_of("sent"));
     ctx.insert("queue_failed", &stat_of("failed"));
     ctx.insert("members", &members);
-    ctx.insert("smtp_configured", &mail::config_from_env().is_some());
+    ctx.insert("smtp_configured", &state.mailer.is_enabled());
     if !error.is_empty() {
         ctx.insert("error", error);
     }
@@ -909,7 +909,7 @@ pub async fn mail_send(
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    if mail::config_from_env().is_none() {
+    if !state.mailer.is_enabled() {
         return mail_page(&state, &session, user, "SMTP가 설정되지 않았습니다. SMTP_HOST/SMTP_USER/SMTP_PASS 환경변수를 설정하세요.", "").await;
     }
     if form.subject.trim().is_empty() || form.body.trim().is_empty() {
@@ -2162,4 +2162,33 @@ pub async fn shop_option_delete(
         Some((pid,)) => format!("/admin/shop/products/{pid}/edit"),
         None => "/admin/shop/products".to_string(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_user_agent;
+
+    #[test]
+    fn classifies_chrome_on_windows() {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                  (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+        let (browser, os, device) = parse_user_agent(ua);
+        assert_eq!(browser, "Chrome");
+        assert_eq!(os, "Windows");
+        assert_eq!(device, "데스크탑");
+    }
+
+    #[test]
+    fn classifies_bot() {
+        let (browser, _, device) = parse_user_agent("Googlebot/2.1 (+http://www.google.com/bot.html)");
+        assert_eq!(browser, "봇");
+        assert_eq!(device, "봇");
+    }
+
+    #[test]
+    fn empty_ua_has_no_browser() {
+        let (browser, os, _) = parse_user_agent("");
+        assert_eq!(browser, "(없음)");
+        assert_eq!(os, "기타");
+    }
 }

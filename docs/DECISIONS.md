@@ -314,6 +314,21 @@
 - **검증**: 옵션 미선택 거부, 옵션 단가/재고, 배송비/무료배송 기준, 입금자명, 사용자 취소(재고 복원), 입금확인 적립(배송비 제외 150P)·알림 2건, 운송장 표시, 후기 등록/별점, 게스트 장바구니 로그인 병합 — 전부 통과
 - **여전히 보류**: PG(카드) 연동 — 외부 가맹 키 필요. 도입 시 결제수단 추상화(무통장/PG 선택)부터 설계
 
+## D-034: 설계 원칙을 Spring 의미체계로 정렬 + PSA/예외변환 도입
+
+- **날짜**: 2026-06-13
+- **배경**: rBoard는 뼈대(D-026)라 "왜 이렇게 짰는가"가 흩어진 D-번호가 아니라 하나의 원칙 체계로 있어야 파생 사이트가 일관되게 확장한다. 사용자 방침(2026-06-13): "설계 원칙을 Spring과 동일한 의미로 문서화하고, 부족한 부분을 보강한 뒤 그 원칙대로 구현하라."
+- **결정**:
+  - **원칙 문서화**: `docs/DESIGN-PRINCIPLES.md` 신설 — Spring의 5대 설계 철학 + 핵심 기둥(IoC/DI, POJO/비침투성, **PSA**, AOP, Convention over Configuration, Template Method) + 보편 원칙(SOLID/SoC/DRY)을 rBoard에 매핑하고 충족/부분/미충족을 표기
+  - **현 상태 진단**: 이미 충족 — AOP(미들웨어 ip_guard/csrf/visitor_track), POJO(평범한 async 핸들러), CoC(멱등 부트스트랩·.env 기본값), OCP/확장(SiteHooks, D-031), 하위 호환(업스트림 머지, D-030). 최대 갭 — **PSA 부재**(메일·저장소가 구현체에 직접 결합), **예외 변환 부재**(모든 오류 500), **자동 테스트 0건**
+  - **이번에 구현(완료)**:
+    - **PSA — 메일**: `mail::Mailer` 트레이트 + `SmtpMailer`(lettre) + `LogMailer`(SMTP 미설정 폴백). 기동 시 `mail::from_env()`가 환경에 맞는 구현체를 `AppState.mailer: Arc<dyn Mailer>`로 주입(DI). 호출부(user.rs 가입인증/비밀번호찾기, admin.rs 대량메일, 큐 워커)는 전송 수단을 모른 채 `state.mailer.send(...)`/`is_enabled()`만 사용 — 흩어져 있던 `mail::config_from_env()` 검사를 전부 제거. async-trait 의존성 없이 박싱 future(`MailFuture`)로 dyn 호환 확보(D-026 의존성 최소화)
+    - **예외 변환**: `error::AppError`를 `status + 사용자안전메시지 + source(내부오류)` 구조로 교체. 기본 `From<E>`는 그대로 500으로 변환(기존 `?` 호출부 무수정 호환)하되 **내부 오류 상세는 HTTP 응답에서 제거하고 로그로만**(보안). 의도된 클라이언트 오류용 생성자 추가: `bad_request/unauthorized/forbidden/not_found`
+  - **계획(ROADMAP Phase 8)**: PSA 파일 저장소(`FileStore` 트레이트 → 추후 S3, D-009 추후안 실현), 서비스/리포지토리 계층 분리(SoC — 핸들러에서 도메인 로직 분리), 자동 테스트 도입(도메인 순수 함수부터), SiteHooks 폐기(deprecation) 정책 명문화
+- **방침**: 동작하는 뼈대를 한 번에 갈아엎지 않고 **점진 적용** — 갭이 큰 순서로 작은 단위 도입, 매 단계 `cargo check` 검증, 새 추상화마다 DESIGN-PRINCIPLES.md 현황표 갱신
+- **대안**: 서비스/리포지토리 계층까지 한 번에 도입 — 거대 리팩터(post/admin/shop 전반)라 회귀 위험이 커 단계화. async-trait 크레이트 — dyn async를 깔끔히 하지만 의존성 추가 대비 이득이 작아 박싱 future 직접 사용
+- **후속 (2026-06-13, 자동 테스트 — Phase 8)**: 적용한 원칙이 실제 동작함을 검증하는 단위 테스트 14건 추가 — `error`(예외 변환 상태코드/내부오류 은닉), `mail`(Mailer PSA: SmtpMailer/LogMailer is_enabled, LogMailer 무발송 Ok), `security`(client_ip XFF 위조 방지 3종), `handlers`(금지어), `admin`(UA 파싱). 전부 DB 불필요한 순수 함수라 빠르고 안정적. **자동 실행**: `.claude/hooks/run-tests.sh`를 Stop 훅에 추가 — 작업 완료 시 `cargo test` 자동 실행, 실패하면 결과를 보여주고 블록(수동 클릭 테스트 대체). .rs 변경이 없으면 마커(`.claude/.last-test-ok`)로 빌드를 건너뛴다. 핸들러 통합/DB 테스트는 다음 단계
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

@@ -6,6 +6,9 @@
 > **이 저장소는 여러 서비스의 뼈대(베이스 스켈레톤)로 쓰인다 (D-026)** — 파생 서비스가 복제해 시작하는
 > 기반이므로, 서비스 특화 하드코딩을 피하고 설정·확장 지점으로 일반화한다.
 > 파생 사이트 제작·머지·배포 절차는 [DERIVED-SITES.md](DERIVED-SITES.md) 참고 (D-030/D-031).
+>
+> **설계 원칙은 [DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)에 Spring 의미체계로 정리돼 있다 (D-034)** —
+> IoC/DI(AppState 주입), PSA(서비스 추상화), AOP(미들웨어), CoC, OCP/확장(SiteHooks). 새 코드는 이 원칙을 따른다.
 
 ## 스택 한눈에
 
@@ -20,7 +23,7 @@
 | 에디터 | Toast UI Editor (CDN) | HTML 저장 + ammonia 정화 (D-008) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
 | CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |
-| 메일 | lettre (SMTP, 환경변수) | D-013 |
+| 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
 | 비밀번호 | bcrypt | DEFAULT_COST |
 
 ## 요청 흐름
@@ -43,16 +46,17 @@ Cargo.toml         워크스페이스 (default-member = sites/main → 루트 ca
 sites/main/        레퍼런스 사이트 (bin "rboard") — SiteHooks 확장 예시 주석 포함
 crates/rboard-core/  뼈대 라이브러리 (아래 src/ = crates/rboard-core/src/)
 src/
-  lib.rs           pub run<S: SiteHooks>() 진입점, core_router(), AppState,
+  lib.rs           pub run<S: SiteHooks>() 진입점, core_router(),
+                   AppState(db/pool/tera/config/**mailer** 주입 — IoC/DI, D-034),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
                    주요 의존성 재노출(axum/sea_orm/...)
   config.rs        .env/환경변수 → Config (D-015)
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()
-  error.rs         AppError(anyhow 래퍼) → 500 응답
+  error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   security.rs      CSRF 미들웨어 (D-016)
-  mail.rs          SMTP 발송 (lettre) + 대량 발송 큐 워커 (D-027)
+  mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
                    attachments, site_settings
@@ -151,6 +155,8 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **`SUM(BIGINT)`은 NUMERIC을 반환** — i64로 받으려면 `::BIGINT` 캐스팅 필수 (COUNT는 BIGINT라 캐스팅 불필요)
 - 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
+- 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지
+- 의도된 클라이언트 오류는 `AppError::{forbidden,not_found,bad_request,unauthorized}(..)`로 명시(예외 변환, D-034). 내부 오류는 `?`로 전파(자동 500). 서버 오류 상세는 응답에 노출하지 말 것(로그로만)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
 - 글쓰기/수정 폼은 multipart — curl 테스트 시 `<`로 시작하는 값은 `--form-string` 사용
 

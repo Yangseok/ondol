@@ -1,9 +1,34 @@
-//! 회원 메일 발송 (D-013): SMTP 설정은 환경변수로 주입한다.
-//! SMTP_HOST, SMTP_PORT(기본 587), SMTP_USER, SMTP_PASS, SMTP_FROM(기본 SMTP_USER)
+//! 메일 발송 — 이식 가능한 서비스 추상화(PSA, D-034 / 기존 D-013).
+//!
+//! 핸들러는 구현체(SMTP)가 아니라 [`Mailer`] 트레이트에만 의존한다. 실제 전송 수단은
+//! 기동 시 `AppState.mailer`로 주입된다 — SMTP가 설정돼 있으면 [`SmtpMailer`],
+//! 없으면 발송을 생략하는 [`LogMailer`]. 추후 외부 메일 API(SES/SendGrid 등)를 붙일 때
+//! 호출부(user.rs/admin.rs)는 한 줄도 바뀌지 않는다.
+//!
+//! SMTP 설정은 환경변수로 주입: SMTP_HOST, SMTP_PORT(기본 587), SMTP_USER, SMTP_PASS,
+//! SMTP_FROM(기본 SMTP_USER).
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 
 use lettre::message::header::ContentType;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+
+/// 발송 작업의 박싱된 future — 트레이트 객체(`Arc<dyn Mailer>`)로 쓰기 위해
+/// (async-trait 의존성을 추가하지 않고 dyn 호환성을 확보한다, D-026 의존성 최소화)
+pub type MailFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>>;
+
+/// 메일 발송 추상화 (PSA). 구현체는 기동 시 주입된다.
+pub trait Mailer: Send + Sync {
+    /// 발송 가능 여부 — UI에서 기능 노출/비활성 판단에 사용한다
+    /// (기존 `config_from_env().is_some()` 검사를 대체).
+    fn is_enabled(&self) -> bool;
+
+    /// 메일 1통 발송 (텍스트 본문).
+    fn send<'a>(&'a self, to: &'a str, subject: &'a str, body: &'a str) -> MailFuture<'a>;
+}
 
 #[derive(Clone)]
 pub struct SmtpConfig {
@@ -14,13 +39,80 @@ pub struct SmtpConfig {
     pub from: String,
 }
 
-pub fn config_from_env() -> Option<SmtpConfig> {
-    let host = std::env::var("SMTP_HOST").ok()?;
-    let user = std::env::var("SMTP_USER").ok()?;
-    let pass = std::env::var("SMTP_PASS").ok()?;
-    let port = std::env::var("SMTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(587);
-    let from = std::env::var("SMTP_FROM").unwrap_or_else(|_| user.clone());
-    Some(SmtpConfig { host, port, user, pass, from })
+impl SmtpConfig {
+    /// 환경변수에서 SMTP 설정을 읽는다. 필수 키(HOST/USER/PASS)가 없으면 None.
+    pub fn from_env() -> Option<Self> {
+        let host = std::env::var("SMTP_HOST").ok()?;
+        let user = std::env::var("SMTP_USER").ok()?;
+        let pass = std::env::var("SMTP_PASS").ok()?;
+        let port = std::env::var("SMTP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(587);
+        let from = std::env::var("SMTP_FROM").unwrap_or_else(|_| user.clone());
+        Some(SmtpConfig { host, port, user, pass, from })
+    }
+}
+
+/// 기동 시 환경에 맞는 Mailer를 고른다 (Convention over Configuration):
+/// SMTP가 설정돼 있으면 실제 발송, 아니면 발송 생략(LogMailer).
+pub fn from_env() -> Arc<dyn Mailer> {
+    match SmtpConfig::from_env() {
+        Some(cfg) => Arc::new(SmtpMailer::new(cfg)),
+        None => Arc::new(LogMailer),
+    }
+}
+
+/// SMTP(STARTTLS) 발송 구현체.
+pub struct SmtpMailer {
+    cfg: SmtpConfig,
+}
+
+impl SmtpMailer {
+    pub fn new(cfg: SmtpConfig) -> Self {
+        Self { cfg }
+    }
+}
+
+impl Mailer for SmtpMailer {
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    fn send<'a>(&'a self, to: &'a str, subject: &'a str, body: &'a str) -> MailFuture<'a> {
+        Box::pin(async move { send_smtp(&self.cfg, to, subject, body).await })
+    }
+}
+
+/// SMTP 미설정 시 폴백 — 발송을 생략하고 콘솔에만 남긴다.
+/// `is_enabled()`이 false라 UI는 기능을 비활성으로 안내하고, 메일 큐는 쌓인 채 대기한다.
+pub struct LogMailer;
+
+impl Mailer for LogMailer {
+    fn is_enabled(&self) -> bool {
+        false
+    }
+
+    fn send<'a>(&'a self, to: &'a str, subject: &'a str, _body: &'a str) -> MailFuture<'a> {
+        Box::pin(async move {
+            println!("[mail:비활성] SMTP 미설정 — 발송 생략: to={to} subject={subject}");
+            Ok(())
+        })
+    }
+}
+
+async fn send_smtp(cfg: &SmtpConfig, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
+    let message = Message::builder()
+        .from(cfg.from.parse()?)
+        .to(to.parse()?)
+        .subject(subject)
+        .header(ContentType::TEXT_PLAIN)
+        .body(body.to_string())?;
+
+    let transport = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&cfg.host)?
+        .port(cfg.port)
+        .credentials(Credentials::new(cfg.user.clone(), cfg.pass.clone()))
+        .build();
+
+    transport.send(message).await?;
+    Ok(())
 }
 
 /// 대량 발송 큐 워커 advisory lock 키 (D-027) — 다중 인스턴스 중 1개만 처리
@@ -31,10 +123,11 @@ const MAX_ATTEMPTS: i64 = 3;
 
 /// 대량 메일 큐 처리 (D-027): 60초 주기로 호출된다.
 /// pending 상태를 오래된 순으로 배치 발송하고, 실패는 MAX_ATTEMPTS까지 재시도 후 failed 처리.
+/// 발송은 주입된 [`Mailer`]로 수행한다.
 pub async fn process_queue(state: &crate::AppState) -> anyhow::Result<()> {
-    let Some(cfg) = config_from_env() else {
+    if !state.mailer.is_enabled() {
         return Ok(()); // SMTP 미설정이면 큐는 쌓인 채 대기 (설정 후 자동 처리)
-    };
+    }
     let mut conn = state.pool.acquire().await?;
     let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
         .bind(LOCK_MAIL_QUEUE)
@@ -43,7 +136,7 @@ pub async fn process_queue(state: &crate::AppState) -> anyhow::Result<()> {
     if !got {
         return Ok(());
     }
-    let result = process_batch(state, &cfg).await;
+    let result = process_batch(state).await;
     let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(LOCK_MAIL_QUEUE)
         .execute(&mut *conn)
@@ -51,7 +144,7 @@ pub async fn process_queue(state: &crate::AppState) -> anyhow::Result<()> {
     result
 }
 
-async fn process_batch(state: &crate::AppState, cfg: &SmtpConfig) -> anyhow::Result<()> {
+async fn process_batch(state: &crate::AppState) -> anyhow::Result<()> {
     let batch: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
         r#"SELECT id, to_email, subject, body, attempts
            FROM mail_queue WHERE status = 'pending' ORDER BY id LIMIT $1"#,
@@ -61,7 +154,7 @@ async fn process_batch(state: &crate::AppState, cfg: &SmtpConfig) -> anyhow::Res
     .await?;
 
     for (id, to, subject, body, attempts) in batch {
-        match send(cfg, &to, &subject, &body).await {
+        match state.mailer.send(&to, &subject, &body).await {
             Ok(_) => {
                 sqlx::query("UPDATE mail_queue SET status = 'sent', sent_at = now() WHERE id = $1")
                     .bind(id)
@@ -84,19 +177,31 @@ async fn process_batch(state: &crate::AppState, cfg: &SmtpConfig) -> anyhow::Res
     Ok(())
 }
 
-pub async fn send(cfg: &SmtpConfig, to: &str, subject: &str, body: &str) -> anyhow::Result<()> {
-    let message = Message::builder()
-        .from(cfg.from.parse()?)
-        .to(to.parse()?)
-        .subject(subject)
-        .header(ContentType::TEXT_PLAIN)
-        .body(body.to_string())?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let transport = AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&cfg.host)?
-        .port(cfg.port)
-        .credentials(Credentials::new(cfg.user.clone(), cfg.pass.clone()))
-        .build();
+    #[test]
+    fn log_mailer_reports_disabled() {
+        assert!(!LogMailer.is_enabled());
+    }
 
-    transport.send(message).await?;
-    Ok(())
+    #[test]
+    fn smtp_mailer_reports_enabled() {
+        let cfg = SmtpConfig {
+            host: "smtp.example.com".into(),
+            port: 587,
+            user: "u".into(),
+            pass: "p".into(),
+            from: "from@example.com".into(),
+        };
+        assert!(SmtpMailer::new(cfg).is_enabled());
+    }
+
+    #[tokio::test]
+    async fn log_mailer_send_is_noop_ok() {
+        // SMTP 미설정 폴백은 발송을 생략하되 오류를 내지 않는다 (호출부 동작 보존)
+        let r = LogMailer.send("a@b.com", "제목", "본문").await;
+        assert!(r.is_ok());
+    }
 }

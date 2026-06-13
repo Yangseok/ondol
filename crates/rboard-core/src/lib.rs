@@ -48,6 +48,9 @@ pub struct AppState {
     pub pool: PgPool,
     pub tera: Arc<Tera>,
     pub config: config::Config,
+    /// 메일 발송 추상화 (PSA, D-034) — 기동 시 환경에 맞는 구현체가 주입된다.
+    /// 핸들러는 `state.mailer`로만 메일을 보낸다.
+    pub mailer: Arc<dyn mail::Mailer>,
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -153,7 +156,9 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     }
 
     let tera = Arc::new(build_tera(&config)?);
-    let state = AppState { db, pool: pool.clone(), tera, config: config.clone() };
+    // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
+    let mailer = mail::from_env();
+    let state = AppState { db, pool: pool.clone(), tera, config: config.clone(), mailer };
     let site = Arc::new(site);
 
     // 세션을 PostgreSQL에 저장 (D-017): 서버를 재시작해도 로그인이 유지된다

@@ -158,3 +158,67 @@ pub async fn ip_guard(
     }
     next.run(request).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::client_ip;
+    use crate::config::Config;
+    use std::net::IpAddr;
+
+    fn cfg_with_proxies(list: &str) -> Config {
+        let trusted_proxies = list
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| {
+                s.parse::<ipnet::IpNet>()
+                    .ok()
+                    .or_else(|| s.parse::<IpAddr>().ok().map(ipnet::IpNet::from))
+            })
+            .collect();
+        Config {
+            database_url: String::new(),
+            bind_addr: String::new(),
+            max_upload_mb: 20,
+            upload_dir: String::new(),
+            site_url: String::new(),
+            trusted_proxies,
+            db_max_connections: 10,
+            session_secure: false,
+            template_dir: String::new(),
+            site_template_dir: None,
+            static_dir: String::new(),
+        }
+    }
+
+    fn xff(value: &str) -> axum::http::HeaderMap {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("x-forwarded-for", value.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn no_trusted_proxies_ignores_xff() {
+        // 프록시 미설정 시 소켓 IP를 그대로 쓰고 XFF는 완전히 무시한다 (위조 불가)
+        let c = cfg_with_proxies("");
+        let peer: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(client_ip(&c, peer, &xff("1.2.3.4")), peer);
+    }
+
+    #[test]
+    fn untrusted_peer_cannot_spoof_via_xff() {
+        // 신뢰 목록에 없는 직접 접속 클라이언트가 XFF로 IP를 위조해도 무시된다
+        let c = cfg_with_proxies("10.0.0.0/24");
+        let peer: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(client_ip(&c, peer, &xff("1.2.3.4")), peer);
+    }
+
+    #[test]
+    fn trusted_proxy_restores_real_client_from_xff() {
+        // 신뢰 프록시를 경유하면 XFF 오른쪽부터 신뢰 IP를 걷어내고 실제 클라이언트를 채택
+        let c = cfg_with_proxies("10.0.0.1");
+        let peer: IpAddr = "10.0.0.1".parse().unwrap();
+        let client: IpAddr = "203.0.113.9".parse().unwrap();
+        assert_eq!(client_ip(&c, peer, &xff("203.0.113.9, 10.0.0.1")), client);
+    }
+}

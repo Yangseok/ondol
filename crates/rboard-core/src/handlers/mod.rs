@@ -221,3 +221,26 @@ pub async fn mark_write(session: &Session) -> Result<()> {
         .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::find_banned_word;
+
+    #[test]
+    fn detects_banned_word_case_insensitive() {
+        assert_eq!(
+            find_banned_word("스팸,광고", &["이건 광고입니다"]),
+            Some("광고".to_string())
+        );
+        assert_eq!(
+            find_banned_word("Spam", &["this is SPAM!"]),
+            Some("Spam".to_string())
+        );
+    }
+
+    #[test]
+    fn returns_none_when_clean_or_empty() {
+        assert_eq!(find_banned_word("스팸,광고", &["정상적인 글입니다"]), None);
+        assert_eq!(find_banned_word("", &["뭐든 통과"]), None);
+    }
+}

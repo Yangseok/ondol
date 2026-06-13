@@ -91,6 +91,18 @@
 
 **보류**: PG(카드) 연동 — 가맹점 키 발급 후 결제수단 추상화와 함께 진행 (현재는 무통장 운영 전제)
 
+## Phase 8 — 설계 원칙 정렬 (Spring 의미체계, D-034)
+
+뼈대의 "왜 이렇게 짰는가"를 [DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)로 명문화하고, 최대 갭(PSA·예외변환·테스트)을 점진 적용한다. 동작하는 뼈대를 한 번에 갈아엎지 않고 작은 단위로 도입하며 매 단계 `cargo check`로 검증한다.
+
+- [x] 설계 원칙 문서화 — Spring 5대 철학 + 핵심 기둥(IoC/DI, PSA, AOP, CoC, Template Method) 매핑 (D-034)
+- [x] PSA — 메일 추상화 (`Mailer` 트레이트 + SmtpMailer/LogMailer, AppState 주입) (D-034)
+- [x] 예외 변환 — `AppError`에 상태코드/안전메시지/내부오류 분리 (기본 500 호환, 4xx 생성자) (D-034)
+- [ ] PSA — 파일 저장소 (`FileStore` 트레이트, 로컬 구현 → 추후 S3) — 업로드 호출부(post/user/shop/upload/admin/maintenance) 이관, D-009 추후안 실현
+- [ ] 서비스/리포지토리 계층 분리 (SoC) — 핸들러에서 도메인 로직을 서비스 모듈로 추출
+- [x] 자동 테스트 도입 — 순수 함수 단위 테스트 14건(예외변환/Mailer PSA/IP 위조방지/금지어/UA 파싱) + 작업 완료 시 `cargo test` 자동 실행(Stop 훅). 다음: DB 통합 테스트
+- [ ] 공개 API 폐기(deprecation) 정책 — SiteHooks 시그니처 변경 시 한 버전 유예 규칙 명문화
+
 ## 실서버 배포 체크리스트
 
 ### 리버스 프록시(nginx 등) 뒤에서 실 IP 저장하기 (D-025/D-027/D-028)

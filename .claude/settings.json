@@ -20,6 +20,12 @@
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-decisions-check.sh\"",
             "timeout": 10,
             "statusMessage": "의사결정 문서 갱신 여부 확인 중"
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-tests.sh\"",
+            "timeout": 180,
+            "statusMessage": "자동 테스트(cargo test) 실행 중"
           }
         ]
       }
