@@ -102,3 +102,43 @@ async fn write_interval_blocks_rapid_posts() {
 
     app.set_setting("write_interval_sec", "0").await; // 복구
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shipping_fee_is_applied_to_order_total() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let _g = GATE.lock().await;
+    // 배송비 정책(D-035 도메인 ShippingPolicy)이 실제 주문 총액에 반영되는지 end-to-end 확인
+    app.set_setting("shop_ship_fee", "2500").await;
+    app.set_setting("shop_free_ship_threshold", "0").await; // 무료 기준 없음
+
+    let pid = app.create_product(10000, 5).await;
+    let buyer = app.register().await;
+    app.post_form(
+        &buyer.client,
+        "/shop/cart",
+        &format!("/shop/item/{pid}"),
+        &[("product_id", &pid.to_string()), ("qty", "1")],
+    )
+    .await;
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[("orderer_name", "홍길동"), ("phone", "010-0000-0000"), ("address", "서울")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let oid: i64 = location(&res).trim_start_matches("/shop/order/").parse().unwrap();
+
+    let (total, ship): (i64, i64) =
+        rboard_core::sqlx::query_as("SELECT total, ship_fee FROM shop_orders WHERE id = $1")
+            .bind(oid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(ship, 2500, "기본 배송비 부과");
+    assert_eq!(total, 12500, "상품 10000 + 배송비 2500");
+
+    app.set_setting("shop_ship_fee", "0").await; // 복구
+}

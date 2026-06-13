@@ -14,12 +14,15 @@ pub use sqlx;
 pub use tera;
 pub use tokio;
 
+pub mod application;
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod domain;
 pub mod entities;
 pub mod error;
 pub mod handlers;
+pub mod infrastructure;
 pub mod mail;
 pub mod maintenance;
 pub mod points;

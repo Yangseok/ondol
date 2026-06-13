@@ -99,8 +99,8 @@
 - [x] PSA — 메일 추상화 (`Mailer` 트레이트 + SmtpMailer/LogMailer, AppState 주입) (D-034)
 - [x] 예외 변환 — `AppError`에 상태코드/안전메시지/내부오류 분리 (기본 500 호환, 4xx 생성자) (D-034)
 - [ ] PSA — 파일 저장소 (`FileStore` 트레이트, 로컬 구현 → 추후 S3) — 업로드 호출부(post/user/shop/upload/admin/maintenance) 이관, D-009 추후안 실현
-- [ ] 서비스/리포지토리 계층 분리 (SoC) — 핸들러에서 도메인 로직을 서비스 모듈로 추출
-- [x] 자동 테스트 도입 — 단위 14 + **기능(통합) 62**(Spring식 공유 컨텍스트 `tests/common` + 기능별 슬라이스: auth/posts/comments/permissions/shop/admin_content/extras/site_settings). 실서버+DB로 전 기능 end-to-end. 작업 완료 시 `cargo test` 자동 실행(Stop 훅, DB 없으면 통합 테스트는 자동 skip)
+- [~] 서비스/리포지토리 계층 분리 (SoC) + DDD-lite — **상점 주문 컨텍스트 레퍼런스 완료**(D-035: domain/application/infrastructure 4계층, 값 객체·애그리거트·리포지토리 포트, TDD). 글/회원/포인트 컨텍스트로 점진 확대 예정
+- [x] 자동 테스트 도입 — 단위 28(순수 함수 + 도메인/유스케이스 TDD) + 기능(통합) 49(Spring식 공유 컨텍스트 `tests/common` + 기능별 슬라이스: auth/posts/comments/permissions/shop/admin_content/extras/site_settings). 실서버+DB로 전 기능 end-to-end. 작업 완료 시 `cargo test` 자동 실행(Stop 훅, DB 없으면 통합 테스트는 자동 skip)
 - [ ] 공개 API 폐기(deprecation) 정책 — SiteHooks 시그니처 변경 시 한 버전 유예 규칙 명문화
 
 ## 실서버 배포 체크리스트

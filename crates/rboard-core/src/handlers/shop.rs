@@ -13,8 +13,11 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use super::{page_context, render};
+use crate::application::place_order::{PlaceFailure, PlaceOrderService};
 use crate::auth::{current_user, CurrentUser};
+use crate::domain::shop::{Money, OrdererInfo, ShippingPolicy};
 use crate::error::Result;
+use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
 
 pub const STATUS_LABELS: [(&str, &str); 5] = [
@@ -508,7 +511,22 @@ pub struct CheckoutForm {
     pub depositor_name: String,
 }
 
-/// POST /shop/checkout — 주문 생성: 트랜잭션 안에서 재고 차감(옵션 인지) → 주문/품목 기록 → 장바구니 비움
+/// 설정값에서 배송비 정책(도메인 값 객체)을 구성한다 (DDD 합성, D-035)
+async fn shipping_policy(state: &AppState) -> Result<ShippingPolicy> {
+    let fee: i64 = super::setting_value(state, "shop_ship_fee", "0").await?.parse().unwrap_or(0);
+    let threshold: i64 = super::setting_value(state, "shop_free_ship_threshold", "0")
+        .await?
+        .parse()
+        .unwrap_or(0);
+    Ok(ShippingPolicy {
+        fee: Money::new(fee.max(0)).unwrap_or(Money::zero()),
+        free_threshold: (threshold > 0).then(|| Money::new(threshold).unwrap_or(Money::zero())),
+    })
+}
+
+/// POST /shop/checkout — 주문 생성 (DDD-lite, D-035).
+/// 얇은 컨트롤러: 폼을 도메인 값으로 바꾸고 PlaceOrderService에 위임한 뒤 결과를 라우팅한다.
+/// 재고 차감/주문 기록/장바구니 비움 트랜잭션은 SqlxShopRepository(인프라)가 담당한다.
 pub async fn checkout(
     State(state): State<AppState>,
     session: Session,
@@ -517,87 +535,25 @@ pub async fn checkout(
     let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login"));
     };
-    if form.orderer_name.trim().is_empty() || form.phone.trim().is_empty() || form.address.trim().is_empty() {
-        return Ok(Redirect::to("/shop/checkout"));
-    }
-    let owner = format!("u:{}", user.id);
-    let rows = cart_rows(&state, &owner).await?;
-    if rows.is_empty() {
-        return Ok(Redirect::to("/shop/cart"));
-    }
-    let subtotal: i64 = rows.iter().map(|r| r.subtotal).sum();
-    let ship_fee = ship_fee_for(&state, subtotal).await?;
-    let depositor = if form.depositor_name.trim().is_empty() {
-        form.orderer_name.trim().to_string()
-    } else {
-        form.depositor_name.trim().to_string()
+    let orderer = match OrdererInfo::new(
+        &form.orderer_name,
+        &form.phone,
+        &form.address,
+        &form.memo,
+        &form.depositor_name,
+    ) {
+        Ok(o) => o,
+        Err(_) => return Ok(Redirect::to("/shop/checkout")),
     };
 
-    let mut tx = state.pool.begin().await?;
-    // 재고 차감: 옵션 상품은 옵션 행, 아니면 상품 행 — 조건부 UPDATE라 음수 불가
-    for r in &rows {
-        let affected = if let Some(oid) = r.option_id {
-            sqlx::query("UPDATE shop_product_options SET stock = stock - $1 WHERE id = $2 AND stock >= $1")
-                .bind(r.qty)
-                .bind(oid)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected()
-        } else {
-            sqlx::query("UPDATE shop_products SET stock = stock - $1 WHERE id = $2 AND stock >= $1")
-                .bind(r.qty)
-                .bind(r.product_id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected()
-        };
-        if affected == 0 {
-            tx.rollback().await?;
-            return Ok(Redirect::to("/shop/cart?error=stock"));
-        }
+    let repo = SqlxShopRepository::new(state.pool.clone());
+    let service = PlaceOrderService::new(repo, shipping_policy(&state).await?);
+    let owner = format!("u:{}", user.id);
+    match service.place(&owner, orderer).await? {
+        Ok(order_id) => Ok(Redirect::to(&format!("/shop/order/{order_id}"))),
+        Err(PlaceFailure::EmptyCart) => Ok(Redirect::to("/shop/cart")),
+        Err(PlaceFailure::OutOfStock) => Ok(Redirect::to("/shop/cart?error=stock")),
     }
-    let order_no = format!(
-        "{}-{}",
-        chrono::Utc::now().format("%Y%m%d"),
-        &uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase()
-    );
-    let (order_id,): (i64,) = sqlx::query_as(
-        r#"INSERT INTO shop_orders
-           (order_no, user_id, orderer_name, phone, address, memo, total, ship_fee, depositor_name)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id"#,
-    )
-    .bind(&order_no)
-    .bind(user.id)
-    .bind(form.orderer_name.trim())
-    .bind(form.phone.trim())
-    .bind(form.address.trim())
-    .bind(form.memo.trim())
-    .bind(subtotal + ship_fee)
-    .bind(ship_fee)
-    .bind(&depositor)
-    .fetch_one(&mut *tx)
-    .await?;
-    for r in &rows {
-        sqlx::query(
-            r#"INSERT INTO shop_order_items (order_id, product_id, option_id, product_name, option_name, price, qty)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)"#,
-        )
-        .bind(order_id)
-        .bind(r.product_id)
-        .bind(r.option_id)
-        .bind(&r.name)
-        .bind(&r.option_name)
-        .bind(r.price)
-        .bind(r.qty)
-        .execute(&mut *tx)
-        .await?;
-    }
-    sqlx::query("DELETE FROM shop_cart WHERE owner_key = $1")
-        .bind(&owner)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await?;
-    Ok(Redirect::to(&format!("/shop/order/{order_id}")))
 }
 
 /// 주문의 재고를 복원한다 (취소 시 — 옵션 품목은 옵션 행으로)

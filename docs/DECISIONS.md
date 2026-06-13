@@ -331,12 +331,27 @@
   - **단위 테스트 14건** — `error`(예외 변환 상태코드/내부오류 은닉), `mail`(Mailer PSA: SmtpMailer/LogMailer is_enabled, LogMailer 무발송 Ok), `security`(client_ip XFF 위조 방지 3종), `handlers`(금지어), `admin`(UA 파싱). DB 불필요 순수 함수라 빠르고 안정적
   - **기능(통합) 테스트 — Spring식 구조로 전 기능 커버**: 사용자 요구("현재 구현된 모든 기능을 테스트하도록 설계를 스프링처럼"). 실제 PostgreSQL + HTTP 서버(임의 포트)를 띄우고 reqwest(쿠키 보존)로 end-to-end 검증
     - **공유 테스트 컨텍스트**(`tests/common/mod.rs`) = Spring의 `@SpringBootTest` + `TestRestTemplate` + 테스트 픽스처에 해당. `TestApp` 하네스 + 픽스처 헬퍼(`register`/`register_admin`/`create_board`/`write_post`/`create_product`/`post_form`/`csrf`/`user_point` 등). CSRF는 폼 HTML(숨은 필드/멀티파트 action 쿼리)에서, 캡차는 노출된 산술문제를 파싱해 계산
-    - **기능별 슬라이스**(Spring의 컨트롤러별 테스트 슬라이스): `auth`(8) `posts`(8) `comments`(5) `permissions`(6) `shop`(6) `admin_content`(6) `extras`(6) `site_settings`(3) = **62건**. 회원가입/로그인/프로필/비번찾기, 글 작성·조회수·수정·삭제·목록·검색·비밀글·공지·추천·스크랩, 댓글·대댓글·삭제·좋아요·비밀댓글, 권한(관리자/레벨/읽기레벨/부관리자/차단), 상점(상품·장바구니·주문·재고·취소·입금적립·후기), 관리자(게시판·그룹·메뉴·페이지·FAQ·설문·회원포인트), 알림·쪽지·문의·RSS·사이트맵·헬스, 환경설정·금지어·도배방지를 모두 검증
+    - **기능별 슬라이스**(Spring의 컨트롤러별 테스트 슬라이스): `auth`(8) `posts`(8) `comments`(5) `permissions`(6) `shop`(6) `admin_content`(6) `extras`(6) `site_settings`(3) = **48건**(이후 D-035에서 증가). 회원가입/로그인/프로필/비번찾기, 글 작성·조회수·수정·삭제·목록·검색·비밀글·공지·추천·스크랩, 댓글·대댓글·삭제·좋아요·비밀댓글, 권한(관리자/레벨/읽기레벨/부관리자/차단), 상점(상품·장바구니·주문·재고·취소·입금적립·후기), 관리자(게시판·그룹·메뉴·페이지·FAQ·설문·회원포인트), 알림·쪽지·문의·RSS·사이트맵·헬스, 환경설정·금지어·도배방지를 모두 검증
     - **공유 DB 안정화**: 스키마 부트스트랩(`db::init`의 `ALTER ... IF NOT EXISTS`는 no-op이라도 ACCESS EXCLUSIVE 락)을 매 spawn마다 호출하면 병렬 테스트의 DML과 **데드락** → `OnceCell`로 프로세스당 1회만 실행해 해소. 전역 `site_settings`를 바꾸는 테스트(설정/금지어/도배)는 같은 바이너리 내 `Mutex`로 직렬화(다른 바이너리는 cargo가 순차 실행하므로 무간섭). 데이터 충돌은 고유 접미사(`uniq()`)로 회피
     - **DB 미가동 시 각 테스트는 조용히 skip**(자동 실행 훅이 빨갛지 않도록)
   - **테스트 가능화 리팩터**: `run()`에서 라우터+미들웨어 조립을 `pub async fn build_app(state, site_routes)`로 추출 — run()과 통합 테스트가 공유(DRY). 배경 워커(메일/유지보수)는 run()에 남김
   - **자동 실행**: `.claude/hooks/run-tests.sh`를 Stop 훅에 추가 — 작업 완료 시 `cargo test` 자동 실행, 실패하면 결과를 보여주고 블록(수동 클릭 테스트 대체). .rs 변경이 없으면 마커(`.claude/.last-test-ok`)로 빌드 skip. 통합 테스트용 dev-dependency: reqwest(배포 바이너리 미포함)
-  - **현황**: 단위 14 + 기능 62 = **76건** 전부 통과. 새 기능을 추가하면 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다
+  - **현황(D-034 시점)**: 단위 14 + 기능 48 = **62건** 전부 통과(이후 D-035에서 단위 28/통합 49로 증가). 새 기능을 추가하면 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다
+
+## D-035: DDD-lite 계층 + TDD 워크플로 도입 (상점 컨텍스트 레퍼런스)
+
+- **날짜**: 2026-06-13
+- **배경**: 사용자 방침(2026-06-13) — "도메인 주도 개발과 테스트 주도 개발을 포함한 설계로 변경." 한 번에 전면 전환은 과설계 위험(D-026 KISS/최소의존)이라, **상점(주문) 컨텍스트를 레퍼런스로 먼저 적용**하고 효과를 보고 확대한다. D-034 Phase 8의 "서비스/리포지토리 계층 분리"의 구체화.
+- **결정 (계층 = 헥사고날/포트-어댑터)**:
+  - `crates/rboard-core/src/domain/` — **순수 도메인**(프레임워크/DB 무의존). `shop.rs`: 값 객체 `Money`(음수 불가)·`Quantity`(1 이상), `ShippingPolicy`(배송비 계산), `CartLine`, 애그리거트 `DraftOrder`(빈 장바구니/합계/배송비/총액 불변식), `OrdererInfo`(필수항목 검증+입금자명 기본값), `OrderError`
+  - `crates/rboard-core/src/application/` — **유스케이스**. `place_order.rs`: 포트 `ShopRepository`(트레이트, `impl Future + Send` RPITIT — async-trait 의존성 없음, D-026), `PlaceOrderService`(주입된 repo+배송정책으로 주문 오케스트레이션), 결과 타입 `Placement`/`PlaceFailure`
+  - `crates/rboard-core/src/infrastructure/` — **어댑터**. `shop_repository.rs`: `SqlxShopRepository`가 포트 구현(장바구니 적재 + 재고 차감/주문기록/장바구니비움 트랜잭션). 기존 checkout 핸들러의 SQL이 이리로 이동
+  - **표현 층**: `handlers::shop::checkout`이 **얇은 컨트롤러**로 축소 — 폼→도메인 값 변환, `PlaceOrderService` 위임, 결과(주문id/빈장바구니/재고부족)를 라우팅만
+  - 데이터 접근 하이브리드(D-003)는 어댑터 내부 구현 디테일로 캡슐화. PSA(D-034)의 포트/어댑터를 메일에 이어 영속 계층으로 확장
+- **TDD**: 도메인 규칙 10건(값 객체·배송비·총액·불변식) + 유스케이스 4건을 **인메모리 가짜 리포지토리**로 DB 없이 단위 테스트(빠름). 기존 상점 통합 테스트 6건이 **리팩터 안전망**으로 동작(재배선 후 동작 보존 확인). 배송비 정책 end-to-end 1건 추가. 테스트 피라미드가 단위 쪽으로 이동(단위 14→28)
+- **현황**: 단위 28 + 통합 49 = **77건** 전부 통과
+- **확대 방침**: 효과가 확인되면 글/회원/포인트 컨텍스트로 같은 4계층 패턴을 점진 적용. 새 컨텍스트는 `domain/<ctx>.rs` + `application/<usecase>.rs` + `infrastructure/<ctx>_repository.rs` + 얇은 핸들러로 추가하고, 도메인/유스케이스는 TDD(테스트 먼저)로 작성
+- **대안**: 전면 DDD 일괄 전환 — 게시판 CMS 스킬레톤엔 과설계라 컨텍스트 단위 점진 도입. async-trait 크레이트 — RPITIT(`impl Future + Send`)로 충분해 미도입(SiteHooks와 동일 패턴)
 
 ## 미해결 과제 (결정 대기)
 

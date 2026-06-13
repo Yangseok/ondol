@@ -55,6 +55,10 @@ src/
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
+  domain/          순수 도메인 (DDD-lite, D-035) — shop.rs: 값 객체(Money/Quantity)·
+                   ShippingPolicy·DraftOrder 애그리거트·OrdererInfo (DB/HTTP 무의존)
+  application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
+  infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   security.rs      CSRF 미들웨어 (D-016)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
@@ -156,6 +160,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **`SUM(BIGINT)`은 NUMERIC을 반환** — i64로 받으려면 `::BIGINT` 캐스팅 필수 (COUNT는 BIGINT라 캐스팅 불필요)
 - 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
+- **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
 - 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지
 - 의도된 클라이언트 오류는 `AppError::{forbidden,not_found,bad_request,unauthorized}(..)`로 명시(예외 변환, D-034). 내부 오류는 `?`로 전파(자동 500). 서버 오류 상세는 응답에 노출하지 말 것(로그로만)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
