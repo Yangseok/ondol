@@ -171,10 +171,13 @@ cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번�
 
 설정(.env): `DATABASE_URL`, `BIND_ADDR`, `SITE_URL`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `DB_MAX_CONNECTIONS`, `TRUSTED_PROXIES`, `SESSION_SECURE`, `SMTP_*` — 상세는 `.env.example`.
 
-자동 테스트 (D-034): `cargo test` — 단위(순수 함수)와 기능(통합) 테스트가 함께 돈다.
-기능 테스트(`crates/rboard-core/tests/features.rs`)는 실제 PostgreSQL+HTTP 서버를 띄워
-가입·글·댓글·권한·포인트를 end-to-end로 검증한다(DB 없으면 자동 skip). 작업을 마칠 때마다
-Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다. 새 기능을 추가하면 features.rs에 흐름을 더한다.
+자동 테스트 (D-034): `cargo test` — 단위(순수 함수, 코어 모듈 내 `#[cfg(test)]`)와 기능(통합)이 함께 돈다.
+기능 테스트는 **Spring식 구조**다: 공유 컨텍스트 `tests/common/mod.rs`(TestApp 하네스 + 픽스처,
+`@SpringBootTest`+`TestRestTemplate` 격)와 기능별 슬라이스(`tests/auth.rs`·`posts.rs`·`comments.rs`·
+`permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`). 실제 PostgreSQL+HTTP
+서버를 띄워 전 기능을 end-to-end로 검증한다(DB 없으면 자동 skip). 스키마 부트스트랩은 프로세스당 1회
+(OnceCell, 데드락 방지), 전역 설정을 바꾸는 슬라이스는 바이너리 내 Mutex로 직렬화. 작업을 마칠 때마다
+Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다. **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
 
 수동 스모크 테스트는 curl로도 가능: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
 대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순.

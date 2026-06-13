@@ -329,9 +329,14 @@
 - **대안**: 서비스/리포지토리 계층까지 한 번에 도입 — 거대 리팩터(post/admin/shop 전반)라 회귀 위험이 커 단계화. async-trait 크레이트 — dyn async를 깔끔히 하지만 의존성 추가 대비 이득이 작아 박싱 future 직접 사용
 - **후속 (2026-06-13, 자동 테스트 — Phase 8)**:
   - **단위 테스트 14건** — `error`(예외 변환 상태코드/내부오류 은닉), `mail`(Mailer PSA: SmtpMailer/LogMailer is_enabled, LogMailer 무발송 Ok), `security`(client_ip XFF 위조 방지 3종), `handlers`(금지어), `admin`(UA 파싱). DB 불필요 순수 함수라 빠르고 안정적
-  - **기능(통합) 테스트 4건** (`crates/rboard-core/tests/features.rs`) — 사용자 요구("기능이 잘 동작하는지" 자동 검증). 실제 PostgreSQL + HTTP 서버(임의 포트)를 띄우고 reqwest(쿠키 보존)로 end-to-end 검증: ①헬스체크 ②익명 /admin 차단(홈 리다이렉트) ③회원가입(산술 캡차 풀이 + CSRF) → 글쓰기(멀티파트) → 댓글 → 포인트 적립(가입1000+글10+댓글5=1015 DB 확인) ④틀린 비밀번호 거부. **DB 미가동 시 각 테스트는 조용히 skip**(자동 실행 훅이 빨갛지 않도록). CSRF 토큰은 폼 HTML(숨은 필드 또는 멀티파트 action 쿼리)에서 추출, 캡차는 노출된 문제를 파싱해 계산
+  - **기능(통합) 테스트 — Spring식 구조로 전 기능 커버**: 사용자 요구("현재 구현된 모든 기능을 테스트하도록 설계를 스프링처럼"). 실제 PostgreSQL + HTTP 서버(임의 포트)를 띄우고 reqwest(쿠키 보존)로 end-to-end 검증
+    - **공유 테스트 컨텍스트**(`tests/common/mod.rs`) = Spring의 `@SpringBootTest` + `TestRestTemplate` + 테스트 픽스처에 해당. `TestApp` 하네스 + 픽스처 헬퍼(`register`/`register_admin`/`create_board`/`write_post`/`create_product`/`post_form`/`csrf`/`user_point` 등). CSRF는 폼 HTML(숨은 필드/멀티파트 action 쿼리)에서, 캡차는 노출된 산술문제를 파싱해 계산
+    - **기능별 슬라이스**(Spring의 컨트롤러별 테스트 슬라이스): `auth`(8) `posts`(8) `comments`(5) `permissions`(6) `shop`(6) `admin_content`(6) `extras`(6) `site_settings`(3) = **62건**. 회원가입/로그인/프로필/비번찾기, 글 작성·조회수·수정·삭제·목록·검색·비밀글·공지·추천·스크랩, 댓글·대댓글·삭제·좋아요·비밀댓글, 권한(관리자/레벨/읽기레벨/부관리자/차단), 상점(상품·장바구니·주문·재고·취소·입금적립·후기), 관리자(게시판·그룹·메뉴·페이지·FAQ·설문·회원포인트), 알림·쪽지·문의·RSS·사이트맵·헬스, 환경설정·금지어·도배방지를 모두 검증
+    - **공유 DB 안정화**: 스키마 부트스트랩(`db::init`의 `ALTER ... IF NOT EXISTS`는 no-op이라도 ACCESS EXCLUSIVE 락)을 매 spawn마다 호출하면 병렬 테스트의 DML과 **데드락** → `OnceCell`로 프로세스당 1회만 실행해 해소. 전역 `site_settings`를 바꾸는 테스트(설정/금지어/도배)는 같은 바이너리 내 `Mutex`로 직렬화(다른 바이너리는 cargo가 순차 실행하므로 무간섭). 데이터 충돌은 고유 접미사(`uniq()`)로 회피
+    - **DB 미가동 시 각 테스트는 조용히 skip**(자동 실행 훅이 빨갛지 않도록)
   - **테스트 가능화 리팩터**: `run()`에서 라우터+미들웨어 조립을 `pub async fn build_app(state, site_routes)`로 추출 — run()과 통합 테스트가 공유(DRY). 배경 워커(메일/유지보수)는 run()에 남김
   - **자동 실행**: `.claude/hooks/run-tests.sh`를 Stop 훅에 추가 — 작업 완료 시 `cargo test` 자동 실행, 실패하면 결과를 보여주고 블록(수동 클릭 테스트 대체). .rs 변경이 없으면 마커(`.claude/.last-test-ok`)로 빌드 skip. 통합 테스트용 dev-dependency: reqwest(배포 바이너리 미포함)
+  - **현황**: 단위 14 + 기능 62 = **76건** 전부 통과. 새 기능을 추가하면 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다
 
 ## 미해결 과제 (결정 대기)
 

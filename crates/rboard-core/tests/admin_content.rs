@@ -1,0 +1,177 @@
+//! 관리자 콘텐츠/구조 관리 테스트 (D-034) — 게시판·그룹·메뉴·페이지·FAQ·설문·회원 포인트.
+//! 전역 설정(site_settings 토글)을 건드리지 않아 병렬 안전. (설정/스팸 토글은 site_settings.rs)
+
+mod common;
+use common::{uniq, TestApp};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_board() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = format!("adm{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/boards",
+            "/admin/boards",
+            &[
+                ("slug", slug.as_str()),
+                ("name", "관리자생성게시판"),
+                ("description", "설명"),
+                ("group_id", ""),
+                ("categories", ""),
+                ("skin", "list"),
+                ("list_level", "1"),
+                ("read_level", "1"),
+                ("write_level", "2"),
+                ("comment_level", "2"),
+                ("download_level", "2"),
+                ("point_write", "10"),
+                ("point_comment", "5"),
+                ("point_download", "0"),
+                ("manager", ""),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM boards WHERE slug = $1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 1, "게시판이 생성되어야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_group_and_menu() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    let group = format!("그룹{}", uniq());
+    let res = app
+        .post_form(&admin.client, "/admin/groups", "/admin/groups", &[("name", group.as_str())])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (gcnt,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM board_groups WHERE name = $1")
+            .bind(&group)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(gcnt, 1);
+
+    let menu = format!("메뉴{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/menus",
+            "/admin/menus",
+            &[("title", menu.as_str()), ("url", "/some")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    // 메뉴는 모든 페이지 헤더에 노출
+    assert!(app.get_text("/").await.contains(&menu));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_page_visible_publicly() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = format!("pg{}", uniq());
+    let title = format!("페이지{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/pages",
+            "/admin/pages",
+            &[("slug", slug.as_str()), ("title", title.as_str()), ("content", "<p>내용</p>")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let page = app.get_text(&format!("/page/{slug}")).await;
+    assert!(page.contains(&title), "공개 페이지에 제목이 보여야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_faq_visible_publicly() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let q = format!("자주묻는질문{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/faqs",
+            "/admin/faqs",
+            &[("question", q.as_str()), ("answer", "답변입니다")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(app.get_text("/faq").await.contains(&q));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn poll_create_and_member_vote() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let q = format!("설문{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/polls",
+            "/admin/polls",
+            &[("question", q.as_str()), ("items", "사과\n바나나\n포도")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 생성된 설문/항목 id 조회
+    let (poll_id,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM polls WHERE question = $1")
+        .bind(&q)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (item_id,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT id FROM poll_items WHERE poll_id = $1 ORDER BY id LIMIT 1")
+            .bind(poll_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+
+    // 회원이 1표 행사
+    let voter = app.register().await;
+    let res = app
+        .post_form(
+            &voter.client,
+            &format!("/poll/{poll_id}/vote"),
+            "/",
+            &[("item_id", &item_id.to_string())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (votes,): (i64,) = rboard_core::sqlx::query_as("SELECT votes FROM poll_items WHERE id = $1")
+        .bind(item_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(votes, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_adjusts_member_points() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let target = app.register().await; // 1000
+    let uid = app.user_id(&target.username).await;
+
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/members/{uid}/point"),
+            &format!("/admin/members/{uid}"),
+            &[("amount", "500"), ("reason", "테스트 지급")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(app.user_point(&target.username).await, 1500, "관리자 지급 +500");
+}

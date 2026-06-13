@@ -1,0 +1,98 @@
+//! 권한/레벨 기능 테스트 (D-034) — 관리자 게이트·쓰기/읽기 레벨·부관리자·차단 회원.
+
+mod common;
+use common::{location, new_client, TestApp, PW};
+
+async fn user_id(app: &TestApp, username: &str) -> i64 {
+    let (id,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anonymous_is_redirected_from_admin() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let res = app.get("/admin").await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_can_open_dashboard() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app.cget(&admin.client, "/admin").await;
+    assert_eq!(res.status(), 200, "관리자는 대시보드 접근 가능");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn low_level_user_cannot_write() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board_levels(5, 1, 1).await; // write_level 5
+    let user = app.register().await; // 레벨 2
+    // 글쓰기 폼 접근 자체가 게시판으로 리다이렉트됨
+    let res = app.cget(&user.client, &format!("/board/{slug}/write")).await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains(&format!("/board/{slug}")));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_level_gate_blocks_low_level() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board_levels(1, 5, 1).await; // read_level 5, write_level 1
+    let admin = app.register_admin().await;
+    let pid = app.write_post(&admin, &slug, "고급글", "본문").await;
+
+    // 레벨 2 회원은 읽기 불가 → 목록으로 안내
+    let user = app.register().await;
+    let res = app.cget(&user.client, &format!("/post/{pid}")).await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("error=read"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_manager_can_delete_others_post() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board().await;
+    let author = app.register().await;
+    let pid = app.write_post(&author, &slug, "관리대상", "본문").await;
+
+    // 부관리자 지정 (manager_id) — 전체 관리자가 아니어도 해당 게시판 글 관리 가능
+    let manager = app.register().await;
+    let mid = user_id(&app, &manager.username).await;
+    rboard_core::sqlx::query("UPDATE boards SET manager_id = $1 WHERE slug = $2")
+        .bind(mid)
+        .bind(&slug)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_form(&manager.client, &format!("/post/{pid}/delete"), &format!("/post/{pid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    // 글이 삭제됨
+    let res = app.cget(&app.client, &format!("/post/{pid}")).await;
+    assert_eq!(location(&res), "/");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocked_user_cannot_login() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    rboard_core::sqlx::query("UPDATE users SET is_blocked = true WHERE username = $1")
+        .bind(&u.username)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let c = new_client();
+    let res = app
+        .post_form(&c, "/login", "/login", &[("username", u.username.as_str()), ("password", PW)])
+        .await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("차단"));
+}

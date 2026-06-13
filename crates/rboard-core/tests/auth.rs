@@ -1,0 +1,168 @@
+//! 인증/회원 기능 테스트 (D-034) — 가입·로그인·로그아웃·프로필·비밀번호 찾기.
+
+mod common;
+use common::{extract_csrf, location, new_client, solve_captcha, TestApp, PW};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn register_succeeds_and_grants_signup_points() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    // 가입 포인트 1000 (D-012)
+    assert_eq!(app.user_point(&u.username).await, 1000);
+    // 로그인 상태 — 헤더에 로그아웃 링크
+    let home = app.cget_text(&u.client, "/").await;
+    assert!(home.contains("/logout"), "로그인 상태면 로그아웃 링크가 보여야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_username_is_rejected() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+
+    // 같은 아이디로 다시 가입 시도 → 폼 유지(200) + 안내
+    let c = new_client();
+    let html = app.cget_text(&c, "/register").await;
+    let csrf = extract_csrf(&html);
+    let captcha = solve_captcha(&html);
+    let res = c
+        .post(format!("{}/register", app.base))
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("username", u.username.as_str()),
+            ("password", PW),
+            ("password2", PW),
+            ("nickname", &format!("dup{}", common::uniq())),
+            ("email", ""),
+            ("captcha", captcha.as_str()),
+            ("agree_terms", "on"),
+            ("agree_privacy", "on"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("이미 사용 중"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_captcha_is_rejected() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+    let html = app.cget_text(&c, "/register").await;
+    let csrf = extract_csrf(&html);
+    let res = c
+        .post(format!("{}/register", app.base))
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("username", &format!("u{}", common::uniq())),
+            ("password", PW),
+            ("password2", PW),
+            ("nickname", &format!("n{}", common::uniq())),
+            ("email", ""),
+            ("captcha", "999999"), // 오답
+            ("agree_terms", "on"),
+            ("agree_privacy", "on"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("자동등록 방지"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_without_csrf_is_forbidden() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // CSRF 토큰 없는 POST는 403 (D-016)
+    let c = new_client();
+    // 먼저 GET으로 세션을 만든 뒤(토큰 발급), 토큰 없이 POST
+    let _ = app.cget(&c, "/login").await;
+    let res = c
+        .post(format!("{}/login", app.base))
+        .form(&[("username", "x"), ("password", "y")])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_logout_roundtrip() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await; // 가입과 동시에 로그인됨
+
+    // 로그아웃 → 홈 리다이렉트, 이후 로그아웃 링크 사라짐
+    let res = app.cget(&u.client, "/logout").await;
+    assert_eq!(res.status(), 303);
+    let home = app.cget_text(&u.client, "/").await;
+    assert!(home.contains("/login"), "로그아웃 후엔 로그인 링크가 보여야 함");
+
+    // 새 세션으로 정상 로그인
+    let c = new_client();
+    let res = app
+        .post_form(
+            &c,
+            "/login",
+            "/login",
+            &[("username", u.username.as_str()), ("password", PW)],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_password_is_rejected() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let c = new_client();
+    let res = app
+        .post_form(
+            &c,
+            "/login",
+            "/login",
+            &[("username", u.username.as_str()), ("password", "WRONG")],
+        )
+        .await;
+    assert_eq!(res.status(), 200, "틀린 비밀번호는 폼을 다시 보여줌");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_nickname_update() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let new_nick = format!("nick{}", common::uniq());
+    let res = app
+        .post_form(
+            &u.client,
+            "/profile",
+            "/profile",
+            &[
+                ("nickname", new_nick.as_str()),
+                ("email", ""),
+                ("current_password", PW),
+                ("new_password", ""),
+                ("new_password2", ""),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("수정되었습니다"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn find_password_disabled_without_smtp() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 테스트 환경은 SMTP 미설정 → LogMailer.is_enabled()=false → 기능 비활성 안내 (PSA, D-034)
+    let c = new_client();
+    let res = app
+        .post_form(
+            &c,
+            "/find-password",
+            "/find-password",
+            &[("username", "whoever"), ("email", "x@example.com")],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("설정되지 않아"));
+}
