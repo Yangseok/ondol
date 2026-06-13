@@ -5,3 +5,4 @@
 //! 호출만 하고, 구체 리포지토리(인프라 층)는 합성 시점에 주입된다.
 
 pub mod place_order;
+pub mod write_comment;

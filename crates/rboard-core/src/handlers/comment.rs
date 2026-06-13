@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use axum::extract::{Path, State};
 use axum::response::Redirect;
 use axum::Form;
@@ -7,15 +5,16 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, Quer
 use serde::Deserialize;
 use tower_sessions::Session;
 
+use crate::application::write_comment::{CommentRequest, WriteCommentService};
 use crate::auth::{current_user, is_board_admin};
-use crate::entities::{boards, comments, notifications, posts, users};
+use crate::domain::comment::{CommentAuthor, CommentError};
+use crate::entities::{boards, comments, posts};
 use crate::error::Result;
+use crate::infrastructure::comment_repository::SeaOrmCommentRepository;
 use crate::security::verify_captcha;
 use crate::{points, AppState};
 
 use super::{check_write_interval, find_banned_word, mark_write, setting_value};
-
-const MAX_DEPTH: i64 = 8;
 
 #[derive(Deserialize)]
 pub struct CommentForm {
@@ -35,25 +34,6 @@ pub struct CommentForm {
     pub is_secret: Option<String>,
 }
 
-async fn notify(
-    state: &AppState,
-    recipients: &HashSet<i64>,
-    message: &str,
-    post_id: i64,
-) -> Result<()> {
-    for &uid in recipients {
-        notifications::ActiveModel {
-            user_id: Set(uid),
-            message: Set(message.to_string()),
-            post_id: Set(Some(post_id)),
-            ..Default::default()
-        }
-        .insert(&state.db)
-        .await?;
-    }
-    Ok(())
-}
-
 pub async fn create(
     State(state): State<AppState>,
     session: Session,
@@ -63,8 +43,7 @@ pub async fn create(
     let user = current_user(&state.db, &session).await?;
     let back = |key: &str| Redirect::to(&format!("/post/{}?cerror={}#comment-form", post_id, key));
 
-    let content = form.content.trim();
-    if content.is_empty() {
+    if form.content.trim().is_empty() {
         return Ok(Redirect::to(&format!("/post/{}", post_id)));
     }
     let Some(post) = posts::Entity::find_by_id(post_id).one(&state.db).await? else {
@@ -74,6 +53,7 @@ pub async fn create(
         return Ok(Redirect::to("/"));
     };
 
+    // ── 횡단 정책(인증/스팸)은 컨트롤러가 거른다 ──
     // 권한 (D-019/D-021): 비회원은 comment_level 1 게시판 + 캡차, 회원은 레벨 검사
     match &user {
         None => {
@@ -93,86 +73,47 @@ pub async fn create(
             }
         }
     }
-    // 도배 방지 (관리자 제외, D-021)
     let is_admin_user = user.as_ref().map(|u| u.is_admin).unwrap_or(false);
     if !is_admin_user && !check_write_interval(&state, &session).await? {
         return Ok(back("interval"));
     }
-    // 금지어 (D-021)
     let banned = setting_value(&state, "banned_words", "").await?;
-    if find_banned_word(&banned, &[content]).is_some() {
+    if find_banned_word(&banned, &[form.content.trim()]).is_some() {
         return Ok(back("banned"));
     }
 
-    // 대댓글: 부모는 같은 글의 댓글이어야 하며, 깊이는 부모+1 (상한 MAX_DEPTH)
-    let parent = match form.parent_id.parse::<i64>() {
-        Ok(pid) => comments::Entity::find_by_id(pid)
-            .one(&state.db)
-            .await?
-            .filter(|p| p.post_id == post_id),
-        Err(_) => None,
+    // 작성자(도메인) 구성 — 비회원 비밀번호는 인프라 직전에 해시
+    let (author, writer_display) = match &user {
+        Some(u) => (CommentAuthor::Member { id: u.id }, u.nickname.clone()),
+        None => (
+            CommentAuthor::Guest {
+                name: form.guest_name.trim().to_string(),
+                password_hash: bcrypt::hash(&form.guest_password, bcrypt::DEFAULT_COST)?,
+            },
+            format!("{} (손님)", form.guest_name.trim()),
+        ),
     };
-    let (parent_id, depth, parent_author) = match &parent {
-        Some(p) => (Some(p.id), (p.depth + 1).min(MAX_DEPTH), p.user_id),
-        None => (None, 0, None),
+
+    // ── 유스케이스 위임 (DDD, D-036): 깊이/알림 수신자 계산은 도메인, 저장·포인트·알림은 리포지토리 ──
+    let service = WriteCommentService::new(SeaOrmCommentRepository::new(state.db.clone()));
+    let request = CommentRequest {
+        post_id,
+        post_author: post.user_id,
+        post_title: post.title.clone(),
+        point_comment: board.point_comment,
+        author,
+        writer_display,
+        parent_id_raw: form.parent_id.clone(),
+        is_secret: form.is_secret.is_some(),
+        content: form.content.clone(),
     };
-
-    let guest_pw = if user.is_none() {
-        bcrypt::hash(&form.guest_password, bcrypt::DEFAULT_COST)?
-    } else {
-        String::new()
-    };
-    comments::ActiveModel {
-        post_id: Set(post_id),
-        user_id: Set(user.as_ref().map(|u| u.id)),
-        guest_name: Set(if user.is_none() { form.guest_name.trim().to_string() } else { String::new() }),
-        guest_password: Set(guest_pw),
-        content: Set(content.to_string()),
-        parent_id: Set(parent_id),
-        depth: Set(depth),
-        is_secret: Set(form.is_secret.is_some()),
-        ..Default::default()
+    match service.create(request).await? {
+        Ok(_) => {
+            mark_write(&session).await?;
+            Ok(Redirect::to(&format!("/post/{}#comments", post_id)))
+        }
+        Err(CommentError::EmptyContent) => Ok(Redirect::to(&format!("/post/{}", post_id))),
     }
-    .insert(&state.db)
-    .await?;
-
-    if let Some(u) = &user {
-        points::give(&state.db, u.id, board.point_comment, "댓글 작성").await?;
-    }
-    mark_write(&session).await?;
-
-    // 알림 (D-011): 글 작성자(회원) + 부모 댓글 작성자(회원) + 관리자 (본인 제외, 중복 제거)
-    let mut recipients: HashSet<i64> = HashSet::new();
-    if let Some(author) = post.user_id {
-        recipients.insert(author);
-    }
-    if let Some(pa) = parent_author {
-        recipients.insert(pa);
-    }
-    let admins = users::Entity::find()
-        .filter(users::Column::IsAdmin.eq(true))
-        .all(&state.db)
-        .await?;
-    for a in admins {
-        recipients.insert(a.id);
-    }
-    if let Some(u) = &user {
-        recipients.remove(&u.id);
-    }
-
-    let writer_name = user
-        .as_ref()
-        .map(|u| u.nickname.clone())
-        .unwrap_or_else(|| format!("{} (손님)", form.guest_name.trim()));
-    let title_short: String = post.title.chars().take(30).collect();
-    let message = if parent.is_some() {
-        format!("{}님이 '{}' 글의 회원님 댓글에 답글을 남겼습니다.", writer_name, title_short)
-    } else {
-        format!("{}님이 '{}' 글에 댓글을 남겼습니다.", writer_name, title_short)
-    };
-    notify(&state, &recipients, &message, post_id).await?;
-
-    Ok(Redirect::to(&format!("/post/{}#comments", post_id)))
 }
 
 pub async fn delete(
