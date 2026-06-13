@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use super::{page_context, render};
+use crate::application::order_status::CancelOrderService;
 use crate::application::place_order::{PlaceFailure, PlaceOrderService};
 use crate::auth::{current_user, CurrentUser};
 use crate::domain::shop::{Money, OrdererInfo, ShippingPolicy};
 use crate::error::Result;
+use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
 
@@ -96,20 +98,6 @@ async fn ship_fee_for(state: &AppState, subtotal: i64) -> Result<i64> {
 }
 
 /// 주문 상태 알림 (D-033): 회원 주문에만 발송 — 기존 알림함(/notifications)을 사용
-pub async fn notify_order(state: &AppState, user_id: Option<i64>, message: String) -> Result<()> {
-    let Some(uid) = user_id else { return Ok(()) };
-    use sea_orm::{ActiveModelTrait, ActiveValue::Set};
-    crate::entities::notifications::ActiveModel {
-        user_id: Set(uid),
-        message: Set(message),
-        post_id: Set(None),
-        ..Default::default()
-    }
-    .insert(&state.db)
-    .await?;
-    Ok(())
-}
-
 // ----- 상품 목록 / 상세 -----
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -557,26 +545,6 @@ pub async fn checkout(
 }
 
 /// 주문의 재고를 복원한다 (취소 시 — 옵션 품목은 옵션 행으로)
-pub async fn restore_stock(state: &AppState, order_id: i64) -> Result<()> {
-    sqlx::query(
-        r#"UPDATE shop_product_options o SET stock = o.stock + i.qty
-           FROM shop_order_items i
-           WHERE i.order_id = $1 AND i.option_id = o.id"#,
-    )
-    .bind(order_id)
-    .execute(&state.pool)
-    .await?;
-    sqlx::query(
-        r#"UPDATE shop_products p SET stock = p.stock + i.qty
-           FROM shop_order_items i
-           WHERE i.order_id = $1 AND i.option_id IS NULL AND i.product_id = p.id"#,
-    )
-    .bind(order_id)
-    .execute(&state.pool)
-    .await?;
-    Ok(())
-}
-
 /// POST /shop/order/{id}/cancel — 사용자 취소 (입금대기 상태만, 재고 복원)
 pub async fn order_cancel(
     State(state): State<AppState>,
@@ -586,18 +554,10 @@ pub async fn order_cancel(
     let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login"));
     };
-    // 상태 조건부 UPDATE — 관리자가 동시에 입금확인해도 둘 중 하나만 성공한다
-    let affected = sqlx::query(
-        "UPDATE shop_orders SET status = 'cancelled' WHERE id = $1 AND user_id = $2 AND status = 'pending'",
-    )
-    .bind(id)
-    .bind(user.id)
-    .execute(&state.pool)
-    .await?
-    .rows_affected();
-    if affected > 0 {
-        restore_stock(&state, id).await?;
-    }
+    // 본인 입금대기 주문만 취소 + 재고 복원은 유스케이스에 위임 (DDD, D-036)
+    CancelOrderService::new(SeaOrmOrderRepository::new(state.db.clone(), state.pool.clone()))
+        .cancel(id, user.id)
+        .await?;
     Ok(Redirect::to(&format!("/shop/order/{id}")))
 }
 

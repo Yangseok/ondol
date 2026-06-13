@@ -5,5 +5,6 @@
 
 pub mod comment_repository;
 pub mod member_repository;
+pub mod order_repository;
 pub mod post_repository;
 pub mod shop_repository;

@@ -7,6 +7,7 @@
 pub mod edit_post;
 pub mod login_member;
 pub mod manage_member;
+pub mod order_status;
 pub mod place_order;
 pub mod register_member;
 pub mod write_comment;

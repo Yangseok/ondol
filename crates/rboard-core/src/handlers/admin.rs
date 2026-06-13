@@ -9,7 +9,9 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
+use crate::application::order_status::{ChangeOrderStatusService, ChangeStatusRequest};
 use crate::auth::{current_user, CurrentUser};
+use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::entities::{
     board_groups, boards, comments, menus, pages, point_history, posts, reports, site_settings,
     users,
@@ -2001,75 +2003,25 @@ pub async fn shop_order_status(
     if require_admin(&state, &session).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
-    let new_status = form.status.as_str();
-    if !super::shop::STATUS_LABELS.iter().any(|(s, _)| *s == new_status) {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    }
-    let Some((old_status, user_id, total, ship_fee, order_no)): Option<(String, Option<i64>, i64, i64, String)> =
-        sqlx::query_as("SELECT status, user_id, total, ship_fee, order_no FROM shop_orders WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?
-    else {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    };
-    // 취소된 주문은 되살리지 않는다 (재고/포인트 정합이 깨지므로 새 주문으로 처리)
-    if old_status == "cancelled" {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    }
-    // 운송장은 상태와 무관하게 입력되면 갱신
-    if !form.courier.trim().is_empty() || !form.tracking_no.trim().is_empty() {
-        sqlx::query("UPDATE shop_orders SET courier = $1, tracking_no = $2 WHERE id = $3")
-            .bind(form.courier.trim())
-            .bind(form.tracking_no.trim())
-            .bind(id)
-            .execute(&state.pool)
-            .await?;
-    }
-    if old_status == new_status {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    }
-    // 사용자가 동시에 취소했을 수 있으므로 조건부 UPDATE
-    let affected = sqlx::query("UPDATE shop_orders SET status = $1 WHERE id = $2 AND status = $3")
-        .bind(new_status)
-        .bind(id)
-        .bind(&old_status)
-        .execute(&state.pool)
-        .await?
-        .rows_affected();
-    if affected == 0 {
-        return Ok(Redirect::to("/admin/shop/orders"));
-    }
-
-    // 적립 기준은 상품 금액(배송비 제외) — D-033
+    // 적립률 설정을 읽어 유스케이스에 위임 (DDD, D-036)
+    // 상태 전이 규칙(입금확인 적립·취소 재고복원/적립회수·취소 종결)은 도메인이 책임진다.
     let point_rate: i64 = super::setting_value(&state, "shop_point_rate", "1")
         .await?
         .parse()
         .unwrap_or(1);
-    let earn = (total - ship_fee).max(0) * point_rate / 100;
-
-    // 입금대기 → 결제완료: 구매 포인트 적립
-    if old_status == "pending" && new_status == "paid" {
-        if let Some(uid) = user_id {
-            points::give(&state.db, uid, earn, &format!("상품 구매 적립 ({order_no})")).await?;
-        }
-    }
-    // 취소: 재고 복원(옵션 인지), 결제완료 이후였다면 적립 포인트 회수
-    if new_status == "cancelled" {
-        super::shop::restore_stock(&state, id).await?;
-        if old_status != "pending" {
-            if let Some(uid) = user_id {
-                points::give(&state.db, uid, -earn, &format!("주문 취소 적립 회수 ({order_no})")).await?;
-            }
-        }
-    }
-    // 주문자에게 상태 변경 알림 (D-033)
-    super::shop::notify_order(
-        &state,
-        user_id,
-        format!("주문 {}이(가) '{}' 상태가 되었습니다.", order_no, super::shop::status_label(new_status)),
-    )
-    .await?;
+    let service = ChangeOrderStatusService::new(SeaOrmOrderRepository::new(
+        state.db.clone(),
+        state.pool.clone(),
+    ));
+    service
+        .change(ChangeStatusRequest {
+            order_id: id,
+            new_status: form.status.clone(),
+            courier: form.courier.clone(),
+            tracking_no: form.tracking_no.clone(),
+            point_rate,
+        })
+        .await?;
     Ok(Redirect::to("/admin/shop/orders"))
 }
 

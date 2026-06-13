@@ -6,6 +6,7 @@
 
 pub mod comment;
 pub mod member;
+pub mod order;
 pub mod point;
 pub mod post;
 pub mod shop;
