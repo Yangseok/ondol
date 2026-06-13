@@ -4,4 +4,5 @@
 //! 합성 시점(핸들러)에 구현체가 주입된다(포트/어댑터).
 
 pub mod comment_repository;
+pub mod post_repository;
 pub mod shop_repository;

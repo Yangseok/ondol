@@ -15,9 +15,12 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use uuid::Uuid;
 
+use crate::application::write_post::{PostRequest, WritePostService};
 use crate::auth::{current_user, is_board_admin, level_of};
+use crate::domain::post::PostAuthor;
 use crate::entities::{attachments, boards, post_votes, posts, reports, scraps, users};
 use crate::error::Result;
+use crate::infrastructure::post_repository::SeaOrmPostRepository;
 use crate::{points, AppState};
 
 use super::{check_write_interval, find_banned_word, mark_write, page_context, render, setting_value};
@@ -420,80 +423,49 @@ pub async fn write(
     if find_banned_word(&banned, &[&title, &content]).is_some() {
         return Ok(back("banned"));
     }
-    let category = if board_categories(&board).contains(&input.category) {
-        input.category
-    } else {
-        String::new()
+
+    // 작성자(도메인) 구성 — 비회원 비밀번호는 인프라 직전에 해시
+    let (author, writer_display) = match &user {
+        Some(u) => (PostAuthor::Member { id: u.id }, u.nickname.clone()),
+        None => (
+            PostAuthor::Guest {
+                name: input.guest_name.trim().to_string(),
+                password_hash: bcrypt::hash(&input.guest_password, bcrypt::DEFAULT_COST)?,
+            },
+            format!("{} (손님)", input.guest_name.trim()),
+        ),
     };
 
-    // 답변글 (D-022): 부모 검증 후 스레드 루트/깊이 계산
-    let parent = match input.reply_to.parse::<i64>() {
-        Ok(rid) => posts::Entity::find_by_id(rid)
-            .one(&state.db)
-            .await?
-            .filter(|p| p.board_id == board.id),
-        Err(_) => None,
+    // ── 유스케이스 위임 (DDD, D-036): 카테고리/공지/답변스레드/임시저장 규칙은 도메인,
+    //    저장·포인트·답변알림은 리포지토리. 첨부 저장과 세션 마킹은 컨트롤러가 한다. ──
+    let service = WritePostService::new(SeaOrmPostRepository::new(state.db.clone()));
+    let request = PostRequest {
+        board_id: board.id,
+        author,
+        writer_display,
+        title,
+        sanitized_content: content,
+        category: input.category.clone(),
+        allowed_categories: board_categories(&board),
+        is_secret: input.is_secret,
+        requested_notice: input.is_notice,
+        can_notice: is_board_admin(&user, &board),
+        reply_to_raw: input.reply_to.clone(),
+        requested_draft: input.save_draft,
+        point_write: board.point_write,
     };
-    let (reply_root, reply_depth) = match &parent {
-        Some(p) => (Some(p.reply_root.unwrap_or(p.id)), (p.reply_depth + 1).min(8)),
-        None => (None, 0),
+    let outcome = match service.create(request).await? {
+        Ok(o) => o,
+        Err(_) => return Ok(Redirect::to(&format!("/board/{}/write", slug))),
     };
 
-    // 공지 지정은 게시판 관리 권한자만 (D-020)
-    let can_notice = is_board_admin(&user, &board);
-    let guest_pw = if user.is_none() {
-        bcrypt::hash(&input.guest_password, bcrypt::DEFAULT_COST)?
-    } else {
-        String::new()
-    };
-    let created = posts::ActiveModel {
-        board_id: Set(board.id),
-        user_id: Set(user.as_ref().map(|u| u.id)),
-        guest_name: Set(if user.is_none() { input.guest_name.trim().to_string() } else { String::new() }),
-        guest_password: Set(guest_pw),
-        title: Set(title),
-        content: Set(content),
-        category: Set(category),
-        is_notice: Set(input.is_notice && can_notice && parent.is_none()),
-        is_secret: Set(input.is_secret),
-        reply_root: Set(reply_root),
-        reply_depth: Set(reply_depth),
-        is_draft: Set(input.save_draft && user.is_some()),
-        ..Default::default()
-    }
-    .insert(&state.db)
-    .await?;
-
-    save_attachments(&state, created.id, &input.files).await?;
-    // 임시저장 (D-023): 포인트/알림 없이 초안함으로
-    if created.is_draft {
+    save_attachments(&state, outcome.post_id, &input.files).await?;
+    // 임시저장 (D-023): 포인트/알림/도배기록 없이 초안함으로
+    if outcome.is_draft {
         return Ok(Redirect::to("/drafts"));
     }
-    if let Some(u) = &user {
-        points::give(&state.db, u.id, board.point_write, "게시글 작성").await?;
-    }
-    // 답변글 알림: 원글 작성자(회원)에게 (D-022)
-    if let Some(p) = &parent {
-        if let Some(author) = p.user_id {
-            if user.as_ref().map(|u| u.id) != Some(author) {
-                let writer = user
-                    .as_ref()
-                    .map(|u| u.nickname.clone())
-                    .unwrap_or_else(|| format!("{} (손님)", input.guest_name.trim()));
-                let title_short: String = p.title.chars().take(30).collect();
-                crate::entities::notifications::ActiveModel {
-                    user_id: Set(author),
-                    message: Set(format!("{}님이 '{}' 글에 답변글을 작성했습니다.", writer, title_short)),
-                    post_id: Set(Some(created.id)),
-                    ..Default::default()
-                }
-                .insert(&state.db)
-                .await?;
-            }
-        }
-    }
     mark_write(&session).await?;
-    Ok(Redirect::to(&format!("/post/{}", created.id)))
+    Ok(Redirect::to(&format!("/post/{}", outcome.post_id)))
 }
 
 /// 댓글 트리 정렬: 부모 바로 아래에 자식들이 오도록 DFS 순서로 펼친다 (D-010)

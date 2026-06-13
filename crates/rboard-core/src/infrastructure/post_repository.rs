@@ -1,0 +1,90 @@
+//! 글 리포지토리 SeaORM 구현 (D-036) — [`PostRepository`] 포트 어댑터.
+//! 기존 post::write 핸들러의 글 저장/포인트/답변알림 SQL이 이리로 모였다(첨부 저장은 컨트롤러).
+
+use sea_orm::ActiveValue::Set;
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait};
+
+use crate::application::write_post::PostRepository;
+use crate::domain::post::{NewPost, PostAuthor, ReplyNotify, ReplyTarget};
+use crate::entities::{notifications, posts};
+
+pub struct SeaOrmPostRepository {
+    db: DatabaseConnection,
+}
+
+impl SeaOrmPostRepository {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+}
+
+impl PostRepository for SeaOrmPostRepository {
+    async fn find_parent(
+        &self,
+        board_id: i64,
+        reply_to_raw: &str,
+    ) -> anyhow::Result<Option<ReplyTarget>> {
+        let Ok(rid) = reply_to_raw.parse::<i64>() else {
+            return Ok(None);
+        };
+        let parent = posts::Entity::find_by_id(rid)
+            .one(&self.db)
+            .await?
+            .filter(|p| p.board_id == board_id)
+            .map(|p| ReplyTarget {
+                parent_id: p.id,
+                parent_root: p.reply_root,
+                parent_depth: p.reply_depth,
+                parent_author: p.user_id,
+                parent_title: p.title,
+            });
+        Ok(parent)
+    }
+
+    async fn create(&self, new: &NewPost, point_write: i64) -> anyhow::Result<i64> {
+        let (user_id, guest_name, guest_password) = match &new.author {
+            PostAuthor::Member { id } => (Some(*id), String::new(), String::new()),
+            PostAuthor::Guest { name, password_hash } => {
+                (None, name.clone(), password_hash.clone())
+            }
+        };
+        let created = posts::ActiveModel {
+            board_id: Set(new.board_id),
+            user_id: Set(user_id),
+            guest_name: Set(guest_name),
+            guest_password: Set(guest_password),
+            title: Set(new.title.as_str().to_string()),
+            content: Set(new.content.as_str().to_string()),
+            category: Set(new.category.clone()),
+            is_notice: Set(new.is_notice),
+            is_secret: Set(new.is_secret),
+            reply_root: Set(new.reply_root),
+            reply_depth: Set(new.reply_depth),
+            is_draft: Set(new.is_draft),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await?;
+
+        if new.awards_points() {
+            if let Some(uid) = new.author.member_id() {
+                crate::points::give(&self.db, uid, point_write, "게시글 작성")
+                    .await
+                    .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
+            }
+        }
+        Ok(created.id)
+    }
+
+    async fn notify_reply(&self, notif: &ReplyNotify) -> anyhow::Result<()> {
+        notifications::ActiveModel {
+            user_id: Set(notif.recipient),
+            message: Set(notif.message.clone()),
+            post_id: Set(Some(notif.post_id)),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await?;
+        Ok(())
+    }
+}

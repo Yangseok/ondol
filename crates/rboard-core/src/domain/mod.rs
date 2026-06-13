@@ -5,4 +5,6 @@
 //! 첫 적용 대상은 상점(주문) 컨텍스트 — 나머지 컨텍스트로 점진 확대한다.
 
 pub mod comment;
+pub mod point;
+pub mod post;
 pub mod shop;

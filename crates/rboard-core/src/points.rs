@@ -10,7 +10,9 @@ pub const SIGNUP: i64 = 1000;
 // 글/댓글/다운로드 포인트는 게시판별 설정(boards.point_*)을 사용한다 (D-019)
 
 pub async fn give(db: &DatabaseConnection, user_id: i64, amount: i64, reason: &str) -> Result<()> {
-    if amount == 0 {
+    // 포인트 변동을 도메인 값 객체로 표현 (D-036) — 0은 변동 없음
+    let change = crate::domain::point::Points::new(amount);
+    if change.is_zero() {
         return Ok(());
     }
     users::Entity::update_many()

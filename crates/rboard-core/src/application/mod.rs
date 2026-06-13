@@ -6,3 +6,4 @@
 
 pub mod place_order;
 pub mod write_comment;
+pub mod write_post;
