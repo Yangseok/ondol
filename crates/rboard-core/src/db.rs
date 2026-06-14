@@ -201,6 +201,17 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_wiki_rev_page ON wiki_revisions(page_id, id DESC);
+        -- WAF 차단 로그 (D-040): 경량 인프로세스 WAF가 차단한 요청 기록
+        CREATE TABLE IF NOT EXISTS waf_events (
+            id BIGSERIAL PRIMARY KEY,
+            ip TEXT NOT NULL,
+            user_agent TEXT NOT NULL DEFAULT '',
+            path TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            action TEXT NOT NULL DEFAULT 'block',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_waf_events_id ON waf_events(id DESC);
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS comment_votes (
@@ -516,6 +527,11 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         ("require_email_verification", "0"),
         ("dormant_days", "365"),
         ("withdraw_grace_days", "7"),
+        // WAF (D-040): 보편적 스캐너 함정 경로는 기본 차단(실제 앱이 안 쓰는 경로),
+        // UA 차단·레이트리밋은 기본 비활성(오탐 방지) — 관리자가 /admin/waf에서 조정
+        ("waf_ua_block", ""),
+        ("waf_honeypots", "/wp-login.php,/xmlrpc.php,/.env,/.git/config"),
+        ("waf_rate_limit", "0"),
     ] {
         if site_settings::Entity::find_by_id(key.to_string()).one(db).await?.is_none() {
             site_settings::ActiveModel {

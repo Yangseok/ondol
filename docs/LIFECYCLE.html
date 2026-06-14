@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rBoard 시스템 라이프사이클</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #181b24; --line: #2a2f3a; --txt: #e6e9ef;
+    --muted: #9aa3b2; --accent: #5b9dff; --warn: #ffb454; --ok: #4ec98a;
+    --sec: #ff6b8a; --bg2: #1f232e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--txt);
+    font-family: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    line-height: 1.6; padding: 32px 20px 80px;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+  .meta { color: var(--muted); font-size: 12px; margin-bottom: 28px; }
+  .phase { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+           padding: 20px 22px; margin-bottom: 22px; }
+  .phase h2 { margin: 0 0 14px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+           background: var(--bg2); color: var(--accent); border: 1px solid var(--line); }
+  .flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0; }
+  .step { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px;
+          padding: 8px 12px; font-size: 13px; display: flex; align-items: center; }
+  .step small { color: var(--muted); display: block; font-size: 11px; }
+  .arrow { display: flex; align-items: center; color: var(--muted); padding: 0 8px; font-size: 16px; }
+  .vstack { display: flex; flex-direction: column; gap: 8px; }
+  /* 미들웨어 양파 다이어그램 */
+  .onion { display: flex; flex-direction: column; gap: 0; align-items: stretch; }
+  .layer { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
+           margin: 0 auto; width: 100%; background: var(--bg2); }
+  .layer .lt { font-weight: 600; font-size: 14px; }
+  .layer .ld { color: var(--muted); font-size: 12px; }
+  .layer.sec { border-color: var(--sec); box-shadow: inset 0 0 0 1px rgba(255,107,138,.15); }
+  .layer.sec .lt::before { content: "🛡 "; }
+  .nest { padding: 10px; border-radius: 8px; }
+  .nest.l1 { background: rgba(255,107,138,.06); }
+  .nest.l2 { background: rgba(91,157,255,.05); }
+  .nest.l3 { background: rgba(78,201,138,.05); }
+  .nest.l4 { background: rgba(255,180,84,.05); }
+  .nest.l5 { background: rgba(255,107,138,.06); }
+  .handler { text-align: center; background: var(--accent); color: #07101f; font-weight: 700;
+             border-radius: 8px; padding: 10px; margin: 8px 0; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  code { background: var(--bg2); padding: 1px 6px; border-radius: 4px; font-size: 12px;
+         color: var(--warn); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .ddd { display: flex; flex-wrap: wrap; gap: 0; align-items: center; }
+  .ddd .step { min-width: 130px; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; padding-left: 4px; }
+  .tag { font-size: 11px; color: var(--ok); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 6px; }
+  .worker { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  .worker .wt { font-weight: 600; font-size: 14px; }
+  .worker .wd { color: var(--muted); font-size: 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>rBoard 시스템 라이프사이클</h1>
+  <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
+  <p class="meta">출처: <code>crates/rboard-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-06-14 · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+
+  <!-- PHASE 1 : STARTUP -->
+  <section class="phase">
+    <h2><span class="badge">1</span> 기동 (Startup) <span class="tag">run()</span></h2>
+    <div class="vstack">
+      <div class="flow">
+        <div class="step"><div><b>.env 로드</b><small>dotenvy · 없으면 시스템 env</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>Config::from_env()</b><small>config.rs</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>DB 연결</b><small>SeaORM + 같은 풀 sqlx 공유 (D-003)</small></div></div>
+      </div>
+      <div class="flow">
+        <div class="step" style="border-color:var(--sec)"><div><b>🔒 advisory lock 727001</b><small>db::init() + site.init_db() — 인스턴스 1개만 (D-025/D-031)</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>Tera 빌드</b><small>코어 + 사이트 오버레이 (D-031)</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>Mailer 주입</b><small>mail::from_env() — SMTP/Log (PSA, D-034)</small></div></div>
+      </div>
+      <div class="flow">
+        <div class="step"><div><b>AppState 조립</b><small>db · pool · tera · config · mailer</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>백그라운드 워커 spawn</b><small>메일 큐 / 유지보수 / 세션 정리 (3번 참고)</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step"><div><b>build_app()</b><small>라우터 + 미들웨어 조립 (2번)</small></div></div>
+        <div class="arrow">→</div>
+        <div class="step" style="border-color:var(--ok)"><div><b>axum::serve</b><small>TcpListener bind + ConnectInfo(클라 IP)</small></div></div>
+      </div>
+    </div>
+    <p class="note">스키마 부트스트랩은 advisory lock 안에서만 실행되어, 동시에 기동한 여러 인스턴스끼리 <code>ALTER TABLE</code> 경합이 발생하지 않는다.</p>
+  </section>
+
+  <!-- PHASE 2 : REQUEST -->
+  <section class="phase">
+    <h2><span class="badge">2</span> 요청 처리 (Per-request) <span class="tag">build_app()</span></h2>
+    <p class="note" style="margin-top:0">미들웨어 계층 — 요청은 <b>바깥→안</b>으로 통과한다 (axum: 나중에 <code>.layer()</code>한 것이 바깥).</p>
+    <div class="onion">
+      <div class="nest l5">
+        <div class="layer sec"><span class="lt">waf_guard</span><span class="ld">최외곽 봇/스캐너 차단 · 허니팟 경로 · 악성 UA · 레이트리밋(429) · 차단 로그 (D-040, 모델 B)</span></div>
+        <div class="nest l1" style="margin-top:8px">
+        <div class="layer sec"><span class="lt">ip_guard</span><span class="ld">IP/CIDR 차단 · <code>/admin</code> IP 제한 · <code>/health</code> 통과 · XFF 위조 방지 (D-021/D-025)</span></div>
+        <div class="nest l2" style="margin-top:8px">
+          <div class="layer"><span class="lt">DefaultBodyLimit</span><span class="ld">업로드 본문 크기 제한</span></div>
+          <div class="nest l3" style="margin-top:8px">
+            <div class="layer"><span class="lt">session_layer</span><span class="ld">PostgreSQL 세션 저장/복원 (D-017)</span></div>
+            <div class="nest l4" style="margin-top:8px">
+              <div class="layer"><span class="lt">visitor_track</span><span class="ld">방문자/접속 통계 기록 (D-029)</span></div>
+              <div class="nest l5" style="margin-top:8px">
+                <div class="layer sec"><span class="lt">csrf_protect</span><span class="ld">POST 토큰 검사 (세션 의존 → 안쪽 위치) (D-016)</span></div>
+                <div class="handler">→ 라우트 매칭 → handler</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+    </div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--sec)"></span>보안 계층</span>
+      <span><span class="dot" style="background:var(--accent)"></span>핸들러 진입</span>
+    </div>
+
+    <p class="note" style="margin-top:16px"><b>핸들러 내부 흐름 (DDD 4계층, D-035/D-036)</b></p>
+    <div class="ddd">
+      <div class="step"><div><b>handler</b><small>thin controller</small></div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div><b>application</b><small>유스케이스 서비스 + port(trait)</small></div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div><b>domain</b><small>순수 규칙 · 값객체 · 애그리거트</small></div></div>
+      <div class="arrow">↘</div>
+      <div class="step"><div><b>infrastructure</b><small>sqlx/SeaORM 어댑터 (port 구현)</small></div></div>
+    </div>
+    <p class="note">단순 CRUD·읽기 전용 핸들러는 과설계 방지를 위해 application/domain 없이 sqlx를 직접 호출한다 (D-036).</p>
+  </section>
+
+  <!-- PHASE 3 : BACKGROUND -->
+  <section class="phase">
+    <h2><span class="badge">3</span> 백그라운드 (상시 워커)</h2>
+    <div class="grid3">
+      <div class="worker"><div class="wt">📧 메일 큐 워커</div><div class="wd">60초 주기 배치 발송 (D-027). <code>run()</code>에서 spawn.</div></div>
+      <div class="worker"><div class="wt">🧹 유지보수 스케줄러</div><div class="wd">1시간 주기 — 휴면/탈퇴 유예/토큰 정리 + <code>site.hourly()</code> (D-023). advisory lock으로 1개 인스턴스만 (D-025).</div></div>
+      <div class="worker"><div class="wt">🗑 만료 세션 정리</div><div class="wd">1시간 주기 (tower-sessions). <code>build_app()</code>에서 spawn.</div></div>
+      <div class="worker"><div class="wt">🛡 WAF 레이트 카운터 청소</div><div class="wd">60초 주기 — 인메모리 IP 카운터 만료 항목 제거 (D-040). <code>build_app()</code>에서 spawn.</div></div>
+    </div>
+  </section>
+
+  <!-- PHASE 4 : SHUTDOWN -->
+  <section class="phase">
+    <h2><span class="badge">4</span> 종료 (Graceful Shutdown) <span class="tag">shutdown_signal()</span></h2>
+    <div class="flow">
+      <div class="step" style="border-color:var(--warn)"><div><b>SIGINT (Ctrl+C) | SIGTERM</b><small>systemd / k8s 종료 신호</small></div></div>
+      <div class="arrow">→</div>
+      <div class="step"><div><b>with_graceful_shutdown</b><small>새 요청 수신 중단</small></div></div>
+      <div class="arrow">→</div>
+      <div class="step" style="border-color:var(--ok)"><div><b>처리 중인 요청 완료 후 종료</b><small>롤링 배포 시 요청 유실 방지 (D-025)</small></div></div>
+    </div>
+  </section>
+
+  <!-- 보안 계층 상세 -->
+  <section class="phase">
+    <h2>🛡 보안 계층 상세</h2>
+    <table>
+      <thead><tr><th>계층</th><th>위치</th><th>하는 일</th><th>결정</th></tr></thead>
+      <tbody>
+        <tr><td><b>waf_guard</b></td><td>최외곽</td><td>모든 요청의 첫 관문(모델 B) · 허니팟 경로(403)·악성 UA(403)·IP당 분당 레이트리밋(429) · 차단을 <code>waf_events</code>에 기록 · 규칙은 <code>site_settings</code>(<code>/admin/waf</code>)에서 편집, 재시작 불필요 · 규칙 없으면/조회 실패 시 통과(fail-open) · <code>/static·/uploads·/health</code> 면제</td><td>D-040</td></tr>
+        <tr><td><b>ip_guard</b></td><td>WAF 안쪽</td><td><code>/health</code> 무조건 통과 → 실제 클라 IP 결정(신뢰 프록시만 XFF 신뢰, 위조 차단) → <code>banned_ips</code> 차단(403) → <code>/admin</code>은 <code>admin_ips</code> 화이트리스트(403)</td><td>D-021/D-025/D-027</td></tr>
+        <tr><td><b>csrf_protect</b></td><td>최내곽<br>(세션 안쪽)</td><td>POST만 검사 · 토큰 미발급 세션 거부 · 일반 폼은 본문 버퍼링 검사 후 복원, 멀티파트는 쿼리스트링 토큰 검사</td><td>D-016</td></tr>
+        <tr><td><b>캡차</b></td><td>핸들러 내</td><td>산술 캡차 — 회원가입·비회원 글/댓글 봇 차단 (<code>new_captcha</code>/<code>verify_captcha</code>)</td><td>D-021</td></tr>
+        <tr><td><b>입력 정화</b></td><td>도메인/핸들러</td><td>사용자 입력은 Tera 자동 이스케이프 · ammonia HTML 정화(<code>post::sanitize_html</code>) · 위키 링크 percent-encode + escape</td><td>D-008/D-038</td></tr>
+      </tbody>
+    </table>
+  </section>
+</div>
+</body>
+</html>

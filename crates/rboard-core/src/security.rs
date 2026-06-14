@@ -159,6 +159,123 @@ pub async fn ip_guard(
     next.run(request).await
 }
 
+// ----- 경량 인프로세스 WAF (D-040, 모델 B) -----
+
+use crate::domain::waf;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// IP별 고정 1분 윈도 요청 카운터. 단일 서버 전제(인메모리) — 다중 인스턴스로 가면
+/// 공유 저장소로 교체(Phase 6). 차단 판정은 요청마다, 만료 청소는 워커가 주기 호출.
+#[derive(Default)]
+pub struct RateLimiter {
+    inner: Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+impl RateLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 이번 요청을 포함한 현재 윈도의 카운트를 반환(윈도가 지났으면 리셋).
+    pub fn hit(&self, ip: &str) -> u32 {
+        let now = Instant::now();
+        let mut map = self.inner.lock().unwrap();
+        let e = map.entry(ip.to_string()).or_insert((now, 0));
+        if now.duration_since(e.0) >= Duration::from_secs(60) {
+            *e = (now, 0);
+        }
+        e.1 += 1;
+        e.1
+    }
+
+    /// 1분 지난 항목 제거(메모리 누수 방지) — 정리 워커가 호출
+    pub fn cleanup(&self) {
+        let now = Instant::now();
+        let mut map = self.inner.lock().unwrap();
+        map.retain(|_, (start, _)| now.duration_since(*start) < Duration::from_secs(60));
+    }
+}
+
+/// site_settings에서 WAF 규칙 3개를 한 번에 읽어 도메인 규칙으로 파싱.
+/// 조회 실패 시 빈 규칙(fail-open).
+async fn load_waf_rules(state: &AppState) -> waf::Rules {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT key, value FROM site_settings WHERE key IN ('waf_ua_block','waf_honeypots','waf_rate_limit')",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let get = |k: &str| {
+        rows.iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or("")
+    };
+    waf::Rules::parse(get("waf_ua_block"), get("waf_honeypots"), get("waf_rate_limit"))
+}
+
+async fn log_waf_event(state: &AppState, ip: &str, ua: &str, path: &str, block: waf::Block) {
+    let ua: String = ua.chars().take(300).collect();
+    let _ = sqlx::query(
+        "INSERT INTO waf_events (ip, user_agent, path, rule, action) VALUES ($1, $2, $3, $4, 'block')",
+    )
+    .bind(ip)
+    .bind(&ua)
+    .bind(path)
+    .bind(block.rule())
+    .execute(&state.pool)
+    .await;
+}
+
+/// 최외곽 보안 미들웨어(D-040): nginx 뒤에서 봇/스캐너를 앱 단에서 차단한다.
+/// 외부 WAF(모델 A)가 있으면 보통 통과만 시키고, 없으면 이 계층이 기본 방어선이 된다.
+pub async fn waf_guard(
+    State(state): State<AppState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path().to_string();
+    if waf::is_exempt(&path) {
+        return next.run(request).await;
+    }
+    let rules = load_waf_rules(&state).await;
+    if rules.is_empty() {
+        return next.run(request).await;
+    }
+
+    let ua = request
+        .headers()
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let ip = client_ip(&state.config, addr.ip(), request.headers()).to_string();
+
+    // 정적 규칙(허니팟/UA) 먼저, 그다음 상태가 필요한 레이트리밋
+    let mut block = waf::check(&path, &ua, &rules);
+    if block.is_none() && rules.rate_limit > 0 {
+        let count = state.waf_rate.hit(&ip);
+        if waf::rate_exceeded(count, rules.rate_limit) {
+            block = Some(waf::Block::RateLimit);
+        }
+    }
+
+    if let Some(b) = block {
+        log_waf_event(&state, &ip, &ua, &path, b).await;
+        let status = StatusCode::from_u16(b.status()).unwrap_or(StatusCode::FORBIDDEN);
+        let mut resp = (status, "접근이 차단되었습니다.").into_response();
+        if b == waf::Block::RateLimit {
+            resp.headers_mut()
+                .insert("retry-after", axum::http::HeaderValue::from_static("60"));
+        }
+        return resp;
+    }
+    next.run(request).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::client_ip;
@@ -220,5 +337,15 @@ mod tests {
         let peer: IpAddr = "10.0.0.1".parse().unwrap();
         let client: IpAddr = "203.0.113.9".parse().unwrap();
         assert_eq!(client_ip(&c, peer, &xff("203.0.113.9, 10.0.0.1")), client);
+    }
+
+    #[test]
+    fn rate_limiter_counts_per_ip_within_window() {
+        let rl = super::RateLimiter::new();
+        assert_eq!(rl.hit("1.1.1.1"), 1);
+        assert_eq!(rl.hit("1.1.1.1"), 2);
+        assert_eq!(rl.hit("1.1.1.1"), 3);
+        // 다른 IP는 독립 카운트
+        assert_eq!(rl.hit("2.2.2.2"), 1);
     }
 }

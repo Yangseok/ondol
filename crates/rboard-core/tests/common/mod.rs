@@ -162,6 +162,7 @@ impl TestApp {
             tera: Arc::new(tera),
             config,
             mailer: rboard_core::mail::from_env(),
+            waf_rate: Arc::new(rboard_core::security::RateLimiter::new()),
         };
 
         let app = build_app(state, Router::new()).await.expect("build_app 실패");

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}WAF (봇 차단){% endblock title %}
+{% block content %}
+<h1>WAF — 봇/스캐너 차단</h1>
+{% include "admin/_nav.html" %}
+
+<p class="desc">
+  nginx 뒤, 애플리케이션 앞단에서 동작하는 경량 방화벽입니다(모델 B). 외부 WAF가 없을 때의 기본 방어선이며,
+  규칙을 저장하면 재시작 없이 다음 요청부터 적용됩니다. 차단된 요청은 아래 로그에 기록됩니다.
+</p>
+
+<form method="post" action="/admin/waf" class="form-block">
+  {% include "partials/csrf.html" %}
+  <div class="field">
+    <label>차단 User-Agent <small>(콤마 구분, 부분일치·대소문자 무시 — 예: sqlmap, nikto, masscan)</small></label>
+    <input type="text" name="waf_ua_block" value="{{ waf_ua_block }}" placeholder="비우면 비활성">
+  </div>
+  <div class="field">
+    <label>허니팟 경로 <small>(콤마 구분, 정확 일치 — 접근 즉시 차단·기록)</small></label>
+    <input type="text" name="waf_honeypots" value="{{ waf_honeypots }}" placeholder="/wp-login.php, /.env">
+  </div>
+  <div class="field">
+    <label>레이트리밋 <small>(IP당 분당 허용 요청수, 0 = 비활성)</small></label>
+    <input type="number" name="waf_rate_limit" value="{{ waf_rate_limit }}" min="0" style="max-width:140px">
+  </div>
+  <button type="submit" class="btn btn-primary">규칙 저장</button>
+</form>
+
+<h2 style="margin-top:28px">최근 차단 로그 (최대 200건)</h2>
+<table class="list-table">
+  <thead>
+    <tr><th>ID</th><th>시각</th><th>IP</th><th>규칙</th><th>경로</th><th>User-Agent</th></tr>
+  </thead>
+  <tbody>
+    {% if events | length == 0 %}
+    <tr><td colspan="6" class="empty">차단된 요청이 없습니다.</td></tr>
+    {% endif %}
+    {% for e in events %}
+    <tr>
+      <td>{{ e.id }}</td>
+      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M:%S", timezone="Asia/Seoul") }}</td>
+      <td>{{ e.ip }}</td>
+      <td><span class="badge">{{ e.rule }}</span></td>
+      <td>{{ e.path }}</td>
+      <td class="ua">{{ e.user_agent }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock content %}

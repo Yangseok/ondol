@@ -1194,6 +1194,79 @@ pub async fn report_resolve(
     Ok(Redirect::to("/admin/reports"))
 }
 
+// ----- WAF 관리 (D-040) -----
+
+#[derive(Serialize, sqlx::FromRow)]
+struct WafEventRow {
+    id: i64,
+    ip: String,
+    user_agent: String,
+    path: String,
+    rule: String,
+    action: String,
+    created_at: DateTime<Utc>,
+}
+
+/// site_settings 단일 키 upsert (관리 화면 공용)
+async fn upsert_setting(state: &AppState, key: &str, value: &str) -> Result<()> {
+    match site_settings::Entity::find_by_id(key.to_string()).one(&state.db).await? {
+        Some(row) => {
+            let mut am: site_settings::ActiveModel = row.into();
+            am.value = Set(value.to_string());
+            am.update(&state.db).await?;
+        }
+        None => {
+            site_settings::ActiveModel {
+                key: Set(key.to_string()),
+                value: Set(value.to_string()),
+            }
+            .insert(&state.db)
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn waf_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_admin(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let events = sqlx::query_as::<_, WafEventRow>(
+        "SELECT id, ip, user_agent, path, rule, action, created_at
+         FROM waf_events ORDER BY id DESC LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("events", &events);
+    ctx.insert("waf_ua_block", &super::setting_value(&state, "waf_ua_block", "").await?);
+    ctx.insert("waf_honeypots", &super::setting_value(&state, "waf_honeypots", "").await?);
+    ctx.insert("waf_rate_limit", &super::setting_value(&state, "waf_rate_limit", "0").await?);
+    Ok(render(&state, "admin/waf.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct WafForm {
+    pub waf_ua_block: String,
+    pub waf_honeypots: String,
+    pub waf_rate_limit: String,
+}
+
+pub async fn waf_update(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<WafForm>,
+) -> Result<Redirect> {
+    if require_admin(&state, &session).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    upsert_setting(&state, "waf_ua_block", form.waf_ua_block.trim()).await?;
+    upsert_setting(&state, "waf_honeypots", form.waf_honeypots.trim()).await?;
+    let rate = form.waf_rate_limit.trim().parse::<i64>().unwrap_or(0).max(0);
+    upsert_setting(&state, "waf_rate_limit", &rate.to_string()).await?;
+    Ok(Redirect::to("/admin/waf"))
+}
+
 // ----- FAQ 관리 (D-022) -----
 
 #[derive(Deserialize)]

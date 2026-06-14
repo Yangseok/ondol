@@ -23,14 +23,20 @@
 | 에디터 | Toast UI Editor (CDN) | HTML 저장 + ammonia 정화 (D-008) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
 | CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |
+| WAF | src/security.rs `waf_guard` (최외곽) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
 | 비밀번호 | bcrypt | DEFAULT_COST |
 
 ## 요청 흐름
 
 ```
-브라우저 → Axum Router (main.rs)
-  → SessionManagerLayer (tower-sessions)
+브라우저 → Axum Router (build_app) — 미들웨어 바깥→안:
+  → waf_guard      봇/스캐너 차단 (허니팟·UA·레이트리밋, D-040)
+  → ip_guard       IP/CIDR 차단·관리자 IP 제한 (D-021/D-025)
+  → DefaultBodyLimit
+  → SessionManagerLayer (tower-sessions, D-017)
+  → visitor_track  접속 통계 (D-029)
+  → csrf_protect   POST 토큰 검사 (D-016)
   → handler (src/handlers/*)
       ├─ auth::current_user(db, session)      세션의 user_id → CurrentUser
       ├─ handlers::page_context(state, user)  공통 컨텍스트: user/메뉴/테마/알림배지
@@ -55,12 +61,12 @@ src/
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
-  domain/          순수 도메인 (DDD, D-035~D-038) — shop/order/post/comment/member/point/blog/wiki
-                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038)
+  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/blog/wiki/waf
+                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
-  security.rs      CSRF 미들웨어 (D-016)
+  security.rs      CSRF·IP가드·캡차 + WAF(waf_guard/RateLimiter, D-040) 미들웨어 (D-016/D-021)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
@@ -122,6 +128,7 @@ docker-compose.yml 개발용 PostgreSQL 16
 posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021), reply_root/reply_depth (D-022), **is_draft** (D-023), **summary/cover_image** (블로그 스킨, D-037).
 - `post_tags` (post_id FK, tag, PK(post_id,tag)) — 블로그 태그 (D-037). 태그 페이지 `/board/{slug}/tag/{tag}`
 - `wiki_pages` (title UNIQUE, content, updated_at) / `wiki_revisions` (page_id FK, content, editor_id/name, comment) — 위키 (D-038). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id}), `[[위키링크]]`
+- `waf_events` (ip, user_agent, path, rule, action, created_at) — WAF 차단 로그 (D-040). 규칙은 `site_settings`(`waf_ua_block`/`waf_honeypots`/`waf_rate_limit`), 관리 `/admin/waf`
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
 
@@ -136,7 +143,8 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 
 - **세션**: PostgreSQL 공유(D-017) → sticky session 불필요. **업로드**: NFS 마운트(`UPLOAD_DIR` 지정)
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
-- **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard(IP 차단/관리자 IP 제한)에 적용
+- **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard·waf_guard에 적용
+- **WAF (D-040)**: `waf_guard` 최외곽 미들웨어 — 허니팟 경로·악성 UA·IP 레이트리밋(인메모리, 단일 서버 전제)으로 봇/스캐너 차단, fail-open. 외부 WAF가 있으면 `TRUSTED_PROXIES`로 협력(모델 A)
 - **`GET /health`**: DB ping 포함 LB 헬스체크, ip_guard 면제. **graceful shutdown**: SIGINT/SIGTERM
 - **운영 수칙**: 인스턴스 수 × `DB_MAX_CONNECTIONS` ≤ PG max_connections, HTTPS 종단 시 `SESSION_SECURE=1`
 

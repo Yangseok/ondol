@@ -54,6 +54,8 @@ pub struct AppState {
     /// 메일 발송 추상화 (PSA, D-034) — 기동 시 환경에 맞는 구현체가 주입된다.
     /// 핸들러는 `state.mailer`로만 메일을 보낸다.
     pub mailer: Arc<dyn mail::Mailer>,
+    /// WAF 레이트리밋 IP별 카운터 (D-040) — 인메모리, 단일 서버 전제.
+    pub waf_rate: Arc<security::RateLimiter>,
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -161,7 +163,14 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     let tera = Arc::new(build_tera(&config)?);
     // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
     let mailer = mail::from_env();
-    let state = AppState { db, pool: pool.clone(), tera, config: config.clone(), mailer };
+    let state = AppState {
+        db,
+        pool: pool.clone(),
+        tera,
+        config: config.clone(),
+        mailer,
+        waf_rate: Arc::new(security::RateLimiter::new()),
+    };
     let site = Arc::new(site);
 
     // 대량 메일 큐 워커 (D-027): 60초 주기 배치 발송, advisory lock으로 1개 인스턴스만 처리
@@ -230,17 +239,30 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     let session_layer =
         SessionManagerLayer::new(session_store).with_secure(state.config.session_secure);
 
+    // WAF 레이트리밋 카운터 만료 청소 (D-040): 인메모리 누수 방지. WAF 계층이 여기서
+    // 조립되므로 세션 정리와 함께 build_app이 책임진다(도메인 워커는 run()).
+    let limiter = state.waf_rate.clone();
+    tokio::task::spawn(async move {
+        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            limiter.cleanup();
+        }
+    });
+
     let app = core_router()
         // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
         .merge(site_routes)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
-        // 계층 순서(바깥→안): IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
+        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
         .layer(session_layer)
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
+        // 최외곽: 봇/스캐너 차단 (D-040, 모델 B) — nginx 뒤, 모든 요청의 첫 관문
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security::waf_guard))
         .with_state(state);
     Ok(app)
 }
@@ -438,6 +460,11 @@ fn core_router() -> Router<AppState> {
         .route("/admin/inquiries/{id}/answer", post(handlers::admin::inquiry_answer))
         .route("/admin/reports", get(handlers::admin::reports_list))
         .route("/admin/reports/{id}/resolve", post(handlers::admin::report_resolve))
+        // WAF 관리 (D-040): 봇 차단 규칙 편집 + 차단 로그 조회
+        .route(
+            "/admin/waf",
+            get(handlers::admin::waf_page).post(handlers::admin::waf_update),
+        )
         .route(
             "/admin/mail",
             get(handlers::admin::mail_form).post(handlers::admin::mail_send),

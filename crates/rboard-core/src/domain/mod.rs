@@ -11,4 +11,5 @@ pub mod order;
 pub mod point;
 pub mod post;
 pub mod shop;
+pub mod waf;
 pub mod wiki;
