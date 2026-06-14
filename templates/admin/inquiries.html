@@ -21,4 +21,6 @@
   </form>
 </details>
 {% endfor %}
+{% set base_url = "/admin/inquiries?page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

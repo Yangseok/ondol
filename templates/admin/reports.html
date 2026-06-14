@@ -37,5 +37,7 @@
     {% endfor %}
   </tbody>
 </table>
+{% set base_url = "/admin/reports?page=" %}
+{% include "partials/pager.html" %}
 <p class="desc">대상 글/댓글의 삭제는 해당 글에서 직접 처리하세요. "처리 완료"는 신고 건을 닫기만 합니다.</p>
 {% endblock content %}

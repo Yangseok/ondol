@@ -187,6 +187,71 @@ pub fn render(state: &AppState, template: &str, ctx: &Context) -> Result<axum::r
     Ok(axum::response::Html(state.tera.render(template, ctx)?))
 }
 
+// ----- 관리자 목록 공통 페이지네이션 (D-043) -----
+
+/// 관리자 목록 1쪽당 항목 수
+pub const ADMIN_PER_PAGE: i64 = 30;
+
+/// 페이지네이션 계산 결과 (템플릿 partials/pager.html에 그대로 전달)
+#[derive(Serialize)]
+pub struct Pager {
+    pub page: i64,
+    pub per_page: i64,
+    pub total: i64,
+    pub total_pages: i64,
+    pub offset: i64,
+    pub has_prev: bool,
+    pub has_next: bool,
+    pub prev: i64,
+    pub next: i64,
+}
+
+/// page는 1부터. 범위를 벗어나면 보정한다. SQL은 `LIMIT per_page OFFSET offset`로 사용.
+pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
+    let total_pages = ((total + per_page - 1) / per_page).max(1);
+    let page = page.clamp(1, total_pages);
+    Pager {
+        page,
+        per_page,
+        total,
+        total_pages,
+        offset: (page - 1) * per_page,
+        has_prev: page > 1,
+        has_next: page < total_pages,
+        prev: page - 1,
+        next: page + 1,
+    }
+}
+
+/// 관리자 목록 공용 쿼리 파라미터 (페이지 + 키워드 검색)
+#[derive(serde::Deserialize)]
+pub struct ListQuery {
+    pub page: Option<i64>,
+    pub q: Option<String>,
+}
+
+#[cfg(test)]
+mod pager_tests {
+    use super::paginate;
+
+    #[test]
+    fn empty_is_single_page() {
+        let p = paginate(1, 0, 30);
+        assert_eq!((p.total_pages, p.offset, p.has_next, p.has_prev), (1, 0, false, false));
+    }
+
+    #[test]
+    fn splits_and_clamps() {
+        let p = paginate(1, 35, 30);
+        assert_eq!((p.total_pages, p.offset, p.has_next), (2, 0, true));
+        let p2 = paginate(2, 35, 30);
+        assert_eq!((p2.offset, p2.has_prev, p2.has_next), (30, true, false));
+        // 범위를 벗어난 page는 보정된다
+        assert_eq!(paginate(99, 35, 30).page, 2);
+        assert_eq!(paginate(0, 35, 30).page, 1);
+    }
+}
+
 // ----- Phase 4 공통 헬퍼 (D-021) -----
 
 /// site_settings 단일 키 조회 (없으면 기본값)

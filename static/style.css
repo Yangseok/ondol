@@ -295,3 +295,9 @@ mark { background: #ffe9a8; padding: 0 2px; border-radius: 2px; }
 .wiki-go { display: flex; gap: 8px; }
 .rev-badge { font-size: 0.7em; color: var(--c-muted); vertical-align: middle; }
 @media (max-width: 720px) { .wiki-layout { grid-template-columns: 1fr; } }
+
+/* 관리자 목록 공통: 검색 + 페이지네이션 (D-043) */
+.admin-search { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+.admin-search input[type="text"] { min-width: 220px; }
+.pager { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 16px 0; flex-wrap: wrap; }
+.pager-info { color: var(--c-muted); font-size: 13px; padding: 0 8px; }

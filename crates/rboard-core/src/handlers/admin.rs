@@ -730,20 +730,45 @@ pub async fn menu_delete(
 
 // ----- 회원 관리 -----
 
-pub async fn members(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn members(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    // 검색: 아이디/닉네임/이메일 (D-043)
+    let q = params.q.unwrap_or_default();
+    let q = q.trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM users u
+         WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let member_list = sqlx::query_as::<_, MemberRow>(
         r#"SELECT u.id, u.username, u.nickname, u.email, u.is_admin, u.level, u.point,
                   u.is_dormant, (u.deleted_at IS NOT NULL) AS withdrawing, u.created_at,
                   (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS post_count
-           FROM users u ORDER BY u.id"#,
+           FROM users u
+           WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)
+           ORDER BY u.id LIMIT $3 OFFSET $4"#,
     )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
     ctx.insert("members", &member_list);
     Ok(render(&state, "admin/members.html", &ctx)?.into_response())
 }
@@ -1166,10 +1191,18 @@ struct ReportRow {
     summary: Option<String>,
 }
 
-pub async fn reports_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn reports_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM reports")
+        .fetch_one(&state.pool)
+        .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let rows = sqlx::query_as::<_, ReportRow>(
         r#"SELECT r.id, r.reason, r.resolved, r.created_at, u.username AS reporter,
                   r.post_id, r.comment_id,
@@ -1179,12 +1212,15 @@ pub async fn reports_list(State(state): State<AppState>, session: Session) -> Re
            JOIN users u ON u.id = r.reporter_id
            LEFT JOIN posts p ON p.id = r.post_id
            LEFT JOIN comments c ON c.id = r.comment_id
-           ORDER BY r.resolved, r.id DESC LIMIT 200"#,
+           ORDER BY r.resolved, r.id DESC LIMIT $1 OFFSET $2"#,
     )
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("reports", &rows);
+    ctx.insert("pager", &pager);
     Ok(render(&state, "admin/reports.html", &ctx)?.into_response())
 }
 
@@ -1237,18 +1273,29 @@ async fn upsert_setting(state: &AppState, key: &str, value: &str) -> Result<()> 
     Ok(())
 }
 
-pub async fn waf_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn waf_page(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM waf_events")
+        .fetch_one(&state.pool)
+        .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let events = sqlx::query_as::<_, WafEventRow>(
         "SELECT id, ip, user_agent, path, rule, action, created_at
-         FROM waf_events ORDER BY id DESC LIMIT 200",
+         FROM waf_events ORDER BY id DESC LIMIT $1 OFFSET $2",
     )
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("events", &events);
+    ctx.insert("pager", &pager);
     ctx.insert("waf_ua_block", &super::setting_value(&state, "waf_ua_block", "").await?);
     ctx.insert("waf_honeypots", &super::setting_value(&state, "waf_honeypots", "").await?);
     ctx.insert("waf_rate_limit", &super::setting_value(&state, "waf_rate_limit", "0").await?);
@@ -1354,19 +1401,30 @@ pub struct AnswerForm {
     pub answer: String,
 }
 
-pub async fn inquiries_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn inquiries_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_admin(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM inquiries")
+        .fetch_one(&state.pool)
+        .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let rows = sqlx::query_as::<_, InquiryRow>(
         r#"SELECT i.id, i.title, i.content, i.answer, i.created_at, u.username, u.nickname
            FROM inquiries i JOIN users u ON u.id = i.user_id
-           ORDER BY (i.answer IS NOT NULL), i.id DESC LIMIT 200"#,
+           ORDER BY (i.answer IS NOT NULL), i.id DESC LIMIT $1 OFFSET $2"#,
     )
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("inquiries", &rows);
+    ctx.insert("pager", &pager);
     Ok(render(&state, "admin/inquiries.html", &ctx)?.into_response())
 }
 
@@ -1627,6 +1685,8 @@ pub async fn banner_delete(
 #[derive(Deserialize)]
 pub struct PostsPageParams {
     pub board_id: Option<i64>,
+    pub q: Option<String>,
+    pub page: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -1655,20 +1715,43 @@ pub async fn posts_manage(
     }
     let boards_list = boards::Entity::find().order_by_asc(boards::Column::Id).all(&state.db).await?;
     let board_id = params.board_id.or(boards_list.first().map(|b| b.id)).unwrap_or(0);
+    // 검색: 제목/글쓴이 (D-043)
+    let q = params.q.unwrap_or_default();
+    let q = q.trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        r#"SELECT COUNT(*) FROM posts p LEFT JOIN users u ON u.id = p.user_id
+           WHERE p.board_id = $1
+             AND ($2 = '' OR p.title ILIKE $3 OR u.nickname ILIKE $3 OR p.guest_name ILIKE $3)"#,
+    )
+    .bind(board_id)
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let rows = sqlx::query_as::<_, ManageRow>(
         r#"SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                   p.is_draft, p.created_at,
                   (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
            FROM posts p LEFT JOIN users u ON u.id = p.user_id
-           WHERE p.board_id = $1 ORDER BY p.id DESC LIMIT 100"#,
+           WHERE p.board_id = $1
+             AND ($2 = '' OR p.title ILIKE $3 OR u.nickname ILIKE $3 OR p.guest_name ILIKE $3)
+           ORDER BY p.id DESC LIMIT $4 OFFSET $5"#,
     )
     .bind(board_id)
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("boards", &boards_list);
     ctx.insert("sel_board", &board_id);
     ctx.insert("posts", &rows);
+    ctx.insert("q", &q);
+    ctx.insert("pager", &pager);
     Ok(render(&state, "admin/posts.html", &ctx)?.into_response())
 }
 
@@ -2012,6 +2095,8 @@ pub async fn shop_product_delete(
 #[derive(Deserialize)]
 pub struct ShopOrdersParams {
     pub status: Option<String>,
+    pub q: Option<String>,
+    pub page: Option<i64>,
 }
 
 pub async fn shop_orders(
@@ -2023,6 +2108,21 @@ pub async fn shop_orders(
         return Ok(Redirect::to("/").into_response());
     };
     let filter = params.status.unwrap_or_default();
+    // 검색: 주문번호/주문자/입금자 (D-043)
+    let q = params.q.unwrap_or_default();
+    let q = q.trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        r#"SELECT COUNT(*) FROM shop_orders o
+           WHERE ($1 = '' OR o.status = $1)
+             AND ($2 = '' OR o.order_no ILIKE $3 OR o.orderer_name ILIKE $3 OR o.depositor_name ILIKE $3)"#,
+    )
+    .bind(&filter)
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     #[derive(Serialize, sqlx::FromRow)]
     struct Row {
         id: i64,
@@ -2044,9 +2144,14 @@ pub async fn shop_orders(
                   (SELECT COUNT(*) FROM shop_order_items i WHERE i.order_id = o.id) AS item_count
            FROM shop_orders o LEFT JOIN users u ON u.id = o.user_id
            WHERE ($1 = '' OR o.status = $1)
-           ORDER BY o.id DESC LIMIT 200"#,
+             AND ($2 = '' OR o.order_no ILIKE $3 OR o.orderer_name ILIKE $3 OR o.depositor_name ILIKE $3)
+           ORDER BY o.id DESC LIMIT $4 OFFSET $5"#,
     )
     .bind(&filter)
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     #[derive(Serialize)]
@@ -2063,6 +2168,8 @@ pub async fn shop_orders(
     ctx.insert("orders", &views);
     ctx.insert("statuses", &super::shop::STATUS_LABELS);
     ctx.insert("status_filter", &filter);
+    ctx.insert("q", &q);
+    ctx.insert("pager", &pager);
     Ok(render(&state, "admin/shop_orders.html", &ctx)?.into_response())
 }
 

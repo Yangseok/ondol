@@ -452,6 +452,20 @@
 - **검증**: 통합 +4(홈 WebSite/SearchAction, 목록 정리 canonical+쿼리 미포함, 자유페이지 OG, 사적페이지 noindex). 단위 129 / 통합 77.
 - **대안**: 템플릿마다 OG 반복 — 중복·누락 위험으로 base 중앙화 채택. noindex를 핸들러 플래그로 — 템플릿 블록이 더 국소적이라 채택. 목록 페이지 self-referencing canonical(쿼리 포함) — 중복 색인 방지 효과가 약해 정리 URL 채택.
 
+## D-043: 관리자 목록 공통화 — 페이지네이션 + 키워드 검색
+
+- **날짜**: 2026-06-15
+- **배경**: 관리자 목록 16종 중 회원은 전체 로드(상한 없음), 주문/신고/문의/WAF는 고정 `LIMIT 200`이라 그 이상은 볼 수 없고, 회원/주문/글에 검색이 없었음. 무한 증가 목록의 성능·운영성 개선.
+- **결정**:
+  - **공용 헬퍼** `handlers::paginate(page, total, per_page) -> Pager`(범위 보정 + offset/total_pages/prev/next) + 상수 `ADMIN_PER_PAGE=30` + 공용 파라미터 `ListQuery{page,q}`. 렌더는 `partials/pager.html`(필터 보존 base_url + prev/next/처음/끝).
+  - **검색 + 페이지네이션**: 회원(아이디/닉네임/이메일 ILIKE), 주문(주문번호/주문자/입금자 + 기존 상태필터 유지), 글관리(제목/글쓴이 + 기존 게시판필터 유지). 각 핸들러는 동일 WHERE로 `COUNT(*)` 후 `LIMIT $n OFFSET $n`. 검색어는 바인딩(`$n`)으로만 — SQL 인젝션 차단(D-003).
+  - **페이지네이션만**(고정 LIMIT 제거): 신고·문의·WAF 로그.
+  - **보존**: 게시판/그룹/메뉴/페이지/FAQ/설문/팝업은 소규모(설정성)라 제외(과설계 방지, D-036 기조).
+  - **필터 보존**: 검색 폼은 기존 필터를 hidden으로, pager base_url은 status/board_id/q(urlencode)+page를 모두 포함해 페이지 이동 시 조건 유지.
+- **검증**: 단위 2(`paginate` 경계/보정) + 통합 3(회원 검색+2쪽 분할+결과없음, 비관리자 차단, 주문 주문자 검색). 단위 131 / 통합 80.
+- **후속(미적용)**: 접속자(visitors)는 "최근 100건" 위젯 성격 + 30일 차트 집계가 얽혀 이번 범위 제외 — 필요 시 최근 목록만 별도 페이지네이션. 컬럼 클릭 정렬·CSV 내보내기도 후속 후보.
+- **대안**: SeaORM Paginator — 검색 WHERE가 sqlx 원시쿼리라 sqlx COUNT+OFFSET로 통일. 커서 페이지네이션 — 관리 목록엔 페이지 번호가 직관적이라 오프셋 채택(규모상 충분).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

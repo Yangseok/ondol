@@ -47,4 +47,6 @@
     {% endfor %}
   </tbody>
 </table>
+{% set base_url = "/admin/waf?page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

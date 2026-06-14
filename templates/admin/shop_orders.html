@@ -12,6 +12,13 @@
   {% endfor %}
 </p>
 
+<form method="get" action="/admin/shop/orders" class="admin-search">
+  <input type="hidden" name="status" value="{{ status_filter }}">
+  <input type="text" name="q" value="{{ q }}" placeholder="주문번호·주문자·입금자 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/shop/orders?status={{ status_filter }}" class="btn btn-sm">초기화</a>{% endif %}
+</form>
+
 <table class="list-table">
   <thead><tr><th>주문번호</th><th>주문자(입금자)</th><th>연락처</th><th class="num">품목</th><th class="num">금액</th><th>주문일</th><th>상태 / 운송장</th></tr></thead>
   <tbody>
@@ -46,4 +53,7 @@
     {% endfor %}
   </tbody>
 </table>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/shop/orders?status=" ~ status_filter ~ "&q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

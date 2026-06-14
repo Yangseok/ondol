@@ -4,13 +4,15 @@
 <h1>글 일괄 관리</h1>
 {% include "admin/_nav.html" %}
 
-<form method="get" action="/admin/posts" class="search-form" style="justify-content:flex-start">
+<form method="get" action="/admin/posts" class="admin-search">
   <select name="board_id" onchange="this.form.submit()">
     {% for b in boards %}
     <option value="{{ b.id }}" {% if b.id == sel_board %}selected{% endif %}>{{ b.name }}</option>
     {% endfor %}
   </select>
-  <button type="submit" class="btn">이동</button>
+  <input type="text" name="q" value="{{ q }}" placeholder="제목·글쓴이 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/posts?board_id={{ sel_board }}" class="btn btn-sm">초기화</a>{% endif %}
 </form>
 
 <form method="post" action="/admin/posts"
@@ -38,4 +40,7 @@
   </table>
   <button type="submit" class="btn btn-danger" style="margin-top:10px">선택 삭제</button>
 </form>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/posts?board_id=" ~ sel_board ~ "&q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}
