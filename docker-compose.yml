@@ -10,6 +10,8 @@ services:
       - "5432:5432"
     volumes:
       - rboard-pgdata:/var/lib/postgresql/data
+      # 전용 테스트 DB(rboard_test) 자동 생성 — 볼륨 최초 초기화 시 1회 (D-044)
+      - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
 
 volumes:
   rboard-pgdata:

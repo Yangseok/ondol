@@ -49,8 +49,8 @@ async fn wiki_detail_seo_and_missing_noindex() {
     let missing = app.get_text(&format!("/wiki/Nope{}", uniq())).await;
     assert!(missing.contains(r#"content="noindex,follow""#), "없는 위키는 색인 제외");
 
-    // 문서 생성 후 → Article JSON-LD + 색인
-    let u = app.register().await;
+    // 문서 생성 후 → Article JSON-LD + 색인 (작성은 관리자/우수회원 이상, D-047)
+    let u = app.register_admin().await;
     let title = format!("WikiSEO{}", uniq());
     let csrf = app.csrf(&u.client, &format!("/wiki/{title}/edit")).await;
     let res = u

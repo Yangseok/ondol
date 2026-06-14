@@ -3,11 +3,16 @@
 {% block content %}
 <div class="wiki-head">
   <h1>📚 위키</h1>
-  <form method="get" action="/wiki/go" class="wiki-go" onsubmit="event.preventDefault(); var t=this.title.value.trim(); if(t) location.href='/wiki/'+encodeURIComponent(t);">
-    <input type="text" name="title" placeholder="문서 제목으로 이동/생성" required>
+  <form class="wiki-go" onsubmit="event.preventDefault(); var t=this.title.value.trim(); if(t) location.href='/wiki/'+encodeURIComponent(t);">
+    <input type="text" name="title" placeholder="문서 제목 입력" required>
     <button type="submit" class="btn">이동</button>
+    {% if can_edit %}
+    <button type="button" class="btn btn-primary"
+            onclick="var t=this.form.title.value.trim(); if(t){location.href='/wiki/'+encodeURIComponent(t)+'/edit';}else{this.form.title.focus();}">✏ 새 문서 작성</button>
+    {% endif %}
   </form>
 </div>
+{% if not can_edit and not user %}<p class="desc">문서를 작성하려면 <a href="/login">로그인</a>하세요.</p>{% endif %}
 
 <div class="wiki-layout">
   <section class="wiki-recent">

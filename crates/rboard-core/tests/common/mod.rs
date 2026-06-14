@@ -99,9 +99,11 @@ pub fn solve_captcha(html: &str) -> String {
 impl TestApp {
     /// 서버를 임의 포트에 띄운다. DB 접속 불가면 None(테스트 skip).
     pub async fn spawn() -> Option<TestApp> {
+        // 개발 DB와 분리된 전용 테스트 DB를 쓴다 (D-044). 없으면 자동 생성하므로
+        // 별도 셋업 없이 동작한다. TEST_DATABASE_URL로 재정의 가능.
         let database_url = std::env::var("TEST_DATABASE_URL")
-            .or_else(|_| std::env::var("DATABASE_URL"))
-            .unwrap_or_else(|_| "postgres://rboard:rboard@localhost:5432/rboard".to_string());
+            .unwrap_or_else(|_| "postgres://rboard:rboard@localhost:5432/rboard_test".to_string());
+        ensure_test_db(&database_url).await;
 
         let mut opts = ConnectOptions::new(&database_url);
         opts.max_connections(5).sqlx_logging(false);
@@ -135,8 +137,10 @@ impl TestApp {
         }
 
         let root = workspace_root();
-        let tera = rboard_core::tera::Tera::new(&format!("{root}/templates/**/*.html"))
+        let mut tera = rboard_core::tera::Tera::new(&format!("{root}/templates/**/*.html"))
             .expect("템플릿 로드 실패");
+        // run()과 동일한 커스텀 필터(level_label 등) 등록 (D-046)
+        rboard_core::register_template_filters(&mut tera);
         let upload_dir = std::env::temp_dir()
             .join(format!("rboard-test-{}", uniq()))
             .to_string_lossy()
@@ -264,6 +268,18 @@ impl TestApp {
         u
     }
 
+    /// 회원가입 후 특정 레벨로 올린 사용자(비관리자). 위키 작성/편집 레벨 테스트용.
+    pub async fn register_level(&self, level: i64) -> User {
+        let u = self.register().await;
+        rboard_core::sqlx::query("UPDATE users SET level = $1 WHERE username = $2")
+            .bind(level)
+            .bind(&u.username)
+            .execute(&self.pool)
+            .await
+            .expect("레벨 변경 실패");
+        u
+    }
+
     /// 전용 게시판 생성(직접 INSERT) — 레벨을 명시. slug 반환.
     pub async fn create_board_levels(&self, write: i64, read: i64, list: i64) -> String {
         let slug = format!("b{}", uniq());
@@ -342,6 +358,25 @@ impl TestApp {
 
     pub async fn set_setting(&self, key: &str, value: &str) {
         sql_set(&self.pool, key, value).await;
+    }
+}
+
+/// 전용 테스트 DB가 없으면 생성한다 (D-044) — 개발 DB 오염 방지.
+/// 관리용 `postgres` DB에 접속해 `CREATE DATABASE`를 시도하고, 이미 있으면(또는 접속 불가면) 조용히 넘어간다.
+async fn ensure_test_db(url: &str) {
+    use rboard_core::sqlx::Connection;
+    let Some((base, db)) = url.rsplit_once('/') else { return };
+    let db = db.split('?').next().unwrap_or(db);
+    if db.is_empty() || db == "postgres" {
+        return;
+    }
+    let admin_url = format!("{base}/postgres");
+    if let Ok(mut conn) = rboard_core::sqlx::postgres::PgConnection::connect(&admin_url).await {
+        // CREATE DATABASE에는 IF NOT EXISTS가 없으므로 중복 오류는 무시한다
+        let _ = rboard_core::sqlx::query(&format!("CREATE DATABASE \"{db}\""))
+            .execute(&mut conn)
+            .await;
+        let _ = conn.close().await;
     }
 }
 

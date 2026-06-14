@@ -17,7 +17,7 @@
       <label>레벨 (1~10){% if member.is_admin %} — 관리자는 항상 10으로 취급{% endif %}
         <select name="level">
           {% for l in range(start=1, end=11) %}
-          <option value="{{ l }}" {% if member.level == l %}selected{% endif %}>Lv.{{ l }}</option>
+          <option value="{{ l }}" {% if member.level == l %}selected{% endif %}>{{ l | level_label }}</option>
           {% endfor %}
         </select>
       </label>

@@ -2,8 +2,9 @@
 {% block title %}{{ title }} 편집{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>{{ title }} — 편집</h1>
+<h1>{{ title }} — {% if exists %}편집{% else %}새 문서 작성{% endif %}</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if approval %}<p class="desc">ℹ 이 편집은 <strong>관리자 승인 후</strong> 문서에 반영됩니다.</p>{% endif %}
 
 <link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
 
@@ -17,7 +18,7 @@
   </label>
   <p class="desc">다른 문서로 링크하려면 <code>[[문서 제목]]</code> 또는 <code>[[문서 제목|표시 텍스트]]</code> 를 입력하세요.</p>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">저장</button>
+    <button type="submit" class="btn btn-primary">{% if exists %}저장{% else %}문서 등록{% endif %}</button>
     <a href="/wiki/{{ title }}" class="btn">취소</a>
   </div>
 </form>

@@ -167,6 +167,13 @@ pub struct SettingsForm {
     pub google_site_verification: String,
     #[serde(default)]
     pub naver_site_verification: String,
+    /// 위키 접근제어 (D-047)
+    #[serde(default)]
+    pub wiki_create_level: String,
+    #[serde(default)]
+    pub wiki_edit_level: String,
+    #[serde(default)]
+    pub wiki_require_approval: Option<String>,
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -1002,6 +1009,11 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
     ctx.insert("op_shop_free_ship", &super::setting_value(&state, "shop_free_ship_threshold", "0").await?);
     ctx.insert("op_google_verify", &super::setting_value(&state, "google_site_verification", "").await?);
     ctx.insert("op_naver_verify", &super::setting_value(&state, "naver_site_verification", "").await?);
+    // 위키 권한 (D-047) — 등급 드롭다운(D-046)
+    ctx.insert("tiers", &crate::permissions::TIERS);
+    ctx.insert("op_wiki_create_level", &super::setting_value(&state, "wiki_create_level", "5").await?.parse::<i64>().unwrap_or(5));
+    ctx.insert("op_wiki_edit_level", &super::setting_value(&state, "wiki_edit_level", "2").await?.parse::<i64>().unwrap_or(2));
+    ctx.insert("op_wiki_approval", &(super::setting_value(&state, "wiki_require_approval", "0").await? == "1"));
     Ok(render(&state, "admin/settings.html", &ctx)?.into_response())
 }
 
@@ -1068,6 +1080,12 @@ pub async fn settings_update(
     // 검색엔진 사이트 인증 (D-041)
     upsert(&state, "google_site_verification", form.google_site_verification.trim()).await?;
     upsert(&state, "naver_site_verification", form.naver_site_verification.trim()).await?;
+    // 위키 접근제어 (D-047)
+    let wc = form.wiki_create_level.trim().parse::<i64>().unwrap_or(5).clamp(1, 10);
+    upsert(&state, "wiki_create_level", &wc.to_string()).await?;
+    let we = form.wiki_edit_level.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
+    upsert(&state, "wiki_edit_level", &we.to_string()).await?;
+    upsert(&state, "wiki_require_approval", if form.wiki_require_approval.is_some() { "1" } else { "0" }).await?;
     Ok(Redirect::to("/admin/settings"))
 }
 

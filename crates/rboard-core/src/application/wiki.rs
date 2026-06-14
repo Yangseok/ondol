@@ -16,6 +16,8 @@ pub struct WikiPage {
     pub title: String,
     pub content: String,
     pub updated_at: DateTime<Utc>,
+    /// 문서별 보호 — true면 관리자만 편집 (D-047)
+    pub is_locked: bool,
 }
 
 /// 조회 결과: 문서 + 위키링크가 앵커로 치환된 렌더 HTML
@@ -125,7 +127,7 @@ mod tests {
     }
 
     fn page(content: &str) -> WikiPage {
-        WikiPage { id: 1, title: "홈".into(), content: content.into(), updated_at: Utc::now() }
+        WikiPage { id: 1, title: "홈".into(), content: content.into(), updated_at: Utc::now(), is_locked: false }
     }
 
     #[tokio::test]

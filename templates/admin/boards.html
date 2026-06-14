@@ -16,7 +16,7 @@
       <td>{{ b.name }}</td>
       <td>{% if b.group_name %}{{ b.group_name }}{% else %}-{% endif %}</td>
       <td>{{ b.skin }}</td>
-      <td>Lv.{{ b.write_level }}</td>
+      <td>{{ b.write_level | level_label }}</td>
       <td>{% if b.manager_name %}{{ b.manager_name }}{% else %}-{% endif %}</td>
       <td class="num">{{ b.post_count }}</td>
       <td class="actions">

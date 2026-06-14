@@ -23,12 +23,13 @@ struct PageRow {
     title: String,
     content: String,
     updated_at: DateTime<Utc>,
+    is_locked: bool,
 }
 
 impl WikiRepository for SqlxWikiRepository {
     async fn get(&self, title: &str) -> anyhow::Result<Option<WikiPage>> {
         let row: Option<PageRow> = sqlx::query_as(
-            "SELECT id, title, content, updated_at FROM wiki_pages WHERE title = $1",
+            "SELECT id, title, content, updated_at, is_locked FROM wiki_pages WHERE title = $1",
         )
         .bind(title)
         .fetch_optional(&self.pool)
@@ -38,6 +39,7 @@ impl WikiRepository for SqlxWikiRepository {
             title: r.title,
             content: r.content,
             updated_at: r.updated_at,
+            is_locked: r.is_locked,
         }))
     }
 

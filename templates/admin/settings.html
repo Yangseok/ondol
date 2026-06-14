@@ -17,6 +17,22 @@
     </select>
   </label>
 
+  <h2>위키 권한</h2>
+  <label>새 문서 작성 권한
+    <select name="wiki_create_level">
+      {% for t in tiers %}<option value="{{ t.0 }}" {% if t.0 == op_wiki_create_level %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>기존 문서 편집 권한
+    <select name="wiki_edit_level">
+      {% for t in tiers %}<option value="{{ t.0 }}" {% if t.0 == op_wiki_edit_level %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="checkbox">
+    <input type="checkbox" name="wiki_require_approval" value="1" {% if op_wiki_approval %}checked{% endif %}>
+    비관리자의 기존 문서 편집을 <strong>관리자 승인 후</strong> 반영 (승인 큐: 관리자 → 위키)
+  </label>
+
   <h2>SEO / 검색엔진</h2>
   <label>Google 사이트 인증 코드 (Search Console — <code>google-site-verification</code> 값만)
     <input type="text" name="google_site_verification" value="{{ op_google_verify }}" placeholder="예: abcd1234... (메타태그의 content 값)">

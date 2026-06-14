@@ -21,14 +21,60 @@ fn service(state: &AppState) -> WikiService<SqlxWikiRepository> {
     WikiService::new(SqlxWikiRepository::new(state.pool.clone()))
 }
 
-/// 편집 가능 여부: 관리자 또는 레벨 ≥ wiki_edit_level (기본 2 = 회원)
-async fn can_edit(state: &AppState, user: &Option<CurrentUser>) -> Result<bool> {
-    let Some(u) = user else { return Ok(false) };
-    if u.is_admin {
+// ----- 위키 접근제어 (D-047): 작성/편집 레벨 분리 + 문서 잠금 + 승인 -----
+
+fn is_admin(user: &Option<CurrentUser>) -> bool {
+    user.as_ref().map(|u| u.is_admin).unwrap_or(false)
+}
+fn user_level(user: &Option<CurrentUser>) -> i64 {
+    user.as_ref().map(|u| u.level).unwrap_or(1)
+}
+
+/// (새 문서 작성 레벨, 기존 문서 편집 레벨)
+async fn wiki_levels(state: &AppState) -> Result<(i64, i64)> {
+    let create = setting_value(state, "wiki_create_level", "5").await?.parse().unwrap_or(5);
+    let edit = setting_value(state, "wiki_edit_level", "2").await?.parse().unwrap_or(2);
+    Ok((create, edit))
+}
+
+/// 새 문서를 만들 수 있는가 (작성 레벨)
+async fn can_create(state: &AppState, user: &Option<CurrentUser>) -> Result<bool> {
+    if is_admin(user) {
         return Ok(true);
     }
-    let level: i64 = setting_value(state, "wiki_edit_level", "2").await?.parse().unwrap_or(2);
-    Ok(u.level >= level)
+    let (create, _) = wiki_levels(state).await?;
+    Ok(user_level(user) >= create)
+}
+
+/// 특정 문서를 저장할 수 있는가 — 잠금/존재여부/레벨 종합.
+/// 잠긴 문서는 관리자만, 그 외엔 기존=편집레벨 / 신규=작성레벨.
+async fn may_save(
+    state: &AppState,
+    user: &Option<CurrentUser>,
+    exists: bool,
+    is_locked: bool,
+) -> Result<bool> {
+    if is_admin(user) {
+        return Ok(true);
+    }
+    if is_locked {
+        return Ok(false);
+    }
+    let (create, edit) = wiki_levels(state).await?;
+    Ok(user_level(user) >= if exists { edit } else { create })
+}
+
+async fn approval_required(state: &AppState) -> Result<bool> {
+    Ok(setting_value(state, "wiki_require_approval", "0").await? == "1")
+}
+
+/// 문서 잠금 상태 조회 (없으면 false)
+async fn page_locked(state: &AppState, title: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, bool>("SELECT is_locked FROM wiki_pages WHERE title = $1")
+        .bind(title)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or(false))
 }
 
 /// GET /wiki — 최근 변경 + 문서 목록
@@ -58,7 +104,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Re
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("recent", &recent);
     ctx.insert("titles", &titles);
-    ctx.insert("can_edit", &can_edit(&state, &user).await?);
+    ctx.insert("can_edit", &can_create(&state, &user).await?);
     // SEO (D-042): 위키 인덱스 canonical
     ctx.insert("og_title", "위키");
     ctx.insert("og_url", &format!("{}/wiki", state.config.site_url));
@@ -70,15 +116,21 @@ pub async fn view(
     State(state): State<AppState>,
     session: Session,
     Path(title): Path<String>,
+    axum::extract::Query(params): axum::extract::Query<ViewParams>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     let title = normalize_title(&title);
-    let editable = can_edit(&state, &user).await?;
 
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("title", &title);
-    ctx.insert("can_edit", &editable);
     ctx.insert("site_url", &state.config.site_url);
+    ctx.insert("can_lock", &is_admin(&user)); // 관리자는 잠금/해제 가능
+    if params.error.as_deref() == Some("locked") {
+        ctx.insert("notice_error", "잠긴 문서는 관리자만 편집할 수 있습니다.");
+    }
+    if params.pending.is_some() {
+        ctx.insert("notice", "편집이 관리자 승인 대기로 접수되었습니다. 승인되면 반영됩니다.");
+    }
 
     // SEO (D-041): OG/Twitter 공용 메타. 위키는 대표 이미지가 없어 image는 비움.
     let canonical = format!("{}/wiki/{}", state.config.site_url, title);
@@ -120,16 +172,27 @@ pub async fn view(
                 ],
             });
             ctx.insert("jsonld", &crate::seo::ld_json(&graph));
+            let locked = rendered.page.is_locked;
+            ctx.insert("is_locked", &locked);
             ctx.insert("page", &rendered.page);
             ctx.insert("content_html", &rendered.html);
             ctx.insert("backlinks", &backlinks);
             ctx.insert("exists", &true);
+            ctx.insert("can_edit", &may_save(&state, &user, true, locked).await?);
         }
         None => {
             ctx.insert("exists", &false);
+            ctx.insert("is_locked", &false);
+            ctx.insert("can_edit", &can_create(&state, &user).await?);
         }
     }
     Ok(render(&state, "wiki/view.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ViewParams {
+    pub error: Option<String>,
+    pub pending: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,18 +208,27 @@ pub async fn edit_form(
     axum::extract::Query(params): axum::extract::Query<EditFormParams>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    if !can_edit(&state, &user).await? {
-        return Ok(Redirect::to("/login").into_response());
-    }
     let title = normalize_title(&title);
-    let existing: Option<String> =
-        sqlx::query_scalar("SELECT content FROM wiki_pages WHERE title = $1")
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT content, is_locked FROM wiki_pages WHERE title = $1")
             .bind(&title)
             .fetch_optional(&state.pool)
             .await?;
+    let exists = row.is_some();
+    let locked = row.as_ref().map(|r| r.1).unwrap_or(false);
+    if !may_save(&state, &user, exists, locked).await? {
+        // 잠긴 문서는 안내, 그 외엔 로그인/권한 부족
+        if locked && !is_admin(&user) {
+            return Ok(Redirect::to(&format!("/wiki/{}?error=locked", urlencode(&title))).into_response());
+        }
+        return Ok(Redirect::to("/login").into_response());
+    }
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("title", &title);
-    ctx.insert("content", &existing.unwrap_or_default());
+    ctx.insert("exists", &exists);
+    ctx.insert("content", &row.map(|r| r.0).unwrap_or_default());
+    // 비관리자의 기존 문서 편집이 승인 대기로 가는 경우 안내
+    ctx.insert("approval", &(exists && !is_admin(&user) && approval_required(&state).await?));
     if params.error.as_deref() == Some("banned") {
         ctx.insert("error", "금지어가 포함되어 저장할 수 없습니다.");
     }
@@ -178,10 +250,20 @@ pub async fn edit(
     Form(form): Form<EditForm>,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    if !can_edit(&state, &user).await? {
+    let title = normalize_title(&title);
+    let row: Option<(i64, bool)> =
+        sqlx::query_as("SELECT id, is_locked FROM wiki_pages WHERE title = $1")
+            .bind(&title)
+            .fetch_optional(&state.pool)
+            .await?;
+    let exists = row.is_some();
+    let locked = row.as_ref().map(|r| r.1).unwrap_or(false);
+    if !may_save(&state, &user, exists, locked).await? {
+        if locked && !is_admin(&user) {
+            return Ok(Redirect::to(&format!("/wiki/{}?error=locked", urlencode(&title))));
+        }
         return Ok(Redirect::to("/login"));
     }
-    let title = normalize_title(&title);
     let content = super::post::sanitize_html(form.content.trim());
 
     // 금지어 (D-021)
@@ -191,6 +273,28 @@ pub async fn edit(
     }
 
     let editor_name = user.as_ref().map(|u| u.nickname.clone()).unwrap_or_default();
+
+    // 승인 워크플로 (D-047): 비관리자의 기존 문서 편집은 대기 리비전으로 접수(본문 미반영).
+    // 새 문서 작성은 작성 레벨(기본 우수회원)로 이미 제한되므로 즉시 반영한다.
+    if exists && !is_admin(&user) && approval_required(&state).await? {
+        if content.trim().is_empty() {
+            return Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))));
+        }
+        let page_id = row.expect("exists").0;
+        sqlx::query(
+            r#"INSERT INTO wiki_revisions (page_id, content, editor_id, editor_name, comment, pending)
+               VALUES ($1, $2, $3, $4, $5, true)"#,
+        )
+        .bind(page_id)
+        .bind(&content)
+        .bind(user.as_ref().map(|u| u.id))
+        .bind(&editor_name)
+        .bind(form.comment.trim().chars().take(200).collect::<String>())
+        .execute(&state.pool)
+        .await?;
+        return Ok(Redirect::to(&format!("/wiki/{}?pending=1", urlencode(&title))));
+    }
+
     let request = SaveRequest {
         title: title.clone(),
         content,
@@ -204,6 +308,24 @@ pub async fn edit(
             Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))))
         }
     }
+}
+
+/// POST /wiki/{title}/lock — 문서 보호 토글 (관리자 전용, D-047)
+pub async fn toggle_lock(
+    State(state): State<AppState>,
+    session: Session,
+    Path(title): Path<String>,
+) -> Result<Redirect> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_admin(&user) {
+        return Ok(Redirect::to("/wiki"));
+    }
+    let title = normalize_title(&title);
+    sqlx::query("UPDATE wiki_pages SET is_locked = NOT is_locked WHERE title = $1")
+        .bind(&title)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title))))
 }
 
 /// GET /wiki/{title}/history — 편집 이력
@@ -234,7 +356,7 @@ pub async fn history(
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("title", &title);
     ctx.insert("revisions", &revs);
-    ctx.insert("can_edit", &can_edit(&state, &user).await?);
+    ctx.insert("can_edit", &may_save(&state, &user, true, page_locked(&state, &title).await?).await?);
     Ok(render(&state, "wiki/history.html", &ctx)?.into_response())
 }
 
@@ -272,7 +394,7 @@ pub async fn revision(
     ctx.insert("content_html", &rev.content);
     ctx.insert("editor_name", &rev.editor_name);
     ctx.insert("created_at", &rev.created_at);
-    ctx.insert("can_edit", &can_edit(&state, &user).await?);
+    ctx.insert("can_edit", &may_save(&state, &user, true, page_locked(&state, &title).await?).await?);
     Ok(render(&state, "wiki/revision.html", &ctx)?.into_response())
 }
 
@@ -283,10 +405,10 @@ pub async fn revert(
     Path((title, rev_id)): Path<(String, i64)>,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    if !can_edit(&state, &user).await? {
+    let title = normalize_title(&title);
+    if !may_save(&state, &user, true, page_locked(&state, &title).await?).await? {
         return Ok(Redirect::to("/login"));
     }
-    let title = normalize_title(&title);
     let content: Option<String> = sqlx::query_scalar(
         r#"SELECT r.content FROM wiki_revisions r JOIN wiki_pages p ON p.id = r.page_id
            WHERE r.id = $1 AND p.title = $2"#,
@@ -308,6 +430,85 @@ pub async fn revert(
             .await?;
     }
     Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title))))
+}
+
+// ----- 관리자 승인 큐 (D-047) -----
+
+/// GET /admin/wiki — 승인 대기 편집 + 잠긴 문서 (관리자 전용)
+pub async fn admin_queue(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_admin(&user) {
+        return Ok(Redirect::to("/").into_response());
+    }
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Pending {
+        id: i64,
+        title: String,
+        editor_name: String,
+        comment: String,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    let pending: Vec<Pending> = sqlx::query_as(
+        r#"SELECT r.id, p.title, r.editor_name, r.comment, r.created_at
+           FROM wiki_revisions r JOIN wiki_pages p ON p.id = r.page_id
+           WHERE r.pending ORDER BY r.id DESC LIMIT 200"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let locked: Vec<String> =
+        sqlx::query_scalar("SELECT title FROM wiki_pages WHERE is_locked ORDER BY title")
+            .fetch_all(&state.pool)
+            .await?;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("pending", &pending);
+    ctx.insert("locked", &locked);
+    Ok(render(&state, "admin/wiki.html", &ctx)?.into_response())
+}
+
+/// POST /admin/wiki/rev/{id}/approve — 대기 편집을 본문에 반영
+pub async fn approve(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_admin(&user) {
+        return Ok(Redirect::to("/"));
+    }
+    let row: Option<(i64, String)> =
+        sqlx::query_as("SELECT page_id, content FROM wiki_revisions WHERE id = $1 AND pending")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if let Some((page_id, content)) = row {
+        sqlx::query("UPDATE wiki_pages SET content = $1, updated_at = now() WHERE id = $2")
+            .bind(&content)
+            .bind(page_id)
+            .execute(&state.pool)
+            .await?;
+        sqlx::query("UPDATE wiki_revisions SET pending = false WHERE id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/wiki"))
+}
+
+/// POST /admin/wiki/rev/{id}/reject — 대기 편집 폐기
+pub async fn reject(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_admin(&user) {
+        return Ok(Redirect::to("/"));
+    }
+    sqlx::query("DELETE FROM wiki_revisions WHERE id = $1 AND pending")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to("/admin/wiki"))
 }
 
 /// 리다이렉트 Location용 경로 세그먼트 인코딩

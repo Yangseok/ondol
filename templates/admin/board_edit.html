@@ -25,31 +25,31 @@
       <option value="blog" {% if board.skin == "blog" %}selected{% endif %}>블로그</option>
     </select>
   </label>
-  <h2>권한 레벨 (1=비회원 포함, 2=일반회원, 10=관리자)</h2>
+  <h2>권한 등급 (누구나=비회원 포함 · 회원 · 우수회원 · 운영진 · 관리자)</h2>
   <div class="level-grid">
     <label>목록 보기
       <select name="list_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.list_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.list_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
       </select>
     </label>
     <label>글 읽기
       <select name="read_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.read_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.read_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
       </select>
     </label>
     <label>글 쓰기
       <select name="write_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.write_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.write_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
       </select>
     </label>
     <label>댓글 쓰기
       <select name="comment_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.comment_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.comment_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
       </select>
     </label>
     <label>다운로드
       <select name="download_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.download_level == l %}selected{% endif %}>Lv.{{ l }}</option>{% endfor %}
+        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.download_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
       </select>
     </label>
   </div>

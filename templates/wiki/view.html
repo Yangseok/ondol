@@ -4,13 +4,22 @@
 {% block robots %}{% if exists %}index,follow{% else %}noindex,follow{% endif %}{% endblock robots %}
 {% block content %}
 <div class="wiki-head">
-  <h1 class="wiki-title">{{ title }}</h1>
+  <h1 class="wiki-title">{% if is_locked %}🔒 {% endif %}{{ title }}</h1>
   <div class="wiki-actions">
     <a href="/wiki" class="btn">📚 위키 홈</a>
     {% if exists %}<a href="/wiki/{{ title }}/history" class="btn">📜 역사</a>{% endif %}
     {% if can_edit %}<a href="/wiki/{{ title }}/edit" class="btn btn-primary">{% if exists %}편집{% else %}새로 만들기{% endif %}</a>{% endif %}
+    {% if can_lock and exists %}
+    <form method="post" action="/wiki/{{ title }}/lock" class="inline">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-sm">{% if is_locked %}🔓 잠금 해제{% else %}🔒 문서 잠금{% endif %}</button>
+    </form>
+    {% endif %}
   </div>
 </div>
+{% if notice %}<p class="success">{{ notice }}</p>{% endif %}
+{% if notice_error %}<p class="error">{{ notice_error }}</p>{% endif %}
+{% if is_locked %}<p class="desc">🔒 보호된 문서입니다 — 관리자만 편집할 수 있습니다.</p>{% endif %}
 
 {% if exists %}
 <article class="wiki-content post-content">{{ content_html | safe }}</article>

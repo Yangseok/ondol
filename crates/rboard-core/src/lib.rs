@@ -25,6 +25,7 @@ pub mod handlers;
 pub mod infrastructure;
 pub mod mail;
 pub mod maintenance;
+pub mod permissions;
 pub mod points;
 pub mod security;
 pub mod seo;
@@ -94,8 +95,22 @@ impl SiteHooks for DefaultSite {}
 /// 템플릿 로드 (D-031): 코어 템플릿(TEMPLATE_DIR)을 먼저 읽고,
 /// SITE_TEMPLATE_DIR이 있으면 같은 이름의 템플릿을 사이트 것으로 덮어쓴다(오버레이).
 /// 파생 사이트는 바꾸고 싶은 템플릿 파일만 사이트 디렉터리에 두면 된다.
+/// 커스텀 Tera 필터 등록 (D-046) — run()과 통합 테스트 하네스가 공유한다.
+/// 새 필터는 여기에 모아 양쪽에서 동일하게 동작하게 한다.
+pub fn register_template_filters(tera: &mut Tera) {
+    // {{ level | level_label }} → "회원" 등 권한 등급 이름
+    tera.register_filter(
+        "level_label",
+        |v: &tera::Value, _: &std::collections::HashMap<String, tera::Value>| {
+            let n = v.as_i64().unwrap_or(0);
+            Ok(tera::Value::String(permissions::level_label(n)))
+        },
+    );
+}
+
 fn build_tera(config: &config::Config) -> anyhow::Result<Tera> {
     let mut tera = Tera::new(&format!("{}/**/*.html", config.template_dir))?;
+    register_template_filters(&mut tera);
     if let Some(site_dir) = &config.site_template_dir {
         let base = std::path::Path::new(site_dir);
         let mut files: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
@@ -351,6 +366,7 @@ fn core_router() -> Router<AppState> {
         .route("/wiki/{title}/history", get(handlers::wiki::history))
         .route("/wiki/{title}/rev/{id}", get(handlers::wiki::revision))
         .route("/wiki/{title}/revert/{id}", post(handlers::wiki::revert))
+        .route("/wiki/{title}/lock", post(handlers::wiki::toggle_lock))
         .route(
             "/board/{slug}/write",
             get(handlers::post::write_form).post(handlers::post::write),
@@ -467,6 +483,10 @@ fn core_router() -> Router<AppState> {
             "/admin/waf",
             get(handlers::admin::waf_page).post(handlers::admin::waf_update),
         )
+        // 위키 승인 큐 (D-047)
+        .route("/admin/wiki", get(handlers::wiki::admin_queue))
+        .route("/admin/wiki/rev/{id}/approve", post(handlers::wiki::approve))
+        .route("/admin/wiki/rev/{id}/reject", post(handlers::wiki::reject))
         .route(
             "/admin/mail",
             get(handlers::admin::mail_form).post(handlers::admin::mail_send),

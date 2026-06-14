@@ -69,6 +69,7 @@ src/
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   security.rs      CSRF·IP가드·캡차 + WAF(waf_guard/RateLimiter, D-040) 미들웨어 (D-016/D-021)
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
+  permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
@@ -129,7 +130,7 @@ docker-compose.yml 개발용 PostgreSQL 16
 
 posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021), reply_root/reply_depth (D-022), **is_draft** (D-023), **summary/cover_image** (블로그 스킨, D-037).
 - `post_tags` (post_id FK, tag, PK(post_id,tag)) — 블로그 태그 (D-037). 태그 페이지 `/board/{slug}/tag/{tag}`
-- `wiki_pages` (title UNIQUE, content, updated_at) / `wiki_revisions` (page_id FK, content, editor_id/name, comment) — 위키 (D-038). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id}), `[[위키링크]]`
+- `wiki_pages` (title UNIQUE, content, updated_at, **is_locked**) / `wiki_revisions` (page_id FK, content, editor_id/name, comment, **pending**) — 위키 (D-038/D-047). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id} /lock), `[[위키링크]]`. 접근제어: 작성/편집 레벨 분리(`wiki_create_level`/`wiki_edit_level`)·문서 잠금·승인 큐(`/admin/wiki`)
 - `waf_events` (ip, user_agent, path, rule, action, created_at) — WAF 차단 로그 (D-040). 규칙은 `site_settings`(`waf_ua_block`/`waf_honeypots`/`waf_rate_limit`), 관리 `/admin/waf`
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
@@ -154,7 +155,8 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 
 ## 권한 모델 (D-019: 레벨 기반)
 
-- **레벨**: 비로그인=1, 가입 기본=2, 관리자=항상 10 (`users.level`, `CurrentUser.level`이 실효값)
+- **레벨**: 비로그인=1, 가입 기본=2, 관리자=항상 10 (`users.level`, `CurrentUser.level`이 실효값). 숫자가 엔진, 관리 UI는 등급 이름 표시 (D-046: `permissions::TIERS`/`level_label` — 누구나/회원/우수회원/운영진/관리자)
+- **위키 (D-047)**: 작성(새 문서)=`wiki_create_level`(기본 5) ≥ 편집(기존)=`wiki_edit_level`(기본 2). 문서 잠금(`is_locked`)은 관리자 전용. `wiki_require_approval` 시 비관리자의 기존 편집은 승인 큐(`/admin/wiki`) 경유
 - **비회원 작성** (D-021): write/comment_level이 1인 게시판은 비회원도 작성 가능 (캡차+이름/비밀번호). 작성자 조인은 반드시 LEFT JOIN + `COALESCE(u.nickname, x.guest_name || ' (손님)')`
 - **차단**: is_blocked 회원은 로그인 거부+세션 무력화. banned_ips는 전체 403, admin_ips는 /admin 한정 허용 목록
 - **게시판별 필요 레벨**: `boards.{list,read,write,comment,download}_level` — 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터

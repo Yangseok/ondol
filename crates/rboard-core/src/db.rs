@@ -201,6 +201,10 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_wiki_rev_page ON wiki_revisions(page_id, id DESC);
+        -- 위키 접근제어 (D-047): 문서별 보호(잠금) + 승인 대기 리비전
+        ALTER TABLE wiki_pages ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT FALSE;
+        ALTER TABLE wiki_revisions ADD COLUMN IF NOT EXISTS pending BOOLEAN NOT NULL DEFAULT FALSE;
+        CREATE INDEX IF NOT EXISTS idx_wiki_rev_pending ON wiki_revisions(pending) WHERE pending;
         -- WAF 차단 로그 (D-040): 경량 인프로세스 WAF가 차단한 요청 기록
         CREATE TABLE IF NOT EXISTS waf_events (
             id BIGSERIAL PRIMARY KEY,
@@ -498,6 +502,25 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         }
     }
 
+    // 위키 메뉴 1회 보강 (D-045): 위키(D-038)는 초기 메뉴 시드 이후 추가돼 진입점이 없었다.
+    // 기존 설치/파생 사이트에도 한 번만 추가하고 플래그를 남겨, 관리자가 이후 삭제해도 되살리지 않는다.
+    if site_settings::Entity::find_by_id("seeded_wiki_menu".to_string()).one(db).await?.is_none() {
+        menus::ActiveModel {
+            title: Set("위키".to_string()),
+            url: Set("/wiki".to_string()),
+            sort_order: Set(5),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+        site_settings::ActiveModel {
+            key: Set("seeded_wiki_menu".to_string()),
+            value: Set("1".to_string()),
+        }
+        .insert(db)
+        .await?;
+    }
+
     // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다
     if crate::entities::pages::Entity::find().count(db).await? == 0 {
         for (slug, title, content) in [
@@ -535,6 +558,10 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         // SEO (D-041): 검색엔진 사이트 인증 — 기본 빈값(관리자가 /admin/settings에서 입력)
         ("google_site_verification", ""),
         ("naver_site_verification", ""),
+        // 위키 접근제어 (D-047): 작성(새 문서)은 우수회원(5), 편집(기존)은 회원(2), 승인 비활성
+        ("wiki_create_level", "5"),
+        ("wiki_edit_level", "2"),
+        ("wiki_require_approval", "0"),
     ] {
         if site_settings::Entity::find_by_id(key.to_string()).one(db).await?.is_none() {
             site_settings::ActiveModel {
