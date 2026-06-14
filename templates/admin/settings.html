@@ -17,6 +17,14 @@
     </select>
   </label>
 
+  <h2>SEO / 검색엔진</h2>
+  <label>Google 사이트 인증 코드 (Search Console — <code>google-site-verification</code> 값만)
+    <input type="text" name="google_site_verification" value="{{ op_google_verify }}" placeholder="예: abcd1234... (메타태그의 content 값)">
+  </label>
+  <label>네이버 사이트 인증 코드 (서치어드바이저 — <code>naver-site-verification</code> 값만)
+    <input type="text" name="naver_site_verification" value="{{ op_naver_verify }}">
+  </label>
+
   <h2>운영 / 스팸 방어</h2>
   <label>글/댓글 작성 간격 제한 (초, 0=제한 없음 — 도배 방지)
     <input type="number" name="write_interval_sec" min="0" value="{{ op_interval }}">

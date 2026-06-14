@@ -176,6 +176,9 @@ pub async fn list(
     ctx.insert("page", &page);
     ctx.insert("total_pages", &((total_count + PER_PAGE - 1) / PER_PAGE).max(1));
     ctx.insert("cart_count", &cart_count(&state, &owner).await?);
+    // SEO (D-042): 상점 목록 canonical(필터/페이지 무관 정리 URL)
+    ctx.insert("og_title", "상점");
+    ctx.insert("og_url", &format!("{}/shop", state.config.site_url));
     Ok(render(&state, "shop/list.html", &ctx)?.into_response())
 }
 
@@ -296,6 +299,57 @@ pub async fn item(
     if params.msg.as_deref() == Some("review") {
         ctx.insert("message", "후기가 등록되었습니다.");
     }
+    // SEO (D-041): OG/Twitter 공용 메타 + Product/BreadcrumbList JSON-LD
+    let site_url = &state.config.site_url;
+    let canonical = format!("{site_url}/shop/item/{}", product.id);
+    let og_image = if product.image.is_empty() {
+        String::new()
+    } else {
+        format!("{site_url}/uploads/{}", product.image)
+    };
+    ctx.insert("og_title", &product.name);
+    ctx.insert("og_desc", &product.summary);
+    ctx.insert("og_type", "product");
+    ctx.insert("og_url", &canonical);
+    ctx.insert("og_image", &og_image);
+
+    let mut prod = serde_json::json!({
+        "@type": "Product",
+        "name": product.name,
+        "url": canonical,
+        "offers": {
+            "@type": "Offer",
+            "price": product.price,
+            "priceCurrency": "KRW",
+            "url": canonical,
+            "availability": if in_stock { "https://schema.org/InStock" } else { "https://schema.org/OutOfStock" },
+        },
+    });
+    if !product.summary.is_empty() {
+        prod["description"] = product.summary.clone().into();
+    }
+    if !og_image.is_empty() {
+        prod["image"] = og_image.clone().into();
+    }
+    if let Some(avg) = rating_avg {
+        if !reviews.is_empty() {
+            prod["aggregateRating"] = serde_json::json!({
+                "@type": "AggregateRating",
+                "ratingValue": (avg * 10.0).round() / 10.0,
+                "reviewCount": reviews.len(),
+            });
+        }
+    }
+    let breadcrumb = serde_json::json!({
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": "상점", "item": format!("{site_url}/shop") },
+            { "@type": "ListItem", "position": 2, "name": product.name, "item": canonical },
+        ],
+    });
+    let graph = serde_json::json!({ "@context": "https://schema.org", "@graph": [prod, breadcrumb] });
+    ctx.insert("jsonld", &crate::seo::ld_json(&graph));
+
     Ok(render(&state, "shop/item.html", &ctx)?.into_response())
 }
 

@@ -532,6 +532,9 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         ("waf_ua_block", ""),
         ("waf_honeypots", "/wp-login.php,/xmlrpc.php,/.env,/.git/config"),
         ("waf_rate_limit", "0"),
+        // SEO (D-041): 검색엔진 사이트 인증 — 기본 빈값(관리자가 /admin/settings에서 입력)
+        ("google_site_verification", ""),
+        ("naver_site_verification", ""),
     ] {
         if site_settings::Entity::find_by_id(key.to_string()).one(db).await?.is_none() {
             site_settings::ActiveModel {

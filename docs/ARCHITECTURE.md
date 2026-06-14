@@ -24,6 +24,7 @@
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
 | CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |
 | WAF | src/security.rs `waf_guard` (최외곽) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
+| SEO | base.html 중앙 렌더 + seo.rs + 핸들러 og_*/jsonld | OG/Twitter/canonical 전 페이지 자동 + Article/Product/WebSite/Breadcrumb JSON-LD + robots/sitemap + 사적페이지 noindex + 검색엔진 인증 (D-041/D-042) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
 | 비밀번호 | bcrypt | DEFAULT_COST |
 
@@ -67,6 +68,7 @@ src/
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   security.rs      CSRF·IP가드·캡차 + WAF(waf_guard/RateLimiter, D-040) 미들웨어 (D-016/D-021)
+  seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
@@ -82,7 +84,7 @@ src/
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
     page.rs        자유 페이지 보기 (/page/{slug})
     search.rs      통합검색 + 인기검색어 + 강조 (/search)
-    feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml)
+    feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml) / robots.txt (D-041)
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)
     poll.rs        설문 투표 (/poll/{id}/vote)

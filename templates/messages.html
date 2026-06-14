@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}쪽지함{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <h1>쪽지함</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}

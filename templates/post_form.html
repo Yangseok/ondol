@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <h1>{{ board.name }} - {% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}</h1>
 

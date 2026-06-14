@@ -109,6 +109,9 @@ pub struct SiteInfo {
     pub description: String,
     pub footer: String,
     pub theme: String,
+    /// 검색엔진 사이트 인증 메타 (D-041) — 비면 렌더 안 함
+    pub google_verification: String,
+    pub naver_verification: String,
 }
 
 /// 모든 페이지 공통 컨텍스트: 현재 사용자, 메뉴, 테마, 알림 수, CSRF 토큰
@@ -151,9 +154,13 @@ pub async fn page_context(
         description: get("site_description", ""),
         footer: get("footer_text", ""),
         theme: get("theme", "default"),
+        google_verification: get("google_site_verification", ""),
+        naver_verification: get("naver_site_verification", ""),
     };
     ctx.insert("theme", &site.theme);
     ctx.insert("site", &site);
+    // 전역 site_url (D-041) — OG/canonical/JSON-LD에서 절대 URL 구성에 사용
+    ctx.insert("site_url", &state.config.site_url);
 
     let (unread, unread_msg) = match user {
         Some(u) => (

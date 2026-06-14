@@ -62,6 +62,7 @@ pub async fn rss(State(state): State<AppState>, Path(slug): Path<String>) -> Res
 }
 
 pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
+    use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
     let site = &state.config.site_url;
     let mut urls = vec![format!("<url><loc>{site}/</loc></url>")];
 
@@ -78,14 +79,32 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     for (slug,) in &pages {
         urls.push(format!("<url><loc>{site}/page/{slug}</loc></url>"));
     }
-    let posts: Vec<(i64,)> = sqlx::query_as(
-        r#"SELECT p.id FROM posts p JOIN boards b ON b.id = p.board_id
+    // 게시물 — lastmod(수정 또는 작성일)
+    let posts: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
+        r#"SELECT p.id, COALESCE(p.updated_at, p.created_at) FROM posts p JOIN boards b ON b.id = p.board_id
            WHERE b.list_level <= 1 AND NOT p.is_secret AND NOT p.is_draft ORDER BY p.id DESC LIMIT 500"#,
     )
     .fetch_all(&state.pool)
     .await?;
-    for (id,) in &posts {
-        urls.push(format!("<url><loc>{site}/post/{id}</loc></url>"));
+    for (id, dt) in &posts {
+        urls.push(format!("<url><loc>{site}/post/{id}</loc><lastmod>{}</lastmod></url>", dt.format("%Y-%m-%d")));
+    }
+    // 상품 (D-041)
+    let products: Vec<(i64,)> =
+        sqlx::query_as("SELECT id FROM shop_products WHERE is_active ORDER BY id DESC LIMIT 500")
+            .fetch_all(&state.pool)
+            .await?;
+    for (id,) in &products {
+        urls.push(format!("<url><loc>{site}/shop/item/{id}</loc></url>"));
+    }
+    // 위키 — 제목은 퍼센트 인코딩(NON_ALPHANUMERIC이 <>& 등도 인코딩) (D-041)
+    let wikis: Vec<(String, DateTime<Utc>)> =
+        sqlx::query_as("SELECT title, updated_at FROM wiki_pages ORDER BY updated_at DESC LIMIT 500")
+            .fetch_all(&state.pool)
+            .await?;
+    for (title, dt) in &wikis {
+        let enc = utf8_percent_encode(title, NON_ALPHANUMERIC).to_string();
+        urls.push(format!("<url><loc>{site}/wiki/{enc}</loc><lastmod>{}</lastmod></url>", dt.format("%Y-%m-%d")));
     }
 
     let xml = format!(
@@ -93,4 +112,26 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
         urls.join(""),
     );
     Ok(([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], xml).into_response())
+}
+
+/// robots.txt (D-041): 사적/기능성 경로는 크롤링 제외, sitemap 위치 안내
+pub async fn robots(State(state): State<AppState>) -> Response {
+    let site = &state.config.site_url;
+    let body = format!(
+        "User-agent: *\n\
+         Allow: /\n\
+         Disallow: /admin\n\
+         Disallow: /profile\n\
+         Disallow: /messages\n\
+         Disallow: /notifications\n\
+         Disallow: /search\n\
+         Disallow: /shop/cart\n\
+         Disallow: /shop/checkout\n\
+         Disallow: /shop/orders\n\
+         Disallow: /drafts\n\
+         Disallow: /scraps\n\
+         \n\
+         Sitemap: {site}/sitemap.xml\n"
+    );
+    ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response()
 }

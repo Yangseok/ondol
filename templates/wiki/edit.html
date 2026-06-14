@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} 편집{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <h1>{{ title }} — 편집</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}

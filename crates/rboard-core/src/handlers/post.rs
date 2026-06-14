@@ -355,6 +355,12 @@ pub async fn list(
         Some("secret") => ctx.insert("error_msg", "비밀글은 작성자와 관리자만 열람할 수 있습니다."),
         _ => {}
     }
+    // SEO (D-042): 목록은 검색/페이지/카테고리 필터와 무관하게 정리된 URL로 canonical → 중복 색인 방지
+    ctx.insert("og_title", &board.name);
+    if !board.description.is_empty() {
+        ctx.insert("og_desc", &board.description);
+    }
+    ctx.insert("og_url", &format!("{}/board/{}", state.config.site_url, board.slug));
     Ok(render(&state, "board.html", &ctx)?.into_response())
 }
 
@@ -399,6 +405,9 @@ pub async fn tag_list(
     ctx.insert("cat", &"");
     ctx.insert("can_write", &can_write);
     ctx.insert("active_tag", &tag);
+    // SEO (D-042): 태그 목록 canonical
+    ctx.insert("og_title", &format!("{} · {}", tag, board.name));
+    ctx.insert("og_url", &format!("{}/board/{}/tag/{}", state.config.site_url, board.slug, tag));
     Ok(render(&state, "board.html", &ctx)?.into_response())
 }
 
@@ -777,6 +786,43 @@ pub async fn view(
         .await?;
         ctx.insert("related", &related);
     }
+
+    // SEO (D-041): OG/Twitter 공용 메타 + Article/BreadcrumbList JSON-LD
+    let canonical = format!("{}/post/{}", state.config.site_url, post.id);
+    let og_image = crate::seo::abs_url(&state.config.site_url, &post.cover_image);
+    ctx.insert("og_title", &post.title);
+    ctx.insert("og_desc", &post.summary);
+    ctx.insert("og_type", "article");
+    ctx.insert("og_url", &canonical);
+    ctx.insert("og_image", &og_image);
+
+    let mut article = serde_json::json!({
+        "@type": "Article",
+        "headline": post.title,
+        "url": canonical,
+        "mainEntityOfPage": canonical,
+        "datePublished": post.created_at.to_rfc3339(),
+        "author": { "@type": "Person", "name": post.nickname },
+    });
+    if !post.summary.is_empty() {
+        article["description"] = post.summary.clone().into();
+    }
+    if !og_image.is_empty() {
+        article["image"] = og_image.clone().into();
+    }
+    if let Some(u) = post.updated_at {
+        article["dateModified"] = u.to_rfc3339().into();
+    }
+    let breadcrumb = serde_json::json!({
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": board.name,
+              "item": format!("{}/board/{}", state.config.site_url, board.slug) },
+            { "@type": "ListItem", "position": 2, "name": post.title, "item": canonical },
+        ],
+    });
+    let graph = serde_json::json!({ "@context": "https://schema.org", "@graph": [article, breadcrumb] });
+    ctx.insert("jsonld", &crate::seo::ld_json(&graph));
 
     Ok(render(&state, "post_view.html", &ctx)?.into_response())
 }

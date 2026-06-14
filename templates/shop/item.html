@@ -2,12 +2,8 @@
 {% block title %}{{ product.name }}{% endblock title %}
 {% block meta_description %}{{ product.summary }}{% endblock meta_description %}
 {% block head %}
-<meta property="og:title" content="{{ product.name }}">
-<meta property="og:description" content="{{ product.summary }}">
-<meta property="og:type" content="product">
-<meta property="og:url" content="{{ site_url }}/shop/item/{{ product.id }}">
-{% if product.image %}<meta property="og:image" content="{{ site_url }}/uploads/{{ product.image }}">{% endif %}
-<link rel="canonical" href="{{ site_url }}/shop/item/{{ product.id }}">
+<meta property="product:price:amount" content="{{ product.price }}">
+<meta property="product:price:currency" content="KRW">
 {% endblock head %}
 {% block content %}
 <p class="breadcrumb"><a href="/shop">&larr; 상점</a></p>

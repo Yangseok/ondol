@@ -1,12 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock title %}
 {% block meta_description %}위키 문서: {{ title }}{% endblock meta_description %}
-{% block head %}
-<meta property="og:title" content="{{ title }}">
-<meta property="og:type" content="article">
-<meta property="og:url" content="{{ site_url }}/wiki/{{ title }}">
-<link rel="canonical" href="{{ site_url }}/wiki/{{ title }}">
-{% endblock head %}
+{% block robots %}{% if exists %}index,follow{% else %}noindex,follow{% endif %}{% endblock robots %}
 {% block content %}
 <div class="wiki-head">
   <h1 class="wiki-title">{{ title }}</h1>

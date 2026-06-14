@@ -26,7 +26,13 @@ pub async fn view(
     };
     let mut ctx = page_context(&state, &session, &user).await?;
     // SEO 요약: 본문에서 발췌 (D-037)
-    ctx.insert("page_summary", &crate::domain::blog::excerpt(&page.content, 200));
+    let summary = crate::domain::blog::excerpt(&page.content, 200);
+    // SEO (D-042): 자유 페이지도 OG/canonical 적용
+    ctx.insert("og_title", &page.title);
+    ctx.insert("og_desc", &summary);
+    ctx.insert("og_type", "article");
+    ctx.insert("og_url", &format!("{}/page/{}", state.config.site_url, page.slug));
+    ctx.insert("page_summary", &summary);
     ctx.insert("site_url", &state.config.site_url);
     ctx.insert("page", &page);
     Ok(render(&state, "page_view.html", &ctx)?.into_response())

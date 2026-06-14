@@ -1,13 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ page.title }}{% endblock title %}
 {% block meta_description %}{{ page_summary }}{% endblock meta_description %}
-{% block head %}
-<meta property="og:title" content="{{ page.title }}">
-<meta property="og:description" content="{{ page_summary }}">
-<meta property="og:type" content="article">
-<meta property="og:url" content="{{ site_url }}/page/{{ page.slug }}">
-<link rel="canonical" href="{{ site_url }}/page/{{ page.slug }}">
-{% endblock head %}
 {% block content %}
 <article class="post">
   <h1>{{ page.title }}</h1>

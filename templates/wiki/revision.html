@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }} (r{{ rev_id }}){% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <div class="wiki-head">
   <h1>{{ title }} <span class="rev-badge">r{{ rev_id }}</span></h1>

@@ -422,6 +422,36 @@
 - **검증**: 단위 10(도메인 9: 파싱·UA·허니팟·레이트경계·면제 + RateLimiter 1) + 통합 5(기본 허니팟 차단+로그, 악성 UA 차단/정상 통과, 관리자 규칙 편집 즉시 반영, 비관리자 차단, 정상 요청 통과). 단위 127 / 통합 67.
 - **대안**: 모델 A 단독(외부 WAF 전제) — 외부 WAF 없는 파생 사이트가 무방비라 기각. SiteHooks `waf_rules()` 훅 — 미들웨어가 SiteHooks를 못 보므로 상태 주입 복잡, 설정(`site_settings`) 주도로 충분해 보류. governor/dashmap 크레이트 — 의존성 최소화(D-026) 위해 std `Mutex<HashMap>`로 충분.
 
+## D-041: SEO 강화 (상세 페이지 구조화 데이터 + SNS + robots/sitemap)
+
+- **날짜**: 2026-06-14
+- **배경**: 게시물·상품·블로그·위키 상세에 OG/canonical은 있었으나(D-037 후속) 리치결과·SNS·크롤링 대응이 부족. 사용자 요청으로 SEO 전면 강화.
+- **결정**:
+  - **JSON-LD 구조화 데이터**: 핸들러(post.view/shop.item/wiki.view)에서 serde_json으로 생성 — 게시물/블로그=`Article`, 상품=`Product`(offers price/KRW/availability + reviews 있으면 aggregateRating), 위키=`Article`(dateModified), 모두 `BreadcrumbList` 동반. `@graph`로 묶어 1개 스크립트.
+    - **보안**: JSON-LD는 `seo::ld_json()`이 `<`/`>`/`&`를 유니코드 이스케이프해 `</script>` 탈출(XSS) 차단 후 `| safe` 출력 (사용자 입력 제목/요약 포함하므로 필수).
+  - **SNS 공통 메타**: `partials/seo.html` 공용 파트셜 — OpenGraph(페이스북·카카오톡·네이버·라인·링크드인 공통 표준: og:title/description/type/url/image+alt/**site_name**/**locale=ko_KR**) + Twitter Card(summary_large_image). 4개 상세가 `og_*` 컨텍스트만 채우고 include. 기존 인라인 OG는 제거(DRY).
+  - **검색엔진 사이트 인증**: `site_settings`의 `google_site_verification`/`naver_site_verification` → base.html이 값 있을 때만 메타 렌더. 관리 `/admin/settings`(SEO 섹션).
+  - **meta robots**: base.html `{% block robots %}` 기본 `index,follow`. 비밀/임시저장 글·없는 위키·검색결과 페이지는 `noindex,follow`로 오버라이드.
+  - **robots.txt**: `/robots.txt` 라우트 — `/admin·/profile·/messages·/cart·/checkout·/orders·/search·/drafts·/scraps` 제외 + Sitemap 위치.
+  - **sitemap 개선**: 상품(`/shop/item/{id}`)·위키(percent-encode 제목) URL 추가, 게시물/위키에 `<lastmod>`.
+  - **전역 site_url**: `page_context`가 `site_url`을 항상 주입(절대 URL 구성 일원화).
+- **검증**: 단위 2(`ld_json` 스크립트 탈출 차단, `abs_url`) + 통합 6(게시물 리치메타, 상품 Product JSON-LD, 위키 색인/없는문서 noindex, robots.txt, sitemap 콘텐츠, 인증 메타 조건부 렌더). 단위 129 / 통합 73.
+- **대안**: JSON-LD를 Tera 템플릿에서 생성 — `</script>` 이스케이프가 까다롭고 XSS 위험이라 핸들러(serde_json) 생성 채택. 자유 페이지(page_view)는 기존 인라인 OG 유지(요청 범위 외, 동작 정상).
+
+## D-042: SEO 전 영역 커버 (홈/목록 + 사적 페이지 noindex + 중앙화)
+
+- **날짜**: 2026-06-14
+- **배경**: D-041은 상세 3종만 강화. 정작 유입·색인에 중요한 홈/목록이 비어 있고, 로그인·장바구니 등 사적 페이지가 무분별하게 색인 노출되던 문제. 사용자 요청으로 전 영역 + 페이지 기능까지 확대.
+- **결정**:
+  - **OG/Twitter/canonical/JSON-LD를 base.html로 중앙화**: 핸들러가 `og_title/og_desc/og_type/og_url/og_image`·`jsonld` 컨텍스트만 채우면 base가 일괄 렌더. 미설정 시 사이트 기본값(name/description/site_url)로 폴백 → **모든 페이지가 자동으로 기본 OG 획득**. 기존 `partials/seo.html`·상세 템플릿의 인라인 OG 제거(DRY). `site_url`은 `page_context`가 전역 주입.
+  - **공개 페이지 보강 (A)**: 홈/게시판목록/태그목록/상점목록/위키인덱스/FAQ/자유페이지에 per-page og_title·canonical 주입. **목록 canonical은 쿼리(`?page/q/cat`) 없는 정리 URL** → 중복 색인 방지.
+  - **홈 구조화 데이터 (B)**: `WebSite`(+ `SearchAction` 사이트링크 검색창) + `Organization` JSON-LD.
+  - **사적/기능 페이지 noindex (C)**: 로그인·가입·비번찾기/재설정·프로필·쪽지·알림·스크랩·임시저장·문의·글쓰기/수정·장바구니·결제·주문내역·주문상세·위키 편집/이력/리비전 18종에 `{% block robots %}noindex,follow`. (검색결과는 D-041에서 처리)
+  - **페이지 기능 (자유 페이지)**: 인라인 구버전 OG를 중앙 방식으로 통일(og_* 주입) — Twitter/site_name 일관 적용.
+  - **canonical/OG URL은 autoescape 유지**: Tera가 `/`를 `&#x2F;`로 이스케이프하나 브라우저가 디코드하므로 무해. 위키 제목 등 사용자 입력이 URL에 들어가므로 `| safe` 미사용(XSS 방지). JSON-LD URL은 핸들러에서 serde_json 직렬화(`seo::ld_json`)라 안전.
+- **검증**: 통합 +4(홈 WebSite/SearchAction, 목록 정리 canonical+쿼리 미포함, 자유페이지 OG, 사적페이지 noindex). 단위 129 / 통합 77.
+- **대안**: 템플릿마다 OG 반복 — 중복·누락 위험으로 base 중앙화 채택. noindex를 핸들러 플래그로 — 템플릿 블록이 더 국소적이라 채택. 목록 페이지 self-referencing canonical(쿼리 포함) — 중복 색인 방지 효과가 약해 정리 URL 채택.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

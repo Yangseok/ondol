@@ -1,13 +1,10 @@
 {% extends "base.html" %}
 {% block title %}{{ post.title }}{% endblock title %}
 {% block meta_description %}{{ post.summary }}{% endblock meta_description %}
+{% block robots %}{% if post.is_secret or post.is_draft %}noindex,follow{% else %}index,follow{% endif %}{% endblock robots %}
 {% block head %}
-<meta property="og:title" content="{{ post.title }}">
-<meta property="og:description" content="{{ post.summary }}">
-<meta property="og:type" content="article">
-<meta property="og:url" content="{{ site_url }}/post/{{ post.id }}">
-{% if post.cover_image %}<meta property="og:image" content="{% if '://' in post.cover_image %}{{ post.cover_image }}{% else %}{{ site_url }}{{ post.cover_image }}{% endif %}">{% endif %}
-<link rel="canonical" href="{{ site_url }}/post/{{ post.id }}">
+<meta property="article:published_time" content="{{ post.created_at | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='UTC') }}">
+{% if post.updated_at %}<meta property="article:modified_time" content="{{ post.updated_at | date(format='%Y-%m-%dT%H:%M:%SZ', timezone='UTC') }}">{% endif %}
 {% endblock head %}
 {% block content %}
 <p class="breadcrumb"><a href="/board/{{ board.slug }}">&larr; {{ board.name }}</a></p>

@@ -162,6 +162,11 @@ pub struct SettingsForm {
     pub shop_ship_fee: String,
     #[serde(default)]
     pub shop_free_ship_threshold: String,
+    /// 검색엔진 사이트 인증 (D-041)
+    #[serde(default)]
+    pub google_site_verification: String,
+    #[serde(default)]
+    pub naver_site_verification: String,
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -970,6 +975,8 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
     ctx.insert("op_shop_point_rate", &super::setting_value(&state, "shop_point_rate", "1").await?);
     ctx.insert("op_shop_ship_fee", &super::setting_value(&state, "shop_ship_fee", "0").await?);
     ctx.insert("op_shop_free_ship", &super::setting_value(&state, "shop_free_ship_threshold", "0").await?);
+    ctx.insert("op_google_verify", &super::setting_value(&state, "google_site_verification", "").await?);
+    ctx.insert("op_naver_verify", &super::setting_value(&state, "naver_site_verification", "").await?);
     Ok(render(&state, "admin/settings.html", &ctx)?.into_response())
 }
 
@@ -1033,6 +1040,9 @@ pub async fn settings_update(
     upsert(&state, "shop_ship_fee", &fee.to_string()).await?;
     let free = form.shop_free_ship_threshold.trim().parse::<i64>().unwrap_or(0).max(0);
     upsert(&state, "shop_free_ship_threshold", &free.to_string()).await?;
+    // 검색엔진 사이트 인증 (D-041)
+    upsert(&state, "google_site_verification", form.google_site_verification.trim()).await?;
+    upsert(&state, "naver_site_verification", form.naver_site_verification.trim()).await?;
     Ok(Redirect::to("/admin/settings"))
 }
 

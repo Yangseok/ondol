@@ -59,6 +59,9 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Re
     ctx.insert("recent", &recent);
     ctx.insert("titles", &titles);
     ctx.insert("can_edit", &can_edit(&state, &user).await?);
+    // SEO (D-042): 위키 인덱스 canonical
+    ctx.insert("og_title", "위키");
+    ctx.insert("og_url", &format!("{}/wiki", state.config.site_url));
     Ok(render(&state, "wiki/index.html", &ctx)?.into_response())
 }
 
@@ -77,6 +80,14 @@ pub async fn view(
     ctx.insert("can_edit", &editable);
     ctx.insert("site_url", &state.config.site_url);
 
+    // SEO (D-041): OG/Twitter 공용 메타. 위키는 대표 이미지가 없어 image는 비움.
+    let canonical = format!("{}/wiki/{}", state.config.site_url, title);
+    ctx.insert("og_title", &title);
+    ctx.insert("og_desc", &format!("위키 문서: {title}"));
+    ctx.insert("og_type", "article");
+    ctx.insert("og_url", &canonical);
+    ctx.insert("og_image", "");
+
     match service(&state).load(&title).await? {
         Some(rendered) => {
             // 백링크 (이 문서를 가리키는 문서)
@@ -88,6 +99,27 @@ pub async fn view(
             .bind(&title)
             .fetch_all(&state.pool)
             .await?;
+            // Article + BreadcrumbList JSON-LD (존재하는 문서만 색인 대상)
+            let graph = serde_json::json!({
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "Article",
+                        "headline": title,
+                        "url": canonical,
+                        "mainEntityOfPage": canonical,
+                        "dateModified": rendered.page.updated_at.to_rfc3339(),
+                    },
+                    {
+                        "@type": "BreadcrumbList",
+                        "itemListElement": [
+                            { "@type": "ListItem", "position": 1, "name": "위키", "item": format!("{}/wiki", state.config.site_url) },
+                            { "@type": "ListItem", "position": 2, "name": title, "item": canonical },
+                        ],
+                    },
+                ],
+            });
+            ctx.insert("jsonld", &crate::seo::ld_json(&graph));
             ctx.insert("page", &rendered.page);
             ctx.insert("content_html", &rendered.html);
             ctx.insert("backlinks", &backlinks);

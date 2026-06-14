@@ -128,5 +128,26 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     ctx.insert("poll_total", &poll_total);
     ctx.insert("banners", &banner_list);
     ctx.insert("popups", &popup_list);
+
+    // SEO (D-042): 홈 — WebSite(+사이트링크 검색창) + Organization 구조화 데이터
+    let site_url = &state.config.site_url;
+    let site_name = super::setting_value(&state, "site_name", "rBoard").await?;
+    let graph = serde_json::json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "name": site_name,
+                "url": site_url,
+                "potentialAction": {
+                    "@type": "SearchAction",
+                    "target": { "@type": "EntryPoint", "urlTemplate": format!("{site_url}/search?q={{search_term_string}}") },
+                    "query-input": "required name=search_term_string",
+                },
+            },
+            { "@type": "Organization", "name": site_name, "url": site_url },
+        ],
+    });
+    ctx.insert("jsonld", &crate::seo::ld_json(&graph));
     render(&state, "index.html", &ctx)
 }

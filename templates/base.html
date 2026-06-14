@@ -4,7 +4,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="{% block meta_description %}{{ site.description }}{% endblock meta_description %}">
+  <meta name="robots" content="{% block robots %}index,follow{% endblock robots %}">
   <title>{% block title %}{{ site.name }}{% endblock title %} - {{ site.name }}</title>
+  {% if site.google_verification %}<meta name="google-site-verification" content="{{ site.google_verification }}">{% endif %}
+  {% if site.naver_verification %}<meta name="naver-site-verification" content="{{ site.naver_verification }}">{% endif %}
+  {# OG/Twitter/canonical 중앙화 (D-042) — 핸들러가 og_*/jsonld를 주면 사용, 없으면 사이트 기본값.
+     OpenGraph는 페이스북·카카오톡·네이버·라인·링크드인 공통 SNS 표준. #}
+  {% set _ogtitle = og_title | default(value=site.name) %}
+  {% set _ogdesc = og_desc | default(value=site.description) %}
+  {% set _ogurl = og_url | default(value=site_url) %}
+  <meta property="og:title" content="{{ _ogtitle }}">
+  {% if _ogdesc %}<meta property="og:description" content="{{ _ogdesc }}">{% endif %}
+  <meta property="og:type" content="{{ og_type | default(value='website') }}">
+  <meta property="og:url" content="{{ _ogurl }}">
+  <meta property="og:site_name" content="{{ site.name }}">
+  <meta property="og:locale" content="ko_KR">
+  {% if og_image %}<meta property="og:image" content="{{ og_image }}">
+  <meta property="og:image:alt" content="{{ _ogtitle }}">{% endif %}
+  <meta name="twitter:card" content="{% if og_image %}summary_large_image{% else %}summary{% endif %}">
+  <meta name="twitter:title" content="{{ _ogtitle }}">
+  {% if _ogdesc %}<meta name="twitter:description" content="{{ _ogdesc }}">{% endif %}
+  {% if og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
+  <link rel="canonical" href="{{ _ogurl }}">
+  {% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/themes/{{ theme }}.css">
   {% block head %}{% endblock head %}

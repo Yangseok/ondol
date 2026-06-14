@@ -27,6 +27,7 @@ pub mod mail;
 pub mod maintenance;
 pub mod points;
 pub mod security;
+pub mod seo;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -314,6 +315,7 @@ fn core_router() -> Router<AppState> {
         )
         .route("/rss/{slug}", get(handlers::feed::rss))
         .route("/sitemap.xml", get(handlers::feed::sitemap))
+        .route("/robots.txt", get(handlers::feed::robots))
         .route("/drafts", get(handlers::post::drafts_page))
         .route("/upload/editor-image", post(handlers::upload::editor_image))
         .route("/poll/{id}/vote", post(handlers::poll::vote))

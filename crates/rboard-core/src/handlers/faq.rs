@@ -20,5 +20,8 @@ pub async fn list(State(state): State<AppState>, session: Session) -> Result<Res
         .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("faqs", &items);
+    // SEO (D-042)
+    ctx.insert("og_title", "자주 묻는 질문");
+    ctx.insert("og_url", &format!("{}/faq", state.config.site_url));
     Ok(render(&state, "faq.html", &ctx)?.into_response())
 }
