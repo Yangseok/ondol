@@ -53,6 +53,8 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             url TEXT NOT NULL,
             sort_order BIGINT NOT NULL DEFAULT 0
         );
+        -- 트리 메뉴 (D-050): 상위 메뉴 안의 서브메뉴. NULL = 최상위
+        ALTER TABLE menus ADD COLUMN IF NOT EXISTS parent_id BIGINT REFERENCES menus(id) ON DELETE CASCADE;
         CREATE TABLE IF NOT EXISTS notifications (
             id BIGSERIAL PRIMARY KEY,
             user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

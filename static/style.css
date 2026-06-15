@@ -307,3 +307,17 @@ mark { background: #ffe9a8; padding: 0 2px; border-radius: 2px; }
 .role-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .cap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 14px; margin: 8px 0; }
 .role-actions { display: flex; gap: 8px; margin-top: 8px; }
+
+/* 트리(드롭다운) 메뉴 (D-050) */
+.main-menu .menu-item { position: relative; display: inline-block; margin-right: 14px; }
+.main-menu .menu-item > a { margin: 0; }
+.main-menu .menu-item .caret { font-size: 10px; opacity: .8; }
+.main-menu .submenu {
+  display: none; position: absolute; top: 100%; left: 0; min-width: 160px;
+  background: var(--c-surface); border: 1px solid var(--c-border); border-radius: 6px;
+  box-shadow: 0 6px 16px rgba(0,0,0,.15); padding: 6px 0; z-index: 200;
+}
+.main-menu .submenu a { display: block; margin: 0; padding: 7px 16px; color: var(--c-text); white-space: nowrap; }
+.main-menu .submenu a:hover { background: var(--c-bg); }
+.main-menu .menu-item.has-sub:hover .submenu,
+.main-menu .menu-item.has-sub:focus-within .submenu { display: block; }

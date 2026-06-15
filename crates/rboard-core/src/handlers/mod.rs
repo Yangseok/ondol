@@ -115,6 +115,32 @@ pub struct SiteInfo {
 }
 
 /// 모든 페이지 공통 컨텍스트: 현재 사용자, 메뉴, 테마, 알림 수, CSRF 토큰
+/// 헤더 트리 메뉴 노드 (D-050) — 최상위 + 1뎁스 서브메뉴
+#[derive(Serialize)]
+pub struct MenuNode {
+    pub id: i64,
+    pub title: String,
+    pub url: String,
+    pub children: Vec<MenuNode>,
+}
+
+fn node(m: &menus::Model) -> MenuNode {
+    MenuNode { id: m.id, title: m.title.clone(), url: m.url.clone(), children: Vec::new() }
+}
+
+/// 평면 메뉴 목록(정렬 완료) → 2뎁스 트리. 부모 없는 항목은 최상위, parent_id가 가리키면 자식.
+fn build_menu_tree(items: &[menus::Model]) -> Vec<MenuNode> {
+    let mut tops: Vec<MenuNode> = items.iter().filter(|m| m.parent_id.is_none()).map(node).collect();
+    for top in tops.iter_mut() {
+        top.children = items
+            .iter()
+            .filter(|m| m.parent_id == Some(top.id))
+            .map(node)
+            .collect();
+    }
+    tops
+}
+
 pub async fn page_context(
     state: &AppState,
     session: &Session,
@@ -139,7 +165,7 @@ pub async fn page_context(
         .order_by_asc(menus::Column::Id)
         .all(&state.db)
         .await?;
-    ctx.insert("menus", &menu_list);
+    ctx.insert("menus", &build_menu_tree(&menu_list));
 
     // 사이트 설정 일괄 로드 (이름/설명/푸터/테마)
     let settings: std::collections::HashMap<String, String> = site_settings::Entity::find()

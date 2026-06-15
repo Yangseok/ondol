@@ -115,6 +115,9 @@ pub struct MenuForm {
     pub url: String,
     #[serde(default)]
     pub sort_order: Option<i64>,
+    /// 상위 메뉴 id 문자열 (빈 값=최상위, D-050)
+    #[serde(default)]
+    pub parent: String,
 }
 
 #[derive(Deserialize)]
@@ -742,9 +745,30 @@ pub async fn menus_page(State(state): State<AppState>, session: Session) -> Resu
         .order_by_asc(menus::Column::Id)
         .all(&state.db)
         .await?;
+    // 상위 메뉴 후보 = 최상위 메뉴만 (2뎁스 유지, D-050)
+    let top_menus = menus::Entity::find()
+        .filter(menus::Column::ParentId.is_null())
+        .order_by_asc(menus::Column::SortOrder)
+        .all(&state.db)
+        .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("menu_list", &menu_list);
+    ctx.insert("top_menus", &top_menus);
     Ok(render(&state, "admin/menus.html", &ctx)?.into_response())
+}
+
+/// 상위 메뉴 문자열 → 검증된 parent_id. 빈 값/자기자신/비최상위는 None(=최상위) (D-050, 2뎁스 유지)
+async fn resolve_menu_parent(state: &AppState, raw: &str, self_id: Option<i64>) -> Result<Option<i64>> {
+    let Some(pid) = raw.trim().parse::<i64>().ok() else {
+        return Ok(None);
+    };
+    if Some(pid) == self_id {
+        return Ok(None);
+    }
+    match menus::Entity::find_by_id(pid).one(&state.db).await? {
+        Some(p) if p.parent_id.is_none() => Ok(Some(pid)),
+        _ => Ok(None),
+    }
 }
 
 pub async fn menu_create(
@@ -758,10 +782,12 @@ pub async fn menu_create(
     let title = form.title.trim();
     let url = form.url.trim();
     if !title.is_empty() && !url.is_empty() {
+        let parent_id = resolve_menu_parent(&state, &form.parent, None).await?;
         menus::ActiveModel {
             title: Set(title.to_string()),
             url: Set(url.to_string()),
             sort_order: Set(form.sort_order.unwrap_or(0)),
+            parent_id: Set(parent_id),
             ..Default::default()
         }
         .insert(&state.db)
@@ -783,10 +809,22 @@ pub async fn menu_edit(
     let url = form.url.trim();
     if !title.is_empty() && !url.is_empty() {
         if let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? {
+            // 자식이 있는 메뉴는 다시 하위로 만들 수 없다(3뎁스 방지)
+            let has_children = menus::Entity::find()
+                .filter(menus::Column::ParentId.eq(id))
+                .count(&state.db)
+                .await?
+                > 0;
+            let parent_id = if has_children {
+                None
+            } else {
+                resolve_menu_parent(&state, &form.parent, Some(id)).await?
+            };
             let mut am: menus::ActiveModel = menu.into();
             am.title = Set(title.to_string());
             am.url = Set(url.to_string());
             am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.parent_id = Set(parent_id);
             am.update(&state.db).await?;
         }
     }

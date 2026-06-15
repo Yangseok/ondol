@@ -111,7 +111,7 @@ docker-compose.yml 개발용 PostgreSQL 16
 - `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery/blog, **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**(대표; 다중은 `board_managers`, D-049), created_at)
 - `posts` (id, board_id FK, user_id FK, title, content(HTML), hit, **category**, created_at, updated_at)
 - `comments` (id, post_id FK, user_id FK, content, **parent_id 자기참조 FK**, **depth**, created_at)
-- `menus` (id, title, url, sort_order)
+- `menus` (id, title, url, sort_order, **parent_id self FK CASCADE** — 2뎁스 트리, D-050). `page_context`가 `MenuNode` 트리로 빌드 → 헤더 드롭다운
 - `notifications` (id, user_id FK, message, post_id FK, is_read, created_at)
 - `point_history` (id, user_id FK, amount, reason, created_at)
 - `attachments` (id, post_id FK, filename, stored_name, size, created_at)

@@ -70,6 +70,53 @@ async fn admin_can_set_blog_skin() {
     assert_eq!(skin, "blog", "블로그 스킨이 저장되어야 함");
 }
 
+/// 트리 메뉴: 상위 메뉴의 서브메뉴가 헤더 드롭다운으로 렌더된다 (D-050).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nested_menu_renders_as_submenu() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let parent_title = format!("상위{}", uniq());
+    let child_title = format!("하위{}", uniq());
+
+    // 상위 메뉴 생성
+    app.post_form(
+        &admin.client,
+        "/admin/menus",
+        "/admin/menus",
+        &[("title", parent_title.as_str()), ("url", "/p"), ("parent", "")],
+    )
+    .await;
+    let (pid,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM menus WHERE title = $1")
+        .bind(&parent_title)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    // 하위 메뉴 생성 (상위 지정)
+    app.post_form(
+        &admin.client,
+        "/admin/menus",
+        "/admin/menus",
+        &[("title", child_title.as_str()), ("url", "/c"), ("parent", pid.to_string().as_str())],
+    )
+    .await;
+
+    // 헤더에 상위 + 서브메뉴(드롭다운) + 하위 항목이 보인다
+    let home = app.get_text("/").await;
+    assert!(home.contains(&parent_title), "상위 메뉴 표시");
+    assert!(home.contains("submenu"), "서브메뉴 드롭다운 렌더");
+    assert!(home.contains(&child_title), "하위 메뉴가 서브메뉴로 표시");
+
+    // DB상 parent_id가 실제로 설정됨
+    let (parent_of_child,): (Option<i64>,) =
+        rboard_core::sqlx::query_as("SELECT parent_id FROM menus WHERE title = $1")
+            .bind(&child_title)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(parent_of_child, Some(pid), "하위 메뉴의 parent_id 설정");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_creates_group_and_menu() {
     let Some(app) = TestApp::spawn().await else { return };
