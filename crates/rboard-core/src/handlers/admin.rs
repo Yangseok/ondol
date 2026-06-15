@@ -740,19 +740,50 @@ pub async fn menus_page(State(state): State<AppState>, session: Session) -> Resu
     let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let menu_list = menus::Entity::find()
+    let all = menus::Entity::find()
         .order_by_asc(menus::Column::SortOrder)
         .order_by_asc(menus::Column::Id)
         .all(&state.db)
         .await?;
-    // 상위 메뉴 후보 = 최상위 메뉴만 (2뎁스 유지, D-050)
+    // 트리 순서로 평탄화: 상위 → 그 하위들, 깊이(depth) 포함 (D-050 관리 목록)
+    #[derive(Serialize)]
+    struct MenuRow {
+        id: i64,
+        title: String,
+        url: String,
+        sort_order: i64,
+        parent_id: Option<i64>,
+        depth: i64,
+    }
+    let row = |m: &menus::Model, depth: i64| MenuRow {
+        id: m.id,
+        title: m.title.clone(),
+        url: m.url.clone(),
+        sort_order: m.sort_order,
+        parent_id: m.parent_id,
+        depth,
+    };
+    let mut menu_rows: Vec<MenuRow> = Vec::new();
+    for top in all.iter().filter(|m| m.parent_id.is_none()) {
+        menu_rows.push(row(top, 0));
+        for child in all.iter().filter(|m| m.parent_id == Some(top.id)) {
+            menu_rows.push(row(child, 1));
+        }
+    }
+    // 안전망: 부모가 사라진 고아 항목도 최상위로 노출(누락 방지)
+    for m in &all {
+        if !menu_rows.iter().any(|r| r.id == m.id) {
+            menu_rows.push(row(m, 0));
+        }
+    }
+    // 상위 메뉴 후보 = 최상위 메뉴만 (2뎁스 유지)
     let top_menus = menus::Entity::find()
         .filter(menus::Column::ParentId.is_null())
         .order_by_asc(menus::Column::SortOrder)
         .all(&state.db)
         .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("menu_list", &menu_list);
+    ctx.insert("menu_list", &menu_rows);
     ctx.insert("top_menus", &top_menus);
     Ok(render(&state, "admin/menus.html", &ctx)?.into_response())
 }

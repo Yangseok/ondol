@@ -321,3 +321,6 @@ mark { background: #ffe9a8; padding: 0 2px; border-radius: 2px; }
 .main-menu .submenu a:hover { background: var(--c-bg); }
 .main-menu .menu-item.has-sub:hover .submenu,
 .main-menu .menu-item.has-sub:focus-within .submenu { display: block; }
+
+/* 관리 메뉴 트리 행 (D-050) */
+.list-table tr.menu-child td { background: var(--c-bg); }

@@ -115,6 +115,13 @@ async fn nested_menu_renders_as_submenu() {
             .await
             .unwrap();
     assert_eq!(parent_of_child, Some(pid), "하위 메뉴의 parent_id 설정");
+
+    // 관리 목록도 트리 순서로(상위 다음에 들여쓴 하위) 렌더된다
+    let admin_list = app.cget_text(&admin.client, "/admin/menus").await;
+    assert!(admin_list.contains("menu-child"), "관리 목록에 하위 행(들여쓰기) 렌더");
+    let pp = admin_list.find(&parent_title).expect("상위 위치");
+    let cp = admin_list.find(&child_title).expect("하위 위치");
+    assert!(pp < cp, "관리 목록에서 하위가 상위 아래에 위치");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
