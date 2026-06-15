@@ -251,6 +251,7 @@ fn current_user_view(u: &users::Model) -> crate::auth::CurrentUser {
         is_admin: u.is_admin,
         level: if u.is_admin { 10 } else { u.level.clamp(1, 10) },
         caps: Vec::new(), // 표시용(프로필 등) — 권한 검사는 current_user() 경유
+        managed_boards: Vec::new(),
     }
 }
 

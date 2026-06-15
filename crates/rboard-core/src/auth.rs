@@ -16,6 +16,8 @@ pub struct CurrentUser {
     pub level: i64,
     /// 보유 관리 권한 키 목록 (그룹 합집합, D-048) — 템플릿 네비 노출에도 사용
     pub caps: Vec<String>,
+    /// 이 회원이 관리하는 게시판 id (board_managers, D-049). is_board_admin을 동기로 유지하기 위해 미리 적재
+    pub managed_boards: Vec<i64>,
 }
 
 impl CurrentUser {
@@ -56,6 +58,12 @@ pub async fn current_user(db: &DatabaseConnection, session: &Session) -> Result<
     .fetch_one(pool)
     .await
     .unwrap_or(0);
+    let managed_boards: Vec<i64> =
+        sqlx::query_scalar("SELECT board_id FROM board_managers WHERE user_id = $1")
+            .bind(u.id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
 
     let level = if u.is_admin { 10 } else { u.level.clamp(1, 10).max(group_rank) };
     Ok(Some(CurrentUser {
@@ -65,6 +73,7 @@ pub async fn current_user(db: &DatabaseConnection, session: &Session) -> Result<
         is_admin: u.is_admin,
         level,
         caps,
+        managed_boards,
     }))
 }
 
@@ -78,10 +87,10 @@ pub fn has_cap(user: &Option<CurrentUser>, cap: Capability) -> bool {
     user.as_ref().map(|u| u.has(cap)).unwrap_or(false)
 }
 
-/// 해당 게시판의 관리 권한: 슈퍼관리자/게시판관리 권한 보유 또는 게시판 부관리자
+/// 해당 게시판의 관리 권한: 전역 게시판관리 권한 보유 또는 이 게시판의 (다중) 관리자 (D-049)
 pub fn is_board_admin(user: &Option<CurrentUser>, board: &boards::Model) -> bool {
     match user {
-        Some(u) => u.has(Capability::Boards) || board.manager_id == Some(u.id),
+        Some(u) => u.has(Capability::Boards) || u.managed_boards.contains(&board.id),
         None => false,
     }
 }

@@ -17,7 +17,7 @@
       <td>{% if b.group_name %}{{ b.group_name }}{% else %}-{% endif %}</td>
       <td>{{ b.skin }}</td>
       <td>{{ b.write_level | level_label }}</td>
-      <td>{% if b.manager_name %}{{ b.manager_name }}{% else %}-{% endif %}</td>
+      <td>{% if b.manager_name %}{{ b.manager_name }}{% if b.manager_count > 1 %} 외 {{ b.manager_count - 1 }}명{% endif %}{% else %}-{% endif %}</td>
       <td class="num">{{ b.post_count }}</td>
       <td class="actions">
         <a href="/admin/boards/{{ b.id }}/edit" class="btn btn-sm">수정</a>

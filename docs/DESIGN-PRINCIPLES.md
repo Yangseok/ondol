@@ -54,7 +54,7 @@ Spring을 Spring답게 만드는 기술적 기둥들. 각 항목에 rBoard의 �
 
 ### 2.6 Template Method (반복 골격의 추상화) — 🟡
 - **의미**: 반복되는 보일러플레이트를 골격으로 묶고 변하는 부분만 끼운다 (Spring의 `JdbcTemplate`).
-- **rBoard**: `page_context()`(공통 컨텍스트)/`render()`(렌더), `points::give()`(포인트 단일 경로)가 이에 해당. 다만 "조회→권한검사→처리→PRG 리다이렉트" 핸들러 골격은 아직 손으로 반복된다. → 공통 가드/추출기로 추출 검토(계획).
+- **rBoard**: `page_context()`(공통 컨텍스트)/`render()`(렌더), `points::give()`(포인트 단일 경로)가 이에 해당. 관리 핸들러의 권한검사는 `require_cap(Capability)`/`require_staff()` 공통 가드로 추출됨(D-048). 남은 "조회→처리→PRG 리다이렉트" 골격은 손으로 반복 — 추가 추출 여지.
 
 ---
 

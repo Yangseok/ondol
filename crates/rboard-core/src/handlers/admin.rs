@@ -55,6 +55,7 @@ struct BoardRow {
     write_level: i64,
     group_name: Option<String>,
     manager_name: Option<String>,
+    manager_count: i64,
     skin: String,
     post_count: i64,
 }
@@ -430,6 +431,7 @@ pub async fn boards(State(state): State<AppState>, session: Session) -> Result<R
     let board_list = sqlx::query_as::<_, BoardRow>(
         r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin,
                   g.name AS group_name, m.username AS manager_name,
+                  (SELECT COUNT(*) FROM board_managers bm WHERE bm.board_id = b.id) AS manager_count,
                   (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id) AS post_count
            FROM boards b
            LEFT JOIN board_groups g ON g.id = b.group_id
@@ -472,6 +474,40 @@ async fn resolve_manager(state: &AppState, username: &str) -> Result<Option<i64>
         .one(&state.db)
         .await?
         .map(|u| u.id))
+}
+
+/// 공백/쉼표/줄바꿈으로 구분된 username 목록 → 실재 회원 id (D-049 다중 관리자)
+async fn resolve_managers(state: &AppState, raw: &str) -> Result<Vec<i64>> {
+    let names: Vec<String> = raw
+        .split([',', ' ', '\n', '\r', '\t'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ANY($1)")
+        .bind(&names)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(ids)
+}
+
+/// 게시판 관리자 명단(board_managers) 교체 + 대표 manager_id 동기화
+async fn set_board_managers(state: &AppState, board_id: i64, manager_ids: &[i64]) -> Result<()> {
+    sqlx::query("DELETE FROM board_managers WHERE board_id = $1")
+        .bind(board_id)
+        .execute(&state.pool)
+        .await?;
+    for uid in manager_ids {
+        sqlx::query("INSERT INTO board_managers (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(board_id)
+            .bind(uid)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn board_create(
@@ -533,17 +569,31 @@ pub async fn board_edit_form(
         .order_by_asc(board_groups::Column::SortOrder)
         .all(&state.db)
         .await?;
-    let manager_name = match board.manager_id {
-        Some(mid) => users::Entity::find_by_id(mid)
-            .one(&state.db)
-            .await?
-            .map(|u| u.username),
-        None => None,
-    };
+    // 게시판 관리자 명단 (D-049): board_managers의 username 목록
+    let managers: Vec<String> = sqlx::query_scalar(
+        "SELECT u.username FROM board_managers bm JOIN users u ON u.id = bm.user_id WHERE bm.board_id = $1 ORDER BY u.username",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    // 권한 등급(member_groups)을 드롭다운으로 — 순위(rank)가 곧 저장값 (D-048 #2)
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PermGroup {
+        name: String,
+        rank: i64,
+    }
+    let perm_groups: Vec<PermGroup> = sqlx::query_as(
+        "SELECT DISTINCT ON (rank) name, rank FROM member_groups ORDER BY rank, sort_order",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let perm_ranks: Vec<i64> = perm_groups.iter().map(|g| g.rank).collect();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("board", &board);
     ctx.insert("groups", &groups);
-    ctx.insert("manager_name", &manager_name);
+    ctx.insert("managers", &managers.join(", "));
+    ctx.insert("perm_groups", &perm_groups);
+    ctx.insert("perm_ranks", &perm_ranks);
     Ok(render(&state, "admin/board_edit.html", &ctx)?.into_response())
 }
 
@@ -561,7 +611,8 @@ pub async fn board_edit(
     };
     let name = form.name.trim();
     if !name.is_empty() {
-        let manager_id = resolve_manager(&state, &form.manager).await?;
+        // 다중 관리자 (D-049): username 목록 → board_managers, 대표는 manager_id에 동기화(목록 표시용)
+        let manager_ids = resolve_managers(&state, &form.manager).await?;
         let mut am: boards::ActiveModel = board.into();
         am.name = Set(name.to_string());
         am.description = Set(form.description.trim().to_string());
@@ -576,8 +627,9 @@ pub async fn board_edit(
         am.point_write = Set(form.point_write.unwrap_or(10));
         am.point_comment = Set(form.point_comment.unwrap_or(5));
         am.point_download = Set(form.point_download.unwrap_or(0).max(0));
-        am.manager_id = Set(manager_id);
+        am.manager_id = Set(manager_ids.first().copied());
         am.update(&state.db).await?;
+        set_board_managers(&state, id, &manager_ids).await?;
     }
     Ok(Redirect::to("/admin/boards"))
 }

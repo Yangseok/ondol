@@ -25,31 +25,36 @@
       <option value="blog" {% if board.skin == "blog" %}selected{% endif %}>블로그</option>
     </select>
   </label>
-  <h2>권한 등급 (누구나=비회원 포함 · 회원 · 우수회원 · 운영진 · 관리자)</h2>
+  <h2>접근 권한 (그룹 — 선택한 그룹 이상이 가능)</h2>
   <div class="level-grid">
     <label>목록 보기
       <select name="list_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.list_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
+        {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.list_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        {% if board.list_level not in perm_ranks %}<option value="{{ board.list_level }}" selected>{{ board.list_level | level_label }} (사용자 지정)</option>{% endif %}
       </select>
     </label>
     <label>글 읽기
       <select name="read_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.read_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
+        {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.read_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        {% if board.read_level not in perm_ranks %}<option value="{{ board.read_level }}" selected>{{ board.read_level | level_label }} (사용자 지정)</option>{% endif %}
       </select>
     </label>
     <label>글 쓰기
       <select name="write_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.write_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
+        {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.write_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        {% if board.write_level not in perm_ranks %}<option value="{{ board.write_level }}" selected>{{ board.write_level | level_label }} (사용자 지정)</option>{% endif %}
       </select>
     </label>
     <label>댓글 쓰기
       <select name="comment_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.comment_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
+        {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.comment_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        {% if board.comment_level not in perm_ranks %}<option value="{{ board.comment_level }}" selected>{{ board.comment_level | level_label }} (사용자 지정)</option>{% endif %}
       </select>
     </label>
     <label>다운로드
       <select name="download_level">
-        {% for l in range(start=1, end=11) %}<option value="{{ l }}" {% if board.download_level == l %}selected{% endif %}>{{ l | level_label }}</option>{% endfor %}
+        {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.download_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        {% if board.download_level not in perm_ranks %}<option value="{{ board.download_level }}" selected>{{ board.download_level | level_label }} (사용자 지정)</option>{% endif %}
       </select>
     </label>
   </div>
@@ -61,9 +66,9 @@
     <label>다운로드 차감 (0=무료) <input type="number" name="point_download" min="0" value="{{ board.point_download }}"></label>
   </div>
 
-  <h2>부관리자</h2>
-  <label>회원 아이디(username) — 빈 값이면 해제. 이 게시판의 글/댓글 관리 권한을 가집니다
-    <input type="text" name="manager" value="{% if manager_name %}{{ manager_name }}{% endif %}">
+  <h2>게시판 관리자</h2>
+  <label>회원 아이디(username) — 쉼표/공백으로 여러 명, 빈 값이면 해제. 이 게시판의 글/댓글 관리 권한을 가집니다
+    <input type="text" name="manager" value="{{ managers }}" placeholder="예: hong, kim, lee">
   </label>
 
   <div class="form-actions">

@@ -61,6 +61,75 @@ async fn shop_staff_can_view_any_order() {
     assert!(location(&blocked).starts_with("/shop/orders"));
 }
 
+/// 게시판 관리자(다중)는 그 게시판 글을 모더레이션할 수 있다 (D-049).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_manager_can_moderate() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+    let (bid,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM boards WHERE slug = $1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let author = app.register().await;
+    let pid = app.write_post(&author, &slug, &format!("글{}", uniq()), "본문").await;
+    let mgr = app.register().await;
+
+    // 배정 전: 일반 회원은 남의 글 삭제 불가 → 글 유지
+    app.post_form(&mgr.client, &format!("/post/{pid}/delete"), &format!("/post/{pid}"), &[]).await;
+    let (before,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM posts WHERE id = $1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(before, 1, "배정 전엔 삭제 불가");
+
+    // 관리자가 mgr를 게시판 관리자로 임명
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/boards/{bid}/edit"),
+            &format!("/admin/boards/{bid}/edit"),
+            &[("name", "테스트게시판"), ("description", ""), ("manager", mgr.username.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 배정 후: 게시판 관리자는 남의 글 삭제 가능
+    app.post_form(&mgr.client, &format!("/post/{pid}/delete"), &format!("/post/{pid}"), &[]).await;
+    let (after,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM posts WHERE id = $1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(after, 0, "게시판 관리자는 모더레이션 가능");
+}
+
+/// 게시판 권한 드롭다운은 그룹에 없는 순위값도 보존한다(폴백, D-048 #2).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_perm_dropdown_preserves_custom_rank() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+    let (bid,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM boards WHERE slug = $1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    // 그룹 순위(1/2/5/8/10)에 없는 값 3으로 설정
+    rboard_core::sqlx::query("UPDATE boards SET write_level = 3 WHERE id = $1")
+        .bind(bid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let html = app.cget_text(&admin.client, &format!("/admin/boards/{bid}/edit")).await;
+    assert!(html.contains("(사용자 지정)"), "비그룹 순위는 폴백 옵션으로 보존");
+    assert!(html.contains(r#"value="3" selected"#), "값 3이 선택 유지");
+}
+
 /// 가입하면 기본 '회원' 그룹에 자동 배정된다 (D-048 후속).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn signup_assigns_member_group() {

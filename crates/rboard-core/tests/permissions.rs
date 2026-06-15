@@ -60,15 +60,17 @@ async fn board_manager_can_delete_others_post() {
     let author = app.register().await;
     let pid = app.write_post(&author, &slug, "관리대상", "본문").await;
 
-    // 부관리자 지정 (manager_id) — 전체 관리자가 아니어도 해당 게시판 글 관리 가능
+    // 게시판 관리자 지정 (board_managers, D-049) — 전체 관리자가 아니어도 해당 게시판 글 관리 가능
     let manager = app.register().await;
     let mid = user_id(&app, &manager.username).await;
-    rboard_core::sqlx::query("UPDATE boards SET manager_id = $1 WHERE slug = $2")
-        .bind(mid)
-        .bind(&slug)
-        .execute(&app.pool)
-        .await
-        .unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO board_managers (board_id, user_id) SELECT id, $1 FROM boards WHERE slug = $2",
+    )
+    .bind(mid)
+    .bind(&slug)
+    .execute(&app.pool)
+    .await
+    .unwrap();
 
     let res = app
         .post_form(&manager.client, &format!("/post/{pid}/delete"), &format!("/post/{pid}"), &[])

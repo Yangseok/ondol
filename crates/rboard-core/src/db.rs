@@ -242,6 +242,16 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         INSERT INTO member_group_caps (group_id, capability)
             SELECT id, 'superadmin' FROM member_groups WHERE name = '전체관리자'
         ON CONFLICT DO NOTHING;
+        -- 게시판 다중 관리자 (D-049): 게시판당 여러 회원을 관리자로
+        CREATE TABLE IF NOT EXISTS board_managers (
+            board_id BIGINT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            PRIMARY KEY (board_id, user_id)
+        );
+        -- 기존 단일 manager_id 이관(멱등)
+        INSERT INTO board_managers (board_id, user_id)
+            SELECT id, manager_id FROM boards WHERE manager_id IS NOT NULL
+        ON CONFLICT DO NOTHING;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS comment_votes (

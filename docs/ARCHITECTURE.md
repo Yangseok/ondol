@@ -108,7 +108,7 @@ docker-compose.yml 개발용 PostgreSQL 16
 
 - `users` (id, username UNIQUE, password_hash, nickname, email, is_admin, **level 1~10**, **point**, created_at)
 - `board_groups` (id, name, sort_order)
-- `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery/blog, **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**, created_at)
+- `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery/blog, **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**(대표; 다중은 `board_managers`, D-049), created_at)
 - `posts` (id, board_id FK, user_id FK, title, content(HTML), hit, **category**, created_at, updated_at)
 - `comments` (id, post_id FK, user_id FK, content, **parent_id 자기참조 FK**, **depth**, created_at)
 - `menus` (id, title, url, sort_order)
@@ -134,6 +134,7 @@ posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021),
 - `wiki_pages` (title UNIQUE, content, updated_at, **is_locked**) / `wiki_revisions` (page_id FK, content, editor_id/name, comment, **pending**) — 위키 (D-038/D-047). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id} /lock), `[[위키링크]]`. 접근제어: 작성/편집 레벨 분리(`wiki_create_level`/`wiki_edit_level`)·문서 잠금·승인 큐(`/admin/wiki`)
 - `waf_events` (ip, user_agent, path, rule, action, created_at) — WAF 차단 로그 (D-040). 규칙은 `site_settings`(`waf_ua_block`/`waf_honeypots`/`waf_rate_limit`), 관리 `/admin/waf`
 - `member_groups` (name UNIQUE, rank, is_system, sort_order) / `member_group_caps` (group_id FK, capability) / `user_groups` (user_id FK, group_id FK) — 통합 그룹 권한 (D-048). 관리 `/admin/roles`, 배정은 회원 상세
+- `board_managers` (board_id FK, user_id FK) — 게시판 다중 관리자 (D-049). `boards.manager_id`는 대표 표시용으로만 유지, 권한 판단은 이 테이블(→ `CurrentUser.managed_boards`)
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
 
@@ -164,9 +165,9 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **위키 (D-047)**: 작성(새 문서)=`wiki_create_level`(기본 5) ≥ 편집(기존)=`wiki_edit_level`(기본 2). 문서 잠금(`is_locked`)은 관리자 전용. `wiki_require_approval` 시 비관리자의 기존 편집은 승인 큐(`/admin/wiki`) 경유
 - **비회원 작성** (D-021): write/comment_level이 1인 게시판은 비회원도 작성 가능 (캡차+이름/비밀번호). 작성자 조인은 반드시 LEFT JOIN + `COALESCE(u.nickname, x.guest_name || ' (손님)')`
 - **차단**: is_blocked 회원은 로그인 거부+세션 무력화. banned_ips는 전체 403, admin_ips는 /admin 한정 허용 목록
-- **게시판별 필요 레벨**: `boards.{list,read,write,comment,download}_level` — 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터
+- **게시판별 필요 순위**: `boards.{list,read,write,comment,download}_level`(=요구 rank) — 관리 UI는 그룹 드롭다운(순위값 저장, D-048 #2). 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터
 - **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)
-- **게시판 관리자**: `boards.manager_id`(게시판 스코프) 또는 `boards` 권한 보유자(전체 게시판). `auth::is_board_admin()`
+- **게시판 관리자 (D-049)**: `board_managers`로 게시판당 **여러 명** 지정(로그인 시 `CurrentUser.managed_boards` 적재 → `is_board_admin` 동기 유지). 또는 `boards` 권한 보유자(전체 게시판). `auth::is_board_admin()`
 - **전체 관리자**: `is_admin`(슈퍼관리자 단축) 또는 `superadmin` 권한 그룹 — 모든 권한. 본인 계정 강등·삭제 불가
 - 판단은 반드시 헬퍼 사용: 콘텐츠=`auth::level_of()`/`is_board_admin()`, 관리=`auth::has_cap()`·핸들러 `require_cap()`
 
