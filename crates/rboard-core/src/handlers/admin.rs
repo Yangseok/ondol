@@ -123,8 +123,7 @@ pub struct MemberUpdateForm {
     pub email: String,
     #[serde(default)]
     pub is_admin: Option<String>,
-    /// 회원 레벨 1~10 (D-019)
-    pub level: Option<i64>,
+    // 순위(레벨)는 그룹 배정으로 관리한다 (D-048) — level 필드 폐지
     /// 차단 (D-021)
     #[serde(default)]
     pub is_blocked: Option<String>,
