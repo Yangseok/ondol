@@ -11,6 +11,7 @@ use tower_sessions::Session;
 
 use crate::application::order_status::{ChangeOrderStatusService, ChangeStatusRequest};
 use crate::auth::{current_user, CurrentUser};
+use crate::domain::access::Capability;
 use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::entities::{
     board_groups, boards, comments, menus, pages, point_history, posts, reports, site_settings,
@@ -23,10 +24,24 @@ use super::{page_context, render};
 
 pub const THEMES: [&str; 3] = ["default", "dark", "forest"];
 
-async fn require_admin(state: &AppState, session: &Session) -> Result<Option<CurrentUser>> {
+/// 특정 관리 권한 보유자만 통과 (D-048). 슈퍼관리자/is_admin은 모든 권한.
+async fn require_cap(
+    state: &AppState,
+    session: &Session,
+    cap: crate::domain::access::Capability,
+) -> Result<Option<CurrentUser>> {
     let user = current_user(&state.db, session).await?;
     match user {
-        Some(u) if u.is_admin => Ok(Some(u)),
+        Some(u) if u.has(cap) => Ok(Some(u)),
+        _ => Ok(None),
+    }
+}
+
+/// 관리 권한을 하나라도 가진 스태프만 통과 (대시보드 등 공통 진입).
+async fn require_staff(state: &AppState, session: &Session) -> Result<Option<CurrentUser>> {
+    let user = current_user(&state.db, session).await?;
+    match user {
+        Some(u) if u.access().is_staff() => Ok(Some(u)),
         _ => Ok(None),
     }
 }
@@ -177,7 +192,7 @@ pub struct SettingsForm {
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_staff(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let member_cnt = users::Entity::find().count(&state.db).await?;
@@ -295,7 +310,7 @@ fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'static str) {
 }
 
 pub async fn visitors_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Stats).await? else {
         return Ok(Redirect::to("/").into_response());
     };
 
@@ -409,7 +424,7 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
 // ----- 게시판 관리 -----
 
 pub async fn boards(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let board_list = sqlx::query_as::<_, BoardRow>(
@@ -464,7 +479,7 @@ pub async fn board_create(
     session: Session,
     Form(form): Form<BoardForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let slug = form.slug.trim().to_lowercase();
@@ -508,7 +523,7 @@ pub async fn board_edit_form(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
@@ -538,7 +553,7 @@ pub async fn board_edit(
     Path(id): Path<i64>,
     Form(form): Form<BoardForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
@@ -572,7 +587,7 @@ pub async fn board_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     // 게시물/댓글/첨부는 FK ON DELETE CASCADE로 함께 삭제된다.
@@ -583,7 +598,7 @@ pub async fn board_delete(
 // ----- 게시판 그룹 관리 -----
 
 pub async fn groups(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let group_list = sqlx::query_as::<_, GroupRow>(
@@ -611,7 +626,7 @@ pub async fn group_create(
     session: Session,
     Form(form): Form<GroupForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let name = form.name.trim();
@@ -633,7 +648,7 @@ pub async fn group_edit(
     Path(id): Path<i64>,
     Form(form): Form<GroupForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let name = form.name.trim();
@@ -653,7 +668,7 @@ pub async fn group_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     // 그룹 삭제 시 소속 게시판은 group_id가 NULL(기타)로 남는다 (ON DELETE SET NULL)
@@ -664,7 +679,7 @@ pub async fn group_delete(
 // ----- 메뉴 관리 -----
 
 pub async fn menus_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let menu_list = menus::Entity::find()
@@ -682,7 +697,7 @@ pub async fn menu_create(
     session: Session,
     Form(form): Form<MenuForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let title = form.title.trim();
@@ -706,7 +721,7 @@ pub async fn menu_edit(
     Path(id): Path<i64>,
     Form(form): Form<MenuForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let title = form.title.trim();
@@ -728,7 +743,7 @@ pub async fn menu_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     menus::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -742,7 +757,7 @@ pub async fn members(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     // 검색: 아이디/닉네임/이메일 (D-043)
@@ -785,7 +800,7 @@ pub async fn member_detail(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let Some(member) = users::Entity::find_by_id(id).one(&state.db).await? else {
@@ -806,11 +821,31 @@ pub async fn member_detail(
         .count(&state.db)
         .await?;
 
+    // 그룹 배정 (D-048): 전체 그룹 + 이 회원이 속한 그룹 id
+    #[derive(Serialize, sqlx::FromRow)]
+    struct GroupOpt {
+        id: i64,
+        name: String,
+        rank: i64,
+    }
+    let all_groups: Vec<GroupOpt> = sqlx::query_as(
+        "SELECT id, name, rank FROM member_groups ORDER BY sort_order, rank, id",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let member_group_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT group_id FROM user_groups WHERE user_id = $1")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?;
+
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("member", &member);
     ctx.insert("point_history", &history);
     ctx.insert("member_posts", &post_cnt);
     ctx.insert("member_comments", &comment_cnt);
+    ctx.insert("all_groups", &all_groups);
+    ctx.insert("member_group_ids", &member_group_ids);
     Ok(render(&state, "admin/member_detail.html", &ctx)?.into_response())
 }
 
@@ -820,7 +855,7 @@ pub async fn member_update(
     Path(id): Path<i64>,
     Form(form): Form<MemberUpdateForm>,
 ) -> Result<Redirect> {
-    let Some(me) = require_admin(&state, &session).await? else {
+    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
     };
     let Some(member) = users::Entity::find_by_id(id).one(&state.db).await? else {
@@ -850,7 +885,7 @@ pub async fn member_point(
     Path(id): Path<i64>,
     Form(form): Form<PointForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Members).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if users::Entity::find_by_id(id).one(&state.db).await?.is_some() {
@@ -869,7 +904,7 @@ pub async fn member_toggle_admin(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(me) = require_admin(&state, &session).await? else {
+    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
     };
     if me.id != id {
@@ -888,7 +923,7 @@ pub async fn member_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(me) = require_admin(&state, &session).await? else {
+    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
     };
     if me.id != id {
@@ -901,7 +936,7 @@ pub async fn member_delete(
 // ----- 회원 메일 발송 -----
 
 pub async fn mail_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     mail_page(&state, &session, user, "", "").await
@@ -945,7 +980,7 @@ pub async fn mail_send(
     session: Session,
     Form(form): Form<MailForm>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     if !state.mailer.is_enabled() {
@@ -991,7 +1026,7 @@ pub async fn mail_send(
 // ----- 사이트 설정 (테마) -----
 
 pub async fn settings_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
@@ -1022,7 +1057,7 @@ pub async fn settings_update(
     session: Session,
     Form(form): Form<SettingsForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     async fn upsert(state: &AppState, key: &str, value: &str) -> Result<()> {
@@ -1101,7 +1136,7 @@ pub struct PageForm {
 }
 
 pub async fn pages_list(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let list = pages::Entity::find().order_by_asc(pages::Column::Id).all(&state.db).await?;
@@ -1115,7 +1150,7 @@ pub async fn page_create(
     session: Session,
     Form(form): Form<PageForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let slug = form.slug.trim().to_lowercase();
@@ -1148,7 +1183,7 @@ pub async fn page_edit_form(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let Some(page) = pages::Entity::find_by_id(id).one(&state.db).await? else {
@@ -1165,7 +1200,7 @@ pub async fn page_edit(
     Path(id): Path<i64>,
     Form(form): Form<PageForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let Some(page) = pages::Entity::find_by_id(id).one(&state.db).await? else {
@@ -1187,7 +1222,7 @@ pub async fn page_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     pages::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -1214,7 +1249,7 @@ pub async fn reports_list(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Reports).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM reports")
@@ -1247,7 +1282,7 @@ pub async fn report_resolve(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if let Some(r) = reports::Entity::find_by_id(id).one(&state.db).await? {
@@ -1296,7 +1331,7 @@ pub async fn waf_page(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Waf).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM waf_events")
@@ -1332,7 +1367,7 @@ pub async fn waf_update(
     session: Session,
     Form(form): Form<WafForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Waf).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     upsert_setting(&state, "waf_ua_block", form.waf_ua_block.trim()).await?;
@@ -1340,6 +1375,186 @@ pub async fn waf_update(
     let rate = form.waf_rate_limit.trim().parse::<i64>().unwrap_or(0).max(0);
     upsert_setting(&state, "waf_rate_limit", &rate.to_string()).await?;
     Ok(Redirect::to("/admin/waf"))
+}
+
+// ----- 그룹/권한 관리 (D-048) -----
+
+#[derive(Serialize)]
+struct GroupView {
+    id: i64,
+    name: String,
+    rank: i64,
+    is_system: bool,
+    member_count: i64,
+    caps: Vec<String>, // 권한 라벨
+}
+
+fn all_caps() -> Vec<(String, String)> {
+    crate::domain::access::ALL
+        .iter()
+        .map(|c| (c.as_str().to_string(), c.label().to_string()))
+        .collect()
+}
+
+pub async fn roles_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Roles).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    #[derive(sqlx::FromRow)]
+    struct GRow {
+        id: i64,
+        name: String,
+        rank: i64,
+        is_system: bool,
+        member_count: i64,
+    }
+    let rows: Vec<GRow> = sqlx::query_as(
+        r#"SELECT g.id, g.name, g.rank, g.is_system,
+                  (SELECT COUNT(*) FROM user_groups ug WHERE ug.group_id = g.id) AS member_count
+           FROM member_groups g ORDER BY g.sort_order, g.rank, g.id"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let cap_rows: Vec<(i64, String)> =
+        sqlx::query_as("SELECT group_id, capability FROM member_group_caps")
+            .fetch_all(&state.pool)
+            .await?;
+    let groups: Vec<GroupView> = rows
+        .into_iter()
+        .map(|g| GroupView {
+            caps: cap_rows
+                .iter()
+                .filter(|(gid, _)| *gid == g.id)
+                .filter_map(|(_, c)| Capability::from_str(c).map(|c| c.as_str().to_string()))
+                .collect(),
+            id: g.id,
+            name: g.name,
+            rank: g.rank,
+            is_system: g.is_system,
+            member_count: g.member_count,
+        })
+        .collect();
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("groups", &groups);
+    ctx.insert("all_caps", &all_caps());
+    Ok(render(&state, "admin/roles.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct RoleForm {
+    pub name: String,
+    #[serde(default)]
+    pub rank: String,
+    #[serde(default)]
+    pub caps: Vec<String>,
+}
+
+async fn write_role_caps(state: &AppState, group_id: i64, caps: &[String]) -> Result<()> {
+    sqlx::query("DELETE FROM member_group_caps WHERE group_id = $1")
+        .bind(group_id)
+        .execute(&state.pool)
+        .await?;
+    for cap in caps {
+        if let Some(c) = Capability::from_str(cap) {
+            sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(group_id)
+                .bind(c.as_str())
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn role_create(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Ok(Redirect::to("/admin/roles"));
+    }
+    let rank = form.rank.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
+    let (id,): (i64,) = sqlx::query_as(
+        "INSERT INTO member_groups (name, rank) VALUES ($1, $2)
+         ON CONFLICT (name) DO UPDATE SET rank = EXCLUDED.rank RETURNING id",
+    )
+    .bind(name)
+    .bind(rank)
+    .fetch_one(&state.pool)
+    .await?;
+    write_role_caps(&state, id, &form.caps).await?;
+    Ok(Redirect::to("/admin/roles"))
+}
+
+pub async fn role_update(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let rank = form.rank.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
+    // 시스템 그룹은 이름 변경 불가(권한/순위만)
+    sqlx::query("UPDATE member_groups SET rank = $1, name = CASE WHEN is_system THEN name ELSE $2 END WHERE id = $3")
+        .bind(rank)
+        .bind(form.name.trim())
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    write_role_caps(&state, id, &form.caps).await?;
+    Ok(Redirect::to("/admin/roles"))
+}
+
+pub async fn role_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    sqlx::query("DELETE FROM member_groups WHERE id = $1 AND NOT is_system")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to("/admin/roles"))
+}
+
+#[derive(Deserialize)]
+pub struct MemberGroupsForm {
+    #[serde(default)]
+    pub groups: Vec<i64>,
+}
+
+/// POST /admin/members/{id}/groups — 회원의 그룹 배정 (회원 관리 권한)
+pub async fn member_groups_update(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<MemberGroupsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    sqlx::query("DELETE FROM user_groups WHERE user_id = $1")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    for gid in &form.groups {
+        sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(id)
+            .bind(gid)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to(&format!("/admin/members/{id}")))
 }
 
 // ----- FAQ 관리 (D-022) -----
@@ -1353,7 +1568,7 @@ pub struct FaqForm {
 }
 
 pub async fn faqs_list(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let items = crate::entities::faqs::Entity::find()
@@ -1371,7 +1586,7 @@ pub async fn faq_create(
     session: Session,
     Form(form): Form<FaqForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let question = form.question.trim();
@@ -1394,7 +1609,7 @@ pub async fn faq_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     crate::entities::faqs::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -1424,7 +1639,7 @@ pub async fn inquiries_list(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Inquiries).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM inquiries")
@@ -1452,7 +1667,7 @@ pub async fn inquiry_answer(
     Path(id): Path<i64>,
     Form(form): Form<AnswerForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let answer = form.answer.trim();
@@ -1488,7 +1703,7 @@ pub struct PollForm {
 }
 
 pub async fn polls_list(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Polls).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     #[derive(Serialize, sqlx::FromRow)]
@@ -1517,7 +1732,7 @@ pub async fn poll_create(
     session: Session,
     Form(form): Form<PollForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let question = form.question.trim();
@@ -1549,7 +1764,7 @@ pub async fn poll_toggle(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if let Some(p) = crate::entities::polls::Entity::find_by_id(id).one(&state.db).await? {
@@ -1566,7 +1781,7 @@ pub async fn poll_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     crate::entities::polls::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -1593,7 +1808,7 @@ pub struct BannerForm {
 }
 
 pub async fn promo_list(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let popup_list = crate::entities::popups::Entity::find()
@@ -1615,7 +1830,7 @@ pub async fn popup_create(
     session: Session,
     Form(form): Form<PopupForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let title = form.title.trim();
@@ -1637,7 +1852,7 @@ pub async fn popup_toggle(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if let Some(p) = crate::entities::popups::Entity::find_by_id(id).one(&state.db).await? {
@@ -1654,7 +1869,7 @@ pub async fn popup_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     crate::entities::popups::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -1666,7 +1881,7 @@ pub async fn banner_create(
     session: Session,
     Form(form): Form<BannerForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let title = form.title.trim();
@@ -1691,7 +1906,7 @@ pub async fn banner_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     crate::entities::banners::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -1719,7 +1934,7 @@ pub async fn posts_manage(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<PostsPageParams>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     #[derive(Serialize, sqlx::FromRow)]
@@ -1778,7 +1993,7 @@ pub async fn posts_bulk_delete(
     session: Session,
     axum_extra::extract::Form(form): axum_extra::extract::Form<BulkDeleteForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if !form.ids.is_empty() {
@@ -1822,7 +2037,7 @@ struct ShopProductRow {
 
 /// GET /admin/shop/products — 상품 목록 + 카테고리 관리 + 등록 폼
 pub async fn shop_products(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let products = sqlx::query_as::<_, ShopProductRow>(
@@ -1855,7 +2070,7 @@ pub async fn shop_category_create(
     session: Session,
     Form(form): Form<ShopCategoryForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if !form.name.trim().is_empty() {
@@ -1873,7 +2088,7 @@ pub async fn shop_category_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     // 소속 상품은 category_id가 NULL로 남는다 (ON DELETE SET NULL)
@@ -1953,7 +2168,7 @@ pub async fn shop_product_create(
     session: Session,
     multipart: axum::extract::Multipart,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let input = parse_product_multipart(multipart).await;
@@ -1984,7 +2199,7 @@ pub async fn shop_product_edit_form(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     #[derive(Serialize, sqlx::FromRow)]
@@ -2041,7 +2256,7 @@ pub async fn shop_product_edit(
     Path(id): Path<i64>,
     multipart: axum::extract::Multipart,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let input = parse_product_multipart(multipart).await;
@@ -2090,7 +2305,7 @@ pub async fn shop_product_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let old: Option<(String,)> = sqlx::query_as("SELECT image FROM shop_products WHERE id = $1")
@@ -2122,7 +2337,7 @@ pub async fn shop_orders(
     session: Session,
     axum::extract::Query(params): axum::extract::Query<ShopOrdersParams>,
 ) -> Result<Response> {
-    let Some(user) = require_admin(&state, &session).await? else {
+    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let filter = params.status.unwrap_or_default();
@@ -2208,7 +2423,7 @@ pub async fn shop_order_status(
     Path(id): Path<i64>,
     Form(form): Form<OrderStatusForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     // 적립률 설정을 읽어 유스케이스에 위임 (DDD, D-036)
@@ -2253,7 +2468,7 @@ pub async fn shop_option_create(
     Path(product_id): Path<i64>,
     Form(form): Form<ShopOptionForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     if !form.name.trim().is_empty() {
@@ -2278,7 +2493,7 @@ pub async fn shop_option_edit(
     Path(id): Path<i64>,
     Form(form): Form<ShopOptionForm>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")
@@ -2310,7 +2525,7 @@ pub async fn shop_option_delete(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_admin(&state, &session).await?.is_none() {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
     let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")

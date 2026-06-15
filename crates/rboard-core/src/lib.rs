@@ -483,6 +483,14 @@ fn core_router() -> Router<AppState> {
             "/admin/waf",
             get(handlers::admin::waf_page).post(handlers::admin::waf_update),
         )
+        // 그룹/권한 관리 (D-048)
+        .route(
+            "/admin/roles",
+            get(handlers::admin::roles_page).post(handlers::admin::role_create),
+        )
+        .route("/admin/roles/{id}/edit", post(handlers::admin::role_update))
+        .route("/admin/roles/{id}/delete", post(handlers::admin::role_delete))
+        .route("/admin/members/{id}/groups", post(handlers::admin::member_groups_update))
         // 위키 승인 큐 (D-047)
         .route("/admin/wiki", get(handlers::wiki::admin_queue))
         .route("/admin/wiki/rev/{id}/approve", post(handlers::wiki::approve))

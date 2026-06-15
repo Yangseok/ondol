@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use crate::application::wiki::{SaveRequest, WikiService};
-use crate::auth::{current_user, CurrentUser};
+use crate::auth::{current_user, has_cap, CurrentUser};
+use crate::domain::access::Capability;
 use crate::domain::wiki::{normalize_title, WikiError};
 use crate::error::Result;
 use crate::infrastructure::wiki_repository::SqlxWikiRepository;
@@ -23,8 +24,9 @@ fn service(state: &AppState) -> WikiService<SqlxWikiRepository> {
 
 // ----- 위키 접근제어 (D-047): 작성/편집 레벨 분리 + 문서 잠금 + 승인 -----
 
-fn is_admin(user: &Option<CurrentUser>) -> bool {
-    user.as_ref().map(|u| u.is_admin).unwrap_or(false)
+/// 위키 관리자(전체관리자 또는 '위키 관리' 권한 보유) — 잠금/승인 우회·관리 큐 접근 (D-048)
+fn can_manage_wiki(user: &Option<CurrentUser>) -> bool {
+    has_cap(user, Capability::Wiki)
 }
 fn user_level(user: &Option<CurrentUser>) -> i64 {
     user.as_ref().map(|u| u.level).unwrap_or(1)
@@ -39,7 +41,7 @@ async fn wiki_levels(state: &AppState) -> Result<(i64, i64)> {
 
 /// 새 문서를 만들 수 있는가 (작성 레벨)
 async fn can_create(state: &AppState, user: &Option<CurrentUser>) -> Result<bool> {
-    if is_admin(user) {
+    if can_manage_wiki(user) {
         return Ok(true);
     }
     let (create, _) = wiki_levels(state).await?;
@@ -54,7 +56,7 @@ async fn may_save(
     exists: bool,
     is_locked: bool,
 ) -> Result<bool> {
-    if is_admin(user) {
+    if can_manage_wiki(user) {
         return Ok(true);
     }
     if is_locked {
@@ -124,7 +126,7 @@ pub async fn view(
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("title", &title);
     ctx.insert("site_url", &state.config.site_url);
-    ctx.insert("can_lock", &is_admin(&user)); // 관리자는 잠금/해제 가능
+    ctx.insert("can_lock", &can_manage_wiki(&user)); // 관리자는 잠금/해제 가능
     if params.error.as_deref() == Some("locked") {
         ctx.insert("notice_error", "잠긴 문서는 관리자만 편집할 수 있습니다.");
     }
@@ -218,7 +220,7 @@ pub async fn edit_form(
     let locked = row.as_ref().map(|r| r.1).unwrap_or(false);
     if !may_save(&state, &user, exists, locked).await? {
         // 잠긴 문서는 안내, 그 외엔 로그인/권한 부족
-        if locked && !is_admin(&user) {
+        if locked && !can_manage_wiki(&user) {
             return Ok(Redirect::to(&format!("/wiki/{}?error=locked", urlencode(&title))).into_response());
         }
         return Ok(Redirect::to("/login").into_response());
@@ -228,7 +230,7 @@ pub async fn edit_form(
     ctx.insert("exists", &exists);
     ctx.insert("content", &row.map(|r| r.0).unwrap_or_default());
     // 비관리자의 기존 문서 편집이 승인 대기로 가는 경우 안내
-    ctx.insert("approval", &(exists && !is_admin(&user) && approval_required(&state).await?));
+    ctx.insert("approval", &(exists && !can_manage_wiki(&user) && approval_required(&state).await?));
     if params.error.as_deref() == Some("banned") {
         ctx.insert("error", "금지어가 포함되어 저장할 수 없습니다.");
     }
@@ -259,7 +261,7 @@ pub async fn edit(
     let exists = row.is_some();
     let locked = row.as_ref().map(|r| r.1).unwrap_or(false);
     if !may_save(&state, &user, exists, locked).await? {
-        if locked && !is_admin(&user) {
+        if locked && !can_manage_wiki(&user) {
             return Ok(Redirect::to(&format!("/wiki/{}?error=locked", urlencode(&title))));
         }
         return Ok(Redirect::to("/login"));
@@ -276,7 +278,7 @@ pub async fn edit(
 
     // 승인 워크플로 (D-047): 비관리자의 기존 문서 편집은 대기 리비전으로 접수(본문 미반영).
     // 새 문서 작성은 작성 레벨(기본 우수회원)로 이미 제한되므로 즉시 반영한다.
-    if exists && !is_admin(&user) && approval_required(&state).await? {
+    if exists && !can_manage_wiki(&user) && approval_required(&state).await? {
         if content.trim().is_empty() {
             return Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))));
         }
@@ -317,7 +319,7 @@ pub async fn toggle_lock(
     Path(title): Path<String>,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    if !is_admin(&user) {
+    if !can_manage_wiki(&user) {
         return Ok(Redirect::to("/wiki"));
     }
     let title = normalize_title(&title);
@@ -437,7 +439,7 @@ pub async fn revert(
 /// GET /admin/wiki — 승인 대기 편집 + 잠긴 문서 (관리자 전용)
 pub async fn admin_queue(State(state): State<AppState>, session: Session) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    if !is_admin(&user) {
+    if !can_manage_wiki(&user) {
         return Ok(Redirect::to("/").into_response());
     }
     #[derive(Serialize, sqlx::FromRow)]
@@ -472,7 +474,7 @@ pub async fn approve(
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    if !is_admin(&user) {
+    if !can_manage_wiki(&user) {
         return Ok(Redirect::to("/"));
     }
     let row: Option<(i64, String)> =
@@ -501,7 +503,7 @@ pub async fn reject(
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    if !is_admin(&user) {
+    if !can_manage_wiki(&user) {
         return Ok(Redirect::to("/"));
     }
     sqlx::query("DELETE FROM wiki_revisions WHERE id = $1 AND pending")

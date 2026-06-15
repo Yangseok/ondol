@@ -216,6 +216,32 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_waf_events_id ON waf_events(id DESC);
+        -- 통합 그룹 권한 모델 (D-048): 그룹(순위+권한) + 회원-그룹 배정
+        CREATE TABLE IF NOT EXISTS member_groups (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            rank BIGINT NOT NULL DEFAULT 2,
+            is_system BOOLEAN NOT NULL DEFAULT FALSE,
+            sort_order BIGINT NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS member_group_caps (
+            group_id BIGINT NOT NULL REFERENCES member_groups(id) ON DELETE CASCADE,
+            capability TEXT NOT NULL,
+            PRIMARY KEY (group_id, capability)
+        );
+        CREATE TABLE IF NOT EXISTS user_groups (
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            group_id BIGINT NOT NULL REFERENCES member_groups(id) ON DELETE CASCADE,
+            PRIMARY KEY (user_id, group_id)
+        );
+        -- 시드(멱등): 시스템/기본 그룹 + 전체관리자 권한
+        INSERT INTO member_groups (name, rank, is_system, sort_order) VALUES
+            ('손님', 1, true, 1), ('회원', 2, true, 2), ('우수회원', 5, false, 3),
+            ('운영진', 8, false, 4), ('전체관리자', 10, true, 5)
+        ON CONFLICT (name) DO NOTHING;
+        INSERT INTO member_group_caps (group_id, capability)
+            SELECT id, 'superadmin' FROM member_groups WHERE name = '전체관리자'
+        ON CONFLICT DO NOTHING;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS likes BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE comments ADD COLUMN IF NOT EXISTS is_secret BOOLEAN NOT NULL DEFAULT FALSE;
         CREATE TABLE IF NOT EXISTS comment_votes (

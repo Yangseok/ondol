@@ -32,6 +32,18 @@
       <button type="submit" class="btn btn-primary">저장</button>
     </form>
 
+    <h2>그룹 / 권한</h2>
+    <p class="desc">그룹에 넣으면 그룹의 권한·순위가 적용됩니다(여러 그룹 가능). 권한 정의는 <a href="/admin/roles">그룹 관리</a>에서.</p>
+    <form method="post" action="/admin/members/{{ member.id }}/groups" class="form">
+      {% include "partials/csrf.html" %}
+      <div class="cap-grid">
+        {% for g in all_groups %}
+        <label class="checkbox"><input type="checkbox" name="groups" value="{{ g.id }}" {% if g.id in member_group_ids %}checked{% endif %}> {{ g.name }} <span class="date">(순위 {{ g.rank }})</span></label>
+        {% endfor %}
+      </div>
+      <button type="submit" class="btn btn-primary">그룹 저장</button>
+    </form>
+
     <h2>활동</h2>
     <p>게시글 {{ member_posts }}개 · 댓글 {{ member_comments }}개</p>
 

@@ -280,6 +280,33 @@ impl TestApp {
         u
     }
 
+    /// 권한 그룹을 만들어 회원에 부여 (D-048 RBAC 테스트용). 비관리자 스태프를 만든다.
+    pub async fn grant_caps(&self, username: &str, caps: &[&str]) {
+        let gname = format!("grp{}", uniq());
+        let (gid,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO member_groups (name, rank) VALUES ($1, 8) RETURNING id",
+        )
+        .bind(&gname)
+        .fetch_one(&self.pool)
+        .await
+        .expect("그룹 생성 실패");
+        for c in caps {
+            rboard_core::sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2)")
+                .bind(gid)
+                .bind(*c)
+                .execute(&self.pool)
+                .await
+                .expect("권한 부여 실패");
+        }
+        let uid = self.user_id(username).await;
+        rboard_core::sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2)")
+            .bind(uid)
+            .bind(gid)
+            .execute(&self.pool)
+            .await
+            .expect("그룹 배정 실패");
+    }
+
     /// 전용 게시판 생성(직접 INSERT) — 레벨을 명시. slug 반환.
     pub async fn create_board_levels(&self, write: i64, read: i64, list: i64) -> String {
         let slug = format!("b{}", uniq());

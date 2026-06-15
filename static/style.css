@@ -301,3 +301,9 @@ mark { background: #ffe9a8; padding: 0 2px; border-radius: 2px; }
 .admin-search input[type="text"] { min-width: 220px; }
 .pager { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 16px 0; flex-wrap: wrap; }
 .pager-info { color: var(--c-muted); font-size: 13px; padding: 0 8px; }
+
+/* 그룹/권한 관리 (D-048) */
+.role-card { border: 1px solid var(--c-border); border-radius: 8px; padding: 14px; margin-bottom: 12px; }
+.role-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.cap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 14px; margin: 8px 0; }
+.role-actions { display: flex; gap: 8px; margin-top: 8px; }
