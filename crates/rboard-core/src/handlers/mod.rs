@@ -115,6 +115,18 @@ pub struct SiteInfo {
 }
 
 /// 모든 페이지 공통 컨텍스트: 현재 사용자, 메뉴, 테마, 알림 수, CSRF 토큰
+/// 정적 자산 캐시 버스팅 버전 (D-051) — 프로세스 시작 시각. 재시작하면 값이 바뀌어
+/// CSS/JS URL의 `?v=`가 갱신되고 브라우저가 새로 받는다.
+pub fn asset_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_else(|_| "1".to_string())
+    })
+}
+
 /// 헤더 트리 메뉴 노드 (D-050) — 최상위 + 1뎁스 서브메뉴
 #[derive(Serialize)]
 pub struct MenuNode {
@@ -187,6 +199,7 @@ pub async fn page_context(
     ctx.insert("site", &site);
     // 전역 site_url (D-041) — OG/canonical/JSON-LD에서 절대 URL 구성에 사용
     ctx.insert("site_url", &state.config.site_url);
+    ctx.insert("asset_version", asset_version()); // CSS 캐시 버스팅 (D-051)
 
     let (unread, unread_msg) = match user {
         Some(u) => (
