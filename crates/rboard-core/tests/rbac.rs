@@ -26,6 +26,41 @@ async fn scoped_staff_only_sees_its_area() {
     assert!(!dash.contains("/admin/members"), "회원 메뉴 비노출");
 }
 
+/// 상점 권한 스태프는 남의 주문 상세도 볼 수 있다(관리 정합성, D-048).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shop_staff_can_view_any_order() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid = app.create_product(5000, 5).await;
+    let buyer = app.register().await;
+    app.post_form(
+        &buyer.client,
+        "/shop/cart",
+        &format!("/shop/item/{pid}"),
+        &[("product_id", &pid.to_string()), ("qty", "1")],
+    )
+    .await;
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[("orderer_name", "구매자"), ("phone", "010-0000-0000"), ("address", "서울")],
+        )
+        .await;
+    let oid: i64 = location(&res).trim_start_matches("/shop/order/").parse().unwrap();
+
+    // 상점 권한 스태프 → 남의 주문도 열람 가능
+    let staff = app.register().await;
+    app.grant_caps(&staff.username, &["shop"]).await;
+    assert_eq!(app.cget(&staff.client, &format!("/shop/order/{oid}")).await.status(), 200);
+
+    // 무관한 일반 회원 → 차단(자기 주문 목록으로)
+    let other = app.register().await;
+    let blocked = app.cget(&other.client, &format!("/shop/order/{oid}")).await;
+    assert_eq!(blocked.status(), 303);
+    assert!(location(&blocked).starts_with("/shop/orders"));
+}
+
 /// 권한 없는 일반 회원은 관리 영역에 전혀 못 들어간다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plain_member_has_no_admin() {

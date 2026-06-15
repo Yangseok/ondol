@@ -16,6 +16,7 @@ use super::{page_context, render};
 use crate::application::order_status::CancelOrderService;
 use crate::application::place_order::{PlaceFailure, PlaceOrderService};
 use crate::auth::{current_user, CurrentUser};
+use crate::domain::access::Capability;
 use crate::domain::shop::{Money, OrdererInfo, ShippingPolicy};
 use crate::error::Result;
 use crate::infrastructure::order_repository::SeaOrmOrderRepository;
@@ -693,7 +694,7 @@ pub async fn order_view(
     else {
         return Ok(Redirect::to("/shop/orders").into_response());
     };
-    if order.user_id != Some(user.id) && !user.is_admin {
+    if order.user_id != Some(user.id) && !user.has(Capability::Shop) {
         return Ok(Redirect::to("/shop/orders").into_response());
     }
     #[derive(Serialize, sqlx::FromRow)]
@@ -783,7 +784,7 @@ pub async fn review_delete(
     let Some((product_id, owner_id)) = row else {
         return Ok(Redirect::to("/shop"));
     };
-    if owner_id == user.id || user.is_admin {
+    if owner_id == user.id || user.has(Capability::Shop) {
         sqlx::query("DELETE FROM shop_reviews WHERE id = $1").bind(id).execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/shop/item/{product_id}#reviews")))
