@@ -42,6 +42,34 @@ async fn admin_creates_board() {
     assert_eq!(cnt, 1, "게시판이 생성되어야 함");
 }
 
+/// 블로그 스킨이 실제로 저장된다 (normalize_skin 화이트리스트 회귀 — 이전엔 list로 깎였음).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_can_set_blog_skin() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = format!("blg{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/boards",
+            "/admin/boards",
+            &[
+                ("slug", slug.as_str()),
+                ("name", "블로그게시판"),
+                ("description", ""),
+                ("skin", "blog"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (skin,): (String,) = rboard_core::sqlx::query_as("SELECT skin FROM boards WHERE slug = $1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(skin, "blog", "블로그 스킨이 저장되어야 함");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_creates_group_and_menu() {
     let Some(app) = TestApp::spawn().await else { return };

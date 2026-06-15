@@ -455,7 +455,11 @@ fn parse_group_id(raw: &str) -> Option<i64> {
 }
 
 fn normalize_skin(raw: &str) -> String {
-    if raw == "gallery" { "gallery".to_string() } else { "list".to_string() }
+    // 허용 스킨만 통과 — 그 외엔 기본 목록 (D-014/D-037)
+    match raw {
+        "gallery" | "blog" => raw.to_string(),
+        _ => "list".to_string(),
+    }
 }
 
 fn clamp_level(v: Option<i64>, fallback: i64) -> i64 {
