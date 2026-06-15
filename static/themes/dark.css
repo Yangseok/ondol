@@ -1,20 +1,29 @@
-/* 다크 테마 */
+/* 다크 테마 — Modern Light 토큰 세트의 다크 변형 (D-051) */
 :root {
-  --c-bg: #15181d;
-  --c-surface: #1e232b;
-  --c-text: #e3e7ec;
-  --c-muted: #8b96a3;
-  --c-border: #313945;
-  --c-border-light: #2a313b;
-  --c-header: #11141a;
-  --c-header-text: #9aa7b5;
-  --c-primary: #4d96e0;
-  --c-primary-dark: #3b7fc4;
-  --c-danger: #e06055;
-  --c-danger-dark: #c64b40;
-  --c-thead: #262d37;
-  --c-btn: #2a313b;
-  --c-btn-border: #3d4654;
+  --c-bg: #0f1420;
+  --c-surface: #181f2e;
+  --c-surface-2: #212a3c;
+  --c-text: #e6eaf2;
+  --c-muted: #9aa6b8;
+  --c-ink: #f1f5fb;
+  --c-border: #2b3550;
+  --c-border-light: #232c42;
+  --c-header: #131a28;
+  --c-header-text: #b3bdce;
+  --c-primary: #818cf8;
+  --c-primary-dark: #6366f1;
+  --c-primary-soft: #232a45;
+  --c-danger: #f87171;
+  --c-danger-dark: #ef4444;
+  --c-success: #34d399;
+  --c-thead: var(--c-surface-2);
+  --c-btn: var(--c-surface);
+  --c-btn-border: #384361;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
+  --shadow: 0 8px 24px rgba(0,0,0,.45);
+  --shadow-lg: 0 18px 44px rgba(0,0,0,.55);
+  --ring: 0 0 0 3px rgba(129,140,248,.35);
 }
-.error { background: #3a2422; }
-.success { background: #1f3328; color: #7fd6a4; }
+.error { background: #2a1a1c; border-color: #4b2326; color: #fca5a5; }
+.success { background: #142a20; border-color: #1f4533; color: #6ee7b7; }
+.post-content pre { background: #0b1120; border-color: #1e293b; }
