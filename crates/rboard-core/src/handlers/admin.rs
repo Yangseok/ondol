@@ -866,9 +866,7 @@ pub async fn member_update(
         let mut am: users::ActiveModel = member.into();
         am.nickname = Set(nickname.to_string());
         am.email = Set(form.email.trim().to_string());
-        if let Some(level) = form.level {
-            am.level = Set(level.clamp(1, 10));
-        }
+        // 순위(레벨)는 그룹 배정으로 관리한다 (D-048) — 직접 입력 폐지
         // 본인의 관리자 권한 해제/차단 불가 (잠금 방지)
         if me.id != id {
             am.is_admin = Set(form.is_admin.is_some());

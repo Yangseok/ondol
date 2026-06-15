@@ -14,13 +14,7 @@
       <label>마지막 로그인 <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}기록 없음{% endif %}" disabled></label>
       <label>닉네임 <input type="text" name="nickname" required value="{{ member.nickname }}"></label>
       <label>이메일 <input type="email" name="email" value="{{ member.email }}"></label>
-      <label>레벨 (1~10){% if member.is_admin %} — 관리자는 항상 10으로 취급{% endif %}
-        <select name="level">
-          {% for l in range(start=1, end=11) %}
-          <option value="{{ l }}" {% if member.level == l %}selected{% endif %}>{{ l | level_label }}</option>
-          {% endfor %}
-        </select>
-      </label>
+      <p class="desc">권한·순위(접근 등급)는 아래 <strong>그룹</strong>으로 관리합니다.</p>
       {% if user.id != member.id %}
       <label class="checkbox">
         <input type="checkbox" name="is_admin" value="1" {% if member.is_admin %}checked{% endif %}> 관리자 권한

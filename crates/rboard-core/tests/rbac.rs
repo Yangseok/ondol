@@ -61,6 +61,22 @@ async fn shop_staff_can_view_any_order() {
     assert!(location(&blocked).starts_with("/shop/orders"));
 }
 
+/// 가입하면 기본 '회원' 그룹에 자동 배정된다 (D-048 후속).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signup_assigns_member_group() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid = app.user_id(&u.username).await;
+    let (cnt,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM user_groups ug JOIN member_groups g ON g.id = ug.group_id WHERE ug.user_id = $1 AND g.name = '회원'",
+    )
+    .bind(uid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(cnt, 1, "신규 회원은 '회원' 그룹에 배정");
+}
+
 /// 권한 없는 일반 회원은 관리 영역에 전혀 못 들어간다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn plain_member_has_no_admin() {
