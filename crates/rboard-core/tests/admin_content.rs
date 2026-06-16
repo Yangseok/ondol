@@ -258,3 +258,51 @@ async fn admin_adjusts_member_points() {
     assert_eq!(res.status(), 303);
     assert_eq!(app.user_point(&target.username).await, 1500, "관리자 지급 +500");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_member() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let uname = format!("created{}", uniq());
+    let nick = format!("nick{}", uniq());
+
+    // 신규 회원 등록 → 성공 시 목록으로 리다이렉트
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/members",
+            "/admin/members",
+            &[
+                ("username", uname.as_str()),
+                ("password", "secret1"),
+                ("nickname", nick.as_str()),
+                ("email", ""),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM users WHERE username = $1")
+            .bind(&uname)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(cnt, 1, "회원이 생성되어야 함");
+
+    // 중복 아이디 → 에러 메시지와 함께 목록 재렌더(200)
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/members",
+            "/admin/members",
+            &[
+                ("username", uname.as_str()),
+                ("password", "secret1"),
+                ("nickname", &format!("other{}", uniq())),
+                ("email", ""),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("이미 사용 중"), "중복 에러 표시");
+}

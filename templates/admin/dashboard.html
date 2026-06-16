@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}관리자{% endblock title %}
 {% block content %}
 <h1>관리자 대시보드</h1>
-{% include "admin/_nav.html" %}
 {% set su = user.is_admin or "superadmin" in user.caps %}
 <div class="stats">
   {% if su or "members" in user.caps %}<div class="stat"><div class="stat-num">{{ stat_members }}</div><div class="stat-label">회원</div></div>{% endif %}

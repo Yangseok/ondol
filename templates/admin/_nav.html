@@ -1,23 +1,65 @@
-<nav class="admin-nav">
-  {% set su = user.is_admin or "superadmin" in user.caps %}
-  <a href="/admin" class="btn">대시보드</a>
-  {% if su or "stats" in user.caps %}<a href="/admin/visitors" class="btn">접속자</a>{% endif %}
-  {% if su or "boards" in user.caps %}<a href="/admin/boards" class="btn">게시판</a>{% endif %}
-  {% if su or "boards" in user.caps %}<a href="/admin/groups" class="btn">게시판그룹</a>{% endif %}
-  {% if su or "settings" in user.caps %}<a href="/admin/menus" class="btn">메뉴</a>{% endif %}
-  {% if su or "pages" in user.caps %}<a href="/admin/pages" class="btn">페이지</a>{% endif %}
-  {% if su or "boards" in user.caps %}<a href="/admin/posts" class="btn">글관리</a>{% endif %}
-  {% if su or "polls" in user.caps %}<a href="/admin/polls" class="btn">설문</a>{% endif %}
-  {% if su or "promo" in user.caps %}<a href="/admin/promo" class="btn">팝업/배너</a>{% endif %}
-  {% if su or "shop" in user.caps %}<a href="/admin/shop/products" class="btn">상품</a>{% endif %}
-  {% if su or "shop" in user.caps %}<a href="/admin/shop/orders" class="btn">주문</a>{% endif %}
-  {% if su or "members" in user.caps %}<a href="/admin/members" class="btn">회원</a>{% endif %}
-  {% if su or "roles" in user.caps %}<a href="/admin/roles" class="btn">회원그룹</a>{% endif %}
-  {% if su or "faqs" in user.caps %}<a href="/admin/faqs" class="btn">FAQ</a>{% endif %}
-  {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries" class="btn">문의</a>{% endif %}
-  {% if su or "reports" in user.caps %}<a href="/admin/reports" class="btn">신고</a>{% endif %}
-  {% if su or "wiki" in user.caps %}<a href="/admin/wiki" class="btn">위키</a>{% endif %}
-  {% if su or "waf" in user.caps %}<a href="/admin/waf" class="btn">WAF</a>{% endif %}
-  {% if su or "mail" in user.caps %}<a href="/admin/mail" class="btn">메일</a>{% endif %}
-  {% if su or "settings" in user.caps %}<a href="/admin/settings" class="btn">설정/테마</a>{% endif %}
+{# 관리자 메뉴 — 헤더 통합 카테고리 드롭다운 (D-052). 카테고리명 hover/focus 시 하위 항목 드롭다운.
+   권한 있는 항목만, 항목이 0개인 카테고리는 숨김 #}
+{% set su = user.is_admin or "superadmin" in user.caps %}
+{% set show_content  = su or "boards" in user.caps or "pages" in user.caps or "settings" in user.caps %}
+{% set show_member   = su or "members" in user.caps or "roles" in user.caps or "inquiries" in user.caps or "reports" in user.caps %}
+{% set show_shop     = su or "shop" in user.caps %}
+{% set show_ops      = su or "polls" in user.caps or "promo" in user.caps or "faqs" in user.caps or "wiki" in user.caps or "waf" in user.caps or "mail" in user.caps or "stats" in user.caps %}
+{% set show_settings = su or "settings" in user.caps %}
+<nav class="admin-menu">
+  <span class="admin-menu-item"><a href="/admin">대시보드</a></span>
+  {% if show_content %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">콘텐츠 <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      {% if su or "boards" in user.caps %}<a href="/admin/boards">게시판</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/groups">게시판그룹</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/posts">글관리</a>{% endif %}
+      {% if su or "pages" in user.caps %}<a href="/admin/pages">페이지</a>{% endif %}
+      {% if su or "settings" in user.caps %}<a href="/admin/menus">메뉴</a>{% endif %}
+    </span>
+  </span>
+  {% endif %}
+  {% if show_member %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">회원 <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      {% if su or "members" in user.caps %}<a href="/admin/members">회원</a>{% endif %}
+      {% if su or "roles" in user.caps %}<a href="/admin/roles">회원그룹</a>{% endif %}
+      {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">문의</a>{% endif %}
+      {% if su or "reports" in user.caps %}<a href="/admin/reports">신고</a>{% endif %}
+    </span>
+  </span>
+  {% endif %}
+  {% if show_shop %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">상점 <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      <a href="/admin/shop/products">상품</a>
+      <a href="/admin/shop/orders">주문</a>
+    </span>
+  </span>
+  {% endif %}
+  {% if show_ops %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">운영 <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      {% if su or "polls" in user.caps %}<a href="/admin/polls">설문</a>{% endif %}
+      {% if su or "promo" in user.caps %}<a href="/admin/promo">팝업/배너</a>{% endif %}
+      {% if su or "faqs" in user.caps %}<a href="/admin/faqs">FAQ</a>{% endif %}
+      {% if su or "wiki" in user.caps %}<a href="/admin/wiki">위키</a>{% endif %}
+      {% if su or "waf" in user.caps %}<a href="/admin/waf">WAF</a>{% endif %}
+      {% if su or "mail" in user.caps %}<a href="/admin/mail">메일</a>{% endif %}
+      {% if su or "stats" in user.caps %}<a href="/admin/visitors">접속자</a>{% endif %}
+    </span>
+  </span>
+  {% endif %}
+  {% if show_settings %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">설정 <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      <a href="/admin/settings">설정/테마</a>
+    </span>
+  </span>
+  {% endif %}
 </nav>

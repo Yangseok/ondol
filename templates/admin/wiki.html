@@ -1,9 +1,8 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}위키 관리{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <h1>위키 관리</h1>
-{% include "admin/_nav.html" %}
 <p class="desc">승인 워크플로가 켜져 있으면(설정 → 위키 권한) 비관리자의 기존 문서 편집이 여기로 대기됩니다. 작성/편집 권한 레벨도 설정에서 조정하세요.</p>
 
 <h2>승인 대기 편집 ({{ pending | length }})</h2>

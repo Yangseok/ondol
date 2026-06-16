@@ -554,6 +554,31 @@
 - **검증**: 통합 +1(상위→하위 생성, 헤더 서브메뉴 렌더 + parent_id 확인). 단위 138 / 통합 96 = 234 전부 통과.
 - **대안**: 무제한 깊이 재귀 트리 — nav UX·관리 복잡도 대비 효용 낮아 2뎁스 채택(필요 시 확장). 클릭 토글 드롭다운(JS) — 의존성 최소화(D-026) 위해 CSS hover/focus-within로 처리.
 
+## D-052: 관리자 전용 레이아웃 — 별도 헤더 + 메뉴 바
+
+- **날짜**: 2026-06-16
+- **배경**: 관리자 페이지가 공개 사이트 헤더를 그대로 쓰고 메뉴 버튼을 본문에 넣어, 운영 화면과 공개 화면의 구분이 약했음. 관리자 헤더를 별도로 가져가고 버튼식 메뉴를 그 헤더 영역에 두자는 요청.
+- **결정**:
+  - `base.html`의 공개 헤더를 `{% block header %}`로 감싸 **교체 가능**하게 함(공개 페이지는 기존 그대로).
+  - `templates/admin/base.html` 신설 — `base.html`을 상속하되 `header` 블록을 **관리자 헤더**로 오버라이드. 관리자 페이지는 `{% block content %}`만 채움.
+  - 관리자 23개 템플릿을 일괄 전환: `extends "base.html"` → `extends "admin/base.html"`, 본문의 `{% include "admin/_nav.html" %}` 제거(이제 헤더에 위치).
+  - 관리자 헤더는 `--c-primary-dark` 배경으로 공개(라이트) 헤더와 시각 구분, `top:0` 스티키. 테마 토큰 사용 → Dark/Forest에서도 자연 추종.
+  - **메뉴 스타일**: 20개 항목을 **헤더 한 줄에 통합한 카테고리 드롭다운**(브랜드 + `대시보드`·`콘텐츠▾`·`회원▾`·`상점▾`·`운영▾`·`설정▾` + 계정메뉴)으로. 카테고리명 hover/focus 시 하위 항목 드롭다운(`.admin-drop`, 6px 틈 브릿지). 별도 메뉴 바 제거 → 세로 점유를 56px 한 줄로 축소. 권한상 항목이 0개인 카테고리는 숨김.
+  - 부수: 헤더 트리 서브메뉴의 hover 끊김(상위-서브 사이 6px 틈) 수정 — `.submenu::before` 투명 브릿지.
+- **검증**: 관리자 통합 테스트 25건(admin_content/admin_lists/permissions/rbac) 전부 통과 — 새 레이아웃 정상 렌더. 234건 유지.
+- **대안**: 공개 헤더 위에 관리자 바만 덧대기 — 운영/공개 구분이 약해 기각. 관리자 페이지별 헤더 개별 정의 — 중복·표류 위험으로 단일 `admin/base.html` 채택([[prefers-bold-clean-design]]).
+
+## D-053: 관리자 입력 요소 외형 일반화 + 관리자 회원 등록
+
+- **날짜**: 2026-06-16
+- **배경**: D-051이 입력 스타일을 `.form`/`.admin-search input`/`.role-head`로 좁게 한정해, 테이블 인라인 편집(게시판그룹/메뉴/글관리)·WAF 폼(`.form-block`)·admin-search의 `select`가 스타일을 못 받아 브라우저 기본 모양으로 노출. roles의 순위 입력은 `display:block` 상속으로 라벨과 줄바꿈됨. 또 관리자가 회원을 직접 등록할 수단이 없었음.
+- **결정**:
+  - **입력 외형 일반화**: `.list-table input[type=text|number|email]`·`.list-table select`·`.admin-search select`·`.form-block` 입력에 공통 테두리/패딩/포커스링 부여. **width는 강제하지 않음** → 인라인 셀의 inline 폭(택배사/송장/순서 등)과 상점 주문행을 깨지 않음(D-051 회귀 방지 유지). 체크박스 제외.
+  - `.role-head input`을 `inline-block`으로 바꿔 "순위 [입력]"이 한 줄에 표시.
+  - **관리자 회원 등록**: 공개 가입과 동일한 `RegisterMemberService` 유스케이스를 재사용(D-036), 단 `email_verified=true`로 즉시 활성. `POST /admin/members`(목록과 동일 경로, 메서드 분리). 실패 시 `members_page` 헬퍼로 목록을 에러와 함께 재렌더(`mail_page` 선례).
+- **검증**: 통합 +1(`admin_creates_member`: 생성 + 중복 에러 재렌더). 관리자/목록/권한 테스트 회귀 없음.
+- **대안**: 전역 `input/select` 스타일 — 상점 인라인 행 회귀 위험으로 기각(D-051 교훈). 회원 등록 전용 페이지 — 다른 관리 목록(그룹/메뉴)과 동일하게 목록 하단 인라인 폼으로 통일.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

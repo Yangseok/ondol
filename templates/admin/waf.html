@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}WAF (봇 차단){% endblock title %}
 {% block content %}
 <h1>WAF — 봇/스캐너 차단</h1>
-{% include "admin/_nav.html" %}
 
 <p class="desc">
   nginx 뒤, 애플리케이션 앞단에서 동작하는 경량 방화벽입니다(모델 B). 외부 WAF가 없을 때의 기본 방어선이며,

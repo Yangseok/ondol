@@ -155,7 +155,7 @@ pub async fn register(
 }
 
 /// 도메인 가입 오류 → 사용자 안내 문구
-fn reg_error_message(e: &crate::domain::member::RegError) -> &'static str {
+pub(crate) fn reg_error_message(e: &crate::domain::member::RegError) -> &'static str {
     use crate::domain::member::RegError::*;
     match e {
         InvalidUsername => "아이디는 3자 이상의 영문/숫자/밑줄만 가능합니다.",

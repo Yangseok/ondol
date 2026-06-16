@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}접속자 통계{% endblock title %}
 {% block content %}
 <h1>접속자 통계</h1>
-{% include "admin/_nav.html" %}
 <p class="desc">방문자는 세션당 하루 1회 기록됩니다. IP는 신뢰 프록시(TRUSTED_PROXIES) 설정 시 X-Forwarded-For에서 복원된 실 IP입니다.</p>
 
 <p>

@@ -1,0 +1,15 @@
+{# 관리자 전용 레이아웃 (D-052) — 공개 헤더 대신 관리자 헤더(브랜드 + 카테고리 드롭다운 메뉴 + 계정)를 한 줄로.
+   관리자 페이지는 이 템플릿을 상속하고 {% block content %}만 채우면 된다. #}
+{% extends "base.html" %}
+{% block header %}
+<header class="admin-header">
+  <div class="container admin-header-inner">
+    <a href="/admin" class="admin-brand">{{ site.name }} <span>관리자</span></a>
+    {% include "admin/_nav.html" %}
+    <nav class="admin-top">
+      <a href="/" class="admin-back">← 사이트로</a>
+      {% if user %}<span class="admin-who">{{ user.nickname }}님</span><a href="/logout">로그아웃</a>{% endif %}
+    </nav>
+  </div>
+</header>
+{% endblock header %}

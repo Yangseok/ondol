@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}회원 메일 발송{% endblock title %}
 {% block content %}
 <h1>회원 메일 발송</h1>
-{% include "admin/_nav.html" %}
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="success">{{ message }}</p>{% endif %}

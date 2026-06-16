@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}게시판 수정{% endblock title %}
 {% block content %}
 <h1>게시판 수정 — {{ board.name }}</h1>
-{% include "admin/_nav.html" %}
 
 <form method="post" action="/admin/boards/{{ board.id }}/edit" class="form">
   {% include "partials/csrf.html" %}

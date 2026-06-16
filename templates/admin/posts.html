@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}글 일괄 관리{% endblock title %}
 {% block content %}
 <h1>글 일괄 관리</h1>
-{% include "admin/_nav.html" %}
 
 <form method="get" action="/admin/posts" class="admin-search">
   <select name="board_id" onchange="this.form.submit()">

@@ -32,6 +32,7 @@
   {% block head %}{% endblock head %}
 </head>
 <body>
+{% block header %}
 <header class="site-header">
   <div class="container header-inner">
     <a href="/" class="logo">{{ site.name }}</a>
@@ -66,6 +67,7 @@
     </nav>
   </div>
 </header>
+{% endblock header %}
 <main class="container">
 {% block content %}{% endblock content %}
 </main>

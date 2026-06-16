@@ -94,7 +94,9 @@ src/
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
     admin.rs       대시보드, 게시판 CRUD+수정, 그룹, 메뉴, 회원(목록/상세/
                    포인트), 메일 발송, 테마 설정
-templates/         Tera. base.html(메뉴/테마/알림배지), admin/_nav.html 공통
+templates/         Tera. base.html(헤더는 {% block header %}로 교체 가능)
+  admin/base.html  관리자 전용 레이아웃 — 헤더 블록을 관리자 헤더+메뉴 바로 교체 (D-052)
+                   관리자 페이지는 admin/base.html 상속, _nav.html은 헤더 바에 포함
 static/style.css   CSS 변수 기반 (D-014)
 static/themes/     default.css, dark.css, forest.css
 uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별 하위 폴더 (D-027):

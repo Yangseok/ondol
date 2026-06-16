@@ -433,7 +433,10 @@ fn core_router() -> Router<AppState> {
         )
         .route("/admin/menus/{id}/edit", post(handlers::admin::menu_edit))
         .route("/admin/menus/{id}/delete", post(handlers::admin::menu_delete))
-        .route("/admin/members", get(handlers::admin::members))
+        .route(
+            "/admin/members",
+            get(handlers::admin::members).post(handlers::admin::member_create),
+        )
         .route(
             "/admin/members/{id}",
             get(handlers::admin::member_detail).post(handlers::admin::member_update),

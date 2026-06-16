@@ -1,9 +1,8 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}그룹/권한 관리{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <h1>그룹 / 권한 관리</h1>
-{% include "admin/_nav.html" %}
 <p class="desc">
   회원은 <strong>그룹</strong>에 속하고, 권한은 그룹에 줍니다. 권한은 서로 배타적이라
   "상점만 관리"처럼 직무별로 정확히 임명할 수 있습니다(침범 없음). 콘텐츠 접근은 <strong>순위</strong>로

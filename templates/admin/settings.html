@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}설정/테마{% endblock title %}
 {% block content %}
 <h1>사이트 설정</h1>
-{% include "admin/_nav.html" %}
 
 <form method="post" action="/admin/settings" class="form">
   {% include "partials/csrf.html" %}

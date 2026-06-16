@@ -10,8 +10,10 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use crate::application::order_status::{ChangeOrderStatusService, ChangeStatusRequest};
+use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::{current_user, CurrentUser};
 use crate::domain::access::Capability;
+use crate::infrastructure::member_repository::SeaOrmMemberRepository;
 use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::entities::{
     board_groups, boards, comments, menus, pages, point_history, posts, reports, site_settings,
@@ -884,19 +886,30 @@ pub async fn members(
     let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let q = params.q.unwrap_or_default().trim().to_string();
+    members_page(&state, &session, user, &q, params.page.unwrap_or(1), "").await
+}
+
+/// 회원 목록 페이지 렌더 (목록 GET + 등록 실패 시 에러 재렌더 공용 — D-053)
+async fn members_page(
+    state: &AppState,
+    session: &Session,
+    user: CurrentUser,
+    q: &str,
+    page: i64,
+    error: &str,
+) -> Result<Response> {
     // 검색: 아이디/닉네임/이메일 (D-043)
-    let q = params.q.unwrap_or_default();
-    let q = q.trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM users u
          WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)",
     )
-    .bind(&q)
+    .bind(q)
     .bind(&like)
     .fetch_one(&state.pool)
     .await?;
-    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
+    let pager = super::paginate(page, total, super::ADMIN_PER_PAGE);
     let member_list = sqlx::query_as::<_, MemberRow>(
         r#"SELECT u.id, u.username, u.nickname, u.email, u.is_admin, u.level, u.point,
                   u.is_dormant, (u.deleted_at IS NOT NULL) AS withdrawing, u.created_at,
@@ -905,18 +918,55 @@ pub async fn members(
            WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)
            ORDER BY u.id LIMIT $3 OFFSET $4"#,
     )
-    .bind(&q)
+    .bind(q)
     .bind(&like)
     .bind(pager.per_page)
     .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
 
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    let mut ctx = page_context(state, session, &Some(user)).await?;
     ctx.insert("pager", &pager);
-    ctx.insert("q", &q);
+    ctx.insert("q", q);
     ctx.insert("members", &member_list);
-    Ok(render(&state, "admin/members.html", &ctx)?.into_response())
+    if !error.is_empty() {
+        ctx.insert("error", error);
+    }
+    Ok(render(state, "admin/members.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MemberCreateForm {
+    pub username: String,
+    pub password: String,
+    pub nickname: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+/// 관리자 회원 등록 (D-053) — 공개 가입과 동일한 유스케이스를 재사용하되,
+/// 이메일 인증 없이(email_verified=true) 즉시 활성 회원으로 만든다.
+pub async fn member_create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<MemberCreateForm>,
+) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let service = RegisterMemberService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    let request = RegisterRequest {
+        username: form.username.clone(),
+        password: form.password.clone(),
+        password2: form.password.clone(),
+        nickname: form.nickname.clone(),
+        email: form.email.clone(),
+        email_verified: true,
+    };
+    match service.register(request).await? {
+        Ok(_) => Ok(Redirect::to("/admin/members").into_response()),
+        Err(e) => members_page(&state, &session, user, "", 1, super::user::reg_error_message(&e)).await,
+    }
 }
 
 pub async fn member_detail(
