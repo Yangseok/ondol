@@ -281,6 +281,8 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .route("/api/v1/wiki/pages/{title}", get(handlers::api::wiki_page))
         .route("/api/v1/shop/products", get(handlers::api::products))
         .route("/api/v1/shop/products/{id}", get(handlers::api::product))
+        .route("/api/v1/shop/orders", post(handlers::api::create_order))
+        .route("/api/v1/shop/orders/{id}", get(handlers::api::order_view))
         .route("/api/v1/search", get(handlers::api::search))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

@@ -1271,3 +1271,234 @@ pub async fn create_comment(
     }
     json_response(StatusCode::CREATED, payload)
 }
+
+// ───────────────────── 상점 주문 (Phase 2c, shop:order) ─────────────────────
+
+#[derive(Deserialize)]
+pub struct OrderItem {
+    pub product_id: i64,
+    pub qty: i64,
+}
+
+#[derive(Deserialize)]
+pub struct CreateOrder {
+    pub items: Vec<OrderItem>,
+    pub orderer_name: String,
+    pub phone: String,
+    pub address: String,
+    #[serde(default)]
+    pub memo: String,
+    #[serde(default)]
+    pub depositor_name: String,
+}
+
+async fn ship_fee_for(state: &AppState, subtotal: i64) -> i64 {
+    let fee: i64 = super::setting_value(state, "shop_ship_fee", "0")
+        .await
+        .unwrap_or_else(|_| "0".into())
+        .parse()
+        .unwrap_or(0);
+    let threshold: i64 = super::setting_value(state, "shop_free_ship_threshold", "0")
+        .await
+        .unwrap_or_else(|_| "0".into())
+        .parse()
+        .unwrap_or(0);
+    if subtotal <= 0 {
+        0
+    } else if threshold > 0 && subtotal >= threshold {
+        0
+    } else {
+        fee
+    }
+}
+
+/// POST /api/v1/shop/orders (shop:order) — 옵션 없는 상품 주문. 재고 차감은 트랜잭션으로 원자적.
+pub async fn create_order(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<CreateOrder>,
+) -> Response {
+    if let Err(r) = require_scope(&auth, "shop:order") {
+        return r;
+    }
+    let endpoint = "POST /api/v1/shop/orders";
+    let key = idem_key(&headers);
+    if let Some(k) = &key {
+        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, endpoint, k).await {
+            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+        }
+    }
+    let Some(actor) = actor_user_id(&state, &auth).await else {
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "주문자를 확인할 수 없습니다(앱 모드는 서비스 회원 필요).");
+    };
+    if body.items.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "주문 품목이 필요합니다.");
+    }
+    if body.orderer_name.trim().is_empty() || body.phone.trim().is_empty() || body.address.trim().is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "받는사람/연락처/주소가 필요합니다.");
+    }
+
+    let mut tx = match state.pool.begin().await {
+        Ok(t) => t,
+        Err(_) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 처리 실패."),
+    };
+    let mut subtotal: i64 = 0;
+    let mut lines: Vec<(i64, String, i64, i64)> = Vec::new();
+    for it in &body.items {
+        if it.qty <= 0 {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "수량은 1 이상이어야 합니다.");
+        }
+        let prod: Option<(String, i64, bool)> =
+            sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1 FOR UPDATE")
+                .bind(it.product_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .ok()
+                .flatten();
+        let Some((name, price, active)) = prod else {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::NOT_FOUND, "not_found", "상품을 찾을 수 없습니다.");
+        };
+        if !active {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::BAD_REQUEST, "unavailable", "판매 중이 아닌 상품입니다.");
+        }
+        let (has_opt,): (bool,) =
+            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1)")
+                .bind(it.product_id)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap_or((false,));
+        if has_opt {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::BAD_REQUEST, "options_unsupported", "옵션 상품은 아직 API 주문을 지원하지 않습니다.");
+        }
+        let affected = sqlx::query("UPDATE shop_products SET stock = stock - $1 WHERE id = $2 AND stock >= $1")
+            .bind(it.qty)
+            .bind(it.product_id)
+            .execute(&mut *tx)
+            .await
+            .map(|r| r.rows_affected())
+            .unwrap_or(0);
+        if affected == 0 {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::CONFLICT, "out_of_stock", "재고가 부족합니다.");
+        }
+        subtotal += price * it.qty;
+        lines.push((it.product_id, name, price, it.qty));
+    }
+
+    let ship_fee = ship_fee_for(&state, subtotal).await;
+    let total = subtotal + ship_fee;
+    let order_no = format!(
+        "{}-{}",
+        Utc::now().format("%Y%m%d"),
+        &uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase()
+    );
+    let depositor = if body.depositor_name.trim().is_empty() {
+        body.orderer_name.trim().to_string()
+    } else {
+        body.depositor_name.trim().to_string()
+    };
+    let oid: Option<(i64,)> = sqlx::query_as(
+        "INSERT INTO shop_orders(order_no, user_id, orderer_name, phone, address, memo, total, ship_fee, depositor_name)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+    )
+    .bind(&order_no)
+    .bind(actor)
+    .bind(body.orderer_name.trim())
+    .bind(body.phone.trim())
+    .bind(body.address.trim())
+    .bind(body.memo.trim())
+    .bind(total)
+    .bind(ship_fee)
+    .bind(&depositor)
+    .fetch_optional(&mut *tx)
+    .await
+    .ok()
+    .flatten();
+    let Some((order_id,)) = oid else {
+        let _ = tx.rollback().await;
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 생성 실패.");
+    };
+    for (pid, name, price, qty) in &lines {
+        if sqlx::query(
+            "INSERT INTO shop_order_items(order_id, product_id, option_id, product_name, option_name, price, qty)
+             VALUES($1,$2,NULL,$3,'',$4,$5)",
+        )
+        .bind(order_id)
+        .bind(pid)
+        .bind(name)
+        .bind(price)
+        .bind(qty)
+        .execute(&mut *tx)
+        .await
+        .is_err()
+        {
+            let _ = tx.rollback().await;
+            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 품목 저장 실패.");
+        }
+    }
+    if tx.commit().await.is_err() {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 확정 실패.");
+    }
+
+    let payload = json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string();
+    if let Some(k) = &key {
+        idem_store(&state, auth.client_db_id, endpoint, k, 201, &payload).await;
+    }
+    json_response(StatusCode::CREATED, payload)
+}
+
+/// GET /api/v1/shop/orders/{id} (shop:order) — 본인(주문 귀속 회원) 주문만.
+pub async fn order_view(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+) -> Response {
+    if let Err(r) = require_scope(&auth, "shop:order") {
+        return r;
+    }
+    let Some(actor) = actor_user_id(&state, &auth).await else {
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "주문 조회 주체를 확인할 수 없습니다.");
+    };
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Order {
+        id: i64,
+        order_no: String,
+        total: i64,
+        ship_fee: i64,
+        status: String,
+        created_at: DateTime<Utc>,
+    }
+    let order = sqlx::query_as::<_, Order>(
+        "SELECT id, order_no, total, ship_fee, status, created_at FROM shop_orders WHERE id=$1 AND user_id=$2",
+    )
+    .bind(id)
+    .bind(actor)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some(order) = order else {
+        return err_json(StatusCode::NOT_FOUND, "not_found", "주문을 찾을 수 없습니다.");
+    };
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Item {
+        product_id: Option<i64>,
+        product_name: String,
+        option_name: String,
+        price: i64,
+        qty: i64,
+    }
+    let items = sqlx::query_as::<_, Item>(
+        "SELECT product_id, product_name, option_name, price, qty FROM shop_order_items WHERE order_id=$1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    Json(json!({ "data": order, "items": items })).into_response()
+}

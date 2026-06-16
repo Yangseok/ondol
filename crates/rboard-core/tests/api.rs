@@ -339,3 +339,68 @@ async fn write_post_idempotent_and_attributed() {
         .unwrap();
     assert_eq!(res.status(), 403, "board:write 없으면 403");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_create_idempotent_and_decrements_stock() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let buyer = app.register().await;
+    let uid = app.user_id(&buyer.username).await;
+    let pid = app.create_product(10000, 5).await;
+    let tok = make_token(&app, Some(uid), "shop:order").await;
+    let c = new_client();
+    let url = format!("{}/api/v1/shop/orders", app.base);
+    let payload = format!(
+        r#"{{"items":[{{"product_id":{pid},"qty":2}}],"orderer_name":"홍길동","phone":"010-0000-0000","address":"서울시"}}"#
+    );
+
+    // 1) 주문 생성
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", "ord1")
+        .header("content-type", "application/json")
+        .body(payload.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "주문 201");
+    let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    let order_id = j["data"]["order_id"].as_i64().unwrap();
+    assert_eq!(j["data"]["total"].as_i64().unwrap(), 20000, "총액 = 2 x 10000");
+
+    // 재고 차감 확인
+    let (stock,): (i64,) = rboard_core::sqlx::query_as("SELECT stock FROM shop_products WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stock, 3, "재고 2 차감");
+
+    // 2) 같은 멱등키 재시도 → 동일 응답, 재고 추가 차감 없음
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", "ord1")
+        .header("content-type", "application/json")
+        .body(payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let (stock2,): (i64,) = rboard_core::sqlx::query_as("SELECT stock FROM shop_products WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stock2, 3, "멱등키로 재고 중복 차감 방지");
+
+    // 3) 주문 조회 (본인)
+    let res = c
+        .get(format!("{}/api/v1/shop/orders/{order_id}", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("order_no"));
+}
