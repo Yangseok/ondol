@@ -27,6 +27,7 @@ pub enum Capability {
     Waf,
     Settings,
     Roles,
+    Api,
 }
 
 impl Capability {
@@ -49,6 +50,7 @@ impl Capability {
             Capability::Waf => "waf",
             Capability::Settings => "settings",
             Capability::Roles => "roles",
+            Capability::Api => "api",
         }
     }
 
@@ -75,12 +77,13 @@ impl Capability {
             Capability::Waf => "WAF 관리",
             Capability::Settings => "환경설정",
             Capability::Roles => "그룹/권한 관리",
+            Capability::Api => "API 연동 관리",
         }
     }
 }
 
 /// 전체 권한 목록 (UI 체크박스·파싱에 사용)
-pub const ALL: [Capability; 16] = [
+pub const ALL: [Capability; 17] = [
     Capability::SuperAdmin,
     Capability::Members,
     Capability::Boards,
@@ -97,6 +100,7 @@ pub const ALL: [Capability; 16] = [
     Capability::Waf,
     Capability::Settings,
     Capability::Roles,
+    Capability::Api,
 ];
 
 /// 회원의 실효 권한 — 그룹들의 합집합으로 만든 값 객체.

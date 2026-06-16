@@ -437,6 +437,59 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);
         CREATE INDEX IF NOT EXISTS idx_point_history_user ON point_history(user_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_attachments_post ON attachments(post_id);
+
+        -- 외부 연동 API (D-057). Phase 2/3 컬럼도 미리 둔다(추후 ALTER 회피).
+        CREATE TABLE IF NOT EXISTS api_clients (
+            id BIGSERIAL PRIMARY KEY,
+            client_id TEXT NOT NULL UNIQUE,
+            secret_hash TEXT NOT NULL,
+            secret_hash_prev TEXT,                 -- 무중단 시크릿 로테이션
+            owner_user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            logo_url TEXT NOT NULL DEFAULT '',
+            privacy_url TEXT NOT NULL DEFAULT '',
+            terms_url TEXT NOT NULL DEFAULT '',
+            client_type TEXT NOT NULL DEFAULT 'confidential',  -- confidential | public(PKCE)
+            redirect_uris TEXT NOT NULL DEFAULT '',
+            cors_origins TEXT NOT NULL DEFAULT '',
+            scopes TEXT NOT NULL DEFAULT '',         -- 승인되어 활성인 스코프(공백 구분)
+            pending_scopes TEXT NOT NULL DEFAULT '', -- 승인 대기 위험 스코프
+            write_mode TEXT NOT NULL DEFAULT 'user', -- user | app
+            service_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            is_test BOOLEAN NOT NULL DEFAULT FALSE,
+            verified BOOLEAN NOT NULL DEFAULT FALSE,
+            rate_limit_per_min INT NOT NULL DEFAULT 120,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            last_used_at TIMESTAMPTZ
+        );
+        CREATE TABLE IF NOT EXISTS api_tokens (
+            id BIGSERIAL PRIMARY KEY,
+            token_hash TEXT NOT NULL UNIQUE,         -- sha256(access token)
+            refresh_hash TEXT,                       -- sha256(refresh token), Phase 2
+            client_id BIGINT NOT NULL REFERENCES api_clients(id) ON DELETE CASCADE,
+            user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,  -- NULL=앱 토큰
+            scopes TEXT NOT NULL DEFAULT '',
+            is_test BOOLEAN NOT NULL DEFAULT FALSE,
+            expires_at TIMESTAMPTZ NOT NULL,
+            refresh_expires_at TIMESTAMPTZ,
+            revoked BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash) WHERE NOT revoked;
+        CREATE TABLE IF NOT EXISTS api_request_log (
+            id BIGSERIAL PRIMARY KEY,
+            client_id BIGINT REFERENCES api_clients(id) ON DELETE SET NULL,
+            user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            method TEXT NOT NULL,
+            path TEXT NOT NULL,
+            status INT NOT NULL,
+            request_id TEXT NOT NULL DEFAULT '',
+            ip TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_log_client ON api_request_log(client_id, id DESC);
         "#,
     )
     .await?;

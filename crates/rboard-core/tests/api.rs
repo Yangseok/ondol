@@ -1,0 +1,84 @@
+//! 외부 연동 API 테스트 (D-057) — client_credentials 토큰 발급 + 읽기 엔드포인트 + 인증/스코프.
+
+mod common;
+use common::{new_client, uniq, TestApp};
+use rboard_core::serde_json::Value;
+
+/// api_clients 행을 직접 만들어 (client_id, secret)을 돌려준다.
+async fn make_client(app: &TestApp, scopes: &str) -> (String, String) {
+    let secret = format!("rbs_{}", uniq());
+    let client_id = format!("rbc_{}", uniq());
+    let hash = rboard_core::bcrypt::hash(&secret, rboard_core::bcrypt::DEFAULT_COST).unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO api_clients(client_id, secret_hash, name, scopes, is_active) VALUES($1,$2,$3,$4,true)",
+    )
+    .bind(&client_id)
+    .bind(&hash)
+    .bind("테스트앱")
+    .bind(scopes)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    (client_id, secret)
+}
+
+async fn token(app: &TestApp, cid: &str, secret: &str, scope: &str) -> String {
+    let c = new_client();
+    let res = c
+        .post(format!("{}/api/oauth/token", app.base))
+        .form(&[
+            ("grant_type", "client_credentials"),
+            ("client_id", cid),
+            ("client_secret", secret),
+            ("scope", scope),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "토큰 발급 200");
+    let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    j["access_token"].as_str().unwrap().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_credentials_and_read() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board_levels(1, 1, 1).await; // 공개 게시판
+    let (cid, secret) = make_client(&app, "board:read shop:read wiki:read search:read").await;
+    let tok = token(&app, &cid, &secret, "board:read").await;
+
+    let c = new_client();
+    let res = c
+        .get(format!("{}/api/v1/boards", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(res.headers().get("x-request-id").is_some(), "X-Request-Id 헤더 부여");
+    assert!(res.headers().get("x-ratelimit-limit").is_some(), "레이트리밋 헤더");
+    let body = res.text().await.unwrap();
+    assert!(body.contains(&slug), "생성한 게시판이 목록에 보여야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rejects_missing_token_and_wrong_scope() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+
+    // 토큰 없이 → 401
+    let res = c.get(format!("{}/api/v1/boards", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 401, "토큰 없으면 401");
+
+    // board:read만 가진 토큰으로 상점 호출 → 403 forbidden_scope
+    let (cid, secret) = make_client(&app, "board:read").await;
+    let tok = token(&app, &cid, &secret, "board:read").await;
+    let res = c
+        .get(format!("{}/api/v1/shop/products", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "스코프 없으면 403");
+    assert!(res.text().await.unwrap().contains("forbidden_scope"));
+}

@@ -6,6 +6,7 @@
 // 사이트 크레이트는 `rboard_core::axum::...`처럼 사용 — 버전 불일치(타입 충돌)를 원천 차단한다.
 pub use anyhow;
 pub use axum;
+pub use bcrypt;
 pub use chrono;
 pub use sea_orm;
 pub use serde;
@@ -266,9 +267,27 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         }
     });
 
+    // 외부 연동 API (D-057). /api/v1/*는 require_api(Bearer 토큰) 미들웨어 안쪽,
+    // /api/oauth/token은 client_id/secret로 인증하므로 토큰 미들웨어 밖. CSRF는 경로로 면제됨.
+    let api_v1 = Router::new()
+        .route("/api/v1/boards", get(handlers::api::boards))
+        .route("/api/v1/boards/{slug}/posts", get(handlers::api::board_posts))
+        .route("/api/v1/posts/{id}", get(handlers::api::post))
+        .route("/api/v1/wiki/pages", get(handlers::api::wiki_pages))
+        .route("/api/v1/wiki/pages/{title}", get(handlers::api::wiki_page))
+        .route("/api/v1/shop/products", get(handlers::api::products))
+        .route("/api/v1/shop/products/{id}", get(handlers::api::product))
+        .route("/api/v1/search", get(handlers::api::search))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            handlers::api::require_api,
+        ));
+
     let app = core_router()
         // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
         .merge(site_routes)
+        .route("/api/oauth/token", post(handlers::api::oauth_token))
+        .merge(api_v1)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
         // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)

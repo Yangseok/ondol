@@ -28,6 +28,10 @@ fn contains_token(encoded: &[u8], expected: &str) -> bool {
 }
 
 pub async fn csrf_protect(session: Session, request: Request, next: Next) -> Response {
+    // 외부 연동 API는 토큰 인증이라 CSRF 무관 (D-057)
+    if request.uri().path().starts_with("/api/") {
+        return next.run(request).await;
+    }
     if request.method() != Method::POST {
         return next.run(request).await;
     }
