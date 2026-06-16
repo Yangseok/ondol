@@ -1,0 +1,190 @@
+# 외부 연동 API 설계 (D-057)
+
+> 외부 프로그램이 rBoard 콘텐츠를 가져다 쓰고(읽기), 허용된 경우 글쓰기·주문까지
+> 할 수 있게 하는 OAuth2 기반 공개 API. rBoard는 뼈대 프로젝트(D-026)이므로
+> 특정 서비스 가정 없이 설정·스코프로 제어한다. 성숙한 API 플랫폼(Stripe·GitHub·
+> 네이버·페북) 수준의 개발자 경험을 목표로 한다.
+
+상태: **설계 확정 단계** (구현 전). Phase 1→3 단계적 구현.
+
+---
+
+## 1. 핵심 결정 요약
+
+- **OAuth2 기반** 공개 API(`/api/v1`, JSON). 세션 웹 인증과 분리된 미들웨어.
+- **셀프서비스 등록**(네이버/페북식): 회원(개발자)이 `/developer/apps`에서 직접 앱 생성·자격 발급. **읽기 스코프 즉시**, **쓰기·주문 스코프는 관리자 승인**. 관리자는 감독·승인만 → 병목 제거.
+- **계층형 인증**: 읽기=Client Credentials(앱 토큰). 쓰기·주문=**클라이언트별 정책**(`app`=앱토큰+서비스회원 귀속 / `user`=사용자 위임). 셀프 앱은 `user` 기본, `app`은 관리자 승격.
+- **토큰**: 단기 access + 장기 **refresh**(user). **revoke/introspect** 엔드포인트. 공개 클라이언트(SPA/모바일)는 **PKCE**.
+- **이벤트 웹훅**: 새 글·댓글·주문 등을 앱 URL로 푸시(HMAC 서명·재시도).
+- **멱등성**: 주문 등 쓰기에 `Idempotency-Key`로 재시도 중복 방지.
+- **개발자 경험**: OpenAPI 스펙 + 문서 페이지 + 앱 대시보드(호출수·에러율) + **샌드박스/테스트 모드**.
+- **운영 표준**: 레이트리밋 헤더, 일관 에러 + `X-Request-Id`, 시크릿 해시·1회노출·**2개 로테이션**, 앱별 CORS, HTTPS 강제, 감사 로그.
+
+## 2. 클라이언트(앱) 관리 — 셀프서비스 + 관리자 오버사이트
+
+### 2.1 개발자 영역 (회원) — `/developer/apps`
+- 앱 **생성**: 이름·설명·로고, **개인정보처리방침/이용약관 URL**, redirect_uri 목록(user 모드), **CORS 허용 출처**, 요청 스코프, 클라이언트 유형(`confidential`=서버/시크릿 보관, `public`=SPA·모바일/PKCE).
+- 발급: `client_id`(공개) + `client_secret`(1회 노출, 해시). **시크릿 2개 동시 운영**(무중단 로테이션). public 클라이언트는 시크릿 없이 PKCE.
+- 스코프: `*:read`는 생성 즉시 활성. `board:write`/`shop:order`는 `pending` → 관리자 승인 후 활성.
+- **테스트 모드**: 앱마다 `test`/`live` 자격 별도. 테스트 토큰은 격리된 테스트 데이터에만 접근.
+- 대시보드: 호출수·에러율·레이트리밋 잔량·최근 사용·웹훅 전송 상태.
+- 셀프 앱의 write/order 인증 모드는 **`user` 고정**. 회원당 앱 개수 제한.
+
+### 2.2 관리자 영역 (오버사이트) — `/admin/api` (cap: 신규 `Capability::Api`)
+- 전체 앱·소유자·사용량·정지/삭제.
+- **스코프 승인 큐**: `board:write`/`shop:order` 요청 승인/거부(위키 승인 D-047 패턴). 심사 시 개인정보처리방침·약관 URL 참고.
+- 특정 앱 **`app` 모드 승격** + 서비스 회원 바인딩, 레이트리밋 상향, **앱 검증(verified) 배지**.
+
+## 3. 스코프
+
+| 스코프 | 동작 | 인증 |
+|---|---|---|
+| `board:read` | 게시판/글/댓글 조회 | 앱 토큰 |
+| `wiki:read` | 위키 문서/검색 | 앱 토큰 |
+| `shop:read` | 상품/카테고리/재고 조회 | 앱 토큰 |
+| `search:read` | 통합검색 | 앱 토큰 |
+| `board:write` | 글·댓글 작성/수정/삭제 | 클라이언트 정책(app/user) · **관리자 승인** |
+| `shop:order` | 주문 생성/조회 | 클라이언트 정책(app/user) · **관리자 승인** |
+
+> 위키 쓰기는 협업 특성상 외부 자동작성 위험이 커 **v1 범위 제외**(읽기만).
+
+## 4. 토큰 & 인증 흐름
+
+### 4.1 Client Credentials (읽기 / app 모드 쓰기·주문)
+```
+POST /api/oauth/token
+  grant_type=client_credentials&client_id=..&client_secret=..&scope=board:read shop:read
+→ { access_token, token_type:"Bearer", expires_in, scope }
+```
+
+### 4.2 Authorization Code + PKCE (user 모드 쓰기·주문) — Phase 2
+```
+1) GET /api/oauth/authorize?response_type=code&client_id=..&redirect_uri=..
+        &scope=shop:order&state=..&code_challenge=..&code_challenge_method=S256
+   → (미로그인 시 로그인) → 동의 화면 → redirect_uri?code=..&state=..
+2) POST /api/oauth/token
+   grant_type=authorization_code&code=..&client_id=..[&client_secret=..]
+        &redirect_uri=..&code_verifier=..
+   → { access_token, refresh_token, expires_in, scope }
+```
+- **public 클라이언트**는 `client_secret` 없이 PKCE(`code_verifier`)로 증명.
+
+### 4.3 Refresh / Revoke / Introspect — Phase 2
+```
+POST /api/oauth/token   grant_type=refresh_token&refresh_token=..&client_id=..
+POST /api/oauth/revoke  token=..            (RFC 7009)
+POST /api/oauth/introspect token=..         (RFC 7662 → active/scope/exp)
+```
+
+## 5. 엔드포인트 (v1)
+
+읽기(Phase 1):
+```
+GET /api/v1/boards
+GET /api/v1/boards/{slug}/posts?page=&q=
+GET /api/v1/posts/{id}                 (+ comments)
+GET /api/v1/wiki/pages?q=
+GET /api/v1/wiki/pages/{title}
+GET /api/v1/shop/products?category=&q=&page=
+GET /api/v1/shop/products/{id}
+GET /api/v1/search?q=
+```
+쓰기·주문(Phase 2, `Idempotency-Key` 헤더 지원):
+```
+POST /api/v1/boards/{slug}/posts
+POST /api/v1/posts/{id}/comments
+POST /api/v1/shop/orders
+GET  /api/v1/shop/orders/{id}
+```
+웹훅 관리(Phase 3): `GET/POST/DELETE /api/v1/webhooks` 또는 개발자 영역 UI.
+
+## 6. 웹훅 (Phase 3)
+
+- 앱이 **이벤트 구독** + 수신 URL 등록. 이벤트 발생 시 서버가 그 URL로 `POST`.
+- 이벤트 예: `post.created`, `comment.created`, `order.created`, `order.status_changed`.
+- **HMAC-SHA256 서명**: `X-RBoard-Signature: sha256=..`(앱별 webhook secret). 수신측이 본문 검증.
+- **재시도**: 실패 시 지수 백오프 재전송(최대 N회), 전송 이력(`api_webhook_deliveries`)·상태 조회. 멱등 위해 `event_id` 동봉.
+- 백그라운드 워커가 큐를 비동기 전송(메일 큐 D-027 패턴 재사용).
+
+## 7. 멱등성 (Phase 2)
+
+- 쓰기/주문 요청에 `Idempotency-Key: <uuid>` 헤더.
+- 같은 키 + 같은 엔드포인트의 재요청은 **저장된 첫 응답을 그대로 반환**(중복 주문 방지). 키는 일정 기간 보관(`api_idempotency_keys`).
+
+## 8. 운영 표준 (레이트리밋·에러·페이지네이션)
+
+- **레이트리밋**: 키별 분당 한도. 응답 헤더 `X-RateLimit-Limit/Remaining/Reset`, 초과 시 `429` + `Retry-After`.
+- **요청 추적**: 모든 응답에 `X-Request-Id`(감사 로그·지원 문의 연결).
+- **에러 포맷**(문서화된 코드):
+```jsonc
+{ "error": { "code":"forbidden_scope", "message":"...", "request_id":"..." } }
+```
+  코드 예: `invalid_token` 401, `forbidden_scope` 403, `rate_limited` 429, `idempotency_conflict` 409, `not_found` 404.
+- **페이지네이션**: 기본 offset(`page`/`per_page`) + 대용량용 **cursor**(`?cursor=`) 옵션, `next` 커서 반환.
+
+## 9. 보안
+
+- `client_secret`·`access_token`·`refresh_token`·`code`·webhook secret은 **해시 저장**, 평문은 발급 순간 1회만.
+- access 단기 만료(예 1h) + refresh 장기·폐기 가능. user 토큰은 동의 회원 귀속.
+- `/api/*`는 CSRF 무관(쿠키 세션 아님). 브라우저 호출은 **앱별 CORS 허용 출처**만.
+- 행동 귀속: app 모드=`service_user_id`, user 모드=동의 회원. app 모드 주문의 고객/배송지는 요청 본문.
+- 감사 로그(`api_request_log`) + 웹훅 전송 로그. HTTPS 강제(운영).
+
+## 10. 개발자 경험 (Phase 3)
+
+- **OpenAPI 3 스펙**(`/api/openapi.json`) + **인터랙티브 문서 페이지**(`/developer/docs`).
+- **앱 대시보드**: 호출수·에러율·레이트리밋·웹훅 전송 통계.
+- **샌드박스/테스트 모드**: 앱별 test 자격 + 격리 테스트 데이터로 안전 시험.
+- **앱 검증/심사 메타데이터**: 개인정보처리방침·약관 URL, verified 배지(민감 스코프 신뢰도).
+
+## 11. 테이블
+
+```
+api_clients(
+  id, client_id UNIQUE, secret_hash, secret_hash_prev NULL,  -- 2개 로테이션
+  owner_user_id BIGINT,                 -- 셀프서비스 소유 회원
+  name, description, logo_url, privacy_url, terms_url,
+  client_type TEXT,                     -- 'confidential' | 'public'(PKCE)
+  redirect_uris TEXT, cors_origins TEXT,
+  scopes TEXT, pending_scopes TEXT,
+  write_mode TEXT,                      -- 'user'(기본) | 'app'
+  service_user_id BIGINT NULL,
+  is_test BOOL, verified BOOL,
+  rate_limit_per_min INT, is_active BOOL, created_at, last_used_at
+)
+api_tokens(id, token_hash UNIQUE, refresh_hash NULL, client_id, user_id NULL,
+           scopes, is_test BOOL, expires_at, refresh_expires_at, created_at, revoked BOOL)
+api_auth_codes(code_hash UNIQUE, client_id, user_id, scopes, redirect_uri,
+               code_challenge, expires_at, used BOOL)               -- Phase 2
+api_idempotency_keys(key, client_id, endpoint, response_json, status, created_at) -- Phase 2
+api_webhooks(id, client_id, url, secret_hash, events TEXT, is_active, created_at) -- Phase 3
+api_webhook_deliveries(id, webhook_id, event_id, event_type, status, attempts,
+                       last_attempt_at, response_code)               -- Phase 3
+api_request_log(id, client_id, user_id NULL, method, path, status, request_id, ip, created_at)
+```
+
+## 12. 단계
+
+- **Phase 1 (토대 + 읽기)**: `api_clients`/`api_tokens`/`api_request_log`, 개발자 셀프서비스 등록(`/developer/apps`)·관리자 오버사이트(`/admin/api`), `/api/oauth/token`(client_credentials)·revoke·introspect, `/api/v1` 읽기 엔드포인트, 인증·스코프 미들웨어, **레이트리밋 헤더·X-Request-Id·일관 에러**, 시크릿 2개 로테이션, 앱별 CORS, 감사로그. (LIFECYCLE.html에 API 미들웨어 계층 반영 — D-039)
+- **Phase 2 (사용자 위임 + 쓰기/주문)**: `/api/oauth/authorize` + 동의 화면, **PKCE**, **refresh 토큰**, `api_auth_codes`, 관리자 **스코프 승인 큐**, `board:write`·`shop:order` 엔드포인트 + **멱등키**(`api_idempotency_keys`), 클라이언트별 `write_mode`.
+- **Phase 3 (개발자 경험 + 웹훅)**: **웹훅**(이벤트·HMAC·재시도 워커·이력), **OpenAPI 스펙 + 개발자 문서 페이지**, **앱 대시보드 통계**, **샌드박스/테스트 모드**, 앱 검증 메타데이터.
+
+## 13. 미해결 (구현 중 확정)
+
+- app 모드 주문의 buyer/배송지 표현(고객정보 요청 본문 vs 서비스회원 고정).
+- 토큰 저장: 불투명 토큰(테이블·해시 조회, 초기 채택) vs JWT(무상태). 초기엔 불투명.
+- 스코프 세분화(보드/상품 화이트리스트)는 v1.1 옵션.
+- 웹훅 비동기 전송: 단일서버 전제 인프로세스 큐 vs 별도 워커(D-024 단순화 원칙).
+
+## 14. 향후 선택 확장 (필요 시 — 기본 범위 외)
+
+단일서버 스켈레톤(D-026)엔 과하지만, 외부 공개 규모가 커지면 추가할 수 있도록 확장 지점만 남겨둔다. **지금 구현하지 않음.**
+
+- **과금 / 요금제 / 쿼터 티어**: 앱(또는 소유 회원)에 `plan`(free/pro/…)을 두고 플랜별 레이트리밋·월 호출 쿼터·기능 게이트. `api_request_log` 집계로 사용량 미터링, 청구는 외부 PG/구독 연동.
+  - 확장 지점: `api_clients.plan`, `api_usage_monthly(client_id, ym, calls)`; 미들웨어가 플랜별 한도 적용.
+- **상태 페이지 (Status/Uptime)**: 공개 상태·장애 이력 페이지(`/status`). 엔드포인트 헬스체크 + 인시던트 기록. 외부(예: 별도 모니터)와 연동 가능.
+  - 확장 지점: 헬스 메트릭 수집 + 정적 상태 페이지. 운영 절차(백업 cron 등)와 같은 계층.
+- **ML 이상탐지 / 남용 감지**: `api_request_log`(+웹훅 실패율)를 오프라인 분석해 비정상 급증·스캐닝·키 유출 패턴 탐지·자동 차단/알림. 기존 WAF(D-040)·레이트리밋의 상위 보강.
+  - 확장 지점: 감사 로그를 분석 파이프라인으로 내보내기(배치) + 차단 룰 피드백. 초기엔 단순 임계치 규칙으로 시작 가능.
+
+> 원칙: 이 셋은 **데이터 모델(감사 로그·앱 메타)을 처음부터 깔아두면** 나중에 위에 얹기 쉽다. 그래서 Phase 1의 `api_request_log`·앱 메타에 충분한 필드를 확보한다.
