@@ -4,7 +4,7 @@
 {% set show_content  = su or "boards" in user.caps or "pages" in user.caps or "settings" in user.caps %}
 {% set show_member   = su or "members" in user.caps or "roles" in user.caps or "inquiries" in user.caps or "reports" in user.caps %}
 {% set show_shop     = su or "shop" in user.caps %}
-{% set show_ops      = su or "polls" in user.caps or "promo" in user.caps or "faqs" in user.caps or "wiki" in user.caps or "waf" in user.caps or "mail" in user.caps or "stats" in user.caps %}
+{% set show_ops      = su or "polls" in user.caps or "promo" in user.caps or "faqs" in user.caps or "wiki" in user.caps or "waf" in user.caps or "mail" in user.caps or "stats" in user.caps or "api" in user.caps %}
 {% set show_settings = su or "settings" in user.caps %}
 <nav class="admin-menu">
   <span class="admin-menu-item"><a href="/admin">대시보드</a></span>
@@ -50,6 +50,7 @@
       {% if su or "wiki" in user.caps %}<a href="/admin/wiki">위키</a>{% endif %}
       {% if su or "waf" in user.caps %}<a href="/admin/waf">WAF</a>{% endif %}
       {% if su or "mail" in user.caps %}<a href="/admin/mail">메일</a>{% endif %}
+      {% if su or "api" in user.caps %}<a href="/admin/api">API 연동</a>{% endif %}
       {% if su or "stats" in user.caps %}<a href="/admin/visitors">접속자</a>{% endif %}
     </span>
   </span>

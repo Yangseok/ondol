@@ -82,3 +82,62 @@ async fn rejects_missing_token_and_wrong_scope() {
     assert_eq!(res.status(), 403, "스코프 없으면 403");
     assert!(res.text().await.unwrap().contains("forbidden_scope"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn developer_creates_app_and_admin_approves() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let dev = app.register().await;
+
+    // 개발자: 읽기+쓰기 스코프로 앱 생성
+    let res = app
+        .post_form(
+            &dev.client,
+            "/developer/apps",
+            "/developer/apps",
+            &[
+                ("name", "내 연동앱"),
+                ("description", "테스트"),
+                ("scopes", "board:read"),
+                ("scopes", "board:write"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("client_secret"), "시크릿 1회 노출");
+    assert!(body.contains("rbc_"), "client_id 표시");
+
+    // 읽기는 즉시 활성, 쓰기는 승인 대기
+    let (scopes, pending): (String, String) = rboard_core::sqlx::query_as(
+        "SELECT scopes, pending_scopes FROM api_clients WHERE owner_user_id=(SELECT id FROM users WHERE username=$1)",
+    )
+    .bind(&dev.username)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(scopes.trim(), "board:read");
+    assert_eq!(pending.trim(), "board:write");
+
+    // 관리자: 목록에 보이고, 승인하면 활성화
+    let admin = app.register_admin().await;
+    assert!(app.cget_text(&admin.client, "/admin/api").await.contains("내 연동앱"));
+    let (cid,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT id FROM api_clients WHERE owner_user_id=(SELECT id FROM users WHERE username=$1)",
+    )
+    .bind(&dev.username)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let res = app
+        .post_form(&admin.client, &format!("/admin/api/{cid}/approve"), "/admin/api", &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (scopes2, pending2): (String, String) =
+        rboard_core::sqlx::query_as("SELECT scopes, pending_scopes FROM api_clients WHERE id=$1")
+            .bind(cid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(scopes2.contains("board:write"), "승인 후 활성 스코프에 포함");
+    assert_eq!(pending2.trim(), "", "대기 비워짐");
+}

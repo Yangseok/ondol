@@ -337,6 +337,16 @@ fn core_router() -> Router<AppState> {
         .route("/messages/sent", get(handlers::message::sent))
         .route("/messages/{id}/read", post(handlers::message::mark_read))
         .route("/messages/{id}/delete", post(handlers::message::delete))
+        // 외부 연동 API — 개발자 셀프서비스 + 관리자 오버사이트 (D-057, 웹 페이지)
+        .route(
+            "/developer/apps",
+            get(handlers::api::developer_apps).post(handlers::api::developer_create),
+        )
+        .route("/developer/apps/{id}/delete", post(handlers::api::developer_delete))
+        .route("/developer/apps/{id}/rotate", post(handlers::api::developer_rotate))
+        .route("/admin/api", get(handlers::api::admin_api))
+        .route("/admin/api/{id}/approve", post(handlers::api::admin_api_approve))
+        .route("/admin/api/{id}/toggle", post(handlers::api::admin_api_toggle))
         // 스크랩 / 페이지 / 통합검색 / FAQ / 문의 / 피드
         .route("/scraps", get(handlers::post::scraps_page))
         .route("/page/{slug}", get(handlers::page::view))

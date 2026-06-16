@@ -622,7 +622,7 @@
   - **성숙 플랫폼 수준 보강**(전부 채택): 웹훅(HMAC·재시도), 멱등키(주문 중복방지), refresh 토큰, revoke/introspect, PKCE(공개 클라이언트), 레이트리밋 헤더·X-Request-Id·일관 에러, OpenAPI+개발자 문서, 샌드박스/테스트 모드, 앱 검증 메타, 앱별 CORS·시크릿 2개 로테이션, 개발자 대시보드.
   - **단계 구현**: Phase 1(토대+읽기+셀프서비스 등록+운영표준), Phase 2(사용자위임 PKCE/refresh + 쓰기·주문 + 멱등키 + 스코프 승인), Phase 3(웹훅 + OpenAPI/문서 + 대시보드 + 샌드박스).
   - **향후 선택 확장**(지금 구현 안 함, 확장 지점만): 과금/요금제/쿼터 티어, 상태 페이지, ML 이상탐지 — `api_request_log`·앱 메타를 충분히 깔아 나중에 얹기 쉽게. (docs/API.md §14)
-- **상태**: 구현 진행 중. **Phase 1a 완료** — `api_clients/api_tokens/api_request_log` 스키마, `Capability::Api`, `/api/oauth/token`(client_credentials), `require_api` 미들웨어(Bearer 검증·스코프·키별 레이트리밋·`X-RateLimit-*`·`X-Request-Id`·감사로그), 읽기 엔드포인트(boards/posts/wiki/shop/search), `/api/*` CSRF 면제. LIFECYCLE.html에 API 계층 반영(D-039). 다음: Phase 1b(개발자 셀프서비스 등록 + 관리자 오버사이트 UI).
+- **상태**: 구현 진행 중. **Phase 1 완료** — (1a) 스키마/`Capability::Api`/`/api/oauth/token`(client_credentials)/`require_api` 미들웨어/읽기 엔드포인트/CSRF 면제/LIFECYCLE 반영; (1b) 개발자 셀프서비스 `/developer/apps`(생성·시크릿 1회노출·재발급·삭제, 읽기 즉시·쓰기 pending, 회원당 한도) + 관리자 오버사이트 `/admin/api`(목록·스코프 승인·정지). 통합 테스트 3건. 다음: Phase 2(authorization code+PKCE+refresh, 쓰기·주문, 멱등키).
 - **대안**: 단순 API 키(만료·표준성 약함) — 토큰 만료/표준성 위해 OAuth2 채택. 전체 사용자 위임 고정 — 내부 앱엔 과해 클라이언트별 정책으로 유연화([[prefers-bold-clean-design]]).
 
 ## 미해결 과제 (결정 대기)
