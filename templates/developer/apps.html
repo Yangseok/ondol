@@ -4,6 +4,7 @@
 {% block content %}
 <h1>개발자 — API 앱</h1>
 <p class="desc">외부 프로그램에서 rBoard 콘텐츠를 가져다 쓰려면 앱을 만들고 발급받은 자격으로 호출하세요. 읽기 권한은 즉시, 쓰기·주문 권한은 관리자 승인 후 활성화됩니다. (D-057)</p>
+<p><a href="/developer/docs" class="btn btn-sm">📖 API 문서</a> <a href="/api/openapi.json" class="btn btn-sm">OpenAPI 스펙</a></p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if new_secret %}
@@ -29,6 +30,7 @@
   </div>
   {% if a.description %}<p class="desc">{{ a.description }}</p>{% endif %}
   <p><code>{{ a.client_id }}</code></p>
+  <p class="desc">호출 {{ a.calls }}회 · 오류 {{ a.errors }}회</p>
   <p>
     활성 스코프:
     {% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">없음</span>{% endif %}

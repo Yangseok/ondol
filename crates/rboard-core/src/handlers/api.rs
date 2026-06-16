@@ -866,6 +866,10 @@ struct AppRow {
     created_at: DateTime<Utc>,
     #[sqlx(default)]
     owner_name: Option<String>,
+    #[sqlx(default)]
+    calls: i64,
+    #[sqlx(default)]
+    errors: i64,
 }
 
 /// 개발자 앱 목록 페이지 렌더 (생성/회전 결과·에러 표시 공용).
@@ -878,7 +882,9 @@ async fn developer_render(
 ) -> Result<Response> {
     let uid = user.as_ref().map(|u| u.id).unwrap_or(0);
     let apps = sqlx::query_as::<_, AppRow>(
-        "SELECT id, client_id, name, description, scopes, pending_scopes, write_mode, is_active, created_at
+        "SELECT id, client_id, name, description, scopes, pending_scopes, write_mode, is_active, created_at,
+                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id) AS calls,
+                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id AND l.status >= 400) AS errors
          FROM api_clients WHERE owner_user_id = $1 ORDER BY id DESC",
     )
     .bind(uid)
@@ -1501,4 +1507,74 @@ pub async fn order_view(
     .await
     .unwrap_or_default();
     Json(json!({ "data": order, "items": items })).into_response()
+}
+
+// ───────────────────── 개발자 경험: OpenAPI + 문서 (Phase 3b) ─────────────────────
+
+/// GET /api/openapi.json — 기계 가독 OpenAPI 3 스펙 (공개).
+pub async fn openapi(State(state): State<AppState>) -> Response {
+    let site = &state.config.site_url;
+    let scopes = json!({
+        "board:read": "게시판/글/댓글 조회",
+        "wiki:read": "위키 문서/검색",
+        "shop:read": "상품/카테고리 조회",
+        "search:read": "통합검색",
+        "board:write": "글·댓글 작성(승인 필요)",
+        "shop:order": "주문 생성/조회(승인 필요)"
+    });
+    let read = |summary: &str, scope: &str| {
+        json!({ "get": { "summary": summary, "security": [{"oauth2": [scope]}] } })
+    };
+    let post = |summary: &str, scope: &str| {
+        json!({ "post": { "summary": summary, "security": [{"oauth2": [scope]}] } })
+    };
+    let spec = json!({
+        "openapi": "3.0.3",
+        "info": {
+            "title": "rBoard API",
+            "version": "1.0.0",
+            "description": "외부 연동 API (D-057). OAuth2 토큰으로 호출하며, 읽기는 앱 토큰(client_credentials), 쓰기·주문은 클라이언트 정책에 따라 앱/사용자 위임."
+        },
+        "servers": [{ "url": format!("{site}/api/v1") }],
+        "components": {
+            "securitySchemes": {
+                "oauth2": {
+                    "type": "oauth2",
+                    "flows": {
+                        "clientCredentials": { "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes },
+                        "authorizationCode": {
+                            "authorizationUrl": format!("{site}/oauth/authorize"),
+                            "tokenUrl": format!("{site}/api/oauth/token"),
+                            "scopes": scopes
+                        }
+                    }
+                }
+            }
+        },
+        "security": [{ "oauth2": [] }],
+        "paths": {
+            "/boards": read("게시판 목록", "board:read"),
+            "/boards/{slug}/posts": {
+                "get": { "summary": "게시판 글 목록", "security": [{"oauth2": ["board:read"]}] },
+                "post": { "summary": "글 작성(Idempotency-Key 지원)", "security": [{"oauth2": ["board:write"]}] }
+            },
+            "/posts/{id}": read("글 상세(+댓글)", "board:read"),
+            "/posts/{id}/comments": post("댓글 작성", "board:write"),
+            "/wiki/pages": read("위키 문서 목록/검색", "wiki:read"),
+            "/wiki/pages/{title}": read("위키 문서", "wiki:read"),
+            "/shop/products": read("상품 목록", "shop:read"),
+            "/shop/products/{id}": read("상품 상세", "shop:read"),
+            "/shop/orders": post("주문 생성(Idempotency-Key 지원)", "shop:order"),
+            "/shop/orders/{id}": read("주문 조회(본인)", "shop:order"),
+            "/search": read("통합검색", "search:read")
+        }
+    });
+    Json(spec).into_response()
+}
+
+/// GET /developer/docs — 사람용 빠른 시작 문서.
+pub async fn developer_docs(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let ctx = page_context(&state, &session, &user).await?;
+    Ok(render(&state, "developer/docs.html", &ctx)?.into_response())
 }

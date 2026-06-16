@@ -404,3 +404,29 @@ async fn order_create_idempotent_and_decrements_stock() {
     assert_eq!(res.status(), 200);
     assert!(res.text().await.unwrap().contains("order_no"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_and_docs_are_public() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+    // OpenAPI 스펙은 토큰 없이 공개
+    let res = c.get(format!("{}/api/openapi.json", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("\"openapi\""), "OpenAPI 스펙");
+    assert!(body.contains("/boards") && body.contains("board:write"), "엔드포인트·스코프 포함");
+    // 개발자 문서 페이지
+    let docs = app.get_text("/developer/docs").await;
+    assert!(docs.contains("빠른 시작"), "문서 페이지");
+
+    // 대시보드 통계 — 앱 생성 후 목록에 호출 통계 노출
+    let dev = app.register().await;
+    let page = app
+        .post_form(&dev.client, "/developer/apps", "/developer/apps",
+            &[("name", "통계앱"), ("scopes", "board:read")])
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains("호출"), "앱별 호출 통계 표시");
+}
