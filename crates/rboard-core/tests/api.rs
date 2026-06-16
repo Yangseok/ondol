@@ -141,3 +141,112 @@ async fn developer_creates_app_and_admin_approves() {
     assert!(scopes2.contains("board:write"), "승인 후 활성 스코프에 포함");
     assert_eq!(pending2.trim(), "", "대기 비워짐");
 }
+
+/// user 모드 confidential 클라이언트를 직접 만든다(redirect 화이트리스트 + 부여 스코프).
+async fn make_user_client(app: &TestApp, scopes: &str, redirect: &str) -> (String, String) {
+    let secret = format!("rbs_{}", uniq());
+    let client_id = format!("rbc_{}", uniq());
+    let hash = rboard_core::bcrypt::hash(&secret, rboard_core::bcrypt::DEFAULT_COST).unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO api_clients(client_id, secret_hash, name, scopes, write_mode, client_type, redirect_uris, is_active)
+         VALUES($1,$2,$3,$4,'user','confidential',$5,true)",
+    )
+    .bind(&client_id)
+    .bind(&hash)
+    .bind("위임앱")
+    .bind(scopes)
+    .bind(redirect)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    (client_id, secret)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authorization_code_flow_with_refresh_and_revoke() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let member = app.register().await; // 로그인된 사용자
+    let redirect = "https://app.example/cb";
+    let (cid, secret) = make_user_client(&app, "board:write", redirect).await;
+
+    // 1) 동의 화면(GET) — 로그인 상태라 200 + 앱/스코프 표시
+    let authz = format!(
+        "/oauth/authorize?response_type=code&client_id={cid}&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&scope=board:write&state=xyz"
+    );
+    let page = app.cget_text(&member.client, &authz).await;
+    assert!(page.contains("권한 요청"), "동의 화면");
+    assert!(page.contains("board:write"), "요청 스코프 표시");
+
+    // 2) 허용(POST) → redirect_uri로 code 반환
+    let res = app
+        .post_form(
+            &member.client,
+            "/oauth/authorize",
+            &authz,
+            &[
+                ("decision", "approve"),
+                ("client_id", cid.as_str()),
+                ("redirect_uri", redirect),
+                ("scope", "board:write"),
+                ("state", "xyz"),
+                ("code_challenge", ""),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let loc = common::location(&res);
+    assert!(loc.starts_with(redirect), "redirect_uri로 복귀: {loc}");
+    assert!(loc.contains("state=xyz"));
+    let code = loc.split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();
+
+    // 3) code → 토큰 교환 (access + refresh)
+    let c = new_client();
+    let res = c
+        .post(format!("{}/api/oauth/token", app.base))
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("client_id", cid.as_str()),
+            ("client_secret", secret.as_str()),
+            ("redirect_uri", redirect),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "토큰 교환 200");
+    let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    let access = j["access_token"].as_str().unwrap().to_string();
+    let refresh = j["refresh_token"].as_str().unwrap().to_string();
+    assert!(j["scope"].as_str().unwrap().contains("board:write"));
+
+    // 4) introspect → active + user 귀속
+    let res = c
+        .post(format!("{}/api/oauth/introspect", app.base))
+        .form(&[("token", access.as_str())])
+        .send()
+        .await
+        .unwrap();
+    let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(j["active"], true);
+    assert!(j["user_id"].as_i64().is_some(), "사용자 토큰");
+
+    // 5) refresh → 새 access
+    let res = c
+        .post(format!("{}/api/oauth/token", app.base))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+            ("client_id", cid.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "refresh 200");
+
+    // 6) revoke → 이후 introspect inactive
+    let res = c.post(format!("{}/api/oauth/revoke", app.base)).form(&[("token", access.as_str())]).send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let res = c.post(format!("{}/api/oauth/introspect", app.base)).form(&[("token", access.as_str())]).send().await.unwrap();
+    let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(j["active"], false, "폐기 후 inactive");
+}

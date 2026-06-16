@@ -287,6 +287,8 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
         .merge(site_routes)
         .route("/api/oauth/token", post(handlers::api::oauth_token))
+        .route("/api/oauth/revoke", post(handlers::api::oauth_revoke))
+        .route("/api/oauth/introspect", post(handlers::api::oauth_introspect))
         .merge(api_v1)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
@@ -347,6 +349,11 @@ fn core_router() -> Router<AppState> {
         .route("/admin/api", get(handlers::api::admin_api))
         .route("/admin/api/{id}/approve", post(handlers::api::admin_api_approve))
         .route("/admin/api/{id}/toggle", post(handlers::api::admin_api_toggle))
+        // OAuth2 사용자 위임 동의 화면(웹, CSRF+세션) — D-057 Phase 2
+        .route(
+            "/oauth/authorize",
+            get(handlers::api::authorize_get).post(handlers::api::authorize_post),
+        )
         // 스크랩 / 페이지 / 통합검색 / FAQ / 문의 / 피드
         .route("/scraps", get(handlers::post::scraps_page))
         .route("/page/{slug}", get(handlers::page::view))

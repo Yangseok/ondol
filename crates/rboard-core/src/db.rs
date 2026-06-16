@@ -490,6 +490,19 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_api_log_client ON api_request_log(client_id, id DESC);
+        -- 사용자 위임(Authorization Code) 단기 코드 (D-057 Phase 2)
+        CREATE TABLE IF NOT EXISTS api_auth_codes (
+            id BIGSERIAL PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            client_id BIGINT NOT NULL REFERENCES api_clients(id) ON DELETE CASCADE,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            scopes TEXT NOT NULL DEFAULT '',
+            redirect_uri TEXT NOT NULL DEFAULT '',
+            code_challenge TEXT NOT NULL DEFAULT '',
+            expires_at TIMESTAMPTZ NOT NULL,
+            used BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         "#,
     )
     .await?;
