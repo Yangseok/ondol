@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}웹훅 — {{ app_name }}{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<p class="breadcrumb"><a href="/developer/apps">&larr; API 앱</a></p>
+<h1>웹훅 — {{ app_name }}</h1>
+<p class="desc">구독한 이벤트가 발생하면 등록한 URL로 <code>POST</code>가 전송됩니다. 본문은 <code>{ "event", "data" }</code> 형식이며, <code>X-RBoard-Signature: sha256=…</code>(웹훅 시크릿 HMAC)로 위변조를 검증하세요.</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if new_secret %}
+<div class="success">
+  <strong>웹훅이 등록되었습니다.</strong> 서명 검증용 시크릿은 <u>지금 한 번만</u> 표시됩니다.
+  <p><code>{{ new_secret }}</code></p>
+</div>
+{% endif %}
+
+<h2>등록된 웹훅 ({{ hooks | length }})</h2>
+{% if hooks | length == 0 %}<p class="empty">등록된 웹훅이 없습니다.</p>{% endif %}
+{% for h in hooks %}
+<div class="role-card">
+  <div class="role-head">
+    <code>{{ h.url }}</code>
+    {% if not h.is_active %}<span class="badge" style="background:var(--c-danger)">중지</span>{% endif %}
+    <span class="date">{{ h.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+  </div>
+  <p>{% for e in h.events | split(pat=" ") %}<span class="badge">{{ e }}</span> {% endfor %}</p>
+  <form method="post" action="/developer/webhooks/{{ h.id }}/delete" class="inline" onsubmit="return confirm('웹훅을 삭제할까요?');">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+  </form>
+</div>
+{% endfor %}
+
+<h2>웹훅 추가</h2>
+<form method="post" action="/developer/apps/{{ app_id }}/webhooks" class="form">
+  {% include "partials/csrf.html" %}
+  <label>수신 URL (https 권장) <input type="text" name="url" required placeholder="https://example.com/webhook"></label>
+  <div class="form-checks">
+    <p class="strong">구독 이벤트</p>
+    <div class="cap-grid">
+      {% for e in events %}
+      <label class="checkbox"><input type="checkbox" name="events" value="{{ e }}"> {{ e }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary">웹훅 등록</button>
+</form>
+{% endblock content %}

@@ -267,6 +267,17 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         }
     });
 
+    // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기적으로 처리(HMAC·재시도).
+    let webhook_state = state.clone();
+    tokio::task::spawn(async move {
+        let client = reqwest::Client::new();
+        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(20));
+        loop {
+            interval.tick().await;
+            handlers::api::deliver_pending_webhooks(&webhook_state, &client).await;
+        }
+    });
+
     // 외부 연동 API (D-057). /api/v1/*는 require_api(Bearer 토큰) 미들웨어 안쪽,
     // /api/oauth/token은 client_id/secret로 인증하므로 토큰 미들웨어 밖. CSRF는 경로로 면제됨.
     let api_v1 = Router::new()
@@ -353,6 +364,11 @@ fn core_router() -> Router<AppState> {
         )
         .route("/developer/apps/{id}/delete", post(handlers::api::developer_delete))
         .route("/developer/apps/{id}/rotate", post(handlers::api::developer_rotate))
+        .route(
+            "/developer/apps/{id}/webhooks",
+            get(handlers::api::webhooks_page).post(handlers::api::webhook_create),
+        )
+        .route("/developer/webhooks/{id}/delete", post(handlers::api::webhook_delete))
         .route("/developer/docs", get(handlers::api::developer_docs))
         .route("/admin/api", get(handlers::api::admin_api))
         .route("/admin/api/{id}/approve", post(handlers::api::admin_api_approve))

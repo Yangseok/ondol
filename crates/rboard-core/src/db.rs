@@ -514,6 +514,29 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
             UNIQUE(client_id, endpoint, idem_key)
         );
+        -- 웹훅 (D-057 Phase 3a) — 이벤트를 앱 URL로 푸시(HMAC 서명·재시도)
+        CREATE TABLE IF NOT EXISTS api_webhooks (
+            id BIGSERIAL PRIMARY KEY,
+            client_id BIGINT NOT NULL REFERENCES api_clients(id) ON DELETE CASCADE,
+            url TEXT NOT NULL,
+            secret TEXT NOT NULL,           -- 서명용(우리가 서명, 수신측이 검증) — 평문 보관
+            events TEXT NOT NULL DEFAULT '', -- 공백 구분: "post.created order.created"
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE TABLE IF NOT EXISTS api_webhook_deliveries (
+            id BIGSERIAL PRIMARY KEY,
+            webhook_id BIGINT NOT NULL REFERENCES api_webhooks(id) ON DELETE CASCADE,
+            event_type TEXT NOT NULL,
+            event_id TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',  -- pending | delivered | failed
+            attempts INT NOT NULL DEFAULT 0,
+            next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            last_code INT,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_deliv_due ON api_webhook_deliveries(status, next_attempt_at);
         "#,
     )
     .await?;

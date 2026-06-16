@@ -27,6 +27,8 @@ ammonia = "4"
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
+# 웹훅 아웃바운드 전송용 HTTP 클라이언트 (D-057 Phase 3a)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 # 통합(기능) 테스트 전용 — 실제 서버를 띄워 HTTP 흐름을 검증한다 (D-034). 배포 바이너리에는 포함되지 않음.
 [dev-dependencies]

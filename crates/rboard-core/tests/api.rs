@@ -430,3 +430,42 @@ async fn openapi_and_docs_are_public() {
         .unwrap();
     assert!(page.contains("호출"), "앱별 호출 통계 표시");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn webhook_create_and_event_enqueues_delivery() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let dev = app.register().await;
+    let uid = app.user_id(&dev.username).await;
+
+    // 1) 앱 생성
+    app.post_form(&dev.client, "/developer/apps", "/developer/apps",
+        &[("name", "훅앱"), ("scopes", "board:read")]).await;
+    let (app_id,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT id FROM api_clients WHERE owner_user_id=$1")
+        .bind(uid).fetch_one(&app.pool).await.unwrap();
+
+    // 2) 웹훅 등록(post.created) — 시크릿 1회 노출
+    let path = format!("/developer/apps/{app_id}/webhooks");
+    let res = app.post_form(&dev.client, &path, &path,
+        &[("url", "https://example.com/hook"), ("events", "post.created")]).await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("whsec"), "웹훅 시크릿 노출");
+
+    // 3) 글을 API로 작성 → post.created 이벤트
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let tok = make_token(&app, Some(uid), "board:write").await;
+    let c = new_client();
+    let res = c.post(format!("{}/api/v1/boards/{slug}/posts", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("content-type", "application/json")
+        .body(r#"{"title":"훅","content":"x"}"#)
+        .send().await.unwrap();
+    assert_eq!(res.status(), 201);
+
+    // 4) 전송 대기(delivery)로 적재됨
+    let (cnt,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM api_webhook_deliveries d JOIN api_webhooks w ON w.id=d.webhook_id
+         WHERE w.client_id=$1 AND d.event_type='post.created'")
+        .bind(app_id).fetch_one(&app.pool).await.unwrap();
+    assert!(cnt >= 1, "이벤트가 웹훅 전송 대기로 적재됨");
+}

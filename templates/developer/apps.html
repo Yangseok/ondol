@@ -37,6 +37,7 @@
     {% if a.pending_scopes %}<br>승인 대기: {% for s in a.pending_scopes | split(pat=" ") %}<span class="badge" style="background:var(--c-muted)">{{ s }} 대기</span> {% endfor %}{% endif %}
   </p>
   <div class="role-actions">
+    <a href="/developer/apps/{{ a.id }}/webhooks" class="btn btn-sm">🔔 웹훅</a>
     <form method="post" action="/developer/apps/{{ a.id }}/rotate" class="inline" onsubmit="return confirm('시크릿을 재발급하면 이전 시크릿은 잠시 후 만료됩니다. 계속할까요?');">
       {% include "partials/csrf.html" %}
       <button type="submit" class="btn btn-sm">시크릿 재발급</button>

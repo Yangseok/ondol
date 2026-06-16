@@ -1212,6 +1212,7 @@ pub async fn create_post(
     let Some((pid,)) = pid else {
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
     };
+    emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
     let payload = json!({ "data": { "id": pid } }).to_string();
     if let Some(k) = &key {
         idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
@@ -1271,6 +1272,7 @@ pub async fn create_comment(
     let Some((cid,)) = cid else {
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
     };
+    emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
     let payload = json!({ "data": { "id": cid } }).to_string();
     if let Some(k) = &key {
         idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
@@ -1450,6 +1452,7 @@ pub async fn create_order(
     if tx.commit().await.is_err() {
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 확정 실패.");
     }
+    emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
 
     let payload = json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string();
     if let Some(k) = &key {
@@ -1577,4 +1580,274 @@ pub async fn developer_docs(State(state): State<AppState>, session: Session) -> 
     let user = current_user(&state.db, &session).await?;
     let ctx = page_context(&state, &session, &user).await?;
     Ok(render(&state, "developer/docs.html", &ctx)?.into_response())
+}
+
+// ───────────────────── 웹훅 (Phase 3a) ─────────────────────
+
+const WEBHOOK_EVENTS: [&str; 3] = ["post.created", "comment.created", "order.created"];
+
+/// HMAC-SHA256 (수신측 서명 검증용) — 외부 crate 없이 직접 구현.
+fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        let mut h = Sha256::new();
+        h.update(key);
+        k[..32].copy_from_slice(&h.finalize());
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k[i];
+        opad[i] ^= k[i];
+    }
+    let mut hi = Sha256::new();
+    hi.update(ipad);
+    hi.update(msg);
+    let inner = hi.finalize();
+    let mut ho = Sha256::new();
+    ho.update(opad);
+    ho.update(inner);
+    ho.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 이벤트 발생 → 구독 중인 활성 웹훅마다 전송 대기(delivery) 적재. 실패해도 본 요청은 막지 않는다.
+pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json::Value) {
+    let hooks: Vec<(i64, String)> = sqlx::query_as("SELECT id, events FROM api_webhooks WHERE is_active")
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    if hooks.is_empty() {
+        return;
+    }
+    let body = json!({ "event": event_type, "data": payload }).to_string();
+    for (id, events) in hooks {
+        if events.split_whitespace().any(|e| e == event_type) {
+            let event_id = uuid::Uuid::new_v4().simple().to_string();
+            let _ = sqlx::query(
+                "INSERT INTO api_webhook_deliveries(webhook_id, event_type, event_id, payload) VALUES($1,$2,$3,$4)",
+            )
+            .bind(id)
+            .bind(event_type)
+            .bind(&event_id)
+            .bind(&body)
+            .execute(&state.pool)
+            .await;
+        }
+    }
+}
+
+/// 대기 중인 웹훅 전송을 처리(백그라운드 워커가 주기 호출). HMAC 서명 + 지수 백오프 재시도.
+pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client) {
+    let rows: Vec<(i64, String, String, String, i32, String, String)> = sqlx::query_as(
+        r#"SELECT d.id, d.event_type, d.event_id, d.payload, d.attempts, w.url, w.secret
+           FROM api_webhook_deliveries d JOIN api_webhooks w ON w.id = d.webhook_id
+           WHERE d.status = 'pending' AND d.next_attempt_at <= now() AND w.is_active
+           ORDER BY d.id LIMIT 20"#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    for (id, etype, eid, payload, attempts, url, secret) in rows {
+        let sig = hmac_sha256_hex(secret.as_bytes(), payload.as_bytes());
+        let resp = client
+            .post(&url)
+            .header("Content-Type", "application/json")
+            .header("X-RBoard-Event", &etype)
+            .header("X-RBoard-Delivery", &eid)
+            .header("X-RBoard-Signature", format!("sha256={sig}"))
+            .timeout(std::time::Duration::from_secs(10))
+            .body(payload.clone())
+            .send()
+            .await;
+        let code: Option<i32> = resp.as_ref().ok().map(|r| r.status().as_u16() as i32);
+        let ok = code.map(|c| (200..300).contains(&c)).unwrap_or(false);
+        if ok {
+            let _ = sqlx::query(
+                "UPDATE api_webhook_deliveries SET status='delivered', attempts=attempts+1, last_code=$2 WHERE id=$1",
+            )
+            .bind(id)
+            .bind(code)
+            .execute(&state.pool)
+            .await;
+        } else {
+            let next = attempts + 1;
+            if next >= 6 {
+                let _ = sqlx::query(
+                    "UPDATE api_webhook_deliveries SET status='failed', attempts=$2, last_code=$3 WHERE id=$1",
+                )
+                .bind(id)
+                .bind(next)
+                .bind(code)
+                .execute(&state.pool)
+                .await;
+            } else {
+                let backoff = 60i32 * (1 << (next - 1)); // 60s,120s,240s,...
+                let _ = sqlx::query(
+                    "UPDATE api_webhook_deliveries
+                     SET attempts=$2, last_code=$3, next_attempt_at = now() + make_interval(secs => $4)
+                     WHERE id=$1",
+                )
+                .bind(id)
+                .bind(next)
+                .bind(code)
+                .bind(backoff)
+                .execute(&state.pool)
+                .await;
+            }
+        }
+    }
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct WebhookRow {
+    id: i64,
+    url: String,
+    events: String,
+    is_active: bool,
+    created_at: DateTime<Utc>,
+}
+
+async fn webhooks_render(
+    state: &AppState,
+    session: &Session,
+    user: &Option<CurrentUser>,
+    app_id: i64,
+    error: Option<&str>,
+    new_secret: Option<&str>,
+) -> Result<Response> {
+    let uid = user.as_ref().map(|u| u.id).unwrap_or(0);
+    let app: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM api_clients WHERE id = $1 AND owner_user_id = $2")
+            .bind(app_id)
+            .bind(uid)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let Some((app_name,)) = app else {
+        return Ok(Redirect::to("/developer/apps").into_response());
+    };
+    let hooks = sqlx::query_as::<_, WebhookRow>(
+        "SELECT id, url, events, is_active, created_at FROM api_webhooks WHERE client_id = $1 ORDER BY id DESC",
+    )
+    .bind(app_id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let mut ctx = page_context(state, session, user).await?;
+    ctx.insert("app_id", &app_id);
+    ctx.insert("app_name", &app_name);
+    ctx.insert("hooks", &hooks);
+    ctx.insert("events", &WEBHOOK_EVENTS);
+    if let Some(e) = error {
+        ctx.insert("error", e);
+    }
+    if let Some(s) = new_secret {
+        ctx.insert("new_secret", s);
+    }
+    Ok(render(state, "developer/webhooks.html", &ctx)?.into_response())
+}
+
+/// GET /developer/apps/{id}/webhooks
+pub async fn webhooks_page(State(state): State<AppState>, session: Session, Path(app_id): Path<i64>) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if user.is_none() {
+        return Ok(Redirect::to("/login").into_response());
+    }
+    webhooks_render(&state, &session, &user, app_id, None, None).await
+}
+
+#[derive(Deserialize)]
+pub struct WebhookForm {
+    pub url: String,
+    #[serde(default)]
+    pub events: Vec<String>,
+}
+
+/// POST /developer/apps/{id}/webhooks — 웹훅 등록(시크릿 1회 노출)
+pub async fn webhook_create(
+    State(state): State<AppState>,
+    session: Session,
+    Path(app_id): Path<i64>,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<WebhookForm>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(u) = user.clone() else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let owns: Option<(i64,)> = sqlx::query_as("SELECT id FROM api_clients WHERE id=$1 AND owner_user_id=$2")
+        .bind(app_id)
+        .bind(u.id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    if owns.is_none() {
+        return Ok(Redirect::to("/developer/apps").into_response());
+    }
+    let url = form.url.trim();
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return webhooks_render(&state, &session, &user, app_id, Some("http(s) URL을 입력하세요."), None).await;
+    }
+    let events: Vec<&str> = form.events.iter().map(String::as_str).filter(|e| WEBHOOK_EVENTS.contains(e)).collect();
+    if events.is_empty() {
+        return webhooks_render(&state, &session, &user, app_id, Some("이벤트를 하나 이상 선택하세요."), None).await;
+    }
+    let secret = rand_token("whsec");
+    let _ = sqlx::query("INSERT INTO api_webhooks(client_id, url, secret, events) VALUES($1,$2,$3,$4)")
+        .bind(app_id)
+        .bind(url)
+        .bind(&secret)
+        .bind(events.join(" "))
+        .execute(&state.pool)
+        .await;
+    webhooks_render(&state, &session, &user, app_id, None, Some(&secret)).await
+}
+
+/// POST /developer/webhooks/{id}/delete
+pub async fn webhook_delete(State(state): State<AppState>, session: Session, Path(id): Path<i64>) -> Result<Redirect> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(u) = user else {
+        return Ok(Redirect::to("/login"));
+    };
+    let app: Option<(i64,)> = sqlx::query_as(
+        "SELECT w.client_id FROM api_webhooks w JOIN api_clients c ON c.id=w.client_id WHERE w.id=$1 AND c.owner_user_id=$2",
+    )
+    .bind(id)
+    .bind(u.id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((client_id,)) = app else {
+        return Ok(Redirect::to("/developer/apps"));
+    };
+    let _ = sqlx::query("DELETE FROM api_webhooks WHERE id=$1").bind(id).execute(&state.pool).await;
+    Ok(Redirect::to(&format!("/developer/apps/{client_id}/webhooks")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hmac_sha256_hex, pkce_s256};
+
+    #[test]
+    fn hmac_sha256_rfc4231_case2() {
+        // RFC 4231 Test Case 2
+        assert_eq!(
+            hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn pkce_s256_known() {
+        // RFC 7636 부록 B 예시
+        assert_eq!(
+            pkce_s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
 }
