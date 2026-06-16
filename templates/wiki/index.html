@@ -3,17 +3,37 @@
 {% block content %}
 <div class="wiki-head">
   <h1>📚 위키</h1>
-  <form class="wiki-go" onsubmit="event.preventDefault(); var t=this.title.value.trim(); if(t) location.href='/wiki/'+encodeURIComponent(t);">
-    <input type="text" name="title" placeholder="문서 제목 입력" required>
-    <button type="submit" class="btn">이동</button>
+  <div class="wiki-tools">
+    {# 위키 전용 검색 (헤더의 통합검색과 별개 — D-056) #}
+    <form class="wiki-search" method="get" action="/wiki">
+      <input type="text" name="q" value="{{ q }}" placeholder="위키 검색" aria-label="위키 검색">
+      <button type="submit" class="btn">🔍 검색</button>
+    </form>
     {% if can_edit %}
-    <button type="button" class="btn btn-primary"
-            onclick="var t=this.form.title.value.trim(); if(t){location.href='/wiki/'+encodeURIComponent(t)+'/edit';}else{this.form.title.focus();}">✏ 새 문서 작성</button>
+    <a href="/wiki/new" class="btn btn-primary">✏ 새 문서</a>
     {% endif %}
-  </form>
+  </div>
 </div>
 {% if not can_edit and not user %}<p class="desc">문서를 작성하려면 <a href="/login">로그인</a>하세요.</p>{% endif %}
 
+{% if q %}
+<h2>"{{ q }}" 위키 검색 결과 {{ search_results | length }}건</h2>
+<table class="list-table">
+  <thead><tr><th>문서</th><th>수정일</th></tr></thead>
+  <tbody>
+    {% if search_results | length == 0 %}
+    <tr><td colspan="2" class="empty">일치하는 위키 문서가 없습니다.{% if can_edit %} 위 '새 문서 제목'에 입력해 만들 수 있습니다.{% endif %}</td></tr>
+    {% endif %}
+    {% for w in search_results %}
+    <tr>
+      <td><a href="/wiki/{{ w.title }}">{{ w.title }}</a></td>
+      <td class="date">{{ w.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p><a href="/wiki" class="btn btn-sm">← 위키 홈</a></p>
+{% else %}
 <div class="wiki-layout">
   <section class="wiki-recent">
     <h2>최근 변경</h2>
@@ -39,4 +59,5 @@
     </ul>
   </aside>
 </div>
+{% endif %}
 {% endblock content %}

@@ -40,6 +40,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* 클래스 규칙(.btn 등)이 UA 기본을 덮는 문제 방지 */
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -83,6 +84,48 @@ a:hover { color: var(--c-primary-dark); text-decoration: underline; }
 .badge-n {
   background: var(--c-danger); color: #fff; font-size: 11px; font-weight: 700;
   border-radius: var(--radius-pill); padding: 1px 6px; margin-left: 3px; vertical-align: top;
+}
+/* 햄버거 토글은 데스크톱에서 숨김 (D-054) */
+.nav-toggle { display: none; }
+.nav-burger { display: none; }
+
+/* ── 모바일 헤더: 햄버거 패널 (D-054) ── */
+@media (max-width: 720px) {
+  .header-inner { flex-wrap: wrap; height: auto; min-height: 60px; gap: 0; }
+  .logo { margin-right: auto; }
+  .nav-burger {
+    display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 5px;
+    width: 42px; height: 42px; border-radius: 9px; cursor: pointer; margin-left: 10px;
+  }
+  .nav-burger:hover { background: var(--c-surface-2); }
+  .nav-burger span { display: block; width: 22px; height: 2px; background: var(--c-header-text); border-radius: 2px; transition: transform .2s ease, opacity .2s ease; }
+  /* 열림 시 ☰ → ✕ */
+  .nav-toggle:checked ~ .nav-burger span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
+  .nav-toggle:checked ~ .nav-burger span:nth-child(2) { opacity: 0; }
+  .nav-toggle:checked ~ .nav-burger span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
+
+  /* 접힘: 메뉴/검색/계정 숨김 → 토글 시 전체폭으로 펼침 */
+  .main-menu, .nav-search, .account-nav { display: none; flex: 0 0 100%; width: 100%; }
+  .nav-toggle:checked ~ .main-menu,
+  .nav-toggle:checked ~ .nav-search,
+  .nav-toggle:checked ~ .account-nav { display: flex; }
+  .nav-search { order: 1; padding: 10px 0 4px; }
+  .main-menu { order: 2; flex-direction: column; align-items: stretch; }
+  .account-nav { order: 3; flex-direction: column; align-items: stretch; padding-bottom: 12px; border-top: 1px solid var(--c-border-light); }
+
+  .nav-search input, .nav-search input:focus { width: 100%; }
+  .main-menu a, .account-nav a { margin: 0; padding: 12px 4px; border-bottom: 1px solid var(--c-border-light); }
+  .account-nav a:last-child { border-bottom: none; }
+
+  /* 서브메뉴는 펼쳐서 인라인 표시(hover 불필요) */
+  .main-menu .menu-item { display: block; position: static; margin: 0; }
+  .main-menu .menu-item > a .caret { display: none; }
+  .main-menu .submenu {
+    display: block; position: static; min-width: auto; padding: 0 0 0 16px;
+    background: transparent; border: none; box-shadow: none;
+  }
+  .main-menu .submenu::before { display: none; }
+  .main-menu .submenu a { padding: 10px 4px; border-radius: 0; }
 }
 
 /* ── 본문 컨테이너 ───────────────────────── */
@@ -356,7 +399,10 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .wiki-all h2 { font-size: 1rem; margin: 0 0 10px; }
 .wiki-page-list { margin: 0; padding-left: 18px; max-height: 70vh; overflow: auto; }
 .wiki-page-list li { margin: 5px 0; }
-.wiki-go { display: flex; gap: 8px; }
+.wiki-tools { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; }
+.wiki-search { display: flex; gap: 8px; }
+.wiki-search input { width: 220px; max-width: 100%; padding: 8px 12px; font-size: 14px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); color: var(--c-text); }
+.wiki-search input:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--ring); }
 .rev-badge { font-size: 0.7em; color: var(--c-muted); vertical-align: middle; }
 @media (max-width: 720px) { .wiki-layout { grid-template-columns: 1fr; } }
 

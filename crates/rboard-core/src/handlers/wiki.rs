@@ -80,8 +80,18 @@ async fn page_locked(state: &AppState, title: &str) -> Result<bool> {
 }
 
 /// GET /wiki — 최근 변경 + 문서 목록
-pub async fn index(State(state): State<AppState>, session: Session) -> Result<Response> {
+#[derive(serde::Deserialize)]
+pub struct IndexParams {
+    pub q: Option<String>,
+}
+
+pub async fn index(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<IndexParams>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
+    let q = params.q.unwrap_or_default().trim().to_string();
 
     #[derive(Serialize, sqlx::FromRow)]
     struct Recent {
@@ -103,9 +113,31 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Re
             .fetch_all(&state.pool)
             .await?;
 
+    // 위키 전용 검색 (D-056) — 헤더의 통합검색과 별개로, 위키 문서만 대상
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Hit {
+        title: String,
+        updated_at: chrono::DateTime<chrono::Utc>,
+    }
+    let search_results: Vec<Hit> = if q.is_empty() {
+        Vec::new()
+    } else {
+        let like = format!("%{}%", q);
+        sqlx::query_as(
+            "SELECT title, updated_at FROM wiki_pages
+             WHERE title ILIKE $1 OR content ILIKE $1
+             ORDER BY updated_at DESC LIMIT 50",
+        )
+        .bind(&like)
+        .fetch_all(&state.pool)
+        .await?
+    };
+
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("recent", &recent);
     ctx.insert("titles", &titles);
+    ctx.insert("q", &q);
+    ctx.insert("search_results", &search_results);
     ctx.insert("can_edit", &can_create(&state, &user).await?);
     // SEO (D-042): 위키 인덱스 canonical
     ctx.insert("og_title", "위키");
@@ -226,6 +258,7 @@ pub async fn edit_form(
         return Ok(Redirect::to("/login").into_response());
     }
     let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("is_new", &false);
     ctx.insert("title", &title);
     ctx.insert("exists", &exists);
     ctx.insert("content", &row.map(|r| r.0).unwrap_or_default());
@@ -308,6 +341,90 @@ pub async fn edit(
         Ok(_) => Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title)))),
         Err(WikiError::EmptyContent) | Err(WikiError::EmptyTitle) => {
             Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))))
+        }
+    }
+}
+
+/// GET /wiki/new — 새 문서 에디터 (제목 입력란 포함, D-056).
+/// 제목을 URL로 먼저 정하지 않고 에디터에서 제목+내용을 함께 입력한다.
+pub async fn new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if !may_save(&state, &user, false, false).await? {
+        return Ok(Redirect::to("/login").into_response());
+    }
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("is_new", &true);
+    ctx.insert("exists", &false);
+    ctx.insert("title", "");
+    ctx.insert("content", "");
+    Ok(render(&state, "wiki/edit.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct NewForm {
+    pub title: String,
+    pub content: String,
+    #[serde(default)]
+    pub comment: String,
+}
+
+/// 새 문서 에디터를 에러와 함께 다시 보여준다(입력값 보존).
+async fn new_error(
+    state: &AppState,
+    session: &Session,
+    user: &Option<CurrentUser>,
+    form: &NewForm,
+    msg: &str,
+) -> Result<Response> {
+    let mut ctx = page_context(state, session, user).await?;
+    ctx.insert("is_new", &true);
+    ctx.insert("exists", &false);
+    ctx.insert("title", &form.title);
+    ctx.insert("content", &form.content);
+    ctx.insert("error", msg);
+    Ok(render(state, "wiki/edit.html", &ctx)?.into_response())
+}
+
+/// POST /wiki/new — 제목+내용으로 새 문서 생성 (D-056)
+pub async fn create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<NewForm>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if !may_save(&state, &user, false, false).await? {
+        return Ok(Redirect::to("/login").into_response());
+    }
+    let title = normalize_title(&form.title);
+    // 'new'는 라우트 예약어라 문서 제목으로 쓸 수 없다
+    if title.is_empty() || title.eq_ignore_ascii_case("new") {
+        return new_error(&state, &session, &user, &form, "제목을 입력해 주세요. ('new'는 사용할 수 없습니다)").await;
+    }
+    // 이미 있으면 중복 생성 대신 그 문서 편집으로 안내
+    let dup: Option<(i64,)> = sqlx::query_as("SELECT id FROM wiki_pages WHERE title = $1")
+        .bind(&title)
+        .fetch_optional(&state.pool)
+        .await?;
+    if dup.is_some() {
+        return Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))).into_response());
+    }
+    let content = super::post::sanitize_html(form.content.trim());
+    let banned = setting_value(&state, "banned_words", "").await?;
+    if find_banned_word(&banned, &[&title, &content]).is_some() {
+        return new_error(&state, &session, &user, &form, "금지어가 포함되어 저장할 수 없습니다.").await;
+    }
+    let editor_name = user.as_ref().map(|u| u.nickname.clone()).unwrap_or_default();
+    let request = SaveRequest {
+        title: title.clone(),
+        content,
+        editor_id: user.as_ref().map(|u| u.id),
+        editor_name,
+        comment: form.comment.trim().chars().take(200).collect(),
+    };
+    match service(&state).save(request).await? {
+        Ok(_) => Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title))).into_response()),
+        Err(WikiError::EmptyContent) | Err(WikiError::EmptyTitle) => {
+            new_error(&state, &session, &user, &form, "제목과 내용을 입력해 주세요.").await
         }
     }
 }

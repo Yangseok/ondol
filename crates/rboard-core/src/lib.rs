@@ -358,6 +358,10 @@ fn core_router() -> Router<AppState> {
         .route("/board/{slug}/tag/{tag}", get(handlers::post::tag_list))
         // 위키 (D-038)
         .route("/wiki", get(handlers::wiki::index))
+        .route(
+            "/wiki/new",
+            get(handlers::wiki::new_form).post(handlers::wiki::create),
+        )
         .route("/wiki/{title}", get(handlers::wiki::view))
         .route(
             "/wiki/{title}/edit",

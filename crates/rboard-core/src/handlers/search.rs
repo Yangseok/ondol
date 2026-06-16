@@ -35,6 +35,16 @@ struct PopularKeyword {
     cnt: i64,
 }
 
+/// 위키 검색 결과 (D-055) — 위키는 공개 읽기라 행별 권한 필터 불필요
+#[derive(Serialize, sqlx::FromRow)]
+struct WikiHit {
+    title: String,
+    updated_at: DateTime<Utc>,
+    #[sqlx(skip)]
+    #[sqlx(default)]
+    title_hl: String,
+}
+
 /// 검색어 강조 (D-022): HTML 이스케이프 후 <mark> 삽입
 fn highlight(title: &str, q: &str) -> String {
     let escaped_title = tera::escape_html(title);
@@ -54,16 +64,16 @@ pub async fn search(
     let user = current_user(&state.db, &session).await?;
     let q = params.q.unwrap_or_default().trim().to_string();
 
-    let mut results: Vec<SearchRow> = if q.is_empty() {
-        Vec::new()
-    } else {
+    let mut results: Vec<SearchRow> = Vec::new();
+    let mut wiki_results: Vec<WikiHit> = Vec::new();
+    if !q.is_empty() {
         // 인기검색어 집계용 로그 (D-022)
         sqlx::query("INSERT INTO search_log (keyword) VALUES ($1)")
             .bind(&q)
             .execute(&state.pool)
             .await?;
         let like = format!("%{}%", q);
-        sqlx::query_as::<_, SearchRow>(
+        results = sqlx::query_as::<_, SearchRow>(
             r#"SELECT p.id, p.title,
                       COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                       b.name AS board_name, b.slug AS board_slug, p.created_at,
@@ -81,10 +91,22 @@ pub async fn search(
         .bind(&like)
         .bind(user.as_ref().map(|u| u.id).unwrap_or(0))
         .fetch_all(&state.pool)
-        .await?
-    };
+        .await?;
+        // 위키 문서도 통합검색에 포함 (D-055) — 위키는 공개 읽기(읽기 레벨 게이트 없음)
+        wiki_results = sqlx::query_as::<_, WikiHit>(
+            r#"SELECT title, updated_at FROM wiki_pages
+               WHERE title ILIKE $1 OR content ILIKE $1
+               ORDER BY updated_at DESC LIMIT 30"#,
+        )
+        .bind(&like)
+        .fetch_all(&state.pool)
+        .await?;
+    }
     for r in results.iter_mut() {
         r.title_hl = highlight(&r.title, &q);
+    }
+    for w in wiki_results.iter_mut() {
+        w.title_hl = highlight(&w.title, &q);
     }
 
     // 인기검색어 TOP 10 (최근 30일, D-022)
@@ -99,6 +121,7 @@ pub async fn search(
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("q", &q);
     ctx.insert("results", &results);
+    ctx.insert("wiki_results", &wiki_results);
     ctx.insert("popular", &popular);
     Ok(render(&state, "search.html", &ctx)?.into_response())
 }

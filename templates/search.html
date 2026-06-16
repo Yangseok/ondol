@@ -15,15 +15,19 @@
 {% endif %}
 
 {% if q %}
-<p class="desc">"{{ q }}" 검색 결과 {{ results | length }}건 (최대 50건)</p>
+<p class="desc">"{{ q }}" 검색 결과 — 게시판 {{ results | length }}건 · 위키 {{ wiki_results | length }}건</p>
+
+{% if results | length == 0 and wiki_results | length == 0 %}
+<p class="empty">검색 결과가 없습니다.</p>
+{% endif %}
+
+{% if results | length > 0 %}
+<h2>게시판</h2>
 <table class="list-table">
   <thead>
     <tr><th>게시판</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr>
   </thead>
   <tbody>
-    {% if results | length == 0 %}
-    <tr><td colspan="4" class="empty">검색 결과가 없습니다.</td></tr>
-    {% endif %}
     {% for r in results %}
     <tr>
       <td><a href="/board/{{ r.board_slug }}">{{ r.board_name }}</a></td>
@@ -37,5 +41,23 @@
     {% endfor %}
   </tbody>
 </table>
+{% endif %}
+
+{% if wiki_results | length > 0 %}
+<h2>📚 위키 문서</h2>
+<table class="list-table">
+  <thead>
+    <tr><th>문서</th><th>수정일</th></tr>
+  </thead>
+  <tbody>
+    {% for w in wiki_results %}
+    <tr>
+      <td><a href="/wiki/{{ w.title }}">{{ w.title_hl | safe }}</a></td>
+      <td class="date">{{ w.updated_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endif %}
 {% endblock content %}

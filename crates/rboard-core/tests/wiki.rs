@@ -195,7 +195,7 @@ async fn creation_affordances_for_eligible_users() {
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register_level(5).await; // 우수회원 = 기본 작성 레벨
     let idx = app.cget_text(&u.client, "/wiki").await;
-    assert!(idx.contains("새 문서 작성"), "작성 권한자는 인덱스에 작성 버튼");
+    assert!(idx.contains("새 문서"), "작성 권한자는 인덱스에 '새 문서' 버튼 (D-055: 검색/작성 분리)");
 
     let title = format!("New{}", uniq());
     let edit = app.cget_text(&u.client, &format!("/wiki/{title}/edit")).await;
@@ -253,4 +253,56 @@ async fn locked_page_blocks_non_admin() {
     let r = app.cget(&m.client, &format!("/wiki/{title}/edit")).await;
     assert_eq!(r.status(), 303);
     assert!(location(&r).contains("error=locked"), "잠금 안내로 이동: {}", location(&r));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wiki_appears_in_global_search() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register_admin().await;
+    let token = uniq();
+    let title = format!("Searchable{token}");
+    save(&app, &u, &title, "<p>위키 본문</p>").await;
+
+    // 통합검색이 위키 문서를 포함 (D-055) — 익명도 위키는 공개 읽기
+    let html = app.get_text(&format!("/search?q=Searchable{token}")).await;
+    assert!(html.contains("위키 문서"), "검색 결과에 위키 섹션 표시");
+    assert!(html.contains(&format!("/wiki/{title}")), "위키 문서로 링크");
+
+    // 위키 전용 검색 (D-056) — /wiki?q= 는 위키만 검색
+    let widx = app.get_text(&format!("/wiki?q=Searchable{token}")).await;
+    assert!(widx.contains("위키 검색 결과"), "위키 페이지에 전용 검색 결과");
+    assert!(widx.contains(&format!("/wiki/{title}")), "검색 결과에 문서 링크");
+    // 결과 없으면 안내
+    let none = app.get_text(&format!("/wiki?q=NoSuchDoc{}", uniq())).await;
+    assert!(none.contains("일치하는 위키 문서가 없습니다"), "빈 결과 안내");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_doc_editor_has_title_field_and_creates() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register_admin().await;
+
+    // 새 문서 에디터에 제목 입력란이 있다 (D-056: 제목을 에디터에서 입력)
+    let form = app.cget_text(&u.client, "/wiki/new").await;
+    assert!(form.contains("문서 제목"), "새 문서 에디터에 제목 입력란");
+    assert!(form.contains("name=\"title\""), "제목 입력 필드");
+
+    // 제목+내용을 함께 제출하면 생성 후 문서로 이동
+    let title = format!("Created{}", uniq());
+    let csrf = app.csrf(&u.client, "/wiki/new").await;
+    let res = u
+        .client
+        .post(format!("{}/wiki/new", app.base))
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("title", title.as_str()),
+            ("content", "<p>에디터에서 작성</p>"),
+            ("comment", "최초"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), format!("/wiki/{title}"), "생성된 문서로 이동");
+    assert!(app.get_text(&format!("/wiki/{title}")).await.contains("에디터에서 작성"));
 }
