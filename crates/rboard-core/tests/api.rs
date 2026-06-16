@@ -250,3 +250,92 @@ async fn authorization_code_flow_with_refresh_and_revoke() {
     let j: Value = rboard_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
     assert_eq!(j["active"], false, "폐기 후 inactive");
 }
+
+/// 회원에 귀속된 액세스 토큰을 직접 발급(쓰기 테스트용).
+async fn make_token(app: &TestApp, user_id: Option<i64>, scopes: &str) -> String {
+    let (client_id, _secret) = make_client(app, scopes).await;
+    let (cdb,): (i64,) = rboard_core::sqlx::query_as("SELECT id FROM api_clients WHERE client_id=$1")
+        .bind(&client_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let token = format!("rbt_{}", uniq());
+    rboard_core::sqlx::query(
+        "INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at)
+         VALUES($1,$2,$3,$4, now() + interval '1 hour')",
+    )
+    .bind(rboard_core::handlers::api::sha256_hex(&token))
+    .bind(cdb)
+    .bind(user_id)
+    .bind(scopes)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    token
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_post_idempotent_and_attributed() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let uid = app.user_id(&admin.username).await;
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let tok = make_token(&app, Some(uid), "board:write").await;
+    let c = new_client();
+    let url = format!("{}/api/v1/boards/{slug}/posts", app.base);
+
+    // 1) 글 작성 (멱등키 k1)
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", "k1")
+        .header("content-type", "application/json")
+        .body(r#"{"title":"API글","content":"<p>본문</p>"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "작성 201");
+
+    // 2) 같은 멱등키 재시도 → 동일 201, 중복 생성 안 됨
+    let res2 = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", "k1")
+        .header("content-type", "application/json")
+        .body(r#"{"title":"API글","content":"<p>본문</p>"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res2.status(), 201);
+
+    let (cnt,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id=p.board_id WHERE b.slug=$1",
+    )
+    .bind(&slug)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(cnt, 1, "멱등키로 중복 생성 방지");
+
+    // 작성자 = 토큰 사용자
+    let (author,): (Option<i64>,) = rboard_core::sqlx::query_as(
+        "SELECT user_id FROM posts p JOIN boards b ON b.id=p.board_id WHERE b.slug=$1",
+    )
+    .bind(&slug)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(author, Some(uid), "작성자 귀속");
+
+    // 3) 스코프 없으면 차단 — board:read 토큰으로 작성 시도 → 403
+    let ro = make_token(&app, Some(uid), "board:read").await;
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {ro}"))
+        .header("content-type", "application/json")
+        .body(r#"{"title":"x","content":"y"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "board:write 없으면 403");
+}

@@ -271,8 +271,12 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     // /api/oauth/token은 client_id/secret로 인증하므로 토큰 미들웨어 밖. CSRF는 경로로 면제됨.
     let api_v1 = Router::new()
         .route("/api/v1/boards", get(handlers::api::boards))
-        .route("/api/v1/boards/{slug}/posts", get(handlers::api::board_posts))
+        .route(
+            "/api/v1/boards/{slug}/posts",
+            get(handlers::api::board_posts).post(handlers::api::create_post),
+        )
         .route("/api/v1/posts/{id}", get(handlers::api::post))
+        .route("/api/v1/posts/{id}/comments", post(handlers::api::create_comment))
         .route("/api/v1/wiki/pages", get(handlers::api::wiki_pages))
         .route("/api/v1/wiki/pages/{title}", get(handlers::api::wiki_page))
         .route("/api/v1/shop/products", get(handlers::api::products))

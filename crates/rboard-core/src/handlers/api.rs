@@ -1082,3 +1082,192 @@ pub async fn admin_api_toggle(
         .await?;
     Ok(Redirect::to("/admin/api"))
 }
+
+// ───────────────────── 쓰기 엔드포인트 (Phase 2b) ─────────────────────
+
+/// 작성 주체 — 사용자 토큰이면 그 회원, 앱 토큰이면 클라이언트의 서비스 회원.
+async fn actor_user_id(state: &AppState, auth: &ApiAuth) -> Option<i64> {
+    if let Some(uid) = auth.user_id {
+        return Some(uid);
+    }
+    let row: Option<(Option<i64>,)> =
+        sqlx::query_as("SELECT service_user_id FROM api_clients WHERE id = $1")
+            .bind(auth.client_db_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    row.and_then(|r| r.0)
+}
+
+fn idem_key(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+async fn idem_lookup(state: &AppState, client_db: i64, endpoint: &str, key: &str) -> Option<(i32, String)> {
+    sqlx::query_as(
+        "SELECT status, response_json FROM api_idempotency_keys WHERE client_id=$1 AND endpoint=$2 AND idem_key=$3",
+    )
+    .bind(client_db)
+    .bind(endpoint)
+    .bind(key)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn idem_store(state: &AppState, client_db: i64, endpoint: &str, key: &str, status: i32, body: &str) {
+    let _ = sqlx::query(
+        "INSERT INTO api_idempotency_keys(idem_key, client_id, endpoint, status, response_json)
+         VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+    )
+    .bind(key)
+    .bind(client_db)
+    .bind(endpoint)
+    .bind(status)
+    .bind(body)
+    .execute(&state.pool)
+    .await;
+}
+
+fn json_response(status: StatusCode, body: String) -> Response {
+    axum::response::Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CreatePost {
+    pub title: String,
+    pub content: String,
+}
+
+/// POST /api/v1/boards/{slug}/posts (board:write)
+pub async fn create_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    headers: axum::http::HeaderMap,
+    Path(slug): Path<String>,
+    Json(body): Json<CreatePost>,
+) -> Response {
+    if let Err(r) = require_scope(&auth, "board:write") {
+        return r;
+    }
+    let endpoint = format!("POST /api/v1/boards/{slug}/posts");
+    let key = idem_key(&headers);
+    if let Some(k) = &key {
+        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
+            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+        }
+    }
+    let Some(actor) = actor_user_id(&state, &auth).await else {
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "작성자를 확인할 수 없습니다(앱 모드는 서비스 회원 설정 필요).");
+    };
+    let board: Option<(i64, i64)> = sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
+        .bind(&slug)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    let Some((board_id, write_level)) = board else {
+        return err_json(StatusCode::NOT_FOUND, "not_found", "게시판을 찾을 수 없습니다.");
+    };
+    let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+        .bind(actor)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or((1,));
+    if actor_level < write_level {
+        return err_json(StatusCode::FORBIDDEN, "forbidden", "이 게시판에 쓸 권한이 없습니다.");
+    }
+    let title = body.title.trim();
+    if title.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "제목이 필요합니다.");
+    }
+    let content = super::post::sanitize_html(&body.content);
+    let pid: Option<(i64,)> = sqlx::query_as(
+        "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,$3,$4) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(actor)
+    .bind(title)
+    .bind(&content)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((pid,)) = pid else {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
+    };
+    let payload = json!({ "data": { "id": pid } }).to_string();
+    if let Some(k) = &key {
+        idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
+    }
+    json_response(StatusCode::CREATED, payload)
+}
+
+#[derive(Deserialize)]
+pub struct CreateComment {
+    pub content: String,
+}
+
+/// POST /api/v1/posts/{id}/comments (board:write)
+pub async fn create_comment(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    headers: axum::http::HeaderMap,
+    Path(post_id): Path<i64>,
+    Json(body): Json<CreateComment>,
+) -> Response {
+    if let Err(r) = require_scope(&auth, "board:write") {
+        return r;
+    }
+    let endpoint = format!("POST /api/v1/posts/{post_id}/comments");
+    let key = idem_key(&headers);
+    if let Some(k) = &key {
+        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
+            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+        }
+    }
+    let Some(actor) = actor_user_id(&state, &auth).await else {
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "작성자를 확인할 수 없습니다.");
+    };
+    let content = body.content.trim();
+    if content.is_empty() {
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "내용이 필요합니다.");
+    }
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM posts WHERE id = $1 AND NOT is_draft")
+        .bind(post_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    if exists.is_none() {
+        return err_json(StatusCode::NOT_FOUND, "not_found", "글을 찾을 수 없습니다.");
+    }
+    let cid: Option<(i64,)> = sqlx::query_as(
+        "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3) RETURNING id",
+    )
+    .bind(post_id)
+    .bind(actor)
+    .bind(content)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((cid,)) = cid else {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
+    };
+    let payload = json!({ "data": { "id": cid } }).to_string();
+    if let Some(k) = &key {
+        idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
+    }
+    json_response(StatusCode::CREATED, payload)
+}

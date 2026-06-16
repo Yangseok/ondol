@@ -503,6 +503,17 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             used BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- 멱등키 — 쓰기·주문 재시도 중복 방지 (D-057 Phase 2)
+        CREATE TABLE IF NOT EXISTS api_idempotency_keys (
+            id BIGSERIAL PRIMARY KEY,
+            idem_key TEXT NOT NULL,
+            client_id BIGINT NOT NULL REFERENCES api_clients(id) ON DELETE CASCADE,
+            endpoint TEXT NOT NULL,
+            status INT NOT NULL,
+            response_json TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE(client_id, endpoint, idem_key)
+        );
         "#,
     )
     .await?;
