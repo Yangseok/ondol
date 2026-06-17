@@ -416,9 +416,9 @@ async fn openapi_and_docs_are_public() {
     assert!(body.contains("\"openapi\""), "OpenAPI 스펙");
     assert!(body.contains("/boards") && body.contains("board:write"), "엔드포인트·스코프 포함");
     assert!(body.contains("스코프"), "스펙 설명에 스코프 안내 포함");
-    // 개발자 문서 페이지 — Redoc가 OpenAPI 스펙을 로드
+    // 개발자 문서 페이지 — 파라미터 표 + curl + 응답 예시
     let docs = app.get_text("/developer/docs").await;
-    assert!(docs.contains("/api/openapi.json"), "Redoc가 스펙을 로드");
+    assert!(docs.contains("curl") && docs.contains("응답 201") && docs.contains("필수"), "표·예시 포함 문서");
 
     // 대시보드 통계 — 앱 생성 후 목록에 호출 통계 노출
     let dev = app.register().await;

@@ -3,13 +3,378 @@
 {% block robots %}noindex,follow{% endblock robots %}
 {% block head %}
 <style>
-  /* Redoc가 넓게 펼쳐지도록 본문 컨테이너 제약 완화 */
-  main.container { max-width: 100%; padding: 0; }
-  redoc { display: block; }
+  .api-docs { display: grid; grid-template-columns: 190px 1fr; gap: 30px; align-items: start; }
+  .api-toc { position: sticky; top: 76px; font-size: 13.5px; max-height: calc(100vh - 96px); overflow: auto; }
+  .api-toc .grp { font-weight: 700; color: var(--c-text); margin: 14px 0 4px; }
+  .api-toc a { display: block; padding: 3px 0 3px 8px; color: var(--c-muted); border-left: 2px solid transparent; transition: color .1s, border-color .1s; }
+  .api-toc a:hover { color: var(--c-primary); text-decoration: none; border-left-color: var(--c-border); }
+  .api-toc a.active { color: var(--c-primary); font-weight: 600; border-left-color: var(--c-primary); }
+  .api-ep { scroll-margin-top: 76px; border-top: 1px solid var(--c-border-light); padding-top: 22px; margin-top: 22px; }
+  .api-ep:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+  .api-ep h3 { margin: 0 0 6px; font-size: 18px; }
+  .api-sig { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .api-m { font-weight: 700; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; color: #fff; }
+  .api-m.get { background: var(--c-success); }
+  .api-m.post { background: var(--c-primary); }
+  .api-path { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 15px; }
+  .api-ex { margin: 10px 0; }
+  .api-ex .lbl { font-size: 12px; color: var(--c-muted); margin-bottom: 3px; }
+  .api-ex pre { background: #0f172a; color: #e2e8f0; border-radius: var(--radius-sm); padding: 12px 14px; overflow-x: auto; font-size: 13px; line-height: 1.5; margin: 0; }
+  .api-ep .list-table { font-size: 13px; }
+  .api-ep .list-table .req { color: var(--c-primary); font-weight: 700; text-align: center; }
+  .http-2xx { color: var(--c-success); font-weight: 700; }
+  .http-4xx { color: var(--c-danger); font-weight: 700; }
+  .http-5xx { color: var(--c-danger-dark); font-weight: 700; }
+  @media (max-width: 760px) { .api-docs { grid-template-columns: 1fr; } .api-toc { position: static; max-height: none; } }
 </style>
 {% endblock head %}
 {% block content %}
-{# OpenAPI 스펙(/api/openapi.json)을 Redoc로 렌더 — 스펙이 진실의 원천 (D-057) #}
-<redoc spec-url="/api/openapi.json"></redoc>
-<script src="https://cdn.redoc.ly/redoc/latest/bundles/redoc.standalone.js"></script>
+<h1>API 문서</h1>
+<p class="desc">외부 프로그램이 rBoard 콘텐츠를 가져다 쓰는 OAuth2 API입니다. 기계 가독 스펙: <a href="/api/openapi.json"><code>/api/openapi.json</code></a></p>
+
+<h2>인증과 스코프</h2>
+<p>모든 <code>/api/v1/*</code> 호출에는 <code>Authorization: Bearer &lt;토큰&gt;</code> 헤더가 필요합니다.
+<strong>스코프(scope)</strong> 는 토큰이 할 수 있는 일의 범위(권한)입니다. 앱을 만들 때 필요한 스코프를 요청하고, 토큰은 그 스코프만큼만 동작합니다. 각 엔드포인트의 <span class="badge">스코프</span> 배지가 호출에 필요한 권한이며, 없으면 <code>403 forbidden_scope</code>가 납니다.</p>
+
+<h2>토큰 발급 (앱 토큰 · 읽기)</h2>
+<div class="api-ex"><pre>curl -X POST {{ site_url }}/api/oauth/token \
+  -d grant_type=client_credentials \
+  -d client_id=발급ID -d client_secret=발급SECRET \
+  -d "scope=board:read shop:read"
+
+# 응답
+{ "access_token": "rbt_...", "token_type": "Bearer", "expires_in": 3600, "scope": "board:read shop:read" }</pre></div>
+<p class="desc">쓰기·주문(회원 명의)은 <code>{{ site_url }}/oauth/authorize</code>로 로그인·동의(authorization code + PKCE) 후 코드를 토큰으로 교환합니다.</p>
+
+<h2>엔드포인트</h2>
+<div class="api-docs">
+  <nav class="api-toc">
+    <div class="grp">읽기</div>
+    <a href="#ep-boards">게시판 목록</a>
+    <a href="#ep-board-posts">글 목록</a>
+    <a href="#ep-post">글 상세</a>
+    <a href="#ep-wiki-pages">위키 목록</a>
+    <a href="#ep-wiki-page">위키 문서</a>
+    <a href="#ep-products">상품 목록</a>
+    <a href="#ep-product">상품 상세</a>
+    <a href="#ep-search">통합검색</a>
+    <div class="grp">쓰기 · 주문</div>
+    <a href="#ep-create-post">글 작성</a>
+    <a href="#ep-create-comment">댓글 작성</a>
+    <a href="#ep-create-order">주문 생성</a>
+    <a href="#ep-order">주문 조회</a>
+    <div class="grp">인증</div>
+    <a href="#ep-token">토큰 발급</a>
+    <a href="#ep-authorize">동의(위임)</a>
+    <a href="#ep-revoke">폐기/검사</a>
+  </nav>
+  <div class="api-main">
+
+    <section class="api-ep" id="ep-boards">
+      <h3>게시판 목록</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/boards</span><span class="badge">board:read</span></div>
+      <p class="desc">공개 게시판 목록. 파라미터 없음.</p>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl {{ site_url }}/api/v1/boards -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "data": [ { "id": 1, "slug": "free", "name": "자유게시판", "description": "" } ] }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-board-posts">
+      <h3>글 목록</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/boards/{slug}/posts</span><span class="badge">board:read</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>slug</code></td><td>path</td><td>string</td><td class="req">✔</td><td>게시판 슬러그</td></tr>
+          <tr><td><code>page</code></td><td>query</td><td>integer</td><td>—</td><td>페이지 (기본 1)</td></tr>
+          <tr><td><code>per_page</code></td><td>query</td><td>integer</td><td>—</td><td>페이지당 (기본 20, 최대 100)</td></tr>
+          <tr><td><code>q</code></td><td>query</td><td>string</td><td>—</td><td>제목 검색어</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl "{{ site_url }}/api/v1/boards/free/posts?page=1&q=공지" \
+  -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{
+  "data": [
+    { "id": 42, "title": "제목", "author": "홍길동",
+      "created_at": "2026-06-17T01:23:45Z", "comment_count": 3 }
+  ],
+  "page": { "page": 1, "per_page": 20, "total": 128 }
+}</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-post">
+      <h3>글 상세</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/posts/{id}</span><span class="badge">board:read</span></div>
+      <p class="desc">글 상세 + 댓글.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>글 번호</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl {{ site_url }}/api/v1/posts/42 -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{
+  "data": { "id": 42, "board_slug": "free", "title": "제목",
+            "content": "&lt;p&gt;본문&lt;/p&gt;", "author": "홍길동", "hit": 17,
+            "created_at": "2026-06-17T01:23:45Z" },
+  "comments": [ { "id": 5, "author": "김철수", "content": "댓글", "created_at": "..." } ]
+}</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-wiki-pages">
+      <h3>위키 목록</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/wiki/pages</span><span class="badge">wiki:read</span></div>
+      <p class="desc">위키 문서 목록/검색.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>q</code></td><td>query</td><td>string</td><td>—</td><td>제목·본문 검색어</td></tr>
+          <tr><td><code>page</code> / <code>per_page</code></td><td>query</td><td>integer</td><td>—</td><td>페이지네이션</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl "{{ site_url }}/api/v1/wiki/pages?q=검색어" -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "data": [ { "title": "문서명", "updated_at": "..." } ], "page": { "page": 1, "per_page": 20 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-wiki-page">
+      <h3>위키 문서</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/wiki/pages/{title}</span><span class="badge">wiki:read</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>title</code></td><td>path</td><td>string</td><td class="req">✔</td><td>문서 제목</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl {{ site_url }}/api/v1/wiki/pages/문서명 -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "data": { "title": "문서명", "content": "...", "updated_at": "..." } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-products">
+      <h3>상품 목록</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/shop/products</span><span class="badge">shop:read</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>q</code></td><td>query</td><td>string</td><td>—</td><td>상품명 검색</td></tr>
+          <tr><td><code>category</code></td><td>query</td><td>integer</td><td>—</td><td>카테고리 ID</td></tr>
+          <tr><td><code>page</code> / <code>per_page</code></td><td>query</td><td>integer</td><td>—</td><td>페이지네이션</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl "{{ site_url }}/api/v1/shop/products?q=티셔츠" -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{
+  "data": [ { "id": 1, "name": "상품", "price": 19000, "stock": 5,
+              "summary": "", "image": "", "category_id": null } ],
+  "page": { "page": 1, "per_page": 20, "total": 12 }
+}</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-product">
+      <h3>상품 상세</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/shop/products/{id}</span><span class="badge">shop:read</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>상품 ID</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl {{ site_url }}/api/v1/shop/products/1 -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "data": { "id": 1, "name": "상품", "price": 19000, "stock": 5,
+            "summary": "", "content": "", "image": "" } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-search">
+      <h3>통합검색</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/search</span><span class="badge">search:read</span></div>
+      <p class="desc">게시판 글 + 위키 통합검색.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>q</code></td><td>query</td><td>string</td><td class="req">✔</td><td>검색어</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl "{{ site_url }}/api/v1/search?q=검색어" -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "data": { "posts": [ { "id": 42, "title": "제목", "board_slug": "free" } ],
+            "wiki": [ { "title": "문서명" } ] } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-create-post">
+      <h3>글 작성</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/boards/{slug}/posts</span><span class="badge">board:write</span></div>
+      <p class="desc">작성자는 토큰 주체(사용자/서비스 회원).</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>slug</code></td><td>path</td><td>string</td><td class="req">✔</td><td>게시판 슬러그</td></tr>
+          <tr><td><code>title</code></td><td>body</td><td>string</td><td class="req">✔</td><td>제목</td></tr>
+          <tr><td><code>content</code></td><td>body</td><td>string</td><td class="req">✔</td><td>본문(HTML, 서버 정화)</td></tr>
+          <tr><td><code>Idempotency-Key</code></td><td>header</td><td>string</td><td>—</td><td>중복 방지 키</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl -X POST {{ site_url }}/api/v1/boards/free/posts \
+  -H "Authorization: Bearer 토큰" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 임의키-123" \
+  -d '{"title":"제목","content":"&lt;p&gt;본문&lt;/p&gt;"}'</pre></div>
+      <div class="api-ex"><div class="lbl">응답 201</div><pre>{ "data": { "id": 42 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-create-comment">
+      <h3>댓글 작성</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/posts/{id}/comments</span><span class="badge">board:write</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>글 번호</td></tr>
+          <tr><td><code>content</code></td><td>body</td><td>string</td><td class="req">✔</td><td>댓글 내용</td></tr>
+          <tr><td><code>Idempotency-Key</code></td><td>header</td><td>string</td><td>—</td><td>중복 방지 키</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl -X POST {{ site_url }}/api/v1/posts/42/comments \
+  -H "Authorization: Bearer 토큰" -H "Content-Type: application/json" \
+  -d '{"content":"좋은 글이네요"}'</pre></div>
+      <div class="api-ex"><div class="lbl">응답 201</div><pre>{ "data": { "id": 5 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-create-order">
+      <h3>주문 생성</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/shop/orders</span><span class="badge">shop:order</span></div>
+      <p class="desc">옵션 없는 상품. 재고는 트랜잭션으로 차감.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>items</code></td><td>body</td><td>array</td><td class="req">✔</td><td>주문 품목 배열</td></tr>
+          <tr><td><code>items[].product_id</code></td><td>body</td><td>integer</td><td class="req">✔</td><td>상품 ID</td></tr>
+          <tr><td><code>items[].qty</code></td><td>body</td><td>integer</td><td class="req">✔</td><td>수량(1 이상)</td></tr>
+          <tr><td><code>orderer_name</code></td><td>body</td><td>string</td><td class="req">✔</td><td>받는 사람</td></tr>
+          <tr><td><code>phone</code></td><td>body</td><td>string</td><td class="req">✔</td><td>연락처</td></tr>
+          <tr><td><code>address</code></td><td>body</td><td>string</td><td class="req">✔</td><td>배송 주소</td></tr>
+          <tr><td><code>memo</code></td><td>body</td><td>string</td><td>—</td><td>요청사항</td></tr>
+          <tr><td><code>depositor_name</code></td><td>body</td><td>string</td><td>—</td><td>입금자명(비우면 받는사람)</td></tr>
+          <tr><td><code>Idempotency-Key</code></td><td>header</td><td>string</td><td>—</td><td>중복 주문 방지</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl -X POST {{ site_url }}/api/v1/shop/orders \
+  -H "Authorization: Bearer 토큰" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 주문키-456" \
+  -d '{"items":[{"product_id":1,"qty":2}],
+       "orderer_name":"홍길동","phone":"010-0000-0000","address":"서울시 ..."}'</pre></div>
+      <div class="api-ex"><div class="lbl">응답 201</div><pre>{ "data": { "order_id": 7, "order_no": "20260617-AB12CD", "total": 53000 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-order">
+      <h3>주문 조회</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/shop/orders/{id}</span><span class="badge">shop:order</span></div>
+      <p class="desc">본인 주문만 조회.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>주문 ID</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl {{ site_url }}/api/v1/shop/orders/7 -H "Authorization: Bearer 토큰"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{
+  "data": { "id": 7, "order_no": "20260617-AB12CD", "total": 53000,
+            "ship_fee": 3000, "status": "pending", "created_at": "..." },
+  "items": [ { "product_id": 1, "product_name": "상품", "option_name": "",
+               "price": 19000, "qty": 2 } ]
+}</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-token">
+      <h3>토큰 발급</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/oauth/token</span></div>
+      <p class="desc">폼(<code>application/x-www-form-urlencoded</code>). 인증 헤더 불필요.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>grant_type</code></td><td>form</td><td>string</td><td class="req">✔</td><td><code>client_credentials</code> / <code>authorization_code</code> / <code>refresh_token</code></td></tr>
+          <tr><td><code>client_id</code></td><td>form</td><td>string</td><td class="req">✔</td><td>클라이언트 ID</td></tr>
+          <tr><td><code>client_secret</code></td><td>form</td><td>string</td><td>조건부</td><td>confidential 클라이언트(공개+PKCE면 생략)</td></tr>
+          <tr><td><code>scope</code></td><td>form</td><td>string</td><td>—</td><td>공백 구분</td></tr>
+          <tr><td><code>code</code> / <code>redirect_uri</code> / <code>code_verifier</code></td><td>form</td><td>string</td><td>조건부</td><td>authorization_code(+PKCE) 시</td></tr>
+          <tr><td><code>refresh_token</code></td><td>form</td><td>string</td><td>조건부</td><td>refresh_token grant 시</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl -X POST {{ site_url }}/api/oauth/token \
+  -d grant_type=client_credentials \
+  -d client_id=발급ID -d client_secret=발급SECRET \
+  -d "scope=board:read"</pre></div>
+      <div class="api-ex"><div class="lbl">응답 200</div><pre>{ "access_token": "rbt_...", "token_type": "Bearer", "expires_in": 3600,
+  "refresh_token": "rbr_...", "scope": "shop:order" }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-authorize">
+      <h3>동의(위임)</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/oauth/authorize</span></div>
+      <p class="desc">사용자 위임 동의 화면(브라우저). 사용자를 이 URL로 보내 로그인·동의를 받습니다.</p>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td><code>response_type</code></td><td>query</td><td>string</td><td class="req">✔</td><td><code>code</code></td></tr>
+          <tr><td><code>client_id</code></td><td>query</td><td>string</td><td class="req">✔</td><td>클라이언트 ID</td></tr>
+          <tr><td><code>redirect_uri</code></td><td>query</td><td>string</td><td class="req">✔</td><td>등록된 콜백 URL</td></tr>
+          <tr><td><code>scope</code></td><td>query</td><td>string</td><td>—</td><td>요청 스코프</td></tr>
+          <tr><td><code>state</code></td><td>query</td><td>string</td><td>권장</td><td>CSRF 방지용 임의값(콜백에 그대로 반환)</td></tr>
+          <tr><td><code>code_challenge</code> / <code>_method</code></td><td>query</td><td>string</td><td>—</td><td>PKCE(S256)</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청 (브라우저 이동)</div><pre>{{ site_url }}/oauth/authorize?response_type=code&client_id=발급ID
+  &redirect_uri=https://내앱/콜백&scope=shop:order&state=xyz&code_challenge=...&code_challenge_method=S256</pre></div>
+      <div class="api-ex"><div class="lbl">동의 후 콜백</div><pre>{{ site_url }}/콜백?code=rbcode_...&state=원래값</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-revoke">
+      <h3>폐기 / 검사</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/oauth/revoke</span> · <span class="api-path">/api/oauth/introspect</span></div>
+      <table class="list-table">
+        <thead><tr><th>이름</th><th>위치</th><th>타입</th><th>필수</th><th>설명</th></tr></thead>
+        <tbody><tr><td><code>token</code></td><td>form</td><td>string</td><td class="req">✔</td><td>액세스 또는 리프레시 토큰</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">요청</div><pre>curl -X POST {{ site_url }}/api/oauth/revoke -d token=토큰
+curl -X POST {{ site_url }}/api/oauth/introspect -d token=토큰</pre></div>
+      <div class="api-ex"><div class="lbl">introspect 응답</div><pre>{ "active": true, "scope": "shop:order", "user_id": 3, "exp": 1781234567 }</pre></div>
+    </section>
+
+  </div>
+</div>
+
+<h2 id="errors">오류</h2>
+<p class="desc">에러 응답 형식. 모든 응답에는 추적용 <code>X-Request-Id</code>가 붙습니다.</p>
+<div class="api-ex"><pre>{ "error": { "code": "forbidden_scope", "message": "board:write 권한이 없습니다.", "request_id": "..." } }</pre></div>
+<table class="list-table">
+  <thead><tr><th>HTTP</th><th><code>error.code</code></th><th>발생 상황</th></tr></thead>
+  <tbody>
+    <tr><td class="http-4xx">400</td><td><code>invalid_request</code></td><td>필수 파라미터 누락·형식 오류</td></tr>
+    <tr><td class="http-4xx">400</td><td><code>invalid_grant</code></td><td>코드/refresh 토큰 무효·만료, redirect_uri/PKCE 불일치</td></tr>
+    <tr><td class="http-4xx">400</td><td><code>unsupported_grant_type</code></td><td>지원하지 않는 grant_type</td></tr>
+    <tr><td class="http-4xx">400</td><td><code>options_unsupported</code> · <code>unavailable</code></td><td>옵션 상품 주문 / 판매중 아님</td></tr>
+    <tr><td class="http-4xx">401</td><td><code>invalid_token</code></td><td>토큰 누락·만료·무효(읽기/쓰기 호출)</td></tr>
+    <tr><td class="http-4xx">401</td><td><code>invalid_client</code></td><td>client_id/secret 인증 실패(토큰 발급)</td></tr>
+    <tr><td class="http-4xx">403</td><td><code>forbidden_scope</code></td><td>토큰에 필요한 스코프 없음</td></tr>
+    <tr><td class="http-4xx">403</td><td><code>client_disabled</code></td><td>정지된 앱</td></tr>
+    <tr><td class="http-4xx">403</td><td><code>no_actor</code> · <code>forbidden</code></td><td>작성자 확인 불가 / 게시판 쓰기 레벨 부족</td></tr>
+    <tr><td class="http-4xx">404</td><td><code>not_found</code></td><td>대상(글·상품·주문 등) 없음</td></tr>
+    <tr><td class="http-4xx">409</td><td><code>out_of_stock</code></td><td>주문 시 재고 부족</td></tr>
+    <tr><td class="http-4xx">429</td><td><code>rate_limited</code></td><td>분당 호출 한도 초과(<code>Retry-After</code> 동봉)</td></tr>
+    <tr><td class="http-5xx">500</td><td><code>server_error</code></td><td>서버 내부 오류</td></tr>
+  </tbody>
+</table>
+
+<h2 id="ratelimit">레이트리밋 · 응답 헤더</h2>
+<p class="desc">키(앱)별로 분당 호출 한도가 있습니다. 한도 정보는 응답 헤더로 내려옵니다.</p>
+<table class="list-table">
+  <thead><tr><th>헤더</th><th>설명</th></tr></thead>
+  <tbody>
+    <tr><td><code>X-RateLimit-Limit</code></td><td>분당 허용 호출 수</td></tr>
+    <tr><td><code>X-RateLimit-Remaining</code></td><td>현재 창에서 남은 호출 수</td></tr>
+    <tr><td><code>Retry-After</code></td><td><code>429</code> 시 재시도까지 대기 초</td></tr>
+    <tr><td><code>X-Request-Id</code></td><td>요청 추적 ID(지원 문의 시 전달)</td></tr>
+  </tbody>
+</table>
+
+<script>
+(function () {
+  var links = document.querySelectorAll('.api-toc a');
+  var map = {};
+  links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+  var obs = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (e.isIntersecting) {
+        links.forEach(function (a) { a.classList.remove('active'); });
+        if (map[e.target.id]) map[e.target.id].classList.add('active');
+      }
+    });
+  }, { rootMargin: '-76px 0px -70% 0px', threshold: 0 });
+  document.querySelectorAll('.api-ep').forEach(function (s) { obs.observe(s); });
+})();
+</script>
 {% endblock content %}
