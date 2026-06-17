@@ -9,6 +9,7 @@ pub mod login_member;
 pub mod manage_member;
 pub mod order_status;
 pub mod place_order;
+pub mod promote_member;
 pub mod register_member;
 pub mod wiki;
 pub mod write_comment;

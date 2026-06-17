@@ -32,6 +32,16 @@
     비관리자의 기존 문서 편집을 <strong>관리자 승인 후</strong> 반영 (승인 큐: 관리자 → 위키)
   </label>
 
+  <h2>자동 등업</h2>
+  <p class="desc">등업 단계·조건은 <a href="/admin/promotions">등업 규칙</a>에서 관리합니다.</p>
+  <label class="checkbox">
+    <input type="checkbox" name="promotion_allow_demote" value="1" {% if op_promo_demote %}checked{% endif %}>
+    조건 미달 시 <strong>자동 강등</strong> (자동 부여된 등급만 회수, 수동 임명은 보호)
+  </label>
+  <label>등업 축하 포인트 (0=지급 안 함)
+    <input type="number" name="promotion_bonus_point" min="0" value="{{ op_promo_bonus }}">
+  </label>
+
   <h2>SEO / 검색엔진</h2>
   <label>Google 사이트 인증 코드 (Search Console — <code>google-site-verification</code> 값만)
     <input type="text" name="google_site_verification" value="{{ op_google_verify }}" placeholder="예: abcd1234... (메타태그의 content 값)">

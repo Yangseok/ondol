@@ -62,7 +62,7 @@ src/
   db.rs            스키마 DDL 부트스트랩 + 시드
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
-  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/blog/wiki/waf
+  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf
                    (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
@@ -136,6 +136,7 @@ posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021),
 - `wiki_pages` (title UNIQUE, content, updated_at, **is_locked**) / `wiki_revisions` (page_id FK, content, editor_id/name, comment, **pending**) — 위키 (D-038/D-047). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id} /lock), `[[위키링크]]`. 접근제어: 작성/편집 레벨 분리(`wiki_create_level`/`wiki_edit_level`)·문서 잠금·승인 큐(`/admin/wiki`)
 - `waf_events` (ip, user_agent, path, rule, action, created_at) — WAF 차단 로그 (D-040). 규칙은 `site_settings`(`waf_ua_block`/`waf_honeypots`/`waf_rate_limit`), 관리 `/admin/waf`
 - `member_groups` (name UNIQUE, rank, is_system, sort_order) / `member_group_caps` (group_id FK, capability) / `user_groups` (user_id FK, group_id FK) — 통합 그룹 권한 (D-048). 관리 `/admin/roles`, 배정은 회원 상세
+- `promotion_rules` (target_group_id FK UNIQUE, min_points/posts/comments/days, auto, is_active) / `promotion_history` (user_id FK, group_id FK, kind auto|manual|demote) — 자동 등업 (D-058). 등업=`user_groups` 행 추가(rank 무변경). 판정 `domain/promotion.rs`(순수)+`application/promote_member.rs::evaluate`(단일 진입점). 트리거: 글/댓글 작성·로그인·관리자 재평가. 관리 `/admin/promotions`
 - `board_managers` (board_id FK, user_id FK) — 게시판 다중 관리자 (D-049). `boards.manager_id`는 대표 표시용으로만 유지, 권한 판단은 이 테이블(→ `CurrentUser.managed_boards`)
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.

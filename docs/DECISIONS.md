@@ -625,6 +625,21 @@
 - **상태**: 구현 진행 중. **Phase 1 완료** — (1a) 스키마/`Capability::Api`/`/api/oauth/token`(client_credentials)/`require_api` 미들웨어/읽기 엔드포인트/CSRF 면제/LIFECYCLE 반영; (1b) 개발자 셀프서비스 `/developer/apps`(생성·시크릿 1회노출·재발급·삭제, 읽기 즉시·쓰기 pending, 회원당 한도) + 관리자 오버사이트 `/admin/api`(목록·스코프 승인·정지). 통합 테스트 3건. **Phase 2a 완료** — `/oauth/authorize` 동의화면(웹·CSRF, 로그인 후 복귀), authorization_code+**PKCE(S256)**, **refresh** 토큰, `/api/oauth/revoke`·`introspect`(RFC 7009/7662), `api_auth_codes`. 통합 +1(동의→코드→토큰→introspect→refresh→revoke). **Phase 2b(쓰기) 완료** — `POST /api/v1/boards/{slug}/posts`·`/posts/{id}/comments`(board:write), **멱등키**(`Idempotency-Key`·`api_idempotency_keys` 재시도 중복 방지), 작성자 귀속(user 토큰=회원, app 토큰=서비스 회원), write_level 검사. 통합 +1. **Phase 2c(주문) 완료** — `POST /api/v1/shop/orders`·`GET .../orders/{id}`(shop:order), 카트 비침투 **트랜잭션 직접 생성**(재고 FOR UPDATE 차감·배송비·order_items), 멱등키 적용, 주문자 귀속. 옵션 상품은 후속. 통합 +1. **→ Phase 2 전체 완료.** **Phase 3b 완료** — `/api/openapi.json`(OpenAPI 3 스펙: 파라미터·요청본문·응답·태그·스코프 설명까지 채움), `/developer/docs`는 **커스텀 HTML**(좌측 앵커 목차 + 엔드포인트별 [필수·타입·설명 파라미터 표] + curl 요청 예시 + JSON 응답 예시)로 제공 — Redoc 룩이 안 맞아 직접 레이아웃 제어로 전환(`scroll-margin-top`으로 헤더 가림 방지). OpenAPI 스펙은 기계 가독용으로 유지·링크. 개발자 대시보드 앱별 호출·오류 통계(api_request_log 집계). 통합 +1. **Phase 3a(웹훅) 완료** — `api_webhooks`/`api_webhook_deliveries`, 개발자 웹훅 관리(`/developer/apps/{id}/webhooks`, 시크릿 1회 노출), 이벤트 발행(post/comment/order.created), **HMAC-SHA256 서명**(자체 구현)·**전송 워커**(20초 주기, 지수 백오프 재시도, reqwest 런타임 의존성 추가). LIFECYCLE에 워커 반영. 단위 +2(HMAC RFC4231·PKCE RFC7636), 통합 +1. 남음: 샌드박스/테스트 모드(단일 DB라 가치 제한적, 선택).
 - **대안**: 단순 API 키(만료·표준성 약함) — 토큰 만료/표준성 위해 OAuth2 채택. 전체 사용자 위임 고정 — 내부 앱엔 과해 클라이언트별 정책으로 유연화([[prefers-bold-clean-design]]).
 
+## D-058: 자동 등업(승급) 시스템
+
+- **날짜**: 2026-06-17
+- **배경**: 그누보드식 자동등업처럼, 활동(포인트·글/댓글)과 가입기간이 쌓인 회원을 더 높은 등급으로 자동 승급시키고 싶다. 권한 모델은 이미 D-046(rank 라벨)·D-048(그룹 RBAC)으로 정리돼 있어 그 위에 비파괴로 얹는다. 상세 설계는 [docs/PROMOTION.md](PROMOTION.md).
+- **결정**:
+  - **등업의 실체 = `user_groups` 행 추가**. rank 비교 로직(D-046)·게시판/위키 접근(D-048)을 한 줄도 바꾸지 않는다. 회원 실효 rank = 보유 그룹 rank 최댓값이므로 더 높은 그룹에 넣으면 접근 등급이 함께 오른다.
+  - **규칙 테이블 `promotion_rules`**(그룹당 1개, UNIQUE): `min_points/min_posts/min_comments/min_days` 4조건을 **모두(AND) "이상"** 충족하면 대상 그룹 부여. `auto`(자동/관리자 승인 큐 경유)·`is_active` 토글. 시드: '우수회원'(rank5) = 3000pt/30글/50댓글/14일.
+  - **이력 `promotion_history`**(kind: auto|manual|demote) — 감사·통지 근거·중복 방지. 강등 시 **자동부여(auto)분만 회수**, 관리자 수동 임명(manual)은 보호.
+  - **순수 판정은 도메인**(`domain/promotion.rs`: `qualifies`/`best_promotion`/`should_demote`, TDD), **오케스트레이션은 응용**(`application/promote_member.rs::evaluate` 단일 진입점 — 포인트의 `points::give`처럼 등업도 한 경로로만). 비용 가드로 다음 단계 미달 시 조기 반환.
+  - **트리거**: 글/댓글 작성 직후(handlers/post·comment), 로그인 직후(시간 조건 따라잡기), 관리자 전체 재평가(`/admin/promotions`). 전부 best-effort(실패해도 본 요청 불방해, 로그만).
+  - **강등 토글**(`promotion_allow_demote`, 기본 off): 단조 증가가 기본. on이면 재평가 시 조건 미달한 자동부여 그룹 회수(+알림). **축하 포인트**(`promotion_bonus_point`, 기본 0).
+  - **UI**: `/admin/promotions`(규칙 CRUD + 승인 큐 + 전체 재평가, `Capability::Members`), 회원 상세(다음 등급 진행 현황 + 수동 승급/강등 + 이력), 프로필 마이페이지("다음 등급까지" 진행 바), 설정(강등 토글·축하 포인트).
+- **검증**: 단위 +5(`domain/promotion`: 4조건 경계/다단계 점프/현재이하 무시/비auto 제외/강등 판정). 통합 +5(`tests/promotion.rs`: 글 작성 자동등업, 조건미달 미등업, 규칙페이지 권한 게이트, 수동 승급+강등, 강등토글 on 재평가). 단위 145 + 통합 전 슬라이스 그린.
+- **대안**: `users.level` 직접 증가 — D-048에서 "순위는 그룹 배정으로만"으로 일원화했으므로 그룹 부여 방식이 일관(레벨 컬럼 무손). OR 결합·게시판별 조건 — 직관성 위해 AND+전체합만, 후속 옵션으로 문서화. 야간 배치 워커 — 트리거(글/댓글/로그인/수동 재평가)로 충분해 보류(후속).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

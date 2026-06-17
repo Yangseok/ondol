@@ -26,6 +26,7 @@
     <span class="admin-drop">
       {% if su or "members" in user.caps %}<a href="/admin/members">회원</a>{% endif %}
       {% if su or "roles" in user.caps %}<a href="/admin/roles">회원그룹</a>{% endif %}
+      {% if su or "members" in user.caps %}<a href="/admin/promotions">등업 규칙</a>{% endif %}
       {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">문의</a>{% endif %}
       {% if su or "reports" in user.caps %}<a href="/admin/reports">신고</a>{% endif %}
     </span>

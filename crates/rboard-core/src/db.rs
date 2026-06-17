@@ -537,6 +537,33 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_webhook_deliv_due ON api_webhook_deliveries(status, next_attempt_at);
+
+        -- 자동 등업 시스템 (D-058). 등업의 실체는 user_groups 행 추가 — rank 엔진 무변경.
+        CREATE TABLE IF NOT EXISTS promotion_rules (
+            id BIGSERIAL PRIMARY KEY,
+            target_group_id BIGINT NOT NULL REFERENCES member_groups(id) ON DELETE CASCADE,
+            min_points   BIGINT  NOT NULL DEFAULT 0,
+            min_posts    BIGINT  NOT NULL DEFAULT 0,
+            min_comments BIGINT  NOT NULL DEFAULT 0,
+            min_days     BIGINT  NOT NULL DEFAULT 0,   -- 가입 후 경과일
+            is_active    BOOLEAN NOT NULL DEFAULT TRUE,
+            auto         BOOLEAN NOT NULL DEFAULT TRUE, -- false=관리자 승인 큐 경유
+            sort_order   BIGINT  NOT NULL DEFAULT 0,
+            UNIQUE(target_group_id)
+        );
+        CREATE TABLE IF NOT EXISTS promotion_history (
+            id BIGSERIAL PRIMARY KEY,
+            user_id  BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            group_id BIGINT NOT NULL REFERENCES member_groups(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,            -- 'auto' | 'manual' | 'demote'
+            note TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_promotion_history_user ON promotion_history(user_id, id DESC);
+        -- 기본 규칙: '우수회원'(rank 5) 자동 등업 (멱등). 운영진 이상은 수동 임명 권장이라 미시드.
+        INSERT INTO promotion_rules (target_group_id, min_points, min_posts, min_comments, min_days)
+            SELECT id, 3000, 30, 50, 14 FROM member_groups WHERE name = '우수회원'
+        ON CONFLICT (target_group_id) DO NOTHING;
         "#,
     )
     .await?;

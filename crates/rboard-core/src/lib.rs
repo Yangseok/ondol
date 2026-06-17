@@ -558,6 +558,16 @@ fn core_router() -> Router<AppState> {
         .route("/admin/roles/{id}/edit", post(handlers::admin::role_update))
         .route("/admin/roles/{id}/delete", post(handlers::admin::role_delete))
         .route("/admin/members/{id}/groups", post(handlers::admin::member_groups_update))
+        // 자동 등업 (D-058)
+        .route(
+            "/admin/promotions",
+            get(handlers::admin::promotions_page).post(handlers::admin::promotion_save),
+        )
+        .route("/admin/promotions/{id}/delete", post(handlers::admin::promotion_delete))
+        .route("/admin/promotions/reevaluate", post(handlers::admin::promotion_reevaluate))
+        .route("/admin/promotions/approve/{user_id}", post(handlers::admin::promotion_approve))
+        .route("/admin/members/{id}/promote", post(handlers::admin::member_promote))
+        .route("/admin/members/{id}/demote", post(handlers::admin::member_demote))
         // 위키 승인 큐 (D-047)
         .route("/admin/wiki", get(handlers::wiki::admin_queue))
         .route("/admin/wiki/rev/{id}/approve", post(handlers::wiki::approve))

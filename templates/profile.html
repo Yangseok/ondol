@@ -42,6 +42,20 @@
 
   <div>
     <p><a href="/scraps" class="btn">★ 내 스크랩 보기</a> <a href="/messages" class="btn">✉ 쪽지함</a> <a href="/drafts" class="btn">📝 임시저장 글</a> <a href="/inquiry" class="btn">💬 1:1 문의</a> <a href="/developer/apps" class="btn">🔑 API 앱(개발자)</a></p>
+    {% if promo_progress %}
+    <h2>다음 등급까지 — {{ promo_progress.target_group }}</h2>
+    <ul class="promo-progress">
+      {% for c in promo_progress.conditions %}
+      <li class="{% if c.met %}met{% endif %}">
+        {{ c.label }} <strong>{{ c.current }}</strong> / {{ c.target }} {% if c.met %}✅{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% if promo_progress.all_met %}
+    <p class="desc">모든 조건을 충족했습니다. 곧 등업되거나 관리자 승인을 기다리는 중입니다.</p>
+    {% endif %}
+    {% endif %}
+
     <h2>포인트: {{ me.point }}점</h2>
     <table class="list-table">
       <thead><tr><th>내역</th><th class="num">포인트</th><th>일시</th></tr></thead>

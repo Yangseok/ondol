@@ -443,6 +443,13 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .cap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 14px; margin: 8px 0; }
 .role-actions { display: flex; gap: 8px; margin-top: 8px; }
 
+/* ── 자동 등업 (D-058) ── */
+.inline-rule { display: inline-flex; gap: 6px; align-items: center; margin: 0 4px 0 0; }
+.inline-rule input, .inline-rule select { margin-top: 0; }
+ul.promo-progress { list-style: none; padding: 0; margin: 8px 0; }
+ul.promo-progress li { padding: 6px 10px; margin-bottom: 4px; border-radius: var(--radius); background: var(--c-surface); border: 1px solid var(--c-border-light); }
+ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix(in srgb, var(--c-primary) 8%, var(--c-surface)); }
+
 /* ── 트리(드롭다운) 메뉴 (D-050) ── */
 .main-menu .menu-item { position: relative; display: inline-block; margin-right: 16px; }
 .main-menu .menu-item > a { margin: 0; }

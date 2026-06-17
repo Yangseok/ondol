@@ -37,6 +37,53 @@
       <button type="submit" class="btn btn-primary">그룹 저장</button>
     </form>
 
+    <h2>등업</h2>
+    {% if promo_progress %}
+    <p class="desc">다음 등급 <strong>{{ promo_progress.target_group }}</strong>까지</p>
+    <ul class="promo-progress">
+      {% for c in promo_progress.conditions %}
+      <li class="{% if c.met %}met{% endif %}">
+        {{ c.label }} <strong>{{ c.current }}</strong> / {{ c.target }}
+        {% if c.met %}✅{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="desc">적용할 상위 등업 규칙이 없습니다(최고 등급이거나 규칙 미설정).</p>
+    {% endif %}
+    <form method="post" action="/admin/members/{{ member.id }}/promote" class="form inline-rule">
+      {% include "partials/csrf.html" %}
+      <select name="group_id" required>
+        {% for g in all_groups %}{% if g.id not in member_group_ids %}
+        <option value="{{ g.id }}">{{ g.name }} (순위 {{ g.rank }})</option>
+        {% endif %}{% endfor %}
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">수동 등업</button>
+    </form>
+    <form method="post" action="/admin/members/{{ member.id }}/demote" class="form inline-rule">
+      {% include "partials/csrf.html" %}
+      <select name="group_id" required>
+        {% for g in all_groups %}{% if g.id in member_group_ids %}
+        <option value="{{ g.id }}">{{ g.name }} (순위 {{ g.rank }})</option>
+        {% endif %}{% endfor %}
+      </select>
+      <button type="submit" class="btn btn-danger btn-sm">등급 제거</button>
+    </form>
+    {% if promo_history | length > 0 %}
+    <table class="list-table" style="margin-top:12px">
+      <thead><tr><th>등업 이력</th><th>구분</th><th>일시</th></tr></thead>
+      <tbody>
+        {% for h in promo_history %}
+        <tr>
+          <td>{{ h.note }} <span class="date">({{ h.group_name }})</span></td>
+          <td>{% if h.kind == "auto" %}자동{% elif h.kind == "manual" %}수동{% else %}강등{% endif %}</td>
+          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
     <h2>활동</h2>
     <p>게시글 {{ member_posts }}개 · 댓글 {{ member_comments }}개</p>
 

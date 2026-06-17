@@ -191,6 +191,10 @@ pub async fn login(
             // 세션 고정(fixation) 방지: 로그인 시 세션 id 교체
             session.cycle_id().await?;
             session.insert("user_id", grant.user_id).await?;
+            // 자동 등업 평가 (D-058) — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
+            if let Err(e) = crate::application::promote_member::evaluate(&state, grant.user_id).await {
+                eprintln!("[promotion] 평가 실패(user {}): {}", grant.user_id, e.message);
+            }
             // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
             if form.remember.is_some() {
                 session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(
@@ -236,9 +240,12 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
         .all(&state.db)
         .await?;
     let cu = current_user_view(&me);
+    // 다음 등급까지 진행 현황 (D-058)
+    let promo_progress = crate::application::promote_member::member_progress(state, me.id).await?;
     let mut ctx = page_context(state, session, &Some(cu)).await?;
     ctx.insert("me", &me);
     ctx.insert("point_history", &history);
+    ctx.insert("promo_progress", &promo_progress);
     if !error.is_empty() {
         ctx.insert("error", error);
     }

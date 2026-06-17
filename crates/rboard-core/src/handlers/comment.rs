@@ -110,6 +110,12 @@ pub async fn create(
     match service.create(request).await? {
         Ok(_) => {
             mark_write(&session).await?;
+            // 자동 등업 평가 (D-058) — 회원 댓글로 포인트/댓글수가 올랐으니 점검. best-effort.
+            if let Some(u) = &user {
+                if let Err(e) = crate::application::promote_member::evaluate(&state, u.id).await {
+                    eprintln!("[promotion] 평가 실패(user {}): {}", u.id, e.message);
+                }
+            }
             Ok(Redirect::to(&format!("/post/{}#comments", post_id)))
         }
         Err(CommentError::EmptyContent) => Ok(Redirect::to(&format!("/post/{}", post_id))),
