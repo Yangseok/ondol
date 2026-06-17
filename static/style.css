@@ -468,7 +468,7 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .admin-header-inner { display: flex; align-items: center; gap: 16px; min-height: 56px; flex-wrap: wrap; }
 .admin-brand { color: #fff; font-weight: 800; font-size: 17px; letter-spacing: -.02em; white-space: nowrap; }
 .admin-brand span { font-weight: 500; font-size: 12px; opacity: .7; margin-left: 2px; }
-.admin-brand:hover { text-decoration: none; opacity: .92; }
+.admin-brand:hover { color: #fff; text-decoration: none; opacity: .92; }
 
 /* 카테고리 드롭다운 메뉴바 (.admin-menu — messages.html의 .admin-nav와 분리) */
 .admin-menu { display: flex; align-items: center; gap: 2px; flex: 1; flex-wrap: wrap; }
@@ -495,5 +495,5 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 
 .admin-top { display: flex; align-items: center; gap: 14px; font-size: 13.5px; white-space: nowrap; margin-left: auto; }
 .admin-top a { color: #fff; opacity: .85; }
-.admin-top a:hover { opacity: 1; text-decoration: none; }
+.admin-top a:hover { color: #fff; opacity: 1; text-decoration: none; }
 .admin-who { color: #fff; font-weight: 600; }
