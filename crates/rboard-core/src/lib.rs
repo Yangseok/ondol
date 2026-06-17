@@ -270,7 +270,12 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기적으로 처리(HMAC·재시도).
     let webhook_state = state.clone();
     tokio::task::spawn(async move {
-        let client = reqwest::Client::new();
+        // 리다이렉트 추종 금지 (SSRF 방어): 공개 URL이 내부망으로 302되는 우회를 막는다.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .unwrap_or_default();
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(20));
         loop {
             interval.tick().await;

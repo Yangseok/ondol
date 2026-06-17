@@ -159,6 +159,75 @@ async fn admin_manual_promote_and_demote() {
     drop_group(&app, gid).await;
 }
 
+async fn group_id_by_name(app: &TestApp, name: &str) -> i64 {
+    sqlx::query_scalar::<_, i64>("SELECT id FROM member_groups WHERE name = $1")
+        .bind(name)
+        .fetch_one(&app.pool)
+        .await
+        .expect("그룹 id 조회")
+}
+
+/// 권한상승 차단(보안): '회원 관리'만 가진 스태프는 슈퍼관리자 그룹을 부여할 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn members_staff_cannot_grant_superadmin_group() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    let mgr = app.register().await;
+    app.grant_caps(&mgr.username, &["members"]).await; // 회원관리만 가진 스태프
+    let victim = app.register().await;
+    let vid = app.user_id(&victim.username).await;
+    let su_gid = group_id_by_name(&app, "전체관리자").await;
+    let su_s = su_gid.to_string();
+
+    // 스태프가 피해자를 슈퍼관리자 그룹으로 수동 등업 시도 → 무시되어야 함
+    let res = app
+        .post_form(
+            &mgr.client,
+            &format!("/admin/members/{vid}/promote"),
+            &format!("/admin/members/{vid}"),
+            &[("group_id", su_s.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303, "처리는 되지만(리다이렉트)");
+    assert!(!in_group(&app, vid, su_gid).await, "슈퍼관리자 부여는 거부되어야 함(권한상승 차단)");
+
+    // 그룹 배정 엔드포인트로도 시도 → 마찬가지로 차단
+    let res = app
+        .post_form(
+            &mgr.client,
+            &format!("/admin/members/{vid}/groups"),
+            &format!("/admin/members/{vid}"),
+            &[("groups", su_s.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(!in_group(&app, vid, su_gid).await, "그룹 배정으로도 슈퍼관리자 부여 불가");
+}
+
+/// 대조군: 슈퍼관리자(admin)는 정상적으로 부여 가능.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn superadmin_can_grant_any_group() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let victim = app.register().await;
+    let vid = app.user_id(&victim.username).await;
+    let gid = make_group(&app, 3).await; // 권한 없는 콘텐츠 그룹
+
+    let gid_s = gid.to_string();
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/members/{vid}/promote"),
+            &format!("/admin/members/{vid}"),
+            &[("group_id", gid_s.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(in_group(&app, vid, gid).await, "슈퍼관리자는 부여 가능");
+
+    drop_group(&app, gid).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_demote_on_reevaluate_when_toggle_on() {
     let Some(app) = TestApp::spawn().await else { return };

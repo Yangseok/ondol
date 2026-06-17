@@ -1708,6 +1708,89 @@ fn hmac_sha256_hex(key: &[u8], msg: &[u8]) -> String {
     ho.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+// ── 웹훅 SSRF 방어 (보안) ──
+// 웹훅 URL은 개발자가 자유롭게 등록하므로, 사내망/루프백/링크로컬(클라우드 메타데이터
+// 169.254.169.254 등)으로의 요청을 막는다. 등록 시 1차 검증 + 전송 시 재검증(DNS 리바인딩 대비).
+
+/// URL에서 (host, port) 추출. http/https만 허용.
+fn webhook_host_port(url: &str) -> Option<(String, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = authority.rsplit('@').next().unwrap_or(authority); // userinfo 제거
+    if let Some(stripped) = hostport.strip_prefix('[') {
+        // IPv6 리터럴 [::1]:port
+        let (host, after) = stripped.split_once(']')?;
+        let port = after.strip_prefix(':').and_then(|p| p.parse().ok()).unwrap_or(default_port);
+        return Some((host.to_string(), port));
+    }
+    let (host, port) = match hostport.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) => {
+            (h.to_string(), p.parse().unwrap_or(default_port))
+        }
+        _ => (hostport.to_string(), default_port),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    Some((host, port))
+}
+
+/// 공인(라우팅 가능한) IP인가 — 사설/루프백/링크로컬/예약 대역을 전부 막는다.
+fn is_global_ip(ip: &std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()        // 169.254/16 (메타데이터 포함)
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || o[0] == 0                  // 0.0.0.0/8
+                || (o[0] == 100 && (o[1] & 0xc0) == 64) // 100.64/10 CGNAT
+                || o[0] >= 240)              // 240/4 예약(255 포함)
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() {
+                return false;
+            }
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_global_ip(&IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            if (s[0] & 0xfe00) == 0xfc00 {
+                return false; // unique-local fc00::/7
+            }
+            if (s[0] & 0xffc0) == 0xfe80 {
+                return false; // link-local fe80::/10
+            }
+            true
+        }
+    }
+}
+
+/// 웹훅 대상 URL이 안전(공인 호스트)인지 — 호스트의 모든 해석 IP가 공인이어야 통과.
+pub async fn webhook_url_is_safe(url: &str) -> bool {
+    let Some((host, port)) = webhook_host_port(url) else {
+        return false;
+    };
+    let addrs: Vec<std::net::IpAddr> = if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        vec![ip]
+    } else {
+        match tokio::net::lookup_host((host.as_str(), port)).await {
+            Ok(it) => it.map(|sa| sa.ip()).collect(),
+            Err(_) => return false,
+        }
+    };
+    !addrs.is_empty() && addrs.iter().all(is_global_ip)
+}
+
 /// 이벤트 발생 → 구독 중인 활성 웹훅마다 전송 대기(delivery) 적재. 실패해도 본 요청은 막지 않는다.
 pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json::Value) {
     let hooks: Vec<(i64, String)> = sqlx::query_as("SELECT id, events FROM api_webhooks WHERE is_active")
@@ -1747,6 +1830,16 @@ pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client
     .unwrap_or_default();
 
     for (id, etype, eid, payload, attempts, url, secret) in rows {
+        // 전송 직전 재검증 (등록 후 DNS 리바인딩/레코드 변경 대비) — 안전하지 않으면 폐기
+        if !webhook_url_is_safe(&url).await {
+            let _ = sqlx::query(
+                "UPDATE api_webhook_deliveries SET status='failed', last_code=-1 WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&state.pool)
+            .await;
+            continue;
+        }
         let sig = hmac_sha256_hex(secret.as_bytes(), payload.as_bytes());
         let resp = client
             .post(&url)
@@ -1888,6 +1981,11 @@ pub async fn webhook_create(
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return webhooks_render(&state, &session, &user, app_id, Some("http(s) URL을 입력하세요."), None).await;
     }
+    // SSRF 방어: 사내망/루프백/메타데이터 주소로의 웹훅 등록 거부
+    if !webhook_url_is_safe(url).await {
+        return webhooks_render(&state, &session, &user, app_id,
+            Some("공인 주소만 허용됩니다(사설/루프백/내부 IP 불가)."), None).await;
+    }
     let events: Vec<&str> = form.events.iter().map(String::as_str).filter(|e| WEBHOOK_EVENTS.contains(e)).collect();
     if events.is_empty() {
         return webhooks_render(&state, &session, &user, app_id, Some("이벤트를 하나 이상 선택하세요."), None).await;
@@ -1927,7 +2025,39 @@ pub async fn webhook_delete(State(state): State<AppState>, session: Session, Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{hmac_sha256_hex, pkce_s256};
+    use super::{hmac_sha256_hex, is_global_ip, pkce_s256, webhook_host_port};
+
+    #[test]
+    fn webhook_host_port_parses() {
+        assert_eq!(webhook_host_port("https://a.com/x"), Some(("a.com".into(), 443)));
+        assert_eq!(webhook_host_port("http://a.com:8080/x?y"), Some(("a.com".into(), 8080)));
+        assert_eq!(webhook_host_port("http://u:p@a.com/x"), Some(("a.com".into(), 80)));
+        assert_eq!(webhook_host_port("http://[::1]:9000/"), Some(("::1".into(), 9000)));
+        assert_eq!(webhook_host_port("ftp://a.com"), None); // http(s)만
+        assert_eq!(webhook_host_port("notaurl"), None);
+    }
+
+    #[test]
+    fn ssrf_blocks_internal_addresses() {
+        let blocked = [
+            "127.0.0.1", "10.0.0.1", "172.16.5.5", "192.168.1.1",
+            "169.254.169.254", // 클라우드 메타데이터
+            "0.0.0.0", "100.64.0.1", "::1", "fe80::1", "fc00::1",
+            "::ffff:127.0.0.1", // IPv4-mapped 루프백
+        ];
+        for ip in blocked {
+            assert!(!is_global_ip(&ip.parse().unwrap()), "{ip} 는 내부망 — 차단되어야 함");
+        }
+        let allowed = ["8.8.8.8", "1.1.1.1", "203.0.113.9", "2606:4700:4700::1111"];
+        for ip in allowed {
+            // 203.0.113.x는 documentation 대역이라 차단됨 — 공인 예시만 통과 확인
+            if ip == "203.0.113.9" {
+                assert!(!is_global_ip(&ip.parse().unwrap()));
+                continue;
+            }
+            assert!(is_global_ip(&ip.parse().unwrap()), "{ip} 는 공인 — 허용되어야 함");
+        }
+    }
 
     #[test]
     fn hmac_sha256_rfc4231_case2() {

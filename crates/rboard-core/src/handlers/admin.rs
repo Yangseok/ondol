@@ -1744,14 +1744,31 @@ pub async fn member_groups_update(
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<MemberGroupsForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
+    };
+    // 권한상승 차단: 액터가 부여 가능한 그룹만 변경한다. 부여 불가(상위 권한) 그룹의
+    // 기존 배정은 건드리지 않고 보존한다(스코프 밖 임명을 박탈하지도, 신설하지도 못함).
+    let existing: Vec<i64> = sqlx::query_scalar("SELECT group_id FROM user_groups WHERE user_id = $1")
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
+    let mut final_groups: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    for gid in &existing {
+        if !actor_may_grant_group(&state, &actor, *gid).await? {
+            final_groups.insert(*gid); // 스코프 밖 기존 그룹 보존
+        }
+    }
+    for gid in &form.groups {
+        if actor_may_grant_group(&state, &actor, *gid).await? {
+            final_groups.insert(*gid);
+        }
     }
     sqlx::query("DELETE FROM user_groups WHERE user_id = $1")
         .bind(id)
         .execute(&state.pool)
         .await?;
-    for gid in &form.groups {
+    for gid in &final_groups {
         sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
             .bind(id)
             .bind(gid)
@@ -1759,6 +1776,23 @@ pub async fn member_groups_update(
             .await?;
     }
     Ok(Redirect::to(&format!("/admin/members/{id}")))
+}
+
+/// 액터가 부여(배정)해도 되는 그룹인가 — 권한상승 차단(보안).
+/// 슈퍼관리자가 아니면, 그룹이 가진 **모든 관리 권한**을 액터도 보유해야 한다.
+/// (자신에게 없는 권한을 남에게 주는 것 = 권한상승. 권한 없는 콘텐츠 그룹은 누구나 배정 가능.)
+async fn actor_may_grant_group(state: &AppState, actor: &CurrentUser, group_id: i64) -> Result<bool> {
+    if actor.has(Capability::SuperAdmin) {
+        return Ok(true);
+    }
+    let caps: Vec<String> =
+        sqlx::query_scalar("SELECT capability FROM member_group_caps WHERE group_id = $1")
+            .bind(group_id)
+            .fetch_all(&state.pool)
+            .await?;
+    Ok(caps
+        .iter()
+        .all(|c| Capability::from_str(c).map(|cap| actor.has(cap)).unwrap_or(true)))
 }
 
 // ----- 자동 등업 관리 (D-058) -----
@@ -1868,12 +1902,16 @@ pub async fn promotion_save(
     session: Session,
     Form(form): Form<PromotionForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
-    }
+    };
     let Some(gid) = form.target_group_id.trim().parse::<i64>().ok() else {
         return Ok(Redirect::to("/admin/promotions"));
     };
+    // 권한상승 차단: 자동 부여될 대상 그룹을 액터가 부여할 수 있어야 규칙 생성 허용
+    if !actor_may_grant_group(&state, &actor, gid).await? {
+        return Ok(Redirect::to("/admin/promotions"));
+    }
     sqlx::query(
         r#"INSERT INTO promotion_rules (target_group_id, min_points, min_posts, min_comments, min_days, auto, is_active)
            VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -1941,10 +1979,10 @@ pub async fn promotion_approve(
     Path(user_id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
-    }
-    grant_group(&state, user_id, form.group_id, "관리자 승인 등업").await?;
+    };
+    grant_group(&state, &actor, user_id, form.group_id, "관리자 승인 등업").await?;
     Ok(Redirect::to("/admin/promotions"))
 }
 
@@ -1955,10 +1993,10 @@ pub async fn member_promote(
     Path(id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
-    }
-    grant_group(&state, id, form.group_id, "관리자 수동 등업").await?;
+    };
+    grant_group(&state, &actor, id, form.group_id, "관리자 수동 등업").await?;
     Ok(Redirect::to(&format!("/admin/members/{id}")))
 }
 
@@ -1969,8 +2007,12 @@ pub async fn member_demote(
     Path(id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
+    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/"));
+    };
+    // 스코프 밖(상위 권한) 그룹은 강등으로 박탈할 수 없다(권한상승/사보타주 차단)
+    if !actor_may_grant_group(&state, &actor, form.group_id).await? {
+        return Ok(Redirect::to(&format!("/admin/members/{id}")));
     }
     // 시스템 그룹이라도 회원에서 제거는 허용(그룹 자체 삭제와 다름)
     sqlx::query("DELETE FROM user_groups WHERE user_id = $1 AND group_id = $2")
@@ -1987,7 +2029,11 @@ pub async fn member_demote(
 }
 
 /// 수동 그룹 부여 공통: user_groups INSERT + history(manual) + 알림.
-async fn grant_group(state: &AppState, user_id: i64, group_id: i64, note: &str) -> Result<()> {
+/// 권한상승 차단: 액터가 부여 가능한 그룹만 허용.
+async fn grant_group(state: &AppState, actor: &CurrentUser, user_id: i64, group_id: i64, note: &str) -> Result<()> {
+    if !actor_may_grant_group(state, actor, group_id).await? {
+        return Ok(());
+    }
     let name: Option<String> =
         sqlx::query_scalar("SELECT name FROM member_groups WHERE id = $1")
             .bind(group_id)
