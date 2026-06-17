@@ -59,6 +59,8 @@ pub struct AppState {
     pub mailer: Arc<dyn mail::Mailer>,
     /// WAF 레이트리밋 IP별 카운터 (D-040) — 인메모리, 단일 서버 전제.
     pub waf_rate: Arc<security::RateLimiter>,
+    /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
+    pub login_throttle: Arc<security::LoginThrottle>,
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -187,6 +189,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         config: config.clone(),
         mailer,
         waf_rate: Arc::new(security::RateLimiter::new()),
+        login_throttle: Arc::new(security::LoginThrottle::new()),
     };
     let site = Arc::new(site);
 
@@ -259,11 +262,13 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     // WAF 레이트리밋 카운터 만료 청소 (D-040): 인메모리 누수 방지. WAF 계층이 여기서
     // 조립되므로 세션 정리와 함께 build_app이 책임진다(도메인 워커는 run()).
     let limiter = state.waf_rate.clone();
+    let throttle = state.login_throttle.clone();
     tokio::task::spawn(async move {
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
             limiter.cleanup();
+            throttle.cleanup();
         }
     });
 

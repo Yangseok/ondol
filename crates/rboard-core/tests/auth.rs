@@ -128,6 +128,27 @@ async fn wrong_password_is_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_locks_after_repeated_failures() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let c = new_client();
+    // 5회 실패 누적
+    for _ in 0..5 {
+        let res = app
+            .post_form(&c, "/login", "/login", &[("username", u.username.as_str()), ("password", "WRONG")])
+            .await;
+        assert_eq!(res.status(), 200);
+    }
+    // 6번째는 올바른 비밀번호여도 잠금으로 거부(로그인 안 됨)
+    let res = app
+        .post_form(&c, "/login", "/login", &[("username", u.username.as_str()), ("password", PW)])
+        .await;
+    let body = res.text().await.unwrap_or_default();
+    assert!(body.contains("시도가 너무 많습니다"), "임계 초과 시 잠금 안내가 보여야 함");
+    assert!(!body.contains("로그아웃"), "잠금 상태에서는 로그인 성공 금지");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn profile_nickname_update() {
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await;

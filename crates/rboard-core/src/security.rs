@@ -202,6 +202,57 @@ impl RateLimiter {
     }
 }
 
+/// 로그인 무차별 대입(brute-force) 완화 (보안 D-059). (IP, 아이디) 쌍별로 실패를 세고,
+/// 임계치(5회)를 넘기면 잠금 창(15분) 동안 시도를 거부한다. 단일 서버 전제(인메모리).
+/// 키를 (IP, username)으로 좁혀 한 계정 전체가 잠기는 DoS를 피한다. 성공 시 즉시 해제.
+#[derive(Default)]
+pub struct LoginThrottle {
+    inner: Mutex<HashMap<String, (Instant, u32)>>,
+}
+
+impl LoginThrottle {
+    const MAX_FAILS: u32 = 5;
+    const WINDOW: Duration = Duration::from_secs(15 * 60);
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 현재 잠금 상태인가(시도 거부 대상).
+    pub fn is_locked(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let map = self.inner.lock().unwrap();
+        matches!(map.get(key), Some((start, count))
+            if *count >= Self::MAX_FAILS && now.duration_since(*start) < Self::WINDOW)
+    }
+
+    /// 실패 1회 기록. 임계 도달 시 그 시점부터 잠금 창을 시작한다.
+    pub fn note_failure(&self, key: &str) {
+        let now = Instant::now();
+        let mut map = self.inner.lock().unwrap();
+        let e = map.entry(key.to_string()).or_insert((now, 0));
+        if now.duration_since(e.0) >= Self::WINDOW {
+            *e = (now, 0); // 창 만료 → 리셋
+        }
+        e.1 += 1;
+        if e.1 == Self::MAX_FAILS {
+            e.0 = now; // 임계 도달 시점부터 15분 잠금
+        }
+    }
+
+    /// 로그인 성공 시 해당 키 해제.
+    pub fn reset(&self, key: &str) {
+        self.inner.lock().unwrap().remove(key);
+    }
+
+    /// 잠금 창 지난 항목 제거 — 정리 워커가 호출
+    pub fn cleanup(&self) {
+        let now = Instant::now();
+        let mut map = self.inner.lock().unwrap();
+        map.retain(|_, (start, _)| now.duration_since(*start) < Self::WINDOW);
+    }
+}
+
 /// site_settings에서 WAF 규칙 3개를 한 번에 읽어 도메인 규칙으로 파싱.
 /// 조회 실패 시 빈 규칙(fail-open).
 async fn load_waf_rules(state: &AppState) -> waf::Rules {
@@ -282,9 +333,31 @@ pub async fn waf_guard(
 
 #[cfg(test)]
 mod tests {
-    use super::client_ip;
+    use super::{client_ip, LoginThrottle};
     use crate::config::Config;
     use std::net::IpAddr;
+
+    #[test]
+    fn login_throttle_locks_after_threshold_and_resets() {
+        let t = LoginThrottle::new();
+        let key = "1.2.3.4|alice";
+        assert!(!t.is_locked(key));
+        for _ in 0..4 {
+            t.note_failure(key);
+        }
+        assert!(!t.is_locked(key), "4회까지는 허용");
+        t.note_failure(key); // 5회째 = 임계
+        assert!(t.is_locked(key), "5회 도달 시 잠금");
+        // 성공 시 해제
+        t.reset(key);
+        assert!(!t.is_locked(key));
+        // 다른 키는 독립적
+        for _ in 0..5 {
+            t.note_failure("1.2.3.4|bob");
+        }
+        assert!(t.is_locked("1.2.3.4|bob"));
+        assert!(!t.is_locked("9.9.9.9|bob"), "IP가 다르면 별개");
+    }
 
     fn cfg_with_proxies(list: &str) -> Config {
         let trusted_proxies = list

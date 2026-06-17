@@ -125,9 +125,10 @@ pub async fn register(
 
     // 이메일 인증 가입: 로그인시키지 않고 인증 메일 발송 (D-022)
     if verify_email {
+        // 토큰은 원본을 메일로만 보내고 DB에는 sha256 해시로 저장(유출 시 재사용 방지, 보안 D-059)
         let token = uuid::Uuid::new_v4().to_string();
         crate::entities::email_tokens::ActiveModel {
-            token: Set(token.clone()),
+            token: Set(crate::handlers::api::sha256_hex(&token)),
             user_id: Set(created_id),
             expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(24)).fixed_offset()),
             used: Set(false),
@@ -182,10 +183,20 @@ pub async fn login(
     // 실 클라이언트 IP는 요청 단계에서만 얻을 수 있어 컨트롤러가 계산해 넘긴다 (D-028)
     let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
 
+    // 무차별 대입 완화 (보안 D-059): (IP,아이디)별 실패 누적이 임계 초과면 시도 거부
+    let throttle_key = format!("{}|{}", ip, form.username.trim().to_lowercase());
+    if state.login_throttle.is_locked(&throttle_key) {
+        let user = current_user(&state.db, &session).await?;
+        let mut ctx = page_context(&state, &session, &user).await?;
+        ctx.insert("error", "로그인 시도가 너무 많습니다. 잠시 후(약 15분) 다시 시도해 주세요.");
+        return Ok(render(&state, "login.html", &ctx)?.into_response());
+    }
+
     // 인증 판정/로그인 기록은 유스케이스에 위임 (DDD, D-036)
     let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
     match service.authenticate(form.username.trim(), &form.password, &ip).await? {
         Ok(grant) => {
+            state.login_throttle.reset(&throttle_key);
             // 비회원 장바구니 병합 (D-033) — cycle_id 전에 세션의 visitor_id를 읽어야 한다
             crate::handlers::shop::merge_guest_cart(&state, &session, grant.user_id).await?;
             // 세션 고정(fixation) 방지: 로그인 시 세션 id 교체
@@ -209,6 +220,7 @@ pub async fn login(
             Ok(Redirect::to(&dest).into_response())
         }
         Err(e) => {
+            state.login_throttle.note_failure(&throttle_key);
             let user = current_user(&state.db, &session).await?;
             let mut ctx = page_context(&state, &session, &user).await?;
             ctx.insert("error", login_error_message(&e));
@@ -426,9 +438,10 @@ pub async fn find_password(
     // 계정 존재 여부와 무관하게 같은 안내를 보여준다 (계정 탐색 방지)
     if let Some(target) = found {
         if !target.email.is_empty() {
+            // 원본은 메일로만, DB에는 sha256 해시 저장(보안 D-059)
             let token = uuid::Uuid::new_v4().to_string();
             crate::entities::password_resets::ActiveModel {
-                token: Set(token.clone()),
+                token: Set(crate::handlers::api::sha256_hex(&token)),
                 user_id: Set(target.id),
                 expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(1)).fixed_offset()),
                 used: Set(false),
@@ -448,7 +461,7 @@ pub async fn find_password(
 }
 
 async fn valid_reset(state: &AppState, token: &str) -> Result<Option<crate::entities::password_resets::Model>> {
-    let Some(row) = crate::entities::password_resets::Entity::find_by_id(token.to_string())
+    let Some(row) = crate::entities::password_resets::Entity::find_by_id(crate::handlers::api::sha256_hex(token))
         .one(&state.db)
         .await?
     else {
@@ -568,7 +581,7 @@ pub async fn verify_email(
     let mut ctx = page_context(&state, &session, &user).await?;
     let token = q.token.unwrap_or_default();
 
-    let row = crate::entities::email_tokens::Entity::find_by_id(token)
+    let row = crate::entities::email_tokens::Entity::find_by_id(crate::handlers::api::sha256_hex(&token))
         .one(&state.db)
         .await?
         .filter(|t| !t.used && t.expires_at >= chrono::Utc::now());

@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>rBoard 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/rboard-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-06-16 · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/rboard-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-06-18 · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -151,7 +151,7 @@
       <div class="worker"><div class="wt">📧 메일 큐 워커</div><div class="wd">60초 주기 배치 발송 (D-027). <code>run()</code>에서 spawn.</div></div>
       <div class="worker"><div class="wt">🧹 유지보수 스케줄러</div><div class="wd">1시간 주기 — 휴면/탈퇴 유예/토큰 정리 + <code>site.hourly()</code> (D-023). advisory lock으로 1개 인스턴스만 (D-025).</div></div>
       <div class="worker"><div class="wt">🗑 만료 세션 정리</div><div class="wd">1시간 주기 (tower-sessions). <code>build_app()</code>에서 spawn.</div></div>
-      <div class="worker"><div class="wt">🛡 WAF 레이트 카운터 청소</div><div class="wd">60초 주기 — 인메모리 IP 카운터 만료 항목 제거 (D-040). <code>build_app()</code>에서 spawn.</div></div>
+      <div class="worker"><div class="wt">🛡 WAF 레이트 카운터 청소</div><div class="wd">60초 주기 — 인메모리 IP 카운터 + 로그인 실패 잠금(<code>LoginThrottle</code>) 만료 항목 제거 (D-040/D-059). <code>build_app()</code>에서 spawn.</div></div>
       <div class="worker"><div class="wt">🔔 웹훅 전송 워커</div><div class="wd">20초 주기 — 대기 중인 웹훅(<code>api_webhook_deliveries</code>)을 HMAC 서명해 외부 URL로 POST, 실패 시 지수 백오프 재시도 (D-057). <code>build_app()</code>에서 spawn(reqwest).</div></div>
     </div>
   </section>
@@ -179,6 +179,7 @@
         <tr><td><b>csrf_protect</b></td><td>최내곽<br>(세션 안쪽)</td><td>POST만 검사 · 토큰 미발급 세션 거부 · 일반 폼은 본문 버퍼링 검사 후 복원, 멀티파트는 쿼리스트링 토큰 검사 · <code>/api/*</code>는 토큰 인증이라 면제</td><td>D-016</td></tr>
         <tr><td><b>require_api</b></td><td><code>/api/v1/*</code><br>(별도 분기)</td><td>외부 연동 API 전용 — 세션 웹 인증과 분리. <code>Authorization: Bearer</code> 토큰을 <code>api_tokens</code>(sha256)에서 검증(만료·폐기 확인) → 스코프 주입 → 키별 레이트리밋(429, <code>X-RateLimit-*</code>) → <code>api_request_log</code> 감사 + <code>X-Request-Id</code>. <code>/api/oauth/token</code>은 client_id/secret로 토큰 발급(이 계층 밖)</td><td>D-057</td></tr>
         <tr><td><b>캡차</b></td><td>핸들러 내</td><td>산술 캡차 — 회원가입·비회원 글/댓글 봇 차단 (<code>new_captcha</code>/<code>verify_captcha</code>)</td><td>D-021</td></tr>
+        <tr><td><b>로그인 잠금</b></td><td>핸들러 내</td><td>무차별 대입 완화 — (IP,아이디)별 실패 5회 누적 시 15분 시도 거부(<code>LoginThrottle</code>, 인메모리), 성공 시 해제 · 재설정/인증 토큰은 DB에 sha256 해시 보관</td><td>D-059</td></tr>
         <tr><td><b>입력 정화</b></td><td>도메인/핸들러</td><td>사용자 입력은 Tera 자동 이스케이프 · ammonia HTML 정화(<code>post::sanitize_html</code>) · 위키 링크 percent-encode + escape</td><td>D-008/D-038</td></tr>
       </tbody>
     </table>
