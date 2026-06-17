@@ -1514,7 +1514,7 @@ pub async fn order_view(
 
 // ───────────────────── 개발자 경험: OpenAPI + 문서 (Phase 3b) ─────────────────────
 
-/// GET /api/openapi.json — 기계 가독 OpenAPI 3 스펙 (공개).
+/// GET /api/openapi.json — 기계 가독 OpenAPI 3 스펙 (공개). Redoc가 이걸 렌더한다.
 pub async fn openapi(State(state): State<AppState>) -> Response {
     let site = &state.config.site_url;
     let scopes = json!({
@@ -1525,51 +1525,147 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         "board:write": "글·댓글 작성(승인 필요)",
         "shop:order": "주문 생성/조회(승인 필요)"
     });
-    let read = |summary: &str, scope: &str| {
-        json!({ "get": { "summary": summary, "security": [{"oauth2": [scope]}] } })
+
+    // 파라미터/응답/본문 헬퍼 — 반복 줄이기
+    let p = |name: &str, loc: &str, typ: &str, req: bool, d: &str| {
+        json!({ "name": name, "in": loc, "required": req, "description": d, "schema": { "type": typ } })
     };
-    let post = |summary: &str, scope: &str| {
-        json!({ "post": { "summary": summary, "security": [{"oauth2": [scope]}] } })
+    let idem = p("Idempotency-Key", "header", "string", false, "재시도 중복 방지 키(임의 문자열). 같은 키 재요청은 첫 응답을 그대로 반환");
+    let page = p("page", "query", "integer", false, "페이지 (기본 1)");
+    let per_page = p("per_page", "query", "integer", false, "페이지당 개수 (기본 20, 최대 100)");
+    let r_get = json!({
+        "200": { "description": "성공" }, "401": { "description": "토큰 무효/누락" },
+        "403": { "description": "스코프 부족" }, "404": { "description": "대상 없음" },
+        "429": { "description": "레이트리밋 초과" }
+    });
+    let r_post = json!({
+        "201": { "description": "생성됨" }, "400": { "description": "잘못된 요청" },
+        "401": { "description": "토큰 무효/누락" }, "403": { "description": "스코프 부족" },
+        "404": { "description": "대상 없음" }, "409": { "description": "멱등 충돌/재고 부족" },
+        "429": { "description": "레이트리밋 초과" }
+    });
+    let body = |required: serde_json::Value, props: serde_json::Value| {
+        json!({ "required": true, "content": { "application/json": {
+            "schema": { "type": "object", "required": required, "properties": props } } } })
     };
+
+    let description = format!(
+        "# rBoard API\n\n\
+외부 프로그램이 rBoard 콘텐츠를 가져다 쓰고(읽기), 허용된 경우 글쓰기·주문까지 하는 OAuth2 API입니다.\n\n\
+## 인증과 스코프\n\n\
+모든 `/api/v1/*` 호출에는 `Authorization: Bearer <토큰>` 헤더가 필요합니다.\n\n\
+**스코프(scope)** 는 토큰이 할 수 있는 일의 범위(권한)입니다. 앱을 만들 때 필요한 스코프를 요청하고, \
+발급된 토큰은 그 스코프만큼만 동작합니다. 엔드포인트마다 **필요 스코프**가 표시되며, 없으면 `403 forbidden_scope`가 납니다.\n\n\
+- `board:read` 게시판/글/댓글 조회\n- `wiki:read` 위키 문서/검색\n- `shop:read` 상품/카테고리 조회\n\
+- `search:read` 통합검색\n- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\n\
+## 토큰 발급 (앱 토큰 · 읽기)\n\n\
+```\ncurl -X POST {site}/api/oauth/token \\\n  -d grant_type=client_credentials \\\n  \
+-d client_id=발급ID -d client_secret=발급SECRET \\\n  -d \"scope=board:read shop:read\"\n```\n\n\
+응답의 `access_token`을 Bearer 헤더로 보냅니다. 쓰기·주문(사용자 명의)은 `{site}/oauth/authorize`로 \
+로그인·동의(authorization code + PKCE) 후 코드를 토큰으로 교환합니다.\n\n\
+## 오류 / 레이트리밋\n\n\
+에러는 `{{ \"error\": {{ \"code\", \"message\" }} }}` 형식이며 모든 응답에 `X-Request-Id`가 붙습니다. \
+키별 분당 한도가 있고 초과 시 `429`와 `X-RateLimit-*`·`Retry-After`를 반환합니다."
+    );
+
     let spec = json!({
         "openapi": "3.0.3",
-        "info": {
-            "title": "rBoard API",
-            "version": "1.0.0",
-            "description": "외부 연동 API (D-057). OAuth2 토큰으로 호출하며, 읽기는 앱 토큰(client_credentials), 쓰기·주문은 클라이언트 정책에 따라 앱/사용자 위임."
-        },
+        "info": { "title": "rBoard API", "version": "1.0.0", "description": description },
         "servers": [{ "url": format!("{site}/api/v1") }],
+        "tags": [
+            { "name": "읽기", "description": "공개 콘텐츠 조회" },
+            { "name": "쓰기·주문", "description": "JSON 본문 · Idempotency-Key 권장" },
+            { "name": "인증", "description": "OAuth2 토큰 발급/관리" }
+        ],
         "components": {
             "securitySchemes": {
-                "oauth2": {
-                    "type": "oauth2",
-                    "flows": {
-                        "clientCredentials": { "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes },
-                        "authorizationCode": {
-                            "authorizationUrl": format!("{site}/oauth/authorize"),
-                            "tokenUrl": format!("{site}/api/oauth/token"),
-                            "scopes": scopes
-                        }
-                    }
-                }
+                "oauth2": { "type": "oauth2", "flows": {
+                    "clientCredentials": { "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes.clone() },
+                    "authorizationCode": {
+                        "authorizationUrl": format!("{site}/oauth/authorize"),
+                        "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes }
+                }}
             }
         },
         "security": [{ "oauth2": [] }],
         "paths": {
-            "/boards": read("게시판 목록", "board:read"),
+            "/boards": { "get": {
+                "tags": ["읽기"], "summary": "게시판 목록", "description": "공개(목록 레벨 1) 게시판 목록.",
+                "security": [{ "oauth2": ["board:read"] }], "responses": r_get
+            }},
             "/boards/{slug}/posts": {
-                "get": { "summary": "게시판 글 목록", "security": [{"oauth2": ["board:read"]}] },
-                "post": { "summary": "글 작성(Idempotency-Key 지원)", "security": [{"oauth2": ["board:write"]}] }
+                "get": {
+                    "tags": ["읽기"], "summary": "게시판 글 목록",
+                    "security": [{ "oauth2": ["board:read"] }],
+                    "parameters": [ p("slug","path","string",true,"게시판 슬러그"), page.clone(), per_page.clone(), p("q","query","string",false,"제목 검색어") ],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["쓰기·주문"], "summary": "글 작성", "description": "작성자는 토큰 주체(사용자/서비스 회원).",
+                    "security": [{ "oauth2": ["board:write"] }],
+                    "parameters": [ p("slug","path","string",true,"게시판 슬러그"), idem.clone() ],
+                    "requestBody": body(json!(["title","content"]), json!({ "title": {"type":"string"}, "content": {"type":"string","description":"HTML(서버 정화)"} })),
+                    "responses": r_post
+                }
             },
-            "/posts/{id}": read("글 상세(+댓글)", "board:read"),
-            "/posts/{id}/comments": post("댓글 작성", "board:write"),
-            "/wiki/pages": read("위키 문서 목록/검색", "wiki:read"),
-            "/wiki/pages/{title}": read("위키 문서", "wiki:read"),
-            "/shop/products": read("상품 목록", "shop:read"),
-            "/shop/products/{id}": read("상품 상세", "shop:read"),
-            "/shop/orders": post("주문 생성(Idempotency-Key 지원)", "shop:order"),
-            "/shop/orders/{id}": read("주문 조회(본인)", "shop:order"),
-            "/search": read("통합검색", "search:read")
+            "/posts/{id}": { "get": {
+                "tags": ["읽기"], "summary": "글 상세 (+댓글)",
+                "security": [{ "oauth2": ["board:read"] }],
+                "parameters": [ p("id","path","integer",true,"글 번호") ], "responses": r_get
+            }},
+            "/posts/{id}/comments": { "post": {
+                "tags": ["쓰기·주문"], "summary": "댓글 작성",
+                "security": [{ "oauth2": ["board:write"] }],
+                "parameters": [ p("id","path","integer",true,"글 번호"), idem.clone() ],
+                "requestBody": body(json!(["content"]), json!({ "content": {"type":"string"} })),
+                "responses": r_post
+            }},
+            "/wiki/pages": { "get": {
+                "tags": ["읽기"], "summary": "위키 문서 목록/검색",
+                "security": [{ "oauth2": ["wiki:read"] }],
+                "parameters": [ p("q","query","string",false,"제목·본문 검색어"), page.clone(), per_page.clone() ], "responses": r_get
+            }},
+            "/wiki/pages/{title}": { "get": {
+                "tags": ["읽기"], "summary": "위키 문서",
+                "security": [{ "oauth2": ["wiki:read"] }],
+                "parameters": [ p("title","path","string",true,"문서 제목") ], "responses": r_get
+            }},
+            "/shop/products": { "get": {
+                "tags": ["읽기"], "summary": "상품 목록",
+                "security": [{ "oauth2": ["shop:read"] }],
+                "parameters": [ p("q","query","string",false,"상품명 검색"), p("category","query","integer",false,"카테고리 ID"), page.clone(), per_page.clone() ], "responses": r_get
+            }},
+            "/shop/products/{id}": { "get": {
+                "tags": ["읽기"], "summary": "상품 상세",
+                "security": [{ "oauth2": ["shop:read"] }],
+                "parameters": [ p("id","path","integer",true,"상품 ID") ], "responses": r_get
+            }},
+            "/shop/orders": { "post": {
+                "tags": ["쓰기·주문"], "summary": "주문 생성", "description": "옵션 없는 상품. 재고는 트랜잭션으로 차감.",
+                "security": [{ "oauth2": ["shop:order"] }],
+                "parameters": [ idem.clone() ],
+                "requestBody": body(
+                    json!(["items","orderer_name","phone","address"]),
+                    json!({
+                        "items": { "type":"array", "description":"주문 품목", "items": { "type":"object", "required":["product_id","qty"], "properties": { "product_id": {"type":"integer"}, "qty": {"type":"integer","description":"1 이상"} } } },
+                        "orderer_name": {"type":"string","description":"받는 사람"},
+                        "phone": {"type":"string"}, "address": {"type":"string"},
+                        "memo": {"type":"string","description":"배송 요청사항(선택)"},
+                        "depositor_name": {"type":"string","description":"입금자명(비우면 받는사람)"}
+                    })
+                ),
+                "responses": r_post
+            }},
+            "/shop/orders/{id}": { "get": {
+                "tags": ["읽기"], "summary": "주문 조회 (본인)",
+                "security": [{ "oauth2": ["shop:order"] }],
+                "parameters": [ p("id","path","integer",true,"주문 ID") ], "responses": r_get
+            }},
+            "/search": { "get": {
+                "tags": ["읽기"], "summary": "통합검색", "description": "응답은 { posts, wiki }.",
+                "security": [{ "oauth2": ["search:read"] }],
+                "parameters": [ p("q","query","string",true,"검색어") ], "responses": r_get
+            }}
         }
     });
     Json(spec).into_response()
