@@ -55,7 +55,8 @@ body {
 a { color: var(--c-primary); text-decoration: none; transition: color .15s ease; }
 a:hover { color: var(--c-primary-dark); text-decoration: underline; }
 :focus-visible { outline: none; box-shadow: var(--ring); border-radius: 6px; }
-.container { max-width: 1080px; margin: 0 auto; padding: 0 18px; }
+/* 풀폭 셸: 본문/헤더/푸터가 화면을 꽉 채우되, 큰 화면에선 가장자리에 붙지 않게 반응형 좌우 여백 */
+.container { max-width: none; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px); }
 
 /* ── 헤더 ─────────────────────────────── */
 .site-header {
@@ -132,8 +133,8 @@ a:hover { color: var(--c-primary-dark); text-decoration: underline; }
 /* main 은 .container 와 같은 요소(<main class="container">)라 class가 element를 이긴다.
    위아래 여백/패딩만 main 한정으로 .container(0 auto / 0 18px)보다 우선 적용 — 헤더/네비/푸터는 .container 그대로 */
 main.container {
-  background: var(--c-surface); margin: 5px auto; padding: 10px 18px;
-  border: 1px solid var(--c-border-light); border-radius: var(--radius);
+  background: var(--c-surface); margin: 0 auto 5px; padding: 14px clamp(16px, 4vw, 48px);
+  border: 1px solid var(--c-border-light); border-radius: 0;
   box-shadow: var(--shadow-sm); min-height: 60vh;
 }
 h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 4px 0 18px; }
