@@ -1,0 +1,23 @@
+{% extends "admin/base.html" %}
+{% block title %}새 상품 등록{% endblock title %}
+{% block content %}
+<h1>새 상품 등록</h1>
+<p><a href="/admin/shop/products" class="btn btn-sm">← 목록으로</a></p>
+
+<form method="post" action="/admin/shop/products/new?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="form">
+  <label>상품명 <input type="text" name="name" required></label>
+  <label>카테고리
+    <select name="category_id">
+      <option value="">(없음)</option>
+      {% for c in categories %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>가격 (원) <input type="number" name="price" min="0" value="0" required></label>
+  <label>재고 (개) <input type="number" name="stock" min="0" value="0" required></label>
+  <label>한 줄 소개 <input type="text" name="summary" maxlength="100"></label>
+  <label>상품 설명 (HTML 가능) <textarea name="content" rows="6"></textarea></label>
+  <label>대표 이미지 (jpg/png/gif/webp, 8MB 이하) <input type="file" name="image" accept="image/*"></label>
+  <label class="checkbox"><input type="checkbox" name="is_active" value="1" checked> 바로 판매 시작</label>
+  <button type="submit" class="btn btn-primary">등록</button>
+</form>
+{% endblock content %}

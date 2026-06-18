@@ -473,9 +473,10 @@ fn core_router() -> Router<AppState> {
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
         // 상점 관리 (D-032)
+        .route("/admin/shop/products", get(handlers::admin::shop_products))
         .route(
-            "/admin/shop/products",
-            get(handlers::admin::shop_products).post(handlers::admin::shop_product_create),
+            "/admin/shop/products/new",
+            get(handlers::admin::shop_product_new_form).post(handlers::admin::shop_product_create),
         )
         .route(
             "/admin/shop/products/{id}/edit",
@@ -492,9 +493,10 @@ fn core_router() -> Router<AppState> {
         .route("/admin/shop/categories/{id}/delete", post(handlers::admin::shop_category_delete))
         .route("/admin/shop/orders", get(handlers::admin::shop_orders))
         .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
+        .route("/admin/boards", get(handlers::admin::boards))
         .route(
-            "/admin/boards",
-            get(handlers::admin::boards).post(handlers::admin::board_create),
+            "/admin/boards/new",
+            get(handlers::admin::board_new_form).post(handlers::admin::board_create),
         )
         .route(
             "/admin/boards/{id}/edit",
@@ -527,31 +529,44 @@ fn core_router() -> Router<AppState> {
             post(handlers::admin::member_toggle_admin),
         )
         .route("/admin/members/{id}/delete", post(handlers::admin::member_delete))
+        .route("/admin/pages", get(handlers::admin::pages_list))
         .route(
-            "/admin/pages",
-            get(handlers::admin::pages_list).post(handlers::admin::page_create),
+            "/admin/pages/new",
+            get(handlers::admin::page_new_form).post(handlers::admin::page_create),
         )
         .route(
             "/admin/pages/{id}/edit",
             get(handlers::admin::page_edit_form).post(handlers::admin::page_edit),
         )
         .route("/admin/pages/{id}/delete", post(handlers::admin::page_delete))
+        .route("/admin/faqs", get(handlers::admin::faqs_list))
         .route(
-            "/admin/faqs",
-            get(handlers::admin::faqs_list).post(handlers::admin::faq_create),
+            "/admin/faqs/new",
+            get(handlers::admin::faq_new_form).post(handlers::admin::faq_create),
+        )
+        .route(
+            "/admin/faqs/{id}/edit",
+            get(handlers::admin::faq_edit_form).post(handlers::admin::faq_edit),
         )
         .route("/admin/faqs/{id}/delete", post(handlers::admin::faq_delete))
+        .route("/admin/polls", get(handlers::admin::polls_list))
         .route(
-            "/admin/polls",
-            get(handlers::admin::polls_list).post(handlers::admin::poll_create),
+            "/admin/polls/new",
+            get(handlers::admin::poll_new_form).post(handlers::admin::poll_create),
         )
         .route("/admin/polls/{id}/toggle", post(handlers::admin::poll_toggle))
         .route("/admin/polls/{id}/delete", post(handlers::admin::poll_delete))
         .route("/admin/promo", get(handlers::admin::promo_list))
-        .route("/admin/promo/popup", post(handlers::admin::popup_create))
+        .route(
+            "/admin/promo/popup/new",
+            get(handlers::admin::popup_new_form).post(handlers::admin::popup_create),
+        )
         .route("/admin/promo/popup/{id}/toggle", post(handlers::admin::popup_toggle))
         .route("/admin/promo/popup/{id}/delete", post(handlers::admin::popup_delete))
-        .route("/admin/promo/banner", post(handlers::admin::banner_create))
+        .route(
+            "/admin/promo/banner/new",
+            get(handlers::admin::banner_new_form).post(handlers::admin::banner_create),
+        )
         .route("/admin/promo/banner/{id}/delete", post(handlers::admin::banner_delete))
         .route(
             "/admin/posts",

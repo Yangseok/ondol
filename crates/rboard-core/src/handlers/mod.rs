@@ -339,12 +339,19 @@ pub struct Pager {
     pub has_next: bool,
     pub prev: i64,
     pub next: i64,
+    /// 현재 페이지 주변 번호 윈도(최대 5개) — 1,2,3,4,5 식 직접 이동용
+    pub pages: Vec<i64>,
 }
 
 /// page는 1부터. 범위를 벗어나면 보정한다. SQL은 `LIMIT per_page OFFSET offset`로 사용.
 pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
     let total_pages = ((total + per_page - 1) / per_page).max(1);
     let page = page.clamp(1, total_pages);
+    // 현재 페이지 중심 최대 5개 윈도 (끝에 닿으면 반대쪽으로 채워 항상 5개 유지)
+    const WINDOW: i64 = 5;
+    let end = (page + WINDOW / 2).min(total_pages);
+    let start = (end - WINDOW + 1).max(1);
+    let end = (start + WINDOW - 1).min(total_pages);
     Pager {
         page,
         per_page,
@@ -355,6 +362,7 @@ pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
         has_next: page < total_pages,
         prev: page - 1,
         next: page + 1,
+        pages: (start..=end).collect(),
     }
 }
 
@@ -384,6 +392,17 @@ mod pager_tests {
         // 범위를 벗어난 page는 보정된다
         assert_eq!(paginate(99, 35, 30).page, 2);
         assert_eq!(paginate(0, 35, 30).page, 1);
+    }
+
+    #[test]
+    fn number_window_is_at_most_five_and_slides() {
+        // 총 10쪽: 3쪽 보면 1..5, 8쪽 보면 6..10, 끝에서도 5개 유지
+        assert_eq!(paginate(1, 300, 30).pages, vec![1, 2, 3, 4, 5]);
+        assert_eq!(paginate(3, 300, 30).pages, vec![1, 2, 3, 4, 5]);
+        assert_eq!(paginate(8, 300, 30).pages, vec![6, 7, 8, 9, 10]);
+        assert_eq!(paginate(10, 300, 30).pages, vec![6, 7, 8, 9, 10]);
+        // 페이지가 5개 미만이면 있는 만큼만
+        assert_eq!(paginate(1, 60, 30).pages, vec![1, 2]);
     }
 }
 

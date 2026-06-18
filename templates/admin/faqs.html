@@ -4,16 +4,24 @@
 <h1>FAQ 관리</h1>
 <p class="desc">공개 페이지: <a href="/faq">/faq</a> — 메뉴 관리에서 연결할 수 있습니다.</p>
 
+<form method="get" action="/admin/faqs" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/faqs" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/faqs/new" class="btn btn-primary">+ 새 FAQ</a>
+</form>
+
 <table class="list-table">
   <thead><tr><th>ID</th><th>질문</th><th class="num">순서</th><th></th></tr></thead>
   <tbody>
-    {% if faqs | length == 0 %}<tr><td colspan="4" class="empty">FAQ가 없습니다.</td></tr>{% endif %}
+    {% if faqs | length == 0 %}<tr><td colspan="4" class="empty">{% if q %}검색 결과가 없습니다.{% else %}FAQ가 없습니다.{% endif %}</td></tr>{% endif %}
     {% for f in faqs %}
     <tr>
       <td>{{ f.id }}</td>
       <td>{{ f.question }}</td>
       <td class="num">{{ f.sort_order }}</td>
-      <td>
+      <td class="actions">
+        <a href="/admin/faqs/{{ f.id }}/edit" class="btn btn-sm">수정</a>
         <form method="post" action="/admin/faqs/{{ f.id }}/delete" class="inline"
               onsubmit="return confirm('삭제하시겠습니까?');">
           {% include "partials/csrf.html" %}
@@ -25,12 +33,7 @@
   </tbody>
 </table>
 
-<h2>새 FAQ</h2>
-<form method="post" action="/admin/faqs" class="form">
-  {% include "partials/csrf.html" %}
-  <label>질문 <input type="text" name="question" required></label>
-  <label>답변 <textarea name="answer" rows="4" required></textarea></label>
-  <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
-  <button type="submit" class="btn btn-primary">등록</button>
-</form>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/faqs?q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

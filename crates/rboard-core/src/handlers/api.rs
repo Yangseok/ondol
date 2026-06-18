@@ -1023,21 +1023,43 @@ fn is_api_admin(user: &Option<CurrentUser>) -> bool {
 }
 
 /// GET /admin/api — 전체 앱 오버사이트
-pub async fn admin_api(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn admin_api(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     if !is_api_admin(&user) {
         return Ok(Redirect::to("/").into_response());
     }
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM api_clients a WHERE ($1 = '' OR a.name ILIKE $2 OR a.client_id ILIKE $2)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let apps = sqlx::query_as::<_, AppRow>(
         "SELECT a.id, a.client_id, a.name, a.description, a.scopes, a.pending_scopes, a.write_mode,
                 a.is_active, a.created_at, u.nickname AS owner_name
-         FROM api_clients a LEFT JOIN users u ON u.id = a.owner_user_id ORDER BY a.id DESC",
+         FROM api_clients a LEFT JOIN users u ON u.id = a.owner_user_id
+         WHERE ($1 = '' OR a.name ILIKE $2 OR a.client_id ILIKE $2)
+         ORDER BY a.id DESC LIMIT $3 OFFSET $4",
     )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default();
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("apps", &apps);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
     Ok(render(&state, "admin/api.html", &ctx)?.into_response())
 }
 

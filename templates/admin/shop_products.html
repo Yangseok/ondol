@@ -3,10 +3,21 @@
 {% block content %}
 <h1>상품 관리</h1>
 
+<form method="get" action="/admin/shop/products" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="상품명 검색">
+  <select name="cat">
+    <option value="">전체 카테고리</option>
+    {% for c in categories %}<option value="{{ c.0 }}" {% if cat == c.0 %}selected{% endif %}>{{ c.1 }}</option>{% endfor %}
+  </select>
+  <button type="submit" class="btn">검색</button>
+  {% if q or cat %}<a href="/admin/shop/products" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/shop/products/new" class="btn btn-primary">+ 새 상품 등록</a>
+</form>
+
 <table class="list-table">
   <thead><tr><th>ID</th><th>상품명</th><th>카테고리</th><th class="num">가격</th><th class="num">재고</th><th class="num">주문</th><th>상태</th><th></th></tr></thead>
   <tbody>
-    {% if products | length == 0 %}<tr><td colspan="8" class="empty">상품이 없습니다.</td></tr>{% endif %}
+    {% if products | length == 0 %}<tr><td colspan="8" class="empty">{% if q or cat %}검색 결과가 없습니다.{% else %}상품이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in products %}
     <tr>
       <td>{{ p.id }}</td>
@@ -29,52 +40,35 @@
   </tbody>
 </table>
 
-<div class="profile-grid">
-  <div>
-    <h2>새 상품 등록</h2>
-    <form method="post" action="/admin/shop/products?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="form">
-      <label>상품명 <input type="text" name="name" required></label>
-      <label>카테고리
-        <select name="category_id">
-          <option value="">(없음)</option>
-          {% for c in categories %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
-        </select>
-      </label>
-      <label>가격 (원) <input type="number" name="price" min="0" value="0" required></label>
-      <label>재고 (개) <input type="number" name="stock" min="0" value="0" required></label>
-      <label>한 줄 소개 <input type="text" name="summary" maxlength="100"></label>
-      <label>상품 설명 (HTML 가능) <textarea name="content" rows="6"></textarea></label>
-      <label>대표 이미지 (jpg/png/gif/webp, 8MB 이하) <input type="file" name="image" accept="image/*"></label>
-      <label class="checkbox"><input type="checkbox" name="is_active" value="1" checked> 바로 판매 시작</label>
-      <button type="submit" class="btn btn-primary">등록</button>
-    </form>
-  </div>
-  <div>
-    <h2>카테고리</h2>
-    <table class="list-table">
-      <thead><tr><th>이름</th><th class="num">순서</th><th></th></tr></thead>
-      <tbody>
-        {% for c in categories %}
-        <tr>
-          <td>{{ c.1 }}</td>
-          <td class="num">{{ c.2 }}</td>
-          <td>
-            <form method="post" action="/admin/shop/categories/{{ c.0 }}/delete" class="inline"
-                  onsubmit="return confirm('카테고리를 삭제하면 소속 상품은 (없음)이 됩니다.');">
-              {% include "partials/csrf.html" %}
-              <button type="submit" class="btn btn-danger btn-sm">삭제</button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-    <form method="post" action="/admin/shop/categories" class="form">
-      {% include "partials/csrf.html" %}
-      <label>이름 <input type="text" name="name" required></label>
-      <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
-      <button type="submit" class="btn btn-primary">카테고리 추가</button>
-    </form>
-  </div>
-</div>
+{% set q_enc = q | urlencode %}
+{% set cat_enc = cat_str | urlencode %}
+{% set base_url = "/admin/shop/products?q=" ~ q_enc ~ "&cat=" ~ cat_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
+
+<h2>카테고리</h2>
+<p class="desc">검색 필터로도 쓰입니다. 카테고리 삭제 시 소속 상품은 (없음)이 됩니다.</p>
+<table class="list-table">
+  <thead><tr><th>이름</th><th class="num">순서</th><th></th></tr></thead>
+  <tbody>
+    {% for c in categories %}
+    <tr>
+      <td>{{ c.1 }}</td>
+      <td class="num">{{ c.2 }}</td>
+      <td>
+        <form method="post" action="/admin/shop/categories/{{ c.0 }}/delete" class="inline"
+              onsubmit="return confirm('카테고리를 삭제하면 소속 상품은 (없음)이 됩니다.');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<form method="post" action="/admin/shop/categories" class="form">
+  {% include "partials/csrf.html" %}
+  <label>이름 <input type="text" name="name" required></label>
+  <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
+  <button type="submit" class="btn btn-primary">카테고리 추가</button>
+</form>
 {% endblock content %}

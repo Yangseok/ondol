@@ -56,7 +56,7 @@ async fn admin_creates_product_shown_on_shop() {
     let admin = app.register_admin().await;
     let name = format!("관리상품{}", uniq());
 
-    let csrf = app.csrf(&admin.client, "/admin/shop/products").await;
+    let csrf = app.csrf(&admin.client, "/admin/shop/products/new").await;
     let form = reqwest::multipart::Form::new()
         .text("name", name.clone())
         .text("price", "12000")
@@ -66,7 +66,7 @@ async fn admin_creates_product_shown_on_shop() {
         .text("is_active", "1");
     let res = admin
         .client
-        .post(format!("{}/admin/shop/products?csrf_token={csrf}", app.base))
+        .post(format!("{}/admin/shop/products/new?csrf_token={csrf}", app.base))
         .multipart(form)
         .send()
         .await

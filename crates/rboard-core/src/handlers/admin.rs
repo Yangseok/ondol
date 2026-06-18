@@ -433,10 +433,25 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session) -> R
 
 // ----- 게시판 관리 -----
 
-pub async fn boards(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// GET /admin/boards — 게시판 목록(이름/주소 검색 + 페이지네이션). 등록은 /new로 분리.
+pub async fn boards(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM boards b WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let board_list = sqlx::query_as::<_, BoardRow>(
         r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin,
                   g.name AS group_name, m.username AS manager_name,
@@ -445,19 +460,35 @@ pub async fn boards(State(state): State<AppState>, session: Session) -> Result<R
            FROM boards b
            LEFT JOIN board_groups g ON g.id = b.group_id
            LEFT JOIN users m ON m.id = b.manager_id
-           ORDER BY b.id"#,
+           WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)
+           ORDER BY b.id LIMIT $3 OFFSET $4"#,
     )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
+
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("boards", &board_list);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
+    Ok(render(&state, "admin/boards.html", &ctx)?.into_response())
+}
+
+/// GET /admin/boards/new — 새 게시판 등록 폼
+pub async fn board_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
     let groups = board_groups::Entity::find()
         .order_by_asc(board_groups::Column::SortOrder)
         .all(&state.db)
         .await?;
-
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("boards", &board_list);
     ctx.insert("groups", &groups);
-    Ok(render(&state, "admin/boards.html", &ctx)?.into_response())
+    Ok(render(&state, "admin/board_new.html", &ctx)?.into_response())
 }
 
 fn parse_group_id(raw: &str) -> Option<i64> {
@@ -1339,14 +1370,57 @@ pub struct PageForm {
     pub content: String,
 }
 
-pub async fn pages_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// GET /admin/pages — 페이지 목록(제목/주소 검색 + 페이지네이션). 등록은 /new로 분리.
+pub async fn pages_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let list = pages::Entity::find().order_by_asc(pages::Column::Id).all(&state.db).await?;
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM pages WHERE ($1 = '' OR title ILIKE $2 OR slug ILIKE $2)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PageRow {
+        id: i64,
+        slug: String,
+        title: String,
+        updated_at: DateTime<Utc>,
+    }
+    let list = sqlx::query_as::<_, PageRow>(
+        "SELECT id, slug, title, updated_at FROM pages
+         WHERE ($1 = '' OR title ILIKE $2 OR slug ILIKE $2)
+         ORDER BY id LIMIT $3 OFFSET $4",
+    )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("pages", &list);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
     Ok(render(&state, "admin/pages.html", &ctx)?.into_response())
+}
+
+/// GET /admin/pages/new — 새 페이지 등록 폼(주소+제목 → 생성 후 내용 편집)
+pub async fn page_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let ctx = page_context(&state, &session, &Some(user)).await?;
+    Ok(render(&state, "admin/page_new.html", &ctx)?.into_response())
 }
 
 pub async fn page_create(
@@ -2071,18 +2145,96 @@ pub struct FaqForm {
     pub sort_order: Option<i64>,
 }
 
-pub async fn faqs_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// GET /admin/faqs — FAQ 목록(질문 검색 + 페이지네이션). 등록/수정은 별도 페이지.
+pub async fn faqs_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let items = crate::entities::faqs::Entity::find()
-        .order_by_asc(crate::entities::faqs::Column::SortOrder)
-        .order_by_asc(crate::entities::faqs::Column::Id)
-        .all(&state.db)
-        .await?;
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM faqs WHERE ($1 = '' OR question ILIKE $2)")
+            .bind(&q)
+            .bind(&like)
+            .fetch_one(&state.pool)
+            .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
+    #[derive(Serialize, sqlx::FromRow)]
+    struct FaqRow {
+        id: i64,
+        question: String,
+        sort_order: i64,
+    }
+    let items = sqlx::query_as::<_, FaqRow>(
+        "SELECT id, question, sort_order FROM faqs
+         WHERE ($1 = '' OR question ILIKE $2)
+         ORDER BY sort_order, id LIMIT $3 OFFSET $4",
+    )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("faqs", &items);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
     Ok(render(&state, "admin/faqs.html", &ctx)?.into_response())
+}
+
+/// GET /admin/faqs/new — 새 FAQ 등록 폼
+pub async fn faq_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let ctx = page_context(&state, &session, &Some(user)).await?;
+    Ok(render(&state, "admin/faq_new.html", &ctx)?.into_response())
+}
+
+/// GET /admin/faqs/{id}/edit — FAQ 수정 폼
+pub async fn faq_edit_form(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(faq) = crate::entities::faqs::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/admin/faqs").into_response());
+    };
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("faq", &faq);
+    Ok(render(&state, "admin/faq_edit.html", &ctx)?.into_response())
+}
+
+/// POST /admin/faqs/{id}/edit — FAQ 수정
+pub async fn faq_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<FaqForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let question = form.question.trim();
+    let answer = form.answer.trim();
+    if !question.is_empty() && !answer.is_empty() {
+        if let Some(faq) = crate::entities::faqs::Entity::find_by_id(id).one(&state.db).await? {
+            let mut am: crate::entities::faqs::ActiveModel = faq.into();
+            am.question = Set(question.to_string());
+            am.answer = Set(answer.to_string());
+            am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.update(&state.db).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/faqs"))
 }
 
 pub async fn faq_create(
@@ -2206,10 +2358,24 @@ pub struct PollForm {
     pub items: String,
 }
 
-pub async fn polls_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// GET /admin/polls — 설문 목록(질문 검색 + 페이지네이션). 등록은 /new로 분리.
+pub async fn polls_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Polls).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM polls WHERE ($1 = '' OR question ILIKE $2)")
+            .bind(&q)
+            .bind(&like)
+            .fetch_one(&state.pool)
+            .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     #[derive(Serialize, sqlx::FromRow)]
     struct PollRow {
         id: i64,
@@ -2222,13 +2388,30 @@ pub async fn polls_list(State(state): State<AppState>, session: Session) -> Resu
         r#"SELECT p.id, p.question, p.is_active, p.created_at,
                   -- SUM(BIGINT)은 NUMERIC을 반환하므로 i64 디코딩을 위해 BIGINT로 캐스팅
                   COALESCE((SELECT SUM(i.votes) FROM poll_items i WHERE i.poll_id = p.id), 0)::BIGINT AS total_votes
-           FROM polls p ORDER BY p.id DESC"#,
+           FROM polls p
+           WHERE ($1 = '' OR p.question ILIKE $2)
+           ORDER BY p.id DESC LIMIT $3 OFFSET $4"#,
     )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("polls", &rows);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
     Ok(render(&state, "admin/polls.html", &ctx)?.into_response())
+}
+
+/// GET /admin/polls/new — 새 설문 등록 폼
+pub async fn poll_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Polls).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let ctx = page_context(&state, &session, &Some(user)).await?;
+    Ok(render(&state, "admin/poll_new.html", &ctx)?.into_response())
 }
 
 pub async fn poll_create(
@@ -2311,22 +2494,109 @@ pub struct BannerForm {
     pub sort_order: Option<i64>,
 }
 
-pub async fn promo_list(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// 팝업/배너 목록 파라미터: 두 리스트 각각 검색(pq/bq) + 페이지(pp/bp)
+#[derive(serde::Deserialize)]
+pub struct PromoListQuery {
+    pub pq: Option<String>,
+    pub pp: Option<i64>,
+    pub bq: Option<String>,
+    pub bp: Option<i64>,
+}
+
+/// GET /admin/promo — 팝업·배너 목록(각각 제목 검색 + 페이지네이션). 등록은 /new로 분리.
+pub async fn promo_list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<PromoListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let popup_list = crate::entities::popups::Entity::find()
-        .order_by_desc(crate::entities::popups::Column::Id)
-        .all(&state.db)
-        .await?;
-    let banner_list = crate::entities::banners::Entity::find()
-        .order_by_asc(crate::entities::banners::Column::SortOrder)
-        .all(&state.db)
-        .await?;
+    let pq = params.pq.unwrap_or_default().trim().to_string();
+    let bq = params.bq.unwrap_or_default().trim().to_string();
+    let plike = format!("%{pq}%");
+    let blike = format!("%{bq}%");
+
+    // 팝업
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PopupRow {
+        id: i64,
+        title: String,
+        is_active: bool,
+    }
+    let (ptotal,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM popups WHERE ($1 = '' OR title ILIKE $2)")
+            .bind(&pq)
+            .bind(&plike)
+            .fetch_one(&state.pool)
+            .await?;
+    let popup_pager = super::paginate(params.pp.unwrap_or(1), ptotal, super::ADMIN_PER_PAGE);
+    let popup_list = sqlx::query_as::<_, PopupRow>(
+        "SELECT id, title, is_active FROM popups WHERE ($1 = '' OR title ILIKE $2)
+         ORDER BY id DESC LIMIT $3 OFFSET $4",
+    )
+    .bind(&pq)
+    .bind(&plike)
+    .bind(popup_pager.per_page)
+    .bind(popup_pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
+
+    // 배너
+    #[derive(Serialize, sqlx::FromRow)]
+    struct BannerRow {
+        id: i64,
+        title: String,
+        image_url: String,
+        link_url: String,
+        sort_order: i64,
+    }
+    let (btotal,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM banners WHERE ($1 = '' OR title ILIKE $2)")
+            .bind(&bq)
+            .bind(&blike)
+            .fetch_one(&state.pool)
+            .await?;
+    let banner_pager = super::paginate(params.bp.unwrap_or(1), btotal, super::ADMIN_PER_PAGE);
+    let banner_list = sqlx::query_as::<_, BannerRow>(
+        "SELECT id, title, image_url, link_url, sort_order FROM banners WHERE ($1 = '' OR title ILIKE $2)
+         ORDER BY sort_order, id LIMIT $3 OFFSET $4",
+    )
+    .bind(&bq)
+    .bind(&blike)
+    .bind(banner_pager.per_page)
+    .bind(banner_pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
+
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("popup_list", &popup_list);
     ctx.insert("banner_list", &banner_list);
+    ctx.insert("popup_pager", &popup_pager);
+    ctx.insert("banner_pager", &banner_pager);
+    ctx.insert("pq", &pq);
+    ctx.insert("bq", &bq);
+    ctx.insert("pp", &popup_pager.page);
+    ctx.insert("bp", &banner_pager.page);
     Ok(render(&state, "admin/promo.html", &ctx)?.into_response())
+}
+
+/// GET /admin/promo/popup/new — 새 팝업 등록 폼
+pub async fn popup_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let ctx = page_context(&state, &session, &Some(user)).await?;
+    Ok(render(&state, "admin/popup_new.html", &ctx)?.into_response())
+}
+
+/// GET /admin/promo/banner/new — 새 배너 등록 폼
+pub async fn banner_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let ctx = page_context(&state, &session, &Some(user)).await?;
+    Ok(render(&state, "admin/banner_new.html", &ctx)?.into_response())
 }
 
 pub async fn popup_create(
@@ -2540,16 +2810,50 @@ struct ShopProductRow {
 }
 
 /// GET /admin/shop/products — 상품 목록 + 카테고리 관리 + 등록 폼
-pub async fn shop_products(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// 상품 목록 검색 파라미터: 페이지 + 상품명 검색 + 카테고리 필터 (D-061)
+#[derive(serde::Deserialize)]
+pub struct ProductListQuery {
+    pub page: Option<i64>,
+    pub q: Option<String>,
+    /// 카테고리 id (빈 값=전체) — 빈 문자열 파싱 오류를 피하려 String으로 받는다
+    pub cat: Option<String>,
+}
+
+/// GET /admin/shop/products — 상품 목록(페이지네이션 + 상품명 검색 + 카테고리 필터). 등록은 /new로 분리.
+pub async fn shop_products(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<ProductListQuery>,
+) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let cat: Option<i64> = params.cat.as_deref().and_then(|s| s.trim().parse().ok());
+
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM shop_products p
+         WHERE ($1 = '' OR p.name ILIKE $2) AND ($3::bigint IS NULL OR p.category_id = $3)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .bind(cat)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = super::paginate(params.page.unwrap_or(1), total, super::ADMIN_PER_PAGE);
     let products = sqlx::query_as::<_, ShopProductRow>(
         r#"SELECT p.id, p.name, p.price, p.stock, p.image, p.is_active, c.name AS category_name,
                   (SELECT COUNT(*) FROM shop_order_items i WHERE i.product_id = p.id) AS order_count
            FROM shop_products p LEFT JOIN shop_categories c ON c.id = p.category_id
-           ORDER BY p.id DESC"#,
+           WHERE ($1 = '' OR p.name ILIKE $2) AND ($3::bigint IS NULL OR p.category_id = $3)
+           ORDER BY p.id DESC LIMIT $4 OFFSET $5"#,
     )
+    .bind(&q)
+    .bind(&like)
+    .bind(cat)
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let categories: Vec<(i64, String, i64)> =
@@ -2559,7 +2863,25 @@ pub async fn shop_products(State(state): State<AppState>, session: Session) -> R
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("products", &products);
     ctx.insert("categories", &categories);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
+    ctx.insert("cat", &cat);
+    ctx.insert("cat_str", &cat.map(|c| c.to_string()).unwrap_or_default());
     Ok(render(&state, "admin/shop_products.html", &ctx)?.into_response())
+}
+
+/// GET /admin/shop/products/new — 새 상품 등록 폼(목록과 분리)
+pub async fn shop_product_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let categories: Vec<(i64, String, i64)> =
+        sqlx::query_as("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, id")
+            .fetch_all(&state.pool)
+            .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("categories", &categories);
+    Ok(render(&state, "admin/shop_product_new.html", &ctx)?.into_response())
 }
 
 #[derive(Deserialize)]

@@ -4,13 +4,20 @@
 <h1>페이지 관리</h1>
 <p class="desc">회사소개 등 자유 페이지를 만들고 메뉴 관리에서 <code>/page/주소</code>로 연결하세요.</p>
 
+<form method="get" action="/admin/pages" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="제목·주소 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/pages" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/pages/new" class="btn btn-primary">+ 새 페이지 만들기</a>
+</form>
+
 <table class="list-table">
   <thead>
     <tr><th>ID</th><th>주소</th><th>제목</th><th>수정일</th><th></th></tr>
   </thead>
   <tbody>
     {% if pages | length == 0 %}
-    <tr><td colspan="5" class="empty">페이지가 없습니다.</td></tr>
+    <tr><td colspan="5" class="empty">{% if q %}검색 결과가 없습니다.{% else %}페이지가 없습니다.{% endif %}</td></tr>
     {% endif %}
     {% for p in pages %}
     <tr>
@@ -31,11 +38,7 @@
   </tbody>
 </table>
 
-<h2>새 페이지 만들기</h2>
-<form method="post" action="/admin/pages" class="form">
-  {% include "partials/csrf.html" %}
-  <label>주소(slug, 영문/숫자) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
-  <label>제목 <input type="text" name="title" required></label>
-  <button type="submit" class="btn btn-primary">생성 후 내용 편집</button>
-</form>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/pages?q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

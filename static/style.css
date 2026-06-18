@@ -421,6 +421,8 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .admin-search select { width: auto; margin-top: 0; }
 .pager { display: flex; gap: 6px; align-items: center; justify-content: center; margin: 18px 0; flex-wrap: wrap; }
 .pager-info { color: var(--c-muted); font-size: 13px; padding: 0 8px; }
+.pager .page-num { min-width: 34px; text-align: center; }
+.pager .page-num.active { background: var(--c-primary); border-color: var(--c-primary); color: #fff; cursor: default; pointer-events: none; }
 
 /* ── .form 밖의 입력 요소 외형 일반화 (D-053) ──
    테이블 인라인 편집(groups/menus/posts/shop_orders)·WAF 폼(.form-block)·admin-search의 select 등.

@@ -3,11 +3,22 @@
 {% block content %}
 <h1>팝업/배너 관리</h1>
 
+{% set pq_enc = pq | urlencode %}
+{% set bq_enc = bq | urlencode %}
+
 <h2>레이어 팝업 (홈에 표시, "오늘 하루 보지 않기" 지원)</h2>
+<form method="get" action="/admin/promo" class="admin-search">
+  <input type="text" name="pq" value="{{ pq }}" placeholder="팝업 제목 검색">
+  <input type="hidden" name="bq" value="{{ bq }}">
+  <input type="hidden" name="bp" value="{{ bp }}">
+  <button type="submit" class="btn">검색</button>
+  {% if pq %}<a href="/admin/promo?bq={{ bq_enc }}&bp={{ bp }}" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/promo/popup/new" class="btn btn-primary">+ 새 팝업</a>
+</form>
 <table class="list-table">
   <thead><tr><th>ID</th><th>제목</th><th>상태</th><th></th></tr></thead>
   <tbody>
-    {% if popup_list | length == 0 %}<tr><td colspan="4" class="empty">팝업이 없습니다.</td></tr>{% endif %}
+    {% if popup_list | length == 0 %}<tr><td colspan="4" class="empty">{% if pq %}검색 결과가 없습니다.{% else %}팝업이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in popup_list %}
     <tr>
       <td>{{ p.id }}</td>
@@ -28,18 +39,23 @@
     {% endfor %}
   </tbody>
 </table>
-<form method="post" action="/admin/promo/popup" class="form">
-  {% include "partials/csrf.html" %}
-  <label>제목 <input type="text" name="title" required></label>
-  <label>내용 (HTML 가능) <textarea name="content" rows="4"></textarea></label>
-  <button type="submit" class="btn btn-primary">팝업 추가</button>
-</form>
+{% set pager = popup_pager %}
+{% set base_url = "/admin/promo?bq=" ~ bq_enc ~ "&bp=" ~ bp ~ "&pq=" ~ pq_enc ~ "&pp=" %}
+{% include "partials/pager.html" %}
 
 <h2>배너 (홈 상단)</h2>
+<form method="get" action="/admin/promo" class="admin-search">
+  <input type="text" name="bq" value="{{ bq }}" placeholder="배너 제목 검색">
+  <input type="hidden" name="pq" value="{{ pq }}">
+  <input type="hidden" name="pp" value="{{ pp }}">
+  <button type="submit" class="btn">검색</button>
+  {% if bq %}<a href="/admin/promo?pq={{ pq_enc }}&pp={{ pp }}" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/promo/banner/new" class="btn btn-primary">+ 새 배너</a>
+</form>
 <table class="list-table">
   <thead><tr><th>ID</th><th>제목</th><th>이미지</th><th>링크</th><th class="num">순서</th><th></th></tr></thead>
   <tbody>
-    {% if banner_list | length == 0 %}<tr><td colspan="6" class="empty">배너가 없습니다.</td></tr>{% endif %}
+    {% if banner_list | length == 0 %}<tr><td colspan="6" class="empty">{% if bq %}검색 결과가 없습니다.{% else %}배너가 없습니다.{% endif %}</td></tr>{% endif %}
     {% for b in banner_list %}
     <tr>
       <td>{{ b.id }}</td>
@@ -58,12 +74,7 @@
     {% endfor %}
   </tbody>
 </table>
-<form method="post" action="/admin/promo/banner" class="form">
-  {% include "partials/csrf.html" %}
-  <label>제목 <input type="text" name="title" required></label>
-  <label>이미지 URL (글에 업로드한 이미지의 /uploads/... 주소도 가능) <input type="text" name="image_url" required></label>
-  <label>링크 URL (선택) <input type="text" name="link_url"></label>
-  <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
-  <button type="submit" class="btn btn-primary">배너 추가</button>
-</form>
+{% set pager = banner_pager %}
+{% set base_url = "/admin/promo?pq=" ~ pq_enc ~ "&pp=" ~ pp ~ "&bq=" ~ bq_enc ~ "&bp=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

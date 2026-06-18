@@ -12,8 +12,8 @@ async fn admin_creates_board() {
     let res = app
         .post_form(
             &admin.client,
-            "/admin/boards",
-            "/admin/boards",
+            "/admin/boards/new",
+            "/admin/boards/new",
             &[
                 ("slug", slug.as_str()),
                 ("name", "관리자생성게시판"),
@@ -51,8 +51,8 @@ async fn admin_can_set_blog_skin() {
     let res = app
         .post_form(
             &admin.client,
-            "/admin/boards",
-            "/admin/boards",
+            "/admin/boards/new",
+            "/admin/boards/new",
             &[
                 ("slug", slug.as_str()),
                 ("name", "블로그게시판"),
@@ -165,8 +165,8 @@ async fn admin_creates_page_visible_publicly() {
     let res = app
         .post_form(
             &admin.client,
-            "/admin/pages",
-            "/admin/pages",
+            "/admin/pages/new",
+            "/admin/pages/new",
             &[("slug", slug.as_str()), ("title", title.as_str()), ("content", "<p>내용</p>")],
         )
         .await;
@@ -184,8 +184,8 @@ async fn admin_creates_faq_visible_publicly() {
     let res = app
         .post_form(
             &admin.client,
-            "/admin/faqs",
-            "/admin/faqs",
+            "/admin/faqs/new",
+            "/admin/faqs/new",
             &[("question", q.as_str()), ("answer", "답변입니다")],
         )
         .await;
@@ -201,8 +201,8 @@ async fn poll_create_and_member_vote() {
     let res = app
         .post_form(
             &admin.client,
-            "/admin/polls",
-            "/admin/polls",
+            "/admin/polls/new",
+            "/admin/polls/new",
             &[("question", q.as_str()), ("items", "사과\n바나나\n포도")],
         )
         .await;

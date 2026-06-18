@@ -4,10 +4,17 @@
 <h1>설문조사 관리</h1>
 <p class="desc">활성 설문 중 가장 최근 것이 홈에 표시됩니다.</p>
 
+<form method="get" action="/admin/polls" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/polls" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/polls/new" class="btn btn-primary">+ 새 설문 만들기</a>
+</form>
+
 <table class="list-table">
   <thead><tr><th>ID</th><th>질문</th><th class="num">총 투표</th><th>상태</th><th>생성일</th><th></th></tr></thead>
   <tbody>
-    {% if polls | length == 0 %}<tr><td colspan="6" class="empty">설문이 없습니다.</td></tr>{% endif %}
+    {% if polls | length == 0 %}<tr><td colspan="6" class="empty">{% if q %}검색 결과가 없습니다.{% else %}설문이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in polls %}
     <tr>
       <td>{{ p.id }}</td>
@@ -31,13 +38,7 @@
   </tbody>
 </table>
 
-<h2>새 설문 만들기</h2>
-<form method="post" action="/admin/polls" class="form">
-  {% include "partials/csrf.html" %}
-  <label>질문 <input type="text" name="question" required></label>
-  <label>항목 (한 줄에 하나씩, 2개 이상)
-    <textarea name="items" rows="4" required placeholder="항목 1&#10;항목 2"></textarea>
-  </label>
-  <button type="submit" class="btn btn-primary">생성</button>
-</form>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/polls?q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

@@ -3,11 +3,19 @@
 {% block content %}
 <h1>게시판 관리</h1>
 
+<form method="get" action="/admin/boards" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="이름·주소(slug) 검색">
+  <button type="submit" class="btn">검색</button>
+  {% if q %}<a href="/admin/boards" class="btn btn-sm">초기화</a>{% endif %}
+  <a href="/admin/boards/new" class="btn btn-primary">+ 새 게시판 만들기</a>
+</form>
+
 <table class="list-table">
   <thead>
     <tr><th>ID</th><th>주소(slug)</th><th>이름</th><th>그룹</th><th>스킨</th><th>쓰기 레벨</th><th>부관리자</th><th class="num">글 수</th><th></th></tr>
   </thead>
   <tbody>
+    {% if boards | length == 0 %}<tr><td colspan="9" class="empty">{% if q %}검색 결과가 없습니다.{% else %}게시판이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for b in boards %}
     <tr>
       <td>{{ b.id }}</td>
@@ -31,27 +39,7 @@
   </tbody>
 </table>
 
-<h2>새 게시판 만들기</h2>
-<form method="post" action="/admin/boards" class="form">
-  {% include "partials/csrf.html" %}
-  <label>주소(slug) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
-  <label>이름 <input type="text" name="name" required></label>
-  <label>설명 <input type="text" name="description"></label>
-  <label>그룹
-    <select name="group_id">
-      <option value="">(없음)</option>
-      {% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
-    </select>
-  </label>
-  <label>카테고리 (| 로 구분, 예: 잡담|정보|질문) <input type="text" name="categories"></label>
-  <label>스킨
-    <select name="skin">
-      <option value="list">일반 목록</option>
-      <option value="gallery">갤러리</option>
-      <option value="blog">블로그</option>
-    </select>
-  </label>
-  <p class="desc">권한 레벨·포인트·부관리자는 생성 후 "수정" 화면에서 설정합니다 (기본: 읽기 Lv.1 / 쓰기·댓글 Lv.2).</p>
-  <button type="submit" class="btn btn-primary">생성</button>
-</form>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/boards?q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager.html" %}
 {% endblock content %}

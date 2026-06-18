@@ -1,0 +1,14 @@
+{% extends "admin/base.html" %}
+{% block title %}새 FAQ{% endblock title %}
+{% block content %}
+<h1>새 FAQ</h1>
+<p><a href="/admin/faqs" class="btn btn-sm">← 목록으로</a></p>
+
+<form method="post" action="/admin/faqs/new" class="form">
+  {% include "partials/csrf.html" %}
+  <label>질문 <input type="text" name="question" required></label>
+  <label>답변 <textarea name="answer" rows="4" required></textarea></label>
+  <label>표시 순서 <input type="number" name="sort_order" value="0"></label>
+  <button type="submit" class="btn btn-primary">등록</button>
+</form>
+{% endblock content %}

@@ -1,0 +1,15 @@
+{% extends "admin/base.html" %}
+{% block title %}새 설문 만들기{% endblock title %}
+{% block content %}
+<h1>새 설문 만들기</h1>
+<p><a href="/admin/polls" class="btn btn-sm">← 목록으로</a></p>
+
+<form method="post" action="/admin/polls/new" class="form">
+  {% include "partials/csrf.html" %}
+  <label>질문 <input type="text" name="question" required></label>
+  <label>항목 (한 줄에 하나씩, 2개 이상)
+    <textarea name="items" rows="4" required placeholder="항목 1&#10;항목 2"></textarea>
+  </label>
+  <button type="submit" class="btn btn-primary">생성</button>
+</form>
+{% endblock content %}
