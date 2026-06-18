@@ -153,6 +153,8 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 
 ## 다중 인스턴스 배포 (D-024/D-025)
 
+> 실배포 절차(빌드·`.env`·systemd·nginx 정적 오프로드·백업·용량 튜닝)는 [DEPLOY.md](DEPLOY.md) 참고.
+
 - **세션**: PostgreSQL 공유(D-017) → sticky session 불필요. **업로드**: NFS 마운트(`UPLOAD_DIR` 지정)
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
 - **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard·waf_guard에 적용
