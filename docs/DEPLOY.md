@@ -131,7 +131,7 @@ server { listen 80; server_name board.example.com; return 301 https://$host$requ
 
 1. **정적/업로드 nginx·CDN 오프로드**(§5) — 정적 요청이 앱·DB 풀을 안 쓰게 됨. 이미지 많으면 앞단에 CDN(`/static`·`/uploads`만 캐시; `expires` 헤더를 CDN이 사용).
 2. **`DB_MAX_CONNECTIONS` 상향**(10→25~50) + PostgreSQL 튜닝/인덱스.
-3. **bcrypt를 `spawn_blocking`으로** — 로그인/가입 스파이크에서 런타임 정체 제거(현재 동기 호출).
+3. ~~bcrypt를 `spawn_blocking`으로~~ — **적용됨(D-062)**: 비밀번호 해시/검증을 블로킹 풀로 격리해 인증 스파이크에도 읽기 응답성 유지.
 4. **수평 확장**(아래 §8) — 세션이 PG 공유라 앱 인스턴스를 늘리고 nginx 라운드로빈.
 
 > 자릿수 감각: 소형 VPS 1대로 수백~1,500 동시 접속(등록 수천~2만) 규모는 무난. 정적 오프로드+DB 튜닝으로 중형 1대 수천~1만 동시.

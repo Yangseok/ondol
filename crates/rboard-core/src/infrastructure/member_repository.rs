@@ -39,9 +39,10 @@ impl MemberRepository for SeaOrmMemberRepository {
         email: &str,
         email_verified: bool,
     ) -> anyhow::Result<i64> {
+        let password_hash = crate::pwhash::hash(new.password()).await?;
         let created = users::ActiveModel {
             username: Set(new.username.as_str().to_string()),
-            password_hash: Set(bcrypt::hash(new.password(), bcrypt::DEFAULT_COST)?),
+            password_hash: Set(password_hash),
             nickname: Set(new.nickname.as_str().to_string()),
             email: Set(email.to_string()),
             is_admin: Set(false),
@@ -88,8 +89,8 @@ impl MemberAuthRepository for SeaOrmMemberRepository {
         }))
     }
 
-    fn verify_password(&self, password: &str, hash: &str) -> bool {
-        bcrypt::verify(password, hash).unwrap_or(false)
+    async fn verify_password(&self, password: &str, hash: &str) -> bool {
+        crate::pwhash::verify(password, hash).await
     }
 
     async fn record_login(
@@ -131,8 +132,8 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
             .map(|u| u.password_hash))
     }
 
-    fn verify_password(&self, password: &str, hash: &str) -> bool {
-        bcrypt::verify(password, hash).unwrap_or(false)
+    async fn verify_password(&self, password: &str, hash: &str) -> bool {
+        crate::pwhash::verify(password, hash).await
     }
 
     async fn nickname_taken(&self, nickname: &str, exclude_id: i64) -> anyhow::Result<bool> {
@@ -158,7 +159,7 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
         am.nickname = Set(nickname.to_string());
         am.email = Set(email.to_string());
         if let Some(pw) = new_password {
-            am.password_hash = Set(bcrypt::hash(pw, bcrypt::DEFAULT_COST)?);
+            am.password_hash = Set(crate::pwhash::hash(pw).await?);
         }
         am.update(&self.db).await?;
         Ok(())

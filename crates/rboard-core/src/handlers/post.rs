@@ -520,7 +520,7 @@ pub async fn write(
         None => (
             PostAuthor::Guest {
                 name: input.guest_name.trim().to_string(),
-                password_hash: bcrypt::hash(&input.guest_password, bcrypt::DEFAULT_COST)?,
+                password_hash: crate::pwhash::hash(&input.guest_password).await?,
             },
             format!("{} (손님)", input.guest_name.trim()),
         ),
@@ -1283,7 +1283,7 @@ pub async fn guest_delete(
     // 회원 글이거나 비밀번호 불일치면 거부
     if post.user_id.is_some()
         || post.guest_password.is_empty()
-        || !bcrypt::verify(&form.password, &post.guest_password).unwrap_or(false)
+        || !crate::pwhash::verify(&form.password, &post.guest_password).await
     {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }

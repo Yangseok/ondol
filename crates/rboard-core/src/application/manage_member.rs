@@ -14,7 +14,7 @@ pub trait MemberAccountRepository {
         user_id: i64,
     ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send;
 
-    fn verify_password(&self, password: &str, hash: &str) -> bool;
+    fn verify_password(&self, password: &str, hash: &str) -> impl Future<Output = bool> + Send;
 
     /// 닉네임이 다른 회원에게 이미 쓰이는가
     fn nickname_taken(
@@ -58,7 +58,7 @@ impl<R: MemberAccountRepository> UpdateProfileService<R> {
         let Some(hash) = self.repo.password_hash(req.user_id).await? else {
             return Ok(Err(AccountError::WrongPassword));
         };
-        if !self.repo.verify_password(&req.current_password, &hash) {
+        if !self.repo.verify_password(&req.current_password, &hash).await {
             return Ok(Err(AccountError::WrongPassword));
         }
         // 순서(원 동작 보존): 닉네임 공백 → 중복 → 새 비밀번호 규칙
@@ -99,7 +99,7 @@ impl<R: MemberAccountRepository> WithdrawService<R> {
         let Some(hash) = self.repo.password_hash(user_id).await? else {
             return Ok(Err(AccountError::WrongPassword));
         };
-        if !self.repo.verify_password(password, &hash) {
+        if !self.repo.verify_password(password, &hash).await {
             return Ok(Err(AccountError::WrongPassword));
         }
         match withdraw_decision(grace_days) {
@@ -141,7 +141,7 @@ mod tests {
         async fn password_hash(&self, _id: i64) -> anyhow::Result<Option<String>> {
             Ok(self.hash.clone())
         }
-        fn verify_password(&self, _p: &str, _h: &str) -> bool {
+        async fn verify_password(&self, _p: &str, _h: &str) -> bool {
             self.password_ok
         }
         async fn nickname_taken(&self, _n: &str, _ex: i64) -> anyhow::Result<bool> {

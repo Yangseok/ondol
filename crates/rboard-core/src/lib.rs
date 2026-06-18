@@ -28,6 +28,7 @@ pub mod mail;
 pub mod maintenance;
 pub mod permissions;
 pub mod points;
+pub mod pwhash;
 pub mod security;
 pub mod seo;
 

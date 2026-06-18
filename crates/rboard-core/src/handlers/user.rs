@@ -508,7 +508,7 @@ pub async fn reset_password(
 
     if let Some(target) = users::Entity::find_by_id(reset.user_id).one(&state.db).await? {
         let mut am: users::ActiveModel = target.into();
-        am.password_hash = Set(bcrypt::hash(&form.password, bcrypt::DEFAULT_COST)?);
+        am.password_hash = Set(crate::pwhash::hash(&form.password).await?);
         am.update(&state.db).await?;
     }
     let mut rm: crate::entities::password_resets::ActiveModel = reset.into();

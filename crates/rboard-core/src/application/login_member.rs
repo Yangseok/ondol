@@ -20,7 +20,8 @@ pub trait MemberAuthRepository {
     ) -> impl Future<Output = anyhow::Result<Option<MemberAuthRecord>>> + Send;
 
     /// 비밀번호 검증(bcrypt) — 인프라 책임. 해시 오류는 false로 처리한다.
-    fn verify_password(&self, password: &str, hash: &str) -> bool;
+    /// CPU 무거운 bcrypt는 블로킹 풀에서 수행하므로 async다(이벤트 루프 굶김 방지).
+    fn verify_password(&self, password: &str, hash: &str) -> impl Future<Output = bool> + Send;
 
     /// 마지막 로그인 기록 + 휴면/탈퇴 복원(+ 복원 시 안내 알림).
     fn record_login(
@@ -47,10 +48,10 @@ impl<R: MemberAuthRepository> LoginService<R> {
         ip: &str,
     ) -> anyhow::Result<Result<LoginGrant, LoginError>> {
         let rec = self.repo.find_auth(username).await?;
-        let password_ok = rec
-            .as_ref()
-            .map(|r| self.repo.verify_password(password, &r.password_hash))
-            .unwrap_or(false);
+        let password_ok = match rec.as_ref() {
+            Some(r) => self.repo.verify_password(password, &r.password_hash).await,
+            None => false,
+        };
         let user = rec.map(|r| (r.id, r.state));
         match evaluate_login(user, password_ok) {
             Ok(grant) => {
@@ -87,7 +88,7 @@ mod tests {
                 state: r.state.clone(),
             }))
         }
-        fn verify_password(&self, _password: &str, _hash: &str) -> bool {
+        async fn verify_password(&self, _password: &str, _hash: &str) -> bool {
             self.password_ok
         }
         async fn record_login(&self, uid: i64, _ip: &str, msg: Option<&str>) -> anyhow::Result<()> {

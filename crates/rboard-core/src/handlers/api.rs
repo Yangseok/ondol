@@ -247,7 +247,7 @@ async fn token_client_credentials(state: &AppState, form: &TokenForm) -> Respons
     if !active {
         return err_json(StatusCode::FORBIDDEN, "client_disabled", "정지된 앱입니다.");
     }
-    if !secret_ok(secret, &secret_hash, secret_prev.as_deref()) {
+    if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
         return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트 인증에 실패했습니다.");
     }
     // app 모드면 쓰기·주문 스코프도 앱 토큰으로 가능, 아니면 읽기 스코프만.
@@ -279,9 +279,14 @@ async fn token_client_credentials(state: &AppState, form: &TokenForm) -> Respons
     Json(json!({ "access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": scope_str })).into_response()
 }
 
-fn secret_ok(secret: &str, hash: &str, prev: Option<&str>) -> bool {
-    bcrypt::verify(secret, hash).unwrap_or(false)
-        || prev.map(|h| bcrypt::verify(secret, h).unwrap_or(false)).unwrap_or(false)
+async fn secret_ok(secret: &str, hash: &str, prev: Option<&str>) -> bool {
+    if crate::pwhash::verify(secret, hash).await {
+        return true;
+    }
+    match prev {
+        Some(h) => crate::pwhash::verify(secret, h).await,
+        None => false,
+    }
 }
 
 /// 사용자 위임(authorization_code): 동의 화면에서 발급된 코드 → 사용자 토큰 + refresh.
@@ -332,7 +337,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
         let Some(secret) = form.client_secret.as_deref() else {
             return err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_secret이 필요합니다.");
         };
-        if !secret_ok(secret, &secret_hash, secret_prev.as_deref()) {
+        if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
             return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트 인증에 실패했습니다.");
         }
     }
@@ -948,7 +953,7 @@ pub async fn developer_create(
     let pending: Vec<&str> = form.scopes.iter().map(String::as_str).filter(|s| WRITE_SCOPES.contains(s)).collect();
     let client_id = rand_token("rbc");
     let secret = rand_token("rbs");
-    let Ok(hash) = bcrypt::hash(&secret, bcrypt::DEFAULT_COST) else {
+    let Ok(hash) = crate::pwhash::hash(&secret).await else {
         return developer_render(&state, &session, &user, Some("앱 생성 중 오류가 발생했습니다."), None).await;
     };
     sqlx::query(
@@ -1006,7 +1011,7 @@ pub async fn developer_rotate(
         return Ok(Redirect::to("/developer/apps").into_response());
     };
     let secret = rand_token("rbs");
-    let Ok(hash) = bcrypt::hash(&secret, bcrypt::DEFAULT_COST) else {
+    let Ok(hash) = crate::pwhash::hash(&secret).await else {
         return developer_render(&state, &session, &user, Some("재발급 중 오류가 발생했습니다."), None).await;
     };
     sqlx::query("UPDATE api_clients SET secret_hash = $1, secret_hash_prev = $2 WHERE id = $3")

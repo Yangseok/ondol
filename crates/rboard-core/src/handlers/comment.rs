@@ -88,7 +88,7 @@ pub async fn create(
         None => (
             CommentAuthor::Guest {
                 name: form.guest_name.trim().to_string(),
-                password_hash: bcrypt::hash(&form.guest_password, bcrypt::DEFAULT_COST)?,
+                password_hash: crate::pwhash::hash(&form.guest_password).await?,
             },
             format!("{} (손님)", form.guest_name.trim()),
         ),

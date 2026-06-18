@@ -69,6 +69,7 @@ src/
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
+  pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
   security.rs      CSRF·IP가드·캡차 + WAF(waf_guard/RateLimiter, D-040) 미들웨어 (D-016/D-021)
                    + LoginThrottle((IP,아이디)별 로그인 실패 잠금, D-059)
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
