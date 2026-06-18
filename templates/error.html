@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{{ code }} · {{ title }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="error-page">
+    <div class="error-code">{{ code }}</div>
+    <h1 class="error-title">{{ title }}</h1>
+    <p class="error-msg">{{ message }}</p>
+    <p class="error-actions">
+      <a href="/" class="btn btn-primary">홈으로</a>
+      <a href="javascript:history.back()" class="btn">이전 페이지</a>
+    </p>
+  </div>
+</body>
+</html>

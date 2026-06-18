@@ -401,6 +401,13 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .wiki-page-list { margin: 0; padding-left: 18px; max-height: 70vh; overflow: auto; }
 .wiki-page-list li { margin: 5px 0; }
 .wiki-tools { display: flex; gap: 10px 16px; flex-wrap: wrap; align-items: center; }
+/* ── 에러 페이지 (404/500/503 등) ── */
+.error-page { max-width: 560px; margin: 12vh auto; padding: 0 24px; text-align: center; }
+.error-code { font-size: 84px; font-weight: 800; line-height: 1; letter-spacing: -.03em; color: var(--c-primary); }
+.error-title { font-size: 22px; font-weight: 700; margin: 12px 0 6px; }
+.error-msg { color: var(--c-muted); margin: 0 0 22px; }
+.error-actions { display: flex; gap: 8px; justify-content: center; }
+
 /* 재사용 검색 바 (위키/상점 등 공개 검색 입력) */
 .wiki-search, .search-bar { display: flex; gap: 8px; }
 .wiki-search input, .search-bar input { width: 220px; max-width: 100%; padding: 8px 12px; font-size: 14px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); color: var(--c-text); }

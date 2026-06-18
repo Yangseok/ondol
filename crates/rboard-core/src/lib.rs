@@ -305,7 +305,9 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .route("/api/v1/shop/orders", post(handlers::api::create_order))
         .route("/api/v1/shop/orders/{id}", get(handlers::api::order_view))
         .route("/api/v1/search", get(handlers::api::search))
-        .layer(axum::middleware::from_fn_with_state(
+        // route_layer: 미들웨어를 **매칭된 라우트에만** 적용 — 매칭 안 된 경로(fallback)는
+        // 통과시켜, /ss 같은 없는 페이지가 API 토큰 검사를 거치지 않고 404로 가게 한다.
+        .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             handlers::api::require_api,
         ));
@@ -320,6 +322,10 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .merge(api_v1)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
+        // 매칭되는 라우트가 없으면 404 (웹=HTML 페이지 / API=JSON)
+        .fallback(handlers::not_found)
+        // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::error_page))
         // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))

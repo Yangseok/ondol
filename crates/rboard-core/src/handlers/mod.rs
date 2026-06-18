@@ -227,6 +227,101 @@ pub fn render(state: &AppState, template: &str, ctx: &Context) -> Result<axum::r
     Ok(axum::response::Html(state.tera.render(template, ctx)?))
 }
 
+// ── 에러 페이지 / 예외 처리 ──────────────────────────────
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Response};
+
+/// 상태코드 → 사람이 읽기 좋은 제목.
+fn status_title(code: StatusCode) -> &'static str {
+    match code {
+        StatusCode::NOT_FOUND => "페이지를 찾을 수 없습니다",
+        StatusCode::FORBIDDEN => "접근할 수 없습니다",
+        StatusCode::UNAUTHORIZED => "로그인이 필요합니다",
+        StatusCode::BAD_REQUEST => "잘못된 요청입니다",
+        StatusCode::TOO_MANY_REQUESTS => "요청이 너무 많습니다",
+        StatusCode::SERVICE_UNAVAILABLE => "서비스를 일시적으로 사용할 수 없습니다",
+        _ if code.is_server_error() => "서버 오류가 발생했습니다",
+        _ => "오류가 발생했습니다",
+    }
+}
+
+/// 자기완결 에러 페이지 HTML — DB/세션에 의존하지 않으므로 500/503에서도 안전하게 렌더된다.
+fn error_page_html(state: &AppState, code: StatusCode, message: &str) -> Response {
+    let title = status_title(code);
+    let msg = if message.trim().is_empty() { title } else { message.trim() };
+    let mut ctx = Context::new();
+    ctx.insert("code", &code.as_u16());
+    ctx.insert("title", title);
+    ctx.insert("message", msg);
+    match state.tera.render("error.html", &ctx) {
+        Ok(html) => (code, Html(html)).into_response(),
+        // 템플릿 렌더마저 실패하면 최소 HTML로 폴백
+        Err(_) => (
+            code,
+            Html(format!("<!doctype html><meta charset=utf-8><h1>{} {}</h1>", code.as_u16(), title)),
+        )
+            .into_response(),
+    }
+}
+
+/// 매칭되는 라우트가 없을 때(404). `/api/*`는 JSON, 그 외는 HTML 에러 페이지.
+pub async fn not_found(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    uri: axum::http::Uri,
+) -> Response {
+    if uri.path().starts_with("/api/") {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "error": { "code": "not_found", "message": "존재하지 않는 엔드포인트입니다." }
+            })),
+        )
+            .into_response();
+    }
+    error_page_html(&state, StatusCode::NOT_FOUND, "요청하신 페이지가 존재하지 않습니다.")
+}
+
+/// 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환하는 미들웨어(웹 한정).
+/// `/api`·`/static`·`/uploads`, 이미 HTML인 응답, HTML을 원치 않는 클라이언트는 그대로 통과시킨다.
+pub async fn error_page(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::http::header;
+    let path = request.uri().path().to_string();
+    let skip_path = path.starts_with("/api/")
+        || path.starts_with("/static")
+        || path.starts_with("/uploads");
+    let wants_html = request
+        .headers()
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|a| a.contains("text/html") || a.contains("*/*"))
+        .unwrap_or(true);
+
+    let res = next.run(request).await;
+    let code = res.status();
+    if skip_path || !wants_html || !(code.is_client_error() || code.is_server_error()) {
+        return res;
+    }
+    // 핸들러가 이미 HTML(에러 화면 포함)을 렌더했다면 건드리지 않는다
+    let is_html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|c| c.contains("text/html"))
+        .unwrap_or(false);
+    if is_html {
+        return res;
+    }
+    // 평문 안전 메시지(AppError가 실은 message)를 꺼내 에러 페이지에 표시
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let msg = String::from_utf8_lossy(&bytes).to_string();
+    error_page_html(&state, parts.status, &msg)
+}
+
 // ----- 관리자 목록 공통 페이지네이션 (D-043) -----
 
 /// 관리자 목록 1쪽당 항목 수

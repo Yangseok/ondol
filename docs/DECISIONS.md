@@ -653,6 +653,18 @@
   - **로그인 무차별 대입 완화** — `security::LoginThrottle`(인메모리, AppState 주입): **(IP, 아이디) 쌍**별 실패 5회 누적 시 15분 잠금(올바른 비밀번호여도 거부), 성공 시 즉시 해제. 키를 좁혀 계정 전체 잠금 DoS 회피. WAF 정리 워커가 만료 항목 함께 청소. 단위 +1, 통합 +1.
   - **토큰 평문 보관 제거** — 비밀번호 재설정/이메일 인증 토큰을 **DB에 sha256 해시로 저장**(원본은 메일로만, 조회 시 해시 비교). DB 유출 시 토큰 재사용 차단. (생성은 여전히 UUIDv4 CSPRNG·만료·단회용.)
 
+## D-060: 라우팅 경계 정리 + 친절한 에러 페이지(404/5xx)
+
+- **날짜**: 2026-06-18
+- **배경**: 없는 경로(`/ss`)에 접속하면 `{"error":{"code":"invalid_token"...}}` JSON이 떴다. `/api/v1/*`의 `require_api`(Bearer 토큰) 미들웨어를 `.layer()`로 걸어 **매칭 안 된 경로(fallback)까지** 인증을 거친 탓. 또 미존재 페이지·서버 오류에 대한 사용자용 에러 화면이 없었다(평문 응답).
+- **결정**:
+  - **`route_layer`로 경계 고정**: `api_v1`의 `require_api`를 `.layer()`→`.route_layer()`로 변경 — 미들웨어가 **매칭된 `/api/v1/*` 라우트에만** 적용되고, 매칭 안 된 경로는 통과해 공통 fallback으로 간다. (API 주소에서만 API 인증·동작.)
+  - **공통 404 fallback**(`handlers::not_found`): `/api/*`는 JSON(`{"error":{"code":"not_found"...}}`), 그 외는 HTML 에러 페이지.
+  - **에러 페이지 미들웨어**(`handlers::error_page`, 라우터/fallback 바로 바깥=최내곽 레이어): 4xx/5xx 응답을 **웹 한정**으로 친절한 HTML 페이지(`templates/error.html`)로 변환. `/api`·`/static`·`/uploads`, 이미 HTML인 응답, `Accept`에 `text/html` 없는 클라이언트는 미변환(스킵). 평문 안전 메시지(AppError가 실은 `message`)를 페이지에 표시.
+  - **에러 템플릿은 자기완결**(`base.html` 미상속): 메뉴/테마/세션·DB 컨텍스트 없이 `/static/style.css`만 링크 — 500/503(예: DB 다운)에서도 안전하게 렌더된다. 코드·제목·메시지만 받는 범용 페이지라 404/403/500/503/429 등 모두 처리.
+- **검증**: 통합 +2(없는 웹 경로→HTML 404·`invalid_token` 아님 / 없는 API 경로→JSON 404). 기존 `rejects_missing_token`(매칭 라우트의 401)·전 슬라이스 그린(단위 148).
+- **대안**: `AppError::into_response`에서 HTML 렌더 — 요청 경로를 몰라 API/웹 분기가 불가(JSON 클라이언트에 HTML이 샘). 미들웨어가 경로·Accept를 보고 분기하는 것이 깔끔. 에러 템플릿을 `base.html` 상속 — DB/세션 의존이라 장애 시 에러 페이지마저 실패할 위험으로 자기완결 채택.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

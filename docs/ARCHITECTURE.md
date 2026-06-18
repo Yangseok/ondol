@@ -38,7 +38,9 @@
   → SessionManagerLayer (tower-sessions, D-017)
   → visitor_track  접속 통계 (D-029)
   → csrf_protect   POST 토큰 검사 (D-016)
+  → error_page     4xx/5xx 응답을 친절한 HTML 페이지로 변환(웹 한정, D-060)
   → handler (src/handlers/*)
+      └ 매칭 라우트 없음 → fallback not_found (웹=HTML 404 / API=JSON 404, D-060)
       ├─ auth::current_user(db, session)      세션의 user_id → CurrentUser
       ├─ handlers::page_context(state, user)  공통 컨텍스트: user/메뉴/테마/알림배지
       ├─ SeaORM (state.db)    단순 CRUD

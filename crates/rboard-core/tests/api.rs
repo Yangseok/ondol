@@ -62,6 +62,26 @@ async fn client_credentials_and_read() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unknown_web_path_returns_html_404_not_api_error() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 없는 웹 경로는 API 토큰 검사를 거치지 않고 친절한 404 HTML 페이지여야 한다
+    let res = app.get("/ss").await;
+    assert_eq!(res.status(), 404);
+    let body = res.text().await.unwrap();
+    assert!(!body.contains("invalid_token"), "없는 웹 경로가 API 인증을 거치면 안 됨");
+    assert!(body.contains("페이지를 찾을 수 없습니다"), "HTML 404 에러 페이지여야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unknown_api_path_returns_json_404() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+    let res = c.get(format!("{}/api/v1/does-not-exist", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 404);
+    assert!(res.text().await.unwrap().contains("not_found"), "API 미존재 경로는 JSON 404");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rejects_missing_token_and_wrong_scope() {
     let Some(app) = TestApp::spawn().await else { return };
     let c = new_client();
