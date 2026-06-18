@@ -7,7 +7,7 @@
   {% if user %}<a href="/shop/orders" class="btn">📦 주문 내역</a>{% endif %}
 </p>
 
-<form method="get" action="/shop" class="inline" style="margin-bottom:8px">
+<form method="get" action="/shop" class="search-bar" style="margin-bottom:8px">
   {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
   <input type="text" name="q" value="{{ q }}" placeholder="상품명 검색">
   <button type="submit" class="btn btn-sm">검색</button>
