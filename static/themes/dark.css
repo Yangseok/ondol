@@ -19,10 +19,12 @@
   --c-thead: var(--c-surface-2);
   --c-btn: var(--c-surface);
   --c-btn-border: #384361;
-  --shadow-sm: 0 1px 2px rgba(0,0,0,.4);
-  --shadow: 0 8px 24px rgba(0,0,0,.45);
+  /* 플랫 정합 (D-063) — 카드/버튼 보더 기반, 드롭다운/모달만 리프트 */
+  --shadow-sm: none;
+  --shadow: none;
   --shadow-lg: 0 18px 44px rgba(0,0,0,.55);
   --ring: 0 0 0 3px rgba(129,140,248,.35);
+  --ring-input: 0 0 0 3px rgba(129,140,248,.30);
 }
 .error { background: #2a1a1c; border-color: #4b2326; color: #fca5a5; }
 .success { background: #142a20; border-color: #1f4533; color: #6ee7b7; }

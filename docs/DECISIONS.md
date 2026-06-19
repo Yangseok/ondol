@@ -692,7 +692,7 @@
 - **배경**: 사용자가 받아둔 디자인 가이드(`docs/DESIGN.md`, Cohere 분석)가 마음에 들어 그 언어로 재구성. 화이트 캔버스 + 니어블랙/딥그린, 플랫(보더 기반), pill CTA, 디스플레이/본문/모노 타입 분할, 코럴 분류 칩. 평가용 목업(`docs/design-preview/`) 승인 후 마이그레이션.
 - **결정(전략)**: **클래스 이름 불변, 토큰값+소수 컴포넌트 규칙만 교체** — 전 화면이 템플릿 수정 없이 전환(D-051 토큰 시스템 활용). D-051을 잇는 디자인 시스템 갱신.
   - **Phase 1(이번, 파운데이션)**: `:root` 토큰 재매핑(캔버스 화이트, primary 니어블랙 `#17171c`, 텍스트 ink, 헤어라인 보더) + 신규 토큰(coral/green/navy/stone/pale-green/blue/form-focus, 라운드 xs/sm/md/lg) + **그림자 토큰→none(플랫)**(드롭다운/모달용 `--shadow-lg`만 유지). 웹폰트(Space Grotesk/Inter/Space Mono) `base.html` 로드 + 폰트 토큰(한글 Pretendard 폴백). 타이포(헤딩=디스플레이·경량 400~500·타이트), 버튼(니어블랙 pill·플랫, danger 아웃라인), 칩·태그·badge(코럴/페일그린), 테이블 헤더(모노 대문자), 입력 포커스(보라 `--c-form-focus`), weight 800 잔재 경량화.
-  - **Phase 2(예정)**: 템플릿 손질 — 홈 딥그린 CTA 밴드·모노 kicker·다크 푸터·상단 announcement bar(선택), dark/forest 테마 정합(현재는 자체 `--c-*` 오버라이드라 동작은 유지).
+  - **Phase 2(완료)**: 템플릿 손질 — 홈 비로그인 **딥그린 가입 CTA 밴드** + **모노 kicker** 라벨, **다크 푸터 밴드**(전역 CSS, 테마 무관 고정 니어블랙 — dark 테마의 `--c-ink`가 밝아 깨지는 것 회피), `.band`/`.mono-label`/`.btn-on-dark` 클래스 추가. dark/forest 테마는 신규 accent 토큰을 `:root`에서 상속 + 그림자 평면화(`--shadow-sm/--shadow→none`)로 정합. 테마 primary 정체성(indigo/green)은 유지(near-black로 바꾸면 `.admin-header` 등 #fff-on-primary 가정이 깨져 보류). 상단 announcement bar는 콘텐츠/해제 로직 필요해 보류.
 - **검증**: CSS/폰트 변경이라 로직·템플릿 구조 무변경 → 전 슬라이스(18 바이너리) 그린, `cargo build` 클린. 시각 확인은 `?v=asset_version` 캐시버스트로 즉시 반영.
 - **대안**: 새 "editorial" 테마로 비파괴 추가 — 사용자가 이 방향으로 전면 전환 원해 default 자체를 갱신(테마 시스템은 유지). 클래스 리네이밍 — 수십 템플릿 수정 필요해 기각(인플레이스 리스타일).
 - **참고/제약**: Cohere 정품 폰트는 번들 불가·한글 미지원 → 폴백(Space Grotesk/Inter/Space Mono)+Pretendard. 마케팅 전용 컴포넌트(히어로/에이전트콘솔/뉴스레터)는 언어만 차용. 웹폰트는 Google Fonts CDN(오프라인 시 시스템 폴백).
