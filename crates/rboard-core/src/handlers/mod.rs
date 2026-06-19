@@ -113,6 +113,9 @@ pub struct SiteInfo {
     /// 검색엔진 사이트 인증 메타 (D-041) — 비면 렌더 안 함
     pub google_verification: String,
     pub naver_verification: String,
+    /// 상단 공지 바 (D-063) — 비면 렌더 안 함
+    pub announce: String,
+    pub announce_link: String,
 }
 
 /// 모든 페이지 공통 컨텍스트: 현재 사용자, 메뉴, 테마, 알림 수, CSRF 토큰
@@ -195,6 +198,8 @@ pub async fn page_context(
         theme: get("theme", "default"),
         google_verification: get("google_site_verification", ""),
         naver_verification: get("naver_site_verification", ""),
+        announce: get("announce_text", ""),
+        announce_link: get("announce_link", ""),
     };
     ctx.insert("theme", &site.theme);
     ctx.insert("site", &site);

@@ -10,9 +10,11 @@
   --c-border-light: #232c42;
   --c-header: #131a28;
   --c-header-text: #b3bdce;
-  --c-primary: #818cf8;
-  --c-primary-dark: #6366f1;
+  /* 에디토리얼 다크 CTA: 니어화이트 채움 + 다크 글자 (D-063) */
+  --c-primary: #f1f1f6;
+  --c-primary-dark: #d9dae2;
   --c-primary-soft: #232a45;
+  --c-on-primary: #17171c;
   --c-danger: #f87171;
   --c-danger-dark: #ef4444;
   --c-success: #34d399;

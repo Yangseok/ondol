@@ -36,6 +36,16 @@
   {% block head %}{% endblock head %}
 </head>
 <body>
+{% if site.announce %}
+<div class="announce" id="announce-bar" data-msg="{{ site.announce }}">
+  <span>{{ site.announce }}{% if site.announce_link %} <a href="{{ site.announce_link }}">자세히 →</a>{% endif %}</span>
+  <button type="button" class="announce-close" onclick="dismissAnnounce()" aria-label="공지 닫기">×</button>
+</div>
+<script>
+(function(){var b=document.getElementById('announce-bar');if(b&&localStorage.getItem('announce_dismissed')===b.dataset.msg)b.style.display='none';})();
+function dismissAnnounce(){var b=document.getElementById('announce-bar');try{localStorage.setItem('announce_dismissed',b.dataset.msg);}catch(e){}b.style.display='none';}
+</script>
+{% endif %}
 {% block header %}
 <header class="site-header">
   <div class="container header-inner">

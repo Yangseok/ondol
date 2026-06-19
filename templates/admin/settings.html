@@ -8,6 +8,8 @@
   <label>사이트 이름 <input type="text" name="site_name" required value="{{ site.name }}"></label>
   <label>사이트 설명 (메타 태그) <input type="text" name="site_description" value="{{ site.description }}"></label>
   <label>푸터 문구 <input type="text" name="footer_text" value="{{ site.footer }}"></label>
+  <label>상단 공지 바 문구 (비우면 숨김) <input type="text" name="announce_text" value="{{ op_announce_text }}" placeholder="예: 새 위키 기능이 추가되었습니다"></label>
+  <label>공지 바 링크 (선택) <input type="text" name="announce_link" value="{{ op_announce_link }}" placeholder="예: /wiki"></label>
   <label>테마
     <select name="theme">
       {% for t in themes %}

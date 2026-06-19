@@ -37,6 +37,37 @@ async fn settings_update_changes_site_name() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn announce_bar_shows_and_hides() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let _g = GATE.lock().await;
+    let admin = app.register_admin().await;
+    let msg = format!("공지테스트{}", uniq());
+
+    // 설정 폼으로 공지 문구 저장 → 홈에 공지 바 노출
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/settings",
+            "/admin/settings",
+            &[
+                ("theme", "default"),
+                ("site_name", "rBoard"),
+                ("write_interval_sec", "0"),
+                ("announce_text", msg.as_str()),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let home = app.get_text("/").await;
+    assert!(home.contains(&msg), "공지 문구가 화면에 노출");
+    assert!(home.contains("announce-bar"), "공지 바 요소가 렌더");
+
+    // 문구 비우면 숨김
+    app.set_setting("announce_text", "").await;
+    assert!(!app.get_text("/").await.contains("announce-bar"), "공지 비우면 숨김");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn banned_word_blocks_post() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;

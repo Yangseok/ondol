@@ -199,6 +199,11 @@ pub struct SettingsForm {
     pub promotion_allow_demote: Option<String>,
     #[serde(default)]
     pub promotion_bonus_point: String,
+    /// 상단 공지 바 (D-063)
+    #[serde(default)]
+    pub announce_text: String,
+    #[serde(default)]
+    pub announce_link: String,
 }
 
 pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
@@ -1280,6 +1285,9 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
     // 자동 등업 (D-058)
     ctx.insert("op_promo_demote", &(super::setting_value(&state, "promotion_allow_demote", "0").await? == "1"));
     ctx.insert("op_promo_bonus", &super::setting_value(&state, "promotion_bonus_point", "0").await?);
+    // 상단 공지 바 (D-063)
+    ctx.insert("op_announce_text", &super::setting_value(&state, "announce_text", "").await?);
+    ctx.insert("op_announce_link", &super::setting_value(&state, "announce_link", "").await?);
     Ok(render(&state, "admin/settings.html", &ctx)?.into_response())
 }
 
@@ -1356,6 +1364,9 @@ pub async fn settings_update(
     upsert(&state, "promotion_allow_demote", if form.promotion_allow_demote.is_some() { "1" } else { "0" }).await?;
     let bonus = form.promotion_bonus_point.trim().parse::<i64>().unwrap_or(0).max(0);
     upsert(&state, "promotion_bonus_point", &bonus.to_string()).await?;
+    // 상단 공지 바 (D-063)
+    upsert(&state, "announce_text", form.announce_text.trim()).await?;
+    upsert(&state, "announce_link", form.announce_link.trim()).await?;
     Ok(Redirect::to("/admin/settings"))
 }
 
