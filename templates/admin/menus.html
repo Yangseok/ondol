@@ -13,7 +13,7 @@
 
 <table class="list-table">
   <thead>
-    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=menu-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>링크(URL)</th><th>상위 메뉴</th><th class="num">순서</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=menu-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>링크(URL)</th><th>상위 메뉴</th><th class="menu-order">순서</th><th></th></tr>
   </thead>
   <tbody>
     {% if menu_list | length == 0 %}
@@ -32,10 +32,10 @@
           {% for p in top_menus %}{% if p.id != m.id %}<option value="{{ p.id }}" {% if m.parent_id == p.id %}selected{% endif %}>{{ p.title }}</option>{% endif %}{% endfor %}
         </select>
       </td>
-      <td class="num">
+      <td class="menu-order">
         <form method="post" action="/admin/menus/{{ m.id }}/move/up" class="inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm" title="위로">↑</button></form>
         <form method="post" action="/admin/menus/{{ m.id }}/move/down" class="inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm" title="아래로">↓</button></form>
-        <input type="number" name="sort_order" value="{{ m.sort_order }}" form="menu-{{ m.id }}" style="width:52px">
+        <input type="number" name="sort_order" value="{{ m.sort_order }}" form="menu-{{ m.id }}">
       </td>
       <td>
         <form method="post" action="/admin/menus/{{ m.id }}/edit" id="menu-{{ m.id }}" class="inline">

@@ -523,6 +523,11 @@ ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix
 
 /* 관리 메뉴 트리 행 (D-050) */
 .list-table tr.menu-child td { background: var(--c-surface-2); }
+/* 메뉴 순서 칸: ↑/↓ 버튼 + 숫자 입력을 한 줄로(.num의 width:64px 줄바꿈 방지) */
+.list-table td.menu-order { white-space: nowrap; }
+.list-table td.menu-order form { margin: 0; }
+.list-table td.menu-order .btn-sm { padding: 4px 9px; }
+.list-table td.menu-order input[type="number"] { width: 48px; margin-top: 0; vertical-align: middle; }
 .muted { color: var(--c-muted); }
 
 /* ── 관리자 헤더(브랜드 + 카테고리 드롭다운 메뉴 + 계정) 한 줄 통합 (D-052) ── */
