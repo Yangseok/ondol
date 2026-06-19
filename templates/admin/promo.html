@@ -15,12 +15,18 @@
   {% if pq %}<a href="/admin/promo?bq={{ bq_enc }}&bp={{ bp }}" class="btn btn-sm">초기화</a>{% endif %}
   <a href="/admin/promo/popup/new" class="btn btn-primary">+ 새 팝업</a>
 </form>
+<form method="post" action="/admin/promo/popup/bulk-delete" id="popup-bulk-del" style="margin:10px 0"
+      onsubmit="return confirm('선택한 팝업을 삭제하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
 <table class="list-table">
-  <thead><tr><th>ID</th><th>제목</th><th>상태</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=popup-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>상태</th><th></th></tr></thead>
   <tbody>
-    {% if popup_list | length == 0 %}<tr><td colspan="4" class="empty">{% if pq %}검색 결과가 없습니다.{% else %}팝업이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if popup_list | length == 0 %}<tr><td colspan="5" class="empty">{% if pq %}검색 결과가 없습니다.{% else %}팝업이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in popup_list %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="popup-bulk-del" aria-label="선택"></td>
       <td>{{ p.id }}</td>
       <td>{{ p.title }}</td>
       <td>{% if p.is_active %}<span class="badge">활성</span>{% else %}중지{% endif %}</td>
@@ -52,12 +58,18 @@
   {% if bq %}<a href="/admin/promo?pq={{ pq_enc }}&pp={{ pp }}" class="btn btn-sm">초기화</a>{% endif %}
   <a href="/admin/promo/banner/new" class="btn btn-primary">+ 새 배너</a>
 </form>
+<form method="post" action="/admin/promo/banner/bulk-delete" id="banner-bulk-del" style="margin:10px 0"
+      onsubmit="return confirm('선택한 배너를 삭제하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
 <table class="list-table">
-  <thead><tr><th>ID</th><th>제목</th><th>이미지</th><th>링크</th><th class="num">순서</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=banner-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>이미지</th><th>링크</th><th class="num">순서</th><th></th></tr></thead>
   <tbody>
-    {% if banner_list | length == 0 %}<tr><td colspan="6" class="empty">{% if bq %}검색 결과가 없습니다.{% else %}배너가 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if banner_list | length == 0 %}<tr><td colspan="7" class="empty">{% if bq %}검색 결과가 없습니다.{% else %}배너가 없습니다.{% endif %}</td></tr>{% endif %}
     {% for b in banner_list %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ b.id }}" form="banner-bulk-del" aria-label="선택"></td>
       <td>{{ b.id }}</td>
       <td>{{ b.title }}</td>
       <td><img src="{{ b.image_url }}" alt="" style="height:32px"></td>

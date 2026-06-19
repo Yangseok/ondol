@@ -474,6 +474,7 @@ fn core_router() -> Router<AppState> {
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
         // 상점 관리 (D-032)
+        .route("/admin/shop/products/bulk-delete", post(handlers::admin::shop_products_bulk_delete))
         .route("/admin/shop/products", get(handlers::admin::shop_products))
         .route(
             "/admin/shop/products/new",
@@ -541,6 +542,7 @@ fn core_router() -> Router<AppState> {
             get(handlers::admin::page_edit_form).post(handlers::admin::page_edit),
         )
         .route("/admin/pages/{id}/delete", post(handlers::admin::page_delete))
+        .route("/admin/pages/bulk-delete", post(handlers::admin::pages_bulk_delete))
         .route("/admin/faqs", get(handlers::admin::faqs_list))
         .route(
             "/admin/faqs/new",
@@ -551,11 +553,13 @@ fn core_router() -> Router<AppState> {
             get(handlers::admin::faq_edit_form).post(handlers::admin::faq_edit),
         )
         .route("/admin/faqs/{id}/delete", post(handlers::admin::faq_delete))
+        .route("/admin/faqs/bulk-delete", post(handlers::admin::faqs_bulk_delete))
         .route("/admin/polls", get(handlers::admin::polls_list))
         .route(
             "/admin/polls/new",
             get(handlers::admin::poll_new_form).post(handlers::admin::poll_create),
         )
+        .route("/admin/polls/bulk-delete", post(handlers::admin::polls_bulk_delete))
         .route("/admin/polls/{id}/toggle", post(handlers::admin::poll_toggle))
         .route("/admin/polls/{id}/delete", post(handlers::admin::poll_delete))
         .route("/admin/promo", get(handlers::admin::promo_list))
@@ -565,11 +569,13 @@ fn core_router() -> Router<AppState> {
         )
         .route("/admin/promo/popup/{id}/toggle", post(handlers::admin::popup_toggle))
         .route("/admin/promo/popup/{id}/delete", post(handlers::admin::popup_delete))
+        .route("/admin/promo/popup/bulk-delete", post(handlers::admin::popups_bulk_delete))
         .route(
             "/admin/promo/banner/new",
             get(handlers::admin::banner_new_form).post(handlers::admin::banner_create),
         )
         .route("/admin/promo/banner/{id}/delete", post(handlers::admin::banner_delete))
+        .route("/admin/promo/banner/bulk-delete", post(handlers::admin::banners_bulk_delete))
         .route(
             "/admin/posts",
             get(handlers::admin::posts_manage).post(handlers::admin::posts_bulk_delete),

@@ -11,12 +11,19 @@
   <a href="/admin/polls/new" class="btn btn-primary">+ 새 설문 만들기</a>
 </form>
 
+<form method="post" action="/admin/polls/bulk-delete" id="poll-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 설문과 투표 기록이 삭제됩니다. 계속하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
-  <thead><tr><th>ID</th><th>질문</th><th class="num">총 투표</th><th>상태</th><th>생성일</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=poll-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>질문</th><th class="num">총 투표</th><th>상태</th><th>생성일</th><th></th></tr></thead>
   <tbody>
-    {% if polls | length == 0 %}<tr><td colspan="6" class="empty">{% if q %}검색 결과가 없습니다.{% else %}설문이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if polls | length == 0 %}<tr><td colspan="7" class="empty">{% if q %}검색 결과가 없습니다.{% else %}설문이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in polls %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="poll-bulk-del" aria-label="선택"></td>
       <td>{{ p.id }}</td>
       <td>{{ p.question }}</td>
       <td class="num">{{ p.total_votes }}</td>

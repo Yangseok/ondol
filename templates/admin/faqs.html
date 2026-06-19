@@ -11,12 +11,19 @@
   <a href="/admin/faqs/new" class="btn btn-primary">+ 새 FAQ</a>
 </form>
 
+<form method="post" action="/admin/faqs/bulk-delete" id="faq-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 FAQ를 삭제하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
-  <thead><tr><th>ID</th><th>질문</th><th class="num">순서</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=faq-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>질문</th><th class="num">순서</th><th></th></tr></thead>
   <tbody>
-    {% if faqs | length == 0 %}<tr><td colspan="4" class="empty">{% if q %}검색 결과가 없습니다.{% else %}FAQ가 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if faqs | length == 0 %}<tr><td colspan="5" class="empty">{% if q %}검색 결과가 없습니다.{% else %}FAQ가 없습니다.{% endif %}</td></tr>{% endif %}
     {% for f in faqs %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ f.id }}" form="faq-bulk-del" aria-label="선택"></td>
       <td>{{ f.id }}</td>
       <td>{{ f.question }}</td>
       <td class="num">{{ f.sort_order }}</td>

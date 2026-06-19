@@ -941,6 +941,134 @@ pub async fn menus_bulk_delete(
     Ok(Redirect::to("/admin/menus"))
 }
 
+/// 체크박스 일괄 삭제 공용 폼 (ids 다중값)
+#[derive(Deserialize)]
+pub struct IdsForm {
+    #[serde(default)]
+    pub ids: Vec<i64>,
+}
+
+/// POST /admin/faqs/bulk-delete
+pub async fn faqs_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::entities::faqs::Entity::delete_many()
+            .filter(crate::entities::faqs::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/faqs"))
+}
+
+/// POST /admin/pages/bulk-delete
+pub async fn pages_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        pages::Entity::delete_many()
+            .filter(pages::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/pages"))
+}
+
+/// POST /admin/polls/bulk-delete (poll_items/poll_votes는 FK CASCADE)
+pub async fn polls_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::entities::polls::Entity::delete_many()
+            .filter(crate::entities::polls::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/polls"))
+}
+
+/// POST /admin/promo/popup/bulk-delete
+pub async fn popups_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::entities::popups::Entity::delete_many()
+            .filter(crate::entities::popups::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/promo"))
+}
+
+/// POST /admin/promo/banner/bulk-delete
+pub async fn banners_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::entities::banners::Entity::delete_many()
+            .filter(crate::entities::banners::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/promo"))
+}
+
+/// POST /admin/shop/products/bulk-delete (이미지 파일 정리 — 개별 삭제와 동일)
+pub async fn shop_products_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        let images: Vec<(String,)> =
+            sqlx::query_as("SELECT image FROM shop_products WHERE id = ANY($1)")
+                .bind(&form.ids)
+                .fetch_all(&state.pool)
+                .await?;
+        sqlx::query("DELETE FROM shop_products WHERE id = ANY($1)")
+            .bind(&form.ids)
+            .execute(&state.pool)
+            .await?;
+        for (image,) in images {
+            if !image.is_empty() {
+                let _ = tokio::fs::remove_file(
+                    std::path::Path::new(&state.config.upload_dir).join(&image),
+                )
+                .await;
+            }
+        }
+    }
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
 // ----- 회원 관리 -----
 
 pub async fn members(

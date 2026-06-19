@@ -11,16 +11,23 @@
   <a href="/admin/pages/new" class="btn btn-primary">+ 새 페이지 만들기</a>
 </form>
 
+<form method="post" action="/admin/pages/bulk-delete" id="page-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 페이지를 삭제하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
   <thead>
-    <tr><th>ID</th><th>주소</th><th>제목</th><th>수정일</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=page-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>주소</th><th>제목</th><th>수정일</th><th></th></tr>
   </thead>
   <tbody>
     {% if pages | length == 0 %}
-    <tr><td colspan="5" class="empty">{% if q %}검색 결과가 없습니다.{% else %}페이지가 없습니다.{% endif %}</td></tr>
+    <tr><td colspan="6" class="empty">{% if q %}검색 결과가 없습니다.{% else %}페이지가 없습니다.{% endif %}</td></tr>
     {% endif %}
     {% for p in pages %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="page-bulk-del" aria-label="선택"></td>
       <td>{{ p.id }}</td>
       <td><a href="/page/{{ p.slug }}">/page/{{ p.slug }}</a></td>
       <td>{{ p.title }}</td>

@@ -3,6 +3,53 @@
 mod common;
 use common::{location, uniq, TestApp};
 
+/// 일괄 삭제(체크박스): 상품·FAQ 대표 검증.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bulk_delete_products_and_faqs() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    // 상품 3개 → 2개 선택 삭제
+    let ptag = format!("bp{}", uniq());
+    let mut pids = Vec::new();
+    for i in 0..3 {
+        let (id,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO shop_products (name, price, stock) VALUES ($1, 100, 1) RETURNING id",
+        )
+        .bind(format!("{ptag}-{i}")).fetch_one(&app.pool).await.unwrap();
+        pids.push(id);
+    }
+    let (p0, p1) = (pids[0].to_string(), pids[1].to_string());
+    let res = app.post_form(&admin.client, "/admin/shop/products/bulk-delete", "/admin/shop/products",
+        &[("ids", p0.as_str()), ("ids", p1.as_str())]).await;
+    assert_eq!(res.status(), 303);
+    let (pc,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM shop_products WHERE name LIKE $1")
+        .bind(format!("{ptag}-%")).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(pc, 1, "상품 2개 삭제, 1개 잔존");
+
+    // FAQ 3개 → 2개 선택 삭제
+    let ftag = format!("bf{}", uniq());
+    let mut fids = Vec::new();
+    for i in 0..3 {
+        let (id,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO faqs (question, answer, sort_order) VALUES ($1, 'a', 0) RETURNING id",
+        )
+        .bind(format!("{ftag}-{i}")).fetch_one(&app.pool).await.unwrap();
+        fids.push(id);
+    }
+    let (f0, f1) = (fids[0].to_string(), fids[1].to_string());
+    let res = app.post_form(&admin.client, "/admin/faqs/bulk-delete", "/admin/faqs",
+        &[("ids", f0.as_str()), ("ids", f1.as_str())]).await;
+    assert_eq!(res.status(), 303);
+    let (fc,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM faqs WHERE question LIKE $1")
+        .bind(format!("{ftag}-%")).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(fc, 1, "FAQ 2개 삭제, 1개 잔존");
+
+    // 정리
+    rboard_core::sqlx::query("DELETE FROM shop_products WHERE name LIKE $1").bind(format!("{ptag}-%")).execute(&app.pool).await.unwrap();
+    rboard_core::sqlx::query("DELETE FROM faqs WHERE question LIKE $1").bind(format!("{ftag}-%")).execute(&app.pool).await.unwrap();
+}
+
 /// 상품 목록(D-061): 상품명 검색으로 격리 + 30/쪽 분할 + 등록 페이지 분리.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn products_search_pagination_and_split_new_page() {

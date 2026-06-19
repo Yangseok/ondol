@@ -14,12 +14,19 @@
   <a href="/admin/shop/products/new" class="btn btn-primary">+ 새 상품 등록</a>
 </form>
 
+<form method="post" action="/admin/shop/products/bulk-delete" id="prod-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 상품을 삭제하시겠습니까? (기존 주문 내역의 상품명/금액은 보존됩니다)');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
-  <thead><tr><th>ID</th><th>상품명</th><th>카테고리</th><th class="num">가격</th><th class="num">재고</th><th class="num">주문</th><th>상태</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=prod-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>상품명</th><th>카테고리</th><th class="num">가격</th><th class="num">재고</th><th class="num">주문</th><th>상태</th><th></th></tr></thead>
   <tbody>
-    {% if products | length == 0 %}<tr><td colspan="8" class="empty">{% if q or cat %}검색 결과가 없습니다.{% else %}상품이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if products | length == 0 %}<tr><td colspan="9" class="empty">{% if q or cat %}검색 결과가 없습니다.{% else %}상품이 없습니다.{% endif %}</td></tr>{% endif %}
     {% for p in products %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="prod-bulk-del" aria-label="선택"></td>
       <td>{{ p.id }}</td>
       <td><a href="/shop/item/{{ p.id }}">{% if p.image %}<img class="avatar" src="/uploads/{{ p.image }}" alt="">{% endif %}{{ p.name }}</a></td>
       <td>{{ p.category_name | default(value="-") }}</td>
