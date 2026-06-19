@@ -32,7 +32,11 @@
           {% for p in top_menus %}{% if p.id != m.id %}<option value="{{ p.id }}" {% if m.parent_id == p.id %}selected{% endif %}>{{ p.title }}</option>{% endif %}{% endfor %}
         </select>
       </td>
-      <td class="num"><input type="number" name="sort_order" value="{{ m.sort_order }}" form="menu-{{ m.id }}" style="width:64px"></td>
+      <td class="num">
+        <form method="post" action="/admin/menus/{{ m.id }}/move/up" class="inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm" title="위로">↑</button></form>
+        <form method="post" action="/admin/menus/{{ m.id }}/move/down" class="inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm" title="아래로">↓</button></form>
+        <input type="number" name="sort_order" value="{{ m.sort_order }}" form="menu-{{ m.id }}" style="width:52px">
+      </td>
       <td>
         <form method="post" action="/admin/menus/{{ m.id }}/edit" id="menu-{{ m.id }}" class="inline">
           {% include "partials/csrf.html" %}

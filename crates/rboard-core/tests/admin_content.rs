@@ -114,6 +114,44 @@ async fn admin_bulk_deletes_menus() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_reorders_menus_with_move() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let tag = format!("mv{}", uniq());
+    // 같은 레벨(최상위) 메뉴 3개 — 전부 sort_order 0(동일값)으로 시작
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let (id,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO menus (title, url, sort_order) VALUES ($1, '/x', 0) RETURNING id",
+        )
+        .bind(format!("{tag}-{i}"))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    // 초기 순서: id 오름차순(= 0,1,2). 마지막(2)을 위로 한 칸 → 순서가 0,2,1 이 되어야 함
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/menus/{}/move/up", ids[2]),
+            "/admin/menus",
+            &[],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    // ids[2]의 sort_order가 ids[1]보다 작아야(앞서야) 함
+    let (s2,): (i64,) = rboard_core::sqlx::query_as("SELECT sort_order FROM menus WHERE id = $1")
+        .bind(ids[2]).fetch_one(&app.pool).await.unwrap();
+    let (s1,): (i64,) = rboard_core::sqlx::query_as("SELECT sort_order FROM menus WHERE id = $1")
+        .bind(ids[1]).fetch_one(&app.pool).await.unwrap();
+    assert!(s2 < s1, "위로 이동 후 마지막 메뉴가 앞서야 함");
+
+    rboard_core::sqlx::query("DELETE FROM menus WHERE title LIKE $1")
+        .bind(format!("{tag}-%")).execute(&app.pool).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_menu_renders_as_submenu() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;

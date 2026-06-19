@@ -917,6 +917,50 @@ pub async fn menu_delete(
     Ok(Redirect::to("/admin/menus"))
 }
 
+/// POST /admin/menus/{id}/move/{dir} — 형제(같은 상위) 메뉴 사이에서 위/아래로 이동.
+/// 이동 후 형제들의 sort_order를 0,1,2…로 재부여해 결정적으로 반영(동일값 문제 회피).
+pub async fn menu_move(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, dir)): Path<(i64, String)>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/admin/menus"));
+    };
+    // 같은 상위(최상위면 parent_id IS NULL)의 형제들을 표시 순서대로 로드
+    let mut q = menus::Entity::find();
+    q = match menu.parent_id {
+        Some(pid) => q.filter(menus::Column::ParentId.eq(pid)),
+        None => q.filter(menus::Column::ParentId.is_null()),
+    };
+    let mut siblings = q
+        .order_by_asc(menus::Column::SortOrder)
+        .order_by_asc(menus::Column::Id)
+        .all(&state.db)
+        .await?;
+    let Some(idx) = siblings.iter().position(|m| m.id == id) else {
+        return Ok(Redirect::to("/admin/menus"));
+    };
+    let target = match dir.as_str() {
+        "up" if idx > 0 => idx - 1,
+        "down" if idx + 1 < siblings.len() => idx + 1,
+        _ => return Ok(Redirect::to("/admin/menus")), // 가장자리 등 → 변화 없음
+    };
+    siblings.swap(idx, target);
+    // 형제 전체에 순차 sort_order 부여(바뀐 행만 UPDATE)
+    for (i, m) in siblings.iter().enumerate() {
+        if m.sort_order != i as i64 {
+            let mut am: menus::ActiveModel = m.clone().into();
+            am.sort_order = Set(i as i64);
+            am.update(&state.db).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
 #[derive(Deserialize)]
 pub struct MenuBulkForm {
     #[serde(default)]

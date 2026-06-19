@@ -517,6 +517,7 @@ fn core_router() -> Router<AppState> {
         )
         .route("/admin/menus/{id}/edit", post(handlers::admin::menu_edit))
         .route("/admin/menus/{id}/delete", post(handlers::admin::menu_delete))
+        .route("/admin/menus/{id}/move/{dir}", post(handlers::admin::menu_move))
         .route("/admin/menus/bulk-delete", post(handlers::admin::menus_bulk_delete))
         .route(
             "/admin/members",
