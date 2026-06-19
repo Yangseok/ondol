@@ -950,12 +950,14 @@ pub async fn menu_move(
         _ => return Ok(Redirect::to("/admin/menus")), // 가장자리 등 → 변화 없음
     };
     siblings.swap(idx, target);
-    // 형제 전체에 순차 sort_order 부여(바뀐 행만). sqlx UPDATE는 대상이 사라져도(0건)
-    // 오류 없이 넘어가므로 동시 삭제 등에 견고하다(ActiveModel::update의 RecordNotUpdated 회피).
+    // 형제 전체에 1,2,3… 순차 표시순서 부여(바뀐 행만). 1-기반이라 "표시순서"로 자연스럽다.
+    // sqlx UPDATE는 대상이 사라져도(0건) 오류 없이 넘어가 동시 삭제 등에 견고
+    // (ActiveModel::update의 RecordNotUpdated 회피).
     for (i, m) in siblings.iter().enumerate() {
-        if m.sort_order != i as i64 {
+        let pos = i as i64 + 1;
+        if m.sort_order != pos {
             sqlx::query("UPDATE menus SET sort_order = $1 WHERE id = $2")
-                .bind(i as i64)
+                .bind(pos)
                 .bind(m.id)
                 .execute(&state.pool)
                 .await?;
