@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rBoard — 홈 (디자인 목업)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@400;500;700&family=Space+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="preview.css">
+</head>
+<body>
+
+<div class="announce">새 위키 기능이 추가되었습니다 — <a href="#">살펴보기</a></div>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="logo" href="#">rBoard</a>
+    <nav class="mainnav">
+      <a href="#">홈</a><a href="#">게시판</a><a href="#">위키</a><a href="#">상점</a><a href="#">공지</a>
+    </nav>
+    <div class="header-actions">
+      <a class="btn btn-link" href="#">로그인</a>
+      <a class="btn btn-primary btn-sm" href="#">회원가입</a>
+    </div>
+  </div>
+</header>
+
+<!-- 히어로 -->
+<section class="container section">
+  <div class="kicker"><span class="mono-label">커뮤니티 플랫폼</span></div>
+  <h1 class="display">대화가 쌓이는<br>공간.</h1>
+  <p class="lead">게시판·위키·상점을 하나로. 군더더기 없는 화면에서 글과 사람에 집중하세요.</p>
+  <div style="display:flex; gap:18px; align-items:center;">
+    <a class="btn btn-primary" href="#">글 쓰러 가기</a>
+    <a class="btn btn-link" href="#">둘러보기 →</a>
+  </div>
+</section>
+
+<hr class="rule">
+
+<!-- 카테고리 칩 + 최근 글 -->
+<section class="container section-sm">
+  <div class="kicker"><span class="mono-label">게시판</span></div>
+  <h2 class="section-h">최근 글</h2>
+  <div class="chips" style="margin:18px 0 6px;">
+    <span class="chip active">전체</span>
+    <span class="chip">자유게시판</span>
+    <span class="chip">질문답변</span>
+    <span class="chip">갤러리</span>
+    <span class="chip">공지사항</span>
+  </div>
+
+  <div class="rows">
+    <div class="row">
+      <div class="r-title"><a href="#">Rust로 만든 게시판, 동시접속 부하 테스트 결과 공유합니다</a></div>
+      <div class="r-board">자유게시판</div>
+      <div class="r-meta">김개발 · 6월 18일</div>
+    </div>
+    <div class="row">
+      <div class="r-title"><a href="#">위키 문서 작성 시 [[링크]] 문법 질문이요</a></div>
+      <div class="r-board">질문답변</div>
+      <div class="r-meta">초보위키 · 6월 18일</div>
+    </div>
+    <div class="row">
+      <div class="r-title"><a href="#">[갤러리] 이번 주말 풍경 사진 모음</a></div>
+      <div class="r-board">갤러리</div>
+      <div class="r-meta">사진가 · 6월 17일</div>
+    </div>
+    <div class="row">
+      <div class="r-title"><a href="#">상점 주문/배송 관련 공지 (필독)</a></div>
+      <div class="r-board">공지사항</div>
+      <div class="r-meta">운영자 · 6월 16일</div>
+    </div>
+    <div class="row">
+      <div class="r-title"><a href="#">등업 조건이 어떻게 되나요? 우수회원까지</a></div>
+      <div class="r-board">질문답변</div>
+      <div class="r-meta">열심회원 · 6월 16일</div>
+    </div>
+  </div>
+  <div style="margin-top:20px;"><a class="btn btn-outline" href="#">게시판 전체 보기</a></div>
+</section>
+
+<!-- 그룹별 게시판 카드 -->
+<section class="container section-sm">
+  <div class="kicker"><span class="mono-label">바로가기</span></div>
+  <h2 class="section-h">게시판 그룹</h2>
+  <div class="cards" style="margin-top:22px;">
+    <div class="card">
+      <h3 class="card-h">커뮤니티</h3>
+      <p class="muted" style="margin:0 0 16px;">자유게시판 · 질문답변 · 갤러리</p>
+      <a class="btn btn-link blue" href="#">들어가기 →</a>
+    </div>
+    <div class="card">
+      <h3 class="card-h">지식</h3>
+      <p class="muted" style="margin:0 0 16px;">위키 · 자료실 · FAQ</p>
+      <a class="btn btn-link blue" href="#">들어가기 →</a>
+    </div>
+    <div class="card stone">
+      <h3 class="card-h">상점</h3>
+      <p style="margin:0 0 16px; color:var(--body-muted);">상품 · 주문 · 포인트</p>
+      <a class="btn btn-link blue" href="#">들어가기 →</a>
+    </div>
+  </div>
+</section>
+
+<!-- 딥그린 CTA 밴드 -->
+<section class="container section">
+  <div class="band green">
+    <span class="mono-label" style="color:var(--coral-soft);">함께 만들어요</span>
+    <h2>지금 가입하고<br>첫 글을 남겨보세요.</h2>
+    <p>가입 즉시 1,000 포인트. 글·댓글 활동으로 등급이 올라갑니다.</p>
+    <a class="btn btn-on-dark" href="#">무료로 시작하기</a>
+  </div>
+</section>
+
+<!-- 푸터 -->
+<footer class="footer">
+  <div class="container">
+    <span class="mono-label">rBoard</span>
+    <h3>커뮤니티의 모든 것.</h3>
+    <div class="footer-cols">
+      <div class="footer-col"><strong>둘러보기</strong><a href="#">게시판</a><a href="#">위키</a><a href="#">상점</a></div>
+      <div class="footer-col"><strong>회원</strong><a href="#">로그인</a><a href="#">회원가입</a><a href="#">포인트 안내</a></div>
+      <div class="footer-col"><strong>운영</strong><a href="#">공지사항</a><a href="#">1:1 문의</a><a href="#">이용약관</a></div>
+    </div>
+    <p style="color:#7a7a86; font-size:13px; margin-top:36px;">© 2026 rBoard. 그누보드 스타일 Rust CMS.</p>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -27,6 +27,10 @@
   {% if og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
   <link rel="canonical" href="{{ _ogurl }}">
   {% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
+  {# 디자인 리뉴얼 (D-063): 디스플레이=Space Grotesk, 본문=Inter, 모노=Space Mono. 한글은 Pretendard/시스템 폴백 #}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@400;500&family=Space+Mono&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
   <link rel="stylesheet" href="/static/themes/{{ theme }}.css?v={{ asset_version }}">
   {% block head %}{% endblock head %}
