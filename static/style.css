@@ -98,7 +98,7 @@ a:hover { color: var(--c-muted); text-decoration: none; }
   border-radius: var(--radius-pill); background: var(--c-surface-2); color: var(--c-text);
   transition: box-shadow .15s ease, width .2s ease;
 }
-.nav-search input:focus { width: 200px; box-shadow: var(--ring); outline: none; }
+.nav-search input:focus { width: 200px; border-color: var(--c-form-focus); box-shadow: var(--ring-input); outline: none; }
 .nav-search input::placeholder { color: var(--c-muted); }
 .badge-n {
   background: var(--c-danger); color: #fff; font-size: 11px; font-weight: 700;
@@ -196,7 +196,7 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 
 .search-form { display: flex; gap: 7px; justify-content: flex-end; margin-bottom: 12px; }
 .search-form input { padding: 8px 12px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); color: var(--c-text); }
-.search-form input:focus { box-shadow: var(--ring); outline: none; border-color: var(--c-primary); }
+.search-form input:focus { box-shadow: var(--ring-input); outline: none; border-color: var(--c-form-focus); }
 
 /* ── 버튼 ───────────────────────────────── */
 .btn {
@@ -217,8 +217,8 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 
 /* ── 페이지네이션 ───────────────────────── */
 .pagination { margin-top: 18px; text-align: center; }
-.page { display: inline-block; min-width: 34px; padding: 6px 0; margin: 0 2px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); font-size: 13px; background: var(--c-surface); }
-.page:hover { border-color: var(--c-primary); color: var(--c-primary); text-decoration: none; }
+.page { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 38px; padding: 0 8px; margin: 0 2px; border: 1px solid var(--c-border); border-radius: var(--radius-pill); font-size: 14px; background: var(--c-surface); color: var(--c-ink); }
+.page:hover { border-color: var(--c-ink); color: var(--c-ink); text-decoration: none; }
 .page.current { background: var(--c-primary); color: #fff; border-color: var(--c-primary); }
 
 /* ── 글 본문 ────────────────────────────── */
@@ -271,7 +271,7 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 /* ── 갤러리 ─────────────────────────────── */
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 10px; }
 .gallery-card { border: 1px solid var(--c-border-light); border-radius: var(--radius); overflow: hidden; color: var(--c-text); background: var(--c-surface); box-shadow: var(--shadow-sm); transition: transform .18s ease, box-shadow .18s ease; }
-.gallery-card:hover { text-decoration: none; transform: translateY(-3px); box-shadow: var(--shadow); }
+.gallery-card:hover { text-decoration: none; border-color: var(--c-ink); }
 .gallery-thumb { height: 150px; background: var(--c-surface-2); display: flex; align-items: center; justify-content: center; }
 .gallery-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .no-thumb { color: var(--c-muted); font-size: 13px; }
@@ -446,7 +446,7 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 /* 재사용 검색 바 (위키/상점 등 공개 검색 입력) */
 .wiki-search, .search-bar { display: flex; gap: 8px; }
 .wiki-search input, .search-bar input { width: 220px; max-width: 100%; padding: 8px 12px; font-size: 14px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); color: var(--c-text); }
-.wiki-search input:focus, .search-bar input:focus { outline: none; border-color: var(--c-primary); box-shadow: var(--ring); }
+.wiki-search input:focus, .search-bar input:focus { outline: none; border-color: var(--c-form-focus); box-shadow: var(--ring-input); }
 .rev-badge { font-size: 0.7em; color: var(--c-muted); vertical-align: middle; }
 @media (max-width: 720px) { .wiki-layout { grid-template-columns: 1fr; } }
 
@@ -473,7 +473,7 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .list-table input[type="text"]:focus, .list-table input[type="number"]:focus, .list-table input[type="email"]:focus, .list-table select:focus,
 .admin-search select:focus,
 .form-block input:focus, .form-block select:focus, .form-block textarea:focus {
-  outline: none; border-color: var(--c-primary); box-shadow: var(--ring);
+  outline: none; border-color: var(--c-form-focus); box-shadow: var(--ring-input);
 }
 /* WAF 등 .form 아닌 블록 폼 레이아웃 */
 .form-block .field { margin-bottom: 14px; }
