@@ -118,13 +118,22 @@ async fn admin_reorders_menus_with_move() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let tag = format!("mv{}", uniq());
-    // 같은 레벨(최상위) 메뉴 3개 — 전부 sort_order 0(동일값)으로 시작
+    // 전용 부모 아래에 자식 3개 — 형제 집합을 격리(시드/타 테스트 메뉴와 섞이지 않게).
+    // 전부 sort_order 0(동일값)으로 시작.
+    let (parent,): (i64,) = rboard_core::sqlx::query_as(
+        "INSERT INTO menus (title, url, sort_order) VALUES ($1, '/x', 0) RETURNING id",
+    )
+    .bind(format!("{tag}-parent"))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
     let mut ids = Vec::new();
     for i in 0..3 {
         let (id,): (i64,) = rboard_core::sqlx::query_as(
-            "INSERT INTO menus (title, url, sort_order) VALUES ($1, '/x', 0) RETURNING id",
+            "INSERT INTO menus (title, url, sort_order, parent_id) VALUES ($1, '/x', 0, $2) RETURNING id",
         )
         .bind(format!("{tag}-{i}"))
+        .bind(parent)
         .fetch_one(&app.pool)
         .await
         .unwrap();
