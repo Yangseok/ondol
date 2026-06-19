@@ -4,16 +4,24 @@
 <h1>메뉴 관리</h1>
 <p class="desc">상단 헤더에 표시되는 메뉴를 관리합니다. 상위 메뉴를 지정하면 그 메뉴의 <strong>서브메뉴</strong>(드롭다운)로 들어갑니다(2뎁스).</p>
 
+{# 일괄 삭제 폼: 테이블 밖에 두고, 행의 체크박스를 form 속성으로 연결(중첩 form 회피) #}
+<form method="post" action="/admin/menus/bulk-delete" id="menu-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 메뉴를 삭제하시겠습니까? 하위 메뉴도 함께 삭제됩니다.');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
   <thead>
-    <tr><th>ID</th><th>제목</th><th>링크(URL)</th><th>상위 메뉴</th><th class="num">순서</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=menu-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>링크(URL)</th><th>상위 메뉴</th><th class="num">순서</th><th></th></tr>
   </thead>
   <tbody>
     {% if menu_list | length == 0 %}
-    <tr><td colspan="6" class="empty">메뉴가 없습니다.</td></tr>
+    <tr><td colspan="7" class="empty">메뉴가 없습니다.</td></tr>
     {% endif %}
     {% for m in menu_list %}
     <tr{% if m.depth > 0 %} class="menu-child"{% endif %}>
+      <td><input type="checkbox" name="ids" value="{{ m.id }}" form="menu-bulk-del" aria-label="선택"></td>
       <td>{{ m.id }}</td>
       {# 행 내 입력은 form 속성으로 마지막 칸의 수정 폼에 연결된다 (테이블 행을 가로지르는 form 중첩은 불가) #}
       <td style="{% if m.depth > 0 %}padding-left:24px{% endif %}">{% if m.depth > 0 %}<span class="muted">↳ </span>{% endif %}<input type="text" name="title" value="{{ m.title }}" required form="menu-{{ m.id }}"></td>

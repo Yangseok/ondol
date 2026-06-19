@@ -72,6 +72,48 @@ async fn admin_can_set_blog_skin() {
 
 /// 트리 메뉴: 상위 메뉴의 서브메뉴가 헤더 드롭다운으로 렌더된다 (D-050).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_bulk_deletes_menus() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let tag = format!("m{}", uniq());
+    // 메뉴 3개 직접 생성
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let (id,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO menus (title, url, sort_order) VALUES ($1, '/x', 0) RETURNING id",
+        )
+        .bind(format!("{tag}-{i}"))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    // 앞의 2개만 선택해 일괄 삭제
+    let (a, b) = (ids[0].to_string(), ids[1].to_string());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/menus/bulk-delete",
+            "/admin/menus",
+            &[("ids", a.as_str()), ("ids", b.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM menus WHERE title LIKE $1")
+        .bind(format!("{tag}-%"))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 1, "선택한 2개만 삭제되고 1개 남아야 함");
+    // 정리
+    rboard_core::sqlx::query("DELETE FROM menus WHERE title LIKE $1")
+        .bind(format!("{tag}-%"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nested_menu_renders_as_submenu() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;

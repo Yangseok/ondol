@@ -917,6 +917,30 @@ pub async fn menu_delete(
     Ok(Redirect::to("/admin/menus"))
 }
 
+#[derive(Deserialize)]
+pub struct MenuBulkForm {
+    #[serde(default)]
+    pub ids: Vec<i64>,
+}
+
+/// POST /admin/menus/bulk-delete — 선택한 메뉴 일괄 삭제 (하위 메뉴는 FK CASCADE)
+pub async fn menus_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<MenuBulkForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        menus::Entity::delete_many()
+            .filter(menus::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
 // ----- 회원 관리 -----
 
 pub async fn members(
