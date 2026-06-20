@@ -22,7 +22,7 @@ use crate::AppState;
 
 #[derive(Deserialize)]
 pub struct AssistForm {
-    /// summarize | synthesize | draft | expand | proofread | title
+    /// prompt | summarize | synthesize | draft | expand | proofread | title
     pub task: String,
     /// 대상 텍스트(원문/요약 묶음 등)
     #[serde(default)]
@@ -113,6 +113,14 @@ fn build_prompt(f: &AssistForm) -> (String, String) {
                결과 텍스트만 출력하세요(머리말/사족 금지)."
         .to_string();
     let user = match f.task.as_str() {
+        // 자유 프롬프트(레이어 팝업): instruction이 사용자의 요청. context는 선택적 참고 본문.
+        "prompt" => {
+            if ctx.is_empty() {
+                format!("{ins}{style}")
+            } else {
+                format!("{ins}{style}\n\n[참고할 현재 본문]\n---\n{ctx}")
+            }
+        }
         "summarize" => format!("다음 글을 핵심만 간결히 요약해줘.{extra}\n\n---\n{ctx}"),
         "synthesize" => format!(
             "다음은 여러 글의 요약 모음이야. 이를 묶어 하나의 일관된 글로 작성해줘.{extra}\n\n---\n{ctx}"

@@ -18,12 +18,7 @@
   <label>상품 설명 (HTML 가능) <textarea name="content" rows="6"></textarea></label>
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-target="textarea[name=content]" data-ai-title="input[name=name]" data-ai-summary="input[name=summary]">
-    <span class="ai-tag">AI</span>
-    <button type="button" class="btn btn-sm" data-ai-task="draft">상세설명 생성</button>
-    <button type="button" class="btn btn-sm" data-ai-task="expand">확장</button>
-    <button type="button" class="btn btn-sm" data-ai-task="proofread">다듬기</button>
-    <button type="button" class="btn btn-sm" data-ai-task="summarize">한 줄 소개 생성</button>
-    <span class="ai-status"></span>
+    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
   </div>
   {% endif %}
   <label>대표 이미지 (jpg/png/gif/webp, 8MB 이하) <input type="file" name="image" accept="image/*"></label>

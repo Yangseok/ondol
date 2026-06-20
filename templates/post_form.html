@@ -55,12 +55,7 @@
   <label>내용</label>
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]">
-    <span class="ai-tag">AI</span>
-    <button type="button" class="btn btn-sm" data-ai-task="draft">초안</button>
-    <button type="button" class="btn btn-sm" data-ai-task="expand">이어쓰기</button>
-    <button type="button" class="btn btn-sm" data-ai-task="proofread">다듬기</button>
-    <button type="button" class="btn btn-sm" data-ai-task="title">제목 추천</button>
-    <span class="ai-status"></span>
+    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
   </div>
   {% endif %}
   <input type="hidden" name="content" id="content-field">
