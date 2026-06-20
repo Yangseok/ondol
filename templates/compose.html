@@ -3,7 +3,7 @@
 {% block content %}
 <div class="kicker"><span class="mono-label">AI 글쓰기</span></div>
 <h1>묶음 작성기</h1>
-<p class="desc">여러 글을 붙여넣고 각각 요약한 뒤, 묶어서 새 글 초안을 만듭니다. 결과는 <strong>임시저장 초안</strong>으로 생성되어 검토·발행할 수 있습니다.</p>
+<p class="desc">여러 글을 붙여넣고 각각 요약한 뒤, 묶어서 새 글 초안을 만듭니다. 결과는 <strong>임시저장 초안</strong>으로 생성되어 검토·발행할 수 있습니다.{% if ai_enabled %} <span class="badge">오늘 {{ ai_used }}/{{ ai_limit }}회</span>{% endif %}</p>
 
 {% if not ai_enabled %}
 <div class="error">AI 보조가 설정되지 않았습니다. 관리자에게 문의하세요.</div>
@@ -24,8 +24,27 @@
 <h2>2. 묶기</h2>
 <div class="form-block">
   <div class="field">
-    <label>관점/지시 (선택) <small>예: "초보자용으로", "공지 말투로"</small></label>
+    <label>관점/지시 (선택) <small>예: "초보자용으로"</small></label>
     <input type="text" id="bundle-ins" placeholder="어떻게 묶을지 지시(선택)">
+  </div>
+  <div class="field compose-presets">
+    <label>말투
+      <select id="bundle-tone">
+        <option value="">기본</option>
+        <option value="formal">격식(공지)</option>
+        <option value="friendly">친근</option>
+        <option value="concise">간결</option>
+        <option value="blog">블로그체</option>
+      </select>
+    </label>
+    <label>길이
+      <select id="bundle-length">
+        <option value="">기본</option>
+        <option value="short">짧게</option>
+        <option value="medium">보통</option>
+        <option value="long">길게</option>
+      </select>
+    </label>
   </div>
   <p><button type="button" class="btn btn-primary" onclick="synthesize()">묶어서 초안 생성</button> <span id="syn-status" class="muted"></span></p>
 </div>
@@ -54,8 +73,8 @@
 
 <script>
 const CSRF = "{{ csrf_token }}";
-async function aiAssist(task, context, instruction){
-  const body = new URLSearchParams({csrf_token: CSRF, task: task, context: context||"", instruction: instruction||""});
+async function aiAssist(task, context, instruction, tone, length){
+  const body = new URLSearchParams({csrf_token: CSRF, task: task, context: context||"", instruction: instruction||"", tone: tone||"", length: length||""});
   const res = await fetch("/ai/assist", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body: body});
   let data = {};
   try { data = await res.json(); } catch(e) {}
@@ -138,7 +157,9 @@ async function synthesize(){
   try {
     const joined = summaries.map((s,i) => "[" + (i+1) + "] " + s).join("\n\n");
     const ins = document.getElementById("bundle-ins").value.trim();
-    document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins);
+    const tone = document.getElementById("bundle-tone").value;
+    const length = document.getElementById("bundle-length").value;
+    document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins, tone, length);
     status.textContent = "완료 — 아래에서 검토하세요";
   } catch(e){ status.textContent = e.message; }
 }

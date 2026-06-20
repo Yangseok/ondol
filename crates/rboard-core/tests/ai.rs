@@ -99,3 +99,13 @@ async fn compose_wiki_dest_redirects_to_new_editor() {
     assert_eq!(res.status(), 303);
     assert!(location(&res).starts_with("/wiki/new?"), "위키 대상은 새 문서 에디터로 프리필 이동");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compose_page_renders_for_member() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let html = app.cget_text(&u.client, "/compose").await;
+    assert!(html.contains("묶음 작성기"), "작성기 화면 렌더");
+    // 테스트 환경은 AI 키 미설정 → 비활성 안내가 보여야 함(전체 도구는 AI 활성 시 노출).
+    assert!(html.contains("설정되지 않"), "AI 미설정 안내");
+}

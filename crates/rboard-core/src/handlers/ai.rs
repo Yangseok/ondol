@@ -30,29 +30,69 @@ pub struct AssistForm {
     /// 추가 지시(제목/관점/말투 등)
     #[serde(default)]
     pub instruction: String,
+    /// 말투 프리셋: ""(기본) | formal | friendly | concise | blog
+    #[serde(default)]
+    pub tone: String,
+    /// 길이 프리셋: ""(기본) | short | medium | long
+    #[serde(default)]
+    pub length: String,
 }
 
-/// 사용자별 일일 호출 한도 (인메모리, 단일 서버 전제 — RateLimiter/LoginThrottle와 동류).
-/// `AI_DAILY_LIMIT`(기본 50) 초과 시 거부. 자정(날짜 변경) 시 리셋.
-fn quota_ok(user_id: i64) -> bool {
+/// 말투/길이 프리셋 → 한국어 스타일 지시 문구.
+fn style_hint(tone: &str, length: &str) -> String {
+    let mut parts = Vec::new();
+    match tone {
+        "formal" => parts.push("격식 있는 공지/안내 말투로"),
+        "friendly" => parts.push("친근하고 대화하듯"),
+        "concise" => parts.push("군더더기 없이 간결하게"),
+        "blog" => parts.push("읽기 쉬운 블로그체로"),
+        _ => {}
+    }
+    match length {
+        "short" => parts.push("짧게(2~3문장)"),
+        "medium" => parts.push("적당한 분량으로"),
+        "long" => parts.push("충분히 자세하게"),
+        _ => {}
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" {} 작성해줘.", parts.join(", "))
+    }
+}
+
+/// 사용자별 일일 호출 카운터 (인메모리, 단일 서버 전제 — RateLimiter/LoginThrottle와 동류).
+fn quota_store() -> &'static Mutex<(String, HashMap<i64, u32>)> {
     static Q: OnceLock<Mutex<(String, HashMap<i64, u32>)>> = OnceLock::new();
-    let limit: u32 = std::env::var("AI_DAILY_LIMIT")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(50);
+    Q.get_or_init(|| Mutex::new((String::new(), HashMap::new())))
+}
+
+fn daily_limit() -> u32 {
+    std::env::var("AI_DAILY_LIMIT").ok().and_then(|s| s.parse().ok()).unwrap_or(50)
+}
+
+/// 한도 초과면 false. 통과 시 1 증가. `AI_DAILY_LIMIT`(기본 50). 날짜 변경 시 리셋.
+fn quota_ok(user_id: i64) -> bool {
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let m = Q.get_or_init(|| Mutex::new((today.clone(), HashMap::new())));
-    let mut g = m.lock().unwrap();
+    let mut g = quota_store().lock().unwrap();
     if g.0 != today {
         g.0 = today.clone();
         g.1.clear();
     }
     let c = g.1.entry(user_id).or_insert(0);
-    if *c >= limit {
+    if *c >= daily_limit() {
         return false;
     }
     *c += 1;
     true
+}
+
+/// 증가 없이 (오늘 사용량, 한도) 조회 — 사용량 표시용.
+pub fn quota_peek(user_id: i64) -> (u32, u32) {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let g = quota_store().lock().unwrap();
+    let used = if g.0 == today { *g.1.get(&user_id).unwrap_or(&0) } else { 0 };
+    (used, daily_limit())
 }
 
 fn err(code: StatusCode, msg: &str) -> Response {
@@ -63,7 +103,12 @@ fn err(code: StatusCode, msg: &str) -> Response {
 fn build_prompt(f: &AssistForm) -> (String, String) {
     let ctx = f.context.trim();
     let ins = f.instruction.trim();
-    let extra = if ins.is_empty() { String::new() } else { format!(" 추가 지시: {ins}.") };
+    let style = style_hint(&f.tone, &f.length);
+    let extra = format!(
+        "{}{}",
+        if ins.is_empty() { String::new() } else { format!(" 추가 지시: {ins}.") },
+        style
+    );
     let sys = "당신은 한국어 글쓰기를 돕는 보조자입니다. 사실에 근거해 자연스럽고 간결하게 쓰고, \
                결과 텍스트만 출력하세요(머리말/사족 금지)."
         .to_string();
@@ -105,14 +150,65 @@ pub async fn assist(
     if !quota_ok(user.id) {
         return Ok(err(StatusCode::TOO_MANY_REQUESTS, "오늘 AI 사용 한도를 초과했습니다."));
     }
-    let (system, prompt) = build_prompt(&form);
-    match state.ai.generate(&system, &prompt, 1200).await {
+    // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
+    let result = if form.task == "synthesize" && form.context.chars().count() > 6000 {
+        synthesize_long(&state, &form).await
+    } else {
+        let (system, prompt) = build_prompt(&form);
+        state.ai.generate(&system, &prompt, 1200).await
+    };
+    match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
         Err(e) => {
             eprintln!("[ai] 생성 실패(user {}): {e}", user.id);
             Ok(err(StatusCode::BAD_GATEWAY, "AI 생성에 실패했습니다. 잠시 후 다시 시도하세요."))
         }
     }
+}
+
+/// 2단계 reduce: 요약 블록([1]...[2]...)을 글자수 예산으로 그룹핑 → 그룹별 중간 합성 →
+/// 그 결과들을 최종 합성. 입력이 토큰 한도를 넘어도 안정적으로 묶는다(요청 1회로 과금).
+async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<String> {
+    const BUDGET: usize = 5000;
+    let blocks: Vec<&str> = form
+        .context
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .collect();
+    // 예산 단위로 그룹 묶기
+    let mut groups: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for b in blocks {
+        if !cur.is_empty() && cur.chars().count() + b.chars().count() > BUDGET {
+            groups.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push_str("\n\n");
+        }
+        cur.push_str(b);
+    }
+    if !cur.is_empty() {
+        groups.push(cur);
+    }
+    let (system, _) = build_prompt(form);
+    // 그룹별 중간 합성
+    let mut partials = Vec::new();
+    for g in &groups {
+        let p = format!("다음 요약들을 하나의 단락으로 묶어줘.\n\n---\n{g}");
+        partials.push(state.ai.generate(&system, &p, 1000).await?);
+    }
+    // 최종 합성(프리셋/지시 반영)
+    let joined = partials.join("\n\n");
+    let final_form = AssistForm {
+        task: "synthesize".into(),
+        context: joined,
+        instruction: form.instruction.clone(),
+        tone: form.tone.clone(),
+        length: form.length.clone(),
+    };
+    let (sys2, prompt2) = build_prompt(&final_form);
+    state.ai.generate(&sys2, &prompt2, 1400).await
 }
 
 // ── 묶음 작성기 /compose (D-064 Step 1) ──────────────────────
@@ -137,9 +233,12 @@ pub async fn compose_page(State(state): State<AppState>, session: Session) -> Re
     .fetch_all(&state.pool)
     .await?;
     let ai_enabled = state.ai.is_enabled();
+    let (used, limit) = quota_peek(user.id);
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("ai_enabled", &ai_enabled);
     ctx.insert("boards", &boards);
+    ctx.insert("ai_used", &used);
+    ctx.insert("ai_limit", &limit);
     Ok(render(&state, "compose.html", &ctx)?.into_response())
 }
 
