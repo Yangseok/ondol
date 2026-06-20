@@ -77,6 +77,8 @@ src/
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
   ai.rs            AiWriter 트레이트(PSA, D-064) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled, AppState 주입
+                   handlers/ai.rs: /ai/assist(task별 생성)·/compose(묶음 작성기). 인라인 위젯은 static/ai-assist.js
+                   (.ai-bar data 속성 → textarea/Toast 에디터). ai_enabled는 page_context 공통 주입
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
                    attachments, site_settings

@@ -225,6 +225,8 @@ pub async fn page_context(
     };
     ctx.insert("unread_count", &unread);
     ctx.insert("unread_msg_count", &unread_msg);
+    // AI 보조 활성 여부 — 폼들의 "AI 초안" 위젯 노출 판단 (D-064)
+    ctx.insert("ai_enabled", &state.ai.is_enabled());
 
     Ok(ctx)
 }

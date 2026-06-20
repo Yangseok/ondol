@@ -232,10 +232,9 @@ pub async fn compose_page(State(state): State<AppState>, session: Session) -> Re
     .bind(user.level)
     .fetch_all(&state.pool)
     .await?;
-    let ai_enabled = state.ai.is_enabled();
     let (used, limit) = quota_peek(user.id);
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("ai_enabled", &ai_enabled);
+    // ai_enabled는 page_context에서 공통 주입됨 (D-064)
     ctx.insert("boards", &boards);
     ctx.insert("ai_used", &used);
     ctx.insert("ai_limit", &limit);

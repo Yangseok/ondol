@@ -25,6 +25,15 @@
   </label>
   <label>제목 <input type="text" name="subject" required></label>
   <label>내용 <textarea name="body" rows="10" required></textarea></label>
+  {% if ai_enabled %}
+  <div class="ai-bar" data-ai-target="textarea[name=body]" data-ai-title="input[name=subject]">
+    <span class="ai-tag">AI</span>
+    <button type="button" class="btn btn-sm" data-ai-task="draft">안내문 작성</button>
+    <button type="button" class="btn btn-sm" data-ai-task="expand">확장</button>
+    <button type="button" class="btn btn-sm" data-ai-task="proofread">다듬기</button>
+    <span class="ai-status"></span>
+  </div>
+  {% endif %}
   <button type="submit" class="btn btn-primary" {% if not smtp_configured %}disabled{% endif %}>발송하기</button>
 </form>
 {% endblock content %}

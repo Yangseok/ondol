@@ -26,6 +26,8 @@
   {% if _ogdesc %}<meta name="twitter:description" content="{{ _ogdesc }}">{% endif %}
   {% if og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
   <link rel="canonical" href="{{ _ogurl }}">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  {% if ai_enabled %}<script defer src="/static/ai-assist.js?v={{ asset_version }}"></script>{% endif %}
   {% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
   {# 디자인 리뉴얼 (D-063): 디스플레이=Space Grotesk, 본문=Inter, 모노=Space Mono. 한글은 Pretendard/시스템 폴백 #}
   <link rel="preconnect" href="https://fonts.googleapis.com">
