@@ -340,6 +340,8 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 .compose-src-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .compose-src textarea { width: 100%; margin-top: 6px; padding: 9px 11px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); font-family: inherit; font-size: 14px; background: var(--c-surface); color: var(--c-text); }
 .compose-src .src-summary { background: var(--c-surface-2); }
+.compose-src .src-cite { font-size: 12px; color: var(--c-blue); margin-left: 4px; }
+.src-results { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
 /* 상단 공지 바 (D-063) — 검정 스트립, 닫기 가능 */
 .announce { background: #000; color: #fff; font-family: var(--font-mono); font-size: 12px; letter-spacing: .04em; text-align: center; padding: 9px 40px; position: relative; }

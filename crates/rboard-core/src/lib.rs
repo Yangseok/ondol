@@ -479,6 +479,8 @@ fn core_router() -> Router<AppState> {
         .route("/ai/assist", post(handlers::ai::assist))
         .route("/compose", get(handlers::ai::compose_page))
         .route("/compose/draft", post(handlers::ai::compose_draft))
+        .route("/compose/search", get(handlers::ai::compose_search))
+        .route("/compose/source", get(handlers::ai::compose_source))
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
         // 상점 관리 (D-032)

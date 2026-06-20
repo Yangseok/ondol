@@ -345,9 +345,23 @@ pub async fn edit(
     }
 }
 
+/// 새 문서 프리필(제목/내용) — AI 묶음 작성기 등이 결과를 넘길 때 사용 (D-064)
+#[derive(Deserialize)]
+pub struct NewPrefill {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub content: String,
+}
+
 /// GET /wiki/new — 새 문서 에디터 (제목 입력란 포함, D-056).
 /// 제목을 URL로 먼저 정하지 않고 에디터에서 제목+내용을 함께 입력한다.
-pub async fn new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// `?title=&content=` 쿼리로 프리필 가능(검토 후 저장 — 자동 생성 아님).
+pub async fn new_form(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(pre): axum::extract::Query<NewPrefill>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     if !may_save(&state, &user, false, false).await? {
         return Ok(Redirect::to("/login").into_response());
@@ -355,8 +369,8 @@ pub async fn new_form(State(state): State<AppState>, session: Session) -> Result
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("is_new", &true);
     ctx.insert("exists", &false);
-    ctx.insert("title", "");
-    ctx.insert("content", "");
+    ctx.insert("title", &pre.title);
+    ctx.insert("content", &pre.content);
     Ok(render(&state, "wiki/edit.html", &ctx)?.into_response())
 }
 

@@ -58,3 +58,44 @@ async fn compose_creates_draft_and_redirects_to_edit() {
             .unwrap();
     assert!(is_draft, "is_draft=true 초안이어야 함");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compose_searches_and_loads_public_post() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    // 공개 게시판(read_level 1) 글 작성 → 검색·로드 대상
+    let slug = app.create_board().await; // read_level=1
+    let kw = common::uniq();
+    let pid = app
+        .write_post(&u, &slug, &format!("검색대상{kw}"), "본문 내용입니다")
+        .await;
+
+    // 검색 → 결과에 글 노출
+    let body = app.cget_text(&u.client, &format!("/compose/search?q=검색대상{kw}")).await;
+    assert!(body.contains("\"post\"") && body.contains(&pid.to_string()), "검색에 공개글 노출: {body}");
+
+    // 로드 → 본문 평문 + 출처 URL
+    let src = app.cget_text(&u.client, &format!("/compose/source?type=post&id={pid}")).await;
+    assert!(src.contains("본문 내용입니다"), "본문 평문 로드");
+    assert!(src.contains(&format!("/post/{pid}")), "출처 URL 포함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compose_wiki_dest_redirects_to_new_editor() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register_level(5).await; // 위키 작성 레벨(기본 5) 충족
+    let res = app
+        .post_form(
+            &u.client,
+            "/compose/draft",
+            "/profile",
+            &[
+                ("title", "위키초안제목"),
+                ("content", "위키 본문"),
+                ("dest", "wiki"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).starts_with("/wiki/new?"), "위키 대상은 새 문서 에디터로 프리필 이동");
+}
