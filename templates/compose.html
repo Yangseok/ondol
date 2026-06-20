@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}AI 묶음 작성기{% endblock title %}
+{% block content %}
+<div class="kicker"><span class="mono-label">AI 글쓰기</span></div>
+<h1>묶음 작성기</h1>
+<p class="desc">여러 글을 붙여넣고 각각 요약한 뒤, 묶어서 새 글 초안을 만듭니다. 결과는 <strong>임시저장 초안</strong>으로 생성되어 검토·발행할 수 있습니다.</p>
+
+{% if not ai_enabled %}
+<div class="error">AI 보조가 설정되지 않았습니다. 관리자에게 문의하세요.</div>
+{% else %}
+
+<h2>1. 소스 요약</h2>
+<p class="desc">원문을 붙여넣고 <em>요약</em>을 누르면 칸이 채워집니다. 요약문은 직접 고칠 수 있어요.</p>
+<div id="sources"></div>
+<p><button type="button" class="btn btn-sm" onclick="addSource()">+ 소스 추가</button></p>
+
+<h2>2. 묶기</h2>
+<div class="form-block">
+  <div class="field">
+    <label>관점/지시 (선택) <small>예: "초보자용으로", "공지 말투로"</small></label>
+    <input type="text" id="bundle-ins" placeholder="어떻게 묶을지 지시(선택)">
+  </div>
+  <p><button type="button" class="btn btn-primary" onclick="synthesize()">묶어서 초안 생성</button> <span id="syn-status" class="muted"></span></p>
+</div>
+
+<h2>3. 초안 검토 · 발행</h2>
+<form method="post" action="/compose/draft" class="form">
+  {% include "partials/csrf.html" %}
+  <label>제목 <input type="text" name="title" id="draft-title" required></label>
+  <label>본문 <textarea name="content" id="draft-content" rows="12" required placeholder="묶기 결과가 여기에 채워집니다(편집 가능)"></textarea></label>
+  <label>게시판
+    <select name="board" required>
+      {% for b in boards %}<option value="{{ b.slug }}">{{ b.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn btn-primary">임시저장 초안 만들기 →</button>
+  <p class="desc">초안 생성 후 편집 화면에서 검토하고 발행하세요. 자동 게시되지 않습니다.</p>
+</form>
+
+<script>
+const CSRF = "{{ csrf_token }}";
+async function aiAssist(task, context, instruction){
+  const body = new URLSearchParams({csrf_token: CSRF, task: task, context: context||"", instruction: instruction||""});
+  const res = await fetch("/ai/assist", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body: body});
+  let data = {};
+  try { data = await res.json(); } catch(e) {}
+  if(!res.ok) throw new Error(data.error || ("요청 실패(" + res.status + ")"));
+  return data.text || "";
+}
+let srcCount = 0;
+function addSource(){
+  srcCount++;
+  const n = srcCount;
+  const div = document.createElement("div");
+  div.className = "compose-src";
+  div.innerHTML =
+    '<div class="compose-src-head"><strong>소스 ' + n + '</strong>' +
+    ' <button type="button" class="btn btn-sm" data-act="sum">요약</button>' +
+    ' <span class="muted src-status"></span>' +
+    ' <button type="button" class="btn btn-sm btn-danger" data-act="del" style="margin-left:auto">삭제</button></div>' +
+    '<textarea class="src-input" rows="4" placeholder="원문을 붙여넣으세요"></textarea>' +
+    '<textarea class="src-summary" rows="3" placeholder="요약 결과(편집 가능)"></textarea>';
+  document.getElementById("sources").appendChild(div);
+  div.querySelector('[data-act=del]').onclick = function(){ div.remove(); };
+  div.querySelector('[data-act=sum]').onclick = async function(){
+    const input = div.querySelector(".src-input").value.trim();
+    const status = div.querySelector(".src-status");
+    if(!input){ status.textContent = "원문을 입력하세요"; return; }
+    this.disabled = true; status.textContent = "요약 중…";
+    try {
+      div.querySelector(".src-summary").value = await aiAssist("summarize", input);
+      status.textContent = "완료";
+    } catch(e){ status.textContent = e.message; }
+    this.disabled = false;
+  };
+}
+async function synthesize(){
+  const summaries = Array.from(document.querySelectorAll(".src-summary"))
+    .map(t => t.value.trim()).filter(Boolean);
+  const status = document.getElementById("syn-status");
+  if(summaries.length === 0){ status.textContent = "먼저 소스를 요약하세요"; return; }
+  status.textContent = "묶는 중…";
+  try {
+    const joined = summaries.map((s,i) => "[" + (i+1) + "] " + s).join("\n\n");
+    const ins = document.getElementById("bundle-ins").value.trim();
+    document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins);
+    status.textContent = "완료 — 아래에서 검토하세요";
+  } catch(e){ status.textContent = e.message; }
+}
+addSource(); addSource();
+</script>
+{% endif %}
+{% endblock content %}

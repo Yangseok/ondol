@@ -2,7 +2,7 @@
 //! 테스트 환경엔 AI_API_KEY가 없어 DisabledWriter 경로 — 게이팅(권한/비활성)을 검증한다.
 
 mod common;
-use common::{new_client, TestApp};
+use common::{location, new_client, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn assist_requires_login() {
@@ -24,4 +24,37 @@ async fn assist_disabled_without_key() {
     // 키 미설정 → AI 비활성 → 503
     assert_eq!(res.status(), 503, "AI 미설정이면 503");
     assert!(res.text().await.unwrap().contains("설정되지 않"), "비활성 안내 메시지");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compose_creates_draft_and_redirects_to_edit() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await; // 회원(레벨2)
+    let slug = app.create_board().await; // write_level 2 → 작성 가능
+    let title = format!("묶음초안{}", common::uniq());
+
+    let res = app
+        .post_form(
+            &u.client,
+            "/compose/draft",
+            "/profile",
+            &[
+                ("title", title.as_str()),
+                ("content", "첫 문단입니다.\n\n둘째 문단입니다."),
+                ("board", slug.as_str()),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let loc = location(&res);
+    assert!(loc.starts_with("/post/") && loc.ends_with("/edit"), "초안 편집 페이지로: {loc}");
+
+    // 임시저장 초안으로 생성됐는지
+    let (is_draft,): (bool,) =
+        rboard_core::sqlx::query_as("SELECT is_draft FROM posts WHERE title = $1")
+            .bind(&title)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(is_draft, "is_draft=true 초안이어야 함");
 }

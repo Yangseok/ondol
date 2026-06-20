@@ -9,12 +9,13 @@ use std::sync::{Mutex, OnceLock};
 
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Form, Json};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tower_sessions::Session;
 
+use super::{page_context, render};
 use crate::auth::current_user;
 use crate::error::Result;
 use crate::AppState;
@@ -112,4 +113,91 @@ pub async fn assist(
             Ok(err(StatusCode::BAD_GATEWAY, "AI 생성에 실패했습니다. 잠시 후 다시 시도하세요."))
         }
     }
+}
+
+// ── 묶음 작성기 /compose (D-064 Step 1) ──────────────────────
+// 여러 소스를 각각 요약(map) → 묶어 합성(reduce, JS가 /ai/assist 호출, 휘발성) →
+// 결과를 임시저장 초안으로 만들어 편집 페이지로 보낸다(검토 후 발행).
+
+#[derive(Serialize, sqlx::FromRow)]
+struct BoardOpt {
+    slug: String,
+    name: String,
+}
+
+/// GET /compose — 작성기 화면. 쓰기 가능한 게시판 목록 + AI 활성 여부.
+pub async fn compose_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = current_user(&state.db, &session).await? else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let boards: Vec<BoardOpt> = sqlx::query_as(
+        "SELECT slug, name FROM boards WHERE write_level <= $1 ORDER BY id",
+    )
+    .bind(user.level)
+    .fetch_all(&state.pool)
+    .await?;
+    let ai_enabled = state.ai.is_enabled();
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("ai_enabled", &ai_enabled);
+    ctx.insert("boards", &boards);
+    Ok(render(&state, "compose.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ComposeDraftForm {
+    pub title: String,
+    pub content: String,
+    pub board: String,
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// 평문(빈 줄=문단, 줄바꿈=<br>)을 안전한 문단 HTML로.
+fn to_paragraphs(text: &str) -> String {
+    text.trim()
+        .split("\n\n")
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| format!("<p>{}</p>", esc(p.trim()).replace('\n', "<br>")))
+        .collect()
+}
+
+/// POST /compose/draft — 합성 결과를 임시저장 초안으로 만들고 편집 페이지로.
+pub async fn compose_draft(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<ComposeDraftForm>,
+) -> Result<Redirect> {
+    let Some(user) = current_user(&state.db, &session).await? else {
+        return Ok(Redirect::to("/login"));
+    };
+    let title = form.title.trim();
+    let board = form.board.trim();
+    if title.is_empty() || form.content.trim().is_empty() || board.is_empty() {
+        return Ok(Redirect::to("/compose"));
+    }
+    let Some((board_id, write_level)): Option<(i64, i64)> =
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
+            .bind(board)
+            .fetch_optional(&state.pool)
+            .await?
+    else {
+        return Ok(Redirect::to("/compose"));
+    };
+    if user.level < write_level && !user.is_admin {
+        return Ok(Redirect::to("/compose"));
+    }
+    let body_html = crate::handlers::post::sanitize_html(&to_paragraphs(&form.content));
+    let (id,): (i64,) = sqlx::query_as(
+        "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1, $2, $3, $4, true) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(user.id)
+    .bind(title)
+    .bind(&body_html)
+    .fetch_one(&state.pool)
+    .await?;
+    // 임시저장 초안 → 편집 페이지에서 검토·발행 (is_draft, D-023)
+    Ok(Redirect::to(&format!("/post/{id}/edit")))
 }

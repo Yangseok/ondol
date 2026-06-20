@@ -705,8 +705,9 @@
 - **결정(아키텍처)**: 메일(D-034 `Mailer`)과 **동형의 PSA 트레이트** `AiWriter`(`src/ai.rs`) — 박싱 future로 dyn 호환(async-trait 무의존). 구현체: **`OpenAiCompatWriter`(기본, Chat Completions 형식 → 로컬 Ollama/vLLM·OpenAI·호환 게이트웨이 한 경로)** / `AnthropicWriter`(Claude 네이티브) / `DisabledWriter`(키 없으면 off). `AppState.ai`로 주입. 설정은 `ai::from_env`가 직접 읽음(`AI_PROVIDER/AI_API_KEY/AI_MODEL/AI_BASE_URL/AI_DAILY_LIMIT`, .env.example에 로컬·Claude 예시). reqwest는 `json` 피처 없이 serde_json으로 직렬화/파싱.
 - **엔드포인트**(Step 0): `POST /ai/assist`(`handlers/ai.rs`) — 로그인 회원 게이트 + 사용자별 **일일 한도**(인메모리, 단일 서버) + CSRF/세션 계층 안. `task`(summarize|synthesize|draft|expand|proofread|title)+context+instruction → 한국어 프롬프트 구성 → 생성 텍스트 JSON. 키 없으면 503, 비로그인 401, 한도 429.
 - **묶음 작성기 기획(확정, 미구현)**: 전용 `/compose`, 소스=붙여넣기+**사내 글(공개) 선택**, **휘발성**(소스/요약은 서버 미저장, 최종은 임시저장 초안으로). 흐름: 소스별 요약(map) → 묶기(reduce, +제목/관점/지시) → 검토·편집 → 게시판/위키 초안. 발행은 **임시저장 초안 생성 후 편집 페이지로**(is_draft 재사용). 출력 `sanitize_html` 통과·자동게시 금지·사내 소스 출처 각주 옵션.
-- **단계**: **Step 0 완료**(기반+엔드포인트+게이트/한도). Step 1 `/compose`(직접입력→요약/묶기→게시판 초안). Step 2 사내 글 소스+위키. Step 3 프리셋·2단계 reduce·사용량 화면.
-- **검증**: 단위 +3(writer enabled/disabled·생성 오류), 통합 +2(비로그인 401·미설정 503). 전 슬라이스(19) 그린.
+- **단계**: **Step 0·1 완료**. Step 2 사내 글 소스+위키. Step 3 프리셋·2단계 reduce·사용량 화면.
+  - **Step 1 완료** — `GET /compose`(작성기, 쓰기 가능 게시판 목록 + AI 활성 여부), 소스 카드(JS·휘발성: 원문→요약, `/ai/assist` 호출)→묶기(synthesize)→결과. `POST /compose/draft`: 합성/편집 결과를 평문→문단HTML(`sanitize_html`)로 **임시저장 초안 INSERT**(is_draft) 후 `/post/{id}/edit`로(검토·발행, 자동게시 X). 쓰기 권한(write_level/admin) 검사. 마이페이지에 진입 링크.
+- **검증**: 단위 +3(writer enabled/disabled·생성 오류), 통합 +3(비로그인 401·미설정 503·compose 초안→편집 리다이렉트). 전 슬라이스(19) 그린.
 - **대안**: 브라우저에서 직접 LLM 호출 — 키 노출/통제 불가로 기각(서버측). 단일 OpenAI 어댑터만 — Claude 네이티브 품질 위해 둘 다. 작업 세션 DB 보존 — 휘발성으로 단순화(사용자 결정).
 
 ## 미해결 과제 (결정 대기)

@@ -477,6 +477,8 @@ fn core_router() -> Router<AppState> {
         // 관리자
         // AI 글쓰기 보조 (D-064) — 로그인 회원, CSRF·세션 계층 안
         .route("/ai/assist", post(handlers::ai::assist))
+        .route("/compose", get(handlers::ai::compose_page))
+        .route("/compose/draft", post(handlers::ai::compose_draft))
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
         // 상점 관리 (D-032)
