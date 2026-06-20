@@ -76,6 +76,7 @@ src/
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
+  ai.rs            AiWriter 트레이트(PSA, D-064) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled, AppState 주입
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
                    attachments, site_settings

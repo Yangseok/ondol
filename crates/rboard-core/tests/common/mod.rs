@@ -168,6 +168,7 @@ impl TestApp {
             mailer: rboard_core::mail::from_env(),
             waf_rate: Arc::new(rboard_core::security::RateLimiter::new()),
             login_throttle: Arc::new(rboard_core::security::LoginThrottle::new()),
+            ai: rboard_core::ai::from_env(),
         };
 
         let app = build_app(state, Router::new()).await.expect("build_app 실패");

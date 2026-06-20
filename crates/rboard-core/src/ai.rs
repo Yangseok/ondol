@@ -1,0 +1,203 @@
+//! AI 글쓰기 보조 — 이식 가능한 서비스 추상화(PSA, D-034). 메일([`crate::mail`])과 동형.
+//!
+//! 핸들러는 구현체가 아니라 [`AiWriter`] 트레이트에만 의존하고, 기동 시 환경에 맞는
+//! 구현체가 `AppState.ai`로 주입된다. **OpenAI Chat Completions 형식**을 기본으로 써서
+//! 로컬 LLM(Ollama/vLLM 등)·OpenAI·호환 게이트웨이를 한 경로로 커버하고, Claude는
+//! Anthropic 네이티브 어댑터로 붙는다. 키가 없으면 기능을 끄는 [`DisabledWriter`].
+//!
+//! 설정(.env): `AI_API_KEY`(없으면 비활성), `AI_PROVIDER`(openai|anthropic, 기본 openai),
+//! `AI_BASE_URL`(미설정 시 프로바이더 기본), `AI_MODEL`. 로컬 예시는 .env.example 참고.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+/// 생성 작업의 박싱된 future — 트레이트 객체(`Arc<dyn AiWriter>`)로 쓰기 위해
+/// (async-trait 의존성 없이 dyn 호환 확보, 메일과 동일 방식 — D-026)
+pub type AiFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'a>>;
+
+/// AI 텍스트 생성 추상화 (PSA). 구현체는 기동 시 주입된다.
+pub trait AiWriter: Send + Sync {
+    /// 사용 가능 여부 — UI 노출/비활성 판단에 사용(`Mailer::is_enabled`과 동일 역할).
+    fn is_enabled(&self) -> bool;
+
+    /// 시스템 지시 + 사용자 프롬프트로 텍스트 1건 생성.
+    fn generate<'a>(&'a self, system: &'a str, user: &'a str, max_tokens: u32) -> AiFuture<'a>;
+}
+
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .unwrap_or_default()
+}
+
+fn env_nonempty(key: &str, default: &str) -> String {
+    match std::env::var(key) {
+        Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
+        _ => default.to_string(),
+    }
+}
+
+/// 기동 시 환경에 맞는 AiWriter 선택 (Convention over Configuration):
+/// 키가 있으면 프로바이더별 구현, 없으면 비활성.
+pub fn from_env() -> Arc<dyn AiWriter> {
+    let key = std::env::var("AI_API_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        return Arc::new(DisabledWriter);
+    }
+    let key = key.trim().to_string();
+    let model = std::env::var("AI_MODEL").unwrap_or_default().trim().to_string();
+    match env_nonempty("AI_PROVIDER", "openai").to_lowercase().as_str() {
+        "anthropic" => {
+            let base = env_nonempty("AI_BASE_URL", "https://api.anthropic.com");
+            let model = if model.is_empty() { "claude-sonnet-4-6".to_string() } else { model };
+            Arc::new(AnthropicWriter::new(base, key, model))
+        }
+        // openai 호환(로컬 LLM·OpenAI·호환 게이트웨이)
+        _ => {
+            let base = env_nonempty("AI_BASE_URL", "https://api.openai.com/v1");
+            let model = if model.is_empty() { "gpt-4o-mini".to_string() } else { model };
+            Arc::new(OpenAiCompatWriter::new(base, key, model))
+        }
+    }
+}
+
+/// OpenAI Chat Completions 호환 — 로컬 LLM 포함.
+pub struct OpenAiCompatWriter {
+    client: reqwest::Client,
+    base_url: String,
+    api_key: String,
+    model: String,
+}
+
+impl OpenAiCompatWriter {
+    pub fn new(base_url: String, api_key: String, model: String) -> Self {
+        Self { client: http_client(), base_url, api_key, model }
+    }
+}
+
+impl AiWriter for OpenAiCompatWriter {
+    fn is_enabled(&self) -> bool {
+        true
+    }
+    fn generate<'a>(&'a self, system: &'a str, user: &'a str, max_tokens: u32) -> AiFuture<'a> {
+        Box::pin(async move {
+            let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+            let body = json!({
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user}
+                ],
+                "max_tokens": max_tokens,
+                "temperature": 0.7
+            });
+            let resp = self
+                .client
+                .post(&url)
+                .header("authorization", format!("Bearer {}", self.api_key))
+                .header("content-type", "application/json")
+                .body(serde_json::to_string(&body)?)
+                .send()
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await?;
+            if !status.is_success() {
+                anyhow::bail!("AI 요청 실패({status})");
+            }
+            let v: Value = serde_json::from_str(&text)?;
+            let out = v["choices"][0]["message"]["content"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
+            Ok(out.trim().to_string())
+        })
+    }
+}
+
+/// Anthropic Messages 네이티브 (Claude).
+pub struct AnthropicWriter {
+    client: reqwest::Client,
+    base_url: String,
+    api_key: String,
+    model: String,
+}
+
+impl AnthropicWriter {
+    pub fn new(base_url: String, api_key: String, model: String) -> Self {
+        Self { client: http_client(), base_url, api_key, model }
+    }
+}
+
+impl AiWriter for AnthropicWriter {
+    fn is_enabled(&self) -> bool {
+        true
+    }
+    fn generate<'a>(&'a self, system: &'a str, user: &'a str, max_tokens: u32) -> AiFuture<'a> {
+        Box::pin(async move {
+            let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
+            let body = json!({
+                "model": self.model,
+                "max_tokens": max_tokens,
+                "system": system,
+                "messages": [{"role": "user", "content": user}]
+            });
+            let resp = self
+                .client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json")
+                .body(serde_json::to_string(&body)?)
+                .send()
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await?;
+            if !status.is_success() {
+                anyhow::bail!("AI 요청 실패({status})");
+            }
+            let v: Value = serde_json::from_str(&text)?;
+            let out = v["content"][0]["text"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
+            Ok(out.trim().to_string())
+        })
+    }
+}
+
+/// 키 미설정 폴백 — 기능 비활성. UI는 `is_enabled()==false`로 버튼을 숨긴다.
+pub struct DisabledWriter;
+
+impl AiWriter for DisabledWriter {
+    fn is_enabled(&self) -> bool {
+        false
+    }
+    fn generate<'a>(&'a self, _system: &'a str, _user: &'a str, _max_tokens: u32) -> AiFuture<'a> {
+        Box::pin(async move { anyhow::bail!("AI 보조가 설정되지 않았습니다 (AI_API_KEY 미설정).") })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_reports_off() {
+        assert!(!DisabledWriter.is_enabled());
+    }
+
+    #[test]
+    fn configured_writers_report_enabled() {
+        assert!(OpenAiCompatWriter::new("http://x/v1".into(), "k".into(), "m".into()).is_enabled());
+        assert!(AnthropicWriter::new("http://x".into(), "k".into(), "m".into()).is_enabled());
+    }
+
+    #[tokio::test]
+    async fn disabled_generate_errors() {
+        let r = DisabledWriter.generate("s", "u", 100).await;
+        assert!(r.is_err());
+    }
+}

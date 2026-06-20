@@ -698,6 +698,17 @@
 - **대안**: 새 "editorial" 테마로 비파괴 추가 — 사용자가 이 방향으로 전면 전환 원해 default 자체를 갱신(테마 시스템은 유지). 클래스 리네이밍 — 수십 템플릿 수정 필요해 기각(인플레이스 리스타일).
 - **참고/제약**: Cohere 정품 폰트는 번들 불가·한글 미지원 → 폴백(Space Grotesk/Inter/Space Mono)+Pretendard. 마케팅 전용 컴포넌트(히어로/에이전트콘솔/뉴스레터)는 언어만 차용. 웹폰트는 Google Fonts CDN(오프라인 시 시스템 폴백).
 
+## D-064: AI 글쓰기 보조 — PSA 추상화(로컬 LLM 포함) + 묶음 작성기 기획
+
+- **날짜**: 2026-06-20
+- **배경**: 게시글·위키·상품·메일 작성을 LLM으로 돕고 싶다. 또 "여러 글을 각각 요약 → 묶어서 새 글" (map-reduce) 작성기가 필요. 자가호스팅 스켈레톤(D-026)이라 **로컬 LLM**도 되어야 함.
+- **결정(아키텍처)**: 메일(D-034 `Mailer`)과 **동형의 PSA 트레이트** `AiWriter`(`src/ai.rs`) — 박싱 future로 dyn 호환(async-trait 무의존). 구현체: **`OpenAiCompatWriter`(기본, Chat Completions 형식 → 로컬 Ollama/vLLM·OpenAI·호환 게이트웨이 한 경로)** / `AnthropicWriter`(Claude 네이티브) / `DisabledWriter`(키 없으면 off). `AppState.ai`로 주입. 설정은 `ai::from_env`가 직접 읽음(`AI_PROVIDER/AI_API_KEY/AI_MODEL/AI_BASE_URL/AI_DAILY_LIMIT`, .env.example에 로컬·Claude 예시). reqwest는 `json` 피처 없이 serde_json으로 직렬화/파싱.
+- **엔드포인트**(Step 0): `POST /ai/assist`(`handlers/ai.rs`) — 로그인 회원 게이트 + 사용자별 **일일 한도**(인메모리, 단일 서버) + CSRF/세션 계층 안. `task`(summarize|synthesize|draft|expand|proofread|title)+context+instruction → 한국어 프롬프트 구성 → 생성 텍스트 JSON. 키 없으면 503, 비로그인 401, 한도 429.
+- **묶음 작성기 기획(확정, 미구현)**: 전용 `/compose`, 소스=붙여넣기+**사내 글(공개) 선택**, **휘발성**(소스/요약은 서버 미저장, 최종은 임시저장 초안으로). 흐름: 소스별 요약(map) → 묶기(reduce, +제목/관점/지시) → 검토·편집 → 게시판/위키 초안. 발행은 **임시저장 초안 생성 후 편집 페이지로**(is_draft 재사용). 출력 `sanitize_html` 통과·자동게시 금지·사내 소스 출처 각주 옵션.
+- **단계**: **Step 0 완료**(기반+엔드포인트+게이트/한도). Step 1 `/compose`(직접입력→요약/묶기→게시판 초안). Step 2 사내 글 소스+위키. Step 3 프리셋·2단계 reduce·사용량 화면.
+- **검증**: 단위 +3(writer enabled/disabled·생성 오류), 통합 +2(비로그인 401·미설정 503). 전 슬라이스(19) 그린.
+- **대안**: 브라우저에서 직접 LLM 호출 — 키 노출/통제 불가로 기각(서버측). 단일 OpenAI 어댑터만 — Claude 네이티브 품질 위해 둘 다. 작업 세션 DB 보존 — 휘발성으로 단순화(사용자 결정).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

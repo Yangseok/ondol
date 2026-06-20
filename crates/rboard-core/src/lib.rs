@@ -17,6 +17,7 @@ pub use tokio;
 
 pub mod application;
 pub mod auth;
+pub mod ai;
 pub mod config;
 pub mod db;
 pub mod domain;
@@ -62,6 +63,8 @@ pub struct AppState {
     pub waf_rate: Arc<security::RateLimiter>,
     /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
     pub login_throttle: Arc<security::LoginThrottle>,
+    /// AI 글쓰기 보조 (PSA, D-064) — 환경에 맞는 구현체 주입. 키 없으면 비활성.
+    pub ai: Arc<dyn ai::AiWriter>,
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -191,6 +194,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         mailer,
         waf_rate: Arc::new(security::RateLimiter::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
+        ai: ai::from_env(),
     };
     let site = Arc::new(site);
 
@@ -471,6 +475,8 @@ fn core_router() -> Router<AppState> {
         .route("/attachment/{id}", get(handlers::post::attachment_download))
         .route("/attachment/{id}/delete", post(handlers::post::attachment_delete))
         // 관리자
+        // AI 글쓰기 보조 (D-064) — 로그인 회원, CSRF·세션 계층 안
+        .route("/ai/assist", post(handlers::ai::assist))
         .route("/admin", get(handlers::admin::dashboard))
         .route("/admin/visitors", get(handlers::admin::visitors_page))
         // 상점 관리 (D-032)
