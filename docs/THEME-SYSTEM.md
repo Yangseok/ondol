@@ -1,0 +1,141 @@
+# 프레젠테이션 시스템 설계 — 테마 · 스킨 · 헤드리스 (D-066)
+
+> 상태: **설계 확정, 미구현**. 결정 근거·대안은 [DECISIONS.md D-066](DECISIONS.md) 참고.
+> 최종 갱신 2026-06-22.
+
+## 1. 목표와 3계층 모델
+
+워드프레스처럼 **레이아웃+디자인을 패키지로 선택·공유·설치**하고, 선택 시 **헤드리스(Next/Vue)** 도 지원한다.
+
+```
+① 테마(Theme)   사이트 크롬: base / header / footer / aside 레이아웃 + 디자인 토큰   [사이트 전역]
+② 스킨(Skin)    게시판 콘텐츠: 목록 / 보기 / 쓰기 레이아웃 + 디자인                  [게시판별]
+③ 렌더 모드      classic(서버 렌더, ①②적용) ↔ headless(JSON API + 외부 프론트)        [사이트/게시판별]
+```
+
+핵심 원칙:
+- **폴백 우선**: 코어 기본 템플릿이 항상 존재. 테마/스킨이 일부 slot만 채워도 동작 → 점진·비파괴.
+- **코드 실행 없음**: 테마는 Tera 템플릿(로직만, 임의 코드 불가) → 외부 테마 수용이 PHP보다 구조적으로 안전.
+- **스켈레톤 정합(D-026)**: 파생 사이트는 코어 수정 없이 패키지 교체로 차별화.
+
+## 2. 현재 → 목표 (격차)
+
+| 항목 | 현재 | 목표 |
+|------|------|------|
+| 테마 | `static/themes/{name}.css` 색상만, 하드코딩 목록 | 레이아웃(header/footer/aside/base) + 토큰 포함 패키지, 설치형 |
+| 스킨 | `board.skin ∈ {list,gallery,blog}` 하드코딩 분기 | 스킨 패키지(id 참조), 폴백 |
+| 설치 | 코어 수정/재컴파일 | zip 업로드 → 핫스왑(무중단) |
+| 헤드리스 | `/api/v1/*` Bearer, 공개읽기/CORS 없음 | 완전 공개 콘텐츠 API + CORS + 렌더모드 토글 + Next 스타터 |
+| 템플릿 로딩 | 기동 1회 `Tera::new` | `arc-swap`로 재빌드·교체 |
+
+## 3. 패키지 포맷
+
+```
+themes/<id>/
+  theme.toml
+  templates/            # 코어 동일 경로를 오버라이드 (base.html, partials/header.html, footer.html, aside.html …)
+  assets/               # /themes/<id>/assets/* 로 서빙 (style.css, 이미지 등)
+  preview.png
+skins/<id>/
+  skin.toml
+  templates/            # board_list.html, post_view.html, post_form.html …
+  assets/
+  preview.png
+```
+
+`theme.toml` (예):
+```toml
+id = "editorial"
+name = "Editorial"
+version = "1.0.0"
+author = "tenbilsoft"
+type = "server"          # server | headless
+slots = ["base", "partials/header", "partials/footer", "partials/aside"]
+[tokens]                 # 디자인 토큰 → CSS 변수로 노출(헤드리스 API에서도 제공)
+c-primary = "#17171c"
+font-display = "Space Grotesk"
+```
+
+`skin.toml` (예):
+```toml
+id = "magazine"
+name = "Magazine"
+version = "1.0.0"
+features = ["list", "gallery", "blog"]   # 지원 표시 방식
+templates = ["board_list", "post_view"]  # 채우는 slot (나머지는 코어 폴백)
+```
+
+## 4. 템플릿 해석 순서 (오버라이드 체인)
+
+기존 파생 오버레이(D-031, `site_template_dir`)를 일반화한다. 같은 템플릿 이름을 아래 우선순위로 해석:
+
+```
+활성 스킨(skins/<active>/templates)  ▶ 게시판 콘텐츠 slot
+  ▶ 활성 테마(themes/<active>/templates)  ▶ 사이트 크롬 slot
+    ▶ 사이트 오버레이(site_template_dir, D-031)
+      ▶ 코어(templates/, 폴백)
+```
+
+Tera는 같은 이름 등록 시 나중 것이 이김 → 위 순서대로 적재. 매니페스트 `slots`/`templates`에 선언된 것만 오버라이드(예측 가능).
+
+## 5. 핫스왑 (무중단 설치) — P2
+
+- `AppState.tera: Arc<Tera>` → **`arc-swap::ArcSwap<Tera>`** 로 변경. 렌더는 `state.tera.load()`.
+- 설치/활성 변경 시 새 `Tera`를 빌드해 `store()`로 교체(진행 중 요청은 기존 Arc로 안전 종료).
+- 설치 흐름: zip 업로드 → 매니페스트 검증(필수 필드·자산 경로 `..` 금지·용량 한도) → `themes/<id>/` 적재 → DB 등록 → (활성 시) Tera 재빌드·스왑.
+- 다중 인스턴스(D-025): 설치 파일은 공유 볼륨, 활성 상태는 DB. 각 인스턴스가 활성 변경을 감지(폴링/주기 재빌드)하거나 관리 신호로 재빌드. 단일 서버 운영(메모리)에선 즉시 스왑으로 충분.
+
+## 6. 자산 서빙
+
+- 테마/스킨 자산: `/themes/<id>/assets/*`, `/skins/<id>/assets/*` → `ServeDir`(현재 `/uploads`와 동형).
+- `base.html`은 활성 테마 토큰 CSS + `assets/style.css`를 링크. 캐시 버스팅은 기존 `asset_version`(D-051) 재사용 + 패키지 version.
+
+## 7. DB 스키마 (예정)
+
+```sql
+CREATE TABLE installed_themes (
+  id TEXT PRIMARY KEY,           -- 매니페스트 id
+  name TEXT NOT NULL, version TEXT NOT NULL, author TEXT,
+  kind TEXT NOT NULL,            -- 'theme' | 'skin'
+  type TEXT NOT NULL DEFAULT 'server',
+  manifest JSONB NOT NULL,       -- 원본 매니페스트
+  installed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- 활성 테마는 site_settings('active_theme'), 활성 스킨은 board.skin = 패키지 id.
+-- 렌더 모드: site_settings('render_mode')=classic|headless, boards에 render_mode 컬럼(선택).
+```
+
+## 8. 헤드리스 API — P3
+
+기존 D-057 `/api/v1/*`(Bearer)을 **공개 콘텐츠 API**로 확장한다.
+
+- **공개 읽기**: 공개 콘텐츠는 토큰 없이(또는 공개 키) 조회. 쓰기/비공개는 기존 OAuth2 유지.
+- **CORS**: 허용 오리진 설정(`.env`/site_settings) → 브라우저 SPA/SSR가 직접 호출.
+- **엔드포인트(신규/정비)**:
+  - `GET /api/v1/site` — 사이트 메타 + **디자인 토큰** + 네비게이션(메뉴 트리).
+  - `GET /api/v1/boards`, `/boards/{slug}/posts`, `/posts/{id}`(+댓글), `/pages/{slug}`, `/menus` (대부분 존재 → 응답 표준화/페이지네이션/필드 정비).
+  - 목록은 cursor/page + `updated_at`로 ISR 친화.
+- **렌더 모드 토글**: 사이트/게시판이 `headless`면 서버 라우트는 렌더 생략(API only) 또는 외부 프론트 URL로 안내.
+- **재검증 훅**: 발행/수정 시 기존 **웹훅(D-057 3a)** 으로 Next `revalidateTag/Path` 엔드포인트 호출 → 정적 재생성.
+- **공식 Next 스타터**(레퍼런스 헤드리스 테마): `examples/next-starter/` — 위 API 소비, 토큰→CSS 변수 매핑, ISR+웹훅 재검증 구성. 복제해 바로 시작.
+
+## 9. 단계별 로드맵
+
+- **P1 — 모델 정립(서버 렌더, 설치는 디렉터리+재시작)**
+  - `base.html`을 `partials/{header,footer,aside}.html`로 분해(코어 폴백).
+  - 템플릿 해석 체인(4장) 구현: 활성 테마/스킨 디렉터리를 Tera 적재 순서에 반영.
+  - 하드코딩 스킨(list/gallery/blog) → `skins/` 패키지로 이관(+ 폴백). `board.skin`은 패키지 id.
+  - 매니페스트 포맷·로더 확정. 관리자 테마/스킨 **선택** UI(설치는 아직 수동 디렉터리).
+- **P2 — 워드프레스식 설치(핫스왑)**
+  - `ArcSwap<Tera>` 전환 + 설치/활성 시 무중단 재빌드.
+  - 관리자 "테마/스킨 관리": zip 업로드 설치·활성·미리보기·삭제·export. 매니페스트/자산 검증.
+  - 테마별 자산 `ServeDir`.
+- **P3 — 헤드리스**
+  - 공개 콘텐츠 API 완성 + CORS + `/api/v1/site`(토큰/네비).
+  - 렌더 모드 토글 + 웹훅 revalidate.
+  - `examples/next-starter/` 동봉.
+- **P4(선택)** — 원격 레지스트리/마켓, 버전·업데이트 알림, 미리보기 스크린샷 갤러리.
+
+## 10. 라이프사이클 영향 (D-039)
+
+P2에서 템플릿 로딩이 기동 1회 → 런타임 재빌드로 바뀌고(핫스왑), 자산 ServeDir·(필요시) 활성변경 감지 워커가 추가된다 → 구현 시 `docs/LIFECYCLE.html` 동기화.
