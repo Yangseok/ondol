@@ -160,6 +160,8 @@ impl TestApp {
             template_dir: format!("{root}/templates"),
             site_template_dir: None,
             static_dir: format!("{root}/static"),
+            themes_dir: format!("{root}/themes"),
+            skins_dir: format!("{root}/skins"),
         };
 
         let state = AppState {

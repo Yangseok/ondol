@@ -382,6 +382,8 @@ mod tests {
             template_dir: String::new(),
             site_template_dir: None,
             static_dir: String::new(),
+            themes_dir: String::new(),
+            skins_dir: String::new(),
         }
     }
 

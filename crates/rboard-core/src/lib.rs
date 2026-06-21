@@ -116,9 +116,14 @@ pub fn register_template_filters(tera: &mut Tera) {
     );
 }
 
-fn build_tera(config: &config::Config) -> anyhow::Result<Tera> {
+/// 템플릿 해석 체인 조립 (D-031/D-066). 나중에 등록된 템플릿이 같은 이름을 이긴다:
+///   코어 ▶ 사이트 오버레이 ▶ 활성 테마(크롬 오버라이드) ▶ 설치된 스킨(skins/<id>/ 네임스페이스)
+/// `active_theme`은 `site_settings.theme`에서 온 활성 테마 id. 해당 `themes/<id>/templates/`가
+/// 없으면(예: 색상만 있는 기존 테마) 오버라이드 없이 코어 레이아웃을 그대로 쓴다.
+fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow::Result<Tera> {
     let mut tera = Tera::new(&format!("{}/**/*.html", config.template_dir))?;
     register_template_filters(&mut tera);
+    // 사이트 오버레이 (D-031)
     if let Some(site_dir) = &config.site_template_dir {
         let base = std::path::Path::new(site_dir);
         let mut files: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
@@ -126,6 +131,40 @@ fn build_tera(config: &config::Config) -> anyhow::Result<Tera> {
         let count = files.len();
         tera.add_template_files(files)?;
         println!("사이트 템플릿 오버레이: {site_dir} ({count}개)");
+    }
+    // 활성 테마 크롬 오버라이드 (D-066): themes/<id>/templates/* 가 코어 이름(base.html, partials/*)을 덮어씀
+    if let Some(theme) = active_theme.filter(|t| !t.is_empty()) {
+        let dir = std::path::Path::new(&config.themes_dir).join(theme).join("templates");
+        if dir.is_dir() {
+            let mut files: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
+            collect_templates(&dir, &dir, &mut files)?;
+            let count = files.len();
+            if count > 0 {
+                tera.add_template_files(files)?;
+                println!("테마 '{theme}' 템플릿 오버라이드: {count}개");
+            }
+        }
+    }
+    // 설치된 스킨 (D-066): skins/<id>/templates/* 를 "skins/<id>/<상대경로>" 이름으로 등록.
+    // 스킨은 게시판별로 선택되므로 모두 적재해두고 핸들러가 board.skin으로 고른다(없으면 코어 폴백).
+    let skins_root = std::path::Path::new(&config.skins_dir);
+    if skins_root.is_dir() {
+        for entry in std::fs::read_dir(skins_root)?.flatten() {
+            let tdir = entry.path().join("templates");
+            if !tdir.is_dir() {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().to_string();
+            let mut files: Vec<(std::path::PathBuf, Option<String>)> = Vec::new();
+            collect_templates(&tdir, &tdir, &mut files)?;
+            // 이름 앞에 "skins/<id>/" 를 붙여 네임스페이스화
+            for (_, name) in files.iter_mut() {
+                if let Some(n) = name {
+                    *n = format!("skins/{id}/{n}");
+                }
+            }
+            tera.add_template_files(files)?;
+        }
     }
     Ok(tera)
 }
@@ -184,7 +223,14 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         init_result?;
     }
 
-    let tera = Arc::new(build_tera(&config)?);
+    // 활성 테마 id (site_settings.theme) — 테마가 제공하는 크롬 템플릿을 기동 시 오버레이 (D-066)
+    let active_theme: Option<String> =
+        sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'theme'")
+            .fetch_optional(&pool)
+            .await
+            .ok()
+            .flatten();
+    let tera = Arc::new(build_tera(&config, active_theme.as_deref())?);
     // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
     let mailer = mail::from_env();
     let state = AppState {

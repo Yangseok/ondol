@@ -30,6 +30,10 @@ pub struct Config {
     pub site_template_dir: Option<String>,
     /// 정적 파일 디렉터리 (기본 "static")
     pub static_dir: String,
+    /// 테마 패키지 디렉터리 (D-066, 기본 "themes") — `<themes_dir>/<id>/templates|assets`
+    pub themes_dir: String,
+    /// 스킨 패키지 디렉터리 (D-066, 기본 "skins") — `<skins_dir>/<id>/templates|assets`
+    pub skins_dir: String,
 }
 
 impl Config {
@@ -61,6 +65,8 @@ impl Config {
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
             static_dir: env_or("STATIC_DIR", "static"),
+            themes_dir: env_or("THEMES_DIR", "themes"),
+            skins_dir: env_or("SKINS_DIR", "skins"),
         }
     }
 
