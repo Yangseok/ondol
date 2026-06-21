@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{% extends "admin/base.html" %}
 {% block title %}AI 묶음 작성기{% endblock title %}
 {% block content %}
 <div class="kicker"><span class="mono-label">AI 글쓰기</span></div>
@@ -50,7 +50,7 @@
 </div>
 
 <h2>3. 초안 검토 · 발행</h2>
-<form method="post" action="/compose/draft" class="form" id="draft-form">
+<form method="post" action="/admin/compose/draft" class="form" id="draft-form">
   {% include "partials/csrf.html" %}
   <input type="hidden" name="sources" id="draft-sources">
   <label>제목 <input type="text" name="title" id="draft-title" required></label>
@@ -126,7 +126,7 @@ searchBox.addEventListener("keydown", async function(e){
   if(q.length < 2){ box.textContent = "2글자 이상 입력하세요"; return; }
   box.textContent = "검색 중…";
   try {
-    const res = await fetch("/compose/search?q=" + encodeURIComponent(q));
+    const res = await fetch("/admin/compose/search?q=" + encodeURIComponent(q));
     const data = await res.json();
     if(!data.results || data.results.length === 0){ box.textContent = "결과 없음"; return; }
     box.innerHTML = "";
@@ -141,7 +141,7 @@ searchBox.addEventListener("keydown", async function(e){
 });
 async function loadSource(type, id){
   try {
-    const res = await fetch("/compose/source?type=" + type + "&id=" + encodeURIComponent(id));
+    const res = await fetch("/admin/compose/source?type=" + type + "&id=" + encodeURIComponent(id));
     const data = await res.json();
     if(!res.ok){ alert(data.error || "불러오기 실패"); return; }
     addSource({title: data.title, url: data.url, text: data.text});

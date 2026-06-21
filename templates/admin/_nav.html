@@ -53,6 +53,7 @@
       {% if su or "mail" in user.caps %}<a href="/admin/mail">메일</a>{% endif %}
       {% if su or "api" in user.caps %}<a href="/admin/api">API 연동</a>{% endif %}
       {% if su or "stats" in user.caps %}<a href="/admin/visitors">접속자</a>{% endif %}
+      {% if ai_enabled %}<a href="/admin/compose">AI 글쓰기</a>{% endif %}
     </span>
   </span>
   {% endif %}

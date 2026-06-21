@@ -146,6 +146,9 @@ pub async fn assist(
     let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
     };
+    if !user.is_admin {
+        return Ok(err(StatusCode::FORBIDDEN, "AI 보조는 관리자만 사용할 수 있습니다."));
+    }
     if !state.ai.is_enabled() {
         return Ok(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -219,7 +222,7 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
     state.ai.generate(&sys2, &prompt2, 1400).await
 }
 
-// ── 묶음 작성기 /compose (D-064 Step 1) ──────────────────────
+// ── 묶음 작성기 /admin/compose (D-064 Step 1) ──────────────────────
 // 여러 소스를 각각 요약(map) → 묶어 합성(reduce, JS가 /ai/assist 호출, 휘발성) →
 // 결과를 임시저장 초안으로 만들어 편집 페이지로 보낸다(검토 후 발행).
 
@@ -229,11 +232,14 @@ struct BoardOpt {
     name: String,
 }
 
-/// GET /compose — 작성기 화면. 쓰기 가능한 게시판 목록 + AI 활성 여부.
+/// GET /admin/compose — 작성기 화면. 쓰기 가능한 게시판 목록 + AI 활성 여부.
 pub async fn compose_page(State(state): State<AppState>, session: Session) -> Result<Response> {
     let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login").into_response());
     };
+    if !user.is_admin {
+        return Ok(Redirect::to("/").into_response());
+    }
     let boards: Vec<BoardOpt> = sqlx::query_as(
         "SELECT slug, name FROM boards WHERE write_level <= $1 ORDER BY id",
     )
@@ -300,7 +306,7 @@ fn to_paragraphs(text: &str) -> String {
         .collect()
 }
 
-/// POST /compose/draft — 합성 결과를 임시저장 초안으로 만들고 편집 페이지로.
+/// POST /admin/compose/draft — 합성 결과를 임시저장 초안으로 만들고 편집 페이지로.
 pub async fn compose_draft(
     State(state): State<AppState>,
     session: Session,
@@ -309,9 +315,12 @@ pub async fn compose_draft(
     let Some(user) = current_user(&state.db, &session).await? else {
         return Ok(Redirect::to("/login"));
     };
+    if !user.is_admin {
+        return Ok(Redirect::to("/"));
+    }
     let title = form.title.trim();
     if title.is_empty() || form.content.trim().is_empty() {
-        return Ok(Redirect::to("/compose"));
+        return Ok(Redirect::to("/admin/compose"));
     }
     let cite = form.cite.is_some();
     let sources = if cite { parse_sources(&form.sources) } else { Vec::new() };
@@ -336,7 +345,7 @@ pub async fn compose_draft(
     // 게시판 대상: 임시저장 초안 생성
     let board = form.board.trim();
     if board.is_empty() {
-        return Ok(Redirect::to("/compose"));
+        return Ok(Redirect::to("/admin/compose"));
     }
     let Some((board_id, write_level)): Option<(i64, i64)> =
         sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
@@ -344,10 +353,10 @@ pub async fn compose_draft(
             .fetch_optional(&state.pool)
             .await?
     else {
-        return Ok(Redirect::to("/compose"));
+        return Ok(Redirect::to("/admin/compose"));
     };
     if user.level < write_level && !user.is_admin {
-        return Ok(Redirect::to("/compose"));
+        return Ok(Redirect::to("/admin/compose"));
     }
     let mut body_html = to_paragraphs(&form.content);
     if !sources.is_empty() {
@@ -402,14 +411,16 @@ pub struct ComposeSearchQuery {
     pub q: String,
 }
 
-/// GET /compose/search?q= — 공개 게시글 + 위키 문서 검색(소스 후보, JSON).
+/// GET /admin/compose/search?q= — 공개 게시글 + 위키 문서 검색(소스 후보, JSON).
 pub async fn compose_search(
     State(state): State<AppState>,
     session: Session,
     axum::extract::Query(q): axum::extract::Query<ComposeSearchQuery>,
 ) -> Result<Response> {
-    if current_user(&state.db, &session).await?.is_none() {
-        return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
+    match current_user(&state.db, &session).await? {
+        None => return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다.")),
+        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, "관리자만 사용할 수 있습니다.")),
+        _ => {}
     }
     let kw = q.q.trim();
     if kw.len() < 2 {
@@ -453,14 +464,16 @@ pub struct ComposeSourceQuery {
     pub id: String,
 }
 
-/// GET /compose/source?type=post|wiki&id= — 소스 본문(평문) + 출처 URL.
+/// GET /admin/compose/source?type=post|wiki&id= — 소스 본문(평문) + 출처 URL.
 pub async fn compose_source(
     State(state): State<AppState>,
     session: Session,
     axum::extract::Query(s): axum::extract::Query<ComposeSourceQuery>,
 ) -> Result<Response> {
-    if current_user(&state.db, &session).await?.is_none() {
-        return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
+    match current_user(&state.db, &session).await? {
+        None => return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다.")),
+        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, "관리자만 사용할 수 있습니다.")),
+        _ => {}
     }
     match s.kind.as_str() {
         "post" => {
@@ -498,5 +511,44 @@ pub async fn compose_source(
             }
         }
         _ => Ok(err(StatusCode::BAD_REQUEST, "알 수 없는 소스 유형")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form(task: &str, context: &str, instruction: &str) -> AssistForm {
+        AssistForm {
+            task: task.into(),
+            context: context.into(),
+            instruction: instruction.into(),
+            tone: String::new(),
+            length: String::new(),
+        }
+    }
+
+    #[test]
+    fn prompt_without_context_uses_instruction_only() {
+        let (sys, user) = build_prompt(&form("prompt", "", "니콘 ZR 카메라 설명 150자"));
+        assert!(sys.contains("한국어 글쓰기"), "시스템 지시 유지");
+        assert_eq!(user, "니콘 ZR 카메라 설명 150자", "참고 본문 없으면 지시 그대로");
+        assert!(!user.contains("참고할 현재 본문"), "참고 블록 미포함");
+    }
+
+    #[test]
+    fn prompt_with_context_appends_reference_block() {
+        let (_, user) = build_prompt(&form("prompt", "기존 본문입니다.", "더 친근하게 고쳐줘"));
+        assert!(user.starts_with("더 친근하게 고쳐줘"), "지시가 앞에");
+        assert!(user.contains("[참고할 현재 본문]"), "참고 블록 헤더 포함");
+        assert!(user.contains("기존 본문입니다."), "참고 본문 포함");
+    }
+
+    #[test]
+    fn prompt_applies_style_hint() {
+        let mut f = form("prompt", "", "공지 작성");
+        f.length = "short".into();
+        let (_, user) = build_prompt(&f);
+        assert!(user.contains("짧게"), "길이 프리셋이 프롬프트에 반영");
     }
 }
