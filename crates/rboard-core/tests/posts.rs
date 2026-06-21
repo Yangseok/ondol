@@ -4,6 +4,25 @@ mod common;
 use common::{location, uniq, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_uses_installed_skin_package(){
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let slug = app.create_board().await;
+    // 기본 스킨일 땐 코어 board.html → magazine 마커 없음
+    let core_html = app.cget_text(&u.client, &format!("/board/{slug}")).await;
+    assert!(!core_html.contains("magazine skin"), "기본 스킨은 코어 템플릿 사용");
+
+    // 설치된 스킨 패키지 id로 전환(검증 우회 — 관리자 선택 UI는 후속 단계)
+    rboard_core::sqlx::query("UPDATE boards SET skin = 'magazine' WHERE slug = $1")
+        .bind(&slug)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let skinned = app.cget_text(&u.client, &format!("/board/{slug}")).await;
+    assert!(skinned.contains("magazine skin"), "설치된 스킨 패키지 템플릿이 사용돼야 함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attachment_saved_under_board_folder() {
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await;

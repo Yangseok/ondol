@@ -139,10 +139,6 @@ impl TestApp {
         }
 
         let root = workspace_root();
-        let mut tera = rboard_core::tera::Tera::new(&format!("{root}/templates/**/*.html"))
-            .expect("템플릿 로드 실패");
-        // run()과 동일한 커스텀 필터(level_label 등) 등록 (D-046)
-        rboard_core::register_template_filters(&mut tera);
         let upload_dir = std::env::temp_dir()
             .join(format!("rboard-test-{}", uniq()))
             .to_string_lossy()
@@ -163,6 +159,8 @@ impl TestApp {
             themes_dir: format!("{root}/themes"),
             skins_dir: format!("{root}/skins"),
         };
+        // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
+        let tera = rboard_core::build_tera(&config, None).expect("템플릿 로드 실패");
 
         let state = AppState {
             db,

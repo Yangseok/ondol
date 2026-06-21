@@ -1,0 +1,32 @@
+{# 예시 스킨 패키지 (D-066) — board.skin = "magazine" 인 게시판에서 코어 board.html 대신 사용된다.
+   skins/<id>/templates/board.html 로 적재되어 skins/magazine/board.html 이름으로 등록됨. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<section class="magazine-skin">
+  <header class="magazine-head">
+    <h1>{{ board.name }}</h1>
+    <p class="skin-tag">magazine skin</p>
+    {% if board.description %}<p class="desc">{{ board.description }}</p>{% endif %}
+  </header>
+
+  {% for p in notices %}
+  <article class="magazine-card notice">
+    <a href="/post/{{ p.id }}">📌 {{ p.title }}</a>
+  </article>
+  {% endfor %}
+
+  <div class="magazine-grid">
+    {% for p in posts %}
+    <article class="magazine-card">
+      {% if p.cover_image %}<a href="/post/{{ p.id }}" class="magazine-thumb"><img src="{{ p.cover_image }}" alt=""></a>{% endif %}
+      <h2><a href="/post/{{ p.id }}">{{ p.title }}</a></h2>
+      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}</div>
+    </article>
+    {% endfor %}
+    {% if posts | length == 0 %}<p class="empty">글이 없습니다.</p>{% endif %}
+  </div>
+
+  {% if can_write %}<p><a href="/board/{{ board.slug }}/write" class="btn btn-primary">글쓰기</a></p>{% endif %}
+</section>
+{% endblock content %}

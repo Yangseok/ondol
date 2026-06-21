@@ -367,7 +367,9 @@ pub async fn list(
         ctx.insert("og_desc", &board.description);
     }
     ctx.insert("og_url", &format!("{}/board/{}", state.config.site_url, board.slug));
-    Ok(render(&state, "board.html", &ctx)?.into_response())
+    // 스킨 패키지(D-066): skins/<skin>/board.html 설치 시 사용, 없으면 코어 board.html
+    let tmpl = crate::handlers::skin_template(&state, &board.skin, "board.html");
+    Ok(render(&state, &tmpl, &ctx)?.into_response())
 }
 
 /// GET /board/{slug}/tag/{tag} — 블로그 태그별 글 목록 (board.html 블로그 카드 재사용)
@@ -414,7 +416,8 @@ pub async fn tag_list(
     // SEO (D-042): 태그 목록 canonical
     ctx.insert("og_title", &format!("{} · {}", tag, board.name));
     ctx.insert("og_url", &format!("{}/board/{}/tag/{}", state.config.site_url, board.slug, tag));
-    Ok(render(&state, "board.html", &ctx)?.into_response())
+    let tmpl = crate::handlers::skin_template(&state, &board.skin, "board.html");
+    Ok(render(&state, &tmpl, &ctx)?.into_response())
 }
 
 fn form_error_message(key: &str, max_upload_mb: usize) -> Option<String> {

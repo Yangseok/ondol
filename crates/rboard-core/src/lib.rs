@@ -120,7 +120,7 @@ pub fn register_template_filters(tera: &mut Tera) {
 ///   코어 ▶ 사이트 오버레이 ▶ 활성 테마(크롬 오버라이드) ▶ 설치된 스킨(skins/<id>/ 네임스페이스)
 /// `active_theme`은 `site_settings.theme`에서 온 활성 테마 id. 해당 `themes/<id>/templates/`가
 /// 없으면(예: 색상만 있는 기존 테마) 오버라이드 없이 코어 레이아웃을 그대로 쓴다.
-fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow::Result<Tera> {
+pub fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow::Result<Tera> {
     let mut tera = Tera::new(&format!("{}/**/*.html", config.template_dir))?;
     register_template_filters(&mut tera);
     // 사이트 오버레이 (D-031)

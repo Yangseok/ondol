@@ -238,6 +238,17 @@ pub fn render(state: &AppState, template: &str, ctx: &Context) -> Result<axum::r
     Ok(axum::response::Html(state.tera.render(template, ctx)?))
 }
 
+/// 게시판 스킨 패키지 템플릿 우선 선택 (D-066): `skins/<skin>/<name>`이 설치돼 있으면 그 이름을,
+/// 없으면 코어 `name`을 돌려준다. 내장 스킨(list/gallery/blog)은 패키지가 없어 코어로 폴백한다.
+pub fn skin_template(state: &AppState, skin: &str, name: &str) -> String {
+    let candidate = format!("skins/{skin}/{name}");
+    if state.tera.get_template_names().any(|n| n == candidate) {
+        candidate
+    } else {
+        name.to_string()
+    }
+}
+
 // ── 에러 페이지 / 예외 처리 ──────────────────────────────
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};

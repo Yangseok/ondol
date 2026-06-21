@@ -1,0 +1,7 @@
+id = "magazine"
+name = "Magazine"
+version = "1.0.0"
+author = "tenbilsoft"
+# 이 스킨이 채우는 slot — 나머지는 코어 폴백 (D-066)
+templates = ["board"]
+features = ["list"]
