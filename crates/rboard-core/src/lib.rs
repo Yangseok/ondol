@@ -612,6 +612,7 @@ fn core_router() -> Router<AppState> {
         .route("/admin/reports", get(handlers::admin::reports_list))
         .route("/admin/reports/bulk-delete", post(handlers::admin::reports_bulk_delete))
         .route("/admin/reports/{id}/resolve", post(handlers::admin::report_resolve))
+        .route("/admin/reports/{id}/delete", post(handlers::admin::report_delete))
         // WAF 관리 (D-040): 봇 차단 규칙 편집 + 차단 로그 조회
         .route(
             "/admin/waf",

@@ -221,6 +221,48 @@ async fn admin_bulk_deletes_reports() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_deletes_single_report() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let slug = app.create_board().await;
+    let pid = app.write_post(&author, &slug, "글", "본문").await;
+    let reporter = app.register().await;
+    app.post_form(
+        &reporter.client,
+        &format!("/post/{pid}/report"),
+        &format!("/post/{pid}"),
+        &[("reason", "사유")],
+    )
+    .await;
+    let (rid,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT id FROM reports WHERE post_id = $1 ORDER BY id DESC LIMIT 1")
+            .bind(pid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/reports/{rid}/delete"),
+            "/admin/reports",
+            &[],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(post_reports(&app, pid).await, 0, "단일 삭제로 신고 제거");
+    // 대상 글은 보존
+    let (posts_left,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM posts WHERE id = $1")
+            .bind(pid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(posts_left, 1, "신고 삭제는 대상 글을 지우지 않음");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_cap_member_blocked_from_reports() {
     let Some(app) = TestApp::spawn().await else { return };
     let author = app.register().await;

@@ -1842,6 +1842,19 @@ pub async fn reports_bulk_delete(
     Ok(Redirect::to("/admin/reports"))
 }
 
+/// POST /admin/reports/{id}/delete — 신고 건 단일 삭제(대상 글/댓글은 보존).
+pub async fn report_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    reports::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/reports"))
+}
+
 // ----- WAF 관리 (D-040) -----
 
 #[derive(Serialize, sqlx::FromRow)]
