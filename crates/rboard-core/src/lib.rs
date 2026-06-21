@@ -11,6 +11,7 @@ pub use chrono;
 pub use sea_orm;
 pub use serde;
 pub use serde_json;
+pub use arc_swap;
 pub use sqlx;
 pub use tera;
 pub use tokio;
@@ -55,7 +56,9 @@ pub struct AppState {
     pub db: DatabaseConnection,
     /// 동일한 풀을 공유하는 sqlx 핸들 — 복잡한 쿼리용
     pub pool: PgPool,
-    pub tera: Arc<Tera>,
+    /// 템플릿 엔진 — 무중단 핫스왑을 위해 ArcSwap으로 감싼다 (D-066 P2).
+    /// 렌더는 `state.tera.load()`, 테마/스킨 변경 시 `reload_tera`가 교체한다.
+    pub tera: Arc<arc_swap::ArcSwap<Tera>>,
     pub config: config::Config,
     /// 메일 발송 추상화 (PSA, D-034) — 기동 시 환경에 맞는 구현체가 주입된다.
     /// 핸들러는 `state.mailer`로만 메일을 보낸다.
@@ -169,6 +172,20 @@ pub fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow
     Ok(tera)
 }
 
+/// 활성 테마를 DB에서 다시 읽어 Tera를 재빌드하고 무중단 교체한다 (D-066 P2 핫스왑).
+/// 테마/스킨 설치·활성 변경 후 호출하면 재시작 없이 새 템플릿이 적용된다.
+pub async fn reload_tera(state: &AppState) -> anyhow::Result<()> {
+    let active_theme: Option<String> =
+        sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'theme'")
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let tera = build_tera(&state.config, active_theme.as_deref())?;
+    state.tera.store(std::sync::Arc::new(tera));
+    Ok(())
+}
+
 /// dir 아래 *.html 을 재귀 수집 — 템플릿 이름은 base 기준 상대 경로 (코어와 동일 규칙)
 fn collect_templates(
     base: &std::path::Path,
@@ -230,7 +247,10 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
             .await
             .ok()
             .flatten();
-    let tera = Arc::new(build_tera(&config, active_theme.as_deref())?);
+    let tera = Arc::new(arc_swap::ArcSwap::from_pointee(build_tera(
+        &config,
+        active_theme.as_deref(),
+    )?));
     // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
     let mailer = mail::from_env();
     let state = AppState {

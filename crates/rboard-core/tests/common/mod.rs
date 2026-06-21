@@ -165,7 +165,7 @@ impl TestApp {
         let state = AppState {
             db,
             pool: pool.clone(),
-            tera: Arc::new(tera),
+            tera: Arc::new(rboard_core::arc_swap::ArcSwap::from_pointee(tera)),
             config,
             mailer: rboard_core::mail::from_env(),
             waf_rate: Arc::new(rboard_core::security::RateLimiter::new()),

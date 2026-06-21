@@ -12,6 +12,10 @@ sea-orm = { version = "1", features = ["sqlx-postgres", "runtime-tokio-rustls", 
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono"] }
 chrono = { version = "0.4", features = ["serde"] }
 tera = "1"
+# 무중단 템플릿 핫스왑 (D-066 P2) — Arc<Tera>를 잠금 없이 원자적으로 교체
+arc-swap = "1"
+# 테마/스킨 패키지 zip 설치/내보내기 (D-066 P2)
+zip = { version = "2", default-features = false, features = ["deflate"] }
 tower-sessions = "0.14"
 tower-sessions-sqlx-store = { version = "0.15", features = ["postgres"] }
 form_urlencoded = "1"

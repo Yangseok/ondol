@@ -247,14 +247,15 @@ pub async fn page_context(
 }
 
 pub fn render(state: &AppState, template: &str, ctx: &Context) -> Result<axum::response::Html<String>> {
-    Ok(axum::response::Html(state.tera.render(template, ctx)?))
+    Ok(axum::response::Html(state.tera.load().render(template, ctx)?))
 }
 
 /// 게시판 스킨 패키지 템플릿 우선 선택 (D-066): `skins/<skin>/<name>`이 설치돼 있으면 그 이름을,
 /// 없으면 코어 `name`을 돌려준다. 내장 스킨(list/gallery/blog)은 패키지가 없어 코어로 폴백한다.
 pub fn skin_template(state: &AppState, skin: &str, name: &str) -> String {
     let candidate = format!("skins/{skin}/{name}");
-    if state.tera.get_template_names().any(|n| n == candidate) {
+    let tera = state.tera.load();
+    if tera.get_template_names().any(|n| n == candidate) {
         candidate
     } else {
         name.to_string()
@@ -287,7 +288,7 @@ fn error_page_html(state: &AppState, code: StatusCode, message: &str) -> Respons
     ctx.insert("code", &code.as_u16());
     ctx.insert("title", title);
     ctx.insert("message", msg);
-    match state.tera.render("error.html", &ctx) {
+    match state.tera.load().render("error.html", &ctx) {
         Ok(html) => (code, Html(html)).into_response(),
         // 템플릿 렌더마저 실패하면 최소 HTML로 폴백
         Err(_) => (
