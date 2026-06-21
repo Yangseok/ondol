@@ -121,11 +121,13 @@ CREATE TABLE installed_themes (
 
 ## 9. 단계별 로드맵
 
-- **P1 — 모델 정립(서버 렌더, 설치는 디렉터리+재시작)**
-  - `base.html`을 `partials/{header,footer,aside}.html`로 분해(코어 폴백).
-  - 템플릿 해석 체인(4장) 구현: 활성 테마/스킨 디렉터리를 Tera 적재 순서에 반영.
-  - 하드코딩 스킨(list/gallery/blog) → `skins/` 패키지로 이관(+ 폴백). `board.skin`은 패키지 id.
-  - 매니페스트 포맷·로더 확정. 관리자 테마/스킨 **선택** UI(설치는 아직 수동 디렉터리).
+- **P1 ✅ 구현 완료 (2026-06-22, 서버 렌더, 설치는 디렉터리+재시작)**
+  - ✅ `base.html`을 `partials/{header,footer,aside}.html`로 분해(코어 폴백).
+  - ✅ 템플릿 해석 체인(4장): `build_tera`가 코어▶사이트▶활성테마▶스킨(`skins/<id>/` 네임스페이스) 순서로 적재.
+  - ✅ 게시판 스킨 패키지 렌더: `handlers::skin_template`이 `skins/<board.skin>/board.html` 우선, 없으면 코어 폴백. 내장 list/gallery/blog는 코어 처리 유지.
+  - ✅ 매니페스트(`skin.toml`/`theme.toml`) + `installed_skins`/`installed_themes` 로더 + 관리자 선택(게시판 스킨 드롭다운·설정 테마 드롭다운, 검증 완화).
+  - ✅ 예시 패키지 `skins/magazine`, `themes/editorial`. 테스트 하니스를 `build_tera`로 통일.
+  - 잔여(→P2): 패키지 테마 자산(`/themes/<id>/assets/*`) 서빙, 핫스왑(현재 활성 변경 후 재시작 필요).
 - **P2 — 워드프레스식 설치(핫스왑)**
   - `ArcSwap<Tera>` 전환 + 설치/활성 시 무중단 재빌드.
   - 관리자 "테마/스킨 관리": zip 업로드 설치·활성·미리보기·삭제·export. 매니페스트/자산 검증.
