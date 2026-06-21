@@ -22,6 +22,7 @@
       <option value="list" {% if board.skin == "list" %}selected{% endif %}>일반 목록</option>
       <option value="gallery" {% if board.skin == "gallery" %}selected{% endif %}>갤러리</option>
       <option value="blog" {% if board.skin == "blog" %}selected{% endif %}>블로그</option>
+      {% for s in skins %}<option value="{{ s.0 }}" {% if board.skin == s.0 %}selected{% endif %}>{{ s.1 }} (스킨)</option>{% endfor %}
     </select>
   </label>
   <h2>접근 권한 (그룹 — 선택한 그룹 이상이 가능)</h2>

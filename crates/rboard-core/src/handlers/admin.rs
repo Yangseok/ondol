@@ -493,6 +493,7 @@ pub async fn board_new_form(State(state): State<AppState>, session: Session) -> 
         .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("groups", &groups);
+    ctx.insert("skins", &installed_skins(&state));
     Ok(render(&state, "admin/board_new.html", &ctx)?.into_response())
 }
 
@@ -500,10 +501,41 @@ fn parse_group_id(raw: &str) -> Option<i64> {
     raw.parse::<i64>().ok()
 }
 
-fn normalize_skin(raw: &str) -> String {
-    // 허용 스킨만 통과 — 그 외엔 기본 목록 (D-014/D-037)
+/// 설치된 스킨 패키지 목록 (D-066): `skins_dir` 하위에서 `templates/board.html`을 가진 디렉터리.
+/// 반환 `(id, 표시이름)` — `skin.toml`의 `name = "..."` 있으면 사용, 없으면 id.
+pub fn installed_skins(state: &AppState) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&state.config.skins_dir) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let dir = e.path();
+        if !dir.join("templates").join("board.html").is_file() {
+            continue;
+        }
+        let id = e.file_name().to_string_lossy().to_string();
+        let name = std::fs::read_to_string(dir.join("skin.toml"))
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .map(str::trim)
+                    .find(|l| l.starts_with("name") && l.contains('='))
+                    .and_then(|l| l.split('=').nth(1))
+                    .map(|v| v.trim().trim_matches('"').to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| id.clone());
+        out.push((id, name));
+    }
+    out.sort();
+    out
+}
+
+fn normalize_skin(state: &AppState, raw: &str) -> String {
+    // 내장 스킨(list/gallery/blog) 또는 설치된 스킨 패키지 id만 통과 — 그 외엔 기본 목록 (D-014/D-037/D-066)
     match raw {
-        "gallery" | "blog" => raw.to_string(),
+        "gallery" | "blog" | "list" => raw.to_string(),
+        other if installed_skins(state).iter().any(|(id, _)| id == other) => other.to_string(),
         _ => "list".to_string(),
     }
 }
@@ -584,7 +616,7 @@ pub async fn board_create(
                 description: Set(form.description.trim().to_string()),
                 group_id: Set(parse_group_id(&form.group_id)),
                 categories: Set(form.categories.trim().to_string()),
-                skin: Set(normalize_skin(&form.skin)),
+                skin: Set(normalize_skin(&state, &form.skin)),
                 list_level: Set(clamp_level(form.list_level, 1)),
                 read_level: Set(clamp_level(form.read_level, 1)),
                 write_level: Set(clamp_level(form.write_level, 2)),
@@ -643,6 +675,7 @@ pub async fn board_edit_form(
     ctx.insert("managers", &managers.join(", "));
     ctx.insert("perm_groups", &perm_groups);
     ctx.insert("perm_ranks", &perm_ranks);
+    ctx.insert("skins", &installed_skins(&state));
     Ok(render(&state, "admin/board_edit.html", &ctx)?.into_response())
 }
 
@@ -667,7 +700,7 @@ pub async fn board_edit(
         am.description = Set(form.description.trim().to_string());
         am.group_id = Set(parse_group_id(&form.group_id));
         am.categories = Set(form.categories.trim().to_string());
-        am.skin = Set(normalize_skin(&form.skin));
+        am.skin = Set(normalize_skin(&state, &form.skin));
         am.list_level = Set(clamp_level(form.list_level, 1));
         am.read_level = Set(clamp_level(form.read_level, 1));
         am.write_level = Set(clamp_level(form.write_level, 2));

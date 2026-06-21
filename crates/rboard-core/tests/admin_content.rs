@@ -70,6 +70,45 @@ async fn admin_can_set_blog_skin() {
     assert_eq!(skin, "blog", "블로그 스킨이 저장되어야 함");
 }
 
+/// 설치된 스킨 패키지 id(magazine)는 저장되고, 미설치 id는 list로 강등된다 (D-066).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_can_select_installed_skin() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    // 설치된 스킨(skins/magazine) 선택 → 그대로 저장
+    let s1 = format!("mag{}", uniq());
+    app.post_form(
+        &admin.client,
+        "/admin/boards/new",
+        "/admin/boards/new",
+        &[("slug", s1.as_str()), ("name", "매거진"), ("description", ""), ("skin", "magazine")],
+    )
+    .await;
+    let (skin1,): (String,) = rboard_core::sqlx::query_as("SELECT skin FROM boards WHERE slug = $1")
+        .bind(&s1)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(skin1, "magazine", "설치된 스킨 패키지는 저장돼야 함");
+
+    // 미설치 스킨 id → list로 강등
+    let s2 = format!("non{}", uniq());
+    app.post_form(
+        &admin.client,
+        "/admin/boards/new",
+        "/admin/boards/new",
+        &[("slug", s2.as_str()), ("name", "없는스킨"), ("description", ""), ("skin", "nonexistent")],
+    )
+    .await;
+    let (skin2,): (String,) = rboard_core::sqlx::query_as("SELECT skin FROM boards WHERE slug = $1")
+        .bind(&s2)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(skin2, "list", "미설치 스킨 id는 list로 강등돼야 함");
+}
+
 /// 트리 메뉴: 상위 메뉴의 서브메뉴가 헤더 드롭다운으로 렌더된다 (D-050).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_bulk_deletes_menus() {
