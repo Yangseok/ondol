@@ -147,7 +147,7 @@ fn node(m: &menus::Model) -> MenuNode {
 }
 
 /// 평면 메뉴 목록(정렬 완료) → 2뎁스 트리. 부모 없는 항목은 최상위, parent_id가 가리키면 자식.
-fn build_menu_tree(items: &[menus::Model]) -> Vec<MenuNode> {
+pub fn build_menu_tree(items: &[menus::Model]) -> Vec<MenuNode> {
     let mut tops: Vec<MenuNode> = items.iter().filter(|m| m.parent_id.is_none()).map(node).collect();
     for top in tops.iter_mut() {
         top.children = items

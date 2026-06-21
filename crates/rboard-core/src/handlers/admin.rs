@@ -150,6 +150,9 @@ pub struct MailForm {
 #[derive(Deserialize)]
 pub struct SettingsForm {
     pub theme: String,
+    /// 렌더 모드 (D-066 P3): classic(서버 렌더) | headless(외부 Next/Vue가 API로 렌더)
+    #[serde(default)]
+    pub render_mode: String,
     #[serde(default)]
     pub site_name: String,
     #[serde(default)]
@@ -1576,6 +1579,7 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
         }
     }
     ctx.insert("themes", &theme_ids);
+    ctx.insert("render_mode", &super::setting_value(&state, "render_mode", "classic").await?);
     ctx.insert("op_interval", &super::setting_value(&state, "write_interval_sec", "30").await?);
     ctx.insert("op_banned_words", &super::setting_value(&state, "banned_words", "").await?);
     ctx.insert("op_banned_ips", &super::setting_value(&state, "banned_ips", "").await?);
@@ -1637,6 +1641,9 @@ pub async fn settings_update(
     if theme_ok {
         upsert(&state, "theme", &form.theme).await?;
     }
+    // 렌더 모드 (D-066 P3) — classic | headless
+    let render_mode = if form.render_mode == "headless" { "headless" } else { "classic" };
+    upsert(&state, "render_mode", render_mode).await?;
     let site_name = form.site_name.trim();
     if !site_name.is_empty() {
         upsert(&state, "site_name", site_name).await?;

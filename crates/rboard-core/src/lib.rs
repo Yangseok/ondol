@@ -398,7 +398,14 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
             handlers::api::require_api,
         ));
 
+    // 헤드리스 공개 API (D-066 P3) — 토큰 없이 읽기, CORS 허용(브라우저 SPA/SSR가 직접 호출).
+    // 사이트 메타/네비/디자인 토큰/렌더 모드를 한 번에 주는 부트스트랩 엔드포인트.
+    let public_api = Router::new()
+        .route("/api/site", get(handlers::api::site))
+        .layer(tower_http::cors::CorsLayer::permissive());
+
     let app = core_router()
+        .merge(public_api)
         // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
         .merge(site_routes)
         .route("/api/oauth/token", post(handlers::api::oauth_token))

@@ -7,6 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Form, Json};
 use chrono::{DateTime, Utc};
+use sea_orm::{EntityTrait, QueryOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -27,6 +28,69 @@ pub fn sha256_hex(s: &str) -> String {
     let mut h = Sha256::new();
     h.update(s.as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ───────────────────── 헤드리스 부트스트랩 (D-066 P3) ─────────────────────
+
+/// 활성 테마 `theme.toml`의 `[tokens]` 섹션을 파싱한다(디자인 토큰 → 헤드리스 프론트에 전달).
+fn theme_tokens(state: &AppState, theme: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    let path = std::path::Path::new(&state.config.themes_dir)
+        .join(theme)
+        .join("theme.toml");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return out;
+    };
+    let mut in_tokens = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_tokens = line == "[tokens]";
+            continue;
+        }
+        if in_tokens {
+            if let Some((k, v)) = line.split_once('=') {
+                let k = k.trim().trim_matches('"');
+                let v = v.trim().trim_matches('"');
+                if !k.is_empty() {
+                    out.insert(k.to_string(), serde_json::Value::String(v.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// GET /api/site (공개, 토큰 불필요) — 헤드리스 프론트(Next/Vue)가 사이트 크롬을 그리는 데 필요한
+/// 사이트 메타 + 네비게이션(메뉴 트리) + 디자인 토큰 + 렌더 모드를 한 번에 제공한다 (D-066 P3).
+pub async fn site(State(state): State<AppState>) -> Result<Response> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM site_settings")
+        .fetch_all(&state.pool)
+        .await?;
+    let map: std::collections::HashMap<String, String> = rows.into_iter().collect();
+    let get = |k: &str, d: &str| map.get(k).cloned().unwrap_or_else(|| d.to_string());
+
+    let menu_list = crate::entities::menus::Entity::find()
+        .order_by_asc(crate::entities::menus::Column::SortOrder)
+        .order_by_asc(crate::entities::menus::Column::Id)
+        .all(&state.db)
+        .await?;
+    let menus = super::build_menu_tree(&menu_list);
+    let theme = get("theme", "default");
+    let tokens = theme_tokens(&state, &theme);
+
+    Ok(Json(json!({
+        "site": {
+            "name": get("site_name", "rBoard"),
+            "description": get("site_description", ""),
+            "footer": get("footer_text", ""),
+            "url": state.config.site_url,
+        },
+        "render_mode": get("render_mode", "classic"),
+        "theme": theme,
+        "tokens": tokens,
+        "menus": menus,
+    }))
+    .into_response())
 }
 
 /// 고엔트로피 랜덤 토큰(uuid 2개 = 약 244비트).

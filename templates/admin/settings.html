@@ -17,6 +17,12 @@
       {% endfor %}
     </select>
   </label>
+  <label>렌더 모드 (D-066)
+    <select name="render_mode">
+      <option value="classic" {% if render_mode == "classic" %}selected{% endif %}>classic — 서버 렌더(테마/스킨 적용)</option>
+      <option value="headless" {% if render_mode == "headless" %}selected{% endif %}>headless — 외부 Next/Vue가 /api/site로 렌더</option>
+    </select>
+  </label>
 
   <h2>위키 권한</h2>
   <label>새 문서 작성 권한

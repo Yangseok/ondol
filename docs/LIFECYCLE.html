@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>rBoard 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/rboard-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-06-21 · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/rboard-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-06-22 · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -84,7 +84,7 @@
       <div class="flow">
         <div class="step" style="border-color:var(--sec)"><div><b>🔒 advisory lock 727001</b><small>db::init() + site.init_db() — 인스턴스 1개만 (D-025/D-031)</small></div></div>
         <div class="arrow">→</div>
-        <div class="step"><div><b>Tera 빌드</b><small>코어 + 사이트 오버레이 (D-031)</small></div></div>
+        <div class="step"><div><b>Tera 빌드(핫스왑)</b><small>코어 ▶ 사이트 오버레이 ▶ 활성 테마 ▶ 스킨 네임스페이스. ArcSwap으로 감싸 테마/스킨 설치·활성 시 무중단 재빌드(reload_tera) — 재시작 불요 (D-031/D-066)</small></div></div>
         <div class="arrow">→</div>
         <div class="step"><div><b>Mailer 주입</b><small>mail::from_env() — SMTP/Log (PSA, D-034)</small></div></div>
       </div>

@@ -128,14 +128,16 @@ CREATE TABLE installed_themes (
   - ✅ 매니페스트(`skin.toml`/`theme.toml`) + `installed_skins`/`installed_themes` 로더 + 관리자 선택(게시판 스킨 드롭다운·설정 테마 드롭다운, 검증 완화).
   - ✅ 예시 패키지 `skins/magazine`, `themes/editorial`. 테스트 하니스를 `build_tera`로 통일.
   - 잔여(→P2): 패키지 테마 자산(`/themes/<id>/assets/*`) 서빙, 핫스왑(현재 활성 변경 후 재시작 필요).
-- **P2 — 워드프레스식 설치(핫스왑)**
-  - `ArcSwap<Tera>` 전환 + 설치/활성 시 무중단 재빌드.
-  - 관리자 "테마/스킨 관리": zip 업로드 설치·활성·미리보기·삭제·export. 매니페스트/자산 검증.
-  - 테마별 자산 `ServeDir`.
-- **P3 — 헤드리스**
-  - 공개 콘텐츠 API 완성 + CORS + `/api/v1/site`(토큰/네비).
-  - 렌더 모드 토글 + 웹훅 revalidate.
-  - `examples/next-starter/` 동봉.
+- **P2 ✅ 구현 완료 (2026-06-22, 핫스왑)**
+  - ✅ `AppState.tera: Arc<ArcSwap<Tera>>` 전환 + `reload_tera`로 설치/활성 시 무중단 재빌드.
+  - ✅ 관리자 `/admin/appearance`: zip 설치(매니페스트 검증·경로 탈출 차단)·테마 활성·내보내기(zip)·삭제 — 전부 재시작 없이 즉시 적용.
+  - ✅ 테마/스킨 자산 `ServeDir`(`/themes/<id>/assets`·`/skins/<id>/assets`), base.html `theme_css`.
+  - 의존성: `arc-swap`, `zip`.
+- **P3 ✅ 핵심 완료 (2026-06-22, 헤드리스)**
+  - ✅ 공개 부트스트랩 `GET /api/site`(토큰 불필요, CORS): 사이트 메타 + 네비(메뉴 트리) + 디자인 토큰 + 렌더 모드.
+  - ✅ 렌더 모드(classic|headless) 관리자 설정.
+  - ✅ `examples/next-starter/`(App Router): 토큰→CSS 변수, 메뉴 렌더, ISR + 온디맨드 `revalidate` 라우트.
+  - 잔여: 발행 시 웹훅→Next revalidate 자동 발행 연동(현재 수신 라우트+문서, 웹훅 등록으로 수동 연결), `/api/v1/*` 콘텐츠 응답 표준화/페이지네이션 확대.
 - **P4(선택)** — 원격 레지스트리/마켓, 버전·업데이트 알림, 미리보기 스크린샷 갤러리.
 
 ## 10. 라이프사이클 영향 (D-039)
