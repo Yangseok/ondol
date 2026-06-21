@@ -1824,6 +1824,24 @@ pub async fn report_resolve(
     Ok(Redirect::to("/admin/reports"))
 }
 
+/// POST /admin/reports/bulk-delete — 선택한 신고 건 일괄 삭제(신고 기록만 삭제, 대상 글/댓글은 보존).
+pub async fn reports_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        reports::Entity::delete_many()
+            .filter(reports::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/reports"))
+}
+
 // ----- WAF 관리 (D-040) -----
 
 #[derive(Serialize, sqlx::FromRow)]
