@@ -521,6 +521,7 @@ fn core_router() -> Router<AppState> {
         )
         .route("/admin/groups/{id}/edit", post(handlers::admin::group_edit))
         .route("/admin/groups/{id}/delete", post(handlers::admin::group_delete))
+        .route("/admin/groups/bulk-delete", post(handlers::admin::groups_bulk_delete))
         .route(
             "/admin/menus",
             get(handlers::admin::menus_page).post(handlers::admin::menu_create),

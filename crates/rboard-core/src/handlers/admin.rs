@@ -777,6 +777,25 @@ pub async fn group_delete(
     Ok(Redirect::to("/admin/groups"))
 }
 
+/// POST /admin/groups/bulk-delete — 선택한 게시판그룹 일괄 삭제
+/// (소속 게시판은 group_id가 NULL로 남는다, group_delete와 동일)
+pub async fn groups_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        board_groups::Entity::delete_many()
+            .filter(board_groups::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/groups"))
+}
+
 // ----- 메뉴 관리 -----
 
 pub async fn menus_page(State(state): State<AppState>, session: Session) -> Result<Response> {

@@ -3,16 +3,23 @@
 {% block content %}
 <h1>게시판 그룹 관리</h1>
 
+<form method="post" action="/admin/groups/bulk-delete" id="group-bulk-del" style="margin:14px 0"
+      onsubmit="return confirm('선택한 그룹을 삭제하면 소속 게시판은 (없음) 상태가 됩니다. 계속하시겠습니까?');">
+  {% include "partials/csrf.html" %}
+  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+</form>
+
 <table class="list-table">
   <thead>
-    <tr><th>ID</th><th>이름</th><th class="num">표시 순서</th><th class="num">게시판 수</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=group-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>이름</th><th class="num">표시 순서</th><th class="num">게시판 수</th><th></th></tr>
   </thead>
   <tbody>
     {% if groups | length == 0 %}
-    <tr><td colspan="5" class="empty">그룹이 없습니다.</td></tr>
+    <tr><td colspan="6" class="empty">그룹이 없습니다.</td></tr>
     {% endif %}
     {% for g in groups %}
     <tr>
+      <td><input type="checkbox" name="ids" value="{{ g.id }}" form="group-bulk-del" aria-label="선택"></td>
       <td>{{ g.id }}</td>
       {# 행 내 입력은 form 속성으로 마지막 칸의 수정 폼에 연결된다 (테이블 행을 가로지르는 form 중첩은 불가) #}
       <td><input type="text" name="name" value="{{ g.name }}" required form="group-{{ g.id }}"></td>

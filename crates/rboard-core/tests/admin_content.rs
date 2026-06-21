@@ -114,6 +114,49 @@ async fn admin_bulk_deletes_menus() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_bulk_deletes_groups() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let tag = format!("g{}", uniq());
+    // 게시판그룹 3개 생성
+    let mut ids = Vec::new();
+    for i in 0..3 {
+        let (id,): (i64,) = rboard_core::sqlx::query_as(
+            "INSERT INTO board_groups (name, sort_order) VALUES ($1, 0) RETURNING id",
+        )
+        .bind(format!("{tag}-{i}"))
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    // 앞의 2개만 선택해 일괄 삭제
+    let (a, b) = (ids[0].to_string(), ids[1].to_string());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/groups/bulk-delete",
+            "/admin/groups",
+            &[("ids", a.as_str()), ("ids", b.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM board_groups WHERE name LIKE $1")
+            .bind(format!("{tag}-%"))
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(cnt, 1, "선택한 2개만 삭제되고 1개 남아야 함");
+    // 정리
+    rboard_core::sqlx::query("DELETE FROM board_groups WHERE name LIKE $1")
+        .bind(format!("{tag}-%"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_reorders_menus_with_move() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
