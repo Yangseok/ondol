@@ -4,6 +4,49 @@ mod common;
 use common::{location, uniq, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attachment_saved_under_board_folder() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let slug = app.create_board().await;
+    let csrf = app.csrf(&u.client, &format!("/board/{slug}/write")).await;
+    let form = reqwest::multipart::Form::new()
+        .text("title", format!("첨부{}", uniq()))
+        .text("content", "본문")
+        .text("category", "")
+        .part(
+            "files",
+            reqwest::multipart::Part::bytes(b"hello".to_vec())
+                .file_name("a.txt")
+                .mime_str("text/plain")
+                .unwrap(),
+        );
+    let res = u
+        .client
+        .post(format!("{}/board/{slug}/write?csrf_token={csrf}", app.base))
+        .multipart(form)
+        .send()
+        .await
+        .expect("글쓰기 실패");
+    assert_eq!(res.status(), 303);
+    let pid: i64 = location(&res).trim_start_matches("/post/").parse().unwrap();
+
+    let (stored,): (String,) =
+        rboard_core::sqlx::query_as("SELECT stored_name FROM attachments WHERE post_id = $1")
+            .bind(pid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(
+        stored.starts_with(&format!("{slug}/attach/")),
+        "첨부는 게시판 폴더 하위에 저장돼야 함: {stored}"
+    );
+    assert!(
+        std::path::Path::new(&app.state.config.upload_dir).join(&stored).exists(),
+        "실제 파일이 그 경로에 존재해야 함"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn view_increments_hit_once_per_session() {
     let Some(app) = TestApp::spawn().await else { return };
     let author = app.register().await;

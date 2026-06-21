@@ -125,7 +125,7 @@
         {% if user %}
         const fd = new FormData();
         fd.append('image', blob, blob.name || 'image.png');
-        fetch('/upload/editor-image?csrf_token={{ csrf_token }}', { method: 'POST', body: fd })
+        fetch('/upload/editor-image?csrf_token={{ csrf_token }}&board={{ board.slug }}', { method: 'POST', body: fd })
           .then(r => r.ok ? r.json() : Promise.reject(r))
           .then(j => callback(j.url, blob.name || '이미지'))
           .catch(() => base64Fallback(blob, callback));

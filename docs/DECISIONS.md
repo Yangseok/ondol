@@ -714,6 +714,20 @@
 - **검증**: 단위 +6(writer enabled/disabled·생성 오류, build_prompt의 prompt arm 본문참고 유무·스타일힌트), 통합 +6(비로그인 401·**비관리자 403**·관리자 미설정 503·compose 초안→편집·사내글 검색/로드·위키 대상 프리필·**비관리자 차단**). 전 슬라이스(19) 그린.
 - **대안**: 브라우저에서 직접 LLM 호출 — 키 노출/통제 불가로 기각(서버측). 단일 OpenAI 어댑터만 — Claude 네이티브 품질 위해 둘 다. 작업 세션 DB 보존 — 휘발성으로 단순화(사용자 결정).
 
+## D-065: 게시판 일괄 삭제 + 업로드 파일 비동기 정리(파일 삭제 잡큐)
+
+- **날짜**: 2026-06-21
+- **배경**: 관리자 게시판 목록에 일괄 삭제가 없었고, 더 중요하게 **게시판 삭제 시 디스크의 업로드 파일이 고아로 남는 문제**가 있었다. 기존 `board_delete`는 DB만 FK CASCADE로 지우고(`boards`→`posts`→`attachments`/`comments`), `uploads/attach/`·`uploads/editor/`의 실제 파일은 남겼다. 대량 첨부가 있는 게시판은 동기 삭제 시 요청이 오래 막힐 수도 있다.
+- **현황 파악(중요)**: 업로드는 **게시판별 폴더가 아니라 용도별 폴더**다 — `attach/`(첨부, `attachments.post_id`로 글과 1:1), `editor/`(에디터 본문 이미지, `editor_images`는 `user_id`만 추적하고 본문 URL 스캔으로 글과 매칭, D-028), `avatar/`(아바타), 상품 이미지(`product.image`). 위키·블로그 본문 이미지도 같은 `/upload/editor-image` → `editor/`. 메일은 평문 textarea라 이미지 업로드 없음. 즉 경로/파일에 board_id가 없어 게시판 단위 정리는 **삭제 전 수집**이 필수.
+- **결정**: 파일 물리 삭제를 **잡큐(`file_delete_jobs`) + 백그라운드 워커**로 분리(`mail_queue`·`maintenance`와 동형). 삭제 흐름:
+  1. `file_jobs::enqueue_for_boards(pool, &ids)`를 **게시판 삭제 직전** 호출 — 대상 게시판 글들의 첨부 `stored_name`(kind=`attachment`)과 본문에서 참조된 에디터 이미지(kind=`editor`)를 잡큐에 적재(행이 CASCADE로 사라지기 전에 수집).
+  2. 게시판을 삭제(DB는 즉시 CASCADE 정리, 응답 빠름).
+  3. 워커 `file_jobs::process_queue`(30초 주기, advisory lock `727_004` — 다중 인스턴스 1개만, D-025)가 배치(200건)로 파일을 지운다. `attachment`는 글과 1:1이라 무조건 삭제, `editor`는 **어떤 본문(글/페이지/팝업)에서도 참조되지 않을 때만** 삭제(복사로 공유된 이미지 보호 — D-028 고아 판정과 동일 기준)하고 `editor_images` 추적행도 정리.
+- **적용 범위**: 단건 `board_delete`와 신규 일괄 `boards_bulk_delete`(공용 `IdsForm`, `Capability::Boards`, 체크박스 UI) 둘 다 동일 경로. 게시판그룹(D-043 패턴)·기타 일괄삭제와 UI 일관.
+- **업로드 폴더 게시판별 구분(같은 작업)**: 게시글 첨부·에디터 본문 이미지를 **`uploads/<slug>/attach/`·`uploads/<slug>/editor/`** 로 저장하도록 변경(기존 용도별 평면 `attach/`·`editor/`에서). slug는 생성 시 `[a-z0-9-_]`·소문자·**불변**(board_edit이 변경 안 함)이라 폴더명으로 안전하고 경로 조작 불가. 적용: `save_attachments(board_slug)`(글쓰기/수정), 글 **복사**는 대상 게시판 폴더로, `editor_image`는 쿼리 `board` slug가 **DB에 존재할 때만** 그 폴더 사용(`post_form.html`이 전달) — 위키 등 게시판 없는 곳은 기존 `editor/` 유지. `stored_name`이 상대경로 진실원천이라 **기존 평면 파일도 그대로 서빙·삭제 호환**(마이그레이션 불필요). 고아정리(D-028)·파일 잡큐(D-065)는 `stored_name` 부분일치라 경로 형식 무관하게 동작.
+- **검증**: 통합 +3 — 게시판그룹 일괄삭제, **게시판 일괄삭제→잡 2건 적재→워커 구동→첨부·미참조 에디터 이미지 물리 삭제·잡 정리**(실제 임시 업로드 디렉터리에 파일 생성해 확인), **첨부 업로드가 `<slug>/attach/`에 저장되는지**(멀티파트 HTTP). 이를 위해 `TestApp`에 `state` 노출(백그라운드 워커 구동용). 전 슬라이스 그린(289).
+- **대안**: 동기 삭제(요청 중 파일 정리) — 대량 첨부 시 응답 지연·부분 실패 처리 곤란으로 기각. 에디터 이미지를 기존 D-028 시간기반 고아정리에만 맡기기 — 24h 지연이라 즉시성 부족, 잡큐로 즉시 정리하되 공유 판정은 동일 재사용. 폴더명에 board **id** 대신 slug — 사람이 읽기 쉽고 slug가 불변이라 충돌/깨짐 없음(사용자 요청 형식).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

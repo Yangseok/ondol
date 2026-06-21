@@ -432,6 +432,18 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             sent_at TIMESTAMPTZ
         );
         CREATE INDEX IF NOT EXISTS idx_mail_queue_status ON mail_queue(status, id);
+        -- 파일 삭제 잡큐 (D-065): 게시판 삭제 시 DB는 CASCADE로 즉시 지우되,
+        -- 디스크의 첨부/에디터 이미지 파일은 여기 적재해 백그라운드 워커가 비동기로 삭제한다.
+        -- kind='attachment'는 글과 1:1이라 무조건 삭제, kind='editor'는 본문 어디에서도
+        -- 참조되지 않을 때만 삭제(공유 이미지 보호, D-028 판정과 동일).
+        CREATE TABLE IF NOT EXISTS file_delete_jobs (
+            id BIGSERIAL PRIMARY KEY,
+            stored_name TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'attachment',
+            attempts BIGINT NOT NULL DEFAULT 0,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_file_delete_jobs ON file_delete_jobs(id);
         CREATE INDEX IF NOT EXISTS idx_posts_board ON posts(board_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
         CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read);

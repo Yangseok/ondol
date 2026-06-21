@@ -26,6 +26,7 @@ pub mod error;
 pub mod handlers;
 pub mod infrastructure;
 pub mod mail;
+pub mod file_jobs;
 pub mod maintenance;
 pub mod permissions;
 pub mod points;
@@ -206,6 +207,19 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
             interval.tick().await;
             if let Err(e) = mail::process_queue(&mail_state).await {
                 eprintln!("[mail-queue] 오류: {e}");
+            }
+        }
+    });
+
+    // 파일 삭제 잡큐 워커 (D-065): 30초 주기로 게시판 삭제가 남긴 첨부/에디터 이미지 파일을
+    // 비동기 삭제. advisory lock으로 다중 인스턴스 중 1개만 처리.
+    let filejob_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            if let Err(e) = file_jobs::process_queue(&filejob_state).await {
+                eprintln!("[file-jobs] 오류: {e}");
             }
         }
     });
@@ -506,6 +520,7 @@ fn core_router() -> Router<AppState> {
         .route("/admin/shop/orders", get(handlers::admin::shop_orders))
         .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
         .route("/admin/boards", get(handlers::admin::boards))
+        .route("/admin/boards/bulk-delete", post(handlers::admin::boards_bulk_delete))
         .route(
             "/admin/boards/new",
             get(handlers::admin::board_new_form).post(handlers::admin::board_create),

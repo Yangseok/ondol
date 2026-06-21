@@ -691,8 +691,30 @@ pub async fn board_delete(
     if require_cap(&state, &session, Capability::Boards).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
-    // 게시물/댓글/첨부는 FK ON DELETE CASCADE로 함께 삭제된다.
+    // 디스크 파일(첨부·에디터 이미지)은 CASCADE 대상이 아니므로, 삭제 전에 잡큐에 적재해
+    // 백그라운드 워커가 비동기로 지운다 (D-065). 게시물/댓글/첨부 행은 FK CASCADE로 삭제.
+    crate::file_jobs::enqueue_for_boards(&state.pool, &[id]).await?;
     boards::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/boards"))
+}
+
+/// POST /admin/boards/bulk-delete — 선택한 게시판 일괄 삭제.
+/// 단건 삭제와 동일하게 디스크 파일은 잡큐로 비동기 정리한다 (D-065).
+pub async fn boards_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::file_jobs::enqueue_for_boards(&state.pool, &form.ids).await?;
+        boards::Entity::delete_many()
+            .filter(boards::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
     Ok(Redirect::to("/admin/boards"))
 }
 

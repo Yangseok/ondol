@@ -1,10 +1,13 @@
 //! 에디터 이미지 업로드 API (D-027): Toast UI 에디터의 addImageBlobHook이 호출한다.
-//! 본문에 base64로 인라인되던 이미지를 파일(uploads/editor/)로 저장하고 URL을 돌려준다.
+//! 본문에 base64로 인라인되던 이미지를 파일로 저장하고 URL을 돌려준다.
 //! 회원 전용 — 비회원은 템플릿에서 기존 base64 방식으로 폴백한다.
+//! 게시판 글 에디터는 `board` slug를 함께 보내 uploads/<slug>/editor/에 저장한다 (D-065).
+//! 위키 등 게시판이 없는 곳은 board 없이 호출 → 기존 uploads/editor/.
 
-use axum::extract::{Multipart, State};
+use axum::extract::{Multipart, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use serde::Deserialize;
 use tower_sessions::Session;
 
 use crate::auth::current_user;
@@ -14,6 +17,13 @@ use crate::AppState;
 const EDITOR_IMAGE_MAX: usize = 8 * 1024 * 1024;
 const IMAGE_EXTS: [&str; 5] = ["jpg", "jpeg", "png", "gif", "webp"];
 
+#[derive(Deserialize)]
+pub struct EditorImageQuery {
+    /// 게시판 글 에디터일 때의 board slug (위키 등은 없음)
+    #[serde(default)]
+    pub board: String,
+}
+
 fn json_error(status: StatusCode, msg: &str) -> Response {
     (status, Json(serde_json::json!({ "error": msg }))).into_response()
 }
@@ -21,6 +31,7 @@ fn json_error(status: StatusCode, msg: &str) -> Response {
 pub async fn editor_image(
     State(state): State<AppState>,
     session: Session,
+    Query(q): Query<EditorImageQuery>,
     mut multipart: Multipart,
 ) -> Result<Response> {
     let Some(user) = current_user(&state.db, &session).await? else {
@@ -49,9 +60,23 @@ pub async fn editor_image(
         return Ok(json_error(StatusCode::PAYLOAD_TOO_LARGE, "이미지는 8MB 이하만 가능합니다."));
     }
 
+    // 게시판 slug가 유효하면 uploads/<slug>/editor/, 아니면(위키 등) uploads/editor/ (D-065).
+    // DB에 존재하는 slug만 폴더로 사용 → 경로 조작 방지(slug는 [a-z0-9-_]·불변).
+    let board = q.board.trim();
+    let folder = if !board.is_empty()
+        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM boards WHERE slug = $1")
+            .bind(board)
+            .fetch_optional(&state.pool)
+            .await?
+            .is_some()
+    {
+        format!("{board}/editor")
+    } else {
+        "editor".to_string()
+    };
     let upload_dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(upload_dir.join("editor")).await.map_err(anyhow::Error::from)?;
-    let stored = format!("editor/{}.{}", uuid::Uuid::new_v4(), ext);
+    tokio::fs::create_dir_all(upload_dir.join(&folder)).await.map_err(anyhow::Error::from)?;
+    let stored = format!("{folder}/{}.{}", uuid::Uuid::new_v4(), ext);
     tokio::fs::write(upload_dir.join(&stored), &bytes)
         .await
         .map_err(anyhow::Error::from)?;

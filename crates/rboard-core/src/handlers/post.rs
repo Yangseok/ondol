@@ -197,14 +197,20 @@ pub fn sanitize_html(html: &str) -> String {
     builder.clean(html).to_string()
 }
 
-async fn save_attachments(state: &AppState, post_id: i64, files: &[(String, Bytes)]) -> Result<()> {
+async fn save_attachments(
+    state: &AppState,
+    post_id: i64,
+    board_slug: &str,
+    files: &[(String, Bytes)],
+) -> Result<()> {
     if files.is_empty() {
         return Ok(());
     }
-    // 용도별 하위 폴더 (D-027): 게시판 첨부는 attach/. stored_name에 상대경로로 저장되므로
-    // 과거 루트에 저장된 파일도 그대로 호환된다.
+    // 게시판별 하위 폴더 (D-065): uploads/<slug>/attach/. slug는 [a-z0-9-_]·불변이라 안전.
+    // stored_name에 상대경로로 저장되므로 과거 루트/attach/에 저장된 파일도 그대로 호환된다.
+    let dir = format!("{board_slug}/attach");
     let upload_dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(upload_dir.join("attach")).await.map_err(anyhow::Error::from)?;
+    tokio::fs::create_dir_all(upload_dir.join(&dir)).await.map_err(anyhow::Error::from)?;
     for (filename, data) in files {
         let ext: String = filename
             .rsplit('.')
@@ -216,9 +222,9 @@ async fn save_attachments(state: &AppState, post_id: i64, files: &[(String, Byte
             .collect::<String>()
             .to_lowercase();
         let stored = if ext.is_empty() {
-            format!("attach/{}", Uuid::new_v4())
+            format!("{dir}/{}", Uuid::new_v4())
         } else {
-            format!("attach/{}.{}", Uuid::new_v4(), ext)
+            format!("{dir}/{}.{}", Uuid::new_v4(), ext)
         };
         tokio::fs::write(upload_dir.join(&stored), data)
             .await
@@ -552,7 +558,7 @@ pub async fn write(
         Err(_) => return Ok(Redirect::to(&format!("/board/{}/write", slug))),
     };
 
-    save_attachments(&state, outcome.post_id, &input.files).await?;
+    save_attachments(&state, outcome.post_id, &board.slug, &input.files).await?;
     // 임시저장 (D-023): 포인트/알림/도배기록 없이 초안함으로
     if outcome.is_draft {
         return Ok(Redirect::to("/drafts"));
@@ -943,7 +949,7 @@ pub async fn edit(
         Err(_) => return Ok(Redirect::to(&format!("/post/{}/edit", id))),
     };
 
-    save_attachments(&state, post.id, &input.files).await?;
+    save_attachments(&state, post.id, &board.slug, &input.files).await?;
     if outcome.keep_draft {
         return Ok(Redirect::to("/drafts"));
     }
@@ -1413,15 +1419,17 @@ pub async fn copy_post(
         .filter(attachments::Column::PostId.eq(post.id))
         .all(&state.db)
         .await?;
+    // 사본은 대상 게시판 폴더로 (D-065): uploads/<target.slug>/attach/.
+    let attach_dir = format!("{}/attach", target.slug);
     let dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(dir.join("attach")).await.map_err(anyhow::Error::from)?;
+    tokio::fs::create_dir_all(dir.join(&attach_dir)).await.map_err(anyhow::Error::from)?;
     for f in &files {
-        // stored_name이 "attach/uuid.ext" 형태이므로 확장자는 마지막 '.' 뒤만 취한다
+        // stored_name이 ".../uuid.ext" 형태이므로 확장자는 마지막 '.' 뒤만 취한다
         let ext = f.stored_name.rsplit('.').next().unwrap_or("");
         let new_name = if ext.is_empty() || ext.contains('/') || ext == f.stored_name {
-            format!("attach/{}", Uuid::new_v4())
+            format!("{attach_dir}/{}", Uuid::new_v4())
         } else {
-            format!("attach/{}.{}", Uuid::new_v4(), ext)
+            format!("{attach_dir}/{}.{}", Uuid::new_v4(), ext)
         };
         if tokio::fs::copy(dir.join(&f.stored_name), dir.join(&new_name)).await.is_ok() {
             attachments::ActiveModel {

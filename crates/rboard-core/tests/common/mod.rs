@@ -38,6 +38,8 @@ pub struct TestApp {
     /// 익명(비로그인) 기본 클라이언트
     pub client: reqwest::Client,
     pub pool: PgPool,
+    /// 백그라운드 워커(file_jobs/maintenance) 구동·업로드 경로 확인용
+    pub state: AppState,
 }
 
 /// 테스트 간 충돌하지 않는 고유 접미사
@@ -171,6 +173,8 @@ impl TestApp {
             ai: rboard_core::ai::from_env(),
         };
 
+        // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.
+        let state_for_test = state.clone();
         let app = build_app(state, Router::new()).await.expect("build_app 실패");
         let listener = rboard_core::tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -188,6 +192,7 @@ impl TestApp {
             base: format!("http://{addr}"),
             client: new_client(),
             pool,
+            state: state_for_test,
         })
     }
 

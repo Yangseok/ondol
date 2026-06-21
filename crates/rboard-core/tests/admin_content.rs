@@ -157,6 +157,94 @@ async fn admin_bulk_deletes_groups() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn board_bulk_delete_enqueues_and_worker_removes_files() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let uid = app.user_id(&admin.username).await;
+    let slug = app.create_board().await;
+    let (board_id,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT id FROM boards WHERE slug = $1")
+            .bind(&slug)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+
+    // 업로드 디렉터리에 실제 파일 생성: 에디터 이미지(본문 참조) + 첨부파일
+    let upload = std::path::Path::new(&app.state.config.upload_dir);
+    tokio::fs::create_dir_all(upload.join("attach")).await.unwrap();
+    tokio::fs::create_dir_all(upload.join("editor")).await.unwrap();
+    let img = format!("editor/{}.png", uniq());
+    let att = format!("attach/{}.bin", uniq());
+    tokio::fs::write(upload.join(&img), b"img").await.unwrap();
+    tokio::fs::write(upload.join(&att), b"data").await.unwrap();
+
+    // 에디터 이미지 추적행 + 본문이 그 이미지를 참조하는 글 + 첨부행
+    rboard_core::sqlx::query("INSERT INTO editor_images (stored_name, user_id) VALUES ($1, $2)")
+        .bind(&img)
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (pid,): (i64,) = rboard_core::sqlx::query_as(
+        "INSERT INTO posts (board_id, user_id, title, content) VALUES ($1, $2, '글', $3) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(uid)
+    .bind(format!("<p>본문 <img src=\"/uploads/{img}\"></p>"))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1, 'f.bin', $2, 4)",
+    )
+    .bind(pid)
+    .bind(&att)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    // 일괄 삭제
+    let bid = board_id.to_string();
+    let res = app
+        .post_form(&admin.client, "/admin/boards/bulk-delete", "/admin/boards", &[("ids", bid.as_str())])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 게시판은 즉시 삭제, 파일은 아직 디스크에 있고 잡큐에 2건 적재
+    let (boards_left,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM boards WHERE id = $1")
+            .bind(board_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(boards_left, 0, "게시판은 즉시 삭제");
+    let (jobs,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM file_delete_jobs WHERE stored_name IN ($1, $2)",
+    )
+    .bind(&att)
+    .bind(&img)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 2, "첨부+에디터 이미지 잡 2건 적재");
+    assert!(upload.join(&att).exists(), "워커 전엔 파일 잔존");
+
+    // 워커 구동 → 파일 물리 삭제 + 잡 정리
+    rboard_core::file_jobs::run(&app.state).await.unwrap();
+    assert!(!upload.join(&att).exists(), "첨부파일 삭제됨");
+    assert!(!upload.join(&img).exists(), "미참조 에디터 이미지 삭제됨");
+    let (jobs_after,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM file_delete_jobs WHERE stored_name IN ($1, $2)",
+    )
+    .bind(&att)
+    .bind(&img)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs_after, 0, "처리된 잡은 제거됨");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_reorders_menus_with_move() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
