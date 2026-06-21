@@ -24,3 +24,23 @@ async fn active_theme_overrides_core_footer() {
     assert!(themed_footer.contains("Editorial"), "활성 테마가 푸터 오버라이드: {themed_footer}");
     assert!(themed_footer.contains("FOOT"), "테마도 site.footer를 사용");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn theme_assets_served_and_linked() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // 패키지 테마 자산이 /themes/<id>/assets/* 로 서빙된다
+    let res = app.get("/themes/editorial/assets/style.css").await;
+    assert_eq!(res.status(), 200, "테마 자산 서빙");
+    assert!(res.text().await.unwrap().contains("editorial"), "자산 내용 확인");
+
+    // 활성 테마가 패키지면 base.html이 그 자산 CSS를 링크 (없으면 /static/themes/<id>.css)
+    app.set_setting("theme", "editorial").await;
+    let home = app.get_text("/").await;
+    assert!(
+        home.contains("/themes/editorial/assets/style.css"),
+        "패키지 테마 자산 CSS 링크"
+    );
+    // 전역 설정 원복(다른 테스트 영향 최소화)
+    app.set_setting("theme", "default").await;
+}

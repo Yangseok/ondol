@@ -387,6 +387,9 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .merge(api_v1)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
+        // 테마/스킨 패키지 자산 (D-066): /themes/<id>/assets/*, /skins/<id>/assets/*
+        .nest_service("/themes", ServeDir::new(&state.config.themes_dir))
+        .nest_service("/skins", ServeDir::new(&state.config.skins_dir))
         // 매칭되는 라우트가 없으면 404 (웹=HTML 페이지 / API=JSON)
         .fallback(handlers::not_found)
         // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)

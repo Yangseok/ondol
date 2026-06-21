@@ -1,0 +1,15 @@
+/* Editorial 테마 자산 (D-066) — 활성 테마가 editorial이면 /themes/editorial/assets/style.css 로 서빙되어
+   코어 style.css 다음에 로드된다(변수/규칙 오버라이드). 패키지 테마는 자체 CSS를 이렇게 동봉한다. */
+:root {
+  --c-primary: #17171c;
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+}
+.editorial-footer {
+  border-top: 2px solid var(--c-primary);
+}
+.editorial-footer .editorial-mark {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: .04em;
+  margin-right: 10px;
+}

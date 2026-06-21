@@ -203,6 +203,18 @@ pub async fn page_context(
         announce_link: get("announce_link", ""),
     };
     ctx.insert("theme", &site.theme);
+    // 테마 CSS 경로 (D-066): 패키지 테마면 자산(/themes/<id>/assets/style.css), 아니면 기존 색상 테마(/static/themes/<id>.css)
+    let theme_css = if std::path::Path::new(&state.config.themes_dir)
+        .join(&site.theme)
+        .join("assets")
+        .join("style.css")
+        .is_file()
+    {
+        format!("/themes/{}/assets/style.css", site.theme)
+    } else {
+        format!("/static/themes/{}.css", site.theme)
+    };
+    ctx.insert("theme_css", &theme_css);
     ctx.insert("site", &site);
     // 전역 site_url (D-041) — OG/canonical/JSON-LD에서 절대 URL 구성에 사용
     ctx.insert("site_url", &state.config.site_url);
