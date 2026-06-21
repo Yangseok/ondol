@@ -27,7 +27,7 @@ use super::{page_context, render};
 pub const THEMES: [&str; 3] = ["default", "dark", "forest"];
 
 /// 특정 관리 권한 보유자만 통과 (D-048). 슈퍼관리자/is_admin은 모든 권한.
-async fn require_cap(
+pub async fn require_cap(
     state: &AppState,
     session: &Session,
     cap: crate::domain::access::Capability,

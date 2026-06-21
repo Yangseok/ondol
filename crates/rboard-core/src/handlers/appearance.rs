@@ -1,0 +1,281 @@
+//! 테마/스킨 패키지 관리 (D-066 P2) — 워드프레스식 설치/활성/내보내기/삭제.
+//!
+//! - 설치: zip 업로드 → 매니페스트(`theme.toml`/`skin.toml`) 검증 → `themes|skins/<id>/`에 풀기
+//!   → [`crate::reload_tera`]로 무중단 적용(재시작 불요).
+//! - 활성: 테마는 `site_settings.theme` 설정 + reload. 스킨 활성은 게시판별(게시판 수정 화면).
+//! - 내보내기: 설치된 패키지 디렉터리를 zip으로 다운로드(공유용).
+//! - 삭제: 디렉터리 제거 + reload.
+//!
+//! 보안: 테마는 Tera 템플릿(코드 실행 불가)이라 PHP 테마와 달리 RCE가 구조적으로 불가능.
+//! 압축 해제 시 경로 탈출(`..`/절대경로) 차단, id는 `[a-z0-9-_]`로 한정.
+
+use std::io::{Cursor, Read, Write};
+use std::path::{Path, PathBuf};
+
+use axum::extract::{Multipart, Path as AxPath, State};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::Serialize;
+use tower_sessions::Session;
+
+use super::admin::{installed_skins, installed_themes, require_cap};
+use super::{page_context, render, setting_value};
+use crate::domain::access::Capability;
+use crate::error::Result;
+use crate::AppState;
+
+/// kind("theme"|"skin") → 해당 패키지 루트 디렉터리.
+fn kind_dir<'a>(state: &'a AppState, kind: &str) -> Option<&'a str> {
+    match kind {
+        "theme" => Some(&state.config.themes_dir),
+        "skin" => Some(&state.config.skins_dir),
+        _ => None,
+    }
+}
+
+/// 패키지 id 정제 — `[a-z0-9-_]`만, 경로 조작 방지.
+fn sanitize_id(raw: &str) -> String {
+    raw.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect()
+}
+
+/// 매니페스트 텍스트에서 `id = "..."` 추출(없으면 빈 문자열).
+fn manifest_id(text: &str) -> String {
+    text.lines()
+        .map(str::trim)
+        .find(|l| l.starts_with("id") && l.contains('='))
+        .and_then(|l| l.split('=').nth(1))
+        .map(|v| v.trim().trim_matches('"').to_string())
+        .unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct PkgView {
+    id: String,
+    name: String,
+    active: bool,
+}
+
+/// GET /admin/appearance — 설치된 테마/스킨 목록 + 활성 테마.
+pub async fn page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let active = setting_value(&state, "theme", "default").await?;
+    let themes: Vec<PkgView> = installed_themes(&state)
+        .into_iter()
+        .map(|(id, name)| PkgView { active: id == active, id, name })
+        .collect();
+    let skins: Vec<PkgView> = installed_skins(&state)
+        .into_iter()
+        .map(|(id, name)| PkgView { id, name, active: false })
+        .collect();
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("themes", &themes);
+    ctx.insert("skins", &skins);
+    ctx.insert("active_theme", &active);
+    Ok(render(&state, "admin/appearance.html", &ctx)?.into_response())
+}
+
+/// POST /admin/appearance/activate — 테마 활성(설정 저장 + 핫스왑).
+#[derive(serde::Deserialize)]
+pub struct ActivateForm {
+    pub id: String,
+}
+pub async fn activate_theme(
+    State(state): State<AppState>,
+    session: Session,
+    axum::Form(form): axum::Form<ActivateForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let id = sanitize_id(&form.id);
+    // 내장 색상 테마(default 등) 또는 설치된 테마 패키지만 허용
+    let ok = matches!(id.as_str(), "default" | "dark" | "forest")
+        || installed_themes(&state).iter().any(|(tid, _)| tid == &id);
+    if ok {
+        sqlx::query(
+            "INSERT INTO site_settings (key, value) VALUES ('theme', $1)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(&id)
+        .execute(&state.pool)
+        .await?;
+        crate::reload_tera(&state).await?; // 재시작 없이 즉시 적용
+    }
+    Ok(Redirect::to("/admin/appearance"))
+}
+
+/// POST /admin/appearance/install — zip 업로드 설치.
+pub async fn install(
+    State(state): State<AppState>,
+    session: Session,
+    mut multipart: Multipart,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let mut bytes: Option<Vec<u8>> = None;
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if field.name() == Some("package") {
+            if let Ok(b) = field.bytes().await {
+                bytes = Some(b.to_vec());
+            }
+        }
+    }
+    let Some(bytes) = bytes.filter(|b| !b.is_empty()) else {
+        return Ok(Redirect::to("/admin/appearance?err=empty"));
+    };
+    match unpack_package(&state, &bytes) {
+        Ok(()) => {
+            crate::reload_tera(&state).await?;
+            Ok(Redirect::to("/admin/appearance?ok=1"))
+        }
+        Err(_) => Ok(Redirect::to("/admin/appearance?err=invalid")),
+    }
+}
+
+/// zip 바이트를 검증해 themes|skins/<id>/ 에 푼다. 매니페스트(theme.toml/skin.toml)가 있어야 한다.
+fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+    // 매니페스트 위치 탐색 (루트 또는 단일 상위 폴더 아래)
+    let mut manifest: Option<(String, String)> = None; // (kind, base prefix)
+    for i in 0..zip.len() {
+        let f = zip.by_index(i)?;
+        let name = f.name().to_string();
+        let (kind, fname) = if name.ends_with("theme.toml") {
+            ("theme", "theme.toml")
+        } else if name.ends_with("skin.toml") {
+            ("skin", "skin.toml")
+        } else {
+            continue;
+        };
+        let base = name.strip_suffix(fname).unwrap_or("").to_string();
+        manifest = Some((kind.to_string(), base));
+        break;
+    }
+    let Some((kind, base)) = manifest else {
+        anyhow::bail!("매니페스트(theme.toml/skin.toml) 없음");
+    };
+    // 매니페스트에서 id 읽기
+    let manifest_name = format!("{base}{kind}.toml");
+    let mut mtext = String::new();
+    zip.by_name(&manifest_name)?.read_to_string(&mut mtext)?;
+    let id = sanitize_id(&manifest_id(&mtext));
+    anyhow::ensure!(!id.is_empty(), "매니페스트 id 누락");
+    let root = kind_dir(state, &kind).ok_or_else(|| anyhow::anyhow!("종류 오류"))?;
+    let dest = Path::new(root).join(&id);
+
+    // 기존 동일 id는 교체 — 먼저 비운다
+    let _ = std::fs::remove_dir_all(&dest);
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i)?;
+        let name = f.name().to_string();
+        // 매니페스트 base 아래 항목만, 경로 탈출 차단
+        let Some(rel) = name.strip_prefix(&base) else {
+            continue;
+        };
+        if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.contains('\\') {
+            continue;
+        }
+        let target: PathBuf = dest.join(rel);
+        if f.is_dir() || name.ends_with('/') {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut buf = Vec::new();
+        f.read_to_end(&mut buf)?;
+        std::fs::write(&target, &buf)?;
+    }
+    Ok(())
+}
+
+/// GET /admin/appearance/{kind}/{id}/export — 패키지를 zip으로 다운로드.
+pub async fn export(
+    State(state): State<AppState>,
+    session: Session,
+    AxPath((kind, id)): AxPath<(String, String)>,
+) -> Result<Response> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let id = sanitize_id(&id);
+    let Some(root) = kind_dir(&state, &kind) else {
+        return Ok(Redirect::to("/admin/appearance").into_response());
+    };
+    let dir = Path::new(root).join(&id);
+    if !dir.is_dir() {
+        return Ok(Redirect::to("/admin/appearance").into_response());
+    }
+    let buf = match zip_dir(&dir) {
+        Ok(b) => b,
+        Err(_) => return Ok(Redirect::to("/admin/appearance?err=export").into_response()),
+    };
+    let headers = [
+        (axum::http::header::CONTENT_TYPE, "application/zip".to_string()),
+        (
+            axum::http::header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{kind}-{id}.zip\""),
+        ),
+    ];
+    Ok((headers, buf).into_response())
+}
+
+/// 디렉터리를 zip 바이트로 묶는다(상대 경로 보존).
+fn zip_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts: zip::write::FileOptions<()> =
+        zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    fn walk(
+        zw: &mut zip::ZipWriter<Cursor<Vec<u8>>>,
+        opts: &zip::write::FileOptions<()>,
+        base: &Path,
+        dir: &Path,
+    ) -> anyhow::Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let rel = path.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
+            if path.is_dir() {
+                walk(zw, opts, base, &path)?;
+            } else {
+                zw.start_file(rel, *opts)?;
+                zw.write_all(&std::fs::read(&path)?)?;
+            }
+        }
+        Ok(())
+    }
+    walk(&mut zw, &opts, dir, dir)?;
+    Ok(zw.finish()?.into_inner())
+}
+
+/// POST /admin/appearance/{kind}/{id}/delete — 패키지 디렉터리 삭제 + 핫스왑.
+pub async fn delete(
+    State(state): State<AppState>,
+    session: Session,
+    AxPath((kind, id)): AxPath<(String, String)>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let id = sanitize_id(&id);
+    if let Some(root) = kind_dir(&state, &kind) {
+        if !id.is_empty() {
+            let _ = std::fs::remove_dir_all(Path::new(root).join(&id));
+            // 활성 테마를 지웠다면 기본으로 되돌림
+            if kind == "theme" && setting_value(&state, "theme", "default").await? == id {
+                sqlx::query("UPDATE site_settings SET value = 'default' WHERE key = 'theme'")
+                    .execute(&state.pool)
+                    .await?;
+            }
+            crate::reload_tera(&state).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/appearance"))
+}

@@ -15,6 +15,7 @@ pub use arc_swap;
 pub use sqlx;
 pub use tera;
 pub use tokio;
+pub use zip;
 
 pub mod application;
 pub mod auth;
@@ -588,6 +589,11 @@ fn core_router() -> Router<AppState> {
         .route("/admin/shop/categories/{id}/delete", post(handlers::admin::shop_category_delete))
         .route("/admin/shop/orders", get(handlers::admin::shop_orders))
         .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
+        .route("/admin/appearance", get(handlers::appearance::page))
+        .route("/admin/appearance/install", post(handlers::appearance::install))
+        .route("/admin/appearance/activate", post(handlers::appearance::activate_theme))
+        .route("/admin/appearance/{kind}/{id}/export", get(handlers::appearance::export))
+        .route("/admin/appearance/{kind}/{id}/delete", post(handlers::appearance::delete))
         .route("/admin/boards", get(handlers::admin::boards))
         .route("/admin/boards/bulk-delete", post(handlers::admin::boards_bulk_delete))
         .route(

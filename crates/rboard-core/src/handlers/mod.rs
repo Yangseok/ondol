@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod ai;
 pub mod api;
+pub mod appearance;
 pub mod comment;
 pub mod faq;
 pub mod feed;
