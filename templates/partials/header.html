@@ -1,0 +1,39 @@
+{# 사이트 헤더 (D-066 P1) — 테마가 이 파일을 오버라이드해 크롬 레이아웃을 교체할 수 있다.
+   기본(코어) 헤더: 로고 + 메뉴 + 검색 + 계정. base.html의 {% block header %}에서 include. #}
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="/" class="logo">{{ site.name }}</a>
+    {# 모바일 햄버거 토글 (CSS만, JS 없음 — D-054). 데스크톱에선 숨김 #}
+    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">
+    <label for="nav-toggle" class="nav-burger" aria-label="메뉴 열기"><span></span><span></span><span></span></label>
+    <nav class="nav main-menu">
+      {% for m in menus %}
+        {% if m.children | length > 0 %}
+        <span class="menu-item has-sub">
+          <a href="{{ m.url }}">{{ m.title }} <span class="caret">▾</span></a>
+          <span class="submenu">
+            {% for c in m.children %}<a href="{{ c.url }}">{{ c.title }}</a>{% endfor %}
+          </span>
+        </span>
+        {% else %}
+        <a href="{{ m.url }}" class="menu-item">{{ m.title }}</a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+    <form method="get" action="/search" class="nav-search">
+      <input type="text" name="q" placeholder="검색" aria-label="통합검색">
+    </form>
+    <nav class="nav account-nav">
+      {% if user %}
+        <a href="/notifications" class="notif-link">알림{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
+        <a href="/messages">쪽지{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
+        <a href="/profile" class="nick">{{ user.nickname }}님</a>
+        {% if user.is_admin %}<a href="/admin">관리자</a>{% endif %}
+        <a href="/logout">로그아웃</a>
+      {% else %}
+        <a href="/login">로그인</a>
+        <a href="/register">회원가입</a>
+      {% endif %}
+    </nav>
+  </div>
+</header>

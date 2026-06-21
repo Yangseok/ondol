@@ -48,50 +48,13 @@
 function dismissAnnounce(){var b=document.getElementById('announce-bar');try{localStorage.setItem('announce_dismissed',b.dataset.msg);}catch(e){}b.style.display='none';}
 </script>
 {% endif %}
-{% block header %}
-<header class="site-header">
-  <div class="container header-inner">
-    <a href="/" class="logo">{{ site.name }}</a>
-    {# 모바일 햄버거 토글 (CSS만, JS 없음 — D-054). 데스크톱에선 숨김 #}
-    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">
-    <label for="nav-toggle" class="nav-burger" aria-label="메뉴 열기"><span></span><span></span><span></span></label>
-    <nav class="nav main-menu">
-      {% for m in menus %}
-        {% if m.children | length > 0 %}
-        <span class="menu-item has-sub">
-          <a href="{{ m.url }}">{{ m.title }} <span class="caret">▾</span></a>
-          <span class="submenu">
-            {% for c in m.children %}<a href="{{ c.url }}">{{ c.title }}</a>{% endfor %}
-          </span>
-        </span>
-        {% else %}
-        <a href="{{ m.url }}" class="menu-item">{{ m.title }}</a>
-        {% endif %}
-      {% endfor %}
-    </nav>
-    <form method="get" action="/search" class="nav-search">
-      <input type="text" name="q" placeholder="검색" aria-label="통합검색">
-    </form>
-    <nav class="nav account-nav">
-      {% if user %}
-        <a href="/notifications" class="notif-link">알림{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
-        <a href="/messages">쪽지{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
-        <a href="/profile" class="nick">{{ user.nickname }}님</a>
-        {% if user.is_admin %}<a href="/admin">관리자</a>{% endif %}
-        <a href="/logout">로그아웃</a>
-      {% else %}
-        <a href="/login">로그인</a>
-        <a href="/register">회원가입</a>
-      {% endif %}
-    </nav>
-  </div>
-</header>
-{% endblock header %}
+{# 사이트 크롬 슬롯 (D-066 P1): header/aside/footer는 partial로 분리 — 테마가 같은 이름의
+   partial을 제공하면 오버라이드된다. 페이지는 block으로 부분 교체 가능. #}
+{% block header %}{% include "partials/header.html" %}{% endblock header %}
+{% block aside %}{% include "partials/aside.html" %}{% endblock aside %}
 <main class="container">
 {% block content %}{% endblock content %}
 </main>
-<footer class="site-footer">
-  <div class="container">{{ site.footer }}</div>
-</footer>
+{% block footer %}{% include "partials/footer.html" %}{% endblock footer %}
 </body>
 </html>
