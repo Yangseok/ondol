@@ -531,6 +531,36 @@ pub fn installed_skins(state: &AppState) -> Vec<(String, String)> {
     out
 }
 
+/// 설치된 테마 패키지 목록 (D-066): `themes_dir` 하위에서 `theme.toml`을 가진 디렉터리.
+/// 반환 `(id, 표시이름)` — `theme.toml`의 `name = "..."` 있으면 사용, 없으면 id.
+pub fn installed_themes(state: &AppState) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&state.config.themes_dir) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let dir = e.path();
+        if !dir.join("theme.toml").is_file() {
+            continue;
+        }
+        let id = e.file_name().to_string_lossy().to_string();
+        let name = std::fs::read_to_string(dir.join("theme.toml"))
+            .ok()
+            .and_then(|t| {
+                t.lines()
+                    .map(str::trim)
+                    .find(|l| l.starts_with("name") && l.contains('='))
+                    .and_then(|l| l.split('=').nth(1))
+                    .map(|v| v.trim().trim_matches('"').to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| id.clone());
+        out.push((id, name));
+    }
+    out.sort();
+    out
+}
+
 fn normalize_skin(state: &AppState, raw: &str) -> String {
     // 내장 스킨(list/gallery/blog) 또는 설치된 스킨 패키지 id만 통과 — 그 외엔 기본 목록 (D-014/D-037/D-066)
     match raw {
@@ -1538,7 +1568,14 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
         return Ok(Redirect::to("/").into_response());
     };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("themes", &THEMES);
+    // 내장 테마(색상) + 설치된 테마 패키지(레이아웃) 합쳐 노출 (D-066)
+    let mut theme_ids: Vec<String> = THEMES.iter().map(|s| s.to_string()).collect();
+    for (id, _) in installed_themes(&state) {
+        if !theme_ids.contains(&id) {
+            theme_ids.push(id);
+        }
+    }
+    ctx.insert("themes", &theme_ids);
     ctx.insert("op_interval", &super::setting_value(&state, "write_interval_sec", "30").await?);
     ctx.insert("op_banned_words", &super::setting_value(&state, "banned_words", "").await?);
     ctx.insert("op_banned_ips", &super::setting_value(&state, "banned_ips", "").await?);
@@ -1593,7 +1630,11 @@ pub async fn settings_update(
         Ok(())
     }
 
-    if THEMES.contains(&form.theme.as_str()) {
+    // 내장 테마(색상) 또는 설치된 테마 패키지만 활성화 허용 (D-066).
+    // 패키지 테마의 레이아웃 오버레이는 기동 시 적용되므로 활성 변경 후 재시작 필요(P2에서 핫스왑).
+    let theme_ok = THEMES.contains(&form.theme.as_str())
+        || installed_themes(&state).iter().any(|(id, _)| id == &form.theme);
+    if theme_ok {
         upsert(&state, "theme", &form.theme).await?;
     }
     let site_name = form.site_name.trim();
