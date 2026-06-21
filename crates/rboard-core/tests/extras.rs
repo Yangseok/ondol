@@ -100,3 +100,89 @@ async fn member_creates_inquiry() {
     assert_eq!(res.status(), 303);
     assert!(app.cget_text(&user.client, "/inquiry").await.contains(&title));
 }
+
+/// 회원이 1:1 문의 N건을 만들고 그 id들을 돌려준다(관리자 삭제 테스트용).
+async fn make_inquiries(app: &TestApp, n: usize) -> Vec<i64> {
+    let user = app.register().await;
+    let tag = uniq();
+    for i in 0..n {
+        app.post_form(
+            &user.client,
+            "/inquiry",
+            "/inquiry",
+            &[("title", format!("{tag}-{i}").as_str()), ("content", "내용")],
+        )
+        .await;
+    }
+    let rows: Vec<(i64,)> = rboard_core::sqlx::query_as(
+        "SELECT id FROM inquiries WHERE title LIKE $1 ORDER BY id",
+    )
+    .bind(format!("{tag}-%"))
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    rows.into_iter().map(|(id,)| id).collect()
+}
+
+async fn inquiry_exists(app: &TestApp, id: i64) -> bool {
+    let (n,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM inquiries WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    n == 1
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_deletes_single_inquiry() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let ids = make_inquiries(&app, 1).await;
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/inquiries/{}/delete", ids[0]),
+            "/admin/inquiries",
+            &[],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(!inquiry_exists(&app, ids[0]).await, "단일 삭제로 문의 제거");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_bulk_deletes_inquiries() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let ids = make_inquiries(&app, 3).await;
+    let admin = app.register_admin().await;
+    // 앞 2건만 선택 삭제
+    let (a, b) = (ids[0].to_string(), ids[1].to_string());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/inquiries/bulk-delete",
+            "/admin/inquiries",
+            &[("ids", a.as_str()), ("ids", b.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(!inquiry_exists(&app, ids[0]).await, "선택 1 삭제");
+    assert!(!inquiry_exists(&app, ids[1]).await, "선택 2 삭제");
+    assert!(inquiry_exists(&app, ids[2]).await, "미선택 1건 잔존");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_cap_member_cannot_delete_inquiry() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let ids = make_inquiries(&app, 1).await;
+    // 권한 없는 일반 회원의 삭제 시도 → 무시(홈 리다이렉트), 문의 잔존
+    let plain = app.register().await;
+    app.post_form(
+        &plain.client,
+        &format!("/admin/inquiries/{}/delete", ids[0]),
+        "/",
+        &[],
+    )
+    .await;
+    assert!(inquiry_exists(&app, ids[0]).await, "권한 없으면 삭제되지 않음");
+}

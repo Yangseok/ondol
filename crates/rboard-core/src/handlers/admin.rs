@@ -2633,6 +2633,37 @@ pub async fn inquiry_answer(
     Ok(Redirect::to("/admin/inquiries"))
 }
 
+/// POST /admin/inquiries/{id}/delete — 문의 단일 삭제.
+pub async fn inquiry_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    crate::entities::inquiries::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/inquiries"))
+}
+
+/// POST /admin/inquiries/bulk-delete — 선택한 문의 일괄 삭제.
+pub async fn inquiries_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::entities::inquiries::Entity::delete_many()
+            .filter(crate::entities::inquiries::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/inquiries"))
+}
+
 // ----- 설문조사 관리 (D-023) -----
 
 #[derive(Deserialize)]

@@ -608,7 +608,9 @@ fn core_router() -> Router<AppState> {
             get(handlers::admin::posts_manage).post(handlers::admin::posts_bulk_delete),
         )
         .route("/admin/inquiries", get(handlers::admin::inquiries_list))
+        .route("/admin/inquiries/bulk-delete", post(handlers::admin::inquiries_bulk_delete))
         .route("/admin/inquiries/{id}/answer", post(handlers::admin::inquiry_answer))
+        .route("/admin/inquiries/{id}/delete", post(handlers::admin::inquiry_delete))
         .route("/admin/reports", get(handlers::admin::reports_list))
         .route("/admin/reports/bulk-delete", post(handlers::admin::reports_bulk_delete))
         .route("/admin/reports/{id}/resolve", post(handlers::admin::report_resolve))
