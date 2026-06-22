@@ -567,6 +567,13 @@ pub async fn write(
         return Ok(Redirect::to("/drafts"));
     }
     mark_write(&session).await?;
+    // 웹훅 발행 (D-066 P3) — 헤드리스 프론트(Next 등)의 온디맨드 재검증 트리거. best-effort.
+    crate::handlers::api::emit_event(
+        &state,
+        "post.created",
+        serde_json::json!({ "id": outcome.post_id, "board": board.slug, "title": input.title }),
+    )
+    .await;
     // 자동 등업 평가 (D-058) — 회원 글 작성으로 포인트/글수가 올랐으니 점검. best-effort.
     if let Some(u) = &user {
         if let Err(e) = crate::application::promote_member::evaluate(&state, u.id).await {

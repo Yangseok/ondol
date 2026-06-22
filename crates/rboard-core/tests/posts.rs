@@ -4,6 +4,39 @@ mod common;
 use common::{location, uniq, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_publish_emits_post_created_webhook() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let slug = app.create_board().await;
+    // post.created 구독 웹훅 등록 (헤드리스 revalidate 연동 대상)
+    let (cid,): (i64,) = rboard_core::sqlx::query_as(
+        "INSERT INTO api_clients(client_id, secret_hash, name, scopes, is_active) VALUES($1,'x','t','',true) RETURNING id",
+    )
+    .bind(format!("c{}", uniq()))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let (wid,): (i64,) = rboard_core::sqlx::query_as(
+        "INSERT INTO api_webhooks(client_id, url, secret, events) VALUES($1,'https://ex.com/api/revalidate','s','post.created') RETURNING id",
+    )
+    .bind(cid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    app.write_post(&u, &slug, "헤드리스글", "본문").await;
+
+    let (n,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM api_webhook_deliveries WHERE webhook_id=$1 AND event_type='post.created'",
+    )
+    .bind(wid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(n >= 1, "웹 UI 글 발행 시 post.created 웹훅이 적재돼야 함(헤드리스 재검증)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn builtin_skins_render_from_packages() {
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await;
