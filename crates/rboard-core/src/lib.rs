@@ -598,6 +598,7 @@ fn core_router() -> Router<AppState> {
         .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
         .route("/admin/appearance", get(handlers::appearance::page))
         .route("/admin/appearance/install", post(handlers::appearance::install))
+        .route("/admin/appearance/install-url", post(handlers::appearance::install_url))
         .route("/admin/appearance/activate", post(handlers::appearance::activate_theme))
         .route("/admin/appearance/{kind}/{id}/export", get(handlers::appearance::export))
         .route("/admin/appearance/{kind}/{id}/delete", post(handlers::appearance::delete))

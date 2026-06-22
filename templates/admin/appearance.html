@@ -15,6 +15,13 @@
   <button type="submit" class="btn btn-primary">설치</button>
 </form>
 
+<form method="post" action="/admin/appearance/install-url" class="form" style="max-width:520px;margin-top:10px">
+  {% include "partials/csrf.html" %}
+  <label>URL로 설치 (원격 공유) <input type="url" name="url" placeholder="https://example.com/theme.zip" required></label>
+  <p class="desc">공개 URL의 패키지 zip을 받아 설치합니다(내부망 주소는 차단). 원격 레지스트리/공유 링크에 사용.</p>
+  <button type="submit" class="btn">URL에서 설치</button>
+</form>
+
 <h2>테마 (사이트 전역)</h2>
 <table class="list-table">
   <thead><tr><th>ID</th><th>이름</th><th>상태</th><th></th></tr></thead>

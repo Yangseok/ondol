@@ -100,6 +100,23 @@ async fn install_rejects_zip_without_manifest() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn install_url_blocks_internal_address() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 내부망 주소 → SSRF 차단(err=url)
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/appearance/install-url",
+            "/admin/appearance",
+            &[("url", "http://127.0.0.1:9/evil.zip")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(common::location(&res).contains("err=url"), "내부망 URL은 차단");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn appearance_requires_settings_cap() {
     let Some(app) = TestApp::spawn().await else { return };
     let plain = app.register().await; // 권한 없는 일반 회원

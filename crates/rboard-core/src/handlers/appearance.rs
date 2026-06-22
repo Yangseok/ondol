@@ -138,6 +138,46 @@ pub async fn install(
     }
 }
 
+/// POST /admin/appearance/install-url — 원격 URL의 zip을 받아 설치 (D-066 P4, 원격 공유/레지스트리).
+/// SSRF 방어: 공개(글로벌) IP의 URL만 허용하고 리다이렉트를 따르지 않는다.
+#[derive(serde::Deserialize)]
+pub struct InstallUrlForm {
+    pub url: String,
+}
+pub async fn install_url(
+    State(state): State<AppState>,
+    session: Session,
+    axum::Form(form): axum::Form<InstallUrlForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let url = form.url.trim().to_string();
+    // 내부망 우회 차단(웹훅과 동일 기준)
+    if !super::api::webhook_url_is_safe(&url).await {
+        return Ok(Redirect::to("/admin/appearance?err=url"));
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default();
+    let bytes = match client.get(&url).send().await {
+        Ok(r) if r.status().is_success() => r.bytes().await.ok(),
+        _ => None,
+    };
+    let Some(bytes) = bytes.filter(|b| !b.is_empty()) else {
+        return Ok(Redirect::to("/admin/appearance?err=fetch"));
+    };
+    match unpack_package(&state, &bytes) {
+        Ok(()) => {
+            crate::reload_tera(&state).await?;
+            Ok(Redirect::to("/admin/appearance?ok=1"))
+        }
+        Err(_) => Ok(Redirect::to("/admin/appearance?err=invalid")),
+    }
+}
+
 /// zip 바이트를 검증해 themes|skins/<id>/ 에 푼다. 매니페스트(theme.toml/skin.toml)가 있어야 한다.
 fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
