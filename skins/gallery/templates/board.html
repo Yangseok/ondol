@@ -1,0 +1,27 @@
+{# 갤러리 스킨 패키지 (D-066) — board.skin = "gallery". 코어 board.html에서 분리됨. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+{% include "partials/board_toolbar.html" %}
+
+<div class="gallery">
+  {% if posts | length == 0 %}<p class="empty">게시물이 없습니다.</p>{% endif %}
+  {% for p in posts %}
+  <a href="/post/{{ p.id }}" class="gallery-card">
+    <div class="gallery-thumb">
+      {% if p.thumb %}<img src="/uploads/{{ p.thumb }}" alt="">{% else %}<span class="no-thumb">No Image</span>{% endif %}
+    </div>
+    <div class="gallery-body">
+      <div class="gallery-title">
+        {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
+        {{ p.title }}
+        {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+      </div>
+      <div class="gallery-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}</div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+{% include "partials/board_pager.html" %}
+{% endblock content %}

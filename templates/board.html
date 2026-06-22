@@ -1,86 +1,10 @@
+{# 코어 기본 게시판 스킨 = 일반 목록(list) (D-066). gallery/blog는 skins/ 패키지로 분리됨.
+   board.skin에 매칭되는 skins/<skin>/board.html이 없으면 이 템플릿이 폴백으로 쓰인다. #}
 {% extends "base.html" %}
 {% block title %}{{ board.name }}{% endblock title %}
 {% block content %}
-<div class="board-head">
-  <div>
-    <h1>{{ board.name }}</h1>
-    <p class="desc">{{ board.description }}</p>
-  </div>
-  {% if can_write %}
-  <a href="/board/{{ board.slug }}/write" class="btn btn-primary">글쓰기</a>
-  {% endif %}
-</div>
+{% include "partials/board_toolbar.html" %}
 
-{% if error_msg %}<p class="error">{{ error_msg }}</p>{% endif %}
-
-{% if categories | length > 0 %}
-<div class="cat-tabs">
-  <a href="/board/{{ board.slug }}" class="cat {% if cat == '' %}current{% endif %}">전체</a>
-  {% for c in categories %}
-  <a href="/board/{{ board.slug }}?cat={{ c }}" class="cat {% if cat == c %}current{% endif %}">{{ c }}</a>
-  {% endfor %}
-</div>
-{% endif %}
-
-<form method="get" action="/board/{{ board.slug }}" class="search-form">
-  {% if cat %}<input type="hidden" name="cat" value="{{ cat }}">{% endif %}
-  <input type="text" name="q" value="{{ q }}" placeholder="제목/내용 검색">
-  <button type="submit" class="btn">검색</button>
-</form>
-
-{% if board.skin == "gallery" %}
-<div class="gallery">
-  {% if posts | length == 0 %}<p class="empty">게시물이 없습니다.</p>{% endif %}
-  {% for p in posts %}
-  <a href="/post/{{ p.id }}" class="gallery-card">
-    <div class="gallery-thumb">
-      {% if p.thumb %}<img src="/uploads/{{ p.thumb }}" alt="">{% else %}<span class="no-thumb">No Image</span>{% endif %}
-    </div>
-    <div class="gallery-body">
-      <div class="gallery-title">
-        {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
-        {{ p.title }}
-        {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
-      </div>
-      <div class="gallery-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}</div>
-    </div>
-  </a>
-  {% endfor %}
-</div>
-{% elif board.skin == "blog" %}
-<div class="blog-layout">
-  <div class="blog-main">
-    {% if active_tag %}<p class="tag-filter">🏷️ 태그: <strong>{{ active_tag }}</strong> · <a href="/board/{{ board.slug }}">전체 글 보기</a></p>{% endif %}
-    {% if posts | length == 0 %}<p class="empty">게시물이 없습니다.</p>{% endif %}
-    {% for p in posts %}
-    <article class="blog-card">
-      {% if p.cover_image %}
-      <a href="/post/{{ p.id }}" class="blog-cover"><img src="{{ p.cover_image }}" alt="" loading="lazy"></a>
-      {% elif p.thumb %}
-      <a href="/post/{{ p.id }}" class="blog-cover"><img src="/uploads/{{ p.thumb }}" alt="" loading="lazy"></a>
-      {% endif %}
-      <div class="blog-card-body">
-        <h2 class="blog-card-title">
-          <a href="/post/{{ p.id }}">{% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a>
-        </h2>
-        {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
-        <div class="blog-card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</div>
-      </div>
-    </article>
-    {% endfor %}
-  </div>
-  <aside class="blog-sidebar">
-    {% if tag_cloud and tag_cloud | length > 0 %}
-    <div class="tag-cloud">
-      <h3>태그</h3>
-      <div class="tag-chips">
-        {% for t in tag_cloud %}<a href="/board/{{ board.slug }}/tag/{{ t.tag }}" class="tag-chip">{{ t.tag }} <span class="tag-count">{{ t.count }}</span></a>{% endfor %}
-      </div>
-    </div>
-    {% endif %}
-  </aside>
-</div>
-{% else %}
 <table class="list-table">
   <thead>
     <tr><th class="num">번호</th><th>제목</th><th>글쓴이</th><th>작성일</th><th class="num">조회</th></tr>
@@ -119,15 +43,6 @@
     {% endfor %}
   </tbody>
 </table>
-{% endif %}
 
-<div class="pagination">
-  {% for p in range(start=1, end=total_pages + 1) %}
-    {% if p == page %}
-      <span class="page current">{{ p }}</span>
-    {% else %}
-      <a class="page" href="/board/{{ board.slug }}?page={{ p }}{% if q %}&q={{ q }}{% endif %}{% if cat %}&cat={{ cat }}{% endif %}">{{ p }}</a>
-    {% endif %}
-  {% endfor %}
-</div>
+{% include "partials/board_pager.html" %}
 {% endblock content %}

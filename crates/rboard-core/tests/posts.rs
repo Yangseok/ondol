@@ -4,6 +4,31 @@ mod common;
 use common::{location, uniq, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn builtin_skins_render_from_packages() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let slug = app.create_board().await;
+
+    // 갤러리 스킨 → skins/gallery 패키지 템플릿(.gallery 컨테이너)
+    rboard_core::sqlx::query("UPDATE boards SET skin = 'gallery' WHERE slug = $1")
+        .bind(&slug).execute(&app.pool).await.unwrap();
+    let g = app.cget_text(&u.client, &format!("/board/{slug}")).await;
+    assert!(g.contains("class=\"gallery\""), "갤러리 스킨 패키지 렌더");
+
+    // 블로그 스킨 → skins/blog 패키지 템플릿(.blog-layout)
+    rboard_core::sqlx::query("UPDATE boards SET skin = 'blog' WHERE slug = $1")
+        .bind(&slug).execute(&app.pool).await.unwrap();
+    let b = app.cget_text(&u.client, &format!("/board/{slug}")).await;
+    assert!(b.contains("blog-layout"), "블로그 스킨 패키지 렌더");
+
+    // 기본(list) → 코어 board.html(list-table)
+    rboard_core::sqlx::query("UPDATE boards SET skin = 'list' WHERE slug = $1")
+        .bind(&slug).execute(&app.pool).await.unwrap();
+    let l = app.cget_text(&u.client, &format!("/board/{slug}")).await;
+    assert!(l.contains("list-table"), "기본 목록은 코어 폴백");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn board_uses_installed_skin_package(){
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await;

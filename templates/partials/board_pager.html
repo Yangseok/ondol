@@ -1,0 +1,10 @@
+{# 게시판 목록 페이지네이션 (D-066) — 코어/스킨 공통. #}
+<div class="pagination">
+  {% for p in range(start=1, end=total_pages + 1) %}
+    {% if p == page %}
+      <span class="page current">{{ p }}</span>
+    {% else %}
+      <a class="page" href="/board/{{ board.slug }}?page={{ p }}{% if q %}&q={{ q }}{% endif %}{% if cat %}&cat={{ cat }}{% endif %}">{{ p }}</a>
+    {% endif %}
+  {% endfor %}
+</div>

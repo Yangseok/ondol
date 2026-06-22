@@ -565,9 +565,10 @@ pub fn installed_themes(state: &AppState) -> Vec<(String, String)> {
 }
 
 fn normalize_skin(state: &AppState, raw: &str) -> String {
-    // 내장 스킨(list/gallery/blog) 또는 설치된 스킨 패키지 id만 통과 — 그 외엔 기본 목록 (D-014/D-037/D-066)
+    // 기본 목록(list, 코어) 또는 설치된 스킨 패키지(gallery/blog/magazine…) id만 통과 (D-066).
+    // gallery/blog도 이제 skins/ 패키지라 installed_skins로 검증된다.
     match raw {
-        "gallery" | "blog" | "list" => raw.to_string(),
+        "list" => "list".to_string(),
         other if installed_skins(state).iter().any(|(id, _)| id == other) => other.to_string(),
         _ => "list".to_string(),
     }

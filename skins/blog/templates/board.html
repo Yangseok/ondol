@@ -1,0 +1,41 @@
+{# 블로그 스킨 패키지 (D-066) — board.skin = "blog". 핸들러가 tag_cloud를 함께 제공. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+{% include "partials/board_toolbar.html" %}
+
+<div class="blog-layout">
+  <div class="blog-main">
+    {% if active_tag %}<p class="tag-filter">🏷️ 태그: <strong>{{ active_tag }}</strong> · <a href="/board/{{ board.slug }}">전체 글 보기</a></p>{% endif %}
+    {% if posts | length == 0 %}<p class="empty">게시물이 없습니다.</p>{% endif %}
+    {% for p in posts %}
+    <article class="blog-card">
+      {% if p.cover_image %}
+      <a href="/post/{{ p.id }}" class="blog-cover"><img src="{{ p.cover_image }}" alt="" loading="lazy"></a>
+      {% elif p.thumb %}
+      <a href="/post/{{ p.id }}" class="blog-cover"><img src="/uploads/{{ p.thumb }}" alt="" loading="lazy"></a>
+      {% endif %}
+      <div class="blog-card-body">
+        <h2 class="blog-card-title">
+          <a href="/post/{{ p.id }}">{% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a>
+        </h2>
+        {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
+        <div class="blog-card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  <aside class="blog-sidebar">
+    {% if tag_cloud and tag_cloud | length > 0 %}
+    <div class="tag-cloud">
+      <h3>태그</h3>
+      <div class="tag-chips">
+        {% for t in tag_cloud %}<a href="/board/{{ board.slug }}/tag/{{ t.tag }}" class="tag-chip">{{ t.tag }} <span class="tag-count">{{ t.count }}</span></a>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </aside>
+</div>
+
+{% include "partials/board_pager.html" %}
+{% endblock content %}

@@ -1,0 +1,6 @@
+id = "blog"
+name = "블로그"
+version = "1.0.0"
+author = "tenbilsoft"
+templates = ["board"]
+features = ["blog"]
