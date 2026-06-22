@@ -33,15 +33,15 @@ async fn api_site_is_public_with_meta_nav_tokens() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn api_site_reflects_theme_tokens_and_render_mode() {
     let Some(app) = TestApp::spawn().await else { return };
-    // editorial 테마 활성 → theme.toml [tokens]가 노출되고 render_mode 변경 반영
-    app.set_setting("theme", "editorial").await;
+    // dark 테마 활성 → theme.toml [tokens]가 노출되고 render_mode 변경 반영
+    app.set_setting("theme", "dark").await;
     app.set_setting("render_mode", "headless").await;
 
     let v: serde_json::Value =
         serde_json::from_str(&app.get_text("/api/site").await).unwrap();
-    assert_eq!(v["theme"], "editorial");
+    assert_eq!(v["theme"], "dark");
     assert_eq!(v["render_mode"], "headless");
-    assert_eq!(v["tokens"]["c-primary"], "#17171c", "테마 디자인 토큰 노출");
+    assert_eq!(v["tokens"]["c-primary"], "#f1f1f6", "테마 디자인 토큰 노출");
 
     // 원복
     app.set_setting("theme", "default").await;

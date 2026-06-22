@@ -126,7 +126,7 @@ CREATE TABLE installed_themes (
   - ✅ 템플릿 해석 체인(4장): `build_tera`가 코어▶사이트▶활성테마▶스킨(`skins/<id>/` 네임스페이스) 순서로 적재.
   - ✅ 게시판 스킨 패키지 렌더: `handlers::skin_template`이 `skins/<board.skin>/board.html` 우선, 없으면 코어 폴백. 내장 list/gallery/blog는 코어 처리 유지.
   - ✅ 매니페스트(`skin.toml`/`theme.toml`) + `installed_skins`/`installed_themes` 로더 + 관리자 선택(게시판 스킨 드롭다운·설정 테마 드롭다운, 검증 완화).
-  - ✅ 예시 패키지 `skins/magazine`, `themes/editorial`. 테스트 하니스를 `build_tera`로 통일.
+  - ✅ 예시 패키지 `skins/magazine`(테마의 레이아웃 오버라이드는 테스트 픽스처로 검증 — default 복제 같던 예시 `themes/editorial`은 제거). 테스트 하니스를 `build_tera`로 통일.
   - 잔여(→P2): 패키지 테마 자산(`/themes/<id>/assets/*`) 서빙, 핫스왑(현재 활성 변경 후 재시작 필요).
 - **P2 ✅ 구현 완료 (2026-06-22, 핫스왑)**
   - ✅ `AppState.tera: Arc<ArcSwap<Tera>>` 전환 + `reload_tera`로 설치/활성 시 무중단 재빌드.
