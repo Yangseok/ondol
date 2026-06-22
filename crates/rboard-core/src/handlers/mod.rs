@@ -204,16 +204,19 @@ pub async fn page_context(
         announce_link: get("announce_link", ""),
     };
     ctx.insert("theme", &site.theme);
-    // 테마 CSS 경로 (D-066): 패키지 테마면 자산(/themes/<id>/assets/style.css), 아니면 기존 색상 테마(/static/themes/<id>.css)
-    let theme_css = if std::path::Path::new(&state.config.themes_dir)
-        .join(&site.theme)
-        .join("assets")
-        .join("style.css")
-        .is_file()
-    {
+    // 테마 CSS 경로 (D-066): 모든 테마가 패키지(themes/<id>/assets/style.css). 활성 테마 자산이
+    // 없으면 default 패키지로 폴백한다.
+    let has_css = |id: &str| {
+        std::path::Path::new(&state.config.themes_dir)
+            .join(id)
+            .join("assets")
+            .join("style.css")
+            .is_file()
+    };
+    let theme_css = if has_css(&site.theme) {
         format!("/themes/{}/assets/style.css", site.theme)
     } else {
-        format!("/static/themes/{}.css", site.theme)
+        "/themes/default/assets/style.css".to_string()
     };
     ctx.insert("theme_css", &theme_css);
     ctx.insert("site", &site);

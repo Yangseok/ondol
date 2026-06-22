@@ -23,8 +23,8 @@ use crate::error::Result;
 use crate::{points, AppState};
 
 use super::{page_context, render};
-
-pub const THEMES: [&str; 3] = ["default", "dark", "forest"];
+// 테마는 전부 패키지(themes/<id>/) — 내장 색상 테마(default/dark/forest)도 패키지로 이관됨 (D-066).
+// 활성/검증/목록은 installed_themes()를 단일 기준으로 쓴다.
 
 /// 특정 관리 권한 보유자만 통과 (D-048). 슈퍼관리자/is_admin은 모든 권한.
 pub async fn require_cap(
@@ -1571,14 +1571,8 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
         return Ok(Redirect::to("/").into_response());
     };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    // 내장 테마(색상) + 설치된 테마 패키지(레이아웃) 합쳐 노출 (D-066)
-    let mut theme_ids: Vec<String> = THEMES.iter().map(|s| s.to_string()).collect();
-    for (id, _) in installed_themes(&state) {
-        if !theme_ids.contains(&id) {
-            theme_ids.push(id);
-        }
-    }
-    ctx.insert("themes", &theme_ids);
+    // 설치된 테마 패키지 (id, 표시이름) — 내장 색상 테마도 패키지로 이관됨 (D-066)
+    ctx.insert("themes", &installed_themes(&state));
     ctx.insert("render_mode", &super::setting_value(&state, "render_mode", "classic").await?);
     ctx.insert("op_interval", &super::setting_value(&state, "write_interval_sec", "30").await?);
     ctx.insert("op_banned_words", &super::setting_value(&state, "banned_words", "").await?);
@@ -1636,7 +1630,7 @@ pub async fn settings_update(
 
     // 내장 테마(색상) 또는 설치된 테마 패키지만 활성화 허용 (D-066).
     // 패키지 테마의 레이아웃 오버레이는 기동 시 적용되므로 활성 변경 후 재시작 필요(P2에서 핫스왑).
-    let theme_ok = THEMES.contains(&form.theme.as_str())
+    let theme_ok = form.theme == "default"
         || installed_themes(&state).iter().any(|(id, _)| id == &form.theme);
     if theme_ok {
         upsert(&state, "theme", &form.theme).await?;

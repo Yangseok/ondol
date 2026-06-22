@@ -13,7 +13,7 @@
   <label>테마
     <select name="theme">
       {% for t in themes %}
-      <option value="{{ t }}" {% if theme == t %}selected{% endif %}>{{ t }}</option>
+      <option value="{{ t.0 }}" {% if theme == t.0 %}selected{% endif %}>{{ t.1 }}</option>
       {% endfor %}
     </select>
   </label>

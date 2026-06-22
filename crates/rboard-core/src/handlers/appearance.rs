@@ -94,9 +94,8 @@ pub async fn activate_theme(
         return Ok(Redirect::to("/"));
     }
     let id = sanitize_id(&form.id);
-    // 내장 색상 테마(default 등) 또는 설치된 테마 패키지만 허용
-    let ok = matches!(id.as_str(), "default" | "dark" | "forest")
-        || installed_themes(&state).iter().any(|(tid, _)| tid == &id);
+    // 설치된 테마 패키지(내장 default/dark/forest 포함)만 허용
+    let ok = id == "default" || installed_themes(&state).iter().any(|(tid, _)| tid == &id);
     if ok {
         sqlx::query(
             "INSERT INTO site_settings (key, value) VALUES ('theme', $1)
@@ -265,6 +264,10 @@ pub async fn delete(
         return Ok(Redirect::to("/"));
     }
     let id = sanitize_id(&id);
+    // default 테마는 폴백 기준이라 삭제 금지
+    if kind == "theme" && id == "default" {
+        return Ok(Redirect::to("/admin/appearance"));
+    }
     if let Some(root) = kind_dir(&state, &kind) {
         if !id.is_empty() {
             let _ = std::fs::remove_dir_all(Path::new(root).join(&id));
