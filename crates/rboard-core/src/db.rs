@@ -432,6 +432,20 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             sent_at TIMESTAMPTZ
         );
         CREATE INDEX IF NOT EXISTS idx_mail_queue_status ON mail_queue(status, id);
+        -- 시나리오별 메일 템플릿 (가입인증/비밀번호재설정 등). 본문의 {{nickname}}·{{username}}·
+        -- {{link}}·{{site_name}}은 발송 시 치환된다(crate::mail::render_template).
+        CREATE TABLE IF NOT EXISTS mail_templates (
+            scenario TEXT PRIMARY KEY,
+            subject TEXT NOT NULL,
+            body TEXT NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        INSERT INTO mail_templates (scenario, subject, body) VALUES
+            ('verify_email', '[가입 인증] 이메일 주소를 확인해 주세요',
+             E'{{nickname}}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{{link}}'),
+            ('password_reset', '[비밀번호 재설정] 안내',
+             E'{{nickname}}님, 아래 링크에서 비밀번호를 재설정할 수 있습니다 (1시간 유효):\n\n{{link}}\n\n본인이 요청하지 않았다면 이 메일을 무시하세요.')
+        ON CONFLICT (scenario) DO NOTHING;
         -- 파일 삭제 잡큐 (D-065): 게시판 삭제 시 DB는 CASCADE로 즉시 지우되,
         -- 디스크의 첨부/에디터 이미지 파일은 여기 적재해 백그라운드 워커가 비동기로 삭제한다.
         -- kind='attachment'는 글과 1:1이라 무조건 삭제, kind='editor'는 본문 어디에서도

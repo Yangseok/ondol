@@ -729,6 +729,11 @@ fn core_router() -> Router<AppState> {
             "/admin/mail",
             get(handlers::admin::mail_form).post(handlers::admin::mail_send),
         )
+        .route("/admin/mail/templates", get(handlers::admin::mail_templates_page))
+        .route(
+            "/admin/mail/templates/{scenario}",
+            post(handlers::admin::mail_template_save),
+        )
         .route(
             "/admin/settings",
             get(handlers::admin::settings_form).post(handlers::admin::settings_update),

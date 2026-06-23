@@ -1,0 +1,29 @@
+{% extends "admin/base.html" %}
+{% block title %}메일 템플릿{% endblock title %}
+{% block content %}
+<h1>메일 템플릿</h1>
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
+
+<p class="desc">
+  시나리오별 발송 메일의 <strong>제목·본문</strong>을 수정합니다. 본문/제목 안의 다음 변수는 발송 시 자동 치환됩니다:
+  <code>{{ "{{nickname}}" }}</code>(닉네임) · <code>{{ "{{username}}" }}</code>(아이디) ·
+  <code>{{ "{{link}}" }}</code>(인증/재설정 링크) · <code>{{ "{{site_name}}" }}</code>(사이트 이름).
+  <a href="/admin/mail" class="btn btn-sm">← 회원 메일 발송</a>
+</p>
+
+{% for t in templates %}
+<section class="form-block" style="margin-bottom:24px">
+  <h2>{{ t.label }} <span class="date">({{ t.scenario }})</span></h2>
+  <form method="post" action="/admin/mail/templates/{{ t.scenario }}" class="form">
+    {% include "partials/csrf.html" %}
+    <label>제목
+      <input type="text" name="subject" value="{{ t.subject }}" required maxlength="200">
+    </label>
+    <label>본문
+      <textarea name="body" rows="6" required>{{ t.body }}</textarea>
+    </label>
+    <button type="submit" class="btn btn-primary">저장</button>
+  </form>
+</section>
+{% endfor %}
+{% endblock content %}

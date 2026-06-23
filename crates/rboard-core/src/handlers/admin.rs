@@ -1565,6 +1565,77 @@ pub async fn mail_send(
     mail_page(&state, &session, user, "", &msg).await
 }
 
+// ----- 메일 템플릿 관리 (시나리오별 제목/본문 — 발송 시 {{변수}} 치환) -----
+
+#[derive(Serialize, sqlx::FromRow)]
+struct MailTemplateView {
+    scenario: String,
+    label: String,
+    subject: String,
+    body: String,
+}
+
+/// GET /admin/mail/templates — 시나리오별 템플릿 편집 화면.
+pub async fn mail_templates_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let mut templates = Vec::new();
+    for (scenario, label) in crate::mail::MAIL_SCENARIOS {
+        let row: Option<(String, String)> =
+            sqlx::query_as("SELECT subject, body FROM mail_templates WHERE scenario = $1")
+                .bind(scenario)
+                .fetch_optional(&state.pool)
+                .await?;
+        let (subject, body) = row.unwrap_or_default();
+        templates.push(MailTemplateView {
+            scenario: scenario.to_string(),
+            label: label.to_string(),
+            subject,
+            body,
+        });
+    }
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("templates", &templates);
+    if let Some(saved) = session.remove::<String>("tpl_saved").await? {
+        ctx.insert("message", &saved);
+    }
+    Ok(render(&state, "admin/mail_templates.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct MailTemplateForm {
+    pub subject: String,
+    pub body: String,
+}
+
+/// POST /admin/mail/templates/{scenario} — 템플릿 저장(upsert). 알려진 시나리오만 허용.
+pub async fn mail_template_save(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Path(scenario): axum::extract::Path<String>,
+    Form(form): Form<MailTemplateForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Mail).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let known = crate::mail::MAIL_SCENARIOS.iter().any(|(s, _)| *s == scenario);
+    if known && !form.subject.trim().is_empty() && !form.body.trim().is_empty() {
+        sqlx::query(
+            "INSERT INTO mail_templates (scenario, subject, body, updated_at)
+             VALUES ($1, $2, $3, now())
+             ON CONFLICT (scenario) DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_at = now()",
+        )
+        .bind(&scenario)
+        .bind(form.subject.trim())
+        .bind(&form.body)
+        .execute(&state.pool)
+        .await?;
+        session.insert("tpl_saved", "템플릿을 저장했습니다.").await?;
+    }
+    Ok(Redirect::to("/admin/mail/templates"))
+}
+
 // ----- 사이트 설정 (테마) -----
 
 pub async fn settings_form(State(state): State<AppState>, session: Session) -> Result<Response> {

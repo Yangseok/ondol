@@ -136,14 +136,14 @@ pub async fn register(
         .insert(&state.db)
         .await?;
         let link = format!("{}/verify-email?token={}", state.config.site_url, token);
-        let body = format!(
-            "{}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{}",
-            nickname, link
-        );
-        let _ = state
-            .mailer
-            .send(form.email.trim(), "[가입 인증] 이메일 주소를 확인해 주세요", &body)
-            .await;
+        let site_name = super::setting_value(&state, "site_name", "rBoard").await?;
+        let (subject, body) = crate::mail::render_template(
+            &state.pool,
+            "verify_email",
+            &[("nickname", nickname), ("username", username), ("link", &link), ("site_name", &site_name)],
+        )
+        .await?;
+        let _ = state.mailer.send(form.email.trim(), &subject, &body).await;
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
         ctx.insert("message", "가입 인증 메일을 보냈습니다. 메일의 링크를 눌러 가입을 완료한 뒤 로그인해 주세요.");
@@ -449,11 +449,19 @@ pub async fn find_password(
             .insert(&state.db)
             .await?;
             let link = format!("{}/reset-password?token={}", state.config.site_url, token);
-            let body = format!(
-                "{}님, 아래 링크에서 비밀번호를 재설정할 수 있습니다 (1시간 유효):\n\n{}\n\n본인이 요청하지 않았다면 이 메일을 무시하세요.",
-                target.nickname, link
-            );
-            let _ = state.mailer.send(&target.email, "[rBoard] 비밀번호 재설정 안내", &body).await;
+            let site_name = super::setting_value(&state, "site_name", "rBoard").await?;
+            let (subject, body) = crate::mail::render_template(
+                &state.pool,
+                "password_reset",
+                &[
+                    ("nickname", &target.nickname),
+                    ("username", &target.username),
+                    ("link", &link),
+                    ("site_name", &site_name),
+                ],
+            )
+            .await?;
+            let _ = state.mailer.send(&target.email, &subject, &body).await;
         }
     }
     ctx.insert("message", "입력하신 정보와 일치하는 계정이 있으면 재설정 링크를 메일로 보냈습니다.");

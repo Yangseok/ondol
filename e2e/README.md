@@ -91,9 +91,10 @@ tests/
   order-lifecycle.spec.ts  주문 재고 차감 + 상태 전이 (D-033)
   gallery-skin.spec.ts     갤러리 스킨 렌더 (D-066)
   multi-admin.spec.ts      게시판 부관리자 권한 (D-049)
+  mail-templates.spec.ts   메일 템플릿 편집 + 변수 치환(IMAP 실증) (D-068)
 ```
 
-총 115 테스트(48 스펙, IMAP 게이트 2건 포함).
+총 117 테스트(49 스펙, IMAP 게이트 3건 포함).
 
 ### 실제 메일 인증 라운드트립 (선택)
 

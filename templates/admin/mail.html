@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}회원 메일 발송{% endblock title %}
 {% block content %}
-<h1>회원 메일 발송</h1>
+<h1>회원 메일 발송 <a href="/admin/mail/templates" class="btn btn-sm">메일 템플릿 관리</a></h1>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="success">{{ message }}</p>{% endif %}

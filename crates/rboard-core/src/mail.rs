@@ -60,6 +60,56 @@ pub fn from_env() -> Arc<dyn Mailer> {
     }
 }
 
+/// 알려진 메일 템플릿 시나리오 (관리자 편집 대상). (키, 표시이름).
+pub const MAIL_SCENARIOS: [(&str, &str); 2] =
+    [("verify_email", "가입 인증"), ("password_reset", "비밀번호 재설정")];
+
+/// 템플릿 문자열의 `{{key}}`를 vars로 치환한다(단순 치환 — 사용자 입력 본문이라 Tera 미사용).
+pub fn substitute(s: &str, vars: &[(&str, &str)]) -> String {
+    let mut out = s.to_string();
+    for (k, v) in vars {
+        out = out.replace(&format!("{{{{{k}}}}}"), v);
+    }
+    out
+}
+
+/// 시나리오의 코드 기본 템플릿(테이블이 비었거나 시나리오가 없을 때 폴백).
+fn default_template(scenario: &str) -> (&'static str, &'static str) {
+    match scenario {
+        "verify_email" => (
+            "[가입 인증] 이메일 주소를 확인해 주세요",
+            "{{nickname}}님, 아래 링크를 눌러 가입을 완료해 주세요:\n\n{{link}}",
+        ),
+        "password_reset" => (
+            "[비밀번호 재설정] 안내",
+            "{{nickname}}님, 아래 링크에서 비밀번호를 재설정하세요:\n\n{{link}}",
+        ),
+        _ => ("[알림]", "{{link}}"),
+    }
+}
+
+/// 시나리오별 메일 템플릿을 DB(mail_templates)에서 읽어 변수를 치환해 (제목, 본문)을 만든다.
+/// 템플릿 행이 없으면 코드 기본값으로 폴백한다.
+pub async fn render_template(
+    pool: &sqlx::PgPool,
+    scenario: &str,
+    vars: &[(&str, &str)],
+) -> anyhow::Result<(String, String)> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT subject, body FROM mail_templates WHERE scenario = $1")
+            .bind(scenario)
+            .fetch_optional(pool)
+            .await?;
+    let (subject, body) = match row {
+        Some((s, b)) => (s, b),
+        None => {
+            let (s, b) = default_template(scenario);
+            (s.to_string(), b.to_string())
+        }
+    };
+    Ok((substitute(&subject, vars), substitute(&body, vars)))
+}
+
 /// SMTP(STARTTLS) 발송 구현체.
 pub struct SmtpMailer {
     cfg: SmtpConfig,
