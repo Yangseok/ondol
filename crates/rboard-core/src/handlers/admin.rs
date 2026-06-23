@@ -142,7 +142,12 @@ pub struct PointForm {
 
 #[derive(Deserialize)]
 pub struct MailForm {
-    pub target: String,
+    /// "1"이면 전체 회원에게. 비어 있으면 아래 ids로 선택 발송.
+    #[serde(default)]
+    pub all: Option<String>,
+    /// 선택 발송 시 받는 회원 id들(체크박스 다중 선택).
+    #[serde(default)]
+    pub ids: Vec<i64>,
     pub subject: String,
     pub body: String,
 }
@@ -1520,7 +1525,7 @@ async fn mail_page(state: &AppState, session: &Session, user: CurrentUser, error
 pub async fn mail_send(
     State(state): State<AppState>,
     session: Session,
-    Form(form): Form<MailForm>,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<MailForm>,
 ) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -1532,24 +1537,23 @@ pub async fn mail_send(
         return mail_page(&state, &session, user, "제목과 내용을 입력해 주세요.", "").await;
     }
 
-    let recipients: Vec<users::Model> = if form.target == "all" {
+    // 전체 발송이거나(all=1), 선택한 회원(ids)에게. 이메일 미등록자는 제외.
+    let recipients: Vec<users::Model> = if form.all.is_some() {
         users::Entity::find()
             .filter(users::Column::Email.ne(""))
             .all(&state.db)
             .await?
+    } else if !form.ids.is_empty() {
+        users::Entity::find()
+            .filter(users::Column::Id.is_in(form.ids.clone()))
+            .filter(users::Column::Email.ne(""))
+            .all(&state.db)
+            .await?
     } else {
-        match form.target.parse::<i64>() {
-            Ok(uid) => users::Entity::find_by_id(uid)
-                .one(&state.db)
-                .await?
-                .into_iter()
-                .filter(|m| !m.email.is_empty())
-                .collect(),
-            Err(_) => vec![],
-        }
+        vec![]
     };
     if recipients.is_empty() {
-        return mail_page(&state, &session, user, "받는 사람이 없습니다.", "").await;
+        return mail_page(&state, &session, user, "받는 사람을 선택해 주세요(전체 또는 회원 선택).", "").await;
     }
 
     // 동기 발송 대신 큐 적재 (D-027): 백그라운드 워커가 60초 주기로 배치 발송한다

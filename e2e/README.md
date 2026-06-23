@@ -67,7 +67,7 @@ tests/
   notifications.spec.ts    댓글 → 글쓴이 알림 → 목록 → 모두 읽음 (D-011)
   wiki-approval.spec.ts    승인 설정 → 비관리자 편집 대기 → 관리자 승인 (D-047)
   promotions.spec.ts       자동등업 규칙 → 재평가 → 등업 알림 (D-058)
-  mail.spec.ts             관리자 메일 발송 큐 적재 (D-027, SMTP 미설정 시 skip)
+  mail.spec.ts             메일 발송 — 다중 수신자 선택/전체 + 큐 적재 (D-027)
   bulk-delete.spec.ts      게시판·FAQ 일괄삭제(다중 선택→한 번에)
   permissions.spec.ts      쓰기 레벨 게이팅 — 공지(10) 불가 / 자유(2) 가능 (D-019)
   secret-post.spec.ts      비밀글 — 작성자·관리자만 열람, 타 회원 차단
@@ -94,7 +94,7 @@ tests/
   mail-templates.spec.ts   메일 템플릿 편집 + 변수 치환(IMAP 실증) (D-068)
 ```
 
-총 117 테스트(49 스펙, IMAP 게이트 3건 포함).
+총 118 테스트(49 스펙, IMAP 게이트 3건 포함).
 
 ### 실제 메일 인증 라운드트립 (선택)
 

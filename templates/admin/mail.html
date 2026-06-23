@@ -15,14 +15,23 @@
 
 <form method="post" action="/admin/mail" class="form">
   {% include "partials/csrf.html" %}
-  <label>받는 사람
-    <select name="target">
-      <option value="all">전체 회원 (이메일 등록자 {{ members | length }}명)</option>
+  <fieldset class="form-block">
+    <legend>받는 사람</legend>
+    <label class="checkbox"><input type="checkbox" name="all" value="1" id="mail-all"> <strong>전체 회원</strong> (이메일 등록자 {{ members | length }}명)에게 보내기</label>
+    <p class="desc">전체를 체크하지 않으면 아래에서 선택한 회원에게만 발송됩니다.</p>
+    <div class="recipient-list" style="max-height:240px;overflow:auto;border:1px solid var(--c-border,#ddd);border-radius:8px;padding:8px">
+      {% if members | length == 0 %}<p class="empty">이메일 등록 회원이 없습니다.</p>{% endif %}
       {% for m in members %}
-      <option value="{{ m.id }}">{{ m.nickname }} &lt;{{ m.email }}&gt;</option>
+      <label class="checkbox" style="display:block"><input type="checkbox" name="ids" value="{{ m.id }}" class="mail-id"> {{ m.nickname }} &lt;{{ m.email }}&gt;</label>
       {% endfor %}
-    </select>
-  </label>
+    </div>
+  </fieldset>
+  <script>
+    // 전체 체크 시 개별 선택 비활성(시각적 안내)
+    document.getElementById('mail-all')?.addEventListener('change', function () {
+      document.querySelectorAll('.mail-id').forEach(function (c) { c.disabled = this.checked; }, this);
+    });
+  </script>
   <label>제목 <input type="text" name="subject" required></label>
   <label>내용 <textarea name="body" rows="10" required></textarea></label>
   {% if ai_enabled %}
