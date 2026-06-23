@@ -64,9 +64,17 @@ tests/
   shop-order.spec.ts       상품→장바구니→체크아웃→주문→취소→삭제
   wiki-lock-revert.spec.ts 위키 잠금/해제 + 이전 판 되돌리기
   roles.spec.ts            RBAC 권한 그룹 생성→삭제 (D-048)
+  notifications.spec.ts    댓글 → 글쓴이 알림 → 목록 → 모두 읽음 (D-011)
+  wiki-approval.spec.ts    승인 설정 → 비관리자 편집 대기 → 관리자 승인 (D-047)
+  promotions.spec.ts       자동등업 규칙 → 재평가 → 등업 알림 (D-058)
+  mail.spec.ts             관리자 메일 발송 큐 적재 (D-027, SMTP 미설정 시 skip)
 ```
 
-총 77 테스트(20 스펙).
+총 81 테스트(24 스펙).
+
+> **메일 테스트**: `playwright.config.ts`의 webServer가 더미 SMTP env를 주입해 메일러를
+> 활성화한다(실제 발송 없음 — 127.0.0.1:2525). 이미 떠 있는 서버를 재사용(reuseExistingServer)하는
+> 경우 SMTP가 없으면 mail.spec은 자동 skip된다.
 
 ## 설계 메모
 

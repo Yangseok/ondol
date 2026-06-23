@@ -40,5 +40,16 @@ export default defineConfig({
     timeout: 180_000,
     stdout: 'ignore',
     stderr: 'pipe',
+    // 더미 SMTP — 메일러를 '활성'으로 만들어 mail.spec이 발송 큐 적재 흐름을 검증하게 한다.
+    // 127.0.0.1:2525엔 실제 수신 서버가 없어 워커 발송은 무해하게 실패(메일 안 나감).
+    // dotenvy는 기존 env를 덮지 않으므로 이 값이 .env의 실제 SMTP보다 우선 → E2E가 실 메일 발송 안 함.
+    env: {
+      ...process.env,
+      SMTP_HOST: process.env.SMTP_HOST ?? '127.0.0.1',
+      SMTP_PORT: process.env.SMTP_PORT ?? '2525',
+      SMTP_USER: process.env.SMTP_USER ?? 'e2e',
+      SMTP_PASS: process.env.SMTP_PASS ?? 'e2e',
+      SMTP_FROM: process.env.SMTP_FROM ?? 'e2e@example.test',
+    },
   },
 });

@@ -1,7 +1,20 @@
-import { Page, expect } from '@playwright/test';
+import { Browser, Page, expect } from '@playwright/test';
 
 export const ADMIN_USER = process.env.ADMIN_USER ?? 'admin';
 export const ADMIN_PW = process.env.ADMIN_PW ?? 'admin123';
+
+/**
+ * 새 컨텍스트에 관리자를 직접 로그인시켜 반환.
+ * (storageState 캐시 세션은 다른 컨텍스트의 회원 가입 시 무효화되는 현상이 있어,
+ *  admin + 회원 가입을 함께 다루는 테스트는 이 신규 로그인 컨텍스트를 쓴다.)
+ */
+export async function adminContext(browser: Browser, baseURL?: string): Promise<{ page: Page; close: () => Promise<void> }> {
+  const ctx = await browser.newContext({ baseURL });
+  const page = await ctx.newPage();
+  page.on('dialog', (d) => d.accept());
+  await login(page, ADMIN_USER, ADMIN_PW);
+  return { page, close: () => ctx.close() };
+}
 
 /** 고유 식별자 (테스트 간 충돌·잔재 구분용). */
 export function uniq(prefix = ''): string {
