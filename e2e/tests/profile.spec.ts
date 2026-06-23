@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 import { registerUser, login, logout, uniq } from '../helpers';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const AVATAR = path.join(__dirname, '..', 'fixtures', 'avatar.png');
 
 // 익명 컨텍스트에서 신규 회원을 만들어 자신의 프로필을 다룬다(관리자 계정 비손상).
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -21,6 +26,20 @@ test('프로필 수정 — 닉네임 변경', async ({ page }) => {
   // 반영 확인: 프로필 폼의 닉네임 값
   await page.goto('/profile', { waitUntil: 'networkidle' });
   await expect(page.locator('input[name="nickname"]')).toHaveValue(newNick);
+});
+
+test('프로필 아바타 업로드', async ({ page }) => {
+  await registerUser(page);
+  await page.goto('/profile', { waitUntil: 'networkidle' });
+  // onchange=submit 이라 파일 선택 시 자동 업로드 → 업로드 POST 응답까지 대기(레이스 방지)
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/profile/avatar')),
+    page.locator('form[action^="/profile/avatar"] input[type="file"]').setInputFiles(AVATAR),
+  ]);
+  // 업로드된 아바타 이미지 노출(/uploads/avatar/...)
+  await page.goto('/profile', { waitUntil: 'networkidle' });
+  await expect(page.locator('img.avatar-lg')).toBeVisible();
+  await expect(page.locator('img.avatar-lg')).toHaveAttribute('src', /\/uploads\/.+/);
 });
 
 test('비밀번호 변경 → 새 비밀번호로 재로그인', async ({ page }) => {
