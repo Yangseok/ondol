@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { adminContext, registerUser, login, uniq } from '../helpers';
 
 // 이메일 인증 게이팅(D-022) + 비밀번호 찾기 요청(D-017).
-// 토큰 완료 단계는 원문 토큰이 메일 본문에만 있어(직접 발송) 순수 E2E 불가 → 요청/게이팅까지 검증.
+// 토큰 완료 라운드트립은 `email-verify-imap.spec.ts`가 IMAP으로 실제 메일을 받아 검증한다(환경변수 게이트).
 //
 // 주의: storageState는 빈 값으로 두고 관리자는 adminContext로 만든다. test.use가 ADMIN_STATE면
 // browser.newContext()가 그 storageState를 상속해 회원 컨텍스트에 관리자 쿠키가 섞인다(세션 오염).

@@ -78,10 +78,26 @@ tests/
   visitor-stats.spec.ts    접속자 통계 차트·분포·최근접속 (D-029)
   promo.spec.ts            팝업·배너 생성→노출→삭제 (D-023)
   email-flows.spec.ts      이메일 인증 가입 게이팅 + 비번찾기 요청 (D-022/D-017)
+  email-verify-imap.spec.ts 실제 인증 메일을 IMAP으로 받아 토큰으로 가입 완료 (env 게이트)
   shop-extras.spec.ts      상품옵션→옵션주문→운송장→구매후기 (D-033)
 ```
 
-총 96 테스트(35 스펙).
+총 97 테스트(36 스펙).
+
+### 실제 메일 인증 라운드트립 (선택)
+
+`email-verify-imap.spec.ts`는 인증 메일을 **IMAP으로 직접 받아** 토큰을 꺼내 가입을 완료한다.
+실제 SMTP 발송 + IMAP 수신이 가능한 환경에서만 의미가 있어, 아래 환경변수가 모두 있을 때만 실행되고
+없으면 자동 skip된다. (자격증명은 코드에 넣지 말고 환경변수로 — `.env`처럼 커밋 금지)
+
+```bash
+IMAP_HOST=mail.example.com IMAP_USER=cs IMAP_PASS='***' IMAP_MAILBOX=cs@example.com \
+  npm test -- email-verify-imap
+# IMAP_PORT(기본 993), IMAP_SECURE(기본 true)
+```
+
+> 전제: 실행 중인 서버가 **실제 SMTP**로 발송해야 메일이 `IMAP_MAILBOX`에 도착한다.
+> (webServer 자동기동의 더미 SMTP에서는 메일이 안 가므로, 실제 SMTP가 설정된 서버를 띄워두고 실행)
 
 > **메일 테스트**: `playwright.config.ts`의 webServer가 더미 SMTP env를 주입해 메일러를
 > 활성화한다(실제 발송 없음 — 127.0.0.1:2525). 이미 떠 있는 서버를 재사용(reuseExistingServer)하는
