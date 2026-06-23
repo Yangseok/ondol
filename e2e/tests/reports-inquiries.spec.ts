@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
 import { fillEditor, uniq } from '../helpers';
 
-// 단일 컨텍스트(관리자). 멀티 컨텍스트 동시 로그인은 Playwright 컨텍스트 간 세션 간섭이 있어 단일 액터로 검증.
-// (서로 다른 사용자 간 흐름은 cargo 통합 테스트가 별도 커버)
+// 관리자 단독 컨텍스트로 검증(문의 접수·자기 글 신고는 관리자도 가능). 단순함 우선 — 멀티 액터가
+// 꼭 필요한 흐름(쪽지·알림 등)은 별도 스펙에서 다중 컨텍스트로 다룬다.
 test.use({ storageState: ADMIN_STATE });
 
 test.beforeEach(async ({ page }) => {

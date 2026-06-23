@@ -5,8 +5,10 @@ export const ADMIN_PW = process.env.ADMIN_PW ?? 'admin123';
 
 /**
  * 새 컨텍스트에 관리자를 직접 로그인시켜 반환.
- * (storageState 캐시 세션은 다른 컨텍스트의 회원 가입 시 무효화되는 현상이 있어,
- *  admin + 회원 가입을 함께 다루는 테스트는 이 신규 로그인 컨텍스트를 쓴다.)
+ * 멀티 액터(관리자 + 신규 회원) 테스트에서 관리자 측을 **자체완결적으로** 로그인시켜,
+ * 전역 캐시(storageState)에 의존하지 않게 하기 위한 헬퍼다.
+ * (rBoard 세션은 정상 — 회원 가입/재로그인이 다른 세션을 무효화하지 않는다. 이 헬퍼는
+ *  단지 테스트를 격리·자체완결적으로 만드는 용도다.)
  */
 export async function adminContext(browser: Browser, baseURL?: string): Promise<{ page: Page; close: () => Promise<void> }> {
   const ctx = await browser.newContext({ baseURL });
