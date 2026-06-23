@@ -1,0 +1,67 @@
+# rBoard E2E 테스트 (Playwright)
+
+실제 브라우저로 **사용자 액션(등록·작성·수정·삭제)을 끝까지 수행**하며 검증하는 end-to-end 테스트.
+페이지 도달성(smoke)부터 게시글/게시판/메뉴/위키/상점/문의/신고의 전체 CRUD, AI 게이팅, 테마·스킨
+핫스왑 설치, 헤드리스 API까지 덮는다.
+
+> cargo 통합 테스트(`crates/rboard-core/tests`)가 서버 내부 로직을 검증한다면, 이 E2E는
+> **실제 렌더된 화면 + 폼 제출 + JS(에디터·모달)** 까지 포함한 브라우저 관점을 검증한다.
+
+## 사전 준비
+
+```bash
+# 1) PostgreSQL (저장소 루트에서)
+docker compose up -d
+
+# 2) E2E 의존성 + 브라우저 (e2e/ 에서)
+cd e2e
+npm install
+npx playwright install chromium
+```
+
+서버는 **자동 기동**된다(`playwright.config.ts`의 webServer가 `cargo run` 실행, 이미 떠 있으면 재사용).
+수동으로 먼저 띄워도 된다: 저장소 루트에서 `cargo run`.
+
+## 실행
+
+```bash
+cd e2e
+npm test                 # 전체 실행 (headless)
+npm run test:headed      # 브라우저 보면서
+npm run test:ui          # Playwright UI 모드(디버깅)
+npm test -- board-post   # 특정 스펙만
+npm run report           # 마지막 HTML 리포트 열기
+```
+
+기본 대상은 `http://127.0.0.1:3000`. 다른 주소면 `BASE_URL=... npm test`.
+관리자 계정은 `ADMIN_USER`(기본 admin)·`ADMIN_PW`(기본 admin123) 환경변수로 바꾼다.
+
+## 구조
+
+```
+playwright.config.ts   설정(webServer 자동기동, 순차 실행, 트레이스)
+global-setup.ts        관리자 로그인 → .auth/admin.json (storageState 재사용)
+fixtures.ts            ADMIN_STATE 경로
+helpers.ts             login/registerUser/fillEditor/solveCaptcha/uniq
+fixtures/test-skin.zip 스킨 설치 테스트용 패키지
+tests/
+  smoke.spec.ts            공개+관리자 GET 페이지 도달성(<400)
+  auth.spec.ts             회원가입/로그인/로그아웃/실패/중복
+  board-post.spec.ts       글 작성→조회→수정→댓글 작성/삭제→글 삭제
+  admin-board.spec.ts      게시판 생성→공개 노출→수정→삭제
+  admin-menu.spec.ts       메뉴 생성→노출→삭제
+  wiki.spec.ts             위키 생성→조회→편집→히스토리
+  shop.spec.ts             카테고리/상품 생성→상점 노출→장바구니→삭제
+  reports-inquiries.spec.ts 문의 접수→삭제, 글 신고→삭제
+  ai-gating.spec.ts        관리자 AI 모달 / 일반회원 차단
+  appearance.spec.ts       스킨 zip 핫스왑 설치→적용→삭제
+  headless.spec.ts         /api/site 공개 JSON
+```
+
+## 설계 메모
+
+- **자기정리(self-clean)**: 각 테스트는 고유 이름(`uniq()`)의 데이터를 만들고 끝에서 삭제해 dev DB 오염을 최소화한다.
+- **순차 실행**(`workers:1`): 공유 dev DB라서 액션 테스트는 직렬화한다.
+- **단일 컨텍스트 원칙**: 한 브라우저에서 두 사용자를 동시에 로그인시키면 Playwright 컨텍스트 간
+  세션 간섭이 있어, 액션 테스트는 단일 액터(관리자)로 수행한다. 사용자 간 상호작용 검증은 cargo 통합 테스트가 담당.
+- **storageState 재사용**: 관리자 로그인을 global-setup에서 1회만 수행한다.

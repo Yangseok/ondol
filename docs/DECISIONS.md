@@ -741,8 +741,19 @@
   **P3 ✅(2026-06-22, 핵심)** — 헤드리스 공개 부트스트랩 `GET /api/site`(토큰 불필요, **CORS**, 사이트 메타+네비 메뉴 트리+테마 디자인 토큰+렌더 모드), 관리자 **렌더 모드**(classic|headless) 설정, **공식 Next 스타터** `examples/next-starter/`(토큰→CSS 변수, ISR+온디맨드 revalidate 라우트). 잔여: 발행 시 웹훅→Next revalidate **자동 발행 연동**(현재 스타터에 수신 라우트+문서, rBoard 웹훅 등록으로 수동 연결)과 `/api/v1/*` 콘텐츠 응답 표준화/페이지네이션 확대는 후속.
   **P4 ✅(2026-06-22, URL 설치)** — 원격 공유: `/admin/appearance/install-url`로 공개 URL의 패키지 zip을 받아 설치(SSRF 차단=웹훅과 동일 공개IP 검증·리다이렉트 미추종, 재시작 없이 적용). 버전·업데이트 알림은 후속.
 - **기존 자산 이관(2026-06-22)**: 내장 테마(default/dark/forest)를 `themes/<id>/`(theme.toml+assets/style.css) 패키지로, 내장 스킨(gallery/blog)을 `skins/<id>/` 패키지로 이관 — 이제 **모든 테마/스킨이 동일 패키지 구조**. `THEMES` 상수 제거, `installed_themes`/`installed_skins` 단일 기준. 코어 `board.html`은 깔끔한 기본 목록(list)만 남고 공통 툴바/페이저는 partial로 추출. 웹 UI 글 발행도 `emit_event("post.created")` → 헤드리스 revalidate 연동. **P2** — arc-swap Tera 핫스왑 + 관리자 테마/스킨 관리(설치/활성/미리보기) + zip import/export + 테마별 자산 서빙. **P3** — 공개 콘텐츠 API + CORS + 토큰/네비 엔드포인트 + 렌더 모드 토글 + 웹훅 revalidate + Next 스타터. **P4(선택)** — 원격 레지스트리/마켓·버전관리.
+- **활성 테마 폴백 자가치유(2026-06-23)**: `site_settings.theme`가 **설치돼 있지 않은 테마**(예: 패키지를 외부에서 제거, 파생 사이트가 DB만 복제)를 가리키면 노출 시점에 `default`로 정규화한다 — 서버 렌더(`page_context`), 외형관리 라벨/드롭다운(`appearance::page`), 헤드리스 `/api/site`(theme·tokens) 모두 적용. UI 삭제(`appearance::delete`)는 이미 활성 테마를 default로 되돌리지만, 파일시스템에서 직접 제거된 경우(editorial 제거 후 잔존하던 `theme=editorial`)를 방어. 회귀 테스트 `missing_active_theme_falls_back_to_default`.
 - **상세 설계**: [docs/THEME-SYSTEM.md](THEME-SYSTEM.md).
 - **대안**: 테마에 색상만 유지(현행) — 레이아웃 교체 불가로 기각. 디렉터리+재시작 설치 — 단순하나 워드프레스식 미달, 핫스왑 채택(P2). 헤드리스를 공개 API만 — Next 스타터까지 포함이 도입 장벽을 크게 낮춰 풀 채택. 런타임 코드형 테마(플러그인) — Tera 한정으로 보안·단순성 우선.
+
+## D-067: E2E 테스트 자동화 (Playwright) + 그 과정에서 발견한 멀티파트 CSRF 버그 수정
+
+- **날짜**: 2026-06-23
+- **배경**: 사용자가 "스크린샷만 찍어 단순 접속 확인 말고, 등록·수정·삭제 등 모든 액션을 실제로 수행하며 검증하고, 그걸 자동화(E2E)하는 매커니즘"을 요구.
+- **결정**: `e2e/`에 **Playwright Test** 기반 E2E 스위트를 저장소에 정식 도입. 실제 브라우저로 폼 제출·JS(에디터·AI 모달)까지 포함해 검증한다. cargo 통합 테스트(서버 내부 로직)와 **상보적** — E2E는 렌더된 화면+사용자 액션 관점.
+  - **구성**: `playwright.config.ts`(webServer로 `cargo run` 자동 기동/재사용, 순차 실행, 트레이스), `global-setup.ts`(관리자 로그인 storageState 1회 캐시), `helpers.ts`(login/register/captcha/editor), 스펙 11개(smoke·auth·board-post·admin-board·admin-menu·wiki·shop·reports-inquiries·ai-gating·appearance·headless) = **59 테스트**.
+  - **원칙**: ①자기정리(고유 이름 데이터 생성→삭제로 dev DB 오염 최소화) ②순차 실행(공유 DB) ③**단일 컨텍스트 액터** — 한 브라우저에서 두 사용자 동시 로그인은 Playwright 컨텍스트 간 세션 간섭이 있어, 액션 테스트는 관리자 단독으로 수행(사용자 간 흐름은 cargo가 커버).
+- **발견·수정한 버그(실 UI)**: 테마/스킨 **zip 설치 폼이 항상 403**. CSRF 미들웨어(D-016)는 **멀티파트 폼은 쿼리스트링의 `csrf_token`만 검사**(본문 미버퍼링)하는데, `admin/appearance.html` 설치 폼만 다른 멀티파트 폼들(post_form·shop_product_new)과 달리 `?csrf_token=` 쿼리가 빠지고 hidden 필드만 있었음(D-066 P2 도입 시 누락). → 폼 action에 `?csrf_token={{ csrf_token }}` 추가. E2E `appearance.spec.ts`가 이 회귀를 영구 차단.
+- **대안**: cargo 통합 테스트만 유지 — 렌더/JS/실폼 경로(이번 CSRF 버그)를 못 잡아 기각. Selenium/Cypress — Playwright가 멀티 컨텍스트·트레이스·자동 대기에서 우위. 별도 테스트 DB 분리(D-044) — E2E는 자기정리로 충분, 차후 필요 시 분리.
 
 ## 미해결 과제 (결정 대기)
 

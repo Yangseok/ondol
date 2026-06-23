@@ -111,6 +111,10 @@ uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별
   avatar/          프로필 이미지
   editor/          에디터 본문 이미지 (POST /upload/editor-image, 회원 전용)
 docker-compose.yml 개발용 PostgreSQL 16
+themes/<id>/       테마 패키지 (theme.toml + templates/ + assets/) — default/dark/forest (D-066)
+skins/<id>/        게시판 스킨 패키지 (skin.toml + templates/) — blog/gallery/magazine (D-066)
+examples/next-starter/  공식 헤드리스 Next 스타터 (/api/site 소비 + ISR revalidate, D-066 P3)
+e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-067) — README.md 참고
 ```
 
 ## DB 스키마 (27 테이블 + 세션 테이블)
@@ -216,6 +220,10 @@ cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번�
 서버를 띄워 전 기능을 end-to-end로 검증한다(DB 없으면 자동 skip). 스키마 부트스트랩은 프로세스당 1회
 (OnceCell, 데드락 방지), 전역 설정을 바꾸는 슬라이스는 바이너리 내 Mutex로 직렬화. 작업을 마칠 때마다
 Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다. **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
+
+브라우저 관점 E2E (D-067): `e2e/`의 **Playwright** 스위트가 실제 렌더 화면 + 폼 제출 + JS(에디터·AI 모달)까지 포함해
+사용자 액션(등록·작성·수정·삭제)을 끝까지 검증한다(59 테스트). cargo 통합 테스트와 상보적이며, 멀티파트 CSRF 같은
+렌더/실폼 경로 버그를 잡는다. 실행은 `cd e2e && npm test`(서버 자동 기동) — 자세한 건 `e2e/README.md`.
 
 수동 스모크 테스트는 curl로도 가능: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
 대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순.
