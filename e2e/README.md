@@ -79,10 +79,15 @@ tests/
   promo.spec.ts            팝업·배너 생성→노출→삭제 (D-023)
   email-flows.spec.ts      이메일 인증 가입 게이팅 + 비번찾기 요청 (D-022/D-017)
   email-verify-imap.spec.ts 실제 인증 메일을 IMAP으로 받아 토큰으로 가입 완료 (env 게이트)
+  password-reset-imap.spec.ts 비번 재설정 메일 IMAP 수신 → 새 비번 → 새 비번 로그인 (env 게이트)
   shop-extras.spec.ts      상품옵션→옵션주문→운송장→구매후기 (D-033)
+  comments-extra.spec.ts   비밀댓글 접근제어 + 댓글 좋아요
+  board-features.spec.ts   공지 고정 / 카테고리 필터 / 태그 페이지
+  errors.spec.ts           없는 경로 404(웹 HTML / API JSON) (D-060)
+  attachment.spec.ts       첨부 업로드/다운로드 + 에디터 이미지 업로드
 ```
 
-총 97 테스트(36 스펙).
+총 108 테스트(42 스펙, IMAP 게이트 2건 포함).
 
 ### 실제 메일 인증 라운드트립 (선택)
 

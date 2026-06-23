@@ -64,7 +64,7 @@ pub async fn editor_image(
     // DB에 존재하는 slug만 폴더로 사용 → 경로 조작 방지(slug는 [a-z0-9-_]·불변).
     let board = q.board.trim();
     let folder = if !board.is_empty()
-        && sqlx::query_scalar::<_, i64>("SELECT 1 FROM boards WHERE slug = $1")
+        && sqlx::query_scalar::<_, i64>("SELECT id FROM boards WHERE slug = $1")
             .bind(board)
             .fetch_optional(&state.pool)
             .await?

@@ -8,14 +8,15 @@ test.beforeEach(async ({ page }) => {
   page.on('dialog', (d) => d.accept());
 });
 
-async function setUaBlock(admin, value: string) {
+async function setWaf(admin, field: string, value: string) {
   await admin.goto('/admin/waf', { waitUntil: 'networkidle' });
-  await admin.locator('input[name="waf_ua_block"]').fill(value);
+  await admin.locator(`input[name="${field}"]`).fill(value);
   await Promise.all([
     admin.waitForLoadState('networkidle'),
     admin.locator('form[action="/admin/waf"] button[type="submit"]').click(),
   ]);
 }
+const setUaBlock = (admin, v: string) => setWaf(admin, 'waf_ua_block', v);
 
 test('WAF — 차단 UA 규칙이 즉시 적용되어 해당 UA 요청을 403 처리', async ({ page, browser, baseURL }) => {
   const token = 'e2ebadbot';
@@ -36,5 +37,16 @@ test('WAF — 차단 UA 규칙이 즉시 적용되어 해당 UA 요청을 403 �
     await okCtx.close();
   } finally {
     await setUaBlock(page, ''); // 규칙 해제(원복)
+  }
+});
+
+test('WAF — 허니팟 경로 접근은 403', async ({ page, request }) => {
+  const trap = '/e2e-honeypot-trap';
+  try {
+    await setWaf(page, 'waf_honeypots', trap);
+    const res = await request.get(trap);
+    expect(res.status(), '허니팟 경로는 403').toBe(403);
+  } finally {
+    await setWaf(page, 'waf_honeypots', ''); // 원복
   }
 });
