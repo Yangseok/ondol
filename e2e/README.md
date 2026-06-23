@@ -56,7 +56,13 @@ tests/
   ai-gating.spec.ts        관리자 AI 모달 / 일반회원 차단
   appearance.spec.ts       스킨 zip 핫스왑 설치→적용→삭제
   headless.spec.ts         /api/site 공개 JSON
+  profile.spec.ts          프로필 수정 / 비밀번호 변경+재로그인 / 회원 탈퇴
+  post-actions.spec.ts     추천(게이팅)/스크랩/임시저장/대댓글/복사
+  admin-content.spec.ts    게시판그룹·FAQ·CMS페이지 CRUD / 회원 포인트 지급
+  messages.spec.ts         쪽지 전송(회원A→B)→읽음→삭제
 ```
+
+총 72 테스트(15 스펙).
 
 ## 설계 메모
 

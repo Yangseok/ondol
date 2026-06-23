@@ -78,6 +78,18 @@ export async function fillEditor(page: Page, text: string) {
   await page.waitForTimeout(150);
 }
 
+/** 게시판에 글을 작성하고 글 보기 URL(/post/{id})을 반환. */
+export async function writePost(page: Page, boardSlug: string, title: string, body = '본문') {
+  await page.goto(`/board/${boardSlug}/write`, { waitUntil: 'networkidle' });
+  await page.fill('input[name="title"]', title);
+  await fillEditor(page, body);
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    page.locator('#post-form button.btn-primary[type="submit"]').click(),
+  ]);
+  return page.url();
+}
+
 /** 관리자 CSRF 토큰(쿠키 세션 기준) — 폼 클릭으로 제출하면 보통 불필요하나 직접 POST 시 사용. */
 export async function csrfToken(page: Page, url: string): Promise<string> {
   await page.goto(url, { waitUntil: 'networkidle' });
