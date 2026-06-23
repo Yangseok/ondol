@@ -64,8 +64,15 @@ pub async fn page(State(state): State<AppState>, session: Session) -> Result<Res
     let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let active = setting_value(&state, "theme", "default").await?;
-    let themes: Vec<PkgView> = installed_themes(&state)
+    let raw_active = setting_value(&state, "theme", "default").await?;
+    let installed = installed_themes(&state);
+    // 설정값이 설치돼 있지 않은 테마(외부에서 제거됨 등)를 가리키면 default로 정규화해 노출.
+    let active = if raw_active == "default" || installed.iter().any(|(id, _)| id == &raw_active) {
+        raw_active
+    } else {
+        "default".to_string()
+    };
+    let themes: Vec<PkgView> = installed
         .into_iter()
         .map(|(id, name)| PkgView { active: id == active, id, name })
         .collect();

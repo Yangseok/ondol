@@ -75,7 +75,17 @@ pub async fn site(State(state): State<AppState>) -> Result<Response> {
         .all(&state.db)
         .await?;
     let menus = super::build_menu_tree(&menu_list);
-    let theme = get("theme", "default");
+    // 활성 테마 패키지가 없으면 default로 정규화(유령 테마/빈 토큰 방지).
+    let theme = {
+        let t = get("theme", "default");
+        if t != "default"
+            && !std::path::Path::new(&state.config.themes_dir).join(&t).is_dir()
+        {
+            "default".to_string()
+        } else {
+            t
+        }
+    };
     let tokens = theme_tokens(&state, &theme);
 
     Ok(Json(json!({

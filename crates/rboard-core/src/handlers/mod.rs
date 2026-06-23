@@ -193,7 +193,7 @@ pub async fn page_context(
         .map(|s| (s.key, s.value))
         .collect();
     let get = |k: &str, d: &str| settings.get(k).cloned().unwrap_or_else(|| d.to_string());
-    let site = SiteInfo {
+    let mut site = SiteInfo {
         name: get("site_name", "rBoard"),
         description: get("site_description", ""),
         footer: get("footer_text", ""),
@@ -203,9 +203,18 @@ pub async fn page_context(
         announce: get("announce_text", ""),
         announce_link: get("announce_link", ""),
     };
+    // 테마 CSS 경로 (D-066): 모든 테마가 패키지(themes/<id>/assets/style.css). 활성 테마 패키지가
+    // 설치돼 있지 않으면(파생 사이트가 DB만 복제했거나 패키지를 외부에서 제거한 경우 등) default로
+    // 정규화해 유령 테마가 노출되지 않게 한다.
+    let theme_installed = |id: &str| {
+        std::path::Path::new(&state.config.themes_dir)
+            .join(id)
+            .is_dir()
+    };
+    if site.theme != "default" && !theme_installed(&site.theme) {
+        site.theme = "default".to_string();
+    }
     ctx.insert("theme", &site.theme);
-    // 테마 CSS 경로 (D-066): 모든 테마가 패키지(themes/<id>/assets/style.css). 활성 테마 자산이
-    // 없으면 default 패키지로 폴백한다.
     let has_css = |id: &str| {
         std::path::Path::new(&state.config.themes_dir)
             .join(id)
