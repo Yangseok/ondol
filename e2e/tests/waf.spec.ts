@@ -24,13 +24,13 @@ test('WAF — 차단 UA 규칙이 즉시 적용되어 해당 UA 요청을 403 �
     await setUaBlock(page, token);
 
     // 차단 UA로 요청 → 403
-    const badCtx = await browser.newContext({ baseURL, userAgent: `Mozilla/5.0 ${token}/1.0` });
+    const badCtx = await browser.newContext({ baseURL, userAgent: `Mozilla/5.0 ${token}/1.0`, storageState: { cookies: [], origins: [] } });
     const blocked = await badCtx.request.get('/');
     expect(blocked.status(), '차단 UA는 403').toBe(403);
     await badCtx.close();
 
     // 일반 UA는 통과(200)
-    const okCtx = await browser.newContext({ baseURL });
+    const okCtx = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
     const ok = await okCtx.request.get('/');
     expect(ok.status(), '일반 UA는 통과').toBe(200);
     await okCtx.close();

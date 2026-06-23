@@ -72,9 +72,16 @@ tests/
   permissions.spec.ts      쓰기 레벨 게이팅 — 공지(10) 불가 / 자유(2) 가능 (D-019)
   secret-post.spec.ts      비밀글 — 작성자·관리자만 열람, 타 회원 차단
   waf.spec.ts              차단 UA 규칙 → 해당 UA 403, 일반 UA 통과 (D-040)
+  oauth.spec.ts            개발자앱 발급→client_credentials 토큰→공개 API (D-057)
+  seo.spec.ts              게시글 JSON-LD + OG 메타 / sitemap·robots (D-041)
+  remember-me.spec.ts      로그인 유지 → 영속 쿠키 (D-017)
+  visitor-stats.spec.ts    접속자 통계 차트·분포·최근접속 (D-029)
+  promo.spec.ts            팝업·배너 생성→노출→삭제 (D-023)
+  email-flows.spec.ts      이메일 인증 가입 게이팅 + 비번찾기 요청 (D-022/D-017)
+  shop-extras.spec.ts      상품옵션→옵션주문→운송장→구매후기 (D-033)
 ```
 
-총 86 테스트(28 스펙).
+총 96 테스트(35 스펙).
 
 > **메일 테스트**: `playwright.config.ts`의 webServer가 더미 SMTP env를 주입해 메일러를
 > 활성화한다(실제 발송 없음 — 127.0.0.1:2525). 이미 떠 있는 서버를 재사용(reuseExistingServer)하는

@@ -5,10 +5,13 @@ export const ADMIN_PW = process.env.ADMIN_PW ?? 'admin123';
 
 /**
  * 새 컨텍스트에 관리자를 직접 로그인시켜 반환.
- * 멀티 액터(관리자 + 신규 회원) 테스트에서 관리자 측을 **자체완결적으로** 로그인시켜,
- * 전역 캐시(storageState)에 의존하지 않게 하기 위한 헬퍼다.
- * (rBoard 세션은 정상 — 회원 가입/재로그인이 다른 세션을 무효화하지 않는다. 이 헬퍼는
- *  단지 테스트를 격리·자체완결적으로 만드는 용도다.)
+ * 멀티 액터(관리자 + 신규 회원) 테스트에서 쓴다. 이때 spec의 `test.use`는 **빈 storageState**여야 한다.
+ *
+ * 왜: `test.use({ storageState: ADMIN_STATE })`로 두면 `browser.newContext()`가 그 storageState를
+ * 상속해 회원 컨텍스트에도 관리자 쿠키가 섞인다. 그 상태에서 회원 가입이 일어나면 가입 핸들러의
+ * `session.cycle_id()`가 공유된 관리자 세션을 갈아치워 관리자가 로그아웃된 것처럼 보인다(테스트 한정
+ * 컨텍스트 오염 — rBoard 세션 자체는 정상). 그래서 spec은 빈 storageState로 두고 관리자는 이 헬퍼로,
+ * 회원은 별도 newContext로 만들어 세션을 깔끔히 분리한다.
  */
 export async function adminContext(browser: Browser, baseURL?: string): Promise<{ page: Page; close: () => Promise<void> }> {
   const ctx = await browser.newContext({ baseURL });
