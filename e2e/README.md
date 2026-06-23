@@ -85,9 +85,15 @@ tests/
   board-features.spec.ts   공지 고정 / 카테고리 필터 / 태그 페이지
   errors.spec.ts           없는 경로 404(웹 HTML / API JSON) (D-060)
   attachment.spec.ts       첨부 업로드/다운로드 + 에디터 이미지 업로드
+  read-level.spec.ts       읽기 레벨 게이팅 — 글 보기 (D-019)
+  guest-cart.spec.ts       비회원 장바구니 → 로그인 병합 (D-032)
+  oauth-advanced.spec.ts   쓰기 스코프 승인 + 토큰 introspect/revoke (D-057)
+  order-lifecycle.spec.ts  주문 재고 차감 + 상태 전이 (D-033)
+  gallery-skin.spec.ts     갤러리 스킨 렌더 (D-066)
+  multi-admin.spec.ts      게시판 부관리자 권한 (D-049)
 ```
 
-총 108 테스트(42 스펙, IMAP 게이트 2건 포함).
+총 115 테스트(48 스펙, IMAP 게이트 2건 포함).
 
 ### 실제 메일 인증 라운드트립 (선택)
 
