@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 저작 스튜디오 — UI 목업 (D-070)</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --surface:#fff; --ink:#1f2430; --muted:#6b7280; --line:#e5e7eb;
+    --accent:#4f46e5; --accent-soft:#eef2ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --canon:#7c3aed; --roll:#0ea5e9; --rag:#14b8a6; --out:#f59e0b; --sys:#64748b; --prev:#ec4899;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+       background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55}
+  .app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+  /* 사이드바 */
+  .side{background:#0f172a;color:#cbd5e1;padding:18px 14px;position:sticky;top:0;height:100vh;overflow:auto}
+  .brand{color:#fff;font-weight:700;font-size:15px;margin-bottom:2px}
+  .brand small{display:block;color:#94a3b8;font-weight:400;font-size:11px;margin-top:3px}
+  .proj{background:#1e293b;border-radius:8px;padding:8px 10px;margin:14px 0;font-size:12px;color:#e2e8f0}
+  .proj b{color:#fff}
+  .nav{list-style:none;margin:0;padding:0}
+  .nav li{padding:8px 10px;border-radius:7px;cursor:pointer;color:#cbd5e1;display:flex;gap:8px;align-items:center;font-size:13px}
+  .nav li:hover{background:#1e293b}
+  .nav li.active{background:var(--accent);color:#fff}
+  .nav .ph{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin:14px 0 4px 8px}
+  .nav li.active .ph{color:#fff}
+  /* 메인 */
+  .main{padding:24px 30px;max-width:1000px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 18px;font-size:13px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h3{margin:0 0 10px;font-size:14px}
+  .row{display:flex;gap:14px;flex-wrap:wrap}
+  .col{flex:1;min-width:220px}
+  label.f{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+  input.t,textarea.t,select.t{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+  input.t:focus,textarea.t:focus,select.t:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  textarea.t{min-height:64px;resize:vertical}
+  /* 셀렉트 박스: 네이티브 외형 제거 + 커스텀 화살표(인풋과 톤 통일) */
+  select.t{appearance:none;-webkit-appearance:none;-moz-appearance:none;cursor:pointer;padding-right:32px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat:no-repeat;background-position:right 11px center}
+  .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;
+       padding:7px 12px;font:inherit;cursor:pointer;font-size:13px}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .btn.ai{background:var(--accent-soft);color:var(--accent);border-color:#c7d2fe}
+  .btn.sm{padding:4px 9px;font-size:12px}
+  .help{display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;
+        font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:4px;font-weight:700}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+  .b-ok{background:#dcfce7;color:#166534}.b-run{background:#dbeafe;color:#1e40af}
+  .b-wait{background:#f1f5f9;color:#475569}.b-rev{background:#fef3c7;color:#92400e}
+  .b-stale{background:#ffe4e6;color:#9f1239}.b-canon{background:#f3e8ff;color:#6b21a8}
+  .screen{display:none}.screen.active{display:block}
+  .steps{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+  .step{flex:1;min-width:120px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px}
+  .step .n{display:inline-block;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;
+           text-align:center;line-height:18px;font-size:11px;margin-right:6px}
+  .step.done{border-color:#bbf7d0;background:#f0fdf4}.step.done .n{background:var(--ok)}
+  .step.cur{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .pgr{height:8px;background:#eef2ff;border-radius:99px;overflow:hidden}.pgr > i{display:block;height:100%;background:var(--accent)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  .tree{list-style:none;margin:0;padding:0;font-size:13px}
+  .tree li{padding:5px 0}.tree .ch{margin-left:18px}.tree .se{margin-left:36px;color:#374151}
+  .muted{color:var(--muted)}
+  .tok{display:flex;height:34px;border-radius:8px;overflow:hidden;border:1px solid var(--line);font-size:10px;color:#fff}
+  .tok > div{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:11px;color:var(--muted)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:middle}
+  .charcard{border:1px solid var(--line);border-radius:10px;padding:12px;min-width:200px;flex:1}
+  .charcard h4{margin:0 0 6px}.kv{font-size:12px;color:#374151;margin:2px 0}.kv b{color:#111}
+  .note{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e}
+  .mock-tag{position:fixed;right:10px;bottom:10px;background:#111827;color:#fff;font-size:11px;padding:5px 10px;border-radius:6px;opacity:.85}
+  .pill{font-size:11px;color:var(--muted);background:#f1f5f9;border-radius:6px;padding:2px 7px}
+  .thread{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
+  .seg{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .seg .ttl{flex:1}.seg .ttl small{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">📚 AI 저작 스튜디오<small>D-070 · UI 목업 (더미)</small></div>
+    <div class="proj">현재 열린 책 <span style="float:right;cursor:pointer;color:#93c5fd" onclick="go('home')">목록 ↩</span><br>
+      <b>『잊혀진 등대지기』</b><br>판타지 장편 · 목표 110,000자<br>
+      <span class="pill" style="margin-top:4px;display:inline-block">집필 중 · 23/50절</span></div>
+    <ul class="nav" id="nav">
+      <li class="ph">시작</li>
+      <li data-s="home" class="active">📚 내 책 목록</li>
+      <li data-s="newbook">＋ 새 책 만들기</li>
+      <li class="ph">개요</li>
+      <li data-s="overview">🗺️ 파이프라인</li>
+      <li data-s="dash">📊 대시보드</li>
+      <li class="ph">① 기획</li>
+      <li data-s="plan">📝 작품 기획</li>
+      <li data-s="chars">👥 캐릭터 시트</li>
+      <li data-s="lore">🌍 세계관·플롯</li>
+      <li data-s="canon">🔒 캐논·복선</li>
+      <li class="ph">② 목차 · ③ 집필</li>
+      <li data-s="outline">🧭 목차 트리</li>
+      <li data-s="write">✍️ 집필 진행</li>
+      <li data-s="node">🔎 섹션 검토·버전</li>
+      <li class="ph">설정 · ④ 발행</li>
+      <li data-s="settings">⚙️ 모델·컨텍스트</li>
+      <li data-s="context">🧩 컨텍스트 조립</li>
+      <li data-s="publish">📤 발행</li>
+    </ul>
+  </aside>
+
+  <main class="main">
+    <!-- 내 책 목록 (진입 화면) -->
+    <section class="screen active" id="home">
+      <h1>내 책</h1>
+      <p class="sub">작업할 책을 고르거나 새로 시작합니다. 책을 열면 좌상단 '현재 열린 책'이 그 책으로 바뀌고, 아래 단계 메뉴가 그 책의 작업 화면이 됩니다.</p>
+      <div class="row" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px">
+        <div class="card col" style="cursor:pointer" onclick="go('dash')">
+          <span class="badge b-run">집필 중 46%</span>
+          <h3 style="margin:8px 0 4px">📕 잊혀진 등대지기</h3>
+          <p class="muted" style="margin:0">판타지 장편 · 23/50절 · 목표 110,000자</p>
+          <div class="pgr" style="margin-top:8px"><i style="width:46%"></i></div>
+        </div>
+        <div class="card col" style="cursor:pointer" onclick="go('plan')">
+          <span class="badge b-wait">기획 중</span>
+          <h3 style="margin:8px 0 4px">📗 도시의 새벽</h3>
+          <p class="muted" style="margin:0">현대 드라마 · 캐릭터 구성 단계</p>
+        </div>
+        <div class="card col" style="cursor:pointer" onclick="go('publish')">
+          <span class="badge b-ok">완료</span>
+          <h3 style="margin:8px 0 4px">📘 처음 배우는 Rust</h3>
+          <p class="muted" style="margin:0">논픽션 · 발행 완료(PDF·게시판)</p>
+        </div>
+        <div class="card col" onclick="go('newbook')"
+             style="cursor:pointer;border-style:dashed;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--accent);min-height:120px">
+          <div style="font-size:30px;line-height:1">＋</div><b>새 책 만들기</b>
+        </div>
+      </div>
+    </section>
+
+    <!-- 새 책 만들기 -->
+    <section class="screen" id="newbook">
+      <h1>새 책 만들기</h1>
+      <p class="sub">최소 정보만 입력하면 프로젝트가 생성되고, 곧바로 ① 기획 화면으로 들어갑니다. 나머지는 AI가 초안을 제안합니다.</p>
+      <div class="card">
+        <label class="f">제목</label><input class="t" placeholder="가제도 괜찮아요">
+        <div class="row">
+          <div class="col"><label class="f">종류</label><select class="t"><option>픽션(소설)</option><option>논픽션</option></select></div>
+          <div class="col"><label class="f">장르 (선택)</label><input class="t" placeholder="판타지, 추리, 에세이…"></div>
+        </div>
+        <label class="f">한 줄 주제·아이디어 <span class="help" title="이걸 바탕으로 AI가 로그라인·시놉시스 초안을 제안합니다.">?</span></label>
+        <textarea class="t" placeholder="예: 기억을 잃은 등대지기가 사라진 빛의 비밀을 좇는 이야기"></textarea>
+        <label class="f">집필 모델 <span class="help" title="스튜디오 전용 설정(AI 글쓰기 보조와 분리). 외부(품질)·로컬(비용)을 역할별로 섞을 수 있어요. 나중에 설정에서 변경 가능.">?</span></label>
+        <select class="t"><option>로컬 qwen2.5-14b(본문) + 외부 Claude(목차/요약)</option><option>전부 로컬</option><option>전부 외부 API</option></select>
+        <div style="margin-top:14px">
+          <button class="btn primary" onclick="go('plan')">만들고 기획 시작 →</button>
+          <button class="btn" onclick="go('home')">취소</button>
+        </div>
+      </div>
+      <p class="muted" style="font-size:12px">※ 여기서 '생성'은 빈 프로젝트를 만드는 것일 뿐, 책 본문 생성은 ③ 집필 단계에서 시작됩니다.</p>
+    </section>
+
+    <!-- 개요 -->
+    <section class="screen" id="overview">
+      <h1>저작 파이프라인</h1>
+      <p class="sub">기획 → 목차 → 집필(자동) → 교정·발행. 앞단은 사람이 확정하고, 본문은 백그라운드로 자동 생성됩니다.</p>
+      <div class="steps">
+        <div class="step done"><span class="n">✓</span><b>① 기획</b><br><span class="muted">캐릭터·시놉시스·세계관·플롯</span></div>
+        <div class="step done"><span class="n">✓</span><b>② 목차</b><br><span class="muted">부/장/절 트리 확정</span></div>
+        <div class="step cur"><span class="n">3</span><b>③ 집필</b><br><span class="muted">섹션 순차 생성(23/50)</span></div>
+        <div class="step"><span class="n">4</span><b>④ 발행</b><br><span class="muted">md·PDF·게시판</span></div>
+      </div>
+      <div class="card">
+        <h3>왜 "한 번에" 못 만드나 — 그래서 어떻게 하나</h3>
+        <table>
+          <tr><th>한계</th><th>현실</th><th>대응</th></tr>
+          <tr><td>입력 컨텍스트</td><td>로컬 8K~32K</td><td>원문 대신 <b>요약·캐논·관련 캐릭터</b>만 주입</td></tr>
+          <tr><td>출력 토큰</td><td>1회 2K~8K</td><td>책을 <b>섹션 단위</b>로 쪼개 50~100회 생성</td></tr>
+          <tr><td>일관성</td><td>후반부 디테일 흐려짐</td><td><b>캐논(불변)+복선추적+롤링요약</b> 2층 구조</td></tr>
+        </table>
+      </div>
+      <div class="card"><h3>분량 산수</h3>
+        <p class="muted" style="margin:0">섹션당 2,000자(≈1,500 출력토큰) × 50섹션 = <b>10만 자 ≈ 단행본 1권</b>.
+        섹션 생성 시 입력 컨텍스트 ~4~6K면 <b>8K 로컬 모델로도 가능</b>, 32K+면 품질 여유.</p>
+      </div>
+    </section>
+
+    <!-- 대시보드 -->
+    <section class="screen" id="dash">
+      <h1>대시보드</h1>
+      <p class="sub">『잊혀진 등대지기』 · 진행 상황과 다음 할 일</p>
+      <div class="card">
+        <h3>전체 진행률 — 23 / 50 섹션 (46%)</h3>
+        <div class="pgr"><i style="width:46%"></i></div>
+        <div class="row" style="margin-top:14px">
+          <div class="col"><div class="pill">완료 23</div></div>
+          <div class="col"><div class="pill" style="background:#dbeafe;color:#1e40af">생성 중 1</div></div>
+          <div class="col"><div class="pill" style="background:#fef3c7;color:#92400e">검토 필요 2</div></div>
+          <div class="col"><div class="pill" style="background:#ffe4e6;color:#9f1239">재검토(stale) 3</div></div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="card col"><h3>다음 작업</h3>
+          <p style="margin:0 0 10px">24절 "폭풍우 치는 밤" 생성 대기 중</p>
+          <button class="btn primary">▶ 집필 계속</button>
+          <button class="btn">⏸ 일시정지</button>
+        </div>
+        <div class="card col"><h3>발행 전 확인</h3>
+          <p class="kv">⚠️ <b>미회수 복선 1건</b> — "등대 지하의 빛"</p>
+          <p class="kv">⚠️ <b>stale 섹션 3건</b> — 12절 수정의 영향</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 기획 -->
+    <section class="screen" id="plan">
+      <h1>작품 기획</h1>
+      <p class="sub">집필 전에 정할수록 본문 품질이 올라갑니다. 비우면 AI가 초안을 제안합니다.</p>
+      <div class="card">
+        <div class="row">
+          <div class="col">
+            <label class="f">제목</label><input class="t" value="잊혀진 등대지기">
+            <label class="f">종류</label>
+            <select class="t"><option>픽션(소설)</option><option>논픽션</option></select>
+            <label class="f">로그라인 <span class="help" title="이야기를 한 문장으로 줄인 것. ‘○○가 ○○하려다 ○○하는 이야기.’ 영화 포스터 한 줄 소개.">?</span></label>
+            <input class="t" value="기억을 잃은 등대지기가 사라진 빛의 비밀을 좇다 자신의 과거와 마주하는 이야기">
+            <label class="f">서술 시점 <span class="help" title="누구의 눈으로 이야기하나. 1인칭(‘나는…’), 3인칭(‘그는…’).">?</span></label>
+            <select class="t"><option>3인칭 제한적</option><option>1인칭</option><option>전지적</option></select>
+          </div>
+          <div class="col">
+            <label class="f">톤 <span class="help" title="글의 분위기·말투. 밝음/어두움, 진지함/유쾌함.">?</span></label>
+            <input class="t" value="서정적이고 쓸쓸한, 미스터리한">
+            <label class="f">목표 분량</label><input class="t" value="110,000자">
+            <label class="f">시놉시스 <span class="help" title="줄거리 요약. 처음부터 끝까지 무슨 일이 일어나는지 A4 1~2장.">?</span></label>
+            <textarea class="t" style="min-height:120px">외딴 섬의 등대지기 '서린'은 매일 밤 바다를 비추지만, 정작 자신이 누구인지 기억하지 못한다. 어느 날 등대의 빛이 꺼지고…</textarea>
+          </div>
+        </div>
+        <div style="margin-top:12px"><button class="btn ai">✨ AI 초안 제안</button> <button class="btn primary">기획 확정 →</button></div>
+      </div>
+    </section>
+
+    <!-- 캐릭터 -->
+    <section class="screen" id="chars">
+      <h1>캐릭터 시트 <span class="help" title="등장인물 정보 카드. 이름·성격·목표를 적어둡니다.">?</span></h1>
+      <p class="sub">집필 시 그 절에 등장하는 캐릭터만 골라 컨텍스트에 주입됩니다(토큰 절약 + 일관성).</p>
+      <div class="row">
+        <div class="charcard"><h4>서린 <span class="badge b-canon">주연</span></h4>
+          <div class="kv"><b>동기</b> <span class="help" title="하려는 이유·목표">?</span>: 잃어버린 기억과 빛의 비밀을 찾는 것</div>
+          <div class="kv"><b>결핍</b> <span class="help" title="약점·고쳐야 할 단점">?</span>: 과거를 직면하길 두려워함</div>
+          <div class="kv"><b>아크</b> <span class="help" title="이야기 동안 어떻게 변하는가">?</span>: 회피 → 수용 → 빛을 되살림</div>
+          <div class="kv"><b>말투</b>: 조용하고 신중함</div>
+        </div>
+        <div class="charcard"><h4>노아 <span class="badge b-wait">조연</span></h4>
+          <div class="kv"><b>동기</b>: 섬의 진실을 기록하려는 젊은 작가</div>
+          <div class="kv"><b>관계망</b> <span class="help" title="인물 사이의 관계(친구·적·가족)">?</span>: 서린의 조력자, 점차 신뢰</div>
+          <div class="kv"><b>아크</b>: 관찰자 → 동행자</div>
+        </div>
+        <div class="charcard" style="display:flex;align-items:center;justify-content:center;color:var(--muted);border-style:dashed">+ 캐릭터 추가</div>
+      </div>
+      <p style="margin-top:12px"><button class="btn ai">✨ AI로 캐릭터 제안</button></p>
+    </section>
+
+    <!-- 세계관/플롯 -->
+    <section class="screen" id="lore">
+      <h1>세계관·플롯</h1>
+      <p class="sub">세상의 규칙(설정)과 사건의 흐름(플롯)을 정합니다.</p>
+      <div class="row">
+        <div class="card col"><h3>세계관/설정 <span class="help" title="이야기가 벌어지는 세상의 규칙·배경(시대·장소·고유 용어)">?</span></h3>
+          <table>
+            <tr><th>구분</th><th>내용</th></tr>
+            <tr><td>배경</td><td>19세기풍 외딴 섬 '하란'</td></tr>
+            <tr><td>규칙</td><td>등대의 빛은 기억을 비춘다</td></tr>
+            <tr><td>용어</td><td>'빛지기' = 등대를 지키는 자</td></tr>
+          </table>
+        </div>
+        <div class="card col"><h3>플롯 구조 <span class="help" title="사건의 흐름 틀. 3막 구조·영웅의 여정·기승전결 등.">?</span> — 3막 구조</h3>
+          <div class="seg"><span class="badge b-ok">1막</span><div class="ttl">발단 — 빛이 꺼지다 <small>1~4장</small></div></div>
+          <div class="seg"><span class="badge b-run">2막</span><div class="ttl">대립 — 기억의 조각들 <small>5~10장</small></div></div>
+          <div class="seg"><span class="badge b-wait">3막</span><div class="ttl">해결 — 빛을 되살리다 <small>11~12장</small></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 캐논/복선 -->
+    <section class="screen" id="canon">
+      <h1>캐논 · 복선 <span class="help" title="캐논=절대 안 바뀌는 확정 사실. 복선=나중에 회수할 떡밥.">?</span></h1>
+      <p class="sub">장편의 핵심 장치. 캐논은 요약하지 않고 늘 원문 그대로 주입되고, 복선은 회수될 때까지 추적됩니다.</p>
+      <div class="card"><h3>🔒 캐논(불변 정전)</h3>
+        <div class="thread"><span>서린의 본명은 '하라', 12년 전 조난 생존자</span><span class="badge b-canon">고정</span></div>
+        <div class="thread"><span>등대는 1882년 건설, 빛은 '기억의 등화석'으로 작동</span><span class="badge b-canon">고정</span></div>
+        <p class="muted" style="margin:8px 0 0;font-size:12px">→ 매 섹션 생성 시 <b>원문 그대로</b> 주입(절대 변형 금지). 토큰 작아 비용 낮음.</p>
+      </div>
+      <div class="card"><h3>🧵 복선 추적(Open Threads)</h3>
+        <table>
+          <tr><th>복선</th><th>깐 곳</th><th>회수</th><th>상태</th></tr>
+          <tr><td>등대 지하의 푸른 빛</td><td>3절</td><td>—</td><td><span class="badge b-stale">미회수</span></td></tr>
+          <tr><td>노아가 가진 낡은 사진</td><td>7절</td><td>21절</td><td><span class="badge b-ok">회수됨</span></td></tr>
+        </table>
+        <div class="note" style="margin-top:10px">⚠️ 발행 전 <b>미회수 복선 1건</b>이 있습니다. 회수하거나 의도적이면 표시하세요.</div>
+      </div>
+    </section>
+
+    <!-- 목차 -->
+    <section class="screen" id="outline">
+      <h1>목차 트리 <span class="help" title="책의 뼈대. 부/장/절 구조.">?</span></h1>
+      <p class="sub">각 절의 brief(다룰 핵심)가 부실하면 본문이 산으로 갑니다. 드래그로 재배열, AI로 생성/보강.</p>
+      <div class="card">
+        <ul class="tree">
+          <li>📘 <b>1부 — 꺼진 빛</b></li>
+          <li class="ch">📖 1장 — 섬의 밤</li>
+          <li class="se">📄 1절 등대의 일상 <span class="badge b-ok">완료</span> <small class="muted">brief: 서린의 반복되는 하루, 톤 설정</small></li>
+          <li class="se">📄 2절 꺼진 등화석 <span class="badge b-ok">완료</span></li>
+          <li class="se">📄 3절 지하의 푸른 빛 <span class="badge b-ok">완료</span> <span class="badge b-canon">복선 심음</span></li>
+          <li class="ch">📖 2장 — 방문자</li>
+          <li class="se">📄 23절 노아의 도착 <span class="badge b-run">생성 중…</span></li>
+          <li class="se">📄 24절 폭풍우 치는 밤 <span class="badge b-wait">대기</span> <small class="muted">brief: 노아·서린 첫 대화, 2막 진입</small></li>
+        </ul>
+        <p style="margin-top:10px"><button class="btn ai">✨ 목차 생성/보강</button> <button class="btn">+ 절 추가</button></p>
+      </div>
+    </section>
+
+    <!-- 집필 진행 -->
+    <section class="screen" id="write">
+      <h1>집필 진행</h1>
+      <p class="sub">백그라운드 워커가 섹션을 차례로 생성합니다. 서버가 멈춰도 이어서 재개됩니다.</p>
+      <div class="card">
+        <h3>전체 23 / 50절</h3><div class="pgr"><i style="width:46%"></i></div>
+        <div style="margin-top:14px">
+          <div class="seg"><span class="badge b-ok">완료</span><div class="ttl">22절 — 등대의 손님 <small>2,140자</small></div><button class="btn sm">검토</button></div>
+          <div class="seg"><span class="badge b-run">생성 중</span><div class="ttl">23절 — 노아의 도착 <small>품질 게이트 점검 중…</small></div></div>
+          <div class="seg"><span class="badge b-rev">검토 필요</span><div class="ttl">19절 — 안개 속에서 <small>직전 절과 중복 의심 → 자동 재시도 1회 후 보류</small></div><button class="btn sm">열기</button></div>
+          <div class="seg"><span class="badge b-stale">stale</span><div class="ttl">14절 — 옛 일기 <small>12절 수정의 영향. 본문은 보존됨</small></div><button class="btn sm">처리</button></div>
+          <div class="seg"><span class="badge b-wait">대기</span><div class="ttl">24절 — 폭풍우 치는 밤</div></div>
+        </div>
+        <div style="margin-top:12px"><button class="btn primary">▶ 계속</button> <button class="btn">⏸ 일시정지</button></div>
+      </div>
+    </section>
+
+    <!-- 섹션 검토/버전 -->
+    <section class="screen" id="node">
+      <h1>섹션 검토 · 버전 <span class="help" title="리비전=저장된 옛 버전. 언제든 되돌리기.">?</span></h1>
+      <p class="sub">22절 — 등대의 손님</p>
+      <div class="row">
+        <div class="card col" style="flex:2">
+          <h3>본문</h3>
+          <p class="muted" style="font-size:13px;line-height:1.7">노아가 문을 두드렸을 때, 서린은 오래도록 누구의 방문도 받지 못했다는 사실을 깨달았다. 빗물에 젖은 외투를 걸친 청년은 낡은 가방을 안고 서 있었다…</p>
+          <div style="margin-top:10px">
+            <button class="btn ai">↻ 재생성</button>
+            <button class="btn">✎ 직접 수정</button>
+            <button class="btn primary">✓ 승인</button>
+          </div>
+        </div>
+        <div class="card col">
+          <h3>버전 기록</h3>
+          <div class="seg"><span class="pill">v3</span><div class="ttl">사람 수정 <small>방금 · 현재</small></div></div>
+          <div class="seg"><span class="pill">v2</span><div class="ttl">AI 재생성 <small>10분 전</small></div><button class="btn sm">되돌리기</button></div>
+          <div class="seg"><span class="pill">v1</span><div class="ttl">AI 최초 <small>1시간 전</small></div><button class="btn sm">되돌리기</button></div>
+          <div class="note" style="margin-top:10px">이 절을 수정하면 <b>23~50절이 stale</b>로 표시됩니다(본문 보존). 자동 재생성은 하지 않습니다.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 모델/컨텍스트 설정 -->
+    <section class="screen" id="settings">
+      <h1>모델 · 컨텍스트 설정</h1>
+      <p class="sub">AI 글쓰기 보조(D-064)와 <b>분리된</b> 스튜디오 전용 설정입니다. 역할별로 다른 모델을 쓸 수 있어요.</p>
+      <div class="card">
+        <h3>역할별 모델 <span class="help" title="목차·요약은 큰 외부 모델(품질), 본문은 로컬(비용)처럼 섞어 쓸 수 있습니다.">?</span></h3>
+        <table>
+          <tr><th>역할</th><th>제공자</th><th>모델</th></tr>
+          <tr><td>목차/기획(planner)</td><td>Anthropic</td><td>claude-…(외부)</td></tr>
+          <tr><td>본문(writer)</td><td>로컬(Ollama)</td><td>qwen2.5-14b</td></tr>
+          <tr><td>요약(summarizer)</td><td>로컬</td><td>qwen2.5-7b</td></tr>
+        </table>
+        <p class="muted" style="font-size:12px;margin-top:8px">🔑 API 키는 DB에 저장하지 않고 <code>.env</code> 이름만 참조합니다(보안·이식성).</p>
+      </div>
+      <div class="card">
+        <h3>컨텍스트 윈도우 <span class="help" title="AI가 한 번에 읽을 수 있는 최대 길이(토큰). 슬라이더를 옮기면 예산이 자동 분배됩니다.">?</span>
+          : <b id="ctxlbl">32K</b></h3>
+        <input type="range" min="0" max="2" value="1" id="ctxrange" style="width:100%" oninput="setCtx(this.value)">
+        <div class="row muted" style="font-size:11px;justify-content:space-between"><span>8K</span><span>32K</span><span>128K</span></div>
+        <p style="margin:12px 0 4px;font-size:12px;color:var(--muted)">자동 분배(섹션 1개 생성 시):</p>
+        <div class="tok" id="tokbar"></div>
+        <div class="legend">
+          <span><i style="background:var(--sys)"></i>시스템</span>
+          <span><i style="background:var(--canon)"></i>캐논(불변)</span>
+          <span><i style="background:var(--roll)"></i>롤링 요약</span>
+          <span><i style="background:var(--rag)"></i>RAG·캐릭터</span>
+          <span><i style="background:var(--prev)"></i>직전 꼬리</span>
+          <span><i style="background:var(--out)"></i>출력 예약</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 컨텍스트 조립 -->
+    <section class="screen" id="context">
+      <h1>컨텍스트 조립 — "24절 생성" 미리보기</h1>
+      <p class="sub">한 섹션을 생성할 때 무엇이 들어가는지. <b>캐논만 원문</b>, 나머지는 요약·선별입니다.</p>
+      <div class="card">
+        <table>
+          <tr><th>블록</th><th>내용(예)</th><th>형태</th><th>≈토큰</th></tr>
+          <tr><td>시스템</td><td>장르·톤·시점 + 시놉시스 압축</td><td>고정</td><td>500</td></tr>
+          <tr><td><span class="badge b-canon">캐논</span></td><td>서린=하라, 등대 1882…</td><td><b>원문</b></td><td>700</td></tr>
+          <tr><td>목차 맥락</td><td>전체 목차 제목 + 24절 위치</td><td>제목만</td><td>400</td></tr>
+          <tr><td>관련 캐릭터</td><td>서린·노아 시트(2명만)</td><td>시트</td><td>900</td></tr>
+          <tr><td>열린 복선</td><td>"지하의 푸른 빛"(미회수)</td><td>목록</td><td>150</td></tr>
+          <tr><td>롤링 요약</td><td>1~23절 누적 요약</td><td>요약</td><td>1,800</td></tr>
+          <tr><td>직전 꼬리</td><td>23절 마지막 2문단</td><td>원문</td><td>400</td></tr>
+          <tr><td>관련 절 RAG</td><td>유사 사건 다룬 절 요약 4개</td><td>요약</td><td>1,200</td></tr>
+          <tr><td>현재 지시(brief)</td><td>"노아·서린 첫 대화, 2막 진입"</td><td>지시</td><td>150</td></tr>
+          <tr><td colspan="3"><b>입력 합계</b> (32K 모델 여유)</td><td><b>≈6,200</b></td></tr>
+          <tr><td colspan="3">+ 출력 예약</td><td>4,000</td></tr>
+        </table>
+        <p class="muted" style="font-size:12px;margin-top:8px">책이 50절로 길어져도 입력은 <b>일정하게 유지</b>됩니다(요약이 누적을 흡수, 캐논만 원문).</p>
+      </div>
+    </section>
+
+    <!-- 발행 -->
+    <section class="screen" id="publish">
+      <h1>발행</h1>
+      <p class="sub">완성된 책을 여러 형식으로 내보냅니다.</p>
+      <div class="row">
+        <div class="card col"><h3>📄 마크다운</h3><p class="muted">전문 1개 .md. 보존성 최고.</p><button class="btn primary">내보내기</button></div>
+        <div class="card col"><h3>🖨️ PDF</h3><p class="muted">인쇄용 HTML → 브라우저 PDF(한글 완벽). 서버 PDF는 Typst.</p><button class="btn primary">PDF 생성</button></div>
+      </div>
+      <div class="card"><h3>📋 게시판 발행 — 요약본 + 전문 첨부</h3>
+        <p class="muted" style="font-size:13px">게시글에 10만 자를 다 넣으면 느려서, <b>본문은 요약본</b>, <b>전문은 PDF·md 첨부</b>로 올립니다.</p>
+        <div class="card" style="background:#fafafa;border-style:dashed">
+          <b>📕 잊혀진 등대지기</b> <span class="badge b-ok">미리보기</span>
+          <p class="kv" style="margin-top:6px">표지 · 목차 · 시놉시스 · <span class="muted">1부 요약 / 2부 요약 …</span></p>
+          <p class="kv">📎 첨부: <b>등대지기_전문.pdf</b> (1.8MB) · <b>등대지기.md</b></p>
+        </div>
+        <button class="btn primary">게시판에 발행</button>
+        <span class="muted" style="font-size:12px">· 장별 연재(여러 글로 분할)는 2단계</span>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="mock-tag">UI 목업 · 더미 데이터 · 미구현(D-070)</div>
+
+<script>
+  const nav=document.getElementById('nav');
+  function show(s){
+    document.querySelectorAll('#nav li').forEach(x=>x.classList.remove('active'));
+    const li=document.querySelector('#nav li[data-s="'+s+'"]'); if(li) li.classList.add('active');
+    document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));
+    document.getElementById(s).classList.add('active');
+    window.scrollTo(0,0);
+  }
+  function go(s){ show(s); }            // 카드/버튼에서 화면 이동
+  nav.addEventListener('click',e=>{
+    const li=e.target.closest('li[data-s]'); if(!li) return; show(li.dataset.s);
+  });
+  // 토큰 예산 시각화
+  const presets={
+    0:{lbl:'8K',  parts:[['시스템','--sys',500],['캐논','--canon',1000],['롤링 요약','--roll',1500],['RAG·캐릭터','--rag',1200],['직전 꼬리','--prev',300],['출력','--out',3000]]},
+    1:{lbl:'32K', parts:[['시스템','--sys',600],['캐논','--canon',3000],['롤링 요약','--roll',8000],['RAG·캐릭터','--rag',6000],['직전 꼬리','--prev',1000],['출력','--out',4000]]},
+    2:{lbl:'128K',parts:[['시스템','--sys',800],['캐논','--canon',8000],['롤링 요약','--roll',24000],['RAG·캐릭터','--rag',18000],['직전 꼬리','--prev',2000],['출력','--out',6000]]},
+  };
+  function setCtx(v){
+    const p=presets[v]; document.getElementById('ctxlbl').textContent=p.lbl;
+    const total=p.parts.reduce((s,x)=>s+x[2],0);
+    document.getElementById('tokbar').innerHTML=p.parts.map(x=>
+      `<div style="width:${(x[2]/total*100).toFixed(1)}%;background:var(${x[1]})" title="${x[0]} ≈${x[2].toLocaleString()}토큰">${x[0]}</div>`
+    ).join('');
+  }
+  setCtx(1);
+</script>
+</body>
+</html>
