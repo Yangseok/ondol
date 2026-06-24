@@ -70,6 +70,7 @@ async fn drop_group(app: &TestApp, group_id: i64) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn auto_promotes_after_writing_a_post() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
@@ -88,6 +89,7 @@ async fn auto_promotes_after_writing_a_post() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn does_not_promote_when_short_of_condition() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
@@ -105,6 +107,7 @@ async fn does_not_promote_when_short_of_condition() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn rules_page_requires_members_capability() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
@@ -121,6 +124,7 @@ async fn rules_page_requires_members_capability() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn admin_manual_promote_and_demote() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
@@ -169,6 +173,7 @@ async fn group_id_by_name(app: &TestApp, name: &str) -> i64 {
 
 /// 권한상승 차단(보안): '회원 관리'만 가진 스태프는 슈퍼관리자 그룹을 부여할 수 없다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn members_staff_cannot_grant_superadmin_group() {
     let Some(app) = TestApp::spawn().await else { return };
 
@@ -206,6 +211,7 @@ async fn members_staff_cannot_grant_superadmin_group() {
 
 /// 대조군: 슈퍼관리자(admin)는 정상적으로 부여 가능.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn superadmin_can_grant_any_group() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -229,6 +235,7 @@ async fn superadmin_can_grant_any_group() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn auto_demote_on_reevaluate_when_toggle_on() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;

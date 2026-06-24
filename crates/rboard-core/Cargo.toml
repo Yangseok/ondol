@@ -38,3 +38,5 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["cookies", "multipart", "rustls-tls"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+# 공유 test DB 전체를 보는 테스트(등업 재평가 등)를 직렬화해 병렬 경합 flaky 방지
+serial_test = "3"
