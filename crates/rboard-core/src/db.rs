@@ -595,6 +595,141 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         INSERT INTO promotion_rules (target_group_id, min_points, min_posts, min_comments, min_days)
             SELECT id, 3000, 30, 50, 14 FROM member_groups WHERE name = '우수회원'
         ON CONFLICT (target_group_id) DO NOTHING;
+
+        -- ===== AI 장편 저작 스튜디오 (D-070) =====
+        -- 책 프로젝트(기획 메타). 모델/컨텍스트 설정은 book_model_config로 분리(D-064와 독립).
+        CREATE TABLE IF NOT EXISTS book_projects (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'fiction',          -- fiction | nonfiction
+            genre TEXT NOT NULL DEFAULT '',
+            logline TEXT NOT NULL DEFAULT '',
+            synopsis TEXT NOT NULL DEFAULT '',
+            tone TEXT NOT NULL DEFAULT '',
+            audience TEXT NOT NULL DEFAULT '',
+            pov TEXT NOT NULL DEFAULT '',
+            target_chars BIGINT NOT NULL DEFAULT 100000,
+            status TEXT NOT NULL DEFAULT 'planning',        -- planning|outlined|writing|drafted|published
+            paused BOOLEAN NOT NULL DEFAULT FALSE,
+            created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- 역할별 모델 설정(planner/writer/summarizer). 키는 평문 대신 env 이름만 저장(보안·이식성).
+        CREATE TABLE IF NOT EXISTS book_model_config (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            role TEXT NOT NULL,                             -- planner | writer | summarizer
+            provider TEXT NOT NULL DEFAULT 'openai_compat', -- openai_compat | anthropic
+            model TEXT NOT NULL DEFAULT '',
+            base_url TEXT NOT NULL DEFAULT '',
+            api_key_env TEXT NOT NULL DEFAULT '',
+            context_window BIGINT NOT NULL DEFAULT 32000,
+            output_tokens BIGINT NOT NULL DEFAULT 4000,
+            summary_budget BIGINT NOT NULL DEFAULT 8000,
+            rag_k BIGINT NOT NULL DEFAULT 4,
+            UNIQUE(project_id, role)
+        );
+        -- 픽션 캐릭터 시트
+        CREATE TABLE IF NOT EXISTS book_characters (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT '',
+            appearance TEXT NOT NULL DEFAULT '',
+            personality TEXT NOT NULL DEFAULT '',
+            motivation TEXT NOT NULL DEFAULT '',
+            flaw TEXT NOT NULL DEFAULT '',
+            arc TEXT NOT NULL DEFAULT '',
+            voice TEXT NOT NULL DEFAULT '',
+            relationships TEXT NOT NULL DEFAULT '',
+            order_index BIGINT NOT NULL DEFAULT 0
+        );
+        -- 세계관/설정/용어/규칙(픽션·논픽션 공통)
+        CREATE TABLE IF NOT EXISTS book_lore (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL DEFAULT 'setting',           -- setting|rule|term|fact
+            key TEXT NOT NULL DEFAULT '',
+            value TEXT NOT NULL DEFAULT '',
+            order_index BIGINT NOT NULL DEFAULT 0
+        );
+        -- 플롯 비트(픽션) / 논지 개요(논픽션)
+        CREATE TABLE IF NOT EXISTS book_plot_beats (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            order_index BIGINT NOT NULL DEFAULT 0,
+            label TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT ''
+        );
+        -- 캐논(불변 정전): 요약하지 않고 매 생성에 원문 주입(일관성 §3.5)
+        CREATE TABLE IF NOT EXISTS book_canon (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            statement TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'plan',            -- plan | writing
+            locked BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- 복선 추적: 회수까지 유지, 미회수는 발행 전 경고(일관성 §3.5)
+        CREATE TABLE IF NOT EXISTS book_threads (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            planted_node BIGINT,
+            resolved_node BIGINT,
+            status TEXT NOT NULL DEFAULT 'open',            -- open | resolved
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- 목차 트리(책 구조 — 게시판과 무관). section만 실제 본문 생성 대상.
+        CREATE TABLE IF NOT EXISTS book_nodes (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            parent_id BIGINT REFERENCES book_nodes(id) ON DELETE CASCADE,
+            order_index BIGINT NOT NULL DEFAULT 0,
+            depth BIGINT NOT NULL DEFAULT 0,
+            kind TEXT NOT NULL DEFAULT 'section',           -- part|chapter|section
+            title TEXT NOT NULL DEFAULT '',
+            brief TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending',          -- pending|generating|drafted|approved|stale|needs_review|failed
+            content TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL DEFAULT '',
+            char_count BIGINT NOT NULL DEFAULT 0,
+            target_chars BIGINT NOT NULL DEFAULT 2000,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_book_nodes ON book_nodes(project_id, order_index);
+        -- 섹션 버전 보관(되돌리기, §C)
+        CREATE TABLE IF NOT EXISTS book_node_revisions (
+            id BIGSERIAL PRIMARY KEY,
+            node_id BIGINT NOT NULL REFERENCES book_nodes(id) ON DELETE CASCADE,
+            content TEXT NOT NULL DEFAULT '',
+            summary TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'ai',               -- ai | human
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_book_node_rev ON book_node_revisions(node_id, id DESC);
+        -- 비동기 생성 잡(전용 워커, heartbeat reclaim §E)
+        CREATE TABLE IF NOT EXISTS book_jobs (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            node_id BIGINT REFERENCES book_nodes(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL,                             -- outline|section|summary
+            status TEXT NOT NULL DEFAULT 'pending',         -- pending|running|done|failed
+            attempts BIGINT NOT NULL DEFAULT 0,
+            last_error TEXT NOT NULL DEFAULT '',
+            heartbeat_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_book_jobs ON book_jobs(status, id);
+        -- 발행 이력(어댑터: markdown|pdf|board|wiki)
+        CREATE TABLE IF NOT EXISTS book_exports (
+            id BIGSERIAL PRIMARY KEY,
+            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+            format TEXT NOT NULL,
+            ref TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         "#,
     )
     .await?;
