@@ -13,6 +13,8 @@ pub struct Model {
     pub stored_name: String,
     pub size: i64,
     pub created_at: DateTimeWithTimeZone,
+    /// 소프트 삭제 시각(D-069). NULL이면 정상, 값이 있으면 물리 파일은 삭제됨.
+    pub deleted_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

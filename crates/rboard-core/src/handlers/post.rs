@@ -37,7 +37,7 @@ const LIST_SELECT: &str = r#"SELECT p.id, p.title, p.hit, p.category, p.is_notic
               COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
               (SELECT a.stored_name FROM attachments a
-                WHERE a.post_id = p.id
+                WHERE a.post_id = p.id AND a.deleted_at IS NULL
                   AND (a.filename ILIKE '%.jpg' OR a.filename ILIKE '%.jpeg'
                        OR a.filename ILIKE '%.png' OR a.filename ILIKE '%.gif'
                        OR a.filename ILIKE '%.webp')
@@ -997,6 +997,10 @@ pub async fn attachment_download(
     let Some(att) = attachments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    // 소프트 삭제된 첨부(D-069): 물리 파일이 없으므로 410으로 안내(500 방지).
+    if att.deleted_at.is_some() {
+        return Ok((axum::http::StatusCode::GONE, "삭제된 파일입니다.").into_response());
+    }
     let user = current_user(&state.db, &session).await?;
     let Some(post) = fetch_detail(&state, att.post_id).await? else {
         return Ok(Redirect::to("/").into_response());

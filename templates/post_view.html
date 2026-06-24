@@ -37,7 +37,11 @@
     {% if board.point_download > 0 %}<span class="date">(다운로드당 {{ board.point_download }}포인트 차감)</span>{% endif %}
     <ul>
       {% for a in attachments %}
+      {% if a.deleted_at %}
+      <li><span class="muted" style="text-decoration:line-through">{{ a.filename }}</span> <span class="date">(삭제된 파일입니다)</span></li>
+      {% else %}
       <li><a href="/attachment/{{ a.id }}">{{ a.filename }}</a> <span class="date">({{ a.size }} bytes)</span></li>
+      {% endif %}
       {% endfor %}
     </ul>
   </div>

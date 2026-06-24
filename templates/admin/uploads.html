@@ -1,0 +1,89 @@
+{% extends "admin/base.html" %}
+{% block title %}업로드 파일 관리{% endblock title %}
+{% block content %}
+<h1>업로드 파일 관리</h1>
+<p class="desc">에디터 본문 이미지와 게시글 첨부파일을 갤러리로 확인하고 삭제합니다.
+  <strong>에디터 이미지</strong>를 삭제하면 본문에는 "삭제된 이미지입니다" 플레이스홀더가 표시되고,
+  <strong>첨부파일</strong>을 삭제하면 글의 첨부 목록에 "삭제된 파일입니다"로 남습니다(파일만 제거).</p>
+
+<nav class="tabs" style="display:flex;gap:8px;margin:16px 0">
+  <a class="btn {% if tab == 'editor' %}btn-primary{% endif %}" href="/admin/uploads?tab=editor">에디터 이미지</a>
+  <a class="btn {% if tab == 'attach' %}btn-primary{% endif %}" href="/admin/uploads?tab=attach">첨부파일</a>
+</nav>
+
+<style>
+  .upl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+  .upl-card{border:1px solid var(--c-border,#dee2e6);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--c-surface,#fff)}
+  .upl-thumb{height:130px;background:#f8f9fa;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .upl-thumb img{max-width:100%;max-height:130px;object-fit:contain}
+  .upl-thumb .fileicon{font-size:42px;color:#adb5bd}
+  .upl-body{padding:10px;font-size:13px;display:flex;flex-direction:column;gap:4px;flex:1}
+  .upl-body .fn{font-weight:600;word-break:break-all}
+  .upl-body .meta{color:#868e96;font-size:12px}
+  .upl-foot{padding:8px 10px;border-top:1px solid var(--c-border,#eee);display:flex;justify-content:space-between;align-items:center;gap:6px}
+  .upl-del{color:#fff;background:#e03131}
+  .badge-del{background:#ffe3e3;color:#c92a2a;border-radius:6px;padding:1px 6px;font-size:12px}
+</style>
+
+{% if tab == 'attach' %}
+  {% if attachments | length == 0 %}<p class="empty">첨부파일이 없습니다.</p>{% endif %}
+  <div class="upl-grid">
+    {% for a in attachments %}
+    <div class="upl-card">
+      <div class="upl-thumb">
+        {% if a.deleted_at %}<span class="fileicon">🗑️</span>
+        {% elif a.is_image %}<img src="/uploads/{{ a.stored_name }}" alt="" loading="lazy">
+        {% else %}<span class="fileicon">📄</span>{% endif %}
+      </div>
+      <div class="upl-body">
+        <span class="fn">{{ a.filename }}</span>
+        <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+        <span class="meta">
+          {% if a.post_title %}글: <a href="/post/{{ a.post_id }}" target="_blank">{{ a.post_title }}</a>{% else %}글 #{{ a.post_id }}{% endif %}
+        </span>
+        {% if a.deleted_at %}<span class="badge-del">삭제된 파일입니다</span>{% endif %}
+      </div>
+      <div class="upl-foot">
+        {% if a.deleted_at %}<span class="meta">파일 삭제됨</span>
+        {% else %}
+        <a class="btn btn-sm" href="/attachment/{{ a.id }}" target="_blank">검토(다운로드)</a>
+        <form method="post" action="/admin/uploads/attachment/{{ a.id }}/delete" class="inline"
+              onsubmit="return confirm('이 첨부파일을 삭제합니다. 파일은 제거되고 글에는 \'삭제된 파일입니다\'로 표시됩니다. 계속할까요?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm upl-del">삭제</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% set base_url = "/admin/uploads?tab=attach&page=" %}
+  {% include "partials/pager.html" %}
+{% else %}
+  {% if images | length == 0 %}<p class="empty">에디터 이미지가 없습니다.</p>{% endif %}
+  <div class="upl-grid">
+    {% for im in images %}
+    <div class="upl-card">
+      <div class="upl-thumb"><a href="/uploads/{{ im.stored_name }}" target="_blank"><img src="/uploads/{{ im.stored_name }}" alt="" loading="lazy"></a></div>
+      <div class="upl-body">
+        <span class="meta">{{ im.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}{% if im.uploader %} · {{ im.uploader }}{% endif %}</span>
+        <span class="meta">
+          {% if im.used_post_id %}사용 중: <a href="/post/{{ im.used_post_id }}" target="_blank">{{ im.used_post_title }}</a>
+          {% else %}<span class="badge-del">사용 안 함</span>{% endif %}
+        </span>
+      </div>
+      <div class="upl-foot">
+        <a class="btn btn-sm" href="/uploads/{{ im.stored_name }}" target="_blank">검토</a>
+        <form method="post" action="/admin/uploads/editor/{{ im.id }}/delete" class="inline"
+              onsubmit="return confirm('이 이미지를 삭제합니다. 사용 중인 글이 있으면 본문에 \'삭제된 이미지입니다\' 안내가 표시됩니다. 계속할까요?');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm upl-del">삭제</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% set base_url = "/admin/uploads?tab=editor&page=" %}
+  {% include "partials/pager.html" %}
+{% endif %}
+{% endblock content %}

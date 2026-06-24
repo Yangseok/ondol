@@ -41,7 +41,7 @@ use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
 use axum::{
-    routing::{get, post},
+    routing::{any, get, post},
     Router,
 };
 use sea_orm::{Database, DatabaseConnection};
@@ -414,7 +414,14 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .route("/api/openapi.json", get(handlers::api::openapi))
         .merge(api_v1)
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
-        .nest_service("/uploads", ServeDir::new(&state.config.upload_dir))
+        // 업로드 파일이 없을 때(관리자가 삭제한 에디터 이미지 등): 이미지 요청이면
+        // '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로 돌려준다(본문 URL 미수정·엑박 방지, D-069).
+        // fallback(not_found_service 아님)을 써야 플레이스홀더의 200을 보존한다
+        // (not_found_service는 응답 코드를 404로 덮어씀 — 그러면 이미지가 안 뜬다).
+        .nest_service(
+            "/uploads",
+            ServeDir::new(&state.config.upload_dir).fallback(any(uploads_placeholder)),
+        )
         // 테마/스킨 패키지 자산 (D-066): /themes/<id>/assets/*, /skins/<id>/assets/*
         .nest_service("/themes", ServeDir::new(&state.config.themes_dir))
         .nest_service("/skins", ServeDir::new(&state.config.skins_dir))
@@ -432,6 +439,33 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::waf_guard))
         .with_state(state);
     Ok(app)
+}
+
+/// `/uploads`의 ServeDir가 파일을 못 찾았을 때의 폴백 (D-069).
+/// 이미지 확장자 요청이면 '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로,
+/// 그 외(첨부 등)는 평범한 404를 돌려준다. 본문에 박힌 이미지 URL을 고치지 않고도
+/// 관리자가 지운 에디터 이미지가 엑박 대신 안내 박스로 보이게 한다.
+async fn uploads_placeholder(uri: axum::http::Uri) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = uri.path().to_ascii_lowercase();
+    let is_image = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif"]
+        .iter()
+        .any(|ext| path.ends_with(ext));
+    if !is_image {
+        return (axum::http::StatusCode::NOT_FOUND, "찾을 수 없습니다").into_response();
+    }
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+<rect width="320" height="180" fill="#f1f3f5" stroke="#ced4da" stroke-width="1"/>
+<text x="160" y="90" fill="#868e96" font-size="16" text-anchor="middle" dominant-baseline="middle" font-family="-apple-system,sans-serif">🚫 삭제된 이미지입니다</text>
+</svg>"##;
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        svg,
+    )
+        .into_response()
 }
 
 /// 뼈대가 제공하는 전체 라우트 (게시판/회원/관리자/피드 등)
@@ -690,6 +724,10 @@ fn core_router() -> Router<AppState> {
             "/admin/posts",
             get(handlers::admin::posts_manage).post(handlers::admin::posts_bulk_delete),
         )
+        // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
+        .route("/admin/uploads", get(handlers::files::page))
+        .route("/admin/uploads/editor/{id}/delete", post(handlers::files::editor_delete))
+        .route("/admin/uploads/attachment/{id}/delete", post(handlers::files::attachment_delete))
         .route("/admin/inquiries", get(handlers::admin::inquiries_list))
         .route("/admin/inquiries/bulk-delete", post(handlers::admin::inquiries_bulk_delete))
         .route("/admin/inquiries/{id}/answer", post(handlers::admin::inquiry_answer))

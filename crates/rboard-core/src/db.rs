@@ -129,6 +129,9 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         );
         ALTER TABLE users ADD COLUMN IF NOT EXISTS point BIGINT NOT NULL DEFAULT 0;
         ALTER TABLE users ADD COLUMN IF NOT EXISTS level BIGINT NOT NULL DEFAULT 2;
+        -- 첨부파일 소프트 삭제(관리자 업로드 관리, D-069): 행은 남기고 물리 파일만 지운 뒤
+        -- deleted_at으로 '삭제된 파일입니다' 표기. 다운로드는 410으로 차단.
+        ALTER TABLE attachments ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
         UPDATE users SET level = 10 WHERE is_admin AND level < 10;
         ALTER TABLE boards ADD COLUMN IF NOT EXISTS group_id BIGINT REFERENCES board_groups(id) ON DELETE SET NULL;
         ALTER TABLE boards ADD COLUMN IF NOT EXISTS categories TEXT NOT NULL DEFAULT '';

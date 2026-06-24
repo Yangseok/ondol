@@ -111,6 +111,9 @@ uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별
   attach/          게시판 첨부파일
   avatar/          프로필 이미지
   editor/          에디터 본문 이미지 (POST /upload/editor-image, 회원 전용)
+                   ※ /uploads ServeDir는 fallback으로 '삭제된 이미지' SVG 플레이스홀더 제공 (D-069)
+                   ※ 관리자 업로드 관리: /admin/uploads (handlers/files.rs) — 갤러리+삭제,
+                     에디터=파일+행 삭제(본문은 플레이스홀더), 첨부=소프트삭제(deleted_at) (D-069)
 docker-compose.yml 개발용 PostgreSQL 16
 themes/<id>/       테마 패키지 (theme.toml + templates/ + assets/) — default/dark/forest (D-066)
 skins/<id>/        게시판 스킨 패키지 (skin.toml + templates/) — blog/gallery/magazine (D-066)

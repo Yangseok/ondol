@@ -15,6 +15,7 @@
       {% if su or "boards" in user.caps %}<a href="/admin/boards">게시판</a>{% endif %}
       {% if su or "boards" in user.caps %}<a href="/admin/groups">게시판그룹</a>{% endif %}
       {% if su or "boards" in user.caps %}<a href="/admin/posts">글관리</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/uploads">업로드 파일</a>{% endif %}
       {% if su or "pages" in user.caps %}<a href="/admin/pages">페이지</a>{% endif %}
       {% if su or "settings" in user.caps %}<a href="/admin/menus">메뉴</a>{% endif %}
     </span>
