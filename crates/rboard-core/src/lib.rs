@@ -757,6 +757,10 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/node/{nid}/regenerate", post(handlers::studio::node_regenerate))
         .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))
         .route("/studio/{id}/node/{nid}/revert/{rev}", post(handlers::studio::node_revert))
+        .route("/studio/{id}/publish", get(handlers::studio::publish))
+        .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
+        .route("/studio/{id}/export/markdown", get(handlers::studio::export_markdown))
+        .route("/studio/{id}/export/print", get(handlers::studio::export_print))
         // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
         .route("/admin/uploads", get(handlers::files::page))
         .route("/admin/uploads/editor/{id}/delete", post(handlers::files::editor_delete))

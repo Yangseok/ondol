@@ -297,6 +297,62 @@ async fn node_review_edit_stale_approve_revert() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publish_markdown_and_board() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "발행QA북"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // 장 + 섹션(본문·요약 있음)
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid).fetch_one(&app.pool).await.unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, content, summary, char_count, status)
+         VALUES ($1,$2,1,1,'section','첫 절','첫 절 본문입니다.','첫 절 요약',7,'approved')",
+    )
+    .bind(pid).bind(chap).execute(&app.pool).await.unwrap();
+
+    // 마크다운 다운로드 — 제목/장/절/본문 포함
+    let res = app.cget(&admin.client, &format!("/studio/{pid}/export/markdown")).await;
+    assert_eq!(res.status(), 200);
+    let md = res.text().await.unwrap();
+    assert!(md.contains("# 발행QA북"), "제목 헤더");
+    assert!(md.contains("## 1장") && md.contains("### 첫 절"), "장/절 헤더");
+    assert!(md.contains("첫 절 본문입니다."), "본문 포함");
+
+    // 인쇄용 HTML
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/export/print")).await.status(), 200);
+
+    // 게시판 발행 — 요약본 초안 글 + md 첨부 생성
+    let res = app
+        .post_form(&admin.client, &format!("/studio/{pid}/publish/board"), &format!("/studio/{pid}/publish"), &[("board", slug.as_str())])
+        .await;
+    assert_eq!(res.status(), 303);
+    let post_loc = location(&res);
+    let post_id: i64 = post_loc.trim_start_matches("/post/").trim_end_matches("/edit").parse().unwrap();
+    // 초안 글 + 요약본 본문(목차 포함)
+    let (is_draft, title, content): (bool, String, String) =
+        rboard_core::sqlx::query_as("SELECT is_draft, title, content FROM posts WHERE id=$1").bind(post_id).fetch_one(&app.pool).await.unwrap();
+    assert!(is_draft, "초안으로 생성");
+    assert_eq!(title, "발행QA북");
+    assert!(content.contains("목차"), "요약본에 목차 포함");
+    // md 첨부 1건
+    let (atts,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM attachments WHERE post_id=$1").bind(post_id).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(atts, 1, "전문 md 첨부");
+    // export 이력 + status published
+    let (st,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(st, "published");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn studio_group_member_enters_and_access_is_isolated() {
     let Some(app) = TestApp::spawn().await else { return };
     // 작가 그룹 회원 A (studio 권한 부여)

@@ -1,0 +1,30 @@
+{% extends "studio/base.html" %}
+{% block title %}{{ project.title }} — 발행{% endblock title %}
+{% block studio %}
+<h1>발행</h1>
+<p class="desc">완성된 책을 여러 형식으로 내보냅니다. 현재 섹션 {{ sections }}개 · 약 {{ total_chars }}자.</p>
+<div class="studio-cols">
+  <div class="card">
+    <h3 style="margin:0 0 8px">📄 마크다운</h3>
+    <p class="desc">전문 1개 <code>.md</code>. 보존성 최고.</p>
+    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/markdown">전문 .md 내려받기</a>
+  </div>
+  <div class="card">
+    <h3 style="margin:0 0 8px">🖨️ PDF</h3>
+    <p class="desc">인쇄용 페이지를 열어 브라우저에서 “PDF로 저장”(한글 완벽).</p>
+    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/print" target="_blank" rel="noopener">인쇄용 보기 →</a>
+  </div>
+</div>
+<div class="card">
+  <h3 style="margin:0 0 8px">📋 게시판 발행 — 요약본 + 전문 첨부</h3>
+  <p class="desc">게시글 본문에는 <b>표지·목차·줄거리 요약</b>을, <b>전문은 .md 첨부</b>로 올립니다(게시글에 10만 자를 직접 넣으면 무거워서). <b>초안</b>으로 생성되어 게시판에서 최종 검토 후 발행됩니다.</p>
+  <form method="post" action="/studio/{{ project.id }}/publish/board" class="studio-form" style="max-width:420px">
+    {% include "partials/csrf.html" %}
+    <label class="f">게시판</label>
+    <select name="board">
+      {% for b in boards %}<option value="{{ b.slug }}">{{ b.name }}</option>{% endfor %}
+    </select>
+    <div style="margin-top:12px"><button type="submit" class="btn btn-primary">게시판에 발행(초안)</button></div>
+  </form>
+</div>
+{% endblock studio %}

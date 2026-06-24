@@ -163,6 +163,15 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 에디터 고아 이미지 정리(업로드 24시간 경과 + 본문 미참조, D-028).
 진입점은 `run_locked()` — advisory lock(727002)을 잡은 인스턴스만 실행 (D-025).
 
+## AI 저작 스튜디오 (D-070) — 독립 저작 서비스
+
+게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
+- 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
+- `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, rBoard `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
+- `src/book.rs`: 집필 엔진 — 잡 적재 + 백그라운드 워커(`run()` spawn, 10초·advisory lock 727005·heartbeat reclaim·paused 스킵) + 컨텍스트 조립(`build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief) + 책 컴파일(md/게시판 요약본).
+- 모델은 프로젝트별(`book_model_config`, 역할 planner/writer/summarizer) — D-064 전역 AI와 분리, 키는 env 이름 참조. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
+- 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.
+
 ## 다중 인스턴스 배포 (D-024/D-025)
 
 > 실배포 절차(빌드·`.env`·systemd·nginx 정적 오프로드·백업·용량 튜닝)는 [DEPLOY.md](DEPLOY.md) 참고.

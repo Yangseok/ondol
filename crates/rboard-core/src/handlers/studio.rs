@@ -530,6 +530,175 @@ pub async fn node_update(
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
+// ── /studio/{id}/publish — 발행 ───────────────────────────────────
+#[derive(Serialize, sqlx::FromRow)]
+struct BoardOpt {
+    slug: String,
+    name: String,
+}
+
+pub async fn publish(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    let (sections, chars): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(char_count),0)::bigint FROM book_nodes WHERE project_id=$1 AND kind='section'",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("boards", &boards);
+    ctx.insert("sections", &sections);
+    ctx.insert("total_chars", &chars);
+    ctx.insert("studio_screen", "publish");
+    Ok(render(&state, "studio/publish.html", &ctx)?.into_response())
+}
+
+/// GET .../export/markdown — 전문 마크다운 다운로드.
+pub async fn export_markdown(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let (title, md) = crate::book::compile_markdown(&state.pool, id).await?;
+    let fname =
+        percent_encoding::utf8_percent_encode(&format!("{title}.md"), percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8".to_string()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename*=UTF-8''{fname}"),
+            ),
+        ],
+        md,
+    )
+        .into_response())
+}
+
+/// GET .../export/print — 인쇄 최적화 HTML(브라우저에서 PDF로 저장).
+pub async fn export_print(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PNode {
+        kind: String,
+        title: String,
+        content: String,
+    }
+    let nodes = sqlx::query_as::<_, PNode>(
+        "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("nodes", &nodes);
+    Ok(render(&state, "studio/print.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct PublishBoard {
+    pub board: String,
+}
+
+/// POST .../publish/board — 요약본 게시글(초안) + 전문 md 첨부로 게시판 발행.
+pub async fn publish_board(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<PublishBoard>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio"));
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio"));
+    }
+    let Some((board_id,)): Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+    else {
+        return Ok(Redirect::to(&format!("/studio/{id}/publish")));
+    };
+    // 요약본 본문(게시글) — 전체 전문은 첨부로.
+    let (title, html) = crate::book::compile_board_html(&state.pool, id).await?;
+    let content = crate::handlers::post::sanitize_html(&html);
+    let post_id: i64 = sqlx::query_scalar(
+        "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1,$2,$3,$4,true) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(user.id)
+    .bind(&title)
+    .bind(&content)
+    .fetch_one(&state.pool)
+    .await?;
+    // 전문 마크다운을 첨부로 저장.
+    let (_, md) = crate::book::compile_markdown(&state.pool, id).await?;
+    let dir = format!("{}/attach", form.board.trim());
+    let upload_dir = std::path::Path::new(&state.config.upload_dir);
+    let _ = tokio::fs::create_dir_all(upload_dir.join(&dir)).await;
+    let stored = format!("{dir}/{}.md", uuid::Uuid::new_v4());
+    if tokio::fs::write(upload_dir.join(&stored), md.as_bytes()).await.is_ok() {
+        let _ = sqlx::query(
+            "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(post_id)
+        .bind(format!("{title}.md"))
+        .bind(&stored)
+        .bind(md.len() as i64)
+        .execute(&state.pool)
+        .await;
+    }
+    let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'board',$2)")
+        .bind(id)
+        .bind(post_id.to_string())
+        .execute(&state.pool)
+        .await;
+    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
+    // 임시저장 초안으로 — 게시판 편집에서 최종 검토·발행(자동 게시 X).
+    Ok(Redirect::to(&format!("/post/{post_id}/edit")))
+}
+
 // ── /studio/{id}/node/{nid} — 섹션 검토·버전·파급 ─────────────────
 #[derive(Serialize, sqlx::FromRow)]
 struct NodeView {
