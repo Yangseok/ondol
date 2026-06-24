@@ -13,7 +13,7 @@
 
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/outline/generate" style="display:inline"
-        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='생성 중… (모델에 따라 수십 초)';">
+        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='생성 중… (모델·분량에 따라 수십 초~수 분)';">
     {% include "partials/csrf.html" %}
     <button type="submit" class="btn btn-primary">✨ AI로 목차 생성{% if nodes | length > 0 %}(다시){% endif %}</button>
   </form>

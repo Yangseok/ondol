@@ -29,8 +29,15 @@ pub trait AiWriter: Send + Sync {
 }
 
 fn http_client() -> reqwest::Client {
+    // 로컬 LLM(특히 reasoning 모델)은 긴 출력(목차·섹션 생성)에 분 단위가 걸린다.
+    // 60초로는 타임아웃(`error sending request`)이 나므로 기본 300초, `AI_TIMEOUT_SECS`로 조절.
+    let secs = std::env::var("AI_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(300);
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(secs))
         .build()
         .unwrap_or_default()
 }
