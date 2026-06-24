@@ -66,6 +66,38 @@ pub fn from_env() -> Arc<dyn AiWriter> {
     }
 }
 
+/// 저작 스튜디오(D-070) 프로젝트별 모델 설정으로 writer 생성. 전역 `from_env`(D-064)와 독립.
+/// 키는 `api_key_env`에 담긴 **환경변수 이름**에서 읽는다(평문 DB 저장 회피). 로컬 모델은 키 불필요.
+pub fn writer_from(provider: &str, model: &str, base_url: &str, api_key_env: &str) -> Arc<dyn AiWriter> {
+    let key = if api_key_env.trim().is_empty() {
+        String::new()
+    } else {
+        std::env::var(api_key_env.trim()).unwrap_or_default().trim().to_string()
+    };
+    match provider.trim().to_lowercase().as_str() {
+        "anthropic" => {
+            let base = if base_url.trim().is_empty() {
+                "https://api.anthropic.com".to_string()
+            } else {
+                base_url.trim().to_string()
+            };
+            let model =
+                if model.trim().is_empty() { "claude-sonnet-4-6".into() } else { model.trim().into() };
+            Arc::new(AnthropicWriter::new(base, key, model))
+        }
+        // openai 호환(로컬 Ollama/vLLM·OpenAI·게이트웨이) — 로컬 기본 Ollama 엔드포인트
+        _ => {
+            let base = if base_url.trim().is_empty() {
+                "http://localhost:11434/v1".to_string()
+            } else {
+                base_url.trim().to_string()
+            };
+            let model = if model.trim().is_empty() { "qwen2.5".into() } else { model.trim().into() };
+            Arc::new(OpenAiCompatWriter::new(base, key, model))
+        }
+    }
+}
+
 /// OpenAI Chat Completions 호환 — 로컬 LLM 포함.
 pub struct OpenAiCompatWriter {
     client: reqwest::Client,

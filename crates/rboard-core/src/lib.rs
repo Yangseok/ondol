@@ -724,6 +724,14 @@ fn core_router() -> Router<AppState> {
             "/admin/posts",
             get(handlers::admin::posts_manage).post(handlers::admin::posts_bulk_delete),
         )
+        // AI 장편 저작 스튜디오 (D-070) — 독립 도메인 /studio (Capability::Studio)
+        .route("/studio", get(handlers::studio::home).post(handlers::studio::create))
+        .route("/studio/new", get(handlers::studio::new_form))
+        .route("/studio/{id}", get(handlers::studio::dashboard))
+        .route(
+            "/studio/{id}/plan",
+            get(handlers::studio::plan).post(handlers::studio::plan_save),
+        )
         // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
         .route("/admin/uploads", get(handlers::files::page))
         .route("/admin/uploads/editor/{id}/delete", post(handlers::files::editor_delete))

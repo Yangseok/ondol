@@ -1,0 +1,132 @@
+//! AI 저작 스튜디오 (D-070) — 권한 게이트·프로젝트 생성/모델시드·기획 저장·접근 격리.
+
+mod common;
+use common::{location, uniq, TestApp};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_studio_member_cannot_enter() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await; // 권한 없는 일반 회원
+    let res = app.cget(&u.client, "/studio").await;
+    assert_ne!(res.status(), 200, "Studio 권한 없으면 진입 불가(리다이렉트)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_project_with_model_seed() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await; // 관리자는 Studio 자동 보유
+    assert_eq!(app.cget(&admin.client, "/studio").await.status(), 200, "관리자 진입");
+
+    let res = app
+        .post_form(
+            &admin.client,
+            "/studio",
+            "/studio/new",
+            &[
+                ("title", "QA소설"),
+                ("kind", "fiction"),
+                ("genre", "SF"),
+                ("topic", "주제 아이디어"),
+                ("model_preset", "mix"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let loc = location(&res);
+    assert!(loc.ends_with("/plan"), "생성 후 기획으로: {loc}");
+    let pid: i64 =
+        loc.trim_start_matches("/studio/").trim_end_matches("/plan").parse().expect("pid");
+
+    // 역할별 모델 설정 3행 자동 시드(mix: planner=외부, writer/summarizer=로컬)
+    let (n,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_config WHERE project_id=$1")
+            .bind(pid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 3, "model_config 3행 시드");
+    let (writer,): (String,) = rboard_core::sqlx::query_as(
+        "SELECT provider FROM book_model_config WHERE project_id=$1 AND role='writer'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(writer, "openai_compat", "본문은 로컬(openai_compat)");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plan_save_persists() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "초안"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+
+    let syn = format!("시놉시스 {}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/plan"),
+            &format!("/studio/{pid}/plan"),
+            &[
+                ("title", "고친 제목"),
+                ("kind", "nonfiction"),
+                ("logline", "한 줄"),
+                ("target_chars", "120000"),
+                ("synopsis", syn.as_str()),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (title, kind, tc, s): (String, String, i64, String) = rboard_core::sqlx::query_as(
+        "SELECT title, kind, target_chars, synopsis FROM book_projects WHERE id=$1",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(title, "고친 제목");
+    assert_eq!(kind, "nonfiction");
+    assert_eq!(tc, 120000);
+    assert_eq!(s, syn);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn studio_group_member_enters_and_access_is_isolated() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 작가 그룹 회원 A (studio 권한 부여)
+    let a = app.register().await;
+    app.grant_caps(&a.username, &["studio"]).await;
+    assert_eq!(app.cget(&a.client, "/studio").await.status(), 200, "권한 부여 시 진입");
+
+    let res = app
+        .post_form(&a.client, "/studio", "/studio/new", &[("title", "A의 책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+
+    // 다른 작가 그룹 회원 B는 A의 프로젝트에 접근 불가(본인/관리자만)
+    let b = app.register().await;
+    app.grant_caps(&b.username, &["studio"]).await;
+    assert_ne!(
+        app.cget(&b.client, &format!("/studio/{pid}")).await.status(),
+        200,
+        "타인 프로젝트 접근 차단"
+    );
+    // 관리자는 접근 가능
+    let admin = app.register_admin().await;
+    assert_eq!(
+        app.cget(&admin.client, &format!("/studio/{pid}")).await.status(),
+        200,
+        "관리자는 전체 접근"
+    );
+}

@@ -1,0 +1,37 @@
+{% extends "studio/base.html" %}
+{% block title %}새 책 만들기{% endblock title %}
+{% block studio %}
+<h1>새 책 만들기</h1>
+<p class="desc">최소 정보만 입력하면 프로젝트가 생성되고, 곧바로 ① 기획 화면으로 들어갑니다. 나머지는 AI가 초안을 제안합니다.</p>
+<form method="post" action="/studio" class="studio-form" style="max-width:620px">
+  {% include "partials/csrf.html" %}
+  <label class="f">제목</label>
+  <input type="text" name="title" required placeholder="가제도 괜찮아요">
+  <div class="studio-cols">
+    <div>
+      <label class="f">종류</label>
+      <select name="kind">
+        <option value="fiction">픽션(소설)</option>
+        <option value="nonfiction">논픽션</option>
+      </select>
+    </div>
+    <div>
+      <label class="f">장르 (선택)</label>
+      <input type="text" name="genre" placeholder="판타지, 추리, 에세이…">
+    </div>
+  </div>
+  <label class="f">한 줄 주제·아이디어 <span class="studio-help" title="이걸 바탕으로 AI가 로그라인·시놉시스 초안을 제안합니다.">?</span></label>
+  <textarea name="topic" placeholder="예: 기억을 잃은 등대지기가 사라진 빛의 비밀을 좇는 이야기"></textarea>
+  <label class="f">집필 모델 <span class="studio-help" title="스튜디오 전용 설정(AI 글쓰기 보조와 분리). 외부(품질)·로컬(비용)을 역할별로 섞을 수 있어요. 나중에 변경 가능.">?</span></label>
+  <select name="model_preset">
+    <option value="mix">목차/요약=외부(품질) + 본문=로컬(비용) — 권장</option>
+    <option value="local">전부 로컬(Ollama)</option>
+    <option value="api">전부 외부 API</option>
+  </select>
+  <div style="margin-top:16px">
+    <button type="submit" class="btn btn-primary">만들고 기획 시작 →</button>
+    <a href="/studio" class="btn">취소</a>
+  </div>
+  <p class="desc" style="font-size:12px">※ 여기서 '생성'은 빈 프로젝트를 만드는 것일 뿐, 책 본문 생성은 ③ 집필 단계에서 시작됩니다.</p>
+</form>
+{% endblock studio %}

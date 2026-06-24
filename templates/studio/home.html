@@ -1,0 +1,17 @@
+{% extends "studio/base.html" %}
+{% block title %}AI 저작 스튜디오{% endblock title %}
+{% block studio %}
+<h1>내 책</h1>
+<p class="desc">작업할 책을 고르거나 새로 시작합니다. 책을 열면 좌측 메뉴가 그 책의 작업 화면이 됩니다.</p>
+<div class="studio-grid">
+  {% for p in projects %}
+  <a class="studio-card" href="/studio/{{ p.id }}">
+    <span class="badge">{% if p.status == "planning" %}기획 중{% elif p.status == "outlined" %}목차 완료{% elif p.status == "writing" %}집필 중{% elif p.status == "drafted" %}초고 완료{% else %}발행{% endif %}</span>
+    <h3>{% if p.kind == "fiction" %}📕{% else %}📘{% endif %} {{ p.title }}</h3>
+    <p class="desc" style="margin:0">{% if p.kind == "fiction" %}픽션{% else %}논픽션{% endif %} · {{ p.done_sections }}/{{ p.total_sections }}절 · 목표 {{ p.target_chars }}자</p>
+    {% if p.total_sections > 0 %}<div class="studio-pgr"><i style="width:{{ p.done_sections * 100 / p.total_sections }}%"></i></div>{% endif %}
+  </a>
+  {% endfor %}
+  <a class="studio-card dashed" href="/studio/new"><div style="font-size:28px;line-height:1">＋</div>새 책 만들기</a>
+</div>
+{% endblock studio %}

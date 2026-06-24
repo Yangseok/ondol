@@ -1,0 +1,74 @@
+{# AI 저작 스튜디오 전용 워크스페이스 셸 (D-070) — base.html 상속(인증·세션·토큰 공유),
+   공개 헤더/aside/footer는 숨기고 자체 사이드바. rBoard 디자인 토큰(--c-*) 재사용. #}
+{% extends "base.html" %}
+{% block header %}{% endblock header %}
+{% block aside %}{% endblock aside %}
+{% block footer %}{% endblock footer %}
+{% block content %}
+<style>
+  .studio-wrap{width:100vw;margin-left:calc(50% - 50vw)}
+  .studio-app{display:grid;grid-template-columns:240px 1fr;min-height:78vh}
+  .studio-side{background:var(--c-admin-band,#17171c);color:#cbd5e1;padding:18px 14px}
+  .studio-brand{color:#fff;font-weight:700;font-size:15px;margin-bottom:12px}
+  .studio-proj{background:rgba(255,255,255,.08);border-radius:8px;padding:8px 10px;font-size:12px;color:#e2e8f0;margin-bottom:12px}
+  .studio-proj b{color:#fff}
+  .studio-pill{display:inline-block;background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;margin-top:4px;font-size:11px}
+  .studio-nav{display:flex;flex-direction:column;gap:2px}
+  .studio-nav .ph{font-size:10px;color:#7b8494;text-transform:uppercase;letter-spacing:.06em;margin:12px 0 3px 8px}
+  .studio-nav a{color:#cbd5e1;padding:8px 10px;border-radius:7px;text-decoration:none;font-size:13px}
+  .studio-nav a:hover{background:rgba(255,255,255,.08)}
+  .studio-nav a.active{background:var(--c-coral,#ff7759);color:#fff}
+  .studio-main{padding:22px 28px;max-width:980px}
+  .studio-main h1{font-size:20px;margin:0 0 4px}
+  .studio-burger{display:none}
+  .studio-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}
+  .studio-card{display:block;background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;padding:16px;text-decoration:none;color:inherit}
+  .studio-card:hover{border-color:var(--c-coral,#ff7759)}
+  .studio-card.dashed{border-style:dashed;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--c-coral,#ff7759);min-height:120px;font-weight:600}
+  .studio-card h3{margin:8px 0 4px;font-size:15px}
+  .studio-pgr{height:8px;background:var(--c-surface-2,#f6f5f2);border-radius:99px;overflow:hidden;margin-top:8px}
+  .studio-pgr > i{display:block;height:100%;background:var(--c-coral,#ff7759)}
+  .studio-form label.f{display:block;font-size:12px;color:var(--c-muted,#93939f);margin:10px 0 4px}
+  .studio-form input,.studio-form textarea,.studio-form select{width:100%;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;background:#fff;color:var(--c-text,#212121)}
+  .studio-form textarea{min-height:70px;resize:vertical}
+  .studio-form select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:32px;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat:no-repeat;background-position:right 11px center}
+  .studio-help{display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
+  .studio-cols{display:flex;gap:16px;flex-wrap:wrap}.studio-cols > div{flex:1;min-width:240px}
+  @media(max-width:768px){
+    .studio-app{grid-template-columns:1fr}
+    .studio-side{display:none}
+    #studio-nav-cb:checked ~ .studio-app .studio-side{display:block}
+    .studio-burger{display:inline-block;margin-bottom:12px;cursor:pointer;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;padding:6px 12px;font-size:13px}
+    .studio-main{max-width:100%}
+  }
+</style>
+<input type="checkbox" id="studio-nav-cb" hidden>
+<div class="studio-wrap">
+<div class="studio-app">
+  <aside class="studio-side">
+    <div class="studio-brand">📚 AI 저작 스튜디오</div>
+    {% if project %}
+    <div class="studio-proj">현재 열린 책<br><b>{{ project.title }}</b><br>
+      <span class="studio-pill">{% if project.kind == "fiction" %}픽션{% else %}논픽션{% endif %} · {{ project.status }}</span></div>
+    <nav class="studio-nav">
+      <a href="/studio">📚 내 책 목록</a>
+      <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 대시보드</a>
+      <div class="ph">① 기획</div>
+      <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 작품 기획</a>
+    </nav>
+    {% else %}
+    <nav class="studio-nav">
+      <a href="/studio" class="{% if studio_screen == 'home' %}active{% endif %}">📚 내 책 목록</a>
+      <a href="/studio/new" class="{% if studio_screen == 'new' %}active{% endif %}">＋ 새 책 만들기</a>
+    </nav>
+    {% endif %}
+  </aside>
+  <main class="studio-main">
+    <label for="studio-nav-cb" class="studio-burger">☰ 메뉴</label>
+    {% block studio %}{% endblock studio %}
+  </main>
+</div>
+</div>
+{% endblock content %}
