@@ -61,6 +61,16 @@ fn style_hint(tone: &str, length: &str) -> String {
     }
 }
 
+/// 길이 프리셋 → 생성 토큰 상한. 기본도 넉넉히 줘 긴 글이 중간에 잘리는 것을 막는다.
+/// (이전엔 호출부에 1200으로 하드코딩돼 "길게"를 골라도 잘렸다.)
+fn max_tokens_for(length: &str) -> u32 {
+    match length {
+        "short" => 800,
+        "long" => 4096,
+        _ => 2000, // ""(기본) · medium
+    }
+}
+
 /// 사용자별 일일 호출 카운터 (인메모리, 단일 서버 전제 — RateLimiter/LoginThrottle와 동류).
 fn quota_store() -> &'static Mutex<(String, HashMap<i64, u32>)> {
     static Q: OnceLock<Mutex<(String, HashMap<i64, u32>)>> = OnceLock::new();
@@ -123,7 +133,7 @@ fn build_prompt(f: &AssistForm) -> (String, String) {
         }
         "summarize" => format!("다음 글을 핵심만 간결히 요약해줘.{extra}\n\n---\n{ctx}"),
         "synthesize" => format!(
-            "다음은 여러 글의 요약 모음이야. 이를 묶어 하나의 일관된 글로 작성해줘.{extra}\n\n---\n{ctx}"
+            "다음은 여러 글(원문 또는 요약)이야. 핵심 내용을 빠짐없이 살려 하나의 일관된 글로 작성해줘.{extra}\n\n---\n{ctx}"
         ),
         "expand" => format!("다음 내용을 더 풍부하고 자세하게 확장해줘.{extra}\n\n---\n{ctx}"),
         "proofread" => format!("다음 글의 맞춤법과 문장을 다듬어줘(내용·의미는 보존).\n\n---\n{ctx}"),
@@ -166,7 +176,7 @@ pub async fn assist(
         synthesize_long(&state, &form).await
     } else {
         let (system, prompt) = build_prompt(&form);
-        state.ai.generate(&system, &prompt, 1200).await
+        state.ai.generate(&system, &prompt, max_tokens_for(&form.length)).await
     };
     match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
@@ -203,13 +213,13 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
         groups.push(cur);
     }
     let (system, _) = build_prompt(form);
-    // 그룹별 중간 합성
+    // 그룹별 중간 합성 — 원문이 들어올 수 있어 핵심 보존을 명시하고 토큰도 넉넉히.
     let mut partials = Vec::new();
     for g in &groups {
-        let p = format!("다음 요약들을 하나의 단락으로 묶어줘.\n\n---\n{g}");
-        partials.push(state.ai.generate(&system, &p, 1000).await?);
+        let p = format!("다음 내용들을 핵심을 빠짐없이 살려 하나의 단락으로 묶어줘.\n\n---\n{g}");
+        partials.push(state.ai.generate(&system, &p, 1500).await?);
     }
-    // 최종 합성(프리셋/지시 반영)
+    // 최종 합성(프리셋/지시 반영) — 길이 프리셋으로 토큰 상한을 결정해 긴 글 잘림 방지.
     let joined = partials.join("\n\n");
     let final_form = AssistForm {
         task: "synthesize".into(),
@@ -219,12 +229,14 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
         length: form.length.clone(),
     };
     let (sys2, prompt2) = build_prompt(&final_form);
-    state.ai.generate(&sys2, &prompt2, 1400).await
+    state.ai.generate(&sys2, &prompt2, max_tokens_for(&form.length)).await
 }
 
 // ── 묶음 작성기 /admin/compose (D-064 Step 1) ──────────────────────
-// 여러 소스를 각각 요약(map) → 묶어 합성(reduce, JS가 /ai/assist 호출, 휘발성) →
+// 여러 소스의 원문을 그대로 묶어 합성(reduce, JS가 /ai/assist synthesize 호출, 휘발성) →
 // 결과를 임시저장 초안으로 만들어 편집 페이지로 보낸다(검토 후 발행).
+// 원문이 길면 소스별 요약(map)은 선택 — 요약칸을 채운 소스만 요약이 쓰인다.
+// 입력이 토큰 한도를 넘으면 synthesize_long이 2단계 reduce로 흡수한다.
 
 #[derive(Serialize, sqlx::FromRow)]
 struct BoardOpt {
@@ -550,5 +562,22 @@ mod tests {
         f.length = "short".into();
         let (_, user) = build_prompt(&f);
         assert!(user.contains("짧게"), "길이 프리셋이 프롬프트에 반영");
+    }
+
+    #[test]
+    fn max_tokens_scales_with_length() {
+        // 길게 > 기본 > 짧게. 기본도 넉넉(중간 잘림 방지)해야 한다.
+        assert!(max_tokens_for("long") > max_tokens_for(""));
+        assert!(max_tokens_for("") > max_tokens_for("short"));
+        assert!(max_tokens_for("") >= 1500, "기본 토큰 상한이 충분히 커야 함");
+        assert_eq!(max_tokens_for("medium"), max_tokens_for(""), "medium은 기본과 동일");
+    }
+
+    #[test]
+    fn synthesize_prompt_mentions_original_text() {
+        // 묶기는 요약 전용이 아니라 원문도 묶을 수 있어야 한다.
+        let (_, user) = build_prompt(&form("synthesize", "[1] 원문A\n\n[2] 원문B", ""));
+        assert!(user.contains("원문 또는 요약"), "원문 묶기를 허용하는 문구");
+        assert!(!user.contains("요약 모음"), "요약 전용 문구 제거됨");
     }
 }
