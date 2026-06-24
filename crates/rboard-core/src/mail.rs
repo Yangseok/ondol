@@ -61,8 +61,11 @@ pub fn from_env() -> Arc<dyn Mailer> {
 }
 
 /// 알려진 메일 템플릿 시나리오 (관리자 편집 대상). (키, 표시이름).
-pub const MAIL_SCENARIOS: [(&str, &str); 2] =
-    [("verify_email", "가입 인증"), ("password_reset", "비밀번호 재설정")];
+pub const MAIL_SCENARIOS: [(&str, &str); 3] = [
+    ("verify_email", "가입 인증"),
+    ("password_reset", "비밀번호 재설정"),
+    ("order_complete", "주문 완료"),
+];
 
 /// 템플릿 문자열의 `{{key}}`를 vars로 치환한다(단순 치환 — 사용자 입력 본문이라 Tera 미사용).
 pub fn substitute(s: &str, vars: &[(&str, &str)]) -> String {
@@ -83,6 +86,10 @@ fn default_template(scenario: &str) -> (&'static str, &'static str) {
         "password_reset" => (
             "[비밀번호 재설정] 안내",
             "{{nickname}}님, 아래 링크에서 비밀번호를 재설정하세요:\n\n{{link}}",
+        ),
+        "order_complete" => (
+            "[{{site_name}}] 주문이 완료되었습니다 ({{order_no}})",
+            "{{nickname}}님, 주문이 정상 접수되었습니다.\n\n주문번호: {{order_no}}\n결제금액: {{total}}원\n\n아래 링크에서 주문 내역을 확인하실 수 있습니다:\n{{link}}",
         ),
         _ => ("[알림]", "{{link}}"),
     }

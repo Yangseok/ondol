@@ -92,9 +92,13 @@ tests/
   gallery-skin.spec.ts     갤러리 스킨 렌더 (D-066)
   multi-admin.spec.ts      게시판 부관리자 권한 (D-049)
   mail-templates.spec.ts   메일 템플릿 편집 + 변수 치환(IMAP 실증) (D-068)
+  order-mail.spec.ts       주문 완료 → 구매자 메일 큐 적재 (D-068)
+  webhook-ssrf.spec.ts     웹훅 등록 SSRF 차단(내부 IP) + 공인 IP 등록 (D-059)
+  rss-comment-report.spec.ts RSS 피드 item 노출 (D-041) + 댓글 신고→신고목록
+  manual-promote.spec.ts   관리자 수동 등업(그룹 부여)→강등(그룹 제거) (D-058)
 ```
 
-총 118 테스트(49 스펙, IMAP 게이트 3건 포함).
+총 123 테스트(51 스펙, IMAP 게이트 3건 포함).
 
 ### 실제 메일 인증 라운드트립 (선택)
 

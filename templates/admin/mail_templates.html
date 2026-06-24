@@ -7,7 +7,8 @@
 <p class="desc">
   시나리오별 발송 메일의 <strong>제목·본문</strong>을 수정합니다. 본문/제목 안의 다음 변수는 발송 시 자동 치환됩니다:
   <code>{{ "{{nickname}}" }}</code>(닉네임) · <code>{{ "{{username}}" }}</code>(아이디) ·
-  <code>{{ "{{link}}" }}</code>(인증/재설정 링크) · <code>{{ "{{site_name}}" }}</code>(사이트 이름).
+  <code>{{ "{{link}}" }}</code>(인증/재설정/주문 링크) · <code>{{ "{{site_name}}" }}</code>(사이트 이름).
+  <br>주문 완료 메일은 추가로 <code>{{ "{{order_no}}" }}</code>(주문번호) · <code>{{ "{{total}}" }}</code>(결제금액)를 쓸 수 있습니다.
   <a href="/admin/mail" class="btn btn-sm">← 회원 메일 발송</a>
 </p>
 

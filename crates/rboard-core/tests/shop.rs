@@ -110,6 +110,35 @@ async fn checkout_decrements_stock_and_empties_cart() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_complete_queues_buyer_mail() {
+    // 주문 완료 시 구매자 이메일로 'order_complete' 메일이 큐에 적재된다 (D-068).
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid = app.create_product(10000, 5).await;
+    let buyer = app.register().await;
+    // 가입 시 이메일은 비어 있으므로 발송 대상 이메일을 부여한다.
+    let email = format!("{}@example.com", buyer.username);
+    rboard_core::sqlx::query("UPDATE users SET email = $1 WHERE username = $2")
+        .bind(&email)
+        .bind(&buyer.username)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let _oid = checkout_one(&app, &buyer, pid).await;
+
+    // 큐에 구매자 메일이 1건 적재되고, 본문에 주문번호가 치환돼 들어간다.
+    let (subject, body): (String, String) = rboard_core::sqlx::query_as(
+        "SELECT subject, body FROM mail_queue WHERE to_email = $1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&email)
+    .fetch_one(&app.pool)
+    .await
+    .expect("주문 완료 메일이 큐에 적재되어야 함");
+    assert!(subject.contains("주문이 완료"), "제목: {subject}");
+    assert!(body.contains("주문번호:") && body.contains("/shop/order/"), "본문: {body}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn user_cancel_restores_stock() {
     let Some(app) = TestApp::spawn().await else { return };
     let pid = app.create_product(10000, 5).await;

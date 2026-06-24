@@ -444,7 +444,9 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             ('verify_email', '[가입 인증] 이메일 주소를 확인해 주세요',
              E'{{nickname}}님, 아래 링크를 눌러 가입을 완료해 주세요 (24시간 유효):\n\n{{link}}'),
             ('password_reset', '[비밀번호 재설정] 안내',
-             E'{{nickname}}님, 아래 링크에서 비밀번호를 재설정할 수 있습니다 (1시간 유효):\n\n{{link}}\n\n본인이 요청하지 않았다면 이 메일을 무시하세요.')
+             E'{{nickname}}님, 아래 링크에서 비밀번호를 재설정할 수 있습니다 (1시간 유효):\n\n{{link}}\n\n본인이 요청하지 않았다면 이 메일을 무시하세요.'),
+            ('order_complete', '[{{site_name}}] 주문이 완료되었습니다 ({{order_no}})',
+             E'{{nickname}}님, 주문이 정상 접수되었습니다.\n\n주문번호: {{order_no}}\n결제금액: {{total}}원\n\n아래 링크에서 주문 내역을 확인하실 수 있습니다:\n{{link}}')
         ON CONFLICT (scenario) DO NOTHING;
         -- 파일 삭제 잡큐 (D-065): 게시판 삭제 시 DB는 CASCADE로 즉시 지우되,
         -- 디스크의 첨부/에디터 이미지 파일은 여기 적재해 백그라운드 워커가 비동기로 삭제한다.

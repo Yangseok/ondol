@@ -594,10 +594,56 @@ pub async fn checkout(
     let service = PlaceOrderService::new(repo, shipping_policy(&state).await?);
     let owner = format!("u:{}", user.id);
     match service.place(&owner, orderer).await? {
-        Ok(order_id) => Ok(Redirect::to(&format!("/shop/order/{order_id}"))),
+        Ok(order_id) => {
+            // 주문 완료 메일을 구매자에게 큐 적재(D-027/D-068). 발송 실패가 주문을 막지 않도록
+            // 결과는 무시하고, 체크아웃 응답성을 위해 직접 발송이 아닌 큐에 넣는다.
+            let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
+            Ok(Redirect::to(&format!("/shop/order/{order_id}")))
+        }
         Err(PlaceFailure::EmptyCart) => Ok(Redirect::to("/shop/cart")),
         Err(PlaceFailure::OutOfStock) => Ok(Redirect::to("/shop/cart?error=stock")),
     }
+}
+
+/// 주문 완료 메일을 구매자 이메일로 큐 적재한다(D-068 order_complete 시나리오).
+/// 이메일 미등록 회원은 건너뛴다. 큐 워커가 60초 주기로 실제 발송한다.
+async fn enqueue_order_complete_mail(
+    state: &AppState,
+    order_id: i64,
+    user: &crate::auth::CurrentUser,
+) -> Result<()> {
+    let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT o.order_no, o.total, u.email FROM shop_orders o
+         JOIN users u ON u.id = o.user_id WHERE o.id = $1",
+    )
+    .bind(order_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((order_no, total, Some(email))) = row else { return Ok(()) };
+    if email.trim().is_empty() {
+        return Ok(());
+    }
+    let link = format!("{}/shop/order/{}", state.config.site_url, order_id);
+    let site_name = super::setting_value(state, "site_name", "rBoard").await?;
+    let (subject, body) = crate::mail::render_template(
+        &state.pool,
+        "order_complete",
+        &[
+            ("nickname", &user.nickname),
+            ("order_no", &order_no),
+            ("total", &total.to_string()),
+            ("link", &link),
+            ("site_name", &site_name),
+        ],
+    )
+    .await?;
+    sqlx::query("INSERT INTO mail_queue (to_email, subject, body) VALUES ($1, $2, $3)")
+        .bind(email.trim())
+        .bind(subject)
+        .bind(body)
+        .execute(&state.pool)
+        .await?;
+    Ok(())
 }
 
 /// 주문의 재고를 복원한다 (취소 시 — 옵션 품목은 옵션 행으로)
