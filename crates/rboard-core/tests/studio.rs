@@ -98,6 +98,77 @@ async fn plan_save_persists() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outline_manual_edit_and_delete() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "목차책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+
+    // 목차 노드 직접 삽입(장 + 절)
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let sec: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, brief)
+         VALUES ($1,$2,1,1,'section','옛 제목','옛 brief') RETURNING id",
+    )
+    .bind(pid)
+    .bind(chap)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/outline")).await.status(), 200);
+
+    // 절 수정
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/outline/node/{sec}"),
+            &format!("/studio/{pid}/outline"),
+            &[("title", "새 제목"), ("brief", "새 brief")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (t, b): (String, String) =
+        rboard_core::sqlx::query_as("SELECT title, brief FROM book_nodes WHERE id=$1")
+            .bind(sec)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(t, "새 제목");
+    assert_eq!(b, "새 brief");
+
+    // 절 삭제
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/outline/node/{sec}/delete"),
+            &format!("/studio/{pid}/outline"),
+            &[],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_nodes WHERE id=$1")
+            .bind(sec)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(cnt, 0, "절 삭제됨");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn studio_group_member_enters_and_access_is_isolated() {
     let Some(app) = TestApp::spawn().await else { return };
     // 작가 그룹 회원 A (studio 권한 부여)

@@ -24,9 +24,10 @@
   <textarea name="topic" placeholder="예: 기억을 잃은 등대지기가 사라진 빛의 비밀을 좇는 이야기"></textarea>
   <label class="f">집필 모델 <span class="studio-help" title="스튜디오 전용 설정(AI 글쓰기 보조와 분리). 외부(품질)·로컬(비용)을 역할별로 섞을 수 있어요. 나중에 변경 가능.">?</span></label>
   <select name="model_preset">
-    <option value="mix">목차/요약=외부(품질) + 본문=로컬(비용) — 권장</option>
+    <option value="env">현재 서버의 AI 설정 사용 — 권장(이미 설정한 LLM 그대로)</option>
+    <option value="mix">목차/요약=외부(품질) + 본문=로컬(비용)</option>
     <option value="local">전부 로컬(Ollama)</option>
-    <option value="api">전부 외부 API</option>
+    <option value="api">전부 외부 API(Claude)</option>
   </select>
   <div style="margin-top:16px">
     <button type="submit" class="btn btn-primary">만들고 기획 시작 →</button>

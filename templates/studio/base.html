@@ -57,6 +57,8 @@
       <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 대시보드</a>
       <div class="ph">① 기획</div>
       <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 작품 기획</a>
+      <div class="ph">② 목차</div>
+      <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 목차 트리</a>
     </nav>
     {% else %}
     <nav class="studio-nav">

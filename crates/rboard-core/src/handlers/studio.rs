@@ -137,26 +137,38 @@ pub async fn create(
     .await?;
 
     // 역할별 기본 모델 설정 시드(D-070 §B). 키는 env 이름 참조(평문 저장 안 함).
-    // (provider, model, base_url, api_key_env)
-    let cfg: [(&str, &str, &str, &str, &str); 3] = match form.model_preset.as_str() {
-        "local" => [
-            ("planner", "openai_compat", "qwen2.5", "", ""),
-            ("writer", "openai_compat", "qwen2.5", "", ""),
-            ("summarizer", "openai_compat", "qwen2.5", "", ""),
+    // (role, provider, model, base_url, api_key_env)
+    let roles = ["planner", "writer", "summarizer"];
+    let cfg: Vec<(&str, String, String, String, String)> = match form.model_preset.as_str() {
+        "local" => roles
+            .iter()
+            .map(|r| (*r, "openai_compat".into(), "qwen2.5".into(), String::new(), String::new()))
+            .collect(),
+        "api" => roles
+            .iter()
+            .map(|r| (*r, "anthropic".into(), "claude-sonnet-4-6".into(), String::new(), "AI_API_KEY".into()))
+            .collect(),
+        "mix" => vec![
+            ("planner", "anthropic".into(), "claude-sonnet-4-6".into(), String::new(), "AI_API_KEY".into()),
+            ("writer", "openai_compat".into(), "qwen2.5-14b".into(), String::new(), String::new()),
+            ("summarizer", "openai_compat".into(), "qwen2.5-7b".into(), String::new(), String::new()),
         ],
-        "api" => [
-            ("planner", "anthropic", "claude-sonnet-4-6", "", "AI_API_KEY"),
-            ("writer", "anthropic", "claude-sonnet-4-6", "", "AI_API_KEY"),
-            ("summarizer", "anthropic", "claude-sonnet-4-6", "", "AI_API_KEY"),
-        ],
-        // 기본 'mix': 목차/요약은 외부(품질), 본문은 로컬(비용)
-        _ => [
-            ("planner", "anthropic", "claude-sonnet-4-6", "", "AI_API_KEY"),
-            ("writer", "openai_compat", "qwen2.5-14b", "", ""),
-            ("summarizer", "openai_compat", "qwen2.5-7b", "", ""),
-        ],
+        // 기본 'env': 현재 서버의 전역 AI 설정(D-064 AI_*)을 그대로 사용 — 이미 설정한 LLM 즉시 활용
+        _ => {
+            let provider = if std::env::var("AI_PROVIDER").unwrap_or_default().to_lowercase() == "anthropic" {
+                "anthropic"
+            } else {
+                "openai_compat"
+            };
+            let base = std::env::var("AI_BASE_URL").unwrap_or_default();
+            let model = std::env::var("AI_MODEL").unwrap_or_default();
+            roles
+                .iter()
+                .map(|r| (*r, provider.into(), model.clone(), base.clone(), "AI_API_KEY".into()))
+                .collect()
+        }
     };
-    for (role, provider, model, base_url, key_env) in cfg {
+    for (role, provider, model, base_url, key_env) in &cfg {
         let _ = sqlx::query(
             "INSERT INTO book_model_config (project_id, role, provider, model, base_url, api_key_env)
              VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id, role) DO NOTHING",
@@ -291,4 +303,266 @@ pub async fn plan_save(
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to(&format!("/studio/{id}/plan")))
+}
+
+// ── /studio/{id}/outline — 목차 ───────────────────────────────────
+#[derive(Serialize, sqlx::FromRow)]
+struct NodeRow {
+    id: i64,
+    parent_id: Option<i64>,
+    order_index: i64,
+    depth: i64,
+    kind: String,
+    title: String,
+    brief: String,
+    status: String,
+    char_count: i64,
+    target_chars: i64,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct ModelCfg {
+    pub provider: String,
+    pub model: String,
+    pub base_url: String,
+    pub api_key_env: String,
+    pub context_window: i64,
+    pub output_tokens: i64,
+    pub summary_budget: i64,
+    pub rag_k: i64,
+}
+
+/// 역할(planner|writer|summarizer)별 모델 설정. 없으면 보수적 기본값.
+pub async fn load_model_config(state: &AppState, project_id: i64, role: &str) -> Result<ModelCfg> {
+    let c = sqlx::query_as::<_, ModelCfg>(
+        "SELECT provider, model, base_url, api_key_env, context_window, output_tokens, summary_budget, rag_k
+         FROM book_model_config WHERE project_id=$1 AND role=$2",
+    )
+    .bind(project_id)
+    .bind(role)
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(c.unwrap_or(ModelCfg {
+        provider: "openai_compat".into(),
+        model: String::new(),
+        base_url: String::new(),
+        api_key_env: String::new(),
+        context_window: 32000,
+        output_tokens: 4000,
+        summary_budget: 8000,
+        rag_k: 4,
+    }))
+}
+
+pub async fn outline(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let nodes = sqlx::query_as::<_, NodeRow>(
+        "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars
+         FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("nodes", &nodes);
+    ctx.insert("studio_screen", "outline");
+    Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
+}
+
+#[derive(serde::Deserialize)]
+struct OutlineJson {
+    #[serde(default)]
+    chapters: Vec<OutlineChapter>,
+}
+#[derive(serde::Deserialize)]
+struct OutlineChapter {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    sections: Vec<OutlineSection>,
+}
+#[derive(serde::Deserialize)]
+struct OutlineSection {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    brief: String,
+}
+
+/// LLM 응답에서 코드펜스(```json …```)를 벗겨 순수 JSON만 남긴다.
+fn extract_json(s: &str) -> &str {
+    let t = s.trim();
+    let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
+    t.trim().trim_end_matches("```").trim()
+}
+
+/// POST /studio/{id}/outline/generate — 기획으로 목차 트리를 AI 생성(기존 목차 교체).
+pub async fn outline_generate(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio"));
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio"));
+    }
+    let cfg = load_model_config(&state, id, "planner").await?;
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    if !writer.is_enabled() {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
+    }
+    let target_sections = (project.target_chars / 2000).clamp(6, 80);
+    let system = "당신은 전문 편집자입니다. 주어진 기획으로 책의 목차(장/절)를 설계합니다. \
+                  반드시 JSON만 출력하세요(설명·코드펜스 금지)."
+        .to_string();
+    let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
+    let prompt = format!(
+        "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n\n\
+         약 {} 개의 '절'로 구성된 목차를 아래 JSON 스키마로 작성:\n\
+         {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
+        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, target_sections
+    );
+    let text = match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("[studio] 목차 생성 실패(project {id}): {e}");
+            return Ok(Redirect::to(&format!("/studio/{id}/outline?err=gen")));
+        }
+    };
+    let parsed: OutlineJson = match serde_json::from_str(extract_json(&text)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[studio] 목차 JSON 파싱 실패(project {id}): {e}");
+            return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
+        }
+    };
+    let total: i64 = parsed.chapters.iter().map(|c| c.sections.len() as i64).sum();
+    let per = if total > 0 { (project.target_chars / total).max(500) } else { 2000 };
+
+    // 기존 목차 교체
+    sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    let mut oi = 0i64;
+    for ch in parsed.chapters {
+        let chap_id: i64 = sqlx::query_scalar(
+            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
+             VALUES ($1, NULL, $2, 0, 'chapter', $3) RETURNING id",
+        )
+        .bind(id)
+        .bind(oi)
+        .bind(ch.title.trim())
+        .fetch_one(&state.pool)
+        .await?;
+        oi += 1;
+        for se in ch.sections {
+            sqlx::query(
+                "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, brief, target_chars, status)
+                 VALUES ($1,$2,$3,1,'section',$4,$5,$6,'pending')",
+            )
+            .bind(id)
+            .bind(chap_id)
+            .bind(oi)
+            .bind(se.title.trim())
+            .bind(se.brief.trim())
+            .bind(per)
+            .execute(&state.pool)
+            .await?;
+            oi += 1;
+        }
+    }
+    sqlx::query("UPDATE book_projects SET status='outlined' WHERE id=$1 AND status='planning'")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+#[derive(Deserialize)]
+pub struct NodeEdit {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub brief: String,
+}
+
+/// POST /studio/{id}/outline/node/{nid} — 절/장 제목·brief 수정.
+pub async fn node_update(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<NodeEdit>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("UPDATE book_nodes SET title=$3, brief=$4 WHERE id=$2 AND project_id=$1")
+                    .bind(id)
+                    .bind(nid)
+                    .bind(form.title.trim())
+                    .bind(form.brief.trim())
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+/// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).
+pub async fn node_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
+                    .bind(id)
+                    .bind(nid)
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_json_strips_code_fence() {
+        assert_eq!(extract_json("```json\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(extract_json("```\n{\"a\":1}\n```"), "{\"a\":1}");
+        assert_eq!(extract_json("  {\"a\":1}  "), "{\"a\":1}");
+    }
+
+    #[test]
+    fn parse_outline_json_shape() {
+        let j = r#"{"chapters":[{"title":"1장","sections":[{"title":"1절","brief":"핵심"},{"title":"2절"}]}]}"#;
+        let p: OutlineJson = serde_json::from_str(j).unwrap();
+        assert_eq!(p.chapters.len(), 1);
+        assert_eq!(p.chapters[0].sections.len(), 2);
+        assert_eq!(p.chapters[0].sections[0].brief, "핵심");
+        assert_eq!(p.chapters[0].sections[1].brief, ""); // brief 누락도 허용
+    }
 }
