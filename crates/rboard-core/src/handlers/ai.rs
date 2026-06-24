@@ -36,6 +36,10 @@ pub struct AssistForm {
     /// 길이 프리셋: ""(기본) | short | medium | long
     #[serde(default)]
     pub length: String,
+    /// 커스텀 생성 토큰 상한. 있으면 길이 프리셋보다 우선(안전 범위로 clamp).
+    /// compose 작성기의 "커스텀" 길이에서 지정한다.
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
 }
 
 /// 말투/길이 프리셋 → 한국어 스타일 지시 문구.
@@ -68,6 +72,18 @@ fn max_tokens_for(length: &str) -> u32 {
         "short" => 800,
         "long" => 4096,
         _ => 2000, // ""(기본) · medium
+    }
+}
+
+/// 토큰 상한 안전 범위 — 모델/비용 폭주 방지(커스텀 입력도 이 안으로 clamp).
+const MIN_MAX_TOKENS: u32 = 200;
+const MAX_MAX_TOKENS: u32 = 8192;
+
+/// 이 요청의 실효 생성 토큰 상한. 커스텀 값이 있으면 안전 범위로 clamp, 없으면 길이 프리셋.
+fn effective_max_tokens(form: &AssistForm) -> u32 {
+    match form.max_tokens {
+        Some(n) => n.clamp(MIN_MAX_TOKENS, MAX_MAX_TOKENS),
+        None => max_tokens_for(&form.length),
     }
 }
 
@@ -176,7 +192,7 @@ pub async fn assist(
         synthesize_long(&state, &form).await
     } else {
         let (system, prompt) = build_prompt(&form);
-        state.ai.generate(&system, &prompt, max_tokens_for(&form.length)).await
+        state.ai.generate(&system, &prompt, effective_max_tokens(&form)).await
     };
     match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
@@ -227,9 +243,10 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
         instruction: form.instruction.clone(),
         tone: form.tone.clone(),
         length: form.length.clone(),
+        max_tokens: form.max_tokens,
     };
     let (sys2, prompt2) = build_prompt(&final_form);
-    state.ai.generate(&sys2, &prompt2, max_tokens_for(&form.length)).await
+    state.ai.generate(&sys2, &prompt2, effective_max_tokens(form)).await
 }
 
 // ── 묶음 작성기 /admin/compose (D-064 Step 1) ──────────────────────
@@ -537,6 +554,7 @@ mod tests {
             instruction: instruction.into(),
             tone: String::new(),
             length: String::new(),
+            max_tokens: None,
         }
     }
 
@@ -571,6 +589,20 @@ mod tests {
         assert!(max_tokens_for("") > max_tokens_for("short"));
         assert!(max_tokens_for("") >= 1500, "기본 토큰 상한이 충분히 커야 함");
         assert_eq!(max_tokens_for("medium"), max_tokens_for(""), "medium은 기본과 동일");
+    }
+
+    #[test]
+    fn custom_max_tokens_overrides_preset_and_clamps() {
+        let mut f = form("synthesize", "x", "");
+        f.length = "short".into(); // 프리셋은 800이지만
+        f.max_tokens = Some(6000); // 커스텀이 우선
+        assert_eq!(effective_max_tokens(&f), 6000);
+        f.max_tokens = Some(999_999); // 상한 clamp
+        assert_eq!(effective_max_tokens(&f), MAX_MAX_TOKENS);
+        f.max_tokens = Some(1); // 하한 clamp
+        assert_eq!(effective_max_tokens(&f), MIN_MAX_TOKENS);
+        f.max_tokens = None; // 없으면 프리셋
+        assert_eq!(effective_max_tokens(&f), max_tokens_for("short"));
     }
 
     #[test]

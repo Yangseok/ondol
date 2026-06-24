@@ -14,7 +14,10 @@
 <div class="form-block">
   <div class="field">
     <label>사내 글 검색 <small>공개 게시글·위키 (2글자 이상)</small></label>
-    <input type="text" id="src-search" placeholder="제목/내용 검색 후 Enter">
+    <div class="src-search-row" style="display:flex;gap:8px;align-items:center">
+      <input type="text" id="src-search" placeholder="제목/내용으로 검색" style="flex:1">
+      <button type="button" class="btn" id="src-search-btn" onclick="runSearch()">검색</button>
+    </div>
   </div>
   <div id="src-results" class="src-results"></div>
 </div>
@@ -37,13 +40,17 @@
         <option value="blog">블로그체</option>
       </select>
     </label>
-    <label>길이 <small>긴 글이 잘리면 "길게"</small>
-      <select id="bundle-length">
-        <option value="">기본</option>
-        <option value="short">짧게</option>
-        <option value="medium">보통</option>
-        <option value="long">길게</option>
-      </select>
+    <label>길이/분량 <small>프리셋 선택 또는 토큰 직접 입력</small>
+      <span class="len-presets" role="group" style="display:inline-flex;gap:4px">
+        <button type="button" class="btn btn-sm len-preset" data-len="short" data-tok="800">짧게</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="medium" data-tok="2000">기본</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="long" data-tok="4096">길게</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="" data-custom="1">커스텀</button>
+      </span>
+    </label>
+    <label class="len-token">토큰
+      <input type="number" id="bundle-tokens" min="200" max="8192" step="100" value="2000" style="width:7em">
+      <small id="tok-hint" class="muted"></small>
     </label>
   </div>
   <p><button type="button" class="btn btn-primary" onclick="synthesize()">묶어서 초안 생성</button> <span id="syn-status" class="muted"></span></p>
@@ -73,17 +80,49 @@
 
 <script>
 const CSRF = "{{ csrf_token }}";
-async function aiAssist(task, context, instruction, tone, length){
-  const body = new URLSearchParams({csrf_token: CSRF, task: task, context: context||"", instruction: instruction||"", tone: tone||"", length: length||""});
+async function aiAssist(task, context, instruction, tone, length, maxTokens){
+  const params = {csrf_token: CSRF, task: task, context: context||"", instruction: instruction||"", tone: tone||"", length: length||""};
+  if(maxTokens) params.max_tokens = maxTokens;
+  const body = new URLSearchParams(params);
   const res = await fetch("/ai/assist", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body: body});
   let data = {};
   try { data = await res.json(); } catch(e) {}
   if(!res.ok) throw new Error(data.error || ("요청 실패(" + res.status + ")"));
   return data.text || "";
 }
+
+// ── 길이/토큰 선택 ─────────────────────────────────────────────
+// 프리셋(짧게/기본/길게)은 토큰값을 채우고 length 프리셋 문자열을 보낸다.
+// 토큰을 직접 바꾸면 '커스텀'(length="")으로 전환 — 토큰만 백엔드에 전달된다.
+let bundleLength = "medium";
+const tokenInput = document.getElementById("bundle-tokens");
+function tokHint(tok){
+  const lo = Math.round(tok * 0.75 / 50) * 50, hi = Math.round(tok * 1.2 / 50) * 50;
+  return "≈ 약 " + lo.toLocaleString() + "~" + hi.toLocaleString() + "자";
+}
+function refreshTokHint(){ document.getElementById("tok-hint").textContent = tokHint(parseInt(tokenInput.value, 10) || 0); }
+function setActivePreset(btn){
+  document.querySelectorAll(".len-preset").forEach(function(b){ b.classList.toggle("btn-primary", b === btn); });
+}
+document.querySelectorAll(".len-preset").forEach(function(btn){
+  btn.onclick = function(){
+    setActivePreset(btn);
+    if(btn.dataset.custom){ bundleLength = ""; tokenInput.focus(); }
+    else { bundleLength = btn.dataset.len; tokenInput.value = btn.dataset.tok; refreshTokHint(); }
+  };
+});
+tokenInput.addEventListener("input", function(){
+  // 토큰 직접 변경 → 커스텀으로
+  bundleLength = "";
+  setActivePreset(document.querySelector('.len-preset[data-custom]'));
+  refreshTokHint();
+});
+// 초기 상태: '기본' 활성
+setActivePreset(document.querySelector('.len-preset[data-len="medium"]'));
+refreshTokHint();
 let srcCount = 0;
 // src = {title, url, text} (사내 글) 또는 undefined(빈 소스)
-function addSource(src){
+function addSource(src, prepend){
   srcCount++;
   const n = srcCount;
   const div = document.createElement("div");
@@ -101,7 +140,11 @@ function addSource(src){
     div.querySelector(".src-input").value = src.text || "";
     if(src.url){ div.dataset.title = src.title; div.dataset.url = src.url; }
   }
-  document.getElementById("sources").appendChild(div);
+  const container = document.getElementById("sources");
+  // 검색으로 불러온 소스는 맨 위에 추가(스크롤 없이 바로 보이도록).
+  if(prepend && container.firstChild){ container.insertBefore(div, container.firstChild); }
+  else { container.appendChild(div); }
+  if(prepend){ div.scrollIntoView({behavior:"smooth", block:"nearest"}); }
   div.querySelector('[data-act=del]').onclick = function(){ div.remove(); };
   div.querySelector('[data-act=sum]').onclick = async function(){
     const input = div.querySelector(".src-input").value.trim();
@@ -116,11 +159,9 @@ function addSource(src){
   };
 }
 
-// 사내 글 검색
+// 사내 글 검색 — 검색 버튼(runSearch) 또는 Enter로 실행.
 const searchBox = document.getElementById("src-search");
-searchBox.addEventListener("keydown", async function(e){
-  if(e.key !== "Enter") return;
-  e.preventDefault();
+async function runSearch(){
   const q = searchBox.value.trim();
   const box = document.getElementById("src-results");
   if(q.length < 2){ box.textContent = "2글자 이상 입력하세요"; return; }
@@ -138,13 +179,14 @@ searchBox.addEventListener("keydown", async function(e){
       box.appendChild(b);
     });
   } catch(e){ box.textContent = "검색 실패"; }
-});
+}
+searchBox.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); runSearch(); } });
 async function loadSource(type, id){
   try {
     const res = await fetch("/admin/compose/source?type=" + type + "&id=" + encodeURIComponent(id));
     const data = await res.json();
     if(!res.ok){ alert(data.error || "불러오기 실패"); return; }
-    addSource({title: data.title, url: data.url, text: data.text});
+    addSource({title: data.title, url: data.url, text: data.text}, true); // 맨 위에 추가
   } catch(e){ alert("불러오기 실패"); }
 }
 
@@ -162,8 +204,8 @@ async function synthesize(){
     const joined = blocks.map((s,i) => "[" + (i+1) + "] " + s).join("\n\n");
     const ins = document.getElementById("bundle-ins").value.trim();
     const tone = document.getElementById("bundle-tone").value;
-    const length = document.getElementById("bundle-length").value;
-    document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins, tone, length);
+    const maxTokens = parseInt(tokenInput.value, 10) || 0;
+    document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins, tone, bundleLength, maxTokens);
     status.textContent = "완료 — 아래에서 검토하세요";
   } catch(e){ status.textContent = e.message; }
 }
