@@ -28,6 +28,7 @@ pub mod error;
 pub mod handlers;
 pub mod infrastructure;
 pub mod mail;
+pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
 pub mod permissions;
@@ -287,6 +288,19 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
             interval.tick().await;
             if let Err(e) = file_jobs::process_queue(&filejob_state).await {
                 eprintln!("[file-jobs] 오류: {e}");
+            }
+        }
+    });
+
+    // 저작 스튜디오 집필 워커 (D-070): 10초 주기로 pending 섹션을 순차 생성(LLM).
+    // advisory lock으로 1개 인스턴스만, paused 프로젝트는 건너뜀, heartbeat reclaim.
+    let book_state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+        loop {
+            interval.tick().await;
+            if let Err(e) = book::process_queue(&book_state).await {
+                eprintln!("[book] 워커 오류: {e}");
             }
         }
     });
@@ -736,6 +750,8 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/outline/generate", post(handlers::studio::outline_generate))
         .route("/studio/{id}/outline/node/{nid}", post(handlers::studio::node_update))
         .route("/studio/{id}/outline/node/{nid}/delete", post(handlers::studio::node_delete))
+        .route("/studio/{id}/write/start", post(handlers::studio::write_start))
+        .route("/studio/{id}/write/{action}", post(handlers::studio::write_pause))
         // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
         .route("/admin/uploads", get(handlers::files::page))
         .route("/admin/uploads/editor/{id}/delete", post(handlers::files::editor_delete))

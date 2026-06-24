@@ -333,7 +333,12 @@ pub struct ModelCfg {
 }
 
 /// 역할(planner|writer|summarizer)별 모델 설정. 없으면 보수적 기본값.
-pub async fn load_model_config(state: &AppState, project_id: i64, role: &str) -> Result<ModelCfg> {
+/// sqlx 오류 타입을 노출해 핸들러(AppError)·워커(anyhow) 양쪽에서 `?`가 통하게 한다.
+pub async fn load_model_config(
+    state: &AppState,
+    project_id: i64,
+    role: &str,
+) -> std::result::Result<ModelCfg, sqlx::Error> {
     let c = sqlx::query_as::<_, ModelCfg>(
         "SELECT provider, model, base_url, api_key_env, context_window, output_tokens, summary_budget, rag_k
          FROM book_model_config WHERE project_id=$1 AND role=$2",
@@ -523,6 +528,44 @@ pub async fn node_update(
         }
     }
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+// ── /studio/{id}/write — 집필 제어 ────────────────────────────────
+/// POST /studio/{id}/write/start — 미작성/stale 섹션을 잡큐에 적재(백그라운드 워커가 처리).
+pub async fn write_start(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                crate::book::enqueue_sections(&state.pool, id).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}")))
+}
+
+/// POST /studio/{id}/write/pause|resume — 집필 일시정지/재개(워커가 paused 프로젝트는 건너뜀).
+pub async fn write_pause(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, action)): Path<(i64, String)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                let paused = action == "pause";
+                sqlx::query("UPDATE book_projects SET paused=$2 WHERE id=$1")
+                    .bind(id)
+                    .bind(paused)
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}")))
 }
 
 /// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).

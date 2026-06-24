@@ -169,6 +169,75 @@ async fn outline_manual_edit_and_delete() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_start_enqueues_sections() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "집필QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // 장 + 섹션 2개(pending) 삽입
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    for (oi, t) in [(1, "1절"), (2, "2절")] {
+        rboard_core::sqlx::query(
+            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, status) VALUES ($1,$2,$3,1,'section',$4,'pending')",
+        )
+        .bind(pid)
+        .bind(chap)
+        .bind(oi as i64)
+        .bind(t)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    let res = app
+        .post_form(&admin.client, &format!("/studio/{pid}/write/start"), &format!("/studio/{pid}/outline"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 섹션 2개가 잡큐에 적재되고 프로젝트는 writing
+    let (jobs,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND kind='section' AND status='pending'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 2, "섹션 2건 잡 적재");
+    let (st, paused): (String, bool) =
+        rboard_core::sqlx::query_as("SELECT status, paused FROM book_projects WHERE id=$1")
+            .bind(pid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(st, "writing");
+    assert!(!paused);
+
+    // 일시정지 토글
+    let res = app
+        .post_form(&admin.client, &format!("/studio/{pid}/write/pause"), &format!("/studio/{pid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (paused,): (bool,) = rboard_core::sqlx::query_as("SELECT paused FROM book_projects WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(paused, "일시정지 반영");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn studio_group_member_enters_and_access_is_isolated() {
     let Some(app) = TestApp::spawn().await else { return };
     // 작가 그룹 회원 A (studio 권한 부여)

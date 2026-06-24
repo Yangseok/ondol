@@ -24,7 +24,14 @@
   <p class="desc">목차가 비어 있습니다. 목차를 생성하면 집필을 시작할 수 있습니다.</p>
   <a href="/studio/{{ project.id }}/plan" class="btn">기획 보기</a>
   {% else %}
-  <p class="desc">집필이 진행 중입니다.</p>
+  <p class="desc">집필이 진행 중입니다. 백그라운드 워커가 절을 차례로 채웁니다(이 페이지를 새로고침해 진행률을 확인하세요).</p>
+  <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">▶ 이어가기</button></form>
+  {% if project.paused %}
+  <form method="post" action="/studio/{{ project.id }}/write/resume" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">▶ 재개</button></form>
+  {% else %}
+  <form method="post" action="/studio/{{ project.id }}/write/pause" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">⏸ 일시정지</button></form>
+  {% endif %}
+  <a href="/studio/{{ project.id }}/outline" class="btn">목차·본문 보기</a>
   {% endif %}
 </div>
 {% endblock studio %}
