@@ -320,7 +320,7 @@ struct NodeRow {
     target_chars: i64,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(sqlx::FromRow, Serialize)]
 pub struct ModelCfg {
     pub provider: String,
     pub model: String,
@@ -359,10 +359,17 @@ pub async fn load_model_config(
     }))
 }
 
+#[derive(Deserialize)]
+pub struct OutlineQuery {
+    #[serde(default)]
+    pub err: Option<String>,
+}
+
 pub async fn outline(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<OutlineQuery>,
 ) -> Result<Response> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -373,6 +380,13 @@ pub async fn outline(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio").into_response());
     }
+    // 목차 생성 실패 사유를 사람이 읽을 수 있는 안내로.
+    let err_msg = match q.err.as_deref() {
+        Some("ai") => Some("AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 모델을 지정하세요."),
+        Some("gen") => Some("AI 모델 호출에 실패했습니다(서버 연결/모델명 확인). ⚙️ 모델·컨텍스트 설정에서 제공자·모델·주소를 점검하세요. 로컬 모델이면 해당 서버(예: Ollama)가 실행 중인지 확인하세요."),
+        Some("parse") => Some("AI가 올바른 형식의 목차를 내놓지 못했습니다. 다시 시도하거나 더 큰 모델을 사용하세요."),
+        _ => None,
+    };
     let nodes = sqlx::query_as::<_, NodeRow>(
         "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars
          FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
@@ -383,6 +397,7 @@ pub async fn outline(
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
+    ctx.insert("err_msg", &err_msg);
     ctx.insert("studio_screen", "outline");
     Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
 }
@@ -528,6 +543,113 @@ pub async fn node_update(
         }
     }
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+// ── /studio/{id}/settings — 모델·컨텍스트 설정 ────────────────────
+pub async fn settings(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let planner = load_model_config(&state, id, "planner").await?;
+    let writer = load_model_config(&state, id, "writer").await?;
+    let summarizer = load_model_config(&state, id, "summarizer").await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("planner", &planner);
+    ctx.insert("writer", &writer);
+    ctx.insert("summarizer", &summarizer);
+    ctx.insert("ai_enabled", &state.ai.is_enabled());
+    ctx.insert("env_provider", &std::env::var("AI_PROVIDER").unwrap_or_default());
+    ctx.insert("env_model", &std::env::var("AI_MODEL").unwrap_or_default());
+    ctx.insert("studio_screen", "settings");
+    Ok(render(&state, "studio/settings.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct SettingsForm {
+    #[serde(default)]
+    planner_provider: String,
+    #[serde(default)]
+    planner_model: String,
+    #[serde(default)]
+    planner_base_url: String,
+    #[serde(default)]
+    planner_key: String,
+    #[serde(default)]
+    writer_provider: String,
+    #[serde(default)]
+    writer_model: String,
+    #[serde(default)]
+    writer_base_url: String,
+    #[serde(default)]
+    writer_key: String,
+    #[serde(default)]
+    summarizer_provider: String,
+    #[serde(default)]
+    summarizer_model: String,
+    #[serde(default)]
+    summarizer_base_url: String,
+    #[serde(default)]
+    summarizer_key: String,
+    #[serde(default)]
+    context_window: Option<i64>,
+    #[serde(default)]
+    output_tokens: Option<i64>,
+}
+
+pub async fn settings_save(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<SettingsForm>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio"));
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio"));
+    }
+    let norm = |p: &str| if p == "anthropic" { "anthropic" } else { "openai_compat" }.to_string();
+    let cw = form.context_window.unwrap_or(32000).clamp(2000, 200_000);
+    let ot = form.output_tokens.unwrap_or(4000).clamp(500, 16000);
+    let rows = [
+        ("planner", &form.planner_provider, &form.planner_model, &form.planner_base_url, &form.planner_key),
+        ("writer", &form.writer_provider, &form.writer_model, &form.writer_base_url, &form.writer_key),
+        ("summarizer", &form.summarizer_provider, &form.summarizer_model, &form.summarizer_base_url, &form.summarizer_key),
+    ];
+    for (role, provider, model, base_url, key) in rows {
+        sqlx::query(
+            "INSERT INTO book_model_config (project_id, role, provider, model, base_url, api_key_env, context_window, output_tokens)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (project_id, role) DO UPDATE SET
+               provider=EXCLUDED.provider, model=EXCLUDED.model, base_url=EXCLUDED.base_url,
+               api_key_env=EXCLUDED.api_key_env, context_window=EXCLUDED.context_window, output_tokens=EXCLUDED.output_tokens",
+        )
+        .bind(id)
+        .bind(role)
+        .bind(norm(provider.trim()))
+        .bind(model.trim())
+        .bind(base_url.trim())
+        .bind(key.trim())
+        .bind(cw)
+        .bind(ot)
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/settings")))
 }
 
 // ── /studio/{id}/publish — 발행 ───────────────────────────────────

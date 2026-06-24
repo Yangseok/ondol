@@ -4,7 +4,12 @@
 <h1>목차</h1>
 <p class="desc">각 절의 <b>brief(다룰 핵심)</b>가 부실하면 본문이 산으로 갑니다. AI로 생성한 뒤 다듬으세요.</p>
 
-{% if request_err %}{% endif %}
+{% if err_msg %}
+<div class="card" style="border-color:#fca5a5;background:#fff5f5">
+  ⚠️ {{ err_msg }}
+  <a href="/studio/{{ project.id }}/settings" class="btn btn-sm" style="margin-left:8px">⚙️ 모델 설정 열기</a>
+</div>
+{% endif %}
 
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/outline/generate" style="display:inline"

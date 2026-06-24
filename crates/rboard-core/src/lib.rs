@@ -757,6 +757,10 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/node/{nid}/regenerate", post(handlers::studio::node_regenerate))
         .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))
         .route("/studio/{id}/node/{nid}/revert/{rev}", post(handlers::studio::node_revert))
+        .route(
+            "/studio/{id}/settings",
+            get(handlers::studio::settings).post(handlers::studio::settings_save),
+        )
         .route("/studio/{id}/publish", get(handlers::studio::publish))
         .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
         .route("/studio/{id}/export/markdown", get(handlers::studio::export_markdown))

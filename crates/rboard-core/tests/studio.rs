@@ -297,6 +297,47 @@ async fn node_review_edit_stale_approve_revert() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_settings_save() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "모델설정QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // 설정 화면 200
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/settings")).await.status(), 200);
+    // writer를 anthropic/claude로 변경 + 토큰
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/settings"),
+            &format!("/studio/{pid}/settings"),
+            &[
+                ("planner_provider", "openai_compat"), ("planner_model", "qwen2.5"),
+                ("writer_provider", "anthropic"), ("writer_model", "claude-sonnet-4-6"), ("writer_key", "AI_API_KEY"),
+                ("summarizer_provider", "openai_compat"), ("summarizer_model", "qwen2.5"),
+                ("context_window", "64000"), ("output_tokens", "5000"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (prov, model, ot): (String, String, i64) = rboard_core::sqlx::query_as(
+        "SELECT provider, model, output_tokens FROM book_model_config WHERE project_id=$1 AND role='writer'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(prov, "anthropic");
+    assert_eq!(model, "claude-sonnet-4-6");
+    assert_eq!(ot, 5000);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn publish_markdown_and_board() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;

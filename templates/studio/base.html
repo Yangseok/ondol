@@ -6,8 +6,9 @@
 {% block footer %}{% endblock footer %}
 {% block content %}
 <style>
-  .studio-wrap{width:100vw;margin-left:calc(50% - 50vw)}
-  .studio-app{display:grid;grid-template-columns:240px 1fr;min-height:78vh}
+  /* main.container(14px 상하 패딩·5px 하단 마진)를 상쇄해 풀블리드·풀하이트로 */
+  .studio-wrap{width:100vw;margin-left:calc(50% - 50vw);margin-top:-15px;margin-bottom:-20px}
+  .studio-app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
   .studio-side{background:var(--c-admin-band,#17171c);color:#cbd5e1;padding:18px 14px}
   .studio-brand{color:#fff;font-weight:700;font-size:15px;margin-bottom:12px}
   .studio-proj{background:rgba(255,255,255,.08);border-radius:8px;padding:8px 10px;font-size:12px;color:#e2e8f0;margin-bottom:12px}
@@ -34,7 +35,15 @@
   .studio-form select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:32px;
     background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
     background-repeat:no-repeat;background-position:right 11px center}
-  .studio-help{display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
+  /* 도움말 ? — 호버/포커스 시 title 내용을 즉시 커스텀 툴팁으로 표시(브라우저 기본 툴팁 지연 회피) */
+  .studio-help{position:relative;display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
+  .studio-help:hover::after,.studio-help:focus::after{
+    content:attr(title);position:absolute;left:50%;bottom:150%;transform:translateX(-50%);
+    background:#1f2430;color:#fff;padding:7px 10px;border-radius:7px;font-size:12px;font-weight:400;
+    line-height:1.5;width:230px;white-space:normal;text-align:left;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
+  .studio-help:hover::before,.studio-help:focus::before{
+    content:"";position:absolute;left:50%;bottom:150%;transform:translateX(-50%) translateY(6px);
+    border:5px solid transparent;border-top-color:#1f2430;z-index:60}
   .studio-cols{display:flex;gap:16px;flex-wrap:wrap}.studio-cols > div{flex:1;min-width:240px}
   @media(max-width:768px){
     .studio-app{grid-template-columns:1fr}
@@ -61,6 +70,8 @@
       <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 목차 · 본문</a>
       <div class="ph">④ 발행</div>
       <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 발행</a>
+      <div class="ph">설정</div>
+      <a href="/studio/{{ project.id }}/settings" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ 모델·컨텍스트</a>
     </nav>
     {% else %}
     <nav class="studio-nav">
