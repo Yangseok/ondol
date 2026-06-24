@@ -238,6 +238,65 @@ async fn write_start_enqueues_sections() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn node_review_edit_stale_approve_revert() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "검토QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for oi in 1..=3i64 {
+        let nid: i64 = rboard_core::sqlx::query_scalar(
+            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, content, char_count, status)
+             VALUES ($1,$2,$3,1,'section',$4,$5,$6,'drafted') RETURNING id",
+        )
+        .bind(pid).bind(chap).bind(oi).bind(format!("{oi}절")).bind(format!("원본{oi}")).bind(3i64)
+        .fetch_one(&app.pool).await.unwrap();
+        rboard_core::sqlx::query("INSERT INTO book_node_revisions (node_id, content, source, reason) VALUES ($1,$2,'ai','집필')")
+            .bind(nid).bind(format!("원본{oi}")).execute(&app.pool).await.unwrap();
+        ids.push(nid);
+    }
+    let (n1, n3) = (ids[0], ids[2]);
+
+    // 절1 직접 수정 → content 반영 + human 버전 + 하류 stale
+    let res = app
+        .post_form(&admin.client, &format!("/studio/{pid}/node/{n1}/edit"), &format!("/studio/{pid}/node/{n1}"), &[("content", "수정된 1절 본문")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (c, st): (String, String) =
+        rboard_core::sqlx::query_as("SELECT content, status FROM book_nodes WHERE id=$1").bind(n1).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(c, "수정된 1절 본문");
+    assert_eq!(st, "drafted");
+    let (humans,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_node_revisions WHERE node_id=$1 AND source='human'").bind(n1).fetch_one(&app.pool).await.unwrap();
+    assert!(humans >= 1, "직접 수정 버전 기록");
+    let (s2,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_nodes WHERE id=$1").bind(ids[1]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(s2, "stale", "하류 절 stale 표시");
+
+    // 절3 승인
+    app.post_form(&admin.client, &format!("/studio/{pid}/node/{n3}/approve"), &format!("/studio/{pid}/node/{n3}"), &[]).await;
+    let (s3,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_nodes WHERE id=$1").bind(n3).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(s3, "approved");
+
+    // 절1을 초기 AI 버전으로 되돌리기
+    let ai_rev: i64 = rboard_core::sqlx::query_scalar("SELECT id FROM book_node_revisions WHERE node_id=$1 AND source='ai' ORDER BY id LIMIT 1").bind(n1).fetch_one(&app.pool).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/node/{n1}/revert/{ai_rev}"), &format!("/studio/{pid}/node/{n1}"), &[]).await;
+    let (rc,): (String,) = rboard_core::sqlx::query_as("SELECT content FROM book_nodes WHERE id=$1").bind(n1).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(rc, "원본1", "되돌리기로 옛 버전 복원");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn studio_group_member_enters_and_access_is_isolated() {
     let Some(app) = TestApp::spawn().await else { return };
     // 작가 그룹 회원 A (studio 권한 부여)

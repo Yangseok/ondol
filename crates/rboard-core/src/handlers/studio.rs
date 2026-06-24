@@ -530,6 +530,205 @@ pub async fn node_update(
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
+// ── /studio/{id}/node/{nid} — 섹션 검토·버전·파급 ─────────────────
+#[derive(Serialize, sqlx::FromRow)]
+struct NodeView {
+    id: i64,
+    title: String,
+    brief: String,
+    content: String,
+    summary: String,
+    status: String,
+    char_count: i64,
+    target_chars: i64,
+    order_index: i64,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct RevRow {
+    id: i64,
+    source: String,
+    reason: String,
+    chars: i64,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// 절 수정/재생성 시 그 이후(하류) 완료 섹션을 stale 표시(본문은 보존, 자동 재생성 안 함 §C).
+async fn mark_downstream_stale(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    order_index: i64,
+) -> std::result::Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE book_nodes SET status='stale'
+         WHERE project_id=$1 AND kind='section' AND order_index > $2 AND status IN ('drafted','approved')",
+    )
+    .bind(project_id)
+    .bind(order_index)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub async fn node_view(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let node = sqlx::query_as::<_, NodeView>(
+        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index
+         FROM book_nodes WHERE id=$1 AND project_id=$2",
+    )
+    .bind(nid)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(node) = node else {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline")).into_response());
+    };
+    let revs = sqlx::query_as::<_, RevRow>(
+        "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
+         FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC",
+    )
+    .bind(nid)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("node", &node);
+    ctx.insert("revs", &revs);
+    ctx.insert("studio_screen", "node");
+    Ok(render(&state, "studio/node.html", &ctx)?.into_response())
+}
+
+/// 섹션 order_index 조회(파급 처리용). 없으면 None.
+async fn node_order(state: &AppState, id: i64, nid: i64) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar("SELECT order_index FROM book_nodes WHERE id=$1 AND project_id=$2")
+        .bind(nid)
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?)
+}
+
+#[derive(Deserialize)]
+pub struct NodeContent {
+    #[serde(default)]
+    pub content: String,
+}
+
+/// POST .../edit — 사람이 본문 직접 수정. 버전 보관 + 하류 stale.
+pub async fn node_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<NodeContent>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                if let Some(oi) = node_order(&state, id, nid).await? {
+                    let content = form.content.trim();
+                    let cc = content.chars().count() as i64;
+                    sqlx::query("UPDATE book_nodes SET content=$3, char_count=$4, status='drafted', updated_at=now() WHERE id=$2 AND project_id=$1")
+                        .bind(id).bind(nid).bind(content).bind(cc)
+                        .execute(&state.pool).await?;
+                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, source, reason) VALUES ($1,$2,'human','직접 수정')")
+                        .bind(nid).bind(content)
+                        .execute(&state.pool).await?;
+                    mark_downstream_stale(&state.pool, id, oi).await?;
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+}
+
+/// POST .../regenerate — 이 절만 다시 집필(잡 적재). 하류 stale.
+pub async fn node_regenerate(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                if let Some(oi) = node_order(&state, id, nid).await? {
+                    sqlx::query("UPDATE book_nodes SET status='pending' WHERE id=$1 AND project_id=$2")
+                        .bind(nid).bind(id).execute(&state.pool).await?;
+                    // 중복 잡 방지
+                    sqlx::query(
+                        "INSERT INTO book_jobs (project_id, node_id, kind)
+                         SELECT $1,$2,'section' WHERE NOT EXISTS
+                         (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))",
+                    )
+                    .bind(id).bind(nid).execute(&state.pool).await?;
+                    mark_downstream_stale(&state.pool, id, oi).await?;
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+}
+
+/// POST .../approve — 검토 완료(approved).
+pub async fn node_approve(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("UPDATE book_nodes SET status='approved' WHERE id=$1 AND project_id=$2 AND content<>''")
+                    .bind(nid).bind(id).execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+}
+
+/// POST .../revert/{rev} — 지정 버전으로 되돌리기(새 버전으로 기록). 하류 stale.
+pub async fn node_revert(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid, rev)): Path<(i64, i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                let old: Option<(String, String)> = sqlx::query_as(
+                    "SELECT content, summary FROM book_node_revisions WHERE id=$1 AND node_id=$2",
+                )
+                .bind(rev)
+                .bind(nid)
+                .fetch_optional(&state.pool)
+                .await?;
+                if let Some((content, summary)) = old {
+                    let cc = content.chars().count() as i64;
+                    sqlx::query("UPDATE book_nodes SET content=$3, summary=$4, char_count=$5, status='drafted', updated_at=now() WHERE id=$2 AND project_id=$1")
+                        .bind(id).bind(nid).bind(&content).bind(&summary).bind(cc)
+                        .execute(&state.pool).await?;
+                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'human','되돌리기')")
+                        .bind(nid).bind(&content).bind(&summary)
+                        .execute(&state.pool).await?;
+                    if let Some(oi) = node_order(&state, id, nid).await? {
+                        mark_downstream_stale(&state.pool, id, oi).await?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+}
+
 // ── /studio/{id}/write — 집필 제어 ────────────────────────────────
 /// POST /studio/{id}/write/start — 미작성/stale 섹션을 잡큐에 적재(백그라운드 워커가 처리).
 pub async fn write_start(
