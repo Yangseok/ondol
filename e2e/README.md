@@ -96,9 +96,10 @@ tests/
   webhook-ssrf.spec.ts     웹훅 등록 SSRF 차단(내부 IP) + 공인 IP 등록 (D-059)
   rss-comment-report.spec.ts RSS 피드 item 노출 (D-041) + 댓글 신고→신고목록
   manual-promote.spec.ts   관리자 수동 등업(그룹 부여)→강등(그룹 제거) (D-058)
+  studio.spec.ts           AI 저작 스튜디오 — 프로젝트 생성·기획·목차/발행 화면·md/인쇄 export·권한 (D-070)
 ```
 
-총 123 테스트(51 스펙, IMAP 게이트 3건 포함).
+총 126 테스트(52 스펙, IMAP 게이트 3건 포함). AI 목차 생성·집필은 LLM 의존이라 e2e가 아닌 cargo 통합테스트(`tests/studio.rs`)가 검증한다.
 
 ### 실제 메일 인증 라운드트립 (선택)
 
