@@ -56,7 +56,9 @@ pub async fn enqueue_sections(
            SELECT n.project_id, n.id, 'section' FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
              AND ($2::bigint IS NULL OR n.parent_id = $2)
-             AND n.status IN ('pending','stale')
+             -- 미작성(pending)·앞절수정영향(stale)·실패/과소(needs_review)를 모두 (재)집필 대상으로.
+             -- needs_review를 빼면 한 번 실패한 절이 영원히 "이어가기"에서 누락돼 진행이 멈춘다.
+             AND n.status IN ('pending','stale','needs_review')
              AND NOT EXISTS (SELECT 1 FROM book_jobs j
                              WHERE j.node_id = n.id AND j.status IN ('pending','running'))
            ORDER BY n.order_index"#,
@@ -116,7 +118,8 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             .execute(&state.pool)
             .await?;
         // 집필 시작을 노드 상태로 표시(지금까지 누락 — pending인 채 돌다 완료로 점프했음).
-        sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale')")
+        // 재집필 대상(needs_review 포함)도 generating으로 전이해 "생성 중…"이 보이게 한다.
+        sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale','needs_review')")
             .bind(node_id)
             .execute(&state.pool)
             .await?;

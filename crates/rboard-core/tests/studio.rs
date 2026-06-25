@@ -512,6 +512,57 @@ async fn write_progress_broadcasts_generating_then_review() {
     assert!(saw_review, "재시도 소진 후 needs_review 이벤트 발신");
 }
 
+/// "이어가기"/"이 장 집필"이 실패(needs_review)한 절도 재집필 대상으로 적재하는지,
+/// 그리고 장 단위는 그 장만 적재하는지(전체로 새지 않음) 검증.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn enqueue_includes_needs_review_and_scopes_by_chapter() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "재집필QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    // 두 장, 각 장에 needs_review 절 1개씩(+ 완료 절은 적재 안 됨 확인용)
+    let mk_chap = |oi: i64, title: &'static str| {
+        let app = &app;
+        async move {
+            rboard_core::sqlx::query_scalar::<_, i64>(
+                "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,$2,0,'chapter',$3) RETURNING id",
+            ).bind(pid).bind(oi).bind(title).fetch_one(&app.pool).await.unwrap()
+        }
+    };
+    let mk_sec = |parent: i64, oi: i64, status: &'static str| {
+        let app = &app;
+        async move {
+            rboard_core::sqlx::query_scalar::<_, i64>(
+                "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,$3,1,'section','절',$4) RETURNING id",
+            ).bind(pid).bind(parent).bind(oi).bind(status).fetch_one(&app.pool).await.unwrap()
+        }
+    };
+    let c1 = mk_chap(0, "1장").await;
+    let c1_review = mk_sec(c1, 1, "needs_review").await;
+    let _c1_done = mk_sec(c1, 2, "drafted").await; // 완료는 재집필 대상 아님
+    let c2 = mk_chap(3, "2장").await;
+    let c2_review = mk_sec(c2, 4, "needs_review").await;
+
+    // 이 장 집필(1장): 1장의 needs_review만 적재, 2장은 손대지 않음, 완료 절도 제외
+    let n = rboard_core::book::enqueue_sections(&app.pool, pid, Some(c1)).await.unwrap();
+    assert_eq!(n, 1, "1장의 needs_review 1개만 적재");
+    let queued: Vec<i64> = rboard_core::sqlx::query_scalar(
+        "SELECT node_id FROM book_jobs WHERE project_id=$1 AND status='pending' ORDER BY node_id",
+    ).bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(queued, vec![c1_review], "1장 needs_review만 큐(완료·2장 제외)");
+
+    // 이어가기(전체): 남은 2장 needs_review 적재(1장은 이미 큐에 있어 중복 제외)
+    let n2 = rboard_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(n2, 1, "전체 집필은 남은 2장 needs_review 1개 추가(중복 제외)");
+    let all: Vec<i64> = rboard_core::sqlx::query_scalar(
+        "SELECT node_id FROM book_jobs WHERE project_id=$1 AND status='pending' ORDER BY node_id",
+    ).bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(all, vec![c1_review, c2_review], "양 장의 needs_review가 큐에 적재됨");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn outline_clear_and_project_delete() {

@@ -1259,7 +1259,9 @@ pub async fn write_start(
             }
         }
     }
-    Ok(Redirect::to(&format!("/studio/{id}")))
+    // 눌렀던 목차 화면으로 돌아가 그 자리에서 진행(WebSocket)을 본다(이전엔 대시보드로 가
+    // "전체 집필처럼" 보였음). 전체/장 단위 모두 outline에서 실시간 표시된다.
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
 /// POST /studio/{id}/write/pause|resume|stop —
