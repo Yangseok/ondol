@@ -593,7 +593,7 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     ).bind(pid).bind(chap).execute(&app.pool).await.unwrap();
 
     // 퇴고 적재: 완성 절 1개만
-    let n = rboard_core::book::enqueue_reviews(&app.pool, pid, None).await.unwrap();
+    let n = rboard_core::book::enqueue_reviews(&app.pool, pid, None, "").await.unwrap();
     assert_eq!(n, 1, "완료된 절만 퇴고 적재");
     let queued: Vec<(i64, String)> = rboard_core::sqlx::query_as(
         "SELECT node_id, kind FROM book_jobs WHERE project_id=$1 AND status='pending'",

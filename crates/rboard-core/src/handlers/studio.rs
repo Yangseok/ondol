@@ -1243,9 +1243,12 @@ pub async fn node_revert(
 // ── /studio/{id}/write — 집필 제어 ────────────────────────────────
 #[derive(Deserialize)]
 pub struct WriteStartForm {
-    /// 지정 시 그 장의 절만 집필(장 단위). 비우면 전체.
+    /// 지정 시 그 장의 절만 집필/퇴고(장 단위). 비우면 전체.
     #[serde(default)]
     pub chapter: Option<i64>,
+    /// 퇴고 시 작가의 추가 지시(방향성). 집필에선 무시. 비우면 기본 4관점만.
+    #[serde(default)]
+    pub directive: Option<String>,
 }
 
 /// POST /studio/{id}/write/start — 미작성/stale 섹션을 잡큐에 적재(워커가 처리).
@@ -1293,7 +1296,8 @@ pub async fn review_start(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                started = crate::book::enqueue_reviews(&state.pool, id, form.chapter).await? as i64;
+                let directive = form.directive.as_deref().unwrap_or("");
+                started = crate::book::enqueue_reviews(&state.pool, id, form.chapter, directive).await? as i64;
             }
         }
     }

@@ -79,10 +79,11 @@ pub async fn enqueue_reviews(
     pool: &sqlx::PgPool,
     project_id: i64,
     chapter_id: Option<i64>,
+    directive: &str,
 ) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO book_jobs (project_id, node_id, kind)
-           SELECT n.project_id, n.id, 'review' FROM book_nodes n
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive)
+           SELECT n.project_id, n.id, 'review', $3 FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
              AND ($2::bigint IS NULL OR n.parent_id = $2)
              AND n.status IN ('drafted','approved') AND n.content <> ''
@@ -92,6 +93,7 @@ pub async fn enqueue_reviews(
     )
     .bind(project_id)
     .bind(chapter_id)
+    .bind(directive.trim())
     .execute(pool)
     .await?;
     // 워커가 처리하도록 일시정지만 해제(집필처럼 status를 writing으로 바꾸진 않음).
@@ -138,15 +140,15 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
 
     for _ in 0..PER_TICK {
         // paused 아닌 프로젝트의 다음 pending 잡 1개(집필=section, 퇴고=review).
-        let job: Option<(i64, i64, i64, i64, String)> = sqlx::query_as(
-            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind
+        let job: Option<(i64, i64, i64, i64, String, String)> = sqlx::query_as(
+            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive
                FROM book_jobs j JOIN book_projects p ON p.id = j.project_id
                WHERE j.status='pending' AND j.kind IN ('section','review') AND NOT p.paused
                ORDER BY j.id LIMIT 1"#,
         )
         .fetch_optional(&state.pool)
         .await?;
-        let Some((job_id, project_id, node_id, attempts, kind)) = job else {
+        let Some((job_id, project_id, node_id, attempts, kind, directive)) = job else {
             break;
         };
         let is_review = kind == "review";
@@ -170,7 +172,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         emit_node(state, project_id, node_id).await;
 
         let result = if is_review {
-            process_review(state, project_id, node_id).await
+            process_review(state, project_id, node_id, &directive).await
         } else {
             process_one(state, project_id, node_id).await
         };
@@ -352,7 +354,12 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
 /// 섹션 한 개 퇴고: 기존 본문을 입력으로 받아 일관성·연속성·반복·캐릭터·문체 관점으로 다듬는다.
 /// 결과는 새 버전(source='ai_review', reason=수정메모)으로 보관하고 본문을 교체, 상태는 reviewed.
-async fn process_review(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
+async fn process_review(
+    state: &AppState,
+    project_id: i64,
+    node_id: i64,
+    directive: &str,
+) -> anyhow::Result<()> {
     let (title, content, summary, order_index): (String, String, String, i64) = sqlx::query_as(
         "SELECT title, content, summary, order_index FROM book_nodes WHERE id=$1",
     )
@@ -408,6 +415,7 @@ async fn process_review(state: &AppState, project_id: i64, node_id: i64) -> anyh
         prev_tail: &prev.map(|c| tail_chars(&c, 400)).unwrap_or_default(),
         next_head: &next.map(|c| head_chars(&c, 400)).unwrap_or_default(),
         content: &content,
+        directive,
     };
     let (system, user) = build_review_prompt(&input);
     let raw = editor
@@ -557,6 +565,8 @@ pub struct ReviewInput<'a> {
     pub prev_tail: &'a str,
     pub next_head: &'a str,
     pub content: &'a str,
+    /// 작가가 추가로 준 퇴고 방향 지시(선택). 기본 4관점 위에 우선 반영.
+    pub directive: &'a str,
 }
 
 /// 퇴고 (system, user) 프롬프트. 4관점: 일관성·연속성/반복·군더더기/캐릭터/문체.
@@ -576,6 +586,13 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
     }
     if !i.tone.trim().is_empty() {
         sys.push_str(&format!(" 톤: {}.", i.tone.trim()));
+    }
+    if !i.directive.trim().is_empty() {
+        // 작가 지시는 기본 관점보다 우선(단, 캐논·설정은 여전히 불변).
+        sys.push_str(&format!(
+            " 무엇보다 작가의 다음 지시를 최우선으로 반영하세요(단, 위 불변 설정은 지킴): 「{}」.",
+            i.directive.trim()
+        ));
     }
     sys.push_str(&format!(
         " 출력은 다듬은 '본문 전체'를 먼저 쓰고, 그다음 줄에 `{REVIEW_NOTE_MARK}` 와 무엇을 왜 고쳤는지 한두 문장만. 그 외 머리말·사족 금지."
@@ -601,10 +618,14 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
     if !i.next_head.trim().is_empty() {
         u.push_str(&format!("[직후 절 첫부분(연결 참고)]\n{}\n\n", i.next_head.trim()));
     }
+    if !i.directive.trim().is_empty() {
+        u.push_str(&format!("[작가의 추가 지시 — 최우선 반영]\n{}\n\n", i.directive.trim()));
+    }
     u.push_str(&format!(
-        "[퇴고할 절: {}]\n--- 초고 시작 ---\n{}\n--- 초고 끝 ---\n\n위 관점으로 이 절을 퇴고해 주세요.",
+        "[퇴고할 절: {}]\n--- 초고 시작 ---\n{}\n--- 초고 끝 ---\n\n위 관점{}으로 이 절을 퇴고해 주세요.",
         i.title.trim(),
-        i.content.trim()
+        i.content.trim(),
+        if i.directive.trim().is_empty() { "" } else { "과 작가 지시" }
     ));
     (sys, u)
 }
@@ -756,9 +777,22 @@ mod tests {
             prev_tail: "앞 절 끝",
             next_head: "다음 절 시작",
             content: "퇴고할 초고 본문",
+            directive: "",
         });
         assert!(sys.contains("퇴고") && sys.contains("일관성"));
         assert!(user.contains("주인공 이름은 서린"), "캐논 포함");
         assert!(user.contains("퇴고할 초고 본문"), "원문 포함");
+    }
+
+    #[test]
+    fn build_review_prompt_includes_author_directive() {
+        let (sys, user) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "대사를 줄이고 묘사 위주로",
+        });
+        assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
+        assert!(user.contains("작가의 추가 지시"), "유저 프롬프트에 지시 블록");
+        assert!(user.contains("대사를 줄이고 묘사 위주로"));
     }
 }

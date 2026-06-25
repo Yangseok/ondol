@@ -718,9 +718,11 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             status TEXT NOT NULL DEFAULT 'pending',         -- pending|running|done|failed
             attempts BIGINT NOT NULL DEFAULT 0,
             last_error TEXT NOT NULL DEFAULT '',
+            directive TEXT NOT NULL DEFAULT '',             -- 퇴고 시 작가의 추가 지시(방향성)
             heartbeat_at TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        ALTER TABLE book_jobs ADD COLUMN IF NOT EXISTS directive TEXT NOT NULL DEFAULT '';
         CREATE INDEX IF NOT EXISTS idx_book_jobs ON book_jobs(status, id);
         -- 발행 이력(어댑터: markdown|pdf|board|wiki)
         CREATE TABLE IF NOT EXISTS book_exports (
