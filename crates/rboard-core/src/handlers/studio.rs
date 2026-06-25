@@ -971,6 +971,48 @@ pub async fn node_view(
     Ok(render(&state, "studio/node.html", &ctx)?.into_response())
 }
 
+/// GET /studio/{id}/node/{nid}/panel — 모달용 본문 fragment(base 미상속).
+/// 목차 화면의 레이어 팝업이 fetch로 가져온다. 폼은 같은 핸들러(edit/regenerate/approve/revert)를 쓴다.
+pub async fn node_panel(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "권한이 없습니다.").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok((axum::http::StatusCode::NOT_FOUND, "프로젝트 없음").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok((axum::http::StatusCode::FORBIDDEN, "권한이 없습니다.").into_response());
+    }
+    let node = sqlx::query_as::<_, NodeView>(
+        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index
+         FROM book_nodes WHERE id=$1 AND project_id=$2",
+    )
+    .bind(nid)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(node) = node else {
+        return Ok((axum::http::StatusCode::NOT_FOUND, "절 없음").into_response());
+    };
+    let revs = sqlx::query_as::<_, RevRow>(
+        "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
+         FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC",
+    )
+    .bind(nid)
+    .fetch_all(&state.pool)
+    .await?;
+    // csrf_token이 필요해 page_context를 재사용(나머지 컨텍스트는 fragment에서 미사용).
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("node", &node);
+    ctx.insert("revs", &revs);
+    Ok(render(&state, "studio/node_panel.html", &ctx)?.into_response())
+}
+
 /// 섹션 order_index 조회(파급 처리용). 없으면 None.
 async fn node_order(state: &AppState, id: i64, nid: i64) -> Result<Option<i64>> {
     Ok(sqlx::query_scalar("SELECT order_index FROM book_nodes WHERE id=$1 AND project_id=$2")

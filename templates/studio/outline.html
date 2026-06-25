@@ -57,7 +57,7 @@
         <span class="desc" style="font-size:12px">목표 {{ n.target_chars }}자</span>
         <span style="margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
           {% if n.status == "drafted" or n.status == "approved" or n.status == "needs_review" or n.status == "stale" %}
-          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open" onclick="event.stopPropagation()">본문 보기</a>
+          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open" onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">본문 보기</a>
           {% endif %}
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
                 onclick="event.stopPropagation()" onsubmit="return confirm('이 절을 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 삭제</button></form>

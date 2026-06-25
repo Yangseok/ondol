@@ -756,6 +756,7 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/write/start", post(handlers::studio::write_start))
         .route("/studio/{id}/write/{action}", post(handlers::studio::write_pause))
         .route("/studio/{id}/node/{nid}", get(handlers::studio::node_view))
+        .route("/studio/{id}/node/{nid}/panel", get(handlers::studio::node_panel))
         .route("/studio/{id}/node/{nid}/edit", post(handlers::studio::node_edit))
         .route("/studio/{id}/node/{nid}/regenerate", post(handlers::studio::node_regenerate))
         .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))

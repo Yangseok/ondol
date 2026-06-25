@@ -413,6 +413,34 @@ async fn outline_add_chapter_scoped_write_and_stop() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
+async fn node_panel_fragment_renders() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "패널QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let nid: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status)
+         VALUES ($1,$2,1,1,'section','첫 절','본문 내용입니다.',8,'drafted') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+
+    // 모달 fragment: 200 + 본문/드래그핸들/버전 영역 포함, base(헤더) 미상속
+    let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/panel")).await;
+    assert_eq!(res.status(), 200);
+    let html = res.text().await.unwrap();
+    assert!(html.contains("np-drag-handle"), "드래그 핸들");
+    assert!(html.contains("name=\"content\""), "본문 편집칸");
+    assert!(html.contains("본문 내용입니다."), "본문 로드");
+    assert!(html.contains("버전 기록"), "버전 영역");
+    assert!(!html.contains("studio-app"), "fragment라 셸(헤더) 미포함");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn outline_clear_and_project_delete() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
