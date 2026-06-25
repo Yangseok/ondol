@@ -1254,20 +1254,30 @@ pub async fn write_start(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<WriteStartForm>,
-) -> Result<Redirect> {
+) -> Result<Response> {
+    let mut started: i64 = 0;
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                // 적재 건수를 안내 배너로 전달 — 클릭 직후 "집필 시작" 피드백.
-                let n = crate::book::enqueue_sections(&state.pool, id, form.chapter).await?;
-                return Ok(Redirect::to(&format!("/studio/{id}/outline?started={n}")));
+                started = crate::book::enqueue_sections(&state.pool, id, form.chapter).await? as i64;
             }
         }
     }
-    // 눌렀던 목차 화면으로 돌아가 그 자리에서 진행(WebSocket)을 본다(이전엔 대시보드로 가
-    // "전체 집필처럼" 보였음). 전체/장 단위 모두 outline에서 실시간 표시된다.
-    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+    // fetch 제출(X-Requested-With: fetch)이면 JSON만 반환 → 프런트가 페이지 이동 없이
+    // 토스트로 알리고 그 자리에서 진행(WebSocket)을 본다(스크롤 상단 점프 방지).
+    let is_fetch = headers
+        .get("x-requested-with")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.eq_ignore_ascii_case("fetch"))
+        .unwrap_or(false);
+    if is_fetch {
+        Ok(axum::Json(serde_json::json!({ "started": started })).into_response())
+    } else {
+        // JS 미사용 폴백: 적재 건수를 배너로 전달하며 목차 화면으로.
+        Ok(Redirect::to(&format!("/studio/{id}/outline?started={started}")).into_response())
+    }
 }
 
 /// POST /studio/{id}/write/pause|resume|stop —
