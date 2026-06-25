@@ -363,6 +363,9 @@ pub async fn load_model_config(
 pub struct OutlineQuery {
     #[serde(default)]
     pub err: Option<String>,
+    /// write_start 직후 안내 배너용("이 장 집필"/"이어가기"를 눌러 큐에 적재했음).
+    #[serde(default)]
+    pub started: Option<i64>,
 }
 
 pub async fn outline(
@@ -398,6 +401,7 @@ pub async fn outline(
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
     ctx.insert("err_msg", &err_msg);
+    ctx.insert("started", &q.started);
     ctx.insert("studio_screen", "outline");
     Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
 }
@@ -1255,7 +1259,9 @@ pub async fn write_start(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                crate::book::enqueue_sections(&state.pool, id, form.chapter).await?;
+                // 적재 건수를 안내 배너로 전달 — 클릭 직후 "집필 시작" 피드백.
+                let n = crate::book::enqueue_sections(&state.pool, id, form.chapter).await?;
+                return Ok(Redirect::to(&format!("/studio/{id}/outline?started={n}")));
             }
         }
     }

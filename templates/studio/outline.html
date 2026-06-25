@@ -11,6 +11,13 @@
 </div>
 {% endif %}
 
+{% if started is defined and started %}
+<div class="card" id="started-banner" style="border-color:#86efac;background:#f0fdf4">
+  {% if started > 0 %}▶ <b>집필을 시작했습니다</b> — {{ started }}개 절을 큐에 적재했어요. 곧 <b>생성 중…</b>으로 바뀌며 진행 상황이 <b>실시간</b>으로 표시됩니다(새로고침 불필요).
+  {% else %}ℹ️ 새로 집필할 절이 없습니다(이미 완료됨). 다시 쓰려면 각 절의 “본문 보기 → AI 재생성”을 사용하세요.{% endif %}
+</div>
+{% endif %}
+
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/outline/generate" class="studio-form"
         onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='생성 중… (모델·분량에 따라 수십 초~수 분)';">
@@ -111,7 +118,9 @@
     return '대기';
   }
   function applyOne(n){
-    var row = document.querySelector('details[data-node-id="'+n.id+'"]');
+    // 스냅샷(NodeStatus)은 id, 라이브 이벤트(ProgressEvent)는 node_id를 쓴다 — 둘 다 수용.
+    var nid = (n.id !== undefined && n.id !== null) ? n.id : n.node_id;
+    var row = document.querySelector('details[data-node-id="'+nid+'"]');
     if(!row) return;
     var b = row.querySelector('.sec-badge'); if(b) b.textContent = badgeText(n.status, n.char_count);
     var v = row.querySelector('.sec-view');
