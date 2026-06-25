@@ -6,9 +6,11 @@
 {% block footer %}{% endblock footer %}
 {% block content %}
 <style>
-  /* main.container(14px 상하 패딩·5px 하단 마진)를 상쇄해 풀블리드·풀하이트로 */
-  .studio-wrap{width:100vw;margin-left:calc(50% - 50vw);margin-top:-15px;margin-bottom:-20px}
+  /* main.container(14px 상하 패딩·clamp 좌우 패딩·5px 하단 마진)를 상쇄해 풀블리드·풀하이트로.
+     100vw 대신 컨테이너 좌우 패딩만큼 음수 마진 → 세로 스크롤바 폭이 가로 스크롤을 만들지 않음(D-070). */
+  .studio-wrap{margin:-15px calc(-1 * clamp(16px,4vw,48px)) -20px;overflow-x:hidden}
   .studio-app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+  .studio-app > *{min-width:0}  /* 그리드 자식이 내용 때문에 넘치지 않도록 축소 허용 */
   .studio-side{background:var(--c-admin-band,#17171c);color:#cbd5e1;padding:18px 14px}
   .studio-brand{color:#fff;font-weight:700;font-size:15px;margin-bottom:12px}
   .studio-proj{background:rgba(255,255,255,.08);border-radius:8px;padding:8px 10px;font-size:12px;color:#e2e8f0;margin-bottom:12px}
@@ -19,7 +21,7 @@
   .studio-nav a{color:#cbd5e1;padding:8px 10px;border-radius:7px;text-decoration:none;font-size:13px}
   .studio-nav a:hover{background:rgba(255,255,255,.08)}
   .studio-nav a.active{background:var(--c-coral,#ff7759);color:#fff}
-  .studio-main{padding:22px 28px;max-width:980px}
+  .studio-main{padding:22px 28px;max-width:100%}
   .studio-main h1{font-size:20px;margin:0 0 4px}
   .studio-burger{display:none}
   .studio-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}
@@ -48,7 +50,7 @@
   @media(max-width:768px){
     .studio-app{grid-template-columns:1fr}
     .studio-side{display:none}
-    #studio-nav-cb:checked ~ .studio-app .studio-side{display:block}
+    #studio-nav-cb:checked ~ .studio-wrap .studio-app .studio-side{display:block}
     .studio-burger{display:inline-block;margin-bottom:12px;cursor:pointer;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;padding:6px 12px;font-size:13px}
     .studio-main{max-width:100%}
   }
