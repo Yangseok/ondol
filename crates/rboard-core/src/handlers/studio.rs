@@ -579,6 +579,43 @@ pub async fn node_update(
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
+/// POST /studio/{id}/outline/clear — 목차(장·절·본문) 전체 삭제. 프로젝트는 유지(planning으로).
+pub async fn outline_clear(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+                sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+                sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
+                    .bind(id)
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+/// POST /studio/{id}/delete — 프로젝트(책) 통째 삭제(목차·본문·설정 CASCADE).
+pub async fn project_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("DELETE FROM book_projects WHERE id=$1").bind(id).execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to("/studio"))
+}
+
 // ── /studio/{id}/settings — 모델·컨텍스트 설정 ────────────────────
 pub async fn settings(
     State(state): State<AppState>,

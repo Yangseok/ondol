@@ -749,6 +749,8 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/outline", get(handlers::studio::outline))
         .route("/studio/{id}/outline/generate", post(handlers::studio::outline_generate))
         .route("/studio/{id}/outline/add", post(handlers::studio::node_add))
+        .route("/studio/{id}/outline/clear", post(handlers::studio::outline_clear))
+        .route("/studio/{id}/delete", post(handlers::studio::project_delete))
         .route("/studio/{id}/outline/node/{nid}", post(handlers::studio::node_update))
         .route("/studio/{id}/outline/node/{nid}/delete", post(handlers::studio::node_delete))
         .route("/studio/{id}/write/start", post(handlers::studio::write_start))

@@ -4,6 +4,7 @@ mod common;
 use common::{location, uniq, TestApp};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn non_studio_member_cannot_enter() {
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await; // 권한 없는 일반 회원
@@ -12,6 +13,7 @@ async fn non_studio_member_cannot_enter() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn admin_creates_project_with_model_seed() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await; // 관리자는 Studio 자동 보유
@@ -56,6 +58,7 @@ async fn admin_creates_project_with_model_seed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn plan_save_persists() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -98,6 +101,7 @@ async fn plan_save_persists() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn outline_manual_edit_and_delete() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -169,6 +173,7 @@ async fn outline_manual_edit_and_delete() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn write_start_enqueues_sections() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -238,6 +243,7 @@ async fn write_start_enqueues_sections() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn node_review_edit_stale_approve_revert() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -297,6 +303,7 @@ async fn node_review_edit_stale_approve_revert() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn auto_pause_on_consecutive_failures() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -345,6 +352,7 @@ async fn auto_pause_on_consecutive_failures() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn outline_add_chapter_scoped_write_and_stop() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -404,6 +412,45 @@ async fn outline_add_chapter_scoped_write_and_stop() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn outline_clear_and_project_delete() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "삭제QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // 장+절 삽입
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid).fetch_one(&app.pool).await.unwrap();
+    rboard_core::sqlx::query("INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title) VALUES ($1,$2,1,1,'section','1절')")
+        .bind(pid).bind(chap).execute(&app.pool).await.unwrap();
+    rboard_core::sqlx::query("UPDATE book_projects SET status='outlined' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+
+    // 목차 비우기 → 노드 0, status planning(프로젝트는 유지)
+    app.post_form(&admin.client, &format!("/studio/{pid}/outline/clear"), &format!("/studio/{pid}/outline"), &[]).await;
+    let (nodes,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_nodes WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(nodes, 0, "목차 전체 삭제");
+    let (st, cnt): (String, i64) = rboard_core::sqlx::query_as("SELECT status, (SELECT COUNT(*) FROM book_projects WHERE id=$1) FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(st, "planning");
+    assert_eq!(cnt, 1, "프로젝트는 유지");
+
+    // 프로젝트 삭제 → 행 사라짐(CASCADE)
+    app.post_form(&admin.client, &format!("/studio/{pid}/delete"), "/studio", &[]).await;
+    let (exists,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(exists, 0, "프로젝트 통째 삭제");
+    let (cfgs,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_config WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(cfgs, 0, "모델설정도 CASCADE 삭제");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn model_settings_save() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -445,6 +492,7 @@ async fn model_settings_save() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn publish_markdown_and_board() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
@@ -501,6 +549,7 @@ async fn publish_markdown_and_board() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
 async fn studio_group_member_enters_and_access_is_isolated() {
     let Some(app) = TestApp::spawn().await else { return };
     // 작가 그룹 회원 A (studio 권한 부여)
