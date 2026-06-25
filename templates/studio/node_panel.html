@@ -30,9 +30,17 @@
       <button type="submit" class="btn btn-sm np-form" formaction="/studio/{{ project.id }}/node/{{ node.id }}/approve">✓ 승인</button>
     </div>
   </form>
-  <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" class="np-form"
-        data-confirm="이 절을 AI로 다시 씁니다(백그라운드). 계속할까요?" style="margin-top:6px;display:inline">
-    {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">↻ AI 재생성</button>
+  <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+    <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" class="np-form"
+          data-confirm="이 절을 brief로 처음부터 다시 씁니다(백그라운드). 계속할까요?" style="display:inline">
+      {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">↻ AI 재생성(다시 쓰기)</button>
+    </form>
+  </div>
+  <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" class="studio-form np-form"
+        data-confirm="이 절을 AI로 퇴고합니다(쓴 글 다듬기, 백그라운드). 계속할까요?" style="margin-top:8px;display:flex;gap:6px;align-items:center">
+    {% include "partials/csrf.html" %}
+    <input type="text" name="directive" placeholder="이 절 퇴고 방향(선택): 예) 긴장감 ↑ / 묘사 보강" style="flex:1">
+    <button type="submit" class="btn btn-sm">🔍 이 절 퇴고</button>
   </form>
   {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:8px"><b>요약(롤링용):</b> {{ node.summary }}</p>{% endif %}
 

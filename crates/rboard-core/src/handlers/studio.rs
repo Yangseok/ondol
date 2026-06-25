@@ -1189,6 +1189,31 @@ pub async fn node_regenerate(
     Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
 }
 
+#[derive(Deserialize)]
+pub struct NodeReviewForm {
+    /// 이 절 퇴고의 방향 지시(선택).
+    #[serde(default)]
+    pub directive: Option<String>,
+}
+
+/// POST .../review — 이 절만 AI 퇴고(절별, 잡 적재). 작가 지시(directive) 반영.
+pub async fn node_review(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<NodeReviewForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                let directive = form.directive.as_deref().unwrap_or("");
+                crate::book::enqueue_review_one(&state.pool, id, nid, directive).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+}
+
 /// POST .../approve — 검토 완료(approved).
 pub async fn node_approve(
     State(state): State<AppState>,

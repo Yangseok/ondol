@@ -618,6 +618,42 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 절별 퇴고: 지정한 절 1개만, 그 절의 directive와 함께 적재. 미완성 절엔 적재 안 됨.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn review_one_section_with_directive() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "절별퇴고QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let done: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status) VALUES ($1,$2,1,1,'section','완성절','본문',2,'drafted') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    let pending: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,2,1,'section','대기절','pending') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+
+    // 완성 절: 절별 퇴고 적재(지시 포함)
+    let n = rboard_core::book::enqueue_review_one(&app.pool, pid, done, "더 어둡게").await.unwrap();
+    assert_eq!(n, 1, "완성 절 1개만 적재");
+    let (kind, directive): (String, String) = rboard_core::sqlx::query_as(
+        "SELECT kind, directive FROM book_jobs WHERE node_id=$1", ).bind(done).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(kind, "review");
+    assert_eq!(directive, "더 어둡게", "절별 지시 보존");
+
+    // 미완성(pending) 절: 적재 안 됨
+    let n2 = rboard_core::book::enqueue_review_one(&app.pool, pid, pending, "").await.unwrap();
+    assert_eq!(n2, 0, "미완성 절은 퇴고 적재 안 됨");
+    // 중복 방지: 같은 절 또 호출해도 0
+    let n3 = rboard_core::book::enqueue_review_one(&app.pool, pid, done, "다른 지시").await.unwrap();
+    assert_eq!(n3, 0, "이미 대기 잡 있으면 중복 적재 안 됨");
+}
+
 /// 집필 중 프로세스 중단 후 재시작 시, 고아 상태(running 잡 + generating 노드)가
 /// 다음 워커 틱에 즉시 회수되어 재처리되는지 검증(heartbeat 300초 대기 없이).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

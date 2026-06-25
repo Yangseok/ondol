@@ -104,6 +104,33 @@ pub async fn enqueue_reviews(
     Ok(res.rows_affected())
 }
 
+/// 절 하나만 퇴고 적재(절별). 완료(drafted/approved)이고 본문이 있을 때만, 중복 잡 없을 때만.
+/// 적재 건수(0/1)를 반환.
+pub async fn enqueue_review_one(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    node_id: i64,
+    directive: &str,
+) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive)
+           SELECT $1, $2, 'review', $3
+           WHERE EXISTS (SELECT 1 FROM book_nodes WHERE id=$2 AND project_id=$1 AND kind='section'
+                         AND status IN ('drafted','approved') AND content <> '')
+             AND NOT EXISTS (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))"#,
+    )
+    .bind(project_id)
+    .bind(node_id)
+    .bind(directive.trim())
+    .execute(pool)
+    .await?;
+    sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")
+        .bind(project_id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
 /// 다중 인스턴스 안전 진입점.
 pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
     let mut conn = state.pool.acquire().await?;
