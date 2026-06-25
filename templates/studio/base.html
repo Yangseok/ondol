@@ -113,7 +113,8 @@
   var box = document.getElementById('node-modal-box');
   var content = document.getElementById('node-modal-content');
   var panelUrl = null;
-  window.closeNodeModal = function(){ modal.classList.remove('open'); };
+  var dirty = false;  // 모달 안에서 상태를 바꾸면(재생성/수정/승인/되돌리기) 닫을 때 목록을 새로고침해 반영
+  window.closeNodeModal = function(){ modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); } };
   window.openNodePanel = function(href){ openPanel(href); };
 
   async function refresh(){
@@ -122,6 +123,7 @@
   }
   async function openPanel(nodeUrl){
     panelUrl = nodeUrl + '/panel';
+    dirty = false;
     try{
       box.style.left=''; box.style.top=''; box.style.transform='';
       await refresh();
@@ -138,7 +140,7 @@
         if(conf && !confirm(conf)) return;
         // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
         var body = new URLSearchParams(new FormData(f));
-        try{ await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'}); }catch(e){}
+        try{ await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'}); dirty = true; }catch(e){}
         await refresh();
       });
     });
