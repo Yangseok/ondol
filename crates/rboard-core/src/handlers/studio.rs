@@ -429,11 +429,26 @@ fn extract_json(s: &str) -> &str {
     t.trim().trim_end_matches("```").trim()
 }
 
+#[derive(Deserialize)]
+pub struct OutlineGenForm {
+    /// 장 수(비우면 자동)
+    #[serde(default)]
+    pub chapters: Option<i64>,
+    /// 장당 절 수(비우면 자동)
+    #[serde(default)]
+    pub sections_per: Option<i64>,
+    /// 절당 목표 글자수(기본 2000)
+    #[serde(default)]
+    pub chars_per: Option<i64>,
+}
+
 /// POST /studio/{id}/outline/generate — 기획으로 목차 트리를 AI 생성(기존 목차 교체).
+/// 장수·장당 절수·절당 글자수를 지정할 수 있고, 비우면 분량 기준 자동.
 pub async fn outline_generate(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    Form(form): Form<OutlineGenForm>,
 ) -> Result<Redirect> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/"));
@@ -449,16 +464,35 @@ pub async fn outline_generate(
     if !writer.is_enabled() {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
     }
-    let target_sections = (project.target_chars / 2000).clamp(6, 80);
+    // 절당 글자수(기본 2000) → 절 수·장 수 제약 문구를 동적으로 구성.
+    let chars_per = form.chars_per.filter(|n| *n > 0).unwrap_or(2000).clamp(300, 20000);
+    let ch_opt = form.chapters.filter(|n| *n > 0).map(|n| n.min(100));
+    let sp_opt = form.sections_per.filter(|n| *n > 0).map(|n| n.min(30));
+    let constraint = match (ch_opt, sp_opt) {
+        (Some(c), Some(s)) => format!("정확히 {c}개의 '장', 각 장마다 정확히 {s}개의 '절'"),
+        (Some(c), None) => {
+            let total = (project.target_chars / chars_per).max(c).min(300);
+            format!("정확히 {c}개의 '장'(절은 적절히 배분, 총 약 {total}개 절)")
+        }
+        (None, Some(s)) => {
+            let total = (project.target_chars / chars_per).max(s).min(300);
+            let chs = (total / s).max(1);
+            format!("각 장마다 정확히 {s}개의 '절'(약 {chs}개 장)")
+        }
+        (None, None) => {
+            let total = (project.target_chars / chars_per).clamp(2, 200);
+            format!("약 {total}개의 '절'")
+        }
+    };
     let system = "당신은 전문 편집자입니다. 주어진 기획으로 책의 목차(장/절)를 설계합니다. \
-                  반드시 JSON만 출력하세요(설명·코드펜스 금지)."
+                  지정된 장·절 개수를 정확히 지키고, 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
         .to_string();
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     let prompt = format!(
         "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n\n\
-         약 {} 개의 '절'로 구성된 목차를 아래 JSON 스키마로 작성:\n\
+         {}로 구성된 목차를 아래 JSON 스키마로 작성:\n\
          {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
-        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, target_sections
+        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, constraint
     );
     let text = match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
         Ok(t) => t,
@@ -474,8 +508,8 @@ pub async fn outline_generate(
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
         }
     };
-    let total: i64 = parsed.chapters.iter().map(|c| c.sections.len() as i64).sum();
-    let per = if total > 0 { (project.target_chars / total).max(500) } else { 2000 };
+    // 절당 목표 글자수는 사용자가 지정한 chars_per를 그대로 사용.
+    let per = chars_per;
 
     // 기존 목차 교체
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;

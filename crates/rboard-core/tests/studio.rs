@@ -297,6 +297,54 @@ async fn node_review_edit_stale_approve_revert() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_pause_on_consecutive_failures() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "자동정지QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // writer를 죽은 주소로 → 섹션 생성이 즉시 연결 실패
+    rboard_core::sqlx::query(
+        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
+    )
+    .bind(pid)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    for oi in 1..=3i64 {
+        rboard_core::sqlx::query(
+            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, status) VALUES ($1,$2,$3,1,'section',$4,'pending')",
+        )
+        .bind(pid).bind(chap).bind(oi).bind(format!("{oi}절"))
+        .execute(&app.pool).await.unwrap();
+    }
+    rboard_core::book::enqueue_sections(&app.pool, pid).await.unwrap();
+
+    // 워커를 여러 번 돌리면 각 섹션이 3회 실패 → failed → 연속 실패로 자동 일시정지
+    for _ in 0..15 {
+        let _ = rboard_core::book::process_queue(&app.state).await;
+    }
+    let (paused,): (bool,) = rboard_core::sqlx::query_as("SELECT paused FROM book_projects WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(paused, "섹션 연속 실패 시 프로젝트 자동 일시정지");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn model_settings_save() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;

@@ -24,6 +24,7 @@
   <p class="desc">목차가 비어 있습니다. 목차를 생성하면 집필을 시작할 수 있습니다.</p>
   <a href="/studio/{{ project.id }}/plan" class="btn">기획 보기</a>
   {% else %}
+  {% if project.paused %}<p class="desc" style="color:#c92a2a">⏸ <b>일시정지 상태</b>입니다(직접 정지 또는 섹션 생성 연속 실패 시 자동 정지). 모델 설정을 확인하고 ▶ 재개하세요.</p>{% endif %}
   <p class="desc">집필이 진행 중입니다. 백그라운드 워커가 절을 차례로 채웁니다(이 페이지를 새로고침해 진행률을 확인하세요).</p>
   <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">▶ 이어가기</button></form>
   {% if project.paused %}

@@ -15,6 +15,8 @@ const RECLAIM_SECS: i64 = 300;
 const PER_TICK: usize = 3;
 /// 섹션 생성 최대 재시도.
 const MAX_ATTEMPTS: i64 = 3;
+/// 한 프로젝트에서 최근 잡이 이만큼 연속 실패하면 자동 일시정지(LLM 낭비·과열 방지).
+const AUTO_PAUSE_FAILS: i64 = 3;
 
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
 /// 이미 대기/진행 중인 잡이 있는 섹션은 중복 적재하지 않는다. 적재 건수를 반환.
@@ -104,6 +106,22 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                         .bind(node_id)
                         .execute(&state.pool)
                         .await?;
+                    // 최근 잡이 연속 실패면 프로젝트 자동 일시정지(모델 오류·과열 방지).
+                    let (recent_fails,): (i64,) = sqlx::query_as(
+                        "SELECT COUNT(*) FILTER (WHERE status='failed')
+                         FROM (SELECT status FROM book_jobs WHERE project_id=$1 ORDER BY id DESC LIMIT $2) t",
+                    )
+                    .bind(project_id)
+                    .bind(AUTO_PAUSE_FAILS)
+                    .fetch_one(&state.pool)
+                    .await?;
+                    if recent_fails >= AUTO_PAUSE_FAILS {
+                        sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1")
+                            .bind(project_id)
+                            .execute(&state.pool)
+                            .await?;
+                        eprintln!("[book] 연속 실패로 프로젝트 {project_id} 자동 일시정지");
+                    }
                 }
             }
         }

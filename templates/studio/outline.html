@@ -12,12 +12,17 @@
 {% endif %}
 
 <div class="card">
-  <form method="post" action="/studio/{{ project.id }}/outline/generate" style="display:inline"
-        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='생성 중… (모델·분량에 따라 수십 초~수 분)';">
+  <form method="post" action="/studio/{{ project.id }}/outline/generate" class="studio-form"
+        onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='생성 중… (모델·분량에 따라 수십 초~수 분)';">
     {% include "partials/csrf.html" %}
+    <div class="studio-cols" style="margin-bottom:8px">
+      <div><label class="f">장 수 <small>(비우면 자동)</small></label><input type="number" name="chapters" min="1" max="100" placeholder="자동"></div>
+      <div><label class="f">장당 절 수 <small>(비우면 자동)</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="자동"></div>
+      <div><label class="f">절당 글자수</label><input type="number" name="chars_per" min="300" step="500" value="2000"></div>
+    </div>
     <button type="submit" class="btn btn-primary">✨ AI로 목차 생성{% if nodes | length > 0 %}(다시){% endif %}</button>
+    <span class="desc" style="font-size:12px">비운 항목은 분량 기준 자동. 기존 목차는 교체됩니다. 작은 모델은 개수를 못 맞출 수 있어요(트리에서 장/절 추가·삭제로 보정).</span>
   </form>
-  <span class="desc" style="font-size:12px">기획(시놉시스·장르)을 바탕으로 장/절을 만듭니다. 기존 목차는 교체됩니다.</span>
 </div>
 
 {% if nodes | length == 0 %}
