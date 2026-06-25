@@ -330,7 +330,7 @@ async fn auto_pause_on_consecutive_failures() {
         .bind(pid).bind(chap).bind(oi).bind(format!("{oi}절"))
         .execute(&app.pool).await.unwrap();
     }
-    rboard_core::book::enqueue_sections(&app.pool, pid).await.unwrap();
+    rboard_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
 
     // 워커를 여러 번 돌리면 각 섹션이 3회 실패 → failed → 연속 실패로 자동 일시정지
     for _ in 0..15 {
@@ -342,6 +342,65 @@ async fn auto_pause_on_consecutive_failures() {
         .await
         .unwrap();
     assert!(paused, "섹션 연속 실패 시 프로젝트 자동 일시정지");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn outline_add_chapter_scoped_write_and_stop() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "장단위QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    let add = |kind: &'static str, parent: Option<i64>, title: &'static str| {
+        let admin = &admin;
+        let app = &app;
+        async move {
+            let mut fields: Vec<(&str, String)> =
+                vec![("kind", kind.into()), ("title", title.into())];
+            if let Some(p) = parent {
+                fields.push(("parent_id", p.to_string()));
+            }
+            let f: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            app.post_form(&admin.client, &format!("/studio/{pid}/outline/add"), &format!("/studio/{pid}/outline"), &f).await
+        }
+    };
+    // 장 추가 → 절 2개(장별 개별 조절)
+    add("chapter", None, "1장").await;
+    let chap1: i64 = rboard_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='chapter' ORDER BY id LIMIT 1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    add("section", Some(chap1), "1절").await;
+    add("section", Some(chap1), "2절").await;
+    // 둘째 장 + 절 1개
+    add("chapter", None, "2장").await;
+    let chap2: i64 = rboard_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='chapter' ORDER BY id DESC LIMIT 1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    add("section", Some(chap2), "A절").await;
+    let (c1, c2): (i64, i64) = rboard_core::sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_nodes WHERE parent_id=$1), (SELECT COUNT(*) FROM book_nodes WHERE parent_id=$2)",
+    ).bind(chap1).bind(chap2).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((c1, c2), (2, 1), "장별로 절 수가 다르게 구성됨");
+
+    // 장 단위 집필: 1장만 큐 적재 → 1장 절(2)만, 2장 절은 안 됨
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/start"), &format!("/studio/{pid}/outline"), &[("chapter", &chap1.to_string())]).await;
+    let (in_ch1, in_ch2): (i64, i64) = rboard_core::sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_jobs j JOIN book_nodes n ON n.id=j.node_id WHERE n.parent_id=$1),
+                (SELECT COUNT(*) FROM book_jobs j JOIN book_nodes n ON n.id=j.node_id WHERE n.parent_id=$2)",
+    ).bind(chap1).bind(chap2).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((in_ch1, in_ch2), (2, 0), "장 단위 집필은 그 장의 절만 큐 적재");
+
+    // 종료(stop): 대기 잡 제거 + 정지
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}"), &[]).await;
+    let (pending,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status='pending'")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(pending, 0, "종료 시 대기 잡 제거");
+    let (paused,): (bool,) = rboard_core::sqlx::query_as("SELECT paused FROM book_projects WHERE id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert!(paused, "종료 시 정지");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

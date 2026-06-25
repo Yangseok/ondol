@@ -19,19 +19,25 @@ const MAX_ATTEMPTS: i64 = 3;
 const AUTO_PAUSE_FAILS: i64 = 3;
 
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
+/// `chapter_id`가 Some이면 그 장의 절만(장 단위 집필), None이면 전체.
 /// 이미 대기/진행 중인 잡이 있는 섹션은 중복 적재하지 않는다. 적재 건수를 반환.
-/// (핸들러의 `?` 변환을 위해 sqlx 오류 타입을 그대로 노출 — StdError 경유)
-pub async fn enqueue_sections(pool: &sqlx::PgPool, project_id: i64) -> Result<u64, sqlx::Error> {
+pub async fn enqueue_sections(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    chapter_id: Option<i64>,
+) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
         r#"INSERT INTO book_jobs (project_id, node_id, kind)
            SELECT n.project_id, n.id, 'section' FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
+             AND ($2::bigint IS NULL OR n.parent_id = $2)
              AND n.status IN ('pending','stale')
              AND NOT EXISTS (SELECT 1 FROM book_jobs j
                              WHERE j.node_id = n.id AND j.status IN ('pending','running'))
            ORDER BY n.order_index"#,
     )
     .bind(project_id)
+    .bind(chapter_id)
     .execute(pool)
     .await?;
     sqlx::query("UPDATE book_projects SET status='writing', paused=false WHERE id=$1")

@@ -31,10 +31,19 @@
 <div class="card">
   {% for n in nodes %}
     {% if n.kind == "chapter" %}
-    <div style="margin:14px 0 4px;font-weight:700;font-size:15px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:4px">
-      📖 {{ n.title }}
-      <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline;float:right"
-            onsubmit="return confirm('이 장과 하위 절을 모두 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm">삭제</button></form>
+    <div style="margin:16px 0 4px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:6px">
+      <span style="font-weight:700;font-size:15px">📖 {{ n.title }}</span>
+      <span style="float:right;display:inline-flex;gap:6px;align-items:center">
+        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ n.id }}"><button class="btn btn-sm btn-primary">▶ 이 장 집필</button></form>
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
+              onsubmit="return confirm('이 장과 하위 절을 모두 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm">삭제</button></form>
+      </span>
+      <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="kind" value="section"><input type="hidden" name="parent_id" value="{{ n.id }}">
+        <input type="text" name="title" placeholder="이 장에 새 절 추가(제목)" style="flex:1">
+        <button class="btn btn-sm">+ 절 추가</button>
+      </form>
     </div>
     {% else %}
     <details style="margin:4px 0 4px 18px">
@@ -63,14 +72,20 @@
     </details>
     {% endif %}
   {% endfor %}
+  <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:16px;display:flex;gap:6px;align-items:center">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="kind" value="chapter">
+    <input type="text" name="title" placeholder="새 장 제목" style="flex:1">
+    <button class="btn">+ 장 추가</button>
+  </form>
 </div>
 
 <div class="card">
   <h3 style="margin:0 0 8px">③ 집필</h3>
-  <p class="desc">집필을 시작하면 백그라운드 워커가 절을 차례로 채웁니다(모델 속도에 따라 시간이 걸립니다). 대시보드에서 진행률을 확인하세요.</p>
+  <p class="desc"><b>전체를 한 번에</b> 쓰거나, 각 장의 <b>“▶ 이 장 집필”</b>로 <b>한 장씩 검토하며</b> 진행할 수 있습니다. 진행률·일시정지·종료는 대시보드에서.</p>
   <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-primary">▶ 집필 시작 / 이어가기</button>
+    <button type="submit" class="btn btn-primary">▶ 전체 집필 / 이어가기</button>
   </form>
   <a href="/studio/{{ project.id }}" class="btn">대시보드에서 진행 보기</a>
 </div>

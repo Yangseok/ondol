@@ -1055,23 +1055,33 @@ pub async fn node_revert(
 }
 
 // ── /studio/{id}/write — 집필 제어 ────────────────────────────────
-/// POST /studio/{id}/write/start — 미작성/stale 섹션을 잡큐에 적재(백그라운드 워커가 처리).
+#[derive(Deserialize)]
+pub struct WriteStartForm {
+    /// 지정 시 그 장의 절만 집필(장 단위). 비우면 전체.
+    #[serde(default)]
+    pub chapter: Option<i64>,
+}
+
+/// POST /studio/{id}/write/start — 미작성/stale 섹션을 잡큐에 적재(워커가 처리).
+/// `chapter`가 있으면 그 장만, 없으면 전체. 일시정지 상태였으면 재개도 겸한다.
 pub async fn write_start(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    Form(form): Form<WriteStartForm>,
 ) -> Result<Redirect> {
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                crate::book::enqueue_sections(&state.pool, id).await?;
+                crate::book::enqueue_sections(&state.pool, id, form.chapter).await?;
             }
         }
     }
     Ok(Redirect::to(&format!("/studio/{id}")))
 }
 
-/// POST /studio/{id}/write/pause|resume — 집필 일시정지/재개(워커가 paused 프로젝트는 건너뜀).
+/// POST /studio/{id}/write/pause|resume|stop —
+/// pause/resume: paused 토글. stop: 대기 잡을 비우고 집필 중단(작성된 본문은 보존).
 pub async fn write_pause(
     State(state): State<AppState>,
     session: Session,
@@ -1080,16 +1090,109 @@ pub async fn write_pause(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                let paused = action == "pause";
-                sqlx::query("UPDATE book_projects SET paused=$2 WHERE id=$1")
-                    .bind(id)
-                    .bind(paused)
-                    .execute(&state.pool)
-                    .await?;
+                match action.as_str() {
+                    "stop" => {
+                        // 대기 잡 제거 + 정지. 진행 중(running)은 끝까지 두고, 미생성 절은 pending 유지.
+                        sqlx::query("DELETE FROM book_jobs WHERE project_id=$1 AND status='pending'")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                        sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                    }
+                    "pause" => {
+                        sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                    }
+                    _ => {
+                        // resume
+                        sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                    }
+                }
             }
         }
     }
     Ok(Redirect::to(&format!("/studio/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct NodeAddForm {
+    /// "chapter" | "section"
+    #[serde(default)]
+    pub kind: String,
+    /// section이면 소속 장 id
+    #[serde(default)]
+    pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub title: String,
+}
+
+/// POST /studio/{id}/outline/add — 장 또는 절을 수동 추가(장별 절 수 개별 조절).
+pub async fn node_add(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<NodeAddForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                if form.kind == "section" {
+                    // 소속 장이 이 프로젝트의 chapter인지 확인
+                    if let Some(chap) = form.parent_id {
+                        let chap_oi: Option<i64> = sqlx::query_scalar(
+                            "SELECT order_index FROM book_nodes WHERE id=$1 AND project_id=$2 AND kind='chapter'",
+                        )
+                        .bind(chap)
+                        .bind(id)
+                        .fetch_optional(&state.pool)
+                        .await?;
+                        if let Some(co) = chap_oi {
+                            // 삽입 위치 = 그 장의 마지막 절 다음(없으면 장 바로 뒤)
+                            let pos: i64 = sqlx::query_scalar(
+                                "SELECT COALESCE(MAX(order_index), $2) + 1 FROM book_nodes WHERE parent_id=$1",
+                            )
+                            .bind(chap)
+                            .bind(co)
+                            .fetch_one(&state.pool)
+                            .await?;
+                            sqlx::query("UPDATE book_nodes SET order_index = order_index + 1 WHERE project_id=$1 AND order_index >= $2")
+                                .bind(id).bind(pos).execute(&state.pool).await?;
+                            let t = if form.title.trim().is_empty() { "새 절" } else { form.title.trim() };
+                            sqlx::query(
+                                "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, target_chars, status)
+                                 VALUES ($1,$2,$3,1,'section',$4,2000,'pending')",
+                            )
+                            .bind(id).bind(chap).bind(pos).bind(t)
+                            .execute(&state.pool).await?;
+                        }
+                    }
+                } else {
+                    // 새 장은 맨 끝
+                    let pos: i64 = sqlx::query_scalar(
+                        "SELECT COALESCE(MAX(order_index), -1) + 1 FROM book_nodes WHERE project_id=$1",
+                    )
+                    .bind(id)
+                    .fetch_one(&state.pool)
+                    .await?;
+                    let t = if form.title.trim().is_empty() { "새 장" } else { form.title.trim() };
+                    sqlx::query(
+                        "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title) VALUES ($1, NULL, $2, 0, 'chapter', $3)",
+                    )
+                    .bind(id).bind(pos).bind(t)
+                    .execute(&state.pool).await?;
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
 /// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).

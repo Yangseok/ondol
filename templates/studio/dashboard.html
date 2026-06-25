@@ -32,6 +32,8 @@
   {% else %}
   <form method="post" action="/studio/{{ project.id }}/write/pause" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">⏸ 일시정지</button></form>
   {% endif %}
+  <form method="post" action="/studio/{{ project.id }}/write/stop" style="display:inline"
+        onsubmit="return confirm('집필을 종료합니다. 대기 중인 절 생성이 취소되고 정지됩니다(작성된 본문은 보존). 계속할까요?');">{% include "partials/csrf.html" %}<button class="btn">⏹ 종료</button></form>
   <a href="/studio/{{ project.id }}/outline" class="btn">목차·본문 보기</a>
   {% endif %}
 </div>
