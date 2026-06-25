@@ -46,19 +46,18 @@
       </form>
     </div>
     {% else %}
-    <details style="margin:4px 0 4px 18px">
+    <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}">
       <summary style="cursor:pointer;display:flex;align-items:center;gap:6px">
         📄 {{ n.title }}
-        {% if n.status == "drafted" or n.status == "approved" %}<span class="badge">완료 {{ n.char_count }}자</span>
-        {% elif n.status == "generating" %}<span class="badge">생성 중</span>
-        {% elif n.status == "needs_review" %}<span class="badge">검토 필요</span>
-        {% elif n.status == "stale" %}<span class="badge">재검토</span>
-        {% else %}<span class="badge">대기</span>{% endif %}
+        {% if n.status == "drafted" or n.status == "approved" %}<span class="badge sec-badge">완료 {{ n.char_count }}자</span>
+        {% elif n.status == "generating" %}<span class="badge sec-badge">생성 중…</span>
+        {% elif n.status == "needs_review" %}<span class="badge sec-badge">검토 필요</span>
+        {% elif n.status == "stale" %}<span class="badge sec-badge">재검토</span>
+        {% else %}<span class="badge sec-badge">대기</span>{% endif %}
         <span class="desc" style="font-size:12px">목표 {{ n.target_chars }}자</span>
         <span style="margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
-          {% if n.status == "drafted" or n.status == "approved" or n.status == "needs_review" or n.status == "stale" %}
-          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open" onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">본문 보기</a>
-          {% endif %}
+          {# 본문이 있으면(재생성 대기·생성 중 포함) 언제든 보기. 비어 있으면 숨김(폴링이 토글). #}
+          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">본문 보기</a>
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
                 onclick="event.stopPropagation()" onsubmit="return confirm('이 절을 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 삭제</button></form>
         </span>
@@ -98,4 +97,38 @@
   <a href="/studio/{{ project.id }}" class="btn">대시보드에서 진행 보기</a>
 </div>
 {% endif %}
+
+{# 집필 진행 실시간 반영: 대기/생성 중인 절이 있으면 4초마다 상태를 폴링해
+   배지·본문보기 링크를 새로고침 없이 갱신한다(완료되면 자동 중지). #}
+<script>
+(function(){
+  var pid = {{ project.id }};
+  function badgeText(s, c){
+    if(s==='drafted'||s==='approved') return '완료 '+c+'자';
+    if(s==='generating') return '생성 중…';
+    if(s==='needs_review') return '검토 필요';
+    if(s==='stale') return '재검토';
+    return '대기';
+  }
+  var timer = null;
+  async function poll(){
+    var list;
+    try{
+      list = await fetch('/studio/'+pid+'/outline/status', {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.json();});
+    }catch(e){ return; }
+    var active = false;
+    list.forEach(function(n){
+      if(n.status==='pending' || n.status==='generating') active = true;
+      var row = document.querySelector('details[data-node-id="'+n.id+'"]');
+      if(!row) return;
+      var b = row.querySelector('.sec-badge'); if(b) b.textContent = badgeText(n.status, n.char_count);
+      var v = row.querySelector('.sec-view');
+      if(v){ if(n.char_count>0) v.removeAttribute('hidden'); else v.setAttribute('hidden',''); }
+    });
+    if(active){ if(!timer) timer = setInterval(poll, 4000); }
+    else if(timer){ clearInterval(timer); timer = null; }
+  }
+  poll();  // 진입 시 1회 확인 → 진행 중이면 폴링 시작
+})();
+</script>
 {% endblock studio %}

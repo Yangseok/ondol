@@ -402,6 +402,38 @@ pub async fn outline(
     Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
 }
 
+#[derive(sqlx::FromRow, Serialize)]
+struct NodeStatus {
+    id: i64,
+    status: String,
+    char_count: i64,
+}
+
+/// GET .../outline/status — 절별 status/char_count만 가볍게 JSON으로.
+/// outline 화면이 폴링해 집필 진행(대기→생성 중→완료)을 새로고침 없이 반영한다.
+pub async fn outline_status(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
+    }
+    let rows = sqlx::query_as::<_, NodeStatus>(
+        "SELECT id, status, char_count FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(axum::Json(rows).into_response())
+}
+
 #[derive(serde::Deserialize)]
 struct OutlineJson {
     #[serde(default)]
