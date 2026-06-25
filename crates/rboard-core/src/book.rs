@@ -34,8 +34,6 @@ async fn emit_node(state: &AppState, project_id: i64, node_id: i64) {
 
 /// 워커 advisory lock 키(다중 인스턴스 중 1개만). mail=727003·file=727004 다음.
 const LOCK_BOOK_JOBS: i64 = 727_005;
-/// running 잡이 이 시간(초) 넘게 heartbeat 없으면 죽은 것으로 보고 pending 복구.
-const RECLAIM_SECS: i64 = 300;
 /// 한 틱에 처리할 최대 섹션 수(LLM이 느려 틱이 과도하게 길지 않게).
 const PER_TICK: usize = 3;
 /// 섹션 생성 최대 재시도.
@@ -123,12 +121,20 @@ pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
 }
 
 async fn run(state: &AppState) -> anyhow::Result<()> {
-    // 죽은 running 잡 복구(서버 재시작/모델 다운 — §E).
-    sqlx::query(&format!(
-        "UPDATE book_jobs SET status='pending' WHERE status='running' AND heartbeat_at < now() - interval '{RECLAIM_SECS} seconds'"
-    ))
-    .execute(&state.pool)
-    .await?;
+    // 고아 상태 회수(§E). advisory lock을 쥔 채 진입했으므로 이 인스턴스가 유일한 처리자다 →
+    // 남아 있는 'running' 잡은 모두 이전(중단된) 프로세스가 남긴 고아이니 즉시 되돌린다(서버
+    // 재시작 시 다음 처리에 바로 포함 — 300초를 기다릴 필요 없음). 진행 중이던 노드 상태도
+    // 복구해 "이어가기"·표시·재처리가 막히지 않게 한다. (워커는 틱마다 순차 실행되어 진입 시점에
+    // 정상적인 running/generating은 존재하지 않으므로 안전.)
+    sqlx::query("UPDATE book_jobs SET status='pending' WHERE status='running'")
+        .execute(&state.pool)
+        .await?;
+    sqlx::query("UPDATE book_nodes SET status='pending' WHERE status='generating'")
+        .execute(&state.pool)
+        .await?;
+    sqlx::query("UPDATE book_nodes SET status='drafted' WHERE status='reviewing'")
+        .execute(&state.pool)
+        .await?;
 
     for _ in 0..PER_TICK {
         // paused 아닌 프로젝트의 다음 pending 잡 1개(집필=section, 퇴고=review).

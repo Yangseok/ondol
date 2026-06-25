@@ -618,6 +618,48 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 집필 중 프로세스 중단 후 재시작 시, 고아 상태(running 잡 + generating 노드)가
+/// 다음 워커 틱에 즉시 회수되어 재처리되는지 검증(heartbeat 300초 대기 없이).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn orphaned_inprogress_recovers_on_next_tick() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "재개QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    rboard_core::sqlx::query(
+        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
+    ).bind(pid).execute(&app.pool).await.unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    // 집필 도중 죽은 상태를 모사: 노드 generating + 잡 running(heartbeat 방금 — 300초 안 지남)
+    let nid: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,1,1,'section','진행중절','generating') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO book_jobs (project_id,node_id,kind,status,heartbeat_at) VALUES ($1,$2,'section','running',now())",
+    ).bind(pid).bind(nid).execute(&app.pool).await.unwrap();
+    // 다른 프로젝트 잡이 끼지 않도록 격리
+    rboard_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id<>$1")
+        .bind(pid).execute(&app.pool).await.unwrap();
+
+    // 재시작 후 첫 워커 틱(= process_queue 1회). 고아 running/generating을 즉시 회수해 재처리.
+    let _ = rboard_core::book::process_queue(&app.state).await;
+
+    // 고아 'running' 잡은 더 이상 그대로 남아있지 않다(회수되어 재처리됨 — 죽은 URL이라 다시 pending/failed).
+    let (running_left,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM book_jobs WHERE node_id=$1 AND status='running'",
+    ).bind(nid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(running_left, 0, "고아 running 잡이 회수됨(300초 대기 없이)");
+    // 노드도 'generating'에 갇혀 있지 않다(재처리 경로로 진입).
+    let (status,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_nodes WHERE id=$1")
+        .bind(nid).fetch_one(&app.pool).await.unwrap();
+    assert_ne!(status, "generating", "노드가 generating에 갇히지 않음 (현재: {status})");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn outline_clear_and_project_delete() {
