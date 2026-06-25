@@ -74,6 +74,36 @@ pub async fn enqueue_sections(
     Ok(res.rows_affected())
 }
 
+/// AI 퇴고 적재 — 완료(drafted/approved)된 절을 퇴고 잡(kind='review')으로 큐에 넣는다.
+/// 집필이 "brief로 새로 쓰기"라면 퇴고는 "쓴 글을 다듬기"(원문을 입력으로 받아 개선). `chapter_id`가
+/// 있으면 그 장만. 이미 진행 중인 잡이 있는 절은 중복 적재하지 않는다. 적재 건수를 반환.
+pub async fn enqueue_reviews(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    chapter_id: Option<i64>,
+) -> Result<u64, sqlx::Error> {
+    let res = sqlx::query(
+        r#"INSERT INTO book_jobs (project_id, node_id, kind)
+           SELECT n.project_id, n.id, 'review' FROM book_nodes n
+           WHERE n.project_id = $1 AND n.kind = 'section'
+             AND ($2::bigint IS NULL OR n.parent_id = $2)
+             AND n.status IN ('drafted','approved') AND n.content <> ''
+             AND NOT EXISTS (SELECT 1 FROM book_jobs j
+                             WHERE j.node_id = n.id AND j.status IN ('pending','running'))
+           ORDER BY n.order_index"#,
+    )
+    .bind(project_id)
+    .bind(chapter_id)
+    .execute(pool)
+    .await?;
+    // 워커가 처리하도록 일시정지만 해제(집필처럼 status를 writing으로 바꾸진 않음).
+    sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")
+        .bind(project_id)
+        .execute(pool)
+        .await?;
+    Ok(res.rows_affected())
+}
+
 /// 다중 인스턴스 안전 진입점.
 pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
     let mut conn = state.pool.acquire().await?;
@@ -101,40 +131,53 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
     .await?;
 
     for _ in 0..PER_TICK {
-        // paused 아닌 프로젝트의 다음 pending 섹션 잡 1개.
-        let job: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-            r#"SELECT j.id, j.project_id, j.node_id, j.attempts
+        // paused 아닌 프로젝트의 다음 pending 잡 1개(집필=section, 퇴고=review).
+        let job: Option<(i64, i64, i64, i64, String)> = sqlx::query_as(
+            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind
                FROM book_jobs j JOIN book_projects p ON p.id = j.project_id
-               WHERE j.status='pending' AND j.kind='section' AND NOT p.paused
+               WHERE j.status='pending' AND j.kind IN ('section','review') AND NOT p.paused
                ORDER BY j.id LIMIT 1"#,
         )
         .fetch_optional(&state.pool)
         .await?;
-        let Some((job_id, project_id, node_id, attempts)) = job else {
+        let Some((job_id, project_id, node_id, attempts, kind)) = job else {
             break;
         };
+        let is_review = kind == "review";
         sqlx::query("UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1 WHERE id=$1")
             .bind(job_id)
             .execute(&state.pool)
             .await?;
-        // 집필 시작을 노드 상태로 표시(지금까지 누락 — pending인 채 돌다 완료로 점프했음).
-        // 재집필 대상(needs_review 포함)도 generating으로 전이해 "생성 중…"이 보이게 한다.
-        sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale','needs_review')")
-            .bind(node_id)
-            .execute(&state.pool)
-            .await?;
-        emit_node(state, project_id, node_id).await; // → "생성 중…" 실시간 푸시
+        // 작업 시작을 노드 상태로 표시 + 실시간 푸시. 집필=generating("생성 중…"),
+        // 퇴고=reviewing("퇴고 중…"). (집필 전이 누락 버그도 함께 해소됨.)
+        if is_review {
+            sqlx::query("UPDATE book_nodes SET status='reviewing' WHERE id=$1 AND status IN ('drafted','approved')")
+                .bind(node_id)
+                .execute(&state.pool)
+                .await?;
+        } else {
+            sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale','needs_review')")
+                .bind(node_id)
+                .execute(&state.pool)
+                .await?;
+        }
+        emit_node(state, project_id, node_id).await;
 
-        match process_one(state, project_id, node_id).await {
+        let result = if is_review {
+            process_review(state, project_id, node_id).await
+        } else {
+            process_one(state, project_id, node_id).await
+        };
+        match result {
             Ok(()) => {
                 sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
                     .bind(job_id)
                     .execute(&state.pool)
                     .await?;
-                emit_node(state, project_id, node_id).await; // → "완료 N자" 또는 "검토 필요"
+                emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
             }
             Err(e) => {
-                eprintln!("[book] 섹션 생성 실패(node {node_id}): {e}");
+                eprintln!("[book] {}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
                 let failed = attempts + 1 >= MAX_ATTEMPTS;
                 sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
                     .bind(job_id)
@@ -143,11 +186,14 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     .execute(&state.pool)
                     .await?;
                 if failed {
-                    sqlx::query("UPDATE book_nodes SET status='needs_review' WHERE id=$1")
+                    // 집필 실패→needs_review(재집필 대상). 퇴고 실패→drafted로 복귀(원문 보존).
+                    let revert = if is_review { "drafted" } else { "needs_review" };
+                    sqlx::query("UPDATE book_nodes SET status=$2 WHERE id=$1")
                         .bind(node_id)
+                        .bind(revert)
                         .execute(&state.pool)
                         .await?;
-                    emit_node(state, project_id, node_id).await; // → "검토 필요" 실시간 푸시
+                    emit_node(state, project_id, node_id).await;
                     // 최근 잡이 연속 실패면 프로젝트 자동 일시정지(모델 오류·과열 방지).
                     let (recent_fails,): (i64,) = sqlx::query_as(
                         "SELECT COUNT(*) FILTER (WHERE status='failed')
@@ -176,7 +222,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
              AND EXISTS (SELECT 1 FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section')
              AND NOT EXISTS (SELECT 1 FROM book_nodes n
                              WHERE n.project_id=p.id AND n.kind='section'
-                               AND n.status NOT IN ('drafted','approved'))"#,
+                               AND n.status NOT IN ('drafted','approved','reviewed'))"#,
     )
     .execute(&state.pool)
     .await?;
@@ -298,6 +344,90 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     Ok(())
 }
 
+/// 섹션 한 개 퇴고: 기존 본문을 입력으로 받아 일관성·연속성·반복·캐릭터·문체 관점으로 다듬는다.
+/// 결과는 새 버전(source='ai_review', reason=수정메모)으로 보관하고 본문을 교체, 상태는 reviewed.
+async fn process_review(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
+    let (title, content, summary, order_index): (String, String, String, i64) = sqlx::query_as(
+        "SELECT title, content, summary, order_index FROM book_nodes WHERE id=$1",
+    )
+    .bind(node_id)
+    .fetch_one(&state.pool)
+    .await?;
+    if content.trim().is_empty() {
+        anyhow::bail!("퇴고할 본문이 비어 있음");
+    }
+    let (pkind, tone, pov, synopsis): (String, String, String, String) =
+        sqlx::query_as("SELECT kind, tone, pov, synopsis FROM book_projects WHERE id=$1")
+            .bind(project_id)
+            .fetch_one(&state.pool)
+            .await?;
+
+    // 퇴고도 writer 모델을 사용(별도 role을 두지 않고 단순화).
+    let cfg = load_model_config(state, project_id, "writer").await?;
+    let editor = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    if !editor.is_enabled() {
+        anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
+    }
+
+    // 캐논(불변 원문) + 전체 줄거리 요약(앞뒤 일관성) + 직전 꼬리/직후 머리(연속성).
+    let canon: Vec<String> =
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+            .bind(project_id)
+            .fetch_all(&state.pool)
+            .await?;
+    let summaries: Vec<String> = sqlx::query_scalar(
+        "SELECT summary FROM book_nodes WHERE project_id=$1 AND kind='section' AND summary<>'' ORDER BY order_index",
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let outline = join_budget(&summaries, cfg.summary_budget.max(500) as usize);
+    let prev: Option<String> = sqlx::query_scalar(
+        "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index<$2 AND content<>'' ORDER BY order_index DESC LIMIT 1",
+    )
+    .bind(project_id).bind(order_index).fetch_optional(&state.pool).await?;
+    let next: Option<String> = sqlx::query_scalar(
+        "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index>$2 AND content<>'' ORDER BY order_index ASC LIMIT 1",
+    )
+    .bind(project_id).bind(order_index).fetch_optional(&state.pool).await?;
+
+    let input = ReviewInput {
+        title: &title,
+        kind: &pkind,
+        tone: &tone,
+        pov: &pov,
+        synopsis: &synopsis,
+        canon: &canon,
+        outline: &outline,
+        prev_tail: &prev.map(|c| tail_chars(&c, 400)).unwrap_or_default(),
+        next_head: &next.map(|c| head_chars(&c, 400)).unwrap_or_default(),
+        content: &content,
+    };
+    let (system, user) = build_review_prompt(&input);
+    let raw = editor
+        .generate(&system, &user, cfg.output_tokens.clamp(500, 8192) as u32)
+        .await?;
+    let (revised, note) = parse_review(&raw);
+    let revised = revised.trim();
+    if revised.is_empty() {
+        anyhow::bail!("빈 퇴고 결과");
+    }
+    let cc = revised.chars().count() as i64;
+    let note = if note.trim().is_empty() { "AI 퇴고".to_string() } else { note.trim().to_string() };
+
+    sqlx::query(
+        "UPDATE book_nodes SET content=$2, char_count=$3, status='reviewed', updated_at=now() WHERE id=$1",
+    )
+    .bind(node_id).bind(revised).bind(cc).execute(&state.pool).await?;
+    // 직전 본문은 집필 시 이미 revision으로 보관됨. 퇴고본을 새 버전(ai_review)으로 추가.
+    sqlx::query(
+        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai_review',$4)",
+    )
+    .bind(node_id).bind(revised).bind(&summary).bind(&note)
+    .execute(&state.pool).await?;
+    Ok(())
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -399,6 +529,89 @@ fn tail_chars(s: &str, n: usize) -> String {
         s.to_string()
     } else {
         s.chars().skip(total - n).collect()
+    }
+}
+
+/// 문자열의 처음 n글자(퇴고 시 직후 절 머리 — 연속성 점검용).
+fn head_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+const REVIEW_NOTE_MARK: &str = "[[수정메모]]";
+
+/// 퇴고 입력(원문 + 일관성 컨텍스트).
+pub struct ReviewInput<'a> {
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub tone: &'a str,
+    pub pov: &'a str,
+    pub synopsis: &'a str,
+    pub canon: &'a [String],
+    pub outline: &'a str,
+    pub prev_tail: &'a str,
+    pub next_head: &'a str,
+    pub content: &'a str,
+}
+
+/// 퇴고 (system, user) 프롬프트. 4관점: 일관성·연속성/반복·군더더기/캐릭터/문체.
+pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
+    let role = if i.kind == "nonfiction" { "논픽션 편집자" } else { "소설 편집자" };
+    let mut sys = format!(
+        "당신은 노련한 한국어 {role}입니다. 작가의 초고 한 '절'을 퇴고합니다. \
+         사건 전개·구조·핵심 설정은 그대로 두고, 다음 관점으로 문장을 다듬으세요: \
+         (1) 앞뒤 일관성·연속성 — 설정(캐논)·줄거리와 어긋나는 모순, 시간·사건 충돌 교정 \
+         (2) 반복·군더더기 제거 \
+         (3) 캐릭터 말투·성격 일관성 \
+         (4) 문체·가독성. \
+         새로운 설정을 창작하지 말고, 분량은 원문과 비슷하게 유지하세요."
+    );
+    if !i.pov.trim().is_empty() {
+        sys.push_str(&format!(" 서술 시점: {}.", i.pov.trim()));
+    }
+    if !i.tone.trim().is_empty() {
+        sys.push_str(&format!(" 톤: {}.", i.tone.trim()));
+    }
+    sys.push_str(&format!(
+        " 출력은 다듬은 '본문 전체'를 먼저 쓰고, 그다음 줄에 `{REVIEW_NOTE_MARK}` 와 무엇을 왜 고쳤는지 한두 문장만. 그 외 머리말·사족 금지."
+    ));
+
+    let mut u = String::new();
+    if !i.synopsis.trim().is_empty() {
+        u.push_str(&format!("[작품 시놉시스]\n{}\n\n", i.synopsis.trim()));
+    }
+    if !i.canon.is_empty() {
+        u.push_str("[절대 지켜야 할 설정(불변)]\n");
+        for c in i.canon {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.outline.trim().is_empty() {
+        u.push_str(&format!("[전체 줄거리 요약(일관성 참고)]\n{}\n\n", i.outline.trim()));
+    }
+    if !i.prev_tail.trim().is_empty() {
+        u.push_str(&format!("[직전 절 끝부분(연결 참고)]\n{}\n\n", i.prev_tail.trim()));
+    }
+    if !i.next_head.trim().is_empty() {
+        u.push_str(&format!("[직후 절 첫부분(연결 참고)]\n{}\n\n", i.next_head.trim()));
+    }
+    u.push_str(&format!(
+        "[퇴고할 절: {}]\n--- 초고 시작 ---\n{}\n--- 초고 끝 ---\n\n위 관점으로 이 절을 퇴고해 주세요.",
+        i.title.trim(),
+        i.content.trim()
+    ));
+    (sys, u)
+}
+
+/// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리. 메모 구분자가 없으면 전체를 본문으로.
+fn parse_review(raw: &str) -> (String, String) {
+    let t = raw.trim();
+    if let Some(pos) = t.find(REVIEW_NOTE_MARK) {
+        let body = t[..pos].trim().to_string();
+        let note = t[pos + REVIEW_NOTE_MARK.len()..].trim().to_string();
+        (body, note)
+    } else {
+        (t.to_string(), String::new())
     }
 }
 
@@ -504,5 +717,42 @@ mod tests {
     fn tail_chars_takes_last_n() {
         assert_eq!(tail_chars("abcdef", 3), "def");
         assert_eq!(tail_chars("ab", 5), "ab");
+    }
+
+    #[test]
+    fn head_chars_takes_first_n() {
+        assert_eq!(head_chars("abcdef", 3), "abc");
+        assert_eq!(head_chars("ab", 5), "ab");
+    }
+
+    #[test]
+    fn parse_review_splits_body_and_note() {
+        let (b, n) = parse_review("다듬은 본문입니다.\n[[수정메모]]\n반복 표현을 정리했습니다.");
+        assert_eq!(b, "다듬은 본문입니다.");
+        assert_eq!(n, "반복 표현을 정리했습니다.");
+        // 구분자 없으면 전체가 본문, 메모는 빈 값.
+        let (b2, n2) = parse_review("메모 없는 본문");
+        assert_eq!(b2, "메모 없는 본문");
+        assert!(n2.is_empty());
+    }
+
+    #[test]
+    fn build_review_prompt_includes_canon_and_original() {
+        let canon = vec!["주인공 이름은 서린".to_string()];
+        let (sys, user) = build_review_prompt(&ReviewInput {
+            title: "1절",
+            kind: "fiction",
+            tone: "담담",
+            pov: "3인칭",
+            synopsis: "시놉",
+            canon: &canon,
+            outline: "지금까지 줄거리",
+            prev_tail: "앞 절 끝",
+            next_head: "다음 절 시작",
+            content: "퇴고할 초고 본문",
+        });
+        assert!(sys.contains("퇴고") && sys.contains("일관성"));
+        assert!(user.contains("주인공 이름은 서린"), "캐논 포함");
+        assert!(user.contains("퇴고할 초고 본문"), "원문 포함");
     }
 }

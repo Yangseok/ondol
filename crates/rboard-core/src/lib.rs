@@ -760,6 +760,7 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/outline/node/{nid}", post(handlers::studio::node_update))
         .route("/studio/{id}/outline/node/{nid}/delete", post(handlers::studio::node_delete))
         .route("/studio/{id}/write/start", post(handlers::studio::write_start))
+        .route("/studio/{id}/review/start", post(handlers::studio::review_start))
         .route("/studio/{id}/write/{action}", post(handlers::studio::write_pause))
         .route("/studio/{id}/node/{nid}", get(handlers::studio::node_view))
         .route("/studio/{id}/node/{nid}/panel", get(handlers::studio::node_panel))

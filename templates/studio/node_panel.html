@@ -3,6 +3,8 @@
 <div class="np-head" id="np-drag-handle">
   <strong>{{ node.title }}</strong>
   {% if node.status == "approved" %}<span class="badge">승인됨</span>
+  {% elif node.status == "reviewed" %}<span class="badge">퇴고됨 ✓</span>
+  {% elif node.status == "reviewing" %}<span class="badge">퇴고 중</span>
   {% elif node.status == "drafted" %}<span class="badge">초안</span>
   {% elif node.status == "needs_review" %}<span class="badge">검토 필요</span>
   {% elif node.status == "stale" %}<span class="badge">재검토</span>
@@ -14,6 +16,9 @@
 <div class="np-body">
   {% if node.status == "stale" %}
   <div class="np-warn">⚠️ 앞 절 수정의 영향으로 <b>재검토(stale)</b> 상태입니다. 내용은 보존돼 있으며, 필요하면 재생성하거나 그대로 두고 승인하세요.</div>
+  {% endif %}
+  {% if node.status == "reviewed" %}
+  <div class="np-warn" style="border-color:#86efac;background:#f0fdf4">🔍 <b>AI 퇴고본</b>입니다. 아래 <b>버전 기록</b>의 ‘퇴고’ 메모에서 무엇을 고쳤는지 확인하세요. 마음에 들면 <b>✓ 승인</b>, 원본으로 되돌리려면 이전 버전의 <b>되돌리기</b>.</div>
   {% endif %}
   <p class="desc" style="font-size:12px;margin:0 0 6px">brief: {{ node.brief }}</p>
 
@@ -35,7 +40,7 @@
   {% if revs | length == 0 %}<p class="empty">아직 버전이 없습니다.</p>{% endif %}
   {% for r in revs %}
   <div class="np-rev">
-    <span class="badge">{% if r.source == "human" %}수정{% else %}AI{% endif %}</span>
+    <span class="badge">{% if r.source == "human" %}수정{% elif r.source == "ai_review" %}퇴고{% else %}AI{% endif %}</span>
     <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}자 · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
     {% if not loop.first %}
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="np-form"

@@ -690,7 +690,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             kind TEXT NOT NULL DEFAULT 'section',           -- part|chapter|section
             title TEXT NOT NULL DEFAULT '',
             brief TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'pending',          -- pending|generating|drafted|approved|stale|needs_review|failed
+            status TEXT NOT NULL DEFAULT 'pending',          -- pending|generating|drafted|approved|stale|needs_review|reviewing|reviewed|failed
             content TEXT NOT NULL DEFAULT '',
             summary TEXT NOT NULL DEFAULT '',
             char_count BIGINT NOT NULL DEFAULT 0,
@@ -704,7 +704,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             node_id BIGINT NOT NULL REFERENCES book_nodes(id) ON DELETE CASCADE,
             content TEXT NOT NULL DEFAULT '',
             summary TEXT NOT NULL DEFAULT '',
-            source TEXT NOT NULL DEFAULT 'ai',               -- ai | human
+            source TEXT NOT NULL DEFAULT 'ai',               -- ai | human | ai_review(퇴고)
             reason TEXT NOT NULL DEFAULT '',
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
@@ -714,7 +714,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             id BIGSERIAL PRIMARY KEY,
             project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
             node_id BIGINT REFERENCES book_nodes(id) ON DELETE CASCADE,
-            kind TEXT NOT NULL,                             -- outline|section|summary
+            kind TEXT NOT NULL,                             -- outline|section|summary|review(퇴고)
             status TEXT NOT NULL DEFAULT 'pending',         -- pending|running|done|failed
             attempts BIGINT NOT NULL DEFAULT 0,
             last_error TEXT NOT NULL DEFAULT '',

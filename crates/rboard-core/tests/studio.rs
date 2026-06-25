@@ -563,6 +563,61 @@ async fn enqueue_includes_needs_review_and_scopes_by_chapter() {
     assert_eq!(all, vec![c1_review, c2_review], "양 장의 needs_review가 큐에 적재됨");
 }
 
+/// AI 퇴고: 완료(drafted/approved)된 절만 review 잡으로 적재되고(미완성·실패 제외),
+/// 워커가 퇴고 잡을 잡으면 reviewing으로 전이(이벤트 발신)하는지 LLM 없이 검증.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "퇴고QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    // writer를 죽은 주소로 → 퇴고 호출이 즉시 실패(reviewing은 호출 전 전이되므로 관찰 가능)
+    rboard_core::sqlx::query(
+        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
+    ).bind(pid).execute(&app.pool).await.unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    // 완료 절(본문 있음) + 미완성 절(대기) + 실패 절(needs_review)
+    let done: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status) VALUES ($1,$2,1,1,'section','완성절','초고 본문',5,'drafted') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,2,1,'section','대기절','pending')",
+    ).bind(pid).bind(chap).execute(&app.pool).await.unwrap();
+    rboard_core::sqlx::query(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,3,1,'section','실패절','needs_review')",
+    ).bind(pid).bind(chap).execute(&app.pool).await.unwrap();
+
+    // 퇴고 적재: 완성 절 1개만
+    let n = rboard_core::book::enqueue_reviews(&app.pool, pid, None).await.unwrap();
+    assert_eq!(n, 1, "완료된 절만 퇴고 적재");
+    let queued: Vec<(i64, String)> = rboard_core::sqlx::query_as(
+        "SELECT node_id, kind FROM book_jobs WHERE project_id=$1 AND status='pending'",
+    ).bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(queued, vec![(done, "review".to_string())], "완성 절의 review 잡만 적재");
+
+    // 워커는 모든 비-paused 프로젝트의 잡을 처리하므로, 공유 테스트 DB(D-044)에 남은 다른
+    // 프로젝트의 잡이 끼지 않도록 내 프로젝트만 활성으로 둔다.
+    rboard_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id<>$1")
+        .bind(pid).execute(&app.pool).await.unwrap();
+    // 워커 구동: 죽은 URL이라 퇴고는 실패하지만, reviewing 전이/이벤트는 호출 전에 일어남
+    let mut rx = app.state.book_progress.subscribe();
+    let _ = rboard_core::book::process_queue(&app.state).await;
+    let mut saw_reviewing = false;
+    while let Ok(ev) = rx.try_recv() {
+        if ev.node_id == done && ev.status == "reviewing" { saw_reviewing = true; }
+    }
+    assert!(saw_reviewing, "퇴고 시작 시 reviewing 이벤트 발신");
+    // 퇴고 실패해도 원문은 보존(본문 그대로)
+    let (content,): (String,) = rboard_core::sqlx::query_as("SELECT content FROM book_nodes WHERE id=$1")
+        .bind(done).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn outline_clear_and_project_delete() {

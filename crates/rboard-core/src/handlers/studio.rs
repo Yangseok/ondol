@@ -1280,6 +1280,35 @@ pub async fn write_start(
     }
 }
 
+/// POST /studio/{id}/review/start — 완료된 절을 AI 퇴고 잡으로 적재(워커가 처리).
+/// `chapter`가 있으면 그 장만. write_start와 같은 fetch/리다이렉트 패턴.
+pub async fn review_start(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<WriteStartForm>,
+) -> Result<Response> {
+    let mut started: i64 = 0;
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                started = crate::book::enqueue_reviews(&state.pool, id, form.chapter).await? as i64;
+            }
+        }
+    }
+    let is_fetch = headers
+        .get("x-requested-with")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.eq_ignore_ascii_case("fetch"))
+        .unwrap_or(false);
+    if is_fetch {
+        Ok(axum::Json(serde_json::json!({ "started": started })).into_response())
+    } else {
+        Ok(Redirect::to(&format!("/studio/{id}/outline?started={started}")).into_response())
+    }
+}
+
 /// POST /studio/{id}/write/pause|resume|stop —
 /// pause/resume: paused 토글. stop: 대기 잡을 비우고 집필 중단(작성된 본문은 보존).
 pub async fn write_pause(

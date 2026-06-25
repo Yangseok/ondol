@@ -42,6 +42,7 @@
       <span style="font-weight:700;font-size:15px">📖 {{ n.title }}</span>
       <span style="float:right;display:inline-flex;gap:6px;align-items:center">
         <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ n.id }}"><button class="btn btn-sm btn-primary">▶ 이 장 집필</button></form>
+        <form method="post" action="/studio/{{ project.id }}/review/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ n.id }}"><button class="btn btn-sm">🔍 이 장 퇴고</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
               onsubmit="return confirm('이 장과 하위 절을 모두 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm">삭제</button></form>
       </span>
@@ -56,7 +57,9 @@
     <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}">
       <summary style="cursor:pointer;display:flex;align-items:center;gap:6px">
         📄 {{ n.title }}
-        {% if n.status == "drafted" or n.status == "approved" %}<span class="badge sec-badge">완료 {{ n.char_count }}자</span>
+        {% if n.status == "reviewed" %}<span class="badge sec-badge">퇴고됨 ✓ {{ n.char_count }}자</span>
+        {% elif n.status == "reviewing" %}<span class="badge sec-badge">퇴고 중…</span>
+        {% elif n.status == "drafted" or n.status == "approved" %}<span class="badge sec-badge">완료 {{ n.char_count }}자</span>
         {% elif n.status == "generating" %}<span class="badge sec-badge">생성 중…</span>
         {% elif n.status == "needs_review" %}<span class="badge sec-badge">검토 필요</span>
         {% elif n.status == "stale" %}<span class="badge sec-badge">재검토</span>
@@ -103,6 +106,16 @@
   </form>
   <a href="/studio/{{ project.id }}" class="btn">대시보드에서 진행 보기</a>
 </div>
+
+<div class="card">
+  <h3 style="margin:0 0 8px">④ AI 퇴고</h3>
+  <p class="desc">초고가 끝난 뒤, AI가 <b>쓴 글을 다시 읽고 다듬습니다</b>(작가의 퇴고처럼). 일관성·연속성, 반복·군더더기, 캐릭터 일관성, 문체를 손봅니다. 결과는 <b>새 버전</b>으로 저장되고 <b>“무엇을 왜 고쳤는지” 메모</b>가 남으니, 각 절의 <b>“본문 보기”</b>에서 원본과 비교해 <b>채택/되돌리기</b> 하세요. (원문은 보존됩니다.)</p>
+  <form method="post" action="/studio/{{ project.id }}/review/start" style="display:inline">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-primary">🔍 전체 AI 퇴고</button>
+  </form>
+  <span class="desc" style="font-size:12px">완료된 절만 대상입니다. 장 단위는 각 장의 “🔍 이 장 퇴고”.</span>
+</div>
 {% endif %}
 
 {# 집필 진행 실시간 반영(D-070): WebSocket으로 절 상태 변화를 푸시받아 배지·본문보기
@@ -111,6 +124,8 @@
 (function(){
   var pid = {{ project.id }};
   function badgeText(s, c){
+    if(s==='reviewed') return '퇴고됨 ✓ '+c+'자';
+    if(s==='reviewing') return '퇴고 중…';
     if(s==='drafted'||s==='approved') return '완료 '+c+'자';
     if(s==='generating') return '생성 중…';
     if(s==='needs_review') return '검토 필요';
@@ -136,7 +151,7 @@
     try{ list = await fetch('/studio/'+pid+'/outline/status', {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.json();}); }
     catch(e){ return; }
     apply(list);
-    var active = list.some(function(n){ return n.status==='pending' || n.status==='generating'; });
+    var active = list.some(function(n){ return n.status==='pending' || n.status==='generating' || n.status==='reviewing'; });
     if(active){ if(!pollTimer) pollTimer = setInterval(pollOnce, 4000); }
     else if(pollTimer){ clearInterval(pollTimer); pollTimer = null; }
   }
@@ -164,7 +179,8 @@
     requestAnimationFrame(function(){ t.classList.add('show'); });
     setTimeout(function(){ t.classList.remove('show'); setTimeout(function(){ t.remove(); }, 300); }, 4500);
   }
-  document.querySelectorAll('form[action$="/write/start"]').forEach(function(f){
+  document.querySelectorAll('form[action$="/write/start"], form[action$="/review/start"]').forEach(function(f){
+    var isReview = /\/review\/start$/.test(f.getAttribute('action'));
     f.addEventListener('submit', async function(ev){
       ev.preventDefault();
       var btn = f.querySelector('button');
@@ -176,10 +192,15 @@
           body: new URLSearchParams(new FormData(f)),
         });
         var data = await r.json().catch(function(){ return {started:0}; });
-        if(data.started > 0) toast('▶ 집필을 시작했습니다 — ' + data.started + '개 절. 진행이 실시간 표시됩니다(새로고침 불필요).', true);
-        else toast('새로 집필할 절이 없습니다(이미 완료). 다시 쓰려면 “본문 보기 → AI 재생성”.', false);
+        if(isReview){
+          if(data.started > 0) toast('🔍 AI 퇴고를 시작했습니다 — ' + data.started + '개 절. 끝나면 “본문 보기”에서 원본과 비교해 채택하세요.', true);
+          else toast('퇴고할 완료된 절이 없습니다. 집필을 먼저 마치세요.', false);
+        } else {
+          if(data.started > 0) toast('▶ 집필을 시작했습니다 — ' + data.started + '개 절. 진행이 실시간 표시됩니다(새로고침 불필요).', true);
+          else toast('새로 집필할 절이 없습니다(이미 완료). 다시 쓰려면 “본문 보기 → AI 재생성”.', false);
+        }
         startPolling();  // WS가 곧 갱신하지만 즉시 한 번 동기화도.
-      }catch(e){ toast('집필 시작 요청에 실패했습니다.', false); }
+      }catch(e){ toast('요청에 실패했습니다.', false); }
       if(btn){ btn.disabled = false; }
     });
   });
