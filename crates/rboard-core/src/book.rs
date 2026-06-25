@@ -7,6 +7,31 @@
 use crate::handlers::studio::load_model_config;
 use crate::AppState;
 
+/// 집필 진행 이벤트 — 연결된 outline 화면에 WebSocket으로 푸시한다(D-070).
+/// 단일 프로젝트의 한 절 상태 변화(대기→생성 중→완료/검토필요)를 나타낸다.
+#[derive(Clone, serde::Serialize)]
+pub struct ProgressEvent {
+    pub project_id: i64,
+    pub node_id: i64,
+    pub status: String,
+    pub char_count: i64,
+}
+
+/// 현재 노드 상태를 DB에서 읽어 진행 이벤트로 발신한다(베스트에포트 — 구독자 없으면 무시).
+/// 단일 진실원(DB)에서 읽어 보내므로 보내는 쪽에서 상태를 직접 계산하지 않는다.
+async fn emit_node(state: &AppState, project_id: i64, node_id: i64) {
+    if let Ok((status, char_count)) =
+        sqlx::query_as::<_, (String, i64)>("SELECT status, char_count FROM book_nodes WHERE id=$1")
+            .bind(node_id)
+            .fetch_one(&state.pool)
+            .await
+    {
+        let _ = state
+            .book_progress
+            .send(ProgressEvent { project_id, node_id, status, char_count });
+    }
+}
+
 /// 워커 advisory lock 키(다중 인스턴스 중 1개만). mail=727003·file=727004 다음.
 const LOCK_BOOK_JOBS: i64 = 727_005;
 /// running 잡이 이 시간(초) 넘게 heartbeat 없으면 죽은 것으로 보고 pending 복구.
@@ -90,6 +115,12 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             .bind(job_id)
             .execute(&state.pool)
             .await?;
+        // 집필 시작을 노드 상태로 표시(지금까지 누락 — pending인 채 돌다 완료로 점프했음).
+        sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale')")
+            .bind(node_id)
+            .execute(&state.pool)
+            .await?;
+        emit_node(state, project_id, node_id).await; // → "생성 중…" 실시간 푸시
 
         match process_one(state, project_id, node_id).await {
             Ok(()) => {
@@ -97,6 +128,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     .bind(job_id)
                     .execute(&state.pool)
                     .await?;
+                emit_node(state, project_id, node_id).await; // → "완료 N자" 또는 "검토 필요"
             }
             Err(e) => {
                 eprintln!("[book] 섹션 생성 실패(node {node_id}): {e}");
@@ -112,6 +144,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                         .bind(node_id)
                         .execute(&state.pool)
                         .await?;
+                    emit_node(state, project_id, node_id).await; // → "검토 필요" 실시간 푸시
                     // 최근 잡이 연속 실패면 프로젝트 자동 일시정지(모델 오류·과열 방지).
                     let (recent_fails,): (i64,) = sqlx::query_as(
                         "SELECT COUNT(*) FILTER (WHERE status='failed')

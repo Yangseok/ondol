@@ -5,7 +5,7 @@ edition = "2021"
 description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 뼈대 (D-026/D-031)"
 
 [dependencies]
-axum = { version = "0.8", features = ["multipart"] }
+axum = { version = "0.8", features = ["multipart", "ws"] }
 axum-extra = { version = "0.10", features = ["form"] }
 tokio = { version = "1", features = ["full"] }
 sea-orm = { version = "1", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono"] }

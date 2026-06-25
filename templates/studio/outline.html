@@ -98,8 +98,8 @@
 </div>
 {% endif %}
 
-{# 집필 진행 실시간 반영: 대기/생성 중인 절이 있으면 4초마다 상태를 폴링해
-   배지·본문보기 링크를 새로고침 없이 갱신한다(완료되면 자동 중지). #}
+{# 집필 진행 실시간 반영(D-070): WebSocket으로 절 상태 변화를 푸시받아 배지·본문보기
+   링크를 새로고침 없이 갱신한다. WS가 안 되면(프록시·연결 실패) 폴링으로 자동 폴백. #}
 <script>
 (function(){
   var pid = {{ project.id }};
@@ -110,25 +110,40 @@
     if(s==='stale') return '재검토';
     return '대기';
   }
-  var timer = null;
-  async function poll(){
-    var list;
-    try{
-      list = await fetch('/studio/'+pid+'/outline/status', {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.json();});
-    }catch(e){ return; }
-    var active = false;
-    list.forEach(function(n){
-      if(n.status==='pending' || n.status==='generating') active = true;
-      var row = document.querySelector('details[data-node-id="'+n.id+'"]');
-      if(!row) return;
-      var b = row.querySelector('.sec-badge'); if(b) b.textContent = badgeText(n.status, n.char_count);
-      var v = row.querySelector('.sec-view');
-      if(v){ if(n.char_count>0) v.removeAttribute('hidden'); else v.setAttribute('hidden',''); }
-    });
-    if(active){ if(!timer) timer = setInterval(poll, 4000); }
-    else if(timer){ clearInterval(timer); timer = null; }
+  function applyOne(n){
+    var row = document.querySelector('details[data-node-id="'+n.id+'"]');
+    if(!row) return;
+    var b = row.querySelector('.sec-badge'); if(b) b.textContent = badgeText(n.status, n.char_count);
+    var v = row.querySelector('.sec-view');
+    if(v){ if(n.char_count>0) v.removeAttribute('hidden'); else v.setAttribute('hidden',''); }
   }
-  poll();  // 진입 시 1회 확인 → 진행 중이면 폴링 시작
+  // 서버는 연결 시 스냅샷(배열), 이후 단건 이벤트(객체)를 보낸다.
+  function apply(data){ if(Array.isArray(data)) data.forEach(applyOne); else applyOne(data); }
+
+  // ── 폴백: 폴링 ────────────────────────────────────────────────
+  var pollTimer = null;
+  async function pollOnce(){
+    var list;
+    try{ list = await fetch('/studio/'+pid+'/outline/status', {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.json();}); }
+    catch(e){ return; }
+    apply(list);
+    var active = list.some(function(n){ return n.status==='pending' || n.status==='generating'; });
+    if(active){ if(!pollTimer) pollTimer = setInterval(pollOnce, 4000); }
+    else if(pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+  }
+  function startPolling(){ if(!pollTimer) pollOnce(); }
+
+  // ── 우선: WebSocket ──────────────────────────────────────────
+  function connectWs(){
+    var proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    var ws;
+    try{ ws = new WebSocket(proto + '://' + location.host + '/studio/' + pid + '/outline/ws'); }
+    catch(e){ startPolling(); return; }
+    ws.onmessage = function(ev){ try{ apply(JSON.parse(ev.data)); }catch(e){} };
+    ws.onclose = function(){ startPolling(); };  // 끊기면 폴링으로 폴백(서버 재시작·프록시 미지원 등)
+    // onerror 뒤에는 onclose가 이어지므로 별도 처리 불필요.
+  }
+  connectWs();
 })();
 </script>
 {% endblock studio %}

@@ -171,6 +171,7 @@ impl TestApp {
             waf_rate: Arc::new(rboard_core::security::RateLimiter::new()),
             login_throttle: Arc::new(rboard_core::security::LoginThrottle::new()),
             ai: rboard_core::ai::from_env(),
+            book_progress: rboard_core::tokio::sync::broadcast::channel(256).0,
         };
 
         // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.

@@ -473,6 +473,45 @@ async fn outline_status_json_and_pending_view_link() {
     assert!(!html[pos..pos + tag_end].contains("hidden"), "대기지만 본문 있으면 본문보기 보임");
 }
 
+/// 워커가 집필을 시작/완료할 때 진행 이벤트를 브로드캐스트하는지(WebSocket의 데이터원)를
+/// LLM 없이 결정론적으로 검증한다 — writer를 죽은 주소로 두면 "generating"은 LLM 호출 전에
+/// 발신되고, 재시도 소진 후 "needs_review"가 발신된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn write_progress_broadcasts_generating_then_review() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "진행이벤트QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    rboard_core::sqlx::query(
+        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
+    ).bind(pid).execute(&app.pool).await.unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let nid: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,1,1,'section','1절','pending') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    rboard_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+
+    // 워커가 발신하는 진행 이벤트를 구독(돌리기 전에 구독해야 캡처됨).
+    let mut rx = app.state.book_progress.subscribe();
+    // 재시도 소진까지 여러 번 — generating(시작) 후 최종 실패 시 needs_review.
+    for _ in 0..5 {
+        let _ = rboard_core::book::process_queue(&app.state).await;
+    }
+    let mut saw_generating = false;
+    let mut saw_review = false;
+    while let Ok(ev) = rx.try_recv() {
+        if ev.node_id == nid && ev.status == "generating" { saw_generating = true; }
+        if ev.node_id == nid && ev.status == "needs_review" { saw_review = true; }
+    }
+    assert!(saw_generating, "집필 시작 시 generating 이벤트 발신");
+    assert!(saw_review, "재시도 소진 후 needs_review 이벤트 발신");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn outline_clear_and_project_delete() {

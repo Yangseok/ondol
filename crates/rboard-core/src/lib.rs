@@ -71,6 +71,9 @@ pub struct AppState {
     pub login_throttle: Arc<security::LoginThrottle>,
     /// AI 글쓰기 보조 (PSA, D-064) — 환경에 맞는 구현체 주입. 키 없으면 비활성.
     pub ai: Arc<dyn ai::AiWriter>,
+    /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
+    /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
+    pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -264,6 +267,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         waf_rate: Arc::new(security::RateLimiter::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
         ai: ai::from_env(),
+        book_progress: tokio::sync::broadcast::channel(256).0,
     };
     let site = Arc::new(site);
 
@@ -748,6 +752,7 @@ fn core_router() -> Router<AppState> {
         )
         .route("/studio/{id}/outline", get(handlers::studio::outline))
         .route("/studio/{id}/outline/status", get(handlers::studio::outline_status))
+        .route("/studio/{id}/outline/ws", get(handlers::studio::outline_ws))
         .route("/studio/{id}/outline/generate", post(handlers::studio::outline_generate))
         .route("/studio/{id}/outline/add", post(handlers::studio::node_add))
         .route("/studio/{id}/outline/clear", post(handlers::studio::outline_clear))

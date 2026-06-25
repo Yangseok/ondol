@@ -434,6 +434,77 @@ pub async fn outline_status(
     Ok(axum::Json(rows).into_response())
 }
 
+async fn node_status_snapshot(state: &AppState, id: i64) -> Vec<NodeStatus> {
+    sqlx::query_as::<_, NodeStatus>(
+        "SELECT id, status, char_count FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// GET .../outline/ws — 집필 진행 실시간 푸시(WebSocket, D-070).
+/// 연결 즉시 현재 스냅샷(배열)을 보낸 뒤, 워커가 발신하는 절 상태 변화를 객체로 스트리밍한다.
+/// 폴링(`/outline/status`)은 폴백으로 유지 — WS 실패/종료 시 프런트가 자동 전환.
+pub async fn outline_ws(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let rx = state.book_progress.subscribe();
+    Ok(ws.on_upgrade(move |socket| outline_ws_loop(socket, state, id, rx)))
+}
+
+async fn outline_ws_loop(
+    mut socket: axum::extract::ws::WebSocket,
+    state: AppState,
+    project_id: i64,
+    mut rx: tokio::sync::broadcast::Receiver<crate::book::ProgressEvent>,
+) {
+    use axum::extract::ws::Message;
+    // 연결 직후 현재 스냅샷(배열) — 클라이언트가 즉시 동기화.
+    if let Ok(txt) = serde_json::to_string(&node_status_snapshot(&state, project_id).await) {
+        if socket.send(Message::Text(txt.into())).await.is_err() {
+            return;
+        }
+    }
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Ok(ev) if ev.project_id == project_id => {
+                    if let Ok(txt) = serde_json::to_string(&ev) {
+                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
+                    }
+                }
+                Ok(_) => {} // 다른 프로젝트 이벤트 무시
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    // 밀리면 전체 스냅샷 재전송으로 복구.
+                    if let Ok(txt) = serde_json::to_string(&node_status_snapshot(&state, project_id).await) {
+                        if socket.send(Message::Text(txt.into())).await.is_err() { break; }
+                    }
+                }
+                Err(_) => break, // 채널 닫힘
+            },
+            // 클라이언트가 닫으면(또는 핑) 종료 처리.
+            msg = socket.recv() => match msg {
+                Some(Ok(_)) => {}
+                _ => break,
+            },
+        }
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct OutlineJson {
     #[serde(default)]
