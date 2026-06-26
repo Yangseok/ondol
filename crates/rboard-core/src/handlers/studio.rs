@@ -274,6 +274,9 @@ pub struct PlanForm {
     pub target_chars: Option<i64>,
     #[serde(default)]
     pub synopsis: String,
+    /// AI 초안용 아이디어 시드(임시 입력 — 저장하지 않음).
+    #[serde(default)]
+    pub seed: String,
 }
 
 pub async fn plan_save(
@@ -1053,39 +1056,52 @@ pub async fn report_run(
     Ok(render(&state, "studio/report.html", &ctx)?.into_response())
 }
 
-/// POST .../plan/draft — 제목·장르·아이디어로 로그라인/시놉시스/톤 초안을 AI가 작성해 저장.
+/// POST .../plan/draft — 제목·장르·시드로 기획 칸 초안을 AI가 제안해 **JSON으로 반환**.
+/// DB에 바로 쓰지 않는다(비파괴): 클라이언트가 폼의 *빈 칸만* 미리 채워 보여주고,
+/// 사용자가 확인·수정한 뒤 [기획 저장]을 눌러야 반영된다. 모델 미설정/호출 실패도
+/// 200 JSON(`{"error":...}`)으로 graceful 응답해 크래시 없이 안내만 띄운다.
 pub async fn plan_draft(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
     Form(form): Form<PlanForm>,
-) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    }
     let cfg = load_model_config(&state, id, "planner").await?;
     let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
     if !writer.is_enabled() {
-        return Ok(Redirect::to(&format!("/studio/{id}/plan?err=ai")));
+        return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     }
     let kind = if form.kind == "nonfiction" { "논픽션" } else { "소설" };
-    let (system, prompt) = crate::book::build_plan_prompt(kind, form.title.trim(), form.genre.trim(), form.synopsis.trim());
-    if let Ok(text) = writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
-        #[derive(Deserialize, Default)]
-        struct Draft { #[serde(default)] logline: String, #[serde(default)] synopsis: String, #[serde(default)] tone: String }
-        let d: Draft = serde_json::from_str(extract_json(&text)).unwrap_or_default();
-        // 비어있지 않은 값만 갱신(기존 입력 보존).
-        sqlx::query(
-            "UPDATE book_projects SET
-                logline = CASE WHEN $2<>'' THEN $2 ELSE logline END,
-                synopsis = CASE WHEN $3<>'' THEN $3 ELSE synopsis END,
-                tone = CASE WHEN $4<>'' THEN $4 ELSE tone END
-             WHERE id=$1",
-        )
-        .bind(id).bind(d.logline.trim()).bind(d.synopsis.trim()).bind(d.tone.trim())
-        .execute(&state.pool).await?;
+    // 시드(아이디어)는 별도 입력. 비어 있으면 기존 시놉시스를 씨앗으로 사용.
+    let seed = if form.seed.trim().is_empty() { form.synopsis.trim() } else { form.seed.trim() };
+    let (system, prompt) =
+        crate::book::build_plan_prompt(kind, form.title.trim(), form.genre.trim(), seed);
+    match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
+        Ok(text) => {
+            #[derive(Deserialize, Default, Serialize)]
+            struct Draft {
+                #[serde(default)] logline: String,
+                #[serde(default)] synopsis: String,
+                #[serde(default)] tone: String,
+                #[serde(default)] pov: String,
+                #[serde(default)] audience: String,
+                #[serde(default)] genre: String,
+                #[serde(default)] target_chars: Option<i64>,
+            }
+            let d: Draft = serde_json::from_str(extract_json(&text)).unwrap_or_default();
+            Ok(axum::Json(d).into_response())
+        }
+        Err(_) => Ok(axum::Json(serde_json::json!({"error":"fail"})).into_response()),
     }
-    Ok(Redirect::to(&format!("/studio/{id}/plan")))
 }
 
 // ── /studio/{id}/threads — 복선(떡밥) 추적 (D-070 §3.5) ──────────

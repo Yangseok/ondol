@@ -671,9 +671,12 @@ pub fn build_report_prompt(
 
 /// 기획 AI 초안 프롬프트 — 제목·장르·아이디어로 로그라인/시놉시스/톤을 JSON으로.
 pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (String, String) {
-    let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획 초안을 작성합니다. \
-                  반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): \
-                  {\"logline\":\"한 문장 로그라인\",\"synopsis\":\"1~2문단 시놉시스\",\"tone\":\"톤 키워드 몇 개\"}"
+    let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획의 빈칸을 채울 초안을 작성합니다. \
+                  반드시 아래 JSON만 출력하세요(설명·코드펜스 금지). 모르는 항목은 합리적으로 제안하되, \
+                  target_chars는 정수(글자 수)로 출력합니다: \
+                  {\"logline\":\"한 문장 로그라인\",\"synopsis\":\"1~2문단 시놉시스\",\
+                  \"tone\":\"톤 키워드 몇 개\",\"pov\":\"서술 시점(예: 3인칭 제한적)\",\
+                  \"audience\":\"주요 독자층\",\"genre\":\"장르\",\"target_chars\":100000}"
         .to_string();
     let mut u = format!("[종류] {kind}\n[제목] {title}\n");
     if !genre.trim().is_empty() {
@@ -682,7 +685,7 @@ pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (S
     if !idea.trim().is_empty() {
         u.push_str(&format!("[아이디어/시드]\n{}\n", idea.trim()));
     }
-    u.push_str("\n위 정보를 살려 매력적인 로그라인·시놉시스·톤을 JSON으로 작성해 주세요.");
+    u.push_str("\n위 정보를 살려 매력적인 로그라인·시놉시스·톤·시점·독자층·장르·목표 분량을 JSON으로 제안해 주세요.");
     (system, u)
 }
 
@@ -1122,6 +1125,8 @@ mod tests {
 
         let (psys, pu) = build_plan_prompt("소설", "등대", "스릴러", "외딴 섬");
         assert!(psys.contains("logline") && psys.contains("synopsis"));
+        // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
+        assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
     }
 

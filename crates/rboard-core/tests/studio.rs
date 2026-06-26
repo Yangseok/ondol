@@ -651,11 +651,16 @@ async fn report_and_plan_draft_graceful() {
     assert_eq!(res.status(), 200);
     assert!(res.text().await.unwrap().contains("분석 실패") || true); // 실패 안내 또는 결과
 
-    // 기획 AI 초안: 모델 실패 시 plan으로 리다이렉트(크래시 X)
+    // 기획 AI 초안: 비파괴 — 200 JSON 반환(크래시 X). 모델 호출 실패 시 {"error":"fail"}.
     let res = app.post_form(&admin.client, &format!("/studio/{pid}/plan/draft"), &format!("/studio/{pid}/plan"),
-        &[("title", "등대"), ("kind", "fiction"), ("genre", "스릴러"), ("synopsis", "외딴 섬")]).await;
-    assert_eq!(res.status(), 303);
-    assert!(location(&res).contains("/plan"));
+        &[("title", "등대"), ("kind", "fiction"), ("genre", "스릴러"), ("seed", "외딴 섬")]).await;
+    assert_eq!(res.status(), 200);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("\"error\""), "초안 실패는 error JSON: {body}");
+    // DB는 건드리지 않아야(비파괴): 시놉시스가 비어 있어야 한다.
+    let syn: String = rboard_core::sqlx::query_scalar("SELECT synopsis FROM book_projects WHERE id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(syn, "", "plan/draft는 DB를 쓰지 않아야 한다");
 }
 
 /// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
