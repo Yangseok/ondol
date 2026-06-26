@@ -750,6 +750,11 @@ fn core_router() -> Router<AppState> {
             "/studio/{id}/plan",
             get(handlers::studio::plan).post(handlers::studio::plan_save),
         )
+        .route("/studio/{id}/threads", get(handlers::studio::threads_page))
+        .route("/studio/{id}/threads/add", post(handlers::studio::thread_add))
+        .route("/studio/{id}/threads/{tid}/resolve", post(handlers::studio::thread_resolve))
+        .route("/studio/{id}/threads/{tid}/reopen", post(handlers::studio::thread_reopen))
+        .route("/studio/{id}/threads/{tid}/delete", post(handlers::studio::thread_delete))
         .route("/studio/{id}/outline", get(handlers::studio::outline))
         .route("/studio/{id}/outline/status", get(handlers::studio::outline_status))
         .route("/studio/{id}/outline/ws", get(handlers::studio::outline_ws))

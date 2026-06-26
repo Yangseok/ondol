@@ -631,6 +631,48 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 복선(threads): CRUD + 노드 삭제 시 FK SET NULL로 dangling 데이터가 남지 않는지 검증.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn threads_crud_and_fk_set_null_on_node_delete() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "복선QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let sec: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status) VALUES ($1,$2,1,1,'section','1절','본문',2,'drafted') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+
+    // 페이지 진입
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/threads")).await.status(), 200);
+    // 복선 등록(심은 절 지정)
+    app.post_form(&admin.client, &format!("/studio/{pid}/threads/add"), &format!("/studio/{pid}/threads"),
+        &[("label", "낡은 편지의 정체"), ("planted_node", &sec.to_string())]).await;
+    let (tid, status, planted): (i64, String, Option<i64>) = rboard_core::sqlx::query_as(
+        "SELECT id, status, planted_node FROM book_threads WHERE project_id=$1", ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(status, "open");
+    assert_eq!(planted, Some(sec), "심은 절 보존");
+
+    // 회수 처리 → resolved
+    app.post_form(&admin.client, &format!("/studio/{pid}/threads/{tid}/resolve"), &format!("/studio/{pid}/threads"),
+        &[("resolved_node", &sec.to_string())]).await;
+    let (st2,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_threads WHERE id=$1").bind(tid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(st2, "resolved");
+
+    // ★ 핵심: 심은/회수 절을 삭제 → 복선 행은 남되 포인터만 NULL(dangling 방지)
+    rboard_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(sec).execute(&app.pool).await.unwrap();
+    let (exists, p2, r2): (i64, Option<i64>, Option<i64>) = rboard_core::sqlx::query_as(
+        "SELECT count(*)::bigint, max(planted_node), max(resolved_node) FROM book_threads WHERE id=$1", ).bind(tid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(exists, 1, "노드 삭제돼도 복선 행은 보존");
+    assert_eq!(p2, None, "planted_node가 SET NULL");
+    assert_eq!(r2, None, "resolved_node가 SET NULL");
+}
+
 /// 절별 퇴고: 지정한 절 1개만, 그 절의 directive와 함께 적재. 미완성 절엔 적재 안 됨.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

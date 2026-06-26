@@ -294,6 +294,13 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
             .bind(project_id)
             .fetch_all(&state.pool)
             .await?;
+    // 아직 회수 안 된 복선(§3.5) — 회수까지 매 절 주입해 작가가 심은 떡밥을 AI가 잊지 않게.
+    let open_threads: Vec<String> = sqlx::query_scalar(
+        "SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id",
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await?;
     // 롤링 요약 — 직전 완료 섹션들의 요약을 예산 안에서 누적.
     let summaries: Vec<String> = sqlx::query_scalar(
         r#"SELECT summary FROM book_nodes
@@ -325,6 +332,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         pov: &pov,
         synopsis: &synopsis,
         canon: &canon,
+        open_threads: &open_threads,
         rolling_summary: &rolling,
         prev_tail: &prev_tail,
         brief: &brief,
@@ -677,6 +685,8 @@ pub struct SectionInput<'a> {
     pub pov: &'a str,
     pub synopsis: &'a str,
     pub canon: &'a [String],
+    /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입.
+    pub open_threads: &'a [String],
     pub rolling_summary: &'a str,
     pub prev_tail: &'a str,
     pub brief: &'a str,
@@ -703,6 +713,13 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
         u.push_str("[절대 지켜야 할 설정(불변)]\n");
         for c in i.canon {
             u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.open_threads.is_empty() {
+        u.push_str("[아직 회수 안 된 복선(잊지 말 것 — 자연스럽게 유지하거나 적절히 회수)]\n");
+        for t in i.open_threads {
+            u.push_str(&format!("- {}\n", t.trim()));
         }
         u.push('\n');
     }
@@ -733,11 +750,22 @@ mod tests {
             pov: "3인칭",
             synopsis: "등대지기 이야기",
             canon: &[],
+            open_threads: &[],
             rolling_summary: "",
             prev_tail: "",
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
         }
+    }
+
+    #[test]
+    fn open_threads_injected_into_prompt() {
+        let mut i = input();
+        let threads = vec!["서랍 속 낡은 편지의 정체".to_string()];
+        i.open_threads = &threads;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("아직 회수 안 된 복선"));
+        assert!(user.contains("서랍 속 낡은 편지의 정체"));
     }
 
     #[test]

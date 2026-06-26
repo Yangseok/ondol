@@ -1,0 +1,56 @@
+{% extends "studio/base.html" %}
+{% block title %}{{ project.title }} — 복선{% endblock title %}
+{% block studio %}
+<h1>복선(떡밥) 추적</h1>
+<p class="desc">회수해야 할 <b>복선</b>을 등록해 두면 ① 집필할 때 AI에게 <b>“아직 회수 안 된 복선”</b>으로 매 절 알려주고, ② <b>발행 전</b> 미회수 복선이 있으면 경고합니다. 회수(resolve)하면 더는 주입되지 않습니다.</p>
+
+<div class="card">
+  <form method="post" action="/studio/{{ project.id }}/threads/add" class="studio-form">
+    {% include "partials/csrf.html" %}
+    <label class="f">새 복선 — 무엇을 심었나(회수할 떡밥)</label>
+    <input type="text" name="label" placeholder="예: 서랍 속 낡은 편지의 정체 / 노아의 흉터 / 깨진 회중시계" required>
+    <label class="f">심은 절 <small>(선택)</small></label>
+    <select name="planted_node">
+      <option value="">— 선택 안 함 —</option>
+      {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
+    </select>
+    <div style="margin-top:8px"><button type="submit" class="btn btn-primary">+ 복선 등록</button></div>
+  </form>
+</div>
+
+{% if threads | length == 0 %}
+<p class="empty">아직 등록된 복선이 없습니다. 위에서 추가하세요.</p>
+{% else %}
+<div class="card">
+  {% for t in threads %}
+  <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--c-border,#eee)">
+    <span class="badge" style="{% if t.status == 'resolved' %}background:#dcfce7{% else %}background:#fee2e2{% endif %}">
+      {% if t.status == "resolved" %}회수됨 ✓{% else %}미회수{% endif %}</span>
+    <div style="flex:1">
+      <div style="font-weight:600">{{ t.label }}</div>
+      <div class="desc" style="font-size:12px">
+        {% if t.planted_title %}심음: {{ t.planted_title }}{% else %}심은 절: 미지정{% endif %}
+        {% if t.status == "resolved" and t.resolved_title %} · 회수: {{ t.resolved_title }}{% endif %}
+      </div>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center">
+      {% if t.status == "open" %}
+      <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/resolve" class="studio-form" style="display:flex;gap:6px;align-items:center;margin:0">
+        {% include "partials/csrf.html" %}
+        <select name="resolved_node" style="font-size:12px;padding:4px 8px">
+          <option value="">회수한 절(선택)</option>
+          {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="btn btn-sm btn-primary">회수 처리</button>
+      </form>
+      {% else %}
+      <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/reopen" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-sm">미회수로</button></form>
+      {% endif %}
+      <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/delete" style="display:inline"
+            onsubmit="return confirm('이 복선을 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock studio %}

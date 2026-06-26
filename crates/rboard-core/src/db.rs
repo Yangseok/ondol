@@ -732,6 +732,19 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             ref TEXT NOT NULL DEFAULT '',
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- book_threads.planted_node/resolved_node는 노드를 가리키나 FK가 없었음(D-005 위배).
+        -- 노드 삭제(목차 전체 삭제·절 삭제) 시 dangling 데이터가 남지 않도록 ON DELETE SET NULL FK 추가
+        -- (복선 행은 보존하되 죽은 절 포인터만 NULL로). 멱등: 제약이 없을 때만 추가.
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='book_threads_planted_fk') THEN
+            ALTER TABLE book_threads ADD CONSTRAINT book_threads_planted_fk
+              FOREIGN KEY (planted_node) REFERENCES book_nodes(id) ON DELETE SET NULL;
+          END IF;
+          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='book_threads_resolved_fk') THEN
+            ALTER TABLE book_threads ADD CONSTRAINT book_threads_resolved_fk
+              FOREIGN KEY (resolved_node) REFERENCES book_nodes(id) ON DELETE SET NULL;
+          END IF;
+        END $$;
         "#,
     )
     .await?;

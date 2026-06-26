@@ -850,6 +850,152 @@ pub async fn settings_save(
     Ok(Redirect::to(&format!("/studio/{id}/settings")))
 }
 
+// ── /studio/{id}/threads — 복선(떡밥) 추적 (D-070 §3.5) ──────────
+// 회수해야 할 복선을 등록해 두면 ①집필 시 writer 프롬프트에 "회수 안 된 복선"으로
+// 주입되고 ②발행 전 미회수 경고가 뜬다. planted/resolved_node는 절을 가리킨다(FK SET NULL).
+#[derive(Serialize, sqlx::FromRow)]
+struct ThreadRow {
+    id: i64,
+    label: String,
+    status: String,
+    planted_node: Option<i64>,
+    resolved_node: Option<i64>,
+    planted_title: Option<String>,
+    resolved_title: Option<String>,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SectionOpt {
+    id: i64,
+    label: String,
+}
+
+async fn section_options(state: &AppState, project_id: i64) -> Result<Vec<SectionOpt>> {
+    Ok(sqlx::query_as::<_, SectionOpt>(
+        r#"SELECT s.id, COALESCE(c.title,'') || ' › ' || s.title AS label
+           FROM book_nodes s LEFT JOIN book_nodes c ON c.id = s.parent_id
+           WHERE s.project_id=$1 AND s.kind='section' ORDER BY s.order_index"#,
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
+pub async fn threads_page(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let threads = sqlx::query_as::<_, ThreadRow>(
+        r#"SELECT t.id, t.label, t.status, t.planted_node, t.resolved_node,
+                  p.title AS planted_title, r.title AS resolved_title
+           FROM book_threads t
+           LEFT JOIN book_nodes p ON p.id = t.planted_node
+           LEFT JOIN book_nodes r ON r.id = t.resolved_node
+           WHERE t.project_id=$1 ORDER BY (t.status='resolved'), t.id"#,
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let sections = section_options(&state, id).await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("threads", &threads);
+    ctx.insert("sections", &sections);
+    ctx.insert("studio_screen", "threads");
+    Ok(render(&state, "studio/threads.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ThreadAddForm {
+    pub label: String,
+    #[serde(default)]
+    pub planted_node: Option<i64>,
+}
+
+pub async fn thread_add(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<ThreadAddForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) && !form.label.trim().is_empty() {
+                sqlx::query("INSERT INTO book_threads (project_id, label, planted_node, status) VALUES ($1,$2,$3,'open')")
+                    .bind(id).bind(form.label.trim()).bind(form.planted_node)
+                    .execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+}
+
+#[derive(Deserialize)]
+pub struct ThreadResolveForm {
+    #[serde(default)]
+    pub resolved_node: Option<i64>,
+}
+
+pub async fn thread_resolve(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, tid)): Path<(i64, i64)>,
+    Form(form): Form<ThreadResolveForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$3 WHERE id=$2 AND project_id=$1")
+                    .bind(id).bind(tid).bind(form.resolved_node)
+                    .execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+}
+
+pub async fn thread_reopen(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, tid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("UPDATE book_threads SET status='open', resolved_node=NULL WHERE id=$2 AND project_id=$1")
+                    .bind(id).bind(tid).execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+}
+
+pub async fn thread_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, tid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("DELETE FROM book_threads WHERE id=$2 AND project_id=$1")
+                    .bind(id).bind(tid).execute(&state.pool).await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+}
+
 // ── /studio/{id}/publish — 발행 ───────────────────────────────────
 #[derive(Serialize, sqlx::FromRow)]
 struct BoardOpt {
@@ -880,11 +1026,19 @@ pub async fn publish(
     .bind(id)
     .fetch_one(&state.pool)
     .await?;
+    // 발행 전 미회수 복선 경고(§3.5)
+    let open_threads: Vec<String> = sqlx::query_scalar(
+        "SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("boards", &boards);
     ctx.insert("sections", &sections);
     ctx.insert("total_chars", &chars);
+    ctx.insert("open_threads", &open_threads);
     ctx.insert("studio_screen", "publish");
     Ok(render(&state, "studio/publish.html", &ctx)?.into_response())
 }

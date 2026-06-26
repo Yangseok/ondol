@@ -3,6 +3,13 @@
 {% block studio %}
 <h1>발행</h1>
 <p class="desc">완성된 책을 여러 형식으로 내보냅니다. 현재 섹션 {{ sections }}개 · 약 {{ total_chars }}자.</p>
+{% if open_threads and open_threads | length > 0 %}
+<div class="card" style="border-color:#fca5a5;background:#fff5f5">
+  ⚠️ <b>미회수 복선 {{ open_threads | length }}개</b>가 있습니다 — 발행 전 확인하세요:
+  <ul style="margin:6px 0 0;padding-left:18px">{% for t in open_threads %}<li>{{ t }}</li>{% endfor %}</ul>
+  <a href="/studio/{{ project.id }}/threads" class="btn btn-sm" style="margin-top:6px">🧵 복선 추적 열기</a>
+</div>
+{% endif %}
 <div class="studio-cols">
   <div class="card">
     <h3 style="margin:0 0 8px">📄 마크다운</h3>
