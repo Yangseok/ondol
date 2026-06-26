@@ -1231,6 +1231,33 @@ pub async fn node_approve(
     Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
 }
 
+/// GET .../revision/{rev} — 지정 버전의 본문을 평문으로(되돌리기 전에 내용 확인용).
+/// 페이로드 절약을 위해 버전 목록엔 본문을 안 싣고, 펼칠 때만 이 엔드포인트로 가져온다.
+pub async fn node_revision(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid, rev)): Path<(i64, i64, i64)>,
+) -> Result<Response> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                let content: Option<String> = sqlx::query_scalar(
+                    "SELECT content FROM book_node_revisions WHERE id=$1 AND node_id=$2",
+                )
+                .bind(rev).bind(nid).fetch_optional(&state.pool).await?;
+                if let Some(c) = content {
+                    return Ok((
+                        [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                        c,
+                    )
+                        .into_response());
+                }
+            }
+        }
+    }
+    Ok(axum::http::StatusCode::NOT_FOUND.into_response())
+}
+
 /// POST .../revert/{rev} — 지정 버전으로 되돌리기(새 버전으로 기록). 하류 stale.
 pub async fn node_revert(
     State(state): State<AppState>,

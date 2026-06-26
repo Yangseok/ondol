@@ -427,6 +427,10 @@ async fn node_panel_fragment_renders() {
         "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status)
          VALUES ($1,$2,1,1,'section','첫 절','본문 내용입니다.',8,'drafted') RETURNING id",
     ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    // 버전 1개 보관(목록에 '보기' 버튼이 생기도록)
+    let revid: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,'옛 버전 본문','','ai','집필') RETURNING id",
+    ).bind(nid).fetch_one(&app.pool).await.unwrap();
 
     // 모달 fragment: 200 + 본문/드래그핸들/버전 영역 포함, base(헤더) 미상속
     let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/panel")).await;
@@ -436,7 +440,16 @@ async fn node_panel_fragment_renders() {
     assert!(html.contains("name=\"content\""), "본문 편집칸");
     assert!(html.contains("본문 내용입니다."), "본문 로드");
     assert!(html.contains("버전 기록"), "버전 영역");
+    assert!(html.contains("rev-view"), "버전별 '보기' 버튼");
     assert!(!html.contains("studio-app"), "fragment라 셸(헤더) 미포함");
+
+    // 버전 본문 조회 엔드포인트: 그 버전의 content를 평문으로
+    let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/revision/{revid}")).await;
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.text().await.unwrap(), "옛 버전 본문", "버전 본문 평문 반환");
+    // 없는 버전 → 404
+    let res404 = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/revision/999999")).await;
+    assert_eq!(res404.status(), 404);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

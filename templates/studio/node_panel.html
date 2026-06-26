@@ -50,11 +50,13 @@
   <div class="np-rev">
     <span class="badge">{% if r.source == "human" %}수정{% elif r.source == "ai_review" %}퇴고{% else %}AI{% endif %}</span>
     <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}자 · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
+    <button type="button" class="btn btn-sm rev-view" data-rev="{{ r.id }}">보기</button>
     {% if not loop.first %}
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="np-form"
           data-confirm="이 버전으로 되돌릴까요?" style="display:inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">되돌리기</button></form>
     {% else %}<span class="desc" style="font-size:11px">현재</span>{% endif %}
   </div>
+  <pre class="rev-body" id="rev-body-{{ r.id }}" hidden></pre>
   {% endfor %}
   <p class="desc" style="font-size:11px;margin-top:8px">이 절을 수정/재생성하면 뒤 절들이 <b>stale</b>로 표시됩니다(본문 보존).</p>
 </div>

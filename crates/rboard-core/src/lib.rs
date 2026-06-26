@@ -769,6 +769,7 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/node/{nid}/review", post(handlers::studio::node_review))
         .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))
         .route("/studio/{id}/node/{nid}/revert/{rev}", post(handlers::studio::node_revert))
+        .route("/studio/{id}/node/{nid}/revision/{rev}", get(handlers::studio::node_revision))
         .route(
             "/studio/{id}/settings",
             get(handlers::studio::settings).post(handlers::studio::settings_save),

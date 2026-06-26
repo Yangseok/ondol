@@ -97,12 +97,15 @@
   .studio-modal-box{position:absolute;top:6vh;left:50%;transform:translateX(-50%);width:min(780px,94vw);max-height:88vh;
     background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;
     box-shadow:0 18px 50px rgba(0,0,0,.3);display:flex;flex-direction:column;overflow:hidden}
-  .np-head{padding:11px 14px;border-bottom:1px solid var(--c-border,#eee);cursor:move;display:flex;align-items:center;gap:8px;background:var(--c-surface-2,#f6f5f2);user-select:none}
+  /* 래퍼(#node-modal-content)가 박스 높이를 채우고, np-body만 스크롤되도록 플렉스 체인 연결 */
+  #node-modal-content{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
+  .np-head{flex:0 0 auto;padding:11px 14px;border-bottom:1px solid var(--c-border,#eee);cursor:move;display:flex;align-items:center;gap:8px;background:var(--c-surface-2,#f6f5f2);user-select:none}
   .np-meta{color:var(--c-muted,#93939f);font-size:12px}
   .np-close{margin-left:auto;border:none;background:transparent;font-size:18px;cursor:pointer;color:var(--c-muted,#93939f);line-height:1}
-  .np-body{padding:14px;overflow:auto}
+  .np-body{flex:1 1 auto;min-height:0;padding:14px;overflow-y:auto}
   .np-warn{border:1px solid #fca5a5;background:#fff5f5;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
   .np-rev{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)}
+  .rev-body{white-space:pre-wrap;background:var(--c-surface-2,#f6f5f2);border:1px solid var(--c-border,#eee);border-radius:8px;padding:10px;margin:0 0 6px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
 </style>
 <div class="studio-modal" id="node-modal" aria-hidden="true">
   <div class="studio-modal-box" id="node-modal-box"><div id="node-modal-content"></div></div>
@@ -113,15 +116,17 @@
   var box = document.getElementById('node-modal-box');
   var content = document.getElementById('node-modal-content');
   var panelUrl = null;
+  var nodePath = null;  // /studio/{id}/node/{nid} — 버전 본문 조회용
   var dirty = false;  // 모달 안에서 상태를 바꾸면(재생성/수정/승인/되돌리기) 닫을 때 목록을 새로고침해 반영
   window.closeNodeModal = function(){ modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); } };
   window.openNodePanel = function(href){ openPanel(href); };
 
   async function refresh(){
     var html = await fetch(panelUrl, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();});
-    content.innerHTML = html; bindForms(); bindDrag();
+    content.innerHTML = html; bindForms(); bindDrag(); bindRevView();
   }
   async function openPanel(nodeUrl){
+    nodePath = nodeUrl;
     panelUrl = nodeUrl + '/panel';
     dirty = false;
     try{
@@ -142,6 +147,23 @@
         var body = new URLSearchParams(new FormData(f));
         try{ await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'}); dirty = true; }catch(e){}
         await refresh();
+      });
+    });
+  }
+  function bindRevView(){
+    // 버전 "보기" — 펼칠 때만 해당 버전 본문을 가져와 토글(되돌리기 전에 내용 확인).
+    content.querySelectorAll('.rev-view').forEach(function(b){
+      b.addEventListener('click', async function(){
+        var rev = b.getAttribute('data-rev');
+        var pre = content.querySelector('#rev-body-'+rev);
+        if(!pre) return;
+        if(!pre.hasAttribute('hidden')){ pre.setAttribute('hidden',''); b.textContent='보기'; return; }
+        if(!pre.dataset.loaded){
+          b.textContent='…';
+          try{ pre.textContent = await fetch(nodePath+'/revision/'+rev, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();}); pre.dataset.loaded='1'; }
+          catch(e){ pre.textContent='(불러오기 실패)'; }
+        }
+        pre.removeAttribute('hidden'); b.textContent='접기';
       });
     });
   }
