@@ -55,6 +55,13 @@ async fn admin_creates_project_with_model_seed() {
     .await
     .unwrap();
     assert_eq!(writer, "openai_compat", "본문은 로컬(openai_compat)");
+
+    // 입력한 한 줄 아이디어는 seed(씨앗)로 보관되고 synopsis는 비어 있어야(AI가 채움)
+    let (seed, syn): (String, String) =
+        rboard_core::sqlx::query_as("SELECT seed, synopsis FROM book_projects WHERE id=$1")
+            .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(seed, "주제 아이디어", "아이디어는 seed로 저장");
+    assert_eq!(syn, "", "synopsis는 비어 둠");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

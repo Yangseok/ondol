@@ -5,9 +5,9 @@
 <p class="desc">집필 전에 정할수록 본문 품질이 올라갑니다. <b>제목·종류</b>와 아래 <b>아이디어 시드</b>를 적고 <b>✨ 전체 초안 채우기</b>를 누르면 AI가 빈 칸을 제안해 폼에 미리 채웁니다. 보고 고친 뒤 <b>저장</b>해야 반영됩니다(이미 채운 칸은 보존).</p>
 {% if err_msg %}<div class="card" style="border-color:#fca5a5;background:#fff5f5">⚠️ {{ err_msg }} <a href="/studio/{{ project.id }}/settings" class="btn btn-sm">⚙️ 모델 설정</a></div>{% endif %}
 
-<div class="card" style="max-width:820px">
-  <label class="f" style="margin-top:0">💡 아이디어 시드 <span class="studio-help" title="AI에게 줄 한두 줄짜리 씨앗이에요. ‘이런 이야기를 쓰고 싶다’를 자유롭게 적으세요. 예: ‘기억을 잃은 등대지기가 섬에 떠밀려온 시신의 정체를 쫓는다.’ 이 칸은 저장되지 않고 초안 생성에만 쓰입니다.">?</span> <small class="desc">(저장 안 됨 · 초안 생성용)</small></label>
-  <textarea id="seed-box" placeholder="이런 이야기를 쓰고 싶다 — 한두 줄로 자유롭게" style="min-height:64px;width:100%"></textarea>
+<div class="card studio-form" style="max-width:820px">
+  <label class="f" style="margin-top:0">💡 아이디어 시드 <span class="studio-help" title="AI에게 줄 한두 줄짜리 씨앗이에요. ‘이런 이야기를 쓰고 싶다’를 자유롭게 적으세요. 예: ‘기억을 잃은 등대지기가 섬에 떠밀려온 시신의 정체를 쫓는다.’ 새 책 만들 때 적은 아이디어가 여기에 자동으로 들어오고, 저장하면 보존됩니다.">?</span> <small class="desc">(초안 생성용 · 저장됨)</small></label>
+  <textarea id="seed-box" name="seed" form="plan-form" placeholder="이런 이야기를 쓰고 싶다 — 한두 줄로 자유롭게" style="min-height:64px">{{ project.seed }}</textarea>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <button type="button" id="ai-draft-btn" class="btn btn-primary">✨ 전체 초안 채우기</button>
     <span id="ai-draft-msg" class="desc" style="font-size:12px"></span>

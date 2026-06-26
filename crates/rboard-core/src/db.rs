@@ -603,6 +603,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             title TEXT NOT NULL,
             kind TEXT NOT NULL DEFAULT 'fiction',          -- fiction | nonfiction
             genre TEXT NOT NULL DEFAULT '',
+            seed TEXT NOT NULL DEFAULT '',                  -- 새 책 생성 시 입력한 아이디어(초안 생성용 씨앗)
             logline TEXT NOT NULL DEFAULT '',
             synopsis TEXT NOT NULL DEFAULT '',
             tone TEXT NOT NULL DEFAULT '',
@@ -723,6 +724,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         ALTER TABLE book_jobs ADD COLUMN IF NOT EXISTS directive TEXT NOT NULL DEFAULT '';
+        ALTER TABLE book_projects ADD COLUMN IF NOT EXISTS seed TEXT NOT NULL DEFAULT '';
         CREATE INDEX IF NOT EXISTS idx_book_jobs ON book_jobs(status, id);
         -- 발행 이력(어댑터: markdown|pdf|board|wiki)
         CREATE TABLE IF NOT EXISTS book_exports (

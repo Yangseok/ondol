@@ -27,6 +27,7 @@ pub struct ProjectFull {
     pub title: String,
     pub kind: String,
     pub genre: String,
+    pub seed: String,
     pub logline: String,
     pub synopsis: String,
     pub tone: String,
@@ -44,7 +45,7 @@ fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
 
 async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
     Ok(sqlx::query_as::<_, ProjectFull>(
-        "SELECT id, title, kind, genre, logline, synopsis, tone, audience, pov,
+        "SELECT id, title, kind, genre, seed, logline, synopsis, tone, audience, pov,
                 target_chars, status, paused, created_by
          FROM book_projects WHERE id = $1",
     )
@@ -124,8 +125,10 @@ pub async fn create(
         return Ok(Redirect::to("/studio/new"));
     }
     let kind = if form.kind == "nonfiction" { "nonfiction" } else { "fiction" };
+    // 입력한 한 줄 아이디어는 seed(씨앗)로 보관 — 기획 페이지의 '아이디어 시드'에 자동 입력되고
+    // AI 초안의 입력으로 쓰인다. synopsis는 비워 두어 AI가 채우게 한다.
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO book_projects (title, kind, genre, synopsis, created_by)
+        "INSERT INTO book_projects (title, kind, genre, seed, created_by)
          VALUES ($1,$2,$3,$4,$5) RETURNING id",
     )
     .bind(title)
@@ -274,7 +277,7 @@ pub struct PlanForm {
     pub target_chars: Option<i64>,
     #[serde(default)]
     pub synopsis: String,
-    /// AI 초안용 아이디어 시드(임시 입력 — 저장하지 않음).
+    /// AI 초안용 아이디어 시드 — 새 책 생성 시 입력값이 들어오며 저장·보존된다.
     #[serde(default)]
     pub seed: String,
 }
@@ -297,7 +300,7 @@ pub async fn plan_save(
     let kind = if form.kind == "nonfiction" { "nonfiction" } else { "fiction" };
     sqlx::query(
         "UPDATE book_projects SET title=$2, kind=$3, genre=$4, logline=$5, tone=$6,
-                audience=$7, pov=$8, target_chars=$9, synopsis=$10 WHERE id=$1",
+                audience=$7, pov=$8, target_chars=$9, synopsis=$10, seed=$11 WHERE id=$1",
     )
     .bind(id)
     .bind(form.title.trim())
@@ -309,6 +312,7 @@ pub async fn plan_save(
     .bind(form.pov.trim())
     .bind(form.target_chars.unwrap_or(100_000).max(0))
     .bind(form.synopsis.trim())
+    .bind(form.seed.trim())
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to(&format!("/studio/{id}/plan")))
