@@ -631,6 +631,31 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 대시보드 진행률: 퇴고됨(reviewed) 절도 '완료'로 집계되는지(35/38 → 38/38 회귀 방지).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn dashboard_counts_reviewed_as_done() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "진행률QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    // drafted 1 + approved 1 + reviewed 1 = 모두 완성본
+    for (oi, st) in [(1, "drafted"), (2, "approved"), (3, "reviewed")] {
+        rboard_core::sqlx::query(
+            "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status) VALUES ($1,$2,$3,1,'section','절','본문',2,$4)",
+        ).bind(pid).bind(chap).bind(oi as i64).bind(st).execute(&app.pool).await.unwrap();
+    }
+    let html = app.cget(&admin.client, &format!("/studio/{pid}")).await.text().await.unwrap();
+    // 진행률 3/3(100%)로 표기되어야 — reviewed가 done에서 빠지면 2/3이 됨
+    assert!(html.contains("3 / 3절"), "퇴고됨 포함 3/3 완료여야 함");
+    assert!(html.contains("100%"), "100% 완료");
+}
+
 /// 복선(threads): CRUD + 노드 삭제 시 FK SET NULL로 dangling 데이터가 남지 않는지 검증.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

@@ -211,7 +211,7 @@ pub async fn dashboard(
     let c = sqlx::query_as::<_, Counts>(
         r#"SELECT
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section') AS total,
-             (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section' AND status IN ('drafted','approved')) AS done,
+             (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section' AND status IN ('drafted','approved','reviewed')) AS done,
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='needs_review') AS review,
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='stale') AS stale,
              (SELECT COUNT(*) FROM book_threads WHERE project_id=$1 AND status='open') AS open_threads"#,
