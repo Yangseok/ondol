@@ -697,6 +697,45 @@ fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> O
     None
 }
 
+/// 책을 (책제목, [(장 제목, 장 본문 HTML)]) 로 컴파일 — 장별 연재 발행·위키 발행 공용.
+pub async fn compile_chapters(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+) -> Result<(String, Vec<(String, String)>), sqlx::Error> {
+    let (title,): (String,) = sqlx::query_as("SELECT title FROM book_projects WHERE id=$1")
+        .bind(project_id)
+        .fetch_one(pool)
+        .await?;
+    let nodes: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?;
+    let mut chapters: Vec<(String, String)> = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    for (kind, t, content) in &nodes {
+        if kind == "chapter" {
+            if let Some(c) = cur.take() {
+                chapters.push(c);
+            }
+            cur = Some((t.trim().to_string(), String::new()));
+        } else if let Some((_, html)) = cur.as_mut() {
+            html.push_str(&format!("<h3>{}</h3>\n", esc(t.trim())));
+            for para in content.split("\n\n") {
+                let p = para.trim();
+                if !p.is_empty() {
+                    html.push_str(&format!("<p>{}</p>\n", esc(p).replace('\n', "<br>")));
+                }
+            }
+        }
+    }
+    if let Some(c) = cur.take() {
+        chapters.push(c);
+    }
+    Ok((title, chapters))
+}
+
 /// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존).
 fn join_budget(summaries: &[String], budget_chars: usize) -> String {
     let mut out: Vec<&str> = Vec::new();

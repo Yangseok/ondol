@@ -18,8 +18,10 @@
   </div>
   <div class="card">
     <h3 style="margin:0 0 8px">🖨️ PDF</h3>
-    <p class="desc">인쇄용 페이지를 열어 브라우저에서 “PDF로 저장”(한글 완벽).</p>
+    <p class="desc">인쇄용 페이지를 열어 브라우저에서 “PDF로 저장”(한글 완벽, 의존성 0).</p>
     <a class="btn btn-primary" href="/studio/{{ project.id }}/export/print" target="_blank" rel="noopener">인쇄용 보기 →</a>
+    <a class="btn" href="/studio/{{ project.id }}/export/pdf" style="margin-left:6px">PDF 파일(Typst)</a>
+    <p class="desc" style="font-size:11px;margin-top:4px">Typst 미설치 시 인쇄용 보기로 자동 전환됩니다.</p>
   </div>
 </div>
 <div class="card">
@@ -31,7 +33,18 @@
     <select name="board">
       {% for b in boards %}<option value="{{ b.slug }}">{{ b.name }}</option>{% endfor %}
     </select>
-    <div style="margin-top:12px"><button type="submit" class="btn btn-primary">게시판에 발행(초안)</button></div>
+    <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="submit" class="btn btn-primary">📋 요약본 1글(초안)</button>
+      <button type="submit" formaction="/studio/{{ project.id }}/publish/serial" class="btn">📚 장별 연재(장마다 초안 1글)</button>
+    </div>
+    <p class="desc" style="font-size:11px;margin-top:6px">연재는 각 장을 전문 그대로 글 1개씩(초안)으로 만듭니다.</p>
+  </form>
+</div>
+<div class="card">
+  <h3 style="margin:0 0 8px">📖 위키 발행</h3>
+  <p class="desc">색인 문서 1개 + 장별 문서로 위키에 올립니다(제목 충돌 시 갱신). 위키에서 검토 후 노출하세요.</p>
+  <form method="post" action="/studio/{{ project.id }}/publish/wiki" style="display:inline" onsubmit="return confirm('위키에 색인+장별 문서를 생성/갱신할까요?');">
+    {% include "partials/csrf.html" %}<button type="submit" class="btn btn-primary">위키로 발행</button>
   </form>
 </div>
 {% endblock studio %}

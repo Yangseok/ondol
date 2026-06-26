@@ -631,6 +631,56 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn publish_serial_wiki_and_pdf_fallback() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "연재북"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    // 2개 장, 각 1절(본문)
+    for (ci, ctitle) in [(0i64, "1장"), (2, "2장")] {
+        let chap: i64 = rboard_core::sqlx::query_scalar(
+            "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,$2,0,'chapter',$3) RETURNING id",
+        ).bind(pid).bind(ci).bind(ctitle).fetch_one(&app.pool).await.unwrap();
+        rboard_core::sqlx::query(
+            "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,char_count,status) VALUES ($1,$2,$3,1,'section','절','이 장의 본문 내용입니다.',12,'drafted')",
+        ).bind(pid).bind(chap).bind(ci + 1).execute(&app.pool).await.unwrap();
+    }
+
+    // 장별 연재 → 장마다 초안 글 1개씩(=2개)
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/publish/serial"), &format!("/studio/{pid}/publish"), &[("board", slug.as_str())]).await;
+    assert_eq!(res.status(), 303);
+    // 공유 테스트 DB라 posts는 누적 → 이번 프로젝트의 serial export로 카운트.
+    let (posts,): (i64,) = rboard_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM book_exports WHERE project_id=$1 AND format='serial'").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(posts, 2, "장마다 연재 글 1개씩");
+    // 만든 글이 초안이고 본문(전문) 포함인지 1건 확인
+    let (is_draft, content): (bool, String) = rboard_core::sqlx::query_as(
+        "SELECT p.is_draft, p.content FROM posts p JOIN book_exports e ON e.ref=p.id::text WHERE e.project_id=$1 AND e.format='serial' ORDER BY p.id LIMIT 1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert!(is_draft && content.contains("이 장의 본문 내용입니다."), "연재 글=초안+전문");
+
+    // 위키 발행 → 색인(연재북) + 장별 2개
+    app.post_form(&admin.client, &format!("/studio/{pid}/publish/wiki"), &format!("/studio/{pid}/publish"), &[]).await;
+    let (idx,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM wiki_pages WHERE title='연재북'").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(idx, 1, "위키 색인 문서");
+    let (chs,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM wiki_pages WHERE title LIKE '연재북: %'").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(chs, 2, "장별 위키 문서 2개");
+    // 재발행 시 충돌 없이 갱신(개수 유지)
+    app.post_form(&admin.client, &format!("/studio/{pid}/publish/wiki"), &format!("/studio/{pid}/publish"), &[]).await;
+    let (chs2,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM wiki_pages WHERE title LIKE '연재북: %'").fetch_one(&app.pool).await.unwrap();
+    assert_eq!(chs2, 2, "재발행은 갱신(중복 생성 X)");
+
+    // Typst PDF: 미설치 환경 → 인쇄 HTML로 폴백(리다이렉트; 테스트 클라이언트는 리다이렉트 미추적)
+    let res = app.cget(&admin.client, &format!("/studio/{pid}/export/pdf")).await;
+    assert!(res.status().is_redirection(), "Typst 없으면 폴백 리다이렉트");
+    assert!(location(&res).contains("/export/print"), "인쇄 HTML로 폴백");
+}
+
 /// 작품 바이블(캐논·캐릭터·세계관·플롯) CRUD + 페이지 렌더 검증.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

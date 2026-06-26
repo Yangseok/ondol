@@ -787,6 +787,9 @@ fn core_router() -> Router<AppState> {
         )
         .route("/studio/{id}/publish", get(handlers::studio::publish))
         .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
+        .route("/studio/{id}/publish/serial", post(handlers::studio::publish_serial))
+        .route("/studio/{id}/publish/wiki", post(handlers::studio::publish_wiki))
+        .route("/studio/{id}/export/pdf", get(handlers::studio::export_pdf))
         .route("/studio/{id}/export/markdown", get(handlers::studio::export_markdown))
         .route("/studio/{id}/export/print", get(handlers::studio::export_print))
         // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
