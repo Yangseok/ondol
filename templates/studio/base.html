@@ -73,7 +73,8 @@
       <a href="/studio/{{ project.id }}/threads" class="{% if studio_screen == 'threads' %}active{% endif %}">🧵 복선 추적</a>
       <div class="ph">② 목차 · ③ 집필</div>
       <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 목차 · 본문</a>
-      <div class="ph">④ 발행</div>
+      <div class="ph">④ 점검 · 발행</div>
+      <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 일관성 점검</a>
       <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 발행</a>
       <div class="ph">설정</div>
       <a href="/studio/{{ project.id }}/settings" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ 모델·컨텍스트</a>

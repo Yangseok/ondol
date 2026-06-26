@@ -613,6 +613,55 @@ pub async fn compile_board_html(
     Ok((title, h))
 }
 
+/// 전체 일관성 점검 리포트 프롬프트(§10). 캐논·캐릭터·미회수 복선·장별 요약으로 모순을 찾는다.
+pub fn build_report_prompt(
+    canon: &[String],
+    characters: &[String],
+    open_threads: &[String],
+    outline: &str,
+) -> (String, String) {
+    let system = "당신은 꼼꼼한 소설/논픽션 편집자입니다. 아래 작품 설정과 장별 줄거리 요약을 읽고 \
+                  일관성을 점검해 한국어 리포트를 작성하세요. 점검 항목: \
+                  ①설정·캐논 모순 ②캐릭터 행동·말투 불일치 ③미회수 복선/떡밥 ④플롯 구멍·시간선 오류 ⑤과도한 반복. \
+                  발견된 문제를 항목별로 구체적으로(어느 장/절인지 포함), 문제가 없으면 '문제 없음'이라고 적으세요. 간결하게."
+        .to_string();
+    let mut u = String::new();
+    if !canon.is_empty() {
+        u.push_str("[캐논(불변 설정)]\n");
+        for c in canon { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !characters.is_empty() {
+        u.push_str("[등장인물]\n");
+        for c in characters { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !open_threads.is_empty() {
+        u.push_str("[미회수 복선]\n");
+        for t in open_threads { u.push_str(&format!("- {}\n", t.trim())); }
+        u.push('\n');
+    }
+    u.push_str(&format!("[장별 줄거리 요약]\n{}\n\n위 내용으로 일관성 점검 리포트를 작성해 주세요.", outline.trim()));
+    (system, u)
+}
+
+/// 기획 AI 초안 프롬프트 — 제목·장르·아이디어로 로그라인/시놉시스/톤을 JSON으로.
+pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (String, String) {
+    let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획 초안을 작성합니다. \
+                  반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): \
+                  {\"logline\":\"한 문장 로그라인\",\"synopsis\":\"1~2문단 시놉시스\",\"tone\":\"톤 키워드 몇 개\"}"
+        .to_string();
+    let mut u = format!("[종류] {kind}\n[제목] {title}\n");
+    if !genre.trim().is_empty() {
+        u.push_str(&format!("[장르] {}\n", genre.trim()));
+    }
+    if !idea.trim().is_empty() {
+        u.push_str(&format!("[아이디어/시드]\n{}\n", idea.trim()));
+    }
+    u.push_str("\n위 정보를 살려 매력적인 로그라인·시놉시스·톤을 JSON으로 작성해 주세요.");
+    (system, u)
+}
+
 /// 텍스트에서 2글자+ 키워드 추출(중복 제거 없이 순서 보존).
 fn keywords(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric())
@@ -981,6 +1030,24 @@ mod tests {
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
         }
+    }
+
+    #[test]
+    fn report_and_plan_prompts() {
+        let (sys, u) = build_report_prompt(
+            &["서린은 좌완잡이".to_string()],
+            &["서린(주인공) 성격:냉정 말투:존댓말".to_string()],
+            &["낡은 편지".to_string()],
+            "# 1장\n- 1절: 서린 등장",
+        );
+        assert!(sys.contains("일관성"));
+        assert!(u.contains("캐논") && u.contains("서린은 좌완잡이"));
+        assert!(u.contains("미회수 복선") && u.contains("낡은 편지"));
+        assert!(u.contains("장별 줄거리") && u.contains("1절: 서린 등장"));
+
+        let (psys, pu) = build_plan_prompt("소설", "등대", "스릴러", "외딴 섬");
+        assert!(psys.contains("logline") && psys.contains("synopsis"));
+        assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
     }
 
     #[test]

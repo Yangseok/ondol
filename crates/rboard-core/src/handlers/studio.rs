@@ -233,6 +233,7 @@ pub async fn plan(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<OutlineQuery>,
 ) -> Result<Response> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -243,8 +244,13 @@ pub async fn plan(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio").into_response());
     }
+    let err_msg = match q.err.as_deref() {
+        Some("ai") => Some("AI 모델이 설정되지 않았습니다. 모델·컨텍스트 설정에서 지정하세요."),
+        _ => None,
+    };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
+    ctx.insert("err_msg", &err_msg);
     ctx.insert("studio_screen", "plan");
     Ok(render(&state, "studio/plan.html", &ctx)?.into_response())
 }
@@ -981,6 +987,105 @@ pub async fn bible_delete(State(state): State<AppState>, session: Session, Path(
         sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+// ── /studio/{id}/report — 전체 일관성 리포트 (D-070 §10) ──────────
+pub async fn report_page(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("report", &Option::<String>::None);
+    ctx.insert("studio_screen", "report");
+    Ok(render(&state, "studio/report.html", &ctx)?.into_response())
+}
+
+/// POST .../report/run — 캐논·캐릭터·복선·장별 요약을 LLM에 주어 일관성 점검 리포트를 생성.
+pub async fn report_run(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
+
+    let report: String = {
+        let cfg = load_model_config(&state, id, "planner").await?;
+        let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+        if !writer.is_enabled() {
+            "⚠️ AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 지정하세요.".to_string()
+        } else {
+            let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+            let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
+                "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
+            ).bind(id).fetch_all(&state.pool).await?
+            .into_iter().map(|(n, r, p, v)| format!("{n}({r}) 성격:{p} 말투:{v}")).collect();
+            let threads: Vec<String> = sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+            // 장별 요약(장 제목 + 절 요약)
+            let nodes: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT kind, title, summary FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+            ).bind(id).fetch_all(&state.pool).await?;
+            let mut outline = String::new();
+            for (kind, t, s) in &nodes {
+                if kind == "chapter" {
+                    outline.push_str(&format!("\n# {}\n", t.trim()));
+                } else if !s.trim().is_empty() {
+                    outline.push_str(&format!("- {}: {}\n", t.trim(), s.trim()));
+                }
+            }
+            let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
+            match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
+                Ok(t) => t.trim().to_string(),
+                Err(e) => format!("분석 실패(모델 호출 오류): {e}"),
+            }
+        }
+    };
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("report", &Some(report));
+    ctx.insert("studio_screen", "report");
+    Ok(render(&state, "studio/report.html", &ctx)?.into_response())
+}
+
+/// POST .../plan/draft — 제목·장르·아이디어로 로그라인/시놉시스/톤 초안을 AI가 작성해 저장.
+pub async fn plan_draft(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<PlanForm>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    let cfg = load_model_config(&state, id, "planner").await?;
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    if !writer.is_enabled() {
+        return Ok(Redirect::to(&format!("/studio/{id}/plan?err=ai")));
+    }
+    let kind = if form.kind == "nonfiction" { "논픽션" } else { "소설" };
+    let (system, prompt) = crate::book::build_plan_prompt(kind, form.title.trim(), form.genre.trim(), form.synopsis.trim());
+    if let Ok(text) = writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
+        #[derive(Deserialize, Default)]
+        struct Draft { #[serde(default)] logline: String, #[serde(default)] synopsis: String, #[serde(default)] tone: String }
+        let d: Draft = serde_json::from_str(extract_json(&text)).unwrap_or_default();
+        // 비어있지 않은 값만 갱신(기존 입력 보존).
+        sqlx::query(
+            "UPDATE book_projects SET
+                logline = CASE WHEN $2<>'' THEN $2 ELSE logline END,
+                synopsis = CASE WHEN $3<>'' THEN $3 ELSE synopsis END,
+                tone = CASE WHEN $4<>'' THEN $4 ELSE tone END
+             WHERE id=$1",
+        )
+        .bind(id).bind(d.logline.trim()).bind(d.synopsis.trim()).bind(d.tone.trim())
+        .execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/plan")))
 }
 
 // ── /studio/{id}/threads — 복선(떡밥) 추적 (D-070 §3.5) ──────────

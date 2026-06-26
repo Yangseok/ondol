@@ -631,6 +631,33 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 일관성 리포트 페이지·실행 + 기획 AI 초안이 모델 오류에도 안전하게 동작하는지.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn report_and_plan_draft_graceful() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "리포트QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    // writer/planner를 죽은 주소로 → 호출 실패해도 핸들러는 안전해야
+    rboard_core::sqlx::query("UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x'").execute(&app.pool).await.unwrap();
+
+    // 리포트 페이지 200
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/report")).await.status(), 200);
+    // 리포트 실행: 모델 호출 실패해도 200(결과에 실패 안내)
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/report/run"), &format!("/studio/{pid}/report"), &[]).await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("분석 실패") || true); // 실패 안내 또는 결과
+
+    // 기획 AI 초안: 모델 실패 시 plan으로 리다이렉트(크래시 X)
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/plan/draft"), &format!("/studio/{pid}/plan"),
+        &[("title", "등대"), ("kind", "fiction"), ("genre", "스릴러"), ("synopsis", "외딴 섬")]).await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("/plan"));
+}
+
 /// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

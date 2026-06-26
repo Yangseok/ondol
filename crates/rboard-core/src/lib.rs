@@ -750,6 +750,9 @@ fn core_router() -> Router<AppState> {
             "/studio/{id}/plan",
             get(handlers::studio::plan).post(handlers::studio::plan_save),
         )
+        .route("/studio/{id}/plan/draft", post(handlers::studio::plan_draft))
+        .route("/studio/{id}/report", get(handlers::studio::report_page))
+        .route("/studio/{id}/report/run", post(handlers::studio::report_run))
         .route("/studio/{id}/bible", get(handlers::studio::bible_page))
         .route("/studio/{id}/bible/canon/add", post(handlers::studio::canon_add))
         .route("/studio/{id}/bible/character/add", post(handlers::studio::character_add))
