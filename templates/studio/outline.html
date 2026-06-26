@@ -36,29 +36,20 @@
 <p class="empty">아직 목차가 없습니다. 위 버튼으로 생성하거나, 기획을 먼저 채우세요.</p>
 {% else %}
 <div class="card">
-  {% for n in nodes %}
-    {% if n.kind == "chapter" %}
+  {% for g in chapters %}
+    {% if g.chapter %}
+    {# 장 머리: 제목 + 이 장 집필/삭제 #}
     <div style="margin:16px 0 4px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:6px">
-      <span style="font-weight:700;font-size:15px">📖 {{ n.title }}</span>
+      <span style="font-weight:700;font-size:15px">📖 {{ g.chapter.title }}</span>
       <span style="float:right;display:inline-flex;gap:6px;align-items:center">
-        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ n.id }}"><button class="btn btn-sm btn-primary">▶ 이 장 집필</button></form>
-        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
+        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">▶ 이 장 집필</button></form>
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/delete" style="display:inline"
               onsubmit="return confirm('이 장과 하위 절을 모두 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm">삭제</button></form>
       </span>
-      <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
-        {% include "partials/csrf.html" %}
-        <input type="hidden" name="kind" value="section"><input type="hidden" name="parent_id" value="{{ n.id }}">
-        <input type="text" name="title" placeholder="이 장에 새 절 추가(제목)" style="flex:1">
-        <button class="btn btn-sm">+ 절 추가</button>
-      </form>
-      <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
-        {% include "partials/csrf.html" %}
-        <input type="hidden" name="chapter" value="{{ n.id }}">
-        <input type="text" name="directive" placeholder="이 장 퇴고 방향(선택): 예) 더 어둡게 / 대사 줄이기" style="flex:1">
-        <button class="btn btn-sm">🔍 이 장 퇴고</button>
-      </form>
     </div>
-    {% else %}
+    {% endif %}
+    {# 절 목록(장 제목 바로 다음) #}
+    {% for n in g.sections %}
     <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}">
       <summary style="cursor:pointer;display:flex;align-items:center;gap:6px">
         📄 {{ n.title }}
@@ -86,6 +77,23 @@
         </div>
       </form>
     </details>
+    {% endfor %}
+    {# 장 푸터(절 목록 아래): 절 추가 → 이 장 퇴고 #}
+    {% if g.chapter %}
+    <div style="margin:6px 0 12px 18px">
+      <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="display:flex;gap:6px;align-items:center">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="kind" value="section"><input type="hidden" name="parent_id" value="{{ g.chapter.id }}">
+        <input type="text" name="title" placeholder="이 장에 새 절 추가(제목)" style="flex:1">
+        <button class="btn btn-sm">+ 절 추가</button>
+      </form>
+      <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="chapter" value="{{ g.chapter.id }}">
+        <input type="text" name="directive" placeholder="이 장 퇴고 방향(선택): 예) 더 어둡게 / 대사 줄이기" style="flex:1">
+        <button class="btn btn-sm">🔍 이 장 퇴고</button>
+      </form>
+    </div>
     {% endif %}
   {% endfor %}
   <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:16px;display:flex;gap:6px;align-items:center">

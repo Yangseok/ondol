@@ -306,7 +306,7 @@ pub async fn plan_save(
 }
 
 // ── /studio/{id}/outline — 목차 ───────────────────────────────────
-#[derive(Serialize, sqlx::FromRow)]
+#[derive(Serialize, sqlx::FromRow, Clone)]
 struct NodeRow {
     id: i64,
     parent_id: Option<i64>,
@@ -318,6 +318,13 @@ struct NodeRow {
     status: String,
     char_count: i64,
     target_chars: i64,
+}
+
+/// 목차를 "장 + 그 장의 절들"로 묶어 템플릿이 장→절목록→장푸터 순으로 그리게 한다.
+#[derive(Serialize)]
+struct ChapterGroup {
+    chapter: Option<NodeRow>, // 장 없는(고아) 절 묶음이면 None
+    sections: Vec<NodeRow>,
 }
 
 #[derive(sqlx::FromRow, Serialize)]
@@ -397,9 +404,22 @@ pub async fn outline(
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+    // 장별 묶음(장 + 그 장의 절들). order_index 순서를 그대로 유지하며 그룹핑.
+    let mut chapters: Vec<ChapterGroup> = Vec::new();
+    for n in &nodes {
+        if n.kind == "chapter" {
+            chapters.push(ChapterGroup { chapter: Some(n.clone()), sections: Vec::new() });
+        } else if let Some(last) = chapters.last_mut() {
+            last.sections.push(n.clone());
+        } else {
+            // 장 앞에 온 고아 절: 별도 묶음(드묾)
+            chapters.push(ChapterGroup { chapter: None, sections: vec![n.clone()] });
+        }
+    }
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
+    ctx.insert("chapters", &chapters);
     ctx.insert("err_msg", &err_msg);
     ctx.insert("started", &q.started);
     ctx.insert("studio_screen", "outline");
