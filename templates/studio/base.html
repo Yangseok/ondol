@@ -45,15 +45,16 @@
   .studio-form select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:32px;
     background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");
     background-repeat:no-repeat;background-position:right 11px center}
-  /* 도움말 ? — 호버/포커스 시 title 내용을 즉시 커스텀 툴팁으로 표시(브라우저 기본 툴팁 지연 회피) */
-  .studio-help{position:relative;display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
-  .studio-help:hover::after,.studio-help:focus::after{
-    content:attr(title);position:absolute;left:50%;bottom:150%;transform:translateX(-50%);
-    background:#1f2430;color:#fff;padding:7px 10px;border-radius:7px;font-size:12px;font-weight:400;
-    line-height:1.5;width:230px;white-space:normal;text-align:left;z-index:60;box-shadow:0 6px 18px rgba(0,0,0,.25);pointer-events:none}
-  .studio-help:hover::before,.studio-help:focus::before{
-    content:"";position:absolute;left:50%;bottom:150%;transform:translateX(-50%) translateY(6px);
-    border:5px solid transparent;border-top-color:#1f2430;z-index:60}
+  /* 도움말 ? — 호버/포커스 시 JS가 위치를 계산해 화면 밖으로 잘리지 않게 띄우는 단일 부동 툴팁 */
+  .studio-help{display:inline-flex;width:15px;height:15px;border-radius:50%;background:#e5e7eb;color:#6b7280;font-size:10px;align-items:center;justify-content:center;cursor:help;margin-left:3px;font-weight:700}
+  #studio-tip{position:fixed;z-index:2000;max-width:260px;background:#1f2430;color:#fff;padding:8px 11px;border-radius:8px;
+    font-size:12px;font-weight:400;line-height:1.55;white-space:normal;text-align:left;
+    box-shadow:0 8px 22px rgba(0,0,0,.28);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .08s}
+  #studio-tip.show{opacity:1;visibility:visible}
+  #studio-tip::after{content:"";position:absolute;left:var(--tip-arrow,50%);transform:translateX(-50%);
+    border:6px solid transparent}
+  #studio-tip.below::after{top:-12px;border-bottom-color:#1f2430}
+  #studio-tip.above::after{bottom:-12px;border-top-color:#1f2430}
   .studio-cols{display:flex;gap:16px;flex-wrap:wrap}.studio-cols > div{flex:1;min-width:240px}
   @media(max-width:768px){
     .studio-app{grid-template-columns:1fr}
@@ -196,6 +197,32 @@
   });
   document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeNodeModal(); });
   modal.addEventListener('mousedown', function(e){ if(e.target===modal) closeNodeModal(); });
+
+  /* 도움말(?) 부동 툴팁 — 화면 가장자리를 감지해 위/아래로 뒤집고 좌우로 클램프 */
+  var tip = document.createElement('div'); tip.id='studio-tip'; document.body.appendChild(tip);
+  function showTip(el){
+    var text = el.getAttribute('data-tip') || el.getAttribute('title');
+    if(!text) return;
+    if(el.hasAttribute('title')){ el.setAttribute('data-tip', text); el.removeAttribute('title'); } // 네이티브 툴팁 억제
+    tip.textContent = text;
+    tip.classList.add('show'); tip.classList.remove('above','below');
+    var pad=8, gap=10, r=el.getBoundingClientRect();
+    var tw=tip.offsetWidth, th=tip.offsetHeight, vw=window.innerWidth, vh=window.innerHeight;
+    var cx=r.left+r.width/2;
+    var left=Math.max(pad, Math.min(cx-tw/2, vw-pad-tw));
+    var below = r.top < th+gap+pad;            // 위 공간이 부족하면 아래로
+    var top = below ? r.bottom+gap : r.top-th-gap;
+    if(below && top+th > vh-pad){ top = Math.max(pad, vh-pad-th); } // 아래도 넘치면 클램프
+    tip.classList.add(below?'below':'above');
+    tip.style.left=left+'px'; tip.style.top=top+'px';
+    tip.style.setProperty('--tip-arrow', (Math.max(left+12, Math.min(cx, left+tw-12))-left)+'px');
+  }
+  function hideTip(){ tip.classList.remove('show'); }
+  document.addEventListener('mouseover', function(e){ var h=e.target.closest('.studio-help'); if(h) showTip(h); });
+  document.addEventListener('mouseout', function(e){ if(e.target.closest('.studio-help')) hideTip(); });
+  document.addEventListener('focusin', function(e){ var h=e.target.closest('.studio-help'); if(h) showTip(h); });
+  document.addEventListener('focusout', function(e){ if(e.target.closest('.studio-help')) hideTip(); });
+  window.addEventListener('scroll', hideTip, true);
 })();
 </script>
 {% endblock content %}
