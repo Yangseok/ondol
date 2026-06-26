@@ -357,7 +357,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     let rolling = join_budget(&summaries, wcfg.summary_budget.max(500) as usize);
     // 키워드 RAG(§6): brief 키워드로 과거 완료 절 중 '관련 절' 요약 K개를 점수순으로.
     // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
-    let rag = rag_related(&state.pool, project_id, order_index, &brief, wcfg.rag_k.max(0) as usize).await?;
+    let rag = rag_related(state, project_id, order_index, &brief, wcfg.rag_k.max(0) as usize).await?;
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
     let prev: Option<String> = sqlx::query_scalar(
         r#"SELECT content FROM book_nodes
@@ -439,7 +439,31 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .bind(&summary)
     .execute(&state.pool)
     .await?;
+    // 임베딩 RAG가 켜진 환경(pgvector+embedder)이면 이 절의 임베딩을 적재(베스트에포트, §6 2차).
+    store_embedding(state, project_id, node_id, &summary, &content).await;
     Ok(())
+}
+
+/// 절 요약(없으면 본문)을 임베딩해 book_embeddings에 upsert. pgvector/embedder 미설정 시 no-op.
+async fn store_embedding(state: &AppState, project_id: i64, node_id: i64, summary: &str, content: &str) {
+    if !pgvector_ready(&state.pool).await {
+        return;
+    }
+    let Ok(ecfg) = load_model_config(state, project_id, "embedder").await else { return };
+    if ecfg.model.trim().is_empty() {
+        return;
+    }
+    let text = if summary.trim().is_empty() { content } else { summary };
+    if let Some(v) = crate::ai::embed(&ecfg.base_url, &ecfg.model, &ecfg.api_key_env, text).await {
+        let lit = format!("[{}]", v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(","));
+        let _ = sqlx::query(&format!(
+            "INSERT INTO book_embeddings (node_id, embedding) VALUES ($1, '{lit}'::vector)
+             ON CONFLICT (node_id) DO UPDATE SET embedding=EXCLUDED.embedding"
+        ))
+        .bind(node_id)
+        .execute(&state.pool)
+        .await;
+    }
 }
 
 /// 섹션 한 개 퇴고: 기존 본문을 입력으로 받아 일관성·연속성·반복·캐릭터·문체 관점으로 다듬는다.
@@ -670,9 +694,43 @@ fn keywords(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// 키워드 RAG(§6): brief 키워드로 과거 완료 절(요약 보유)을 점수화해 상위 K개 "제목: 요약"을 돌려준다.
-async fn rag_related(
+/// pgvector(임베딩 RAG) 사용 가능 여부 — 확장이 설치돼 있을 때만.
+async fn pgvector_ready(pool: &sqlx::PgPool) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pg_extension WHERE extname='vector'")
+        .fetch_one(pool)
+        .await
+        .map(|n| n > 0)
+        .unwrap_or(false)
+}
+
+/// 임베딩 코사인 유사도로 관련 절 K개 "제목: 요약". (벡터 리터럴은 부동소수라 인라인 안전.)
+async fn vector_search(
     pool: &sqlx::PgPool,
+    project_id: i64,
+    order_index: i64,
+    query: &[f32],
+    k: usize,
+) -> Result<Vec<String>, sqlx::Error> {
+    let lit = format!(
+        "[{}]",
+        query.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",")
+    );
+    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT n.title, n.summary FROM book_embeddings e JOIN book_nodes n ON n.id = e.node_id
+         WHERE n.project_id=$1 AND n.order_index < $2 AND n.summary <> ''
+         ORDER BY e.embedding <=> '{lit}'::vector LIMIT $3"
+    ))
+    .bind(project_id)
+    .bind(order_index)
+    .bind(k as i64)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(t, s)| format!("{}: {}", t.trim(), s.trim())).collect())
+}
+
+/// RAG(§6): pgvector+임베더가 있으면 **임베딩 유사도**로, 없으면 **키워드 점수**로 관련 절 K개.
+async fn rag_related(
+    state: &AppState,
     project_id: i64,
     order_index: i64,
     brief: &str,
@@ -685,6 +743,23 @@ async fn rag_related(
     if kws.is_empty() {
         return Ok(Vec::new());
     }
+    // 1차: 임베딩 RAG(pgvector + embedder 설정 있을 때). 실패하면 키워드로 폴백.
+    if pgvector_ready(&state.pool).await {
+        if let Ok(ecfg) = load_model_config(state, project_id, "embedder").await {
+            if !ecfg.model.trim().is_empty() {
+                if let Some(qvec) =
+                    crate::ai::embed(&ecfg.base_url, &ecfg.model, &ecfg.api_key_env, brief).await
+                {
+                    if let Ok(rows) = vector_search(&state.pool, project_id, order_index, &qvec, k).await {
+                        if !rows.is_empty() {
+                            return Ok(rows);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 2차(기본): 키워드 점수.
     let rows: Vec<(String, String)> = sqlx::query_as(
         r#"SELECT title, summary FROM book_nodes
            WHERE project_id=$1 AND kind='section' AND order_index < $2
@@ -693,7 +768,7 @@ async fn rag_related(
     )
     .bind(project_id)
     .bind(order_index)
-    .fetch_all(pool)
+    .fetch_all(&state.pool)
     .await?;
     let mut scored: Vec<(usize, String)> = rows
         .into_iter()

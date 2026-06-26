@@ -42,6 +42,37 @@ fn http_client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// 텍스트 임베딩(OpenAI 호환 `/embeddings`). 임베딩 RAG(pgvector)용. 실패/미설정 시 None
+/// → 호출 측은 키워드 RAG로 폴백한다. base_url은 보통 `.../v1`로 끝난다.
+pub async fn embed(base_url: &str, model: &str, api_key_env: &str, text: &str) -> Option<Vec<f32>> {
+    let (base, model) = (base_url.trim(), model.trim());
+    if base.is_empty() || model.is_empty() {
+        return None;
+    }
+    let key = std::env::var(api_key_env.trim()).unwrap_or_default();
+    let url = format!("{}/embeddings", base.trim_end_matches('/'));
+    let body = json!({ "model": model, "input": text });
+    let resp = http_client()
+        .post(&url)
+        .header("authorization", format!("Bearer {}", key.trim()))
+        .header("content-type", "application/json")
+        .body(serde_json::to_string(&body).ok()?)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&resp.text().await.ok()?).ok()?;
+    let arr = v.get("data")?.get(0)?.get("embedding")?.as_array()?;
+    let out: Vec<f32> = arr.iter().filter_map(|x| x.as_f64().map(|f| f as f32)).collect();
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 fn env_nonempty(key: &str, default: &str) -> String {
     match std::env::var(key) {
         Ok(v) if !v.trim().is_empty() => v.trim().to_string(),

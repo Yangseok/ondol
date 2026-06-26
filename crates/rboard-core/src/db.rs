@@ -749,6 +749,19 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
     )
     .await?;
 
+    // pgvector(임베딩 RAG, D-070 §6 2차) — **있을 때만** 활성. alpine 등 미설치 환경에선
+    // 확장 생성이 실패하므로 별도로 실행하고 오류를 무시한다(키워드 RAG로 폴백, 기동은 정상).
+    // 차원 768 = nomic-embed-text 기준. 다른 임베더면 파생 시 조정.
+    let _ = db.execute_unprepared("CREATE EXTENSION IF NOT EXISTS vector").await;
+    let _ = db
+        .execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS book_embeddings (
+                node_id BIGINT PRIMARY KEY REFERENCES book_nodes(id) ON DELETE CASCADE,
+                embedding vector(768)
+            )",
+        )
+        .await;
+
     // 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
