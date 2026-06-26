@@ -1,0 +1,104 @@
+{% extends "studio/base.html" %}
+{% block title %}{{ project.title }} — 작품 바이블{% endblock title %}
+{% block studio %}
+<h1>작품 바이블</h1>
+<p class="desc">여기 등록한 <b>캐논(불변 설정)·캐릭터·세계관·플롯</b>은 <b>집필·퇴고할 때 AI 프롬프트에 자동 주입</b>되어 장편에서도 설정이 흔들리지 않게 합니다. (플롯 비트는 목차 생성에도 반영됩니다.)</p>
+
+{# 캐논 #}
+<div class="card">
+  <h3 style="margin:0 0 4px">📌 캐논 — 절대 불변 설정</h3>
+  <p class="desc" style="font-size:12px">요약 없이 <b>매 절 원문 그대로</b> 주입되는 핵심 사실. 예: "주인공 본명은 서린", "배경은 19세기 말".</p>
+  <form method="post" action="/studio/{{ project.id }}/bible/canon/add" class="studio-form" style="display:flex;gap:6px;align-items:center;margin-top:6px">
+    {% include "partials/csrf.html" %}
+    <input type="text" name="statement" placeholder="불변 사실 한 줄" style="flex:1" required>
+    <button class="btn btn-sm btn-primary">+ 추가</button>
+  </form>
+  {% for c in canon %}
+  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+    <span style="flex:1">{{ c.statement }}</span>
+    <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+  </div>
+  {% endfor %}
+</div>
+
+{# 캐릭터 #}
+<div class="card">
+  <h3 style="margin:0 0 4px">👤 캐릭터</h3>
+  <p class="desc" style="font-size:12px">이름·성격·말투·동기가 집필 시 주입돼 인물이 일관되게 행동합니다.</p>
+  <form method="post" action="/studio/{{ project.id }}/bible/character/add" class="studio-form" style="margin-top:6px">
+    {% include "partials/csrf.html" %}
+    <div class="studio-cols">
+      <div><label class="f">이름 *</label><input type="text" name="name" required></div>
+      <div><label class="f">역할</label><input type="text" name="role" placeholder="주인공/조력자/적대자…"></div>
+    </div>
+    <div class="studio-cols">
+      <div><label class="f">성격</label><input type="text" name="personality"></div>
+      <div><label class="f">말투(voice)</label><input type="text" name="voice"></div>
+    </div>
+    <div class="studio-cols">
+      <div><label class="f">동기</label><input type="text" name="motivation"></div>
+      <div><label class="f">결점(flaw)</label><input type="text" name="flaw"></div>
+    </div>
+    <label class="f">성장 아크 / 관계</label><input type="text" name="arc" placeholder="아크(변화)"><input type="text" name="relationships" placeholder="관계" style="margin-top:4px">
+    <div style="margin-top:8px"><button class="btn btn-sm btn-primary">+ 캐릭터 추가</button></div>
+  </form>
+  {% for c in characters %}
+  <details style="padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+    <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
+      <b>{{ c.name }}</b>{% if c.role %}<span class="badge">{{ c.role }}</span>{% endif %}
+      <span class="desc" style="font-size:12px;margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
+        <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+      </span>
+    </summary>
+    <div class="desc" style="font-size:13px;margin:6px 0 0 6px;line-height:1.7">
+      {% if c.personality %}<div>성격: {{ c.personality }}</div>{% endif %}
+      {% if c.voice %}<div>말투: {{ c.voice }}</div>{% endif %}
+      {% if c.motivation %}<div>동기: {{ c.motivation }}</div>{% endif %}
+      {% if c.flaw %}<div>결점: {{ c.flaw }}</div>{% endif %}
+      {% if c.arc %}<div>아크: {{ c.arc }}</div>{% endif %}
+      {% if c.appearance %}<div>외형: {{ c.appearance }}</div>{% endif %}
+      {% if c.relationships %}<div>관계: {{ c.relationships }}</div>{% endif %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+
+{# 세계관 #}
+<div class="card">
+  <h3 style="margin:0 0 4px">🌍 세계관 · 설정</h3>
+  <p class="desc" style="font-size:12px">용어·규칙·배경 사실(키 → 값). 집필 시 함께 주입됩니다.</p>
+  <form method="post" action="/studio/{{ project.id }}/bible/lore/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:6px;flex-wrap:wrap">
+    {% include "partials/csrf.html" %}
+    <div><label class="f">분류</label>
+      <select name="kind"><option value="setting">설정</option><option value="rule">규칙</option><option value="term">용어</option><option value="fact">사실</option></select>
+    </div>
+    <div style="flex:1;min-width:120px"><label class="f">키 *</label><input type="text" name="key" placeholder="예: 마력의 원천" required></div>
+    <div style="flex:2;min-width:160px"><label class="f">값</label><input type="text" name="value" placeholder="설명"></div>
+    <button class="btn btn-sm btn-primary">+ 추가</button>
+  </form>
+  {% for l in lore %}
+  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+    <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span style="flex:1" class="desc">{{ l.value }}</span>
+    <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+  </div>
+  {% endfor %}
+</div>
+
+{# 플롯 비트 #}
+<div class="card">
+  <h3 style="margin:0 0 4px">🎬 플롯 비트 / 논지 개요</h3>
+  <p class="desc" style="font-size:12px">3막·기승전결 같은 구조 단계. <b>목차 생성</b> 시 구조 가이드로 반영됩니다.</p>
+  <form method="post" action="/studio/{{ project.id }}/bible/beat/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:6px;flex-wrap:wrap">
+    {% include "partials/csrf.html" %}
+    <div style="min-width:120px"><label class="f">단계 *</label><input type="text" name="label" placeholder="발단/전개/위기/절정/결말" required></div>
+    <div style="flex:1;min-width:180px"><label class="f">설명</label><input type="text" name="description"></div>
+    <button class="btn btn-sm btn-primary">+ 추가</button>
+  </form>
+  {% for b in beats %}
+  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+    <b>{{ b.label }}</b><span style="flex:1" class="desc">{{ b.description }}</span>
+    <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+  </div>
+  {% endfor %}
+</div>
+{% endblock studio %}

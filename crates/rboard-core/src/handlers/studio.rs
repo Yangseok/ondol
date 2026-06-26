@@ -615,11 +615,24 @@ pub async fn outline_generate(
                   지정된 장·절 개수를 정확히 지키고, 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
         .to_string();
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
+    // 작품 바이블의 플롯 비트를 구조 가이드로 주입(§1).
+    let beats: Vec<(String, String)> = sqlx::query_as(
+        "SELECT label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id",
+    ).bind(id).fetch_all(&state.pool).await?;
+    let beats_block = if beats.is_empty() {
+        String::new()
+    } else {
+        let mut s = String::from("\n[플롯 구조(이 단계 흐름을 따르도록 장을 배치)]\n");
+        for (l, d) in &beats {
+            s.push_str(&format!("- {}{}\n", l.trim(), if d.trim().is_empty() { String::new() } else { format!(": {}", d.trim()) }));
+        }
+        s
+    };
     let prompt = format!(
-        "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n\n\
+        "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n{}\n\
          {}로 구성된 목차를 아래 JSON 스키마로 작성:\n\
          {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
-        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, constraint
+        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, beats_block, constraint
     );
     let text = match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
         Ok(t) => t,
@@ -848,6 +861,126 @@ pub async fn settings_save(
         .await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/settings")))
+}
+
+// ── /studio/{id}/bible — 작품 바이블(캐논·캐릭터·세계관·플롯비트) (D-070 §1) ──────────
+// 여기 등록한 설정은 집필·퇴고 프롬프트에 주입돼 장편 일관성을 유지한다.
+#[derive(Serialize, sqlx::FromRow)]
+struct CanonRow { id: i64, statement: String }
+#[derive(Serialize, sqlx::FromRow)]
+struct CharacterRow {
+    id: i64, name: String, role: String, appearance: String, personality: String,
+    motivation: String, flaw: String, arc: String, voice: String, relationships: String,
+}
+#[derive(Serialize, sqlx::FromRow)]
+struct LoreRow { id: i64, kind: String, key: String, value: String }
+#[derive(Serialize, sqlx::FromRow)]
+struct BeatRow { id: i64, label: String, description: String }
+
+pub async fn bible_page(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let canon = sqlx::query_as::<_, CanonRow>("SELECT id, statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+    let characters = sqlx::query_as::<_, CharacterRow>(
+        "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?;
+    let lore = sqlx::query_as::<_, LoreRow>(r#"SELECT id, kind, "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?;
+    let beats = sqlx::query_as::<_, BeatRow>("SELECT id, label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("canon", &canon);
+    ctx.insert("characters", &characters);
+    ctx.insert("lore", &lore);
+    ctx.insert("beats", &beats);
+    ctx.insert("studio_screen", "bible");
+    Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
+}
+
+/// 바이블 항목 추가/삭제는 공통 가드 후 콜백만 다르다.
+async fn bible_guard<'a>(state: &AppState, session: &Session, id: i64) -> Result<bool> {
+    if let Some(user) = gate(state, session).await? {
+        if let Some(project) = load_project(state, id).await? {
+            return Ok(can_access(project.created_by, &user));
+        }
+    }
+    Ok(false)
+}
+
+#[derive(Deserialize)]
+pub struct CanonAddForm { pub statement: String }
+pub async fn canon_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.statement.trim().is_empty() {
+        sqlx::query("INSERT INTO book_canon (project_id, statement, source) VALUES ($1,$2,'plan')").bind(id).bind(f.statement.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+#[derive(Deserialize)]
+pub struct CharacterAddForm {
+    pub name: String,
+    #[serde(default)] pub role: String,
+    #[serde(default)] pub appearance: String,
+    #[serde(default)] pub personality: String,
+    #[serde(default)] pub motivation: String,
+    #[serde(default)] pub flaw: String,
+    #[serde(default)] pub arc: String,
+    #[serde(default)] pub voice: String,
+    #[serde(default)] pub relationships: String,
+}
+pub async fn character_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.name.trim().is_empty() {
+        sqlx::query("INSERT INTO book_characters (project_id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+            .bind(id).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
+            .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
+            .execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+#[derive(Deserialize)]
+pub struct LoreAddForm { #[serde(default)] pub kind: String, pub key: String, #[serde(default)] pub value: String }
+pub async fn lore_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.key.trim().is_empty() {
+        let kind = if f.kind.trim().is_empty() { "setting" } else { f.kind.trim() };
+        sqlx::query(r#"INSERT INTO book_lore (project_id, kind, "key", value) VALUES ($1,$2,$3,$4)"#).bind(id).bind(kind).bind(f.key.trim()).bind(f.value.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+#[derive(Deserialize)]
+pub struct BeatAddForm { pub label: String, #[serde(default)] pub description: String }
+pub async fn beat_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.label.trim().is_empty() {
+        // 새 비트는 맨 끝 순서로
+        sqlx::query("INSERT INTO book_plot_beats (project_id, label, description, order_index) VALUES ($1,$2,$3, COALESCE((SELECT MAX(order_index)+1 FROM book_plot_beats WHERE project_id=$1),0))")
+            .bind(id).bind(f.label.trim()).bind(f.description.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+/// 바이블 항목 삭제 — 종류(table)를 경로로 받아 공통 처리.
+pub async fn bible_delete(State(state): State<AppState>, session: Session, Path((id, kind, item)): Path<(i64, String, i64)>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? {
+        let table = match kind.as_str() {
+            "canon" => "book_canon",
+            "character" => "book_characters",
+            "lore" => "book_lore",
+            "beat" => "book_plot_beats",
+            _ => return Ok(Redirect::to(&format!("/studio/{id}/bible"))),
+        };
+        sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
 // ── /studio/{id}/threads — 복선(떡밥) 추적 (D-070 §3.5) ──────────

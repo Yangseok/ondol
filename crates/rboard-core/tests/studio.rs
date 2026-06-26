@@ -631,6 +631,43 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     assert_eq!(content, "초고 본문", "퇴고 실패 시 원문 보존");
 }
 
+/// 작품 바이블(캐논·캐릭터·세계관·플롯) CRUD + 페이지 렌더 검증.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn bible_crud() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "바이블QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/bible")).await.status(), 200);
+
+    let bible = format!("/studio/{pid}/bible");
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/canon/add"), &bible, &[("statement", "주인공 본명은 서린")]).await;
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/character/add"), &bible, &[("name", "서린"), ("role", "주인공"), ("voice", "존댓말")]).await;
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/lore/add"), &bible, &[("kind", "term"), ("key", "마력의 원천"), ("value", "달빛")]).await;
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/beat/add"), &bible, &[("label", "발단"), ("description", "평범한 일상")]).await;
+
+    let (cn, ch, lo, bt): (i64, i64, i64, i64) = rboard_core::sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_canon WHERE project_id=$1),
+                (SELECT COUNT(*) FROM book_characters WHERE project_id=$1),
+                (SELECT COUNT(*) FROM book_lore WHERE project_id=$1),
+                (SELECT COUNT(*) FROM book_plot_beats WHERE project_id=$1)",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((cn, ch, lo, bt), (1, 1, 1, 1), "각 항목 1개씩 등록");
+
+    // 페이지에 등록 내용 표시
+    let html = app.cget(&admin.client, &bible).await.text().await.unwrap();
+    assert!(html.contains("주인공 본명은 서린") && html.contains("서린") && html.contains("마력의 원천") && html.contains("발단"));
+
+    // 캐릭터 삭제
+    let cid: i64 = rboard_core::sqlx::query_scalar("SELECT id FROM book_characters WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/character/{cid}/delete"), &bible, &[]).await;
+    let (ch2,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_characters WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(ch2, 0, "캐릭터 삭제됨");
+}
+
 /// 대시보드 진행률: 퇴고됨(reviewed) 절도 '완료'로 집계되는지(35/38 → 38/38 회귀 방지).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

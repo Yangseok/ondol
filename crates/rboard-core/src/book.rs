@@ -264,6 +264,46 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 작품 바이블(캐릭터·세계관)을 프롬프트용 짧은 줄로 조립(집필·퇴고 공용, §1).
+async fn fetch_bible(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
+    let characters: Vec<String> = sqlx::query_as::<_, (String, String, String, String, String)>(
+        "SELECT name, role, personality, voice, motivation FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(n, r, p, v, m)| {
+        let mut s = n.trim().to_string();
+        if !r.trim().is_empty() {
+            s.push_str(&format!("({})", r.trim()));
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !p.trim().is_empty() { parts.push(format!("성격 {}", p.trim())); }
+        if !v.trim().is_empty() { parts.push(format!("말투 {}", v.trim())); }
+        if !m.trim().is_empty() { parts.push(format!("동기 {}", m.trim())); }
+        if !parts.is_empty() {
+            s.push_str(" — ");
+            s.push_str(&parts.join("; "));
+        }
+        s
+    })
+    .collect();
+    let lore: Vec<String> = sqlx::query_as::<_, (String, String)>(
+        r#"SELECT "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#,
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|(k, v)| if v.trim().is_empty() { k.trim().to_string() } else { format!("{}: {}", k.trim(), v.trim()) })
+    .collect();
+    Ok((characters, lore))
+}
+
 /// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
 async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
     let node: (String, String, i64, i64) = sqlx::query_as(
@@ -301,6 +341,8 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .bind(project_id)
     .fetch_all(&state.pool)
     .await?;
+    // 작품 바이블(캐릭터·세계관) 주입 — 인물·설정 일관성(§1).
+    let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
     // 롤링 요약 — 직전 완료 섹션들의 요약을 예산 안에서 누적.
     let summaries: Vec<String> = sqlx::query_scalar(
         r#"SELECT summary FROM book_nodes
@@ -332,6 +374,8 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         pov: &pov,
         synopsis: &synopsis,
         canon: &canon,
+        characters: &characters,
+        lore: &lore,
         open_threads: &open_threads,
         rolling_summary: &rolling,
         prev_tail: &prev_tail,
@@ -438,6 +482,7 @@ async fn process_review(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index>$2 AND content<>'' ORDER BY order_index ASC LIMIT 1",
     )
     .bind(project_id).bind(order_index).fetch_optional(&state.pool).await?;
+    let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
 
     let input = ReviewInput {
         title: &title,
@@ -446,6 +491,8 @@ async fn process_review(
         pov: &pov,
         synopsis: &synopsis,
         canon: &canon,
+        characters: &characters,
+        lore: &lore,
         outline: &outline,
         prev_tail: &prev.map(|c| tail_chars(&c, 400)).unwrap_or_default(),
         next_head: &next.map(|c| head_chars(&c, 400)).unwrap_or_default(),
@@ -596,6 +643,8 @@ pub struct ReviewInput<'a> {
     pub pov: &'a str,
     pub synopsis: &'a str,
     pub canon: &'a [String],
+    pub characters: &'a [String],
+    pub lore: &'a [String],
     pub outline: &'a str,
     pub prev_tail: &'a str,
     pub next_head: &'a str,
@@ -644,6 +693,20 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
         }
         u.push('\n');
     }
+    if !i.characters.is_empty() {
+        u.push_str("[등장인물(말투·성격 일관 유지)]\n");
+        for c in i.characters {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.lore.is_empty() {
+        u.push_str("[세계관·설정]\n");
+        for l in i.lore {
+            u.push_str(&format!("- {}\n", l.trim()));
+        }
+        u.push('\n');
+    }
     if !i.outline.trim().is_empty() {
         u.push_str(&format!("[전체 줄거리 요약(일관성 참고)]\n{}\n\n", i.outline.trim()));
     }
@@ -685,6 +748,8 @@ pub struct SectionInput<'a> {
     pub pov: &'a str,
     pub synopsis: &'a str,
     pub canon: &'a [String],
+    pub characters: &'a [String],
+    pub lore: &'a [String],
     /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입.
     pub open_threads: &'a [String],
     pub rolling_summary: &'a str,
@@ -713,6 +778,20 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
         u.push_str("[절대 지켜야 할 설정(불변)]\n");
         for c in i.canon {
             u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.characters.is_empty() {
+        u.push_str("[등장인물(말투·성격 일관 유지)]\n");
+        for c in i.characters {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.lore.is_empty() {
+        u.push_str("[세계관·설정]\n");
+        for l in i.lore {
+            u.push_str(&format!("- {}\n", l.trim()));
         }
         u.push('\n');
     }
@@ -750,12 +829,26 @@ mod tests {
             pov: "3인칭",
             synopsis: "등대지기 이야기",
             canon: &[],
+            characters: &[],
+            lore: &[],
             open_threads: &[],
             rolling_summary: "",
             prev_tail: "",
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
         }
+    }
+
+    #[test]
+    fn characters_and_lore_injected_into_prompt() {
+        let mut i = input();
+        let chars = vec!["서린(주인공) — 성격 냉정; 말투 존댓말".to_string()];
+        let lore = vec!["마력의 원천: 달빛".to_string()];
+        i.characters = &chars;
+        i.lore = &lore;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("등장인물") && user.contains("서린(주인공)"));
+        assert!(user.contains("세계관") && user.contains("마력의 원천: 달빛"));
     }
 
     #[test]
@@ -828,6 +921,8 @@ mod tests {
             pov: "3인칭",
             synopsis: "시놉",
             canon: &canon,
+            characters: &[],
+            lore: &[],
             outline: "지금까지 줄거리",
             prev_tail: "앞 절 끝",
             next_head: "다음 절 시작",
@@ -843,7 +938,7 @@ mod tests {
     fn build_review_prompt_includes_author_directive() {
         let (sys, user) = build_review_prompt(&ReviewInput {
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
-            canon: &[], outline: "", prev_tail: "", next_head: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
             content: "초고", directive: "대사를 줄이고 묘사 위주로",
         });
         assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
