@@ -365,7 +365,8 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .bind(order_index)
     .fetch_optional(&state.pool)
     .await?;
-    let prev_tail = prev.map(|c| tail_chars(&c, 600)).unwrap_or_default();
+    let prev_full = prev.unwrap_or_default();
+    let prev_tail = tail_chars(&prev_full, 600);
 
     let input = SectionInput {
         title: &title,
@@ -407,8 +408,14 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     } else {
         String::new()
     };
-    // 너무 짧으면 검토 필요로(품질 게이트 1차).
-    let status = if cc < (target_chars / 2).max(200) { "needs_review" } else { "drafted" };
+    // 품질 게이트(규칙, §10): 길이·주제이탈·직전절 중복 → 실패 시 needs_review.
+    let status = match quality_check(&content, &brief, &prev_full, target_chars) {
+        Some(reason) => {
+            eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
+            "needs_review"
+        }
+        None => "drafted",
+    };
 
     sqlx::query(
         "UPDATE book_nodes SET content=$2, summary=$3, char_count=$4, status=$5, updated_at=now() WHERE id=$1",
@@ -600,6 +607,41 @@ pub async fn compile_board_html(
     }
     h.push_str("<p><em>※ 전문은 첨부 파일을 내려받으세요.</em></p>\n");
     Ok((title, h))
+}
+
+/// 품질 게이트(규칙 기반, §10). 통과면 None, 실패면 사유. ①길이 ②주제 이탈 ③직전 절 중복.
+fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> Option<&'static str> {
+    let cc = content.chars().count() as i64;
+    // ① 길이: 목표의 절반 미만(최소 200자)
+    if cc < (target_chars / 2).max(200) {
+        return Some("길이 부족");
+    }
+    // ② 주제 이탈: brief의 키워드(2글자+)가 본문에 하나도 안 나오면
+    let kws: Vec<&str> = brief
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    if !kws.is_empty() && !kws.iter().any(|k| content.contains(k)) {
+        return Some("주제 이탈(brief 키워드 미반영)");
+    }
+    // ③ 직전 절과 과도 중복: 12자+ 동일 문장이 3개 이상
+    if !prev.trim().is_empty() {
+        let is_sep = |c: char| matches!(c, '.' | '!' | '?' | '\n' | '。');
+        let prev_sents: std::collections::HashSet<String> = prev
+            .split(is_sep)
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.chars().count() >= 12)
+            .collect();
+        let dup = content
+            .split(is_sep)
+            .map(|s| s.trim())
+            .filter(|s| s.chars().count() >= 12 && prev_sents.contains(*s))
+            .count();
+        if dup >= 3 {
+            return Some("직전 절과 중복 과다");
+        }
+    }
+    None
 }
 
 /// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존).
@@ -837,6 +879,21 @@ mod tests {
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
         }
+    }
+
+    #[test]
+    fn quality_check_rules() {
+        // 정상(긴 본문 + brief 키워드 포함)
+        let body = "서린은 폭풍우 속에서 등대를 지켰다. ".repeat(80);
+        assert_eq!(quality_check(&body, "서린 등대", "", 2000), None);
+        // 길이 부족
+        assert_eq!(quality_check("짧다", "서린", "", 2000), Some("길이 부족"));
+        // 주제 이탈(brief 키워드 미반영)
+        let off = "전혀 다른 이야기. ".repeat(60);
+        assert_eq!(quality_check(&off, "용가리트랜스포머", "", 200), Some("주제 이탈(brief 키워드 미반영)"));
+        // 직전 절과 중복 과다(동일 문장 3개+; 길이 체크 통과하도록 충분히 길게)
+        let dupe = "서린은 등대를 지켰다 매우 길게도 그렇게 적었다.\n".repeat(10);
+        assert_eq!(quality_check(&dupe, "서린", &dupe, 200), Some("직전 절과 중복 과다"));
     }
 
     #[test]
