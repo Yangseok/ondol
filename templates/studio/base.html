@@ -26,6 +26,13 @@
   .studio-main h1{font-size:20px;margin:0 0 4px}
   .studio-burger{display:none}
   .studio-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}
+  /* studio 전역 카드 — 전역 style.css엔 .card가 없어 여백/테두리가 빠져 있었음. 섹션 간 간격 확보. */
+  .card{background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;padding:16px 18px;margin:0 0 18px}
+  .card h3{margin:0 0 6px;font-size:15px}
+  .card h4{margin:14px 0 6px}
+  /* 카드 안 목록 행 — 항목마다 숨 쉴 여백 */
+  .bible-row{display:flex;gap:10px;align-items:center;padding:11px 0;border-bottom:1px solid var(--c-border,#eee)}
+  .bible-row:last-child{border-bottom:none}
   .studio-card{display:block;background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;padding:16px;text-decoration:none;color:inherit}
   .studio-card:hover{border-color:var(--c-coral,#ff7759)}
   .studio-card.dashed{border-style:dashed;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--c-coral,#ff7759);min-height:120px;font-weight:600}

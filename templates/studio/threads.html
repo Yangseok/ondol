@@ -1,15 +1,15 @@
 {% extends "studio/base.html" %}
 {% block title %}{{ project.title }} — 복선{% endblock title %}
 {% block studio %}
-<h1>복선(떡밥) 추적</h1>
-<p class="desc">회수해야 할 <b>복선</b>을 등록해 두면 ① 집필할 때 AI에게 <b>“아직 회수 안 된 복선”</b>으로 매 절 알려주고, ② <b>발행 전</b> 미회수 복선이 있으면 경고합니다. 회수(resolve)하면 더는 주입되지 않습니다.</p>
+<h1>복선(떡밥) 추적 <span class="studio-help" title="'복선(떡밥)'은 나중에 밝혀질 일을 미리 살짝 깔아두는 거예요. 예: 1장에서 보여준 낡은 편지가 10장에서 비밀로 밝혀짐. 깔아놓고 잊으면 안 되니 여기서 추적해요.">?</span></h1>
+<p class="desc">회수 <span class="studio-help" title="'회수'는 깔아둔 복선을 이야기에서 풀어내는 거예요(비밀을 밝히거나 떡밥을 거둠).">?</span>해야 할 <b>복선</b>을 등록해 두면 ① 집필할 때 AI에게 <b>“아직 회수 안 된 복선”</b>으로 매 절 알려주고, ② <b>발행 전</b> 미회수 복선이 있으면 경고합니다. 회수하면 더는 주입되지 않습니다.</p>
 
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/threads/add" class="studio-form">
     {% include "partials/csrf.html" %}
     <label class="f">새 복선 — 무엇을 심었나(회수할 떡밥)</label>
     <input type="text" name="label" placeholder="예: 서랍 속 낡은 편지의 정체 / 노아의 흉터 / 깨진 회중시계" required>
-    <label class="f">심은 절 <small>(선택)</small></label>
+    <label class="f">심은 절 <span class="studio-help" title="이 복선을 처음 깔아둔 절(장면)이에요. 어디에 심었는지 표시용. 안 골라도 돼요.">?</span> <small>(선택)</small></label>
     <select name="planted_node">
       <option value="">— 선택 안 함 —</option>
       {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}

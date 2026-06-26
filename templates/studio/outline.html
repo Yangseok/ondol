@@ -2,7 +2,7 @@
 {% block title %}{{ project.title }} — 목차{% endblock title %}
 {% block studio %}
 <h1>목차</h1>
-<p class="desc">각 절의 <b>brief(다룰 핵심)</b>가 부실하면 본문이 산으로 갑니다. AI로 생성한 뒤 다듬으세요.</p>
+<p class="desc">각 절의 <b>brief <span class="studio-help" title="'브리프'는 그 절에서 무슨 일이 일어나는지 1~2문장으로 적은 메모예요. AI가 이걸 보고 본문을 씁니다. 부실하면 엉뚱한 글이 나와요.">?</span>(다룰 핵심)</b>가 부실하면 본문이 산으로 갑니다. AI로 생성한 뒤 다듬으세요.</p>
 
 {% if err_msg %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
@@ -71,7 +71,7 @@
       <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}" class="studio-form" style="margin:8px 0 8px 18px">
         {% include "partials/csrf.html" %}
         <label class="f">절 제목</label><input type="text" name="title" value="{{ n.title }}">
-        <label class="f">brief — 이 절에서 다룰 핵심</label><textarea name="brief">{{ n.brief }}</textarea>
+        <label class="f">brief <span class="studio-help" title="이 절에서 무슨 일이 일어나는지 1~2문장 메모. AI가 이걸 보고 본문을 씁니다.">?</span> — 이 절에서 다룰 핵심</label><textarea name="brief">{{ n.brief }}</textarea>
         <div style="margin-top:8px">
           <button type="submit" class="btn btn-sm btn-primary">brief 저장</button>
         </div>

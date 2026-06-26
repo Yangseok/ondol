@@ -1,20 +1,20 @@
 {% extends "studio/base.html" %}
 {% block title %}{{ project.title }} — 작품 바이블{% endblock title %}
 {% block studio %}
-<h1>작품 바이블</h1>
-<p class="desc">여기 등록한 <b>캐논(불변 설정)·캐릭터·세계관·플롯</b>은 <b>집필·퇴고할 때 AI 프롬프트에 자동 주입</b>되어 장편에서도 설정이 흔들리지 않게 합니다. (플롯 비트는 목차 생성에도 반영됩니다.)</p>
+<h1>작품 바이블 <span class="studio-help" title="작품의 '설정 모음집'이에요. 변하면 안 되는 사실·등장인물·세계 규칙·이야기 흐름을 적어두면, AI가 글을 쓸 때 매번 참고해서 설정이 흔들리지 않아요.">?</span></h1>
+<p class="desc">여기 등록한 <b>캐논·캐릭터·세계관·플롯</b>은 <b>집필·퇴고할 때 AI 프롬프트에 자동 주입</b>되어 장편에서도 설정이 흔들리지 않게 합니다. (플롯 비트는 목차 생성에도 반영됩니다.)</p>
 
 {# 캐논 #}
 <div class="card">
-  <h3 style="margin:0 0 4px">📌 캐논 — 절대 불변 설정</h3>
+  <h3>📌 캐논 <span class="studio-help" title="'절대 안 바뀌는 핵심 사실'이에요. 예: 주인공 이름은 서린, 배경은 19세기. 이야기 내내 그대로 지켜야 해서 AI에게 매번 그대로 알려줍니다.">?</span> — 절대 불변 설정</h3>
   <p class="desc" style="font-size:12px">요약 없이 <b>매 절 원문 그대로</b> 주입되는 핵심 사실. 예: "주인공 본명은 서린", "배경은 19세기 말".</p>
-  <form method="post" action="/studio/{{ project.id }}/bible/canon/add" class="studio-form" style="display:flex;gap:6px;align-items:center;margin-top:6px">
+  <form method="post" action="/studio/{{ project.id }}/bible/canon/add" class="studio-form" style="display:flex;gap:6px;align-items:center;margin:10px 0 4px">
     {% include "partials/csrf.html" %}
     <input type="text" name="statement" placeholder="불변 사실 한 줄" style="flex:1" required>
     <button class="btn btn-sm btn-primary">+ 추가</button>
   </form>
   {% for c in canon %}
-  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+  <div class="bible-row">
     <span style="flex:1">{{ c.statement }}</span>
     <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
   </div>
@@ -23,34 +23,36 @@
 
 {# 캐릭터 #}
 <div class="card">
-  <h3 style="margin:0 0 4px">👤 캐릭터</h3>
+  <h3>👤 캐릭터 <span class="studio-help" title="이야기에 나오는 '등장인물'이에요. 성격·말투·바라는 것을 적어두면 AI가 인물을 일관되게 그려요.">?</span></h3>
   <p class="desc" style="font-size:12px">이름·성격·말투·동기가 집필 시 주입돼 인물이 일관되게 행동합니다.</p>
-  <form method="post" action="/studio/{{ project.id }}/bible/character/add" class="studio-form" style="margin-top:6px">
+  <form method="post" action="/studio/{{ project.id }}/bible/character/add" class="studio-form" style="margin-top:10px">
     {% include "partials/csrf.html" %}
     <div class="studio-cols">
       <div><label class="f">이름 *</label><input type="text" name="name" required></div>
-      <div><label class="f">역할</label><input type="text" name="role" placeholder="주인공/조력자/적대자…"></div>
+      <div><label class="f">역할 <span class="studio-help" title="이야기에서 맡은 자리예요. 예: 주인공(이야기의 중심), 조력자(도와주는 사람), 적대자(맞서는 사람).">?</span></label><input type="text" name="role" placeholder="주인공/조력자/적대자…"></div>
     </div>
     <div class="studio-cols">
-      <div><label class="f">성격</label><input type="text" name="personality"></div>
-      <div><label class="f">말투(voice)</label><input type="text" name="voice"></div>
+      <div><label class="f">성격 <span class="studio-help" title="그 인물의 마음가짐·태도예요. 예: 차분함, 욱하는 성격, 다정함.">?</span></label><input type="text" name="personality"></div>
+      <div><label class="f">말투(voice) <span class="studio-help" title="그 인물이 말하는 버릇·어조예요. 예: 항상 존댓말, 짧고 거친 말투, 농담을 잘함.">?</span></label><input type="text" name="voice"></div>
     </div>
     <div class="studio-cols">
-      <div><label class="f">동기</label><input type="text" name="motivation"></div>
-      <div><label class="f">결점(flaw)</label><input type="text" name="flaw"></div>
+      <div><label class="f">동기 <span class="studio-help" title="그 인물이 그렇게 행동하는 '이유·바라는 것'이에요. 예: 동생을 구하고 싶다.">?</span></label><input type="text" name="motivation"></div>
+      <div><label class="f">결점(flaw) <span class="studio-help" title="그 인물의 약점·단점이에요. 완벽하지 않아야 이야기가 흥미로워져요. 예: 겁이 많음, 거짓말을 잘함.">?</span></label><input type="text" name="flaw"></div>
     </div>
-    <label class="f">성장 아크 / 관계</label><input type="text" name="arc" placeholder="아크(변화)"><input type="text" name="relationships" placeholder="관계" style="margin-top:4px">
-    <div style="margin-top:8px"><button class="btn btn-sm btn-primary">+ 캐릭터 추가</button></div>
+    <label class="f">성장 아크(arc) <span class="studio-help" title="이야기 동안 그 인물이 '어떻게 변해가는지'예요(처음→끝). 예: 겁쟁이 → 용감해짐.">?</span> / 관계 <span class="studio-help" title="다른 인물들과의 사이예요. 예: 노아와 친구, 왕과 적.">?</span></label>
+    <input type="text" name="arc" placeholder="아크(이야기 동안의 변화)"><input type="text" name="relationships" placeholder="다른 인물과의 관계" style="margin-top:4px">
+    <label class="f">외형 <span class="studio-help" title="겉모습이에요. 생김새·옷차림 등. 예: 키가 크고 흉터가 있음.">?</span></label><input type="text" name="appearance" placeholder="겉모습(선택)">
+    <div style="margin-top:10px"><button class="btn btn-sm btn-primary">+ 캐릭터 추가</button></div>
   </form>
   {% for c in characters %}
-  <details style="padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+  <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
       <b>{{ c.name }}</b>{% if c.role %}<span class="badge">{{ c.role }}</span>{% endif %}
       <span class="desc" style="font-size:12px;margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
         <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
     </summary>
-    <div class="desc" style="font-size:13px;margin:6px 0 0 6px;line-height:1.7">
+    <div class="desc" style="font-size:13px;margin:8px 0 2px 6px;line-height:1.8">
       {% if c.personality %}<div>성격: {{ c.personality }}</div>{% endif %}
       {% if c.voice %}<div>말투: {{ c.voice }}</div>{% endif %}
       {% if c.motivation %}<div>동기: {{ c.motivation }}</div>{% endif %}
@@ -65,19 +67,19 @@
 
 {# 세계관 #}
 <div class="card">
-  <h3 style="margin:0 0 4px">🌍 세계관 · 설정</h3>
+  <h3>🌍 세계관 · 설정 <span class="studio-help" title="이야기가 펼쳐지는 '세상의 규칙·배경'이에요. 예: 마법이 어떻게 작동하는지, 나라 이름, 특수 용어 뜻.">?</span></h3>
   <p class="desc" style="font-size:12px">용어·규칙·배경 사실(키 → 값). 집필 시 함께 주입됩니다.</p>
-  <form method="post" action="/studio/{{ project.id }}/bible/lore/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:6px;flex-wrap:wrap">
+  <form method="post" action="/studio/{{ project.id }}/bible/lore/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:10px;flex-wrap:wrap">
     {% include "partials/csrf.html" %}
-    <div><label class="f">분류</label>
+    <div><label class="f">분류 <span class="studio-help" title="설정=배경/장소, 규칙=세계가 돌아가는 법칙, 용어=특수 단어 뜻, 사실=그 외 중요한 사실.">?</span></label>
       <select name="kind"><option value="setting">설정</option><option value="rule">규칙</option><option value="term">용어</option><option value="fact">사실</option></select>
     </div>
-    <div style="flex:1;min-width:120px"><label class="f">키 *</label><input type="text" name="key" placeholder="예: 마력의 원천" required></div>
-    <div style="flex:2;min-width:160px"><label class="f">값</label><input type="text" name="value" placeholder="설명"></div>
+    <div style="flex:1;min-width:120px"><label class="f">키 <span class="studio-help" title="이름표예요. 예: '마력의 원천'. 짧게.">?</span> *</label><input type="text" name="key" placeholder="예: 마력의 원천" required></div>
+    <div style="flex:2;min-width:160px"><label class="f">값 <span class="studio-help" title="그 이름표에 대한 설명이에요. 예: '달빛에서 나온다'.">?</span></label><input type="text" name="value" placeholder="설명"></div>
     <button class="btn btn-sm btn-primary">+ 추가</button>
   </form>
   {% for l in lore %}
-  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+  <div class="bible-row">
     <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span style="flex:1" class="desc">{{ l.value }}</span>
     <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
   </div>
@@ -86,16 +88,16 @@
 
 {# 플롯 비트 #}
 <div class="card">
-  <h3 style="margin:0 0 4px">🎬 플롯 비트 / 논지 개요</h3>
+  <h3>🎬 플롯 비트 <span class="studio-help" title="이야기의 '큰 흐름 단계'예요. 예: 발단(시작)→전개→위기→절정(가장 긴장되는 순간)→결말. 이 순서를 정해두면 목차를 그 흐름대로 만들어요.">?</span> / 논지 개요</h3>
   <p class="desc" style="font-size:12px">3막·기승전결 같은 구조 단계. <b>목차 생성</b> 시 구조 가이드로 반영됩니다.</p>
-  <form method="post" action="/studio/{{ project.id }}/bible/beat/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:6px;flex-wrap:wrap">
+  <form method="post" action="/studio/{{ project.id }}/bible/beat/add" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin-top:10px;flex-wrap:wrap">
     {% include "partials/csrf.html" %}
     <div style="min-width:120px"><label class="f">단계 *</label><input type="text" name="label" placeholder="발단/전개/위기/절정/결말" required></div>
     <div style="flex:1;min-width:180px"><label class="f">설명</label><input type="text" name="description"></div>
     <button class="btn btn-sm btn-primary">+ 추가</button>
   </form>
   {% for b in beats %}
-  <div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--c-border,#eee)">
+  <div class="bible-row">
     <b>{{ b.label }}</b><span style="flex:1" class="desc">{{ b.description }}</span>
     <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}/delete" style="display:inline" onsubmit="return confirm('삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
   </div>
