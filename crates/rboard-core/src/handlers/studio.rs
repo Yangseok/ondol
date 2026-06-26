@@ -996,6 +996,72 @@ pub async fn bible_delete(State(state): State<AppState>, session: Session, Path(
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
+/// POST /studio/{id}/suggest — 바이블/복선 AI 제안(비파괴).
+/// `target`(canon|character|lore|beat|thread)별 후보를 **JSON `{items:[...]}` 로 반환만** 한다.
+/// DB에 쓰지 않으며, 사용자가 후보를 골라 기존 add 엔드포인트로 추가한다. 모델 미설정/실패는
+/// 200 JSON(`{"error":…}`)으로 graceful.
+#[derive(Deserialize)]
+pub struct SuggestForm {
+    #[serde(default)]
+    pub target: String,
+}
+pub async fn bible_suggest(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<SuggestForm>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
+    }
+    let target = form.target.trim();
+    // 카테고리별 기존 항목 한 줄 요약(중복 회피용).
+    let existing: Vec<String> = match target {
+        "character" => sqlx::query_scalar("SELECT name FROM book_characters WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
+        "lore" => sqlx::query_scalar(r#"SELECT "key" FROM book_lore WHERE project_id=$1 ORDER BY id"#).bind(id).fetch_all(&state.pool).await?,
+        "beat" => sqlx::query_scalar("SELECT label FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+        "thread" => sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
+        "canon" => sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
+        _ => return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response()),
+    };
+    let cfg = load_model_config(&state, id, "planner").await?;
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    if !writer.is_enabled() {
+        return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
+    }
+    let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
+    let ctx = crate::book::SuggestCtx {
+        kind_label,
+        title: &project.title,
+        genre: &project.genre,
+        logline: &project.logline,
+        synopsis: &project.synopsis,
+        tone: &project.tone,
+        seed: &project.seed,
+        existing: &existing,
+    };
+    let (system, prompt) = crate::book::build_suggest_prompt(target, &ctx);
+    match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
+        Ok(text) => {
+            // 모델이 {"items":[...]} 또는 배열만 줄 수 있어 둘 다 수용.
+            let v: serde_json::Value = serde_json::from_str(extract_json(&text)).unwrap_or(serde_json::Value::Null);
+            let items = v.get("items").cloned().unwrap_or(v);
+            if items.is_array() {
+                Ok(axum::Json(serde_json::json!({"items": items})).into_response())
+            } else {
+                Ok(axum::Json(serde_json::json!({"error":"parse"})).into_response())
+            }
+        }
+        Err(_) => Ok(axum::Json(serde_json::json!({"error":"fail"})).into_response()),
+    }
+}
+
 // ── /studio/{id}/report — 전체 일관성 리포트 (D-070 §10) ──────────
 pub async fn report_page(
     State(state): State<AppState>,

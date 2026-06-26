@@ -689,6 +689,59 @@ pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (S
     (system, u)
 }
 
+/// 작품 바이블/복선 AI 제안 컨텍스트 — 기획 메타 + 해당 카테고리의 기존 항목(중복 회피용).
+pub struct SuggestCtx<'a> {
+    pub kind_label: &'a str, // 소설 | 논픽션
+    pub title: &'a str,
+    pub genre: &'a str,
+    pub logline: &'a str,
+    pub synopsis: &'a str,
+    pub tone: &'a str,
+    pub seed: &'a str,
+    pub existing: &'a [String], // 이미 등록된 항목(한 줄 요약)
+}
+
+/// 바이블/복선 후보를 JSON 배열로 제안하는 프롬프트.
+/// `target`: canon | character | lore | beat | thread.
+/// 출력은 항상 `{"items":[...]}` — 항목 형태는 target별로 다르다(핸들러가 그대로 전달, 프런트가 렌더).
+pub fn build_suggest_prompt(target: &str, c: &SuggestCtx) -> (String, String) {
+    let schema = match target {
+        "character" => "{\"items\":[{\"name\":\"이름\",\"role\":\"역할(주인공/조력자/적대자 등)\",\
+            \"personality\":\"성격\",\"voice\":\"말투\",\"motivation\":\"동기\",\"flaw\":\"결점\",\
+            \"arc\":\"성장 아크\",\"relationships\":\"다른 인물과의 관계\",\"appearance\":\"외형\"}]}",
+        "lore" => "{\"items\":[{\"kind\":\"setting|rule|term|fact 중 하나\",\"key\":\"이름표(짧게)\",\"value\":\"설명\"}]}",
+        "beat" => "{\"items\":[{\"label\":\"단계명(발단/전개/위기/절정/결말 등)\",\"description\":\"한 줄 설명\"}]}",
+        "thread" => "{\"items\":[{\"label\":\"회수할 복선(떡밥) 한 줄\"}]}",
+        // canon (기본)
+        _ => "{\"items\":[\"절대 안 바뀌는 핵심 사실 한 줄\"]}",
+    };
+    let what = match target {
+        "character" => "이 작품에 어울리는 새 등장인물",
+        "lore" => "세계관·설정 항목(용어/규칙/배경 사실)",
+        "beat" => "이야기의 플롯 구조 단계(비트)",
+        "thread" => "회수할 복선(떡밥) — 나중에 밝혀질 미끼",
+        _ => "절대 불변의 핵심 설정(캐논)",
+    };
+    let system = format!(
+        "당신은 출판 기획자입니다. 주어진 작품 정보를 바탕으로 {what} 후보를 제안합니다. \
+         반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): {schema} \
+         3~5개를 제안하되, '이미 있는 항목'과 중복되지 않게 새로운 것만 제안하세요. \
+         각 항목은 작품의 톤·장르에 일관되게, 한국어로 간결하게 작성하세요."
+    );
+    let mut u = format!("[종류] {}\n[제목] {}\n", c.kind_label, c.title);
+    if !c.genre.trim().is_empty() { u.push_str(&format!("[장르] {}\n", c.genre.trim())); }
+    if !c.tone.trim().is_empty() { u.push_str(&format!("[톤] {}\n", c.tone.trim())); }
+    if !c.logline.trim().is_empty() { u.push_str(&format!("[로그라인] {}\n", c.logline.trim())); }
+    if !c.seed.trim().is_empty() { u.push_str(&format!("[아이디어] {}\n", c.seed.trim())); }
+    if !c.synopsis.trim().is_empty() { u.push_str(&format!("[시놉시스]\n{}\n", c.synopsis.trim())); }
+    if !c.existing.is_empty() {
+        u.push_str("[이미 있는 항목(중복 금지)]\n");
+        for e in c.existing { u.push_str(&format!("- {}\n", e.trim())); }
+    }
+    u.push_str("\n위 작품에 어울리는 새 후보를 JSON으로 제안해 주세요.");
+    (system, u)
+}
+
 /// 텍스트에서 2글자+ 키워드 추출(중복 제거 없이 순서 보존).
 fn keywords(s: &str) -> Vec<String> {
     s.split(|c: char| !c.is_alphanumeric())
@@ -1128,6 +1181,25 @@ mod tests {
         // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
         assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn suggest_prompt_schema_and_context() {
+        let ctx = SuggestCtx {
+            kind_label: "소설", title: "등대", genre: "스릴러", logline: "등대지기의 비밀",
+            synopsis: "외딴 섬에서 벌어지는 일", tone: "쓸쓸한", seed: "기억상실",
+            existing: &["서린(주인공)".to_string()],
+        };
+        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어가 유저 프롬프트에 포함
+        let (sys, u) = build_suggest_prompt("character", &ctx);
+        assert!(sys.contains("\"name\"") && sys.contains("\"voice\"") && sys.contains("중복"));
+        assert!(u.contains("서린(주인공)") && u.contains("기억상실") && u.contains("쓸쓸한"));
+        // 캐논: 문자열 배열 스키마
+        let (csys, _) = build_suggest_prompt("canon", &ctx);
+        assert!(csys.contains("items") && !csys.contains("\"name\""));
+        // 복선: label 스키마
+        let (tsys, _) = build_suggest_prompt("thread", &ctx);
+        assert!(tsys.contains("복선") && tsys.contains("label"));
     }
 
     #[test]

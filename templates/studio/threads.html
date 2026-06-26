@@ -14,7 +14,8 @@
       <option value="">— 선택 안 함 —</option>
       {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
     </select>
-    <div style="margin-top:8px"><button type="submit" class="btn btn-primary">+ 복선 등록</button></div>
+    <div style="margin-top:8px"><button type="submit" class="btn btn-primary">+ 복선 등록</button>
+      <button type="button" class="btn ai-suggest" data-target="thread" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/threads/add" data-label="복선(떡밥)">✨ AI 제안</button></div>
   </form>
 </div>
 

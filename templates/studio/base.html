@@ -224,5 +224,104 @@
   document.addEventListener('focusout', function(e){ if(e.target.closest('.studio-help')) hideTip(); });
   window.addEventListener('scroll', hideTip, true);
 })();
+
+/* 바이블·복선 AI 제안(비파괴) — 후보를 체크리스트로 보여주고, 고른 것만 기존 add 엔드포인트로 추가 */
+(function(){
+  function esc(s){ return (''+(s||'')).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+  var modal = document.createElement('div');
+  modal.className = 'studio-modal'; modal.id = 'suggest-modal';
+  modal.innerHTML =
+    '<div class="studio-modal-box" style="width:min(680px,94vw)">'
+    + '<div class="np-head" style="cursor:default"><b id="sg-title">✨ AI 제안</b>'
+    +   '<button type="button" class="np-close" id="sg-close">×</button></div>'
+    + '<div class="np-body" id="sg-body"></div>'
+    + '<div style="flex:0 0 auto;padding:10px 14px;border-top:1px solid var(--c-border,#eee);display:flex;gap:8px;align-items:center">'
+    +   '<button type="button" class="btn btn-primary btn-sm" id="sg-add" disabled>선택 항목 추가</button>'
+    +   '<button type="button" class="btn btn-sm" id="sg-cancel">닫기</button>'
+    +   '<span id="sg-msg" class="desc" style="font-size:12px"></span></div>'
+    + '</div>';
+  document.body.appendChild(modal);
+  var body=modal.querySelector('#sg-body'), msg=modal.querySelector('#sg-msg'), addBtn=modal.querySelector('#sg-add');
+  var curTarget='', curAdd='', curSettings='';
+  function open(){ modal.classList.add('open'); }
+  function close(){ modal.classList.remove('open'); }
+  modal.querySelector('#sg-close').onclick=close;
+  modal.querySelector('#sg-cancel').onclick=close;
+  modal.addEventListener('mousedown', function(e){ if(e.target===modal) close(); });
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && modal.classList.contains('open')) close(); });
+
+  function errMsg(code){
+    if(code==='ai') return 'AI 모델이 설정되지 않았습니다. <a href="'+curSettings+'">⚙️ 모델 설정</a>';
+    if(code==='fail') return 'AI 호출에 실패했습니다. 모델 주소·상태를 확인하세요.';
+    if(code==='parse') return 'AI 응답을 이해하지 못했습니다. 다시 시도해 보세요.';
+    return '요청을 처리할 수 없습니다.';
+  }
+  function row(html, fields){
+    var r=document.createElement('label');
+    r.className='sg-row'; r.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--c-border,#eee)';
+    var cb=document.createElement('input'); cb.type='checkbox'; cb.checked=true; cb.style.marginTop='4px';
+    var main=document.createElement('div'); main.style.flex='1'; main.innerHTML=html;
+    r.appendChild(cb); r.appendChild(main); r._cb=cb; r._fields=fields; return r;
+  }
+  function inp(k,val,extra){ return '<input class="sg-edit" data-k="'+k+'" value="'+esc(val)+'" '+(extra||'')+'>'; }
+  function render(target, items){
+    body.innerHTML='';
+    if(!items || !items.length){ body.innerHTML='<p class="desc">제안된 항목이 없습니다. 다시 시도해 보세요.</p>'; return; }
+    items.forEach(function(it){
+      var r;
+      if(target==='canon'){ var s=(typeof it==='string')?it:(it.statement||it.value||''); r=row(inp('statement',s,'style="width:100%"'),{statement:s}); }
+      else if(target==='thread'){ var l=(typeof it==='string')?it:(it.label||''); r=row(inp('label',l,'style="width:100%"'),{label:l}); }
+      else if(target==='beat'){ r=row(inp('label',it.label||'','style="width:100%;font-weight:600"')+inp('description',it.description||'','style="width:100%;margin-top:4px"'),{label:it.label||'',description:it.description||''}); }
+      else if(target==='lore'){
+        r=row('<div style="display:flex;gap:6px;align-items:center"><span class="badge">'+esc(it.kind||'setting')+'</span>'+inp('key',it.key||'','style="flex:1;font-weight:600"')+'</div>'+inp('value',it.value||'','style="width:100%;margin-top:4px"'),
+              {kind:it.kind||'setting',key:it.key||'',value:it.value||''});
+      }
+      else if(target==='character'){
+        var fields={}; ['name','role','personality','voice','motivation','flaw','arc','relationships','appearance'].forEach(function(k){fields[k]=it[k]||'';});
+        var det=[]; [['성격','personality'],['말투','voice'],['동기','motivation'],['결점','flaw'],['아크','arc'],['관계','relationships'],['외형','appearance']].forEach(function(p){ if(fields[p[1]]) det.push('<b>'+p[0]+'</b> '+esc(fields[p[1]])); });
+        r=row('<div style="display:flex;gap:6px;align-items:center">'+inp('name',fields.name,'style="flex:1;font-weight:600"')+inp('role',fields.role,'style="flex:1" placeholder="역할"')+'</div>'
+              +'<div class="desc" style="font-size:12px;margin-top:5px;line-height:1.75">'+det.join('<br>')+'</div>', fields);
+      }
+      if(r) body.appendChild(r);
+    });
+  }
+  document.addEventListener('click', function(e){
+    var b=e.target.closest('.ai-suggest'); if(!b) return;
+    e.preventDefault();
+    curTarget=b.getAttribute('data-target'); curAdd=b.getAttribute('data-add');
+    var suggestUrl=b.getAttribute('data-suggest'); curSettings=suggestUrl.replace(/\/suggest$/,'/settings');
+    modal.querySelector('#sg-title').textContent='✨ AI 제안 — '+(b.getAttribute('data-label')||'');
+    body.innerHTML='<p class="desc">AI가 후보를 만드는 중… (수십 초 걸릴 수 있어요)</p>'; msg.textContent=''; addBtn.disabled=true;
+    open();
+    var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
+    var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget);
+    fetch(suggestUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+      .then(function(r){return r.json();}).then(function(d){
+        if(d.error){ body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; return; }
+        render(curTarget, d.items||[]); addBtn.disabled=false;
+        msg.textContent='원하는 항목만 체크해 추가하세요.';
+      }).catch(function(){ body.innerHTML='<p class="desc" style="color:#c92a2a">네트워크 오류로 제안을 받지 못했습니다.</p>'; });
+  });
+  addBtn.onclick=function(){
+    var rows=[].slice.call(body.querySelectorAll('.sg-row')).filter(function(r){return r._cb.checked;});
+    if(!rows.length){ msg.style.color='#c92a2a'; msg.textContent='선택된 항목이 없습니다.'; return; }
+    addBtn.disabled=true; msg.style.color=''; msg.textContent='추가 중…';
+    var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
+    var seq=Promise.resolve(), ok=0;
+    rows.forEach(function(r){
+      seq=seq.then(function(){
+        var f={}; Object.keys(r._fields).forEach(function(k){f[k]=r._fields[k];});
+        [].slice.call(r.querySelectorAll('.sg-edit')).forEach(function(i){ f[i.getAttribute('data-k')]=i.value; });
+        var key=(curTarget==='canon')?'statement':(curTarget==='lore'?'key':'label');
+        if(curTarget==='character') key='name';
+        if(!(''+(f[key]||'')).trim()) return;
+        var p=new URLSearchParams(); p.set('csrf_token',csrf);
+        Object.keys(f).forEach(function(k){ p.set(k,f[k]); });
+        return fetch(curAdd,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()}).then(function(){ok++;});
+      });
+    });
+    seq.then(function(){ msg.style.color='#2b8a3e'; msg.textContent=ok+'개 추가됨 — 새로고침합니다…'; setTimeout(function(){location.reload();},500); });
+  };
+})();
 </script>
 {% endblock content %}

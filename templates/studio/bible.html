@@ -12,6 +12,7 @@
     {% include "partials/csrf.html" %}
     <input type="text" name="statement" placeholder="불변 사실 한 줄" style="flex:1" required>
     <button class="btn btn-sm btn-primary">+ 추가</button>
+    <button type="button" class="btn btn-sm ai-suggest" data-target="canon" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/canon/add" data-label="캐논">✨ AI 제안</button>
   </form>
   {% for c in canon %}
   <div class="bible-row">
@@ -42,7 +43,8 @@
     <label class="f">성장 아크(arc) <span class="studio-help" title="이야기 동안 그 인물이 '어떻게 변해가는지'예요(처음→끝). 예: 겁쟁이 → 용감해짐.">?</span> / 관계 <span class="studio-help" title="다른 인물들과의 사이예요. 예: 노아와 친구, 왕과 적.">?</span></label>
     <input type="text" name="arc" placeholder="아크(이야기 동안의 변화)"><input type="text" name="relationships" placeholder="다른 인물과의 관계" style="margin-top:4px">
     <label class="f">외형 <span class="studio-help" title="겉모습이에요. 생김새·옷차림 등. 예: 키가 크고 흉터가 있음.">?</span></label><input type="text" name="appearance" placeholder="겉모습(선택)">
-    <div style="margin-top:10px"><button class="btn btn-sm btn-primary">+ 캐릭터 추가</button></div>
+    <div style="margin-top:10px"><button class="btn btn-sm btn-primary">+ 캐릭터 추가</button>
+      <button type="button" class="btn btn-sm ai-suggest" data-target="character" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/character/add" data-label="캐릭터">✨ AI 제안</button></div>
   </form>
   {% for c in characters %}
   <details class="bible-row" style="display:block">
@@ -77,6 +79,7 @@
     <div style="flex:1;min-width:120px"><label class="f">키 <span class="studio-help" title="이름표예요. 예: '마력의 원천'. 짧게.">?</span> *</label><input type="text" name="key" placeholder="예: 마력의 원천" required></div>
     <div style="flex:2;min-width:160px"><label class="f">값 <span class="studio-help" title="그 이름표에 대한 설명이에요. 예: '달빛에서 나온다'.">?</span></label><input type="text" name="value" placeholder="설명"></div>
     <button class="btn btn-sm btn-primary">+ 추가</button>
+    <button type="button" class="btn btn-sm ai-suggest" data-target="lore" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/lore/add" data-label="세계관·설정">✨ AI 제안</button>
   </form>
   {% for l in lore %}
   <div class="bible-row">
@@ -95,6 +98,7 @@
     <div style="min-width:120px"><label class="f">단계 *</label><input type="text" name="label" placeholder="발단/전개/위기/절정/결말" required></div>
     <div style="flex:1;min-width:180px"><label class="f">설명</label><input type="text" name="description"></div>
     <button class="btn btn-sm btn-primary">+ 추가</button>
+    <button type="button" class="btn btn-sm ai-suggest" data-target="beat" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/beat/add" data-label="플롯 비트">✨ AI 제안</button>
   </form>
   {% for b in beats %}
   <div class="bible-row">

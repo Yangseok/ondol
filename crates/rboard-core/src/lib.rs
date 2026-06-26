@@ -759,6 +759,7 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/bible/lore/add", post(handlers::studio::lore_add))
         .route("/studio/{id}/bible/beat/add", post(handlers::studio::beat_add))
         .route("/studio/{id}/bible/{kind}/{item}/delete", post(handlers::studio::bible_delete))
+        .route("/studio/{id}/suggest", post(handlers::studio::bible_suggest))
         .route("/studio/{id}/threads", get(handlers::studio::threads_page))
         .route("/studio/{id}/threads/add", post(handlers::studio::thread_add))
         .route("/studio/{id}/threads/{tid}/resolve", post(handlers::studio::thread_resolve))

@@ -670,6 +670,35 @@ async fn report_and_plan_draft_graceful() {
     assert_eq!(syn, "", "plan/draft는 DB를 쓰지 않아야 한다");
 }
 
+/// 바이블/복선 AI 제안: 비파괴 — 200 JSON, 모델 실패 시 error, 알 수 없는 target 거부, DB 무변경.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn bible_suggest_graceful_and_nondestructive() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "제안QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    rboard_core::sqlx::query("UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x'").execute(&app.pool).await.unwrap();
+
+    // 캐릭터 제안: 모델 죽었으니 200 + error(크래시 X)
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/suggest"), &format!("/studio/{pid}/bible"),
+        &[("target", "character")]).await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("\"error\""), "실패는 error JSON");
+
+    // 알 수 없는 target 거부
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/suggest"), &format!("/studio/{pid}/bible"),
+        &[("target", "bogus")]).await;
+    assert!(res.text().await.unwrap().contains("\"error\""), "잘못된 target은 error");
+
+    // 비파괴: 제안만으로 바이블에 행이 생기지 않아야
+    let (n,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_characters WHERE project_id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(n, 0, "suggest는 DB를 쓰지 않아야 한다");
+}
+
 /// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
