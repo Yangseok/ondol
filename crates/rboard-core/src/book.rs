@@ -355,6 +355,9 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .fetch_all(&state.pool)
     .await?;
     let rolling = join_budget(&summaries, wcfg.summary_budget.max(500) as usize);
+    // 키워드 RAG(§6): brief 키워드로 과거 완료 절 중 '관련 절' 요약 K개를 점수순으로.
+    // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
+    let rag = rag_related(&state.pool, project_id, order_index, &brief, wcfg.rag_k.max(0) as usize).await?;
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
     let prev: Option<String> = sqlx::query_scalar(
         r#"SELECT content FROM book_nodes
@@ -379,6 +382,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         lore: &lore,
         open_threads: &open_threads,
         rolling_summary: &rolling,
+        rag: &rag,
         prev_tail: &prev_tail,
         brief: &brief,
         target_chars,
@@ -609,6 +613,55 @@ pub async fn compile_board_html(
     Ok((title, h))
 }
 
+/// 텍스트에서 2글자+ 키워드 추출(중복 제거 없이 순서 보존).
+fn keywords(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 2)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// 키워드 RAG(§6): brief 키워드로 과거 완료 절(요약 보유)을 점수화해 상위 K개 "제목: 요약"을 돌려준다.
+async fn rag_related(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    order_index: i64,
+    brief: &str,
+    k: usize,
+) -> Result<Vec<String>, sqlx::Error> {
+    if k == 0 {
+        return Ok(Vec::new());
+    }
+    let kws = keywords(brief);
+    if kws.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        r#"SELECT title, summary FROM book_nodes
+           WHERE project_id=$1 AND kind='section' AND order_index < $2
+             AND status IN ('drafted','approved','reviewed') AND summary <> ''
+           ORDER BY order_index"#,
+    )
+    .bind(project_id)
+    .bind(order_index)
+    .fetch_all(pool)
+    .await?;
+    let mut scored: Vec<(usize, String)> = rows
+        .into_iter()
+        .filter_map(|(t, s)| {
+            let hay = format!("{t} {s}");
+            let score = kws.iter().filter(|kw| hay.contains(kw.as_str())).count();
+            if score > 0 {
+                Some((score, format!("{}: {}", t.trim(), s.trim())))
+            } else {
+                None
+            }
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    Ok(scored.into_iter().take(k).map(|(_, s)| s).collect())
+}
+
 /// 품질 게이트(규칙 기반, §10). 통과면 None, 실패면 사유. ①길이 ②주제 이탈 ③직전 절 중복.
 fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> Option<&'static str> {
     let cc = content.chars().count() as i64;
@@ -795,6 +848,8 @@ pub struct SectionInput<'a> {
     /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입.
     pub open_threads: &'a [String],
     pub rolling_summary: &'a str,
+    /// 키워드 RAG로 끌어온 관련 절 "제목: 요약"(§6).
+    pub rag: &'a [String],
     pub prev_tail: &'a str,
     pub brief: &'a str,
     pub target_chars: i64,
@@ -847,6 +902,13 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
     if !i.rolling_summary.trim().is_empty() {
         u.push_str(&format!("[지금까지의 줄거리]\n{}\n\n", i.rolling_summary.trim()));
     }
+    if !i.rag.is_empty() {
+        u.push_str("[관련 절(참고 — 같은 사건/용어, 일관성 유지)]\n");
+        for r in i.rag {
+            u.push_str(&format!("- {}\n", r.trim()));
+        }
+        u.push('\n');
+    }
     if !i.prev_tail.trim().is_empty() {
         u.push_str(&format!("[직전 단락(이어서 자연스럽게)]\n{}\n\n", i.prev_tail.trim()));
     }
@@ -875,10 +937,21 @@ mod tests {
             lore: &[],
             open_threads: &[],
             rolling_summary: "",
+            rag: &[],
             prev_tail: "",
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
         }
+    }
+
+    #[test]
+    fn keywords_and_rag_block() {
+        assert_eq!(keywords("서린과 노아의 첫 대화"), vec!["서린과", "노아의", "대화"]);
+        let mut i = input();
+        let rag = vec!["3절 재회: 서린과 노아가 항구에서 다시 만난다".to_string()];
+        i.rag = &rag;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("관련 절") && user.contains("항구에서 다시 만난다"));
     }
 
     #[test]
