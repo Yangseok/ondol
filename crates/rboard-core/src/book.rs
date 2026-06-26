@@ -699,6 +699,7 @@ pub struct SuggestCtx<'a> {
     pub tone: &'a str,
     pub seed: &'a str,
     pub existing: &'a [String], // 이미 등록된 항목(한 줄 요약)
+    pub directive: &'a str,     // 작가의 방향 지시(선택)
 }
 
 /// 바이블/복선 후보를 JSON 배열로 제안하는 프롬프트.
@@ -737,6 +738,9 @@ pub fn build_suggest_prompt(target: &str, c: &SuggestCtx) -> (String, String) {
     if !c.existing.is_empty() {
         u.push_str("[이미 있는 항목(중복 금지)]\n");
         for e in c.existing { u.push_str(&format!("- {}\n", e.trim())); }
+    }
+    if !c.directive.trim().is_empty() {
+        u.push_str(&format!("\n[작가 지시(최우선 반영)]\n{}\n", c.directive.trim()));
     }
     u.push_str("\n위 작품에 어울리는 새 후보를 JSON으로 제안해 주세요.");
     (system, u)
@@ -1188,12 +1192,13 @@ mod tests {
         let ctx = SuggestCtx {
             kind_label: "소설", title: "등대", genre: "스릴러", logline: "등대지기의 비밀",
             synopsis: "외딴 섬에서 벌어지는 일", tone: "쓸쓸한", seed: "기억상실",
-            existing: &["서린(주인공)".to_string()],
+            existing: &["서린(주인공)".to_string()], directive: "적대자 위주로",
         };
-        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어가 유저 프롬프트에 포함
+        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어·작가 지시가 유저 프롬프트에 포함
         let (sys, u) = build_suggest_prompt("character", &ctx);
         assert!(sys.contains("\"name\"") && sys.contains("\"voice\"") && sys.contains("중복"));
         assert!(u.contains("서린(주인공)") && u.contains("기억상실") && u.contains("쓸쓸한"));
+        assert!(u.contains("적대자 위주로") && u.contains("작가 지시"));
         // 캐논: 문자열 배열 스키마
         let (csys, _) = build_suggest_prompt("canon", &ctx);
         assert!(csys.contains("items") && !csys.contains("\"name\""));

@@ -117,6 +117,15 @@
   .np-warn{border:1px solid #fca5a5;background:#fff5f5;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
   .np-rev{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)}
   .rev-body{white-space:pre-wrap;background:var(--c-surface-2,#f6f5f2);border:1px solid var(--c-border,#eee);border-radius:8px;padding:10px;margin:0 0 6px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
+  /* AI 제안 모달 — 입력칸·스피너 */
+  .sg-edit{padding:7px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:7px;font:inherit;background:#fff;color:var(--c-text,#212121)}
+  .sg-edit:focus{outline:none;border-color:var(--c-accent,#4263eb);box-shadow:0 0 0 2px rgba(66,99,235,.15)}
+  .sg-load{text-align:center;padding:30px 12px;color:var(--c-muted,#6b7280)}
+  .sg-spin{width:32px;height:32px;border:3px solid var(--c-border,#e5e7eb);border-top-color:var(--c-accent,#4263eb);border-radius:50%;margin:0 auto 12px;animation:sg-rot .8s linear infinite}
+  @keyframes sg-rot{to{transform:rotate(360deg)}}
+  .sg-intro{padding:4px 2px}
+  .sg-intro label{display:block;font-size:12px;color:var(--c-muted,#93939f);margin:0 0 5px}
+  .sg-intro textarea{width:100%;min-height:60px;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;resize:vertical}
 </style>
 <div class="studio-modal" id="node-modal" aria-hidden="true">
   <div class="studio-modal-box" id="node-modal-box"><div id="node-modal-content"></div></div>
@@ -225,7 +234,7 @@
   window.addEventListener('scroll', hideTip, true);
 })();
 
-/* 바이블·복선 AI 제안(비파괴) — 후보를 체크리스트로 보여주고, 고른 것만 기존 add 엔드포인트로 추가 */
+/* 바이블·복선 AI 제안(비파괴) — ①모달 열기(호출 안 함) ②방향 지시+생성 ③스피너 ④체크리스트에서 선택 추가 */
 (function(){
   function esc(s){ return (''+(s||'')).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
   var modal = document.createElement('div');
@@ -236,26 +245,65 @@
     +   '<button type="button" class="np-close" id="sg-close">×</button></div>'
     + '<div class="np-body" id="sg-body"></div>'
     + '<div style="flex:0 0 auto;padding:10px 14px;border-top:1px solid var(--c-border,#eee);display:flex;gap:8px;align-items:center">'
-    +   '<button type="button" class="btn btn-primary btn-sm" id="sg-add" disabled>선택 항목 추가</button>'
+    +   '<button type="button" class="btn btn-primary btn-sm" id="sg-add" style="display:none">선택 항목 추가</button>'
+    +   '<button type="button" class="btn btn-sm" id="sg-regen" style="display:none">↻ 다시 생성</button>'
     +   '<button type="button" class="btn btn-sm" id="sg-cancel">닫기</button>'
     +   '<span id="sg-msg" class="desc" style="font-size:12px"></span></div>'
     + '</div>';
   document.body.appendChild(modal);
-  var body=modal.querySelector('#sg-body'), msg=modal.querySelector('#sg-msg'), addBtn=modal.querySelector('#sg-add');
-  var curTarget='', curAdd='', curSettings='';
+  var body=modal.querySelector('#sg-body'), msg=modal.querySelector('#sg-msg');
+  var addBtn=modal.querySelector('#sg-add'), regenBtn=modal.querySelector('#sg-regen');
+  var curTarget='', curAdd='', curSuggest='', curSettings='', curLabel='';
   function open(){ modal.classList.add('open'); }
   function close(){ modal.classList.remove('open'); }
   modal.querySelector('#sg-close').onclick=close;
   modal.querySelector('#sg-cancel').onclick=close;
   modal.addEventListener('mousedown', function(e){ if(e.target===modal) close(); });
   document.addEventListener('keydown', function(e){ if(e.key==='Escape' && modal.classList.contains('open')) close(); });
-
+  function footer(stage){ // intro | loading | results
+    addBtn.style.display   = (stage==='results') ? '' : 'none';
+    regenBtn.style.display = (stage==='results') ? '' : 'none';
+  }
   function errMsg(code){
     if(code==='ai') return 'AI 모델이 설정되지 않았습니다. <a href="'+curSettings+'">⚙️ 모델 설정</a>';
     if(code==='fail') return 'AI 호출에 실패했습니다. 모델 주소·상태를 확인하세요.';
     if(code==='parse') return 'AI 응답을 이해하지 못했습니다. 다시 시도해 보세요.';
     return '요청을 처리할 수 없습니다.';
   }
+
+  // ① 인트로: 방향 지시(선택) + 생성 버튼. 여기선 AI 호출이 일어나지 않는다.
+  function showIntro(){
+    footer('intro'); msg.textContent='';
+    body.innerHTML=
+      '<div class="sg-intro">'
+      + '<p class="desc" style="margin:0 0 10px">작품 설정을 바탕으로 <b>'+esc(curLabel)+'</b> 후보를 제안합니다. 원하면 방향을 지시하세요.</p>'
+      + '<label>방향 지시 <span style="font-weight:400">(선택)</span></label>'
+      + '<textarea id="sg-directive" placeholder="예: 적대자 위주로 / 더 어둡게 / 동양풍 세계관"></textarea>'
+      + '<div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sg-gen">✨ 생성</button>'
+      + '<span class="desc" style="font-size:12px;margin-left:8px">버튼을 눌러야 AI가 후보를 만듭니다.</span></div>'
+      + '</div>';
+    body.querySelector('#sg-gen').onclick=generate;
+    var d=body.querySelector('#sg-directive'); if(d) d.focus();
+  }
+
+  // ② 생성: 스피너 표시 후 호출 → ③ 결과 또는 에러
+  function generate(){
+    var directive = (body.querySelector('#sg-directive')||{}).value || curDirective;
+    curDirective = directive;
+    footer('loading');
+    body.innerHTML='<div class="sg-load"><div class="sg-spin"></div><div><b>생성 중…</b></div>'
+      + '<div class="desc" style="font-size:12px;margin-top:4px">로컬 AI는 수십 초 걸릴 수 있어요. 잠시만요.</div></div>';
+    var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
+    var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget); p.set('directive',directive||'');
+    fetch(curSuggest,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
+      .then(function(r){return r.json();}).then(function(d){
+        if(d.error){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; msg.textContent='다시 생성으로 재시도할 수 있어요.'; return; }
+        render(curTarget, d.items||[]);
+      }).catch(function(){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">네트워크 오류로 제안을 받지 못했습니다.</p>'; });
+  }
+  var curDirective='';
+  regenBtn.onclick=generate;
+
   function row(html, fields){
     var r=document.createElement('label');
     r.className='sg-row'; r.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--c-border,#eee)';
@@ -265,22 +313,24 @@
   }
   function inp(k,val,extra){ return '<input class="sg-edit" data-k="'+k+'" value="'+esc(val)+'" '+(extra||'')+'>'; }
   function render(target, items){
+    footer('results'); addBtn.style.display=''; addBtn.disabled=false;
     body.innerHTML='';
-    if(!items || !items.length){ body.innerHTML='<p class="desc">제안된 항목이 없습니다. 다시 시도해 보세요.</p>'; return; }
+    if(!items || !items.length){ body.innerHTML='<p class="desc">제안된 항목이 없습니다. 다시 생성해 보세요.</p>'; addBtn.style.display='none'; return; }
+    msg.style.color=''; msg.textContent='원하는 항목만 체크해 추가하세요.';
     items.forEach(function(it){
       var r;
       if(target==='canon'){ var s=(typeof it==='string')?it:(it.statement||it.value||''); r=row(inp('statement',s,'style="width:100%"'),{statement:s}); }
       else if(target==='thread'){ var l=(typeof it==='string')?it:(it.label||''); r=row(inp('label',l,'style="width:100%"'),{label:l}); }
-      else if(target==='beat'){ r=row(inp('label',it.label||'','style="width:100%;font-weight:600"')+inp('description',it.description||'','style="width:100%;margin-top:4px"'),{label:it.label||'',description:it.description||''}); }
+      else if(target==='beat'){ r=row(inp('label',it.label||'','style="width:100%;font-weight:600"')+inp('description',it.description||'','style="width:100%;margin-top:5px"'),{label:it.label||'',description:it.description||''}); }
       else if(target==='lore'){
-        r=row('<div style="display:flex;gap:6px;align-items:center"><span class="badge">'+esc(it.kind||'setting')+'</span>'+inp('key',it.key||'','style="flex:1;font-weight:600"')+'</div>'+inp('value',it.value||'','style="width:100%;margin-top:4px"'),
+        r=row('<div style="display:flex;gap:6px;align-items:center"><span class="badge">'+esc(it.kind||'setting')+'</span>'+inp('key',it.key||'','style="flex:1;font-weight:600"')+'</div>'+inp('value',it.value||'','style="width:100%;margin-top:5px"'),
               {kind:it.kind||'setting',key:it.key||'',value:it.value||''});
       }
       else if(target==='character'){
         var fields={}; ['name','role','personality','voice','motivation','flaw','arc','relationships','appearance'].forEach(function(k){fields[k]=it[k]||'';});
         var det=[]; [['성격','personality'],['말투','voice'],['동기','motivation'],['결점','flaw'],['아크','arc'],['관계','relationships'],['외형','appearance']].forEach(function(p){ if(fields[p[1]]) det.push('<b>'+p[0]+'</b> '+esc(fields[p[1]])); });
         r=row('<div style="display:flex;gap:6px;align-items:center">'+inp('name',fields.name,'style="flex:1;font-weight:600"')+inp('role',fields.role,'style="flex:1" placeholder="역할"')+'</div>'
-              +'<div class="desc" style="font-size:12px;margin-top:5px;line-height:1.75">'+det.join('<br>')+'</div>', fields);
+              +'<div class="desc" style="font-size:12px;margin-top:6px;line-height:1.75">'+det.join('<br>')+'</div>', fields);
       }
       if(r) body.appendChild(r);
     });
@@ -289,23 +339,15 @@
     var b=e.target.closest('.ai-suggest'); if(!b) return;
     e.preventDefault();
     curTarget=b.getAttribute('data-target'); curAdd=b.getAttribute('data-add');
-    var suggestUrl=b.getAttribute('data-suggest'); curSettings=suggestUrl.replace(/\/suggest$/,'/settings');
-    modal.querySelector('#sg-title').textContent='✨ AI 제안 — '+(b.getAttribute('data-label')||'');
-    body.innerHTML='<p class="desc">AI가 후보를 만드는 중… (수십 초 걸릴 수 있어요)</p>'; msg.textContent=''; addBtn.disabled=true;
-    open();
-    var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
-    var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget);
-    fetch(suggestUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
-      .then(function(r){return r.json();}).then(function(d){
-        if(d.error){ body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; return; }
-        render(curTarget, d.items||[]); addBtn.disabled=false;
-        msg.textContent='원하는 항목만 체크해 추가하세요.';
-      }).catch(function(){ body.innerHTML='<p class="desc" style="color:#c92a2a">네트워크 오류로 제안을 받지 못했습니다.</p>'; });
+    curSuggest=b.getAttribute('data-suggest'); curSettings=curSuggest.replace(/\/suggest$/,'/settings');
+    curLabel=b.getAttribute('data-label')||''; curDirective='';
+    modal.querySelector('#sg-title').textContent='✨ AI 제안 — '+curLabel;
+    open(); showIntro();
   });
   addBtn.onclick=function(){
     var rows=[].slice.call(body.querySelectorAll('.sg-row')).filter(function(r){return r._cb.checked;});
     if(!rows.length){ msg.style.color='#c92a2a'; msg.textContent='선택된 항목이 없습니다.'; return; }
-    addBtn.disabled=true; msg.style.color=''; msg.textContent='추가 중…';
+    addBtn.disabled=true; regenBtn.disabled=true; msg.style.color=''; msg.textContent='추가 중…';
     var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
     var seq=Promise.resolve(), ok=0;
     rows.forEach(function(r){

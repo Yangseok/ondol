@@ -1004,6 +1004,8 @@ pub async fn bible_delete(State(state): State<AppState>, session: Session, Path(
 pub struct SuggestForm {
     #[serde(default)]
     pub target: String,
+    #[serde(default)]
+    pub directive: String,
 }
 pub async fn bible_suggest(
     State(state): State<AppState>,
@@ -1045,6 +1047,7 @@ pub async fn bible_suggest(
         tone: &project.tone,
         seed: &project.seed,
         existing: &existing,
+        directive: form.directive.trim(),
     };
     let (system, prompt) = crate::book::build_suggest_prompt(target, &ctx);
     match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
