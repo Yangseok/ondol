@@ -41,6 +41,44 @@ const MAX_ATTEMPTS: i64 = 3;
 /// 한 프로젝트에서 최근 잡이 이만큼 연속 실패하면 자동 일시정지(LLM 낭비·과열 방지).
 const AUTO_PAUSE_FAILS: i64 = 3;
 
+/// 토큰(=대략 글자) 예산 — 모델 컨텍스트 크기에 맞춰 자동 분배(§7).
+/// 작은 컨텍스트 모델에서 요약·RAG·캐논이 입력을 넘치지 않게 한다("8K도 책 한 권").
+/// 단위는 글자 수(join_budget·캐논 상한이 글자 기준). 설계 §7 표(8K/32K/128K)를 구간 근사.
+pub struct Budget {
+    pub summary_budget: usize,
+    pub rag_k: usize,
+    pub canon_cap: usize,
+    pub output: i64,
+}
+pub fn budget_for(context_window: i64) -> Budget {
+    if context_window < 16_000 {
+        Budget { summary_budget: 1_500, rag_k: 2, canon_cap: 1_000, output: 3_000 }
+    } else if context_window < 64_000 {
+        Budget { summary_budget: 8_000, rag_k: 4, canon_cap: 3_000, output: 4_000 }
+    } else {
+        Budget { summary_budget: 24_000, rag_k: 8, canon_cap: 8_000, output: 6_000 }
+    }
+}
+
+/// 캐논(불변 설정) 줄들을 글자 상한 내로 자른다(cap=0이면 무제한). 캐논은 절대 설정이라
+/// 넘칠 때 마지막에 보존되지만, 상한을 둬 작은 컨텍스트에서 입력 폭주를 막는다(§7).
+fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
+    if cap == 0 {
+        return canon.iter().map(|s| s.as_str()).collect();
+    }
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for c in canon {
+        let n = c.trim().chars().count();
+        if !out.is_empty() && used + n > cap {
+            break;
+        }
+        used += n;
+        out.push(c.as_str());
+    }
+    out
+}
+
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
 /// `chapter_id`가 Some이면 그 장의 절만(장 단위 집필), None이면 전체.
 /// 이미 대기/진행 중인 잡이 있는 섹션은 중복 적재하지 않는다. 적재 건수를 반환.
@@ -354,10 +392,12 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .bind(order_index)
     .fetch_all(&state.pool)
     .await?;
-    let rolling = join_budget(&summaries, wcfg.summary_budget.max(500) as usize);
+    // 토큰 예산을 모델 컨텍스트 크기에 맞춰 자동 분배(§7) — 작은 모델에서 입력 폭주 방지.
+    let budget = budget_for(wcfg.context_window);
+    let rolling = join_budget(&summaries, budget.summary_budget);
     // 키워드 RAG(§6): brief 키워드로 과거 완료 절 중 '관련 절' 요약 K개를 점수순으로.
     // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
-    let rag = rag_related(state, project_id, order_index, &brief, wcfg.rag_k.max(0) as usize).await?;
+    let rag = rag_related(state, project_id, order_index, &brief, budget.rag_k).await?;
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
     let prev: Option<String> = sqlx::query_scalar(
         r#"SELECT content FROM book_nodes
@@ -386,39 +426,62 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         prev_tail: &prev_tail,
         brief: &brief,
         target_chars,
+        canon_cap: budget.canon_cap,
     };
     let (system, user) = build_section_prompt(&input);
-    let content =
-        writer.generate(&system, &user, wcfg.output_tokens.clamp(500, 8192) as u32).await?;
-    let content = content.trim().to_string();
+    let out_tokens = wcfg.output_tokens.clamp(500, 8192) as u32;
+    let mut content = writer.generate(&system, &user, out_tokens).await?.trim().to_string();
     if content.is_empty() {
         anyhow::bail!("빈 본문이 생성됨");
     }
+    // 목표 분량 미달 보충(§E): 결과가 목표의 70% 미만이면 "이어쓰기"로 1회만 더 생성해 잇는다.
+    // (한 번만 — 무한 보충/비용 폭증 방지. 그래도 짧으면 아래 품질 게이트가 needs_review로 잡음.)
+    if target_chars > 0 && (content.chars().count() as i64) < target_chars * 7 / 10 {
+        let cont_user = format!(
+            "아래는 '{}' 절의 지금까지 쓴 본문입니다. 같은 흐름·톤·시점으로 자연스럽게 \
+             **이어서** 더 써서 약 {}자 분량을 채우세요. 이미 쓴 부분을 반복하지 말고, \
+             머리말·사족 없이 이어질 본문만 출력하세요.\n\n--- 지금까지 ---\n{}",
+            title.trim(),
+            target_chars,
+            tail_chars(&content, 800),
+        );
+        if let Ok(more) = writer.generate(&system, &cont_user, out_tokens).await {
+            let more = more.trim();
+            if !more.is_empty() {
+                content.push_str("\n\n");
+                content.push_str(more);
+            }
+        }
+    }
     let cc = content.chars().count() as i64;
 
-    // 요약(롤링용) — summarizer로. 실패해도 본문은 유지(요약만 비움).
+    // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
+    // summarizer 미설정/파싱 실패 시 요약만(기존 동작) 유지하고 구조화 효과는 건너뛴다(graceful).
     let summarizer = crate::ai::writer_from(&scfg.provider, &scfg.model, &scfg.base_url, &scfg.api_key_env);
-    let summary = if summarizer.is_enabled() {
-        summarizer
-            .generate(
-                "다음 글을 인물·사건 중심으로 3~4문장으로 요약하세요. 요약만 출력.",
-                &content,
-                400,
-            )
-            .await
-            .unwrap_or_default()
-            .trim()
-            .to_string()
+    let pp = if summarizer.is_enabled() {
+        let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
+        // 출력 토큰을 넉넉히(≥1000): 긴 절을 입력하면 작은 모델이 600 토큰 내에 JSON을
+        // 다 못 내고 빈 응답(finish=length)을 주는 일이 있어 요약·캐논이 통째로 누락됐다.
+        let pp_tokens = scfg.output_tokens.clamp(1000, 4096) as u32;
+        let raw = summarizer.generate(&psys, &puser, pp_tokens).await.unwrap_or_default();
+        parse_postprocess(&raw)
     } else {
-        String::new()
+        PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }
     };
-    // 품질 게이트(규칙, §10): 길이·주제이탈·직전절 중복 → 실패 시 needs_review.
-    let status = match quality_check(&content, &brief, &prev_full, target_chars) {
-        Some(reason) => {
-            eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
-            "needs_review"
+    let summary = pp.summary.clone();
+
+    // 상태: 연속성 모순(§3.5#3) 또는 품질 게이트(§10) 실패 → needs_review.
+    let status = if !pp.contradictions.is_empty() {
+        eprintln!("[book] 연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
+        "needs_review"
+    } else {
+        match quality_check(&content, &brief, &prev_full, target_chars) {
+            Some(reason) => {
+                eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
+                "needs_review"
+            }
+            None => "drafted",
         }
-        None => "drafted",
     };
 
     sqlx::query(
@@ -439,6 +502,39 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .bind(&summary)
     .execute(&state.pool)
     .await?;
+
+    // B-1 캐논 자동 승격: 새로 확정된 불변 사실을 book_canon(source='writing')으로. 기존과 중복 제외.
+    // (오탐 대비 source로 구분·바이블 UI에서 삭제 가능.)
+    for fact in &pp.canon {
+        let f = fact.trim();
+        if f.is_empty() || canon.iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
+            continue;
+        }
+        let _ = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked) VALUES ($1,$2,'writing',false)")
+            .bind(project_id)
+            .bind(f)
+            .execute(&state.pool)
+            .await;
+    }
+    // B-2 복선 자동 회수: 모델이 회수됐다고 한 라벨을 미회수 복선과 강일치(라벨 상호 포함)로 매칭해 닫는다.
+    if !pp.resolved.is_empty() {
+        let open: Vec<(i64, String)> =
+            sqlx::query_as("SELECT id, label FROM book_threads WHERE project_id=$1 AND status='open'")
+                .bind(project_id)
+                .fetch_all(&state.pool)
+                .await?;
+        for (tid, label) in open {
+            let l = label.trim();
+            if l.len() >= 2 && pp.resolved.iter().any(|r| { let r = r.trim(); r == l || r.contains(l) || l.contains(r) }) {
+                let _ = sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$2 WHERE id=$1")
+                    .bind(tid)
+                    .bind(node_id)
+                    .execute(&state.pool)
+                    .await;
+            }
+        }
+    }
+
     // 임베딩 RAG가 켜진 환경(pgvector+embedder)이면 이 절의 임베딩을 적재(베스트에포트, §6 2차).
     store_embedding(state, project_id, node_id, &summary, &content).await;
     Ok(())
@@ -508,7 +604,8 @@ async fn process_review(
     .bind(project_id)
     .fetch_all(&state.pool)
     .await?;
-    let outline = join_budget(&summaries, cfg.summary_budget.max(500) as usize);
+    let budget = budget_for(cfg.context_window);
+    let outline = join_budget(&summaries, budget.summary_budget);
     let prev: Option<String> = sqlx::query_scalar(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index<$2 AND content<>'' ORDER BY order_index DESC LIMIT 1",
     )
@@ -533,6 +630,7 @@ async fn process_review(
         next_head: &next.map(|c| head_chars(&c, 400)).unwrap_or_default(),
         content: &content,
         directive,
+        canon_cap: budget.canon_cap,
     };
     let (system, user) = build_review_prompt(&input);
     let raw = editor
@@ -969,6 +1067,8 @@ pub struct ReviewInput<'a> {
     pub content: &'a str,
     /// 작가가 추가로 준 퇴고 방향 지시(선택). 기본 4관점 위에 우선 반영.
     pub directive: &'a str,
+    /// 캐논 주입 글자 상한(0=무제한, §7).
+    pub canon_cap: usize,
 }
 
 /// 퇴고 (system, user) 프롬프트. 4관점: 일관성·연속성/반복·군더더기/캐릭터/문체.
@@ -1004,9 +1104,10 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
     if !i.synopsis.trim().is_empty() {
         u.push_str(&format!("[작품 시놉시스]\n{}\n\n", i.synopsis.trim()));
     }
-    if !i.canon.is_empty() {
+    let canon = canon_capped(i.canon, i.canon_cap);
+    if !canon.is_empty() {
         u.push_str("[절대 지켜야 할 설정(불변)]\n");
-        for c in i.canon {
+        for c in &canon {
             u.push_str(&format!("- {}\n", c.trim()));
         }
         u.push('\n');
@@ -1046,6 +1147,84 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
     (sys, u)
 }
 
+/// 텍스트에서 JSON 본문만 추출(코드펜스·앞뒤 잡음 제거). 첫 '{'~마지막 '}'.
+fn extract_json_str(s: &str) -> &str {
+    let t = s.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    match (t.find('{'), t.rfind('}')) {
+        (Some(a), Some(b)) if b >= a => &t[a..=b],
+        _ => t,
+    }
+}
+
+/// 문자열 목록 정리: 트림·빈값 제거·중복 제거·최대 3개(노이즈/폭주 방지).
+fn clean_list(v: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in v {
+        let s = s.trim().to_string();
+        if s.is_empty() || out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            continue;
+        }
+        out.push(s);
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// 집필 후처리 결과(§3.5/§5): 요약 + 자동 캐논 승격 + 회수된 복선 + 설정 모순(연속성).
+pub struct PostProcess {
+    pub summary: String,
+    pub canon: Vec<String>,
+    pub resolved: Vec<String>,
+    pub contradictions: Vec<String>,
+}
+
+/// 집필 후처리 프롬프트 — 방금 쓴 절을 요약하고, 새로 확정된 불변 사실(캐논)·회수된 복선·
+/// 설정 모순을 함께 JSON으로 추출. 요약 1회 호출로 B-1/2/3을 함께 처리(추가 비용 없음).
+pub fn build_postprocess_prompt(content: &str, canon: &[String], open_threads: &[String]) -> (String, String) {
+    let system = "당신은 소설 편집 보조입니다. 방금 쓴 절을 읽고 아래 JSON만 출력하세요(설명·코드펜스 금지): \
+        {\"summary\":\"인물·사건 중심 3~4문장 요약\",\
+        \"canon\":[\"이 절에서 새로 '확정된' 불변 사실(이름/핵심 설정 등), 없으면 빈 배열\"],\
+        \"resolved\":[\"이 절에서 회수(해결)된 복선 — 아래 목록의 라벨 그대로, 없으면 빈 배열\"],\
+        \"contradictions\":[\"기존 설정/캐논과 모순되는 점, 없으면 빈 배열\"]} \
+        canon은 정말 변하지 않을 핵심만(추측·일시적 사건 금지, 최대 2개). resolved는 주어진 목록에 있는 것만.".to_string();
+    let mut u = String::new();
+    if !canon.is_empty() {
+        u.push_str("[이미 등록된 캐논(중복 금지)]\n");
+        for c in canon { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !open_threads.is_empty() {
+        u.push_str("[미회수 복선 목록(이 중 회수된 것만 resolved에)]\n");
+        for t in open_threads { u.push_str(&format!("- {}\n", t.trim())); }
+        u.push('\n');
+    }
+    u.push_str(&format!("[방금 쓴 절]\n{}\n\n위 절을 분석해 JSON으로 출력하세요.", content.trim()));
+    (system, u)
+}
+
+/// 후처리 JSON 파싱 — 실패하면 원문 전체를 요약으로(graceful), 구조화 효과는 없음.
+pub fn parse_postprocess(raw: &str) -> PostProcess {
+    #[derive(serde::Deserialize, Default)]
+    struct Raw {
+        #[serde(default)] summary: String,
+        #[serde(default)] canon: Vec<String>,
+        #[serde(default)] resolved: Vec<String>,
+        #[serde(default)] contradictions: Vec<String>,
+    }
+    match serde_json::from_str::<Raw>(extract_json_str(raw)) {
+        Ok(r) if !r.summary.trim().is_empty() => PostProcess {
+            summary: r.summary.trim().to_string(),
+            canon: clean_list(r.canon),
+            resolved: clean_list(r.resolved),
+            contradictions: clean_list(r.contradictions),
+        },
+        // 파싱 실패/요약 없음 → 원문을 요약으로(기존 동작 보존), 구조화 효과 없음.
+        _ => PostProcess { summary: raw.trim().to_string(), canon: vec![], resolved: vec![], contradictions: vec![] },
+    }
+}
+
 /// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리. 메모 구분자가 없으면 전체를 본문으로.
 fn parse_review(raw: &str) -> (String, String) {
     let t = raw.trim();
@@ -1076,6 +1255,8 @@ pub struct SectionInput<'a> {
     pub prev_tail: &'a str,
     pub brief: &'a str,
     pub target_chars: i64,
+    /// 캐논 주입 글자 상한(0=무제한). 컨텍스트 크기에 맞춰 budget_for로 산정(§7).
+    pub canon_cap: usize,
 }
 
 /// 컨텍스트를 (system, user) 프롬프트로 조립. 캐논은 원문, 나머지는 요약·선별(§6).
@@ -1094,9 +1275,10 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
     if !i.synopsis.trim().is_empty() {
         u.push_str(&format!("[작품 시놉시스]\n{}\n\n", i.synopsis.trim()));
     }
-    if !i.canon.is_empty() {
+    let canon = canon_capped(i.canon, i.canon_cap);
+    if !canon.is_empty() {
         u.push_str("[절대 지켜야 할 설정(불변)]\n");
-        for c in i.canon {
+        for c in &canon {
             u.push_str(&format!("- {}\n", c.trim()));
         }
         u.push('\n');
@@ -1164,6 +1346,7 @@ mod tests {
             prev_tail: "",
             brief: "서린과 노아의 첫 대화",
             target_chars: 2000,
+            canon_cap: 0,
         }
     }
 
@@ -1185,6 +1368,45 @@ mod tests {
         // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
         assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn postprocess_parse_and_prompt() {
+        // 정상 JSON: 요약·캐논·회수·모순 분리, 코드펜스 허용.
+        let raw = "```json\n{\"summary\":\"서린이 등대에 도착했다.\",\"canon\":[\"등대는 외딴 섬에 있다\"],\
+                   \"resolved\":[\"낡은 편지의 정체\"],\"contradictions\":[]}\n```";
+        let pp = parse_postprocess(raw);
+        assert_eq!(pp.summary, "서린이 등대에 도착했다.");
+        assert_eq!(pp.canon, vec!["등대는 외딴 섬에 있다"]);
+        assert_eq!(pp.resolved, vec!["낡은 편지의 정체"]);
+        assert!(pp.contradictions.is_empty());
+        // 파싱 불가 → 원문을 요약으로(graceful), 구조화 효과 없음.
+        let pp2 = parse_postprocess("그냥 줄거리 요약 텍스트");
+        assert_eq!(pp2.summary, "그냥 줄거리 요약 텍스트");
+        assert!(pp2.canon.is_empty() && pp2.resolved.is_empty());
+        // 프롬프트: 기존 캐논·미회수 복선이 들어가고 JSON 스키마 명시.
+        let (psys, pu) = build_postprocess_prompt(
+            "본문...", &["주인공은 서린".to_string()], &["깨진 시계".to_string()],
+        );
+        assert!(psys.contains("summary") && psys.contains("canon") && psys.contains("contradictions"));
+        assert!(pu.contains("주인공은 서린") && pu.contains("깨진 시계"));
+    }
+
+    #[test]
+    fn budget_scales_with_context_and_canon_caps() {
+        // 작은 컨텍스트일수록 요약예산·RAG·캐논상한이 작아야(§7) 입력 폭주 방지.
+        let small = budget_for(8_000);
+        let mid = budget_for(32_000);
+        let big = budget_for(128_000);
+        assert!(small.summary_budget < mid.summary_budget && mid.summary_budget < big.summary_budget);
+        assert!(small.rag_k <= mid.rag_k && mid.rag_k <= big.rag_k);
+        assert!(small.canon_cap < big.canon_cap);
+        // 캐논 상한: 누적 글자가 cap을 넘으면 잘린다(단, 최소 1개는 보존).
+        let canon = vec!["가".repeat(40), "나".repeat(40), "다".repeat(40)];
+        let capped = canon_capped(&canon, 50);
+        assert_eq!(capped.len(), 1, "cap 50자면 첫 줄(40자)만");
+        assert_eq!(canon_capped(&canon, 0).len(), 3, "cap 0=무제한");
+        assert_eq!(canon_capped(&canon, 100).len(), 2, "cap 100자면 두 줄(80자)");
     }
 
     #[test]
@@ -1321,6 +1543,7 @@ mod tests {
             next_head: "다음 절 시작",
             content: "퇴고할 초고 본문",
             directive: "",
+            canon_cap: 0,
         });
         assert!(sys.contains("퇴고") && sys.contains("일관성"));
         assert!(user.contains("주인공 이름은 서린"), "캐논 포함");
@@ -1332,7 +1555,7 @@ mod tests {
         let (sys, user) = build_review_prompt(&ReviewInput {
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
             canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
-            content: "초고", directive: "대사를 줄이고 묘사 위주로",
+            content: "초고", directive: "대사를 줄이고 묘사 위주로", canon_cap: 0,
         });
         assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
         assert!(user.contains("작가의 추가 지시"), "유저 프롬프트에 지시 블록");

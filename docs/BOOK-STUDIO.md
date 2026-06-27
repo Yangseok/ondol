@@ -118,9 +118,10 @@ book_nodes            id, project_id, parent_id, order_index, depth,
 book_node_revisions   id, node_id, content, summary, source(ai|human),
                       reason, created_at                                                      -- 버전 보관(§C)
 
-book_jobs             id, project_id, node_id, kind(outline|section|summary|plan|continuity),
+book_jobs             id, project_id, node_id, kind(section|review),  -- 구현: 집필=section, 퇴고=review
                       status(pending|running|done|failed), attempts, last_error,
-                      heartbeat_at, created_at
+                      directive, heartbeat_at, created_at
+                      -- (outline·plan은 동기 처리라 잡 없음. summary·continuity는 section 후처리에 통합)
 book_exports          id, project_id, format(markdown|pdf|board|wiki), ref, created_at
 book_model_config     id, project_id, role(planner|writer|summarizer|embedder),
                       provider, model, base_url, api_key_env(키 자체 아닌 env 이름),
@@ -226,13 +227,18 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 
 **진입 동선**: `/studio`(내 책 목록) → "새 책 만들기"(제목·종류·한 줄 주제·모델 최소 입력 → 빈 프로젝트 생성) **또는** 기존 책 선택 → `/studio/{id}` 작업 화면(좌상단에 '현재 열린 책' 고정). "생성"은 빈 프로젝트를 만들 뿐, **본문 생성은 ③ 집필 단계**에서 시작.
 
+**실제 구현 라우트**(설계의 `/characters`·`/lore`·`/plot`·`/canon`은 한 화면 `/bible`로 통합, 복선은 `/threads`로 분리):
 ```
-/studio                  내 책 목록 + 새 책 만들기   /studio/{id}/lore   세계관/설정
-/studio/{id}             대시보드(진행률·게이트)     /studio/{id}/plot   플롯/개요
-/studio/{id}/plan        기획(메타·시놉시스)   /studio/{id}/canon     캐논·복선 관리
-/studio/{id}/characters  캐릭터 시트         /studio/{id}/outline   목차 트리
-/studio/{id}/node/{n}    섹션 검토·재생성·버전  /studio/{id}/settings 모델·컨텍스트(§7,B)
-/studio/{id}/publish     발행(md/pdf/board/wiki)
+/studio                     내 책 목록 + 새 책 만들기
+/studio/{id}                대시보드(진행률·게이트)
+/studio/{id}/plan           기획(메타·시놉시스) + AI 전체 초안(plan/draft)
+/studio/{id}/bible          작품 바이블(캐논·캐릭터·세계관·플롯비트) + AI 제안(suggest)
+/studio/{id}/threads        복선(떡밥) 추적 + AI 제안
+/studio/{id}/outline        목차 트리(생성·편집, WebSocket 진행)
+/studio/{id}/node/{n}       섹션 검토·재생성·퇴고·버전 (모달 panel)
+/studio/{id}/report         전체 일관성 리포트
+/studio/{id}/settings       모델·컨텍스트(§7,B — 컨텍스트 크기로 예산 자동분배)
+/studio/{id}/publish        발행(md/pdf/board/serial/wiki)
 ```
 모든 전문 용어 입력칸에 §0의 쉬운 설명을 물음표/도움말로 노출(필수). 각 기획 화면에 "AI 초안 제안".
 

@@ -849,6 +849,11 @@ pub async fn settings_save(
     let norm = |p: &str| if p == "anthropic" { "anthropic" } else { "openai_compat" }.to_string();
     let cw = form.context_window.unwrap_or(32000).clamp(2000, 200_000);
     let ot = form.output_tokens.unwrap_or(4000).clamp(500, 16000);
+    // 컨텍스트 크기에 맞춰 요약예산·RAG 개수를 자동 분배해 함께 저장(§7) — 작은 모델에서 입력 폭주 방지.
+    // (집필 워커는 budget_for로 런타임 재산정도 하지만, 컬럼도 정확히 맞춰 둔다.)
+    let budget = crate::book::budget_for(cw);
+    let sb = budget.summary_budget as i64;
+    let rk = budget.rag_k as i64;
     let rows = [
         ("planner", &form.planner_provider, &form.planner_model, &form.planner_base_url, &form.planner_key),
         ("writer", &form.writer_provider, &form.writer_model, &form.writer_base_url, &form.writer_key),
@@ -856,11 +861,12 @@ pub async fn settings_save(
     ];
     for (role, provider, model, base_url, key) in rows {
         sqlx::query(
-            "INSERT INTO book_model_config (project_id, role, provider, model, base_url, api_key_env, context_window, output_tokens)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            "INSERT INTO book_model_config (project_id, role, provider, model, base_url, api_key_env, context_window, output_tokens, summary_budget, rag_k)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (project_id, role) DO UPDATE SET
                provider=EXCLUDED.provider, model=EXCLUDED.model, base_url=EXCLUDED.base_url,
-               api_key_env=EXCLUDED.api_key_env, context_window=EXCLUDED.context_window, output_tokens=EXCLUDED.output_tokens",
+               api_key_env=EXCLUDED.api_key_env, context_window=EXCLUDED.context_window, output_tokens=EXCLUDED.output_tokens,
+               summary_budget=EXCLUDED.summary_budget, rag_k=EXCLUDED.rag_k",
         )
         .bind(id)
         .bind(role)
@@ -870,6 +876,8 @@ pub async fn settings_save(
         .bind(key.trim())
         .bind(cw)
         .bind(ot)
+        .bind(sb)
+        .bind(rk)
         .execute(&state.pool)
         .await?;
     }
@@ -1467,23 +1475,15 @@ async fn build_typst(pool: &sqlx::PgPool, project_id: i64) -> Result<(String, St
     Ok((title, s))
 }
 
-/// GET .../export/pdf — Typst CLI로 서버 PDF 생성. 미설치/실패 시 인쇄 HTML로 폴백(의존성 0).
-pub async fn export_pdf(
-    State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
-) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
-
+/// Typst CLI로 책 PDF 바이트를 생성. 미설치/실패 시 None(호출부가 폴백 처리).
+/// export_pdf(다운로드)와 publish_board(첨부) 양쪽에서 재사용.
+async fn render_pdf(pool: &sqlx::PgPool, project_id: i64) -> Option<(String, Vec<u8>)> {
     let bin = std::env::var("TYPST_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "typst".into());
     let available = tokio::process::Command::new(&bin).arg("--version").output().await.map(|o| o.status.success()).unwrap_or(false);
     if !available {
-        // Typst 없으면 인쇄용 HTML(브라우저 PDF로 저장)로 폴백.
-        return Ok(Redirect::to(&format!("/studio/{id}/export/print?pdf=unavailable")).into_response());
+        return None;
     }
-    let (title, src) = build_typst(&state.pool, id).await?;
+    let (title, src) = build_typst(pool, project_id).await.ok()?;
     let dir = std::env::temp_dir().join(format!("rboard-typst-{}", uuid::Uuid::new_v4()));
     let _ = tokio::fs::create_dir_all(&dir).await;
     let typ = dir.join("book.typ");
@@ -1499,7 +1499,26 @@ pub async fn export_pdf(
     .await;
     let _ = tokio::fs::remove_dir_all(&dir).await;
     match result {
-        Ok(bytes) => {
+        Ok(bytes) => Some((title, bytes)),
+        Err(e) => {
+            eprintln!("[studio] Typst PDF 실패(project {project_id}): {e}");
+            None
+        }
+    }
+}
+
+/// GET .../export/pdf — Typst CLI로 서버 PDF 생성. 미설치/실패 시 인쇄 HTML로 폴백(의존성 0).
+pub async fn export_pdf(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
+
+    match render_pdf(&state.pool, id).await {
+        Some((title, bytes)) => {
             let fname = percent_encoding::utf8_percent_encode(&format!("{title}.pdf"), percent_encoding::NON_ALPHANUMERIC).to_string();
             Ok((
                 [
@@ -1509,10 +1528,8 @@ pub async fn export_pdf(
                 bytes,
             ).into_response())
         }
-        Err(e) => {
-            eprintln!("[studio] Typst PDF 실패(project {id}): {e}");
-            Ok(Redirect::to(&format!("/studio/{id}/export/print?pdf=fail")).into_response())
-        }
+        // Typst 미설치/실패 시 인쇄용 HTML(브라우저 PDF로 저장)로 폴백(의존성 0).
+        None => Ok(Redirect::to(&format!("/studio/{id}/export/print?pdf=unavailable")).into_response()),
     }
 }
 
@@ -1570,6 +1587,21 @@ pub async fn publish_board(
         .bind(md.len() as i64)
         .execute(&state.pool)
         .await;
+    }
+    // 전문 PDF도 첨부(Typst 설치 시, §D "전문=PDF+md"). 미설치/실패면 md만(graceful).
+    if let Some((_, pdf)) = render_pdf(&state.pool, id).await {
+        let stored_pdf = format!("{dir}/{}.pdf", uuid::Uuid::new_v4());
+        if tokio::fs::write(upload_dir.join(&stored_pdf), &pdf).await.is_ok() {
+            let _ = sqlx::query(
+                "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(post_id)
+            .bind(format!("{title}.pdf"))
+            .bind(&stored_pdf)
+            .bind(pdf.len() as i64)
+            .execute(&state.pool)
+            .await;
+        }
     }
     let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'board',$2)")
         .bind(id)
