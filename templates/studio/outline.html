@@ -25,7 +25,7 @@
     <div class="studio-cols" style="margin-bottom:8px">
       <div><label class="f">장 수 <small>(비우면 자동)</small></label><input type="number" name="chapters" min="1" max="100" placeholder="자동"></div>
       <div><label class="f">장당 절 수 <small>(비우면 자동)</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="자동"></div>
-      <div><label class="f">절당 글자수</label><input type="number" name="chars_per" min="300" step="500" value="2000"></div>
+      <div><label class="f">절당 글자수</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
     </div>
     <button type="submit" class="btn btn-primary">✨ AI로 목차 생성{% if nodes | length > 0 %}(다시){% endif %}</button>
     <span class="desc" style="font-size:12px">비운 항목은 분량 기준 자동. 기존 목차는 교체됩니다. 작은 모델은 개수를 못 맞출 수 있어요(트리에서 장/절 추가·삭제로 보정).</span>
