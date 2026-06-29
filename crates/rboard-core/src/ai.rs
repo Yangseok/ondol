@@ -292,6 +292,52 @@ impl AiWriter for AnthropicWriter {
             Ok(out.trim().to_string())
         })
     }
+    /// Claude는 `response_format`이 없으므로 **tool-use**로 스키마를 강제한다: 스키마를 input_schema로
+    /// 가진 도구 하나를 정의하고 `tool_choice`로 강제 호출 → tool_use의 input(JSON)을 문자열로 반환.
+    fn generate_json<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+        max_tokens: u32,
+        schema: serde_json::Value,
+    ) -> AiFuture<'a> {
+        Box::pin(async move {
+            let url = format!("{}/v1/messages", self.base_url.trim_end_matches('/'));
+            let body = json!({
+                "model": self.model,
+                "max_tokens": max_tokens,
+                "system": system,
+                "messages": [{"role": "user", "content": user}],
+                "tools": [{"name": "emit_result", "description": "결과를 지정한 스키마로 출력", "input_schema": schema}],
+                "tool_choice": {"type": "tool", "name": "emit_result"}
+            });
+            let resp = self
+                .client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header("content-type", "application/json")
+                .body(serde_json::to_string(&body)?)
+                .send()
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await?;
+            if !status.is_success() {
+                // tool-use 미지원 등 → 일반 호출로 폴백(관대한 파서가 받아냄).
+                return self.generate(system, user, max_tokens).await;
+            }
+            let v: Value = serde_json::from_str(&text)?;
+            if let Some(arr) = v["content"].as_array() {
+                for b in arr {
+                    if b["type"] == "tool_use" {
+                        return Ok(b["input"].to_string()); // 강제된 스키마의 JSON
+                    }
+                }
+            }
+            // tool_use가 없으면 텍스트 폴백.
+            self.generate(system, user, max_tokens).await
+        })
+    }
 }
 
 /// 키 미설정 폴백 — 기능 비활성. UI는 `is_enabled()==false`로 버튼을 숨긴다.

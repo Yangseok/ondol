@@ -699,6 +699,43 @@ async fn bible_suggest_graceful_and_nondestructive() {
     assert_eq!(n, 0, "suggest는 DB를 쓰지 않아야 한다");
 }
 
+/// 안전장치: 집필/퇴고 진행 중(생성 중 절 존재)에는 목차/프로젝트 삭제가 막히고, 한가해지면 허용.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn delete_blocked_while_busy() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "삭제가드QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    rboard_core::sqlx::query("INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title) VALUES ($1,NULL,0,0,'chapter','1장')")
+        .bind(pid).execute(&app.pool).await.unwrap();
+    // 절을 'generating'(집필 중)으로 → busy
+    rboard_core::sqlx::query("INSERT INTO book_nodes (project_id,order_index,depth,kind,title,status) VALUES ($1,1,1,'section','1절','generating')")
+        .bind(pid).execute(&app.pool).await.unwrap();
+
+    // 목차 전체 삭제 시도 → busy 차단, 노드 보존
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/outline/clear"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert!(location(&res).contains("err=busy"), "진행 중 목차삭제 차단");
+    let (n,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_nodes WHERE project_id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(n, 2, "차단 시 노드 보존");
+
+    // 프로젝트 삭제 시도 → busy 차단, 프로젝트 보존
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/delete"), "/studio", &[]).await;
+    assert!(location(&res).contains("err=busy"));
+    let (p,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_projects WHERE id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(p, 1, "차단 시 프로젝트 보존");
+
+    // 한가해지면(절 drafted) 목차 삭제 허용
+    rboard_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE project_id=$1 AND kind='section'")
+        .bind(pid).execute(&app.pool).await.unwrap();
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/outline/clear"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert!(!location(&res).contains("err=busy"), "한가하면 삭제 허용");
+}
+
 /// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

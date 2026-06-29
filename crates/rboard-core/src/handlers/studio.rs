@@ -408,6 +408,7 @@ pub async fn outline(
         Some("ai") => Some("AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 모델을 지정하세요."),
         Some("gen") => Some("AI 모델 호출에 실패했습니다(서버 연결/모델명 확인). ⚙️ 모델·컨텍스트 설정에서 제공자·모델·주소를 점검하세요. 로컬 모델이면 해당 서버(예: Ollama)가 실행 중인지 확인하세요."),
         Some("parse") => Some("AI가 올바른 형식의 목차를 내놓지 못했습니다. 다시 시도하거나 더 큰 모델을 사용하세요."),
+        Some("busy") => Some("집필 또는 퇴고가 진행 중입니다. 대시보드에서 ‘종료’ 후 삭제하세요(진행 중 삭제는 안전을 위해 막혀 있습니다)."),
         _ => None,
     };
     let nodes = sqlx::query_as::<_, NodeRow>(
@@ -844,6 +845,19 @@ pub async fn node_update(
 }
 
 /// POST /studio/{id}/outline/clear — 목차(장·절·본문) 전체 삭제. 프로젝트는 유지(planning으로).
+/// 집필/퇴고 진행 중인지 — 대기·실행 잡이 있거나 생성·퇴고 중인 절이 있으면 true.
+/// 진행 중 삭제(절/목차/프로젝트)를 막아 워커가 사라진 노드를 처리하다 꼬이는 것을 방지.
+async fn project_busy(state: &AppState, project_id: i64) -> Result<bool> {
+    let (n,): (i64,) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running'))
+              + (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status IN ('generating','reviewing'))",
+    )
+    .bind(project_id)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(n > 0)
+}
+
 pub async fn outline_clear(
     State(state): State<AppState>,
     session: Session,
@@ -852,6 +866,10 @@ pub async fn outline_clear(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
                 sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
                 sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
                 sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
@@ -873,6 +891,10 @@ pub async fn project_delete(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
                 sqlx::query("DELETE FROM book_projects WHERE id=$1").bind(id).execute(&state.pool).await?;
             }
         }
@@ -2286,6 +2308,10 @@ pub async fn node_delete(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 안전장치: 집필/퇴고 진행 중이면 삭제 거부(워커가 처리 중인 노드 보호).
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
                 sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
                     .bind(id)
                     .bind(nid)

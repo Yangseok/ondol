@@ -499,7 +499,19 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         // 출력 토큰을 넉넉히(≥1000): 긴 절을 입력하면 작은 모델이 600 토큰 내에 JSON을
         // 다 못 내고 빈 응답(finish=length)을 주는 일이 있어 요약·캐논이 통째로 누락됐다.
         let pp_tokens = scfg.output_tokens.clamp(1000, 4096) as u32;
-        let raw = summarizer.generate(&psys, &puser, pp_tokens).await.unwrap_or_default();
+        // 구조화 출력으로 스키마(요약+캐논+회수+모순, 문자열 배열)를 강제 → 추론형 모델이
+        // 영어/다른 스키마/JSON 덩어리로 답하는 것을 막는다. 미지원 백엔드는 일반 호출 폴백.
+        let pp_schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "summary": {"type": "string"},
+                "canon": {"type": "array", "items": {"type": "string"}},
+                "resolved": {"type": "array", "items": {"type": "string"}},
+                "contradictions": {"type": "array", "items": {"type": "string"}}
+            },
+            "required": ["summary"]
+        });
+        let raw = summarizer.generate_json(&psys, &puser, pp_tokens, pp_schema).await.unwrap_or_default();
         parse_postprocess(&raw)
     } else {
         PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }
@@ -1220,12 +1232,20 @@ fn extract_json_str(s: &str) -> &str {
     }
 }
 
-/// 문자열 목록 정리: 트림·빈값 제거·중복 제거·최대 3개(노이즈/폭주 방지).
+/// 문자열 목록 정리: 트림·빈값·placeholder 제거·중복 제거·최대 3개(노이즈/폭주 방지).
+/// 모델이 빈 배열 대신 "없음"/"none" 같은 자리표시 문자열을 넣는 경우가 있어 걸러낸다
+/// (특히 contradictions에 "없음"이 들어가면 needs_review 오탐을 유발).
 fn clean_list(v: Vec<String>) -> Vec<String> {
+    const PLACEHOLDERS: &[&str] =
+        &["없음", "없다", "해당 없음", "해당없음", "n/a", "na", "none", "null", "-", "."];
     let mut out: Vec<String> = Vec::new();
     for s in v {
         let s = s.trim().to_string();
-        if s.is_empty() || out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+        let low = s.to_lowercase();
+        if s.is_empty()
+            || PLACEHOLDERS.contains(&low.as_str())
+            || out.iter().any(|o| o.eq_ignore_ascii_case(&s))
+        {
             continue;
         }
         out.push(s);
@@ -1247,12 +1267,15 @@ pub struct PostProcess {
 /// 집필 후처리 프롬프트 — 방금 쓴 절을 요약하고, 새로 확정된 불변 사실(캐논)·회수된 복선·
 /// 설정 모순을 함께 JSON으로 추출. 요약 1회 호출로 B-1/2/3을 함께 처리(추가 비용 없음).
 pub fn build_postprocess_prompt(content: &str, canon: &[String], open_threads: &[String]) -> (String, String) {
-    let system = "당신은 소설 편집 보조입니다. 방금 쓴 절을 읽고 아래 JSON만 출력하세요(설명·코드펜스 금지): \
-        {\"summary\":\"인물·사건 중심 3~4문장 요약\",\
+    let system = "당신은 소설 편집 보조입니다. 방금 쓴 절을 읽고 아래 JSON만 출력하세요(설명·코드펜스 금지). \
+        모든 값은 반드시 **한국어**로 작성합니다. 각 항목은 짧은 한국어 '문자열' 배열입니다(객체·중첩 금지): \
+        {\"summary\":\"인물·사건 중심 3~4문장 한국어 요약\",\
         \"canon\":[\"이 절에서 새로 '확정된' 불변 사실(이름/핵심 설정 등), 없으면 빈 배열\"],\
         \"resolved\":[\"이 절에서 회수(해결)된 복선 — 아래 목록의 라벨 그대로, 없으면 빈 배열\"],\
-        \"contradictions\":[\"기존 설정/캐논과 모순되는 점, 없으면 빈 배열\"]} \
-        canon은 정말 변하지 않을 핵심만(추측·일시적 사건 금지, 최대 2개). resolved는 주어진 목록에 있는 것만.".to_string();
+        \"contradictions\":[\"기존 캐논·설정과 '명백히 모순'되는 점만\"]} \
+        canon은 정말 변하지 않을 핵심만(추측·일시적 사건 금지, 최대 2개). resolved는 주어진 목록에 있는 것만. \
+        contradictions는 **기존 캐논의 구체적 사실과 정면으로 충돌하는 것만** 넣으세요. \
+        인물의 성장·심경 변화·새로운 깨달음·능력 각성은 모순이 **아닙니다**. 확실하지 않으면 빈 배열로 두세요.".to_string();
     let mut u = String::new();
     if !canon.is_empty() {
         u.push_str("[이미 등록된 캐논(중복 금지)]\n");
@@ -1268,24 +1291,44 @@ pub fn build_postprocess_prompt(content: &str, canon: &[String], open_threads: &
     (system, u)
 }
 
-/// 후처리 JSON 파싱 — 실패하면 원문 전체를 요약으로(graceful), 구조화 효과는 없음.
+/// 후처리 응답을 파싱. JSON이면 우리 키(+대체 키)를 뽑고, **요약 키를 못 찾아도 JSON 덩어리를
+/// 요약으로 쓰지 않는다**(예전엔 모델이 다른 스키마로 답하면 거대한 영어 JSON이 요약에 들어갔음).
+/// JSON이 아닌 평문이면 그 평문을 요약으로(단, 깨진 JSON처럼 보이면 비움).
 pub fn parse_postprocess(raw: &str) -> PostProcess {
-    #[derive(serde::Deserialize, Default)]
-    struct Raw {
-        #[serde(default)] summary: String,
-        #[serde(default)] canon: Vec<String>,
-        #[serde(default)] resolved: Vec<String>,
-        #[serde(default)] contradictions: Vec<String>,
+    fn pp_str(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
+        for k in keys {
+            if let Some(s) = o.get(*k).and_then(|x| x.as_str()) {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            }
+        }
+        String::new()
     }
-    match serde_json::from_str::<Raw>(extract_json_str(raw)) {
-        Ok(r) if !r.summary.trim().is_empty() => PostProcess {
-            summary: r.summary.trim().to_string(),
-            canon: clean_list(r.canon),
-            resolved: clean_list(r.resolved),
-            contradictions: clean_list(r.contradictions),
-        },
-        // 파싱 실패/요약 없음 → 원문을 요약으로(기존 동작 보존), 구조화 효과 없음.
-        _ => PostProcess { summary: raw.trim().to_string(), canon: vec![], resolved: vec![], contradictions: vec![] },
+    fn pp_arr(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Vec<String> {
+        for k in keys {
+            if let Some(a) = o.get(*k).and_then(|x| x.as_array()) {
+                return a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect();
+            }
+        }
+        Vec::new()
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(raw)) {
+        if let Some(o) = v.as_object() {
+            return PostProcess {
+                summary: pp_str(o, &["summary", "analysis_summary", "요약"]),
+                canon: clean_list(pp_arr(o, &["canon", "new_canon"])),
+                resolved: clean_list(pp_arr(o, &["resolved", "resolved_threads"])),
+                contradictions: clean_list(pp_arr(o, &["contradictions"])),
+            };
+        }
+    }
+    // JSON이 아닌 평문만 요약으로. 중괄호/코드펜스로 시작하면 깨진 JSON일 수 있어 요약 비움.
+    let t = raw.trim();
+    if t.starts_with('{') || t.starts_with("```") || t.starts_with('[') {
+        PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }
+    } else {
+        PostProcess { summary: t.to_string(), canon: vec![], resolved: vec![], contradictions: vec![] }
     }
 }
 
@@ -1457,15 +1500,27 @@ mod tests {
         assert_eq!(pp.canon, vec!["등대는 외딴 섬에 있다"]);
         assert_eq!(pp.resolved, vec!["낡은 편지의 정체"]);
         assert!(pp.contradictions.is_empty());
-        // 파싱 불가 → 원문을 요약으로(graceful), 구조화 효과 없음.
+        // 평문(비JSON) → 그 평문을 요약으로(graceful).
         let pp2 = parse_postprocess("그냥 줄거리 요약 텍스트");
         assert_eq!(pp2.summary, "그냥 줄거리 요약 텍스트");
         assert!(pp2.canon.is_empty() && pp2.resolved.is_empty());
-        // 프롬프트: 기존 캐논·미회수 복선이 들어가고 JSON 스키마 명시.
+        // 다른 스키마 JSON(analysis_summary + 중첩 객체) → 대체 키에서 요약, 거대한 덩어리는 요약에 안 들어감.
+        let weird = "```json\n{\"analysis_summary\":\"주인공이 변화한다.\",\"resolved_and_updated_canon\":{\"x\":\"y\"}}\n```";
+        let pp3 = parse_postprocess(weird);
+        assert_eq!(pp3.summary, "주인공이 변화한다.");
+        assert!(!pp3.summary.contains("resolved_and_updated_canon"), "JSON 덩어리를 요약으로 쓰지 않음");
+        // 요약 키가 전혀 없는 JSON → 요약 비움(덩어리 금지).
+        let pp4 = parse_postprocess("{\"foo\":[1,2],\"bar\":\"baz\"}");
+        assert_eq!(pp4.summary, "");
+        // placeholder("없음") 배열 → 걸러져 빈 배열(모순 오탐 방지).
+        let pp5 = parse_postprocess("{\"summary\":\"요약\",\"contradictions\":[\"없음\"],\"resolved\":[\"none\"]}");
+        assert!(pp5.contradictions.is_empty() && pp5.resolved.is_empty(), "'없음'/'none'은 placeholder로 제거");
+        // 프롬프트: 한국어 강제·모순 완화·기존 캐논·미회수 복선·스키마 명시.
         let (psys, pu) = build_postprocess_prompt(
             "본문...", &["주인공은 서린".to_string()], &["깨진 시계".to_string()],
         );
         assert!(psys.contains("summary") && psys.contains("canon") && psys.contains("contradictions"));
+        assert!(psys.contains("한국어") && psys.contains("성장"), "한국어 강제·성장은 모순 아님");
         assert!(pu.contains("주인공은 서린") && pu.contains("깨진 시계"));
     }
 
