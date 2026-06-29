@@ -678,13 +678,31 @@ async fn process_review(
         canon_cap: budget.canon_cap,
     };
     let (system, user) = build_review_prompt(&input);
+    // 구조화 출력으로 {revised, note}를 강제 → 추론형 모델이 머리말·여러 버전·제목을 본문에
+    // 쏟아내 발행본을 망가뜨리던 문제 차단. 미지원 백엔드는 일반 호출 폴백.
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {"revised": {"type": "string"}, "note": {"type": "string"}},
+        "required": ["revised"]
+    });
     let raw = editor
-        .generate(&system, &user, cfg.output_tokens.clamp(500, 8192) as u32)
+        .generate_json(&system, &user, cfg.output_tokens.clamp(500, 8192) as u32, schema)
         .await?;
     let (revised, note) = parse_review(&raw);
+    // 안전망: 모델이 형식을 어겨도 본문에 새어든 머리말·제목·헤딩·여러 버전 라인을 제거.
+    let revised = sanitize_review_body(&revised);
     let revised = revised.trim();
     if revised.is_empty() {
         anyhow::bail!("빈 퇴고 결과");
+    }
+    // 과잉 삭제/오작동 가드: 결과가 원문의 40% 미만이면 거부(원문 보존 — 워커가 drafted로 복구).
+    let orig_len = content.chars().count();
+    if orig_len > 0 && revised.chars().count() < orig_len * 4 / 10 {
+        anyhow::bail!(
+            "퇴고 결과가 원문의 40% 미만(과잉 삭제·오작동 의심) — 원문 보존: {} → {}자",
+            orig_len,
+            revised.chars().count()
+        );
     }
     let cc = revised.chars().count() as i64;
     let note = if note.trim().is_empty() { "AI 퇴고".to_string() } else { note.trim().to_string() };
@@ -1172,9 +1190,12 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
             i.directive.trim()
         ));
     }
-    sys.push_str(&format!(
-        " 출력은 다듬은 '본문 전체'를 먼저 쓰고, 그다음 줄에 `{REVIEW_NOTE_MARK}` 와 무엇을 왜 고쳤는지 한두 문장만. 그 외 머리말·사족 금지."
-    ));
+    sys.push_str(
+        " 출력은 아래 JSON만(설명·코드펜스·머리말 금지): \
+         {\"revised\":\"다듬은 본문 전체 하나\",\"note\":\"무엇을 왜 고쳤는지 한두 문장(한국어)\"}. \
+         revised에는 **본문만** 담으세요 — '다음은'·'제목:'·'버전 1/2/3' 같은 말머리, 마크다운 제목(#), \
+         여러 버전 제시, 작가에게 묻는 말은 절대 금지(고친 본문 **하나만**). 영어 병기 금지, 한국어로만.",
+    );
 
     let mut u = String::new();
     if !i.synopsis.trim().is_empty() {
@@ -1332,8 +1353,22 @@ pub fn parse_postprocess(raw: &str) -> PostProcess {
     }
 }
 
-/// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리. 메모 구분자가 없으면 전체를 본문으로.
+/// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리.
+/// ① 구조화 JSON {revised, note}(+대체 키) ② `[[수정메모]]` 구분자 ③ 전체를 본문으로 — 순서로 시도.
 fn parse_review(raw: &str) -> (String, String) {
+    // ① 구조화 JSON
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(raw)) {
+        if let Some(o) = v.as_object() {
+            let body = o.get("revised").or_else(|| o.get("body")).or_else(|| o.get("본문"))
+                .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if !body.is_empty() {
+                let note = o.get("note").or_else(|| o.get("수정메모")).or_else(|| o.get("reason"))
+                    .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                return (body, note);
+            }
+        }
+    }
+    // ② [[수정메모]] 구분자
     let t = raw.trim();
     if let Some(pos) = t.find(REVIEW_NOTE_MARK) {
         let body = t[..pos].trim().to_string();
@@ -1342,6 +1377,33 @@ fn parse_review(raw: &str) -> (String, String) {
     } else {
         (t.to_string(), String::new())
     }
+}
+
+/// 퇴고 본문에 새어든 메타(마크다운 헤딩·'제목:' 라벨·'다음은…버전' 머리말·여러 버전·작가 호명)를
+/// 줄 단위로 제거. 구조화 출력이 무시될 때를 대비한 안전망.
+fn sanitize_review_body(s: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in s.lines() {
+        let l = line.trim();
+        if l.starts_with('#') {
+            continue; // 마크다운 헤딩
+        }
+        let label = l.trim_start_matches(['*', '[', ' ']);
+        if label.starts_with("제목:") || label.starts_with("제목 :") {
+            continue; // 제목 라벨
+        }
+        if l.contains("세 가지 버전")
+            || l.contains("두 가지 버전")
+            || l.contains("작가님")
+            || l.contains("선택하시면")
+            || (l.contains("버전") && l.chars().any(|c| c.is_ascii_digit()))
+            || (l.starts_with("다음은") && (l.contains("버전") || l.contains("다듬") || l.contains("원문")))
+        {
+            continue; // 채팅 머리말·여러 버전 안내
+        }
+        out.push(line);
+    }
+    out.join("\n").trim().to_string()
 }
 
 /// 섹션 생성 프롬프트 입력(컨텍스트 조립용 — 순수 함수로 분리해 테스트).
@@ -1690,6 +1752,27 @@ mod tests {
         let (b2, n2) = parse_review("메모 없는 본문");
         assert_eq!(b2, "메모 없는 본문");
         assert!(n2.is_empty());
+        // 구조화 JSON {revised, note}도 인식.
+        let (b3, n3) = parse_review("```json\n{\"revised\":\"고친 본문\",\"note\":\"반복 제거\"}\n```");
+        assert_eq!(b3, "고친 본문");
+        assert_eq!(n3, "반복 제거");
+    }
+
+    #[test]
+    fn sanitize_review_strips_meta_leak() {
+        // 모델이 쏟아낸 머리말·여러 버전·제목·헤딩이 제거되고 본문만 남아야.
+        let leaked = "다음은 원문을 다듬은 세 가지 버전입니다. 작가님이 선택하시면 됩니다.\n\
+            ### 버전 1\n**제목: 새 아침**\n서린은 천천히 눈을 떴다.\n그리고 창밖을 바라보았다.\n[제목: 다른 안]\n또 다른 군더더기.";
+        let clean = sanitize_review_body(leaked);
+        assert!(clean.contains("서린은 천천히 눈을 떴다."));
+        assert!(clean.contains("창밖을 바라보았다."));
+        assert!(!clean.contains("세 가지 버전"));
+        assert!(!clean.contains("제목:"));
+        assert!(!clean.contains("###"));
+        assert!(!clean.contains("작가님"));
+        // 정상 본문은 그대로(메타 오인 제거 없음).
+        let normal = "그는 문을 열었다.\n빛이 쏟아졌다.";
+        assert_eq!(sanitize_review_body(normal), normal);
     }
 
     #[test]
