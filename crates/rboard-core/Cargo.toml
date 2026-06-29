@@ -40,3 +40,5 @@ reqwest = { version = "0.12", default-features = false, features = ["cookies", "
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 # 공유 test DB 전체를 보는 테스트(등업 재평가 등)를 직렬화해 병렬 경합 flaky 방지
 serial_test = "3"
+# 폼(urlencoded) 역직렬화 회귀 테스트용 (axum Form 내부와 동일 — 이미 lock에 있음)
+serde_urlencoded = "0.7"

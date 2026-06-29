@@ -569,16 +569,30 @@ fn extract_json(s: &str) -> &str {
     t.trim().trim_end_matches("```").trim()
 }
 
+/// 빈 문자열("")을 None으로 역직렬화. HTML number 입력을 비우면 브라우저가 `name=`(빈 값)으로
+/// 보내는데, `Option<i64>`는 ""를 i64로 파싱하려다 **폼 전체가 실패**한다(장수·절수 비운 자동
+/// 목차 생성이 안 되던 원인). 비었으면 None, 값이 있으면 파싱.
+fn empty_string_as_none<'de, D>(d: D) -> std::result::Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt: Option<String> = serde::Deserialize::deserialize(d)?;
+    Ok(opt.and_then(|s| {
+        let t = s.trim();
+        if t.is_empty() { None } else { t.parse().ok() }
+    }))
+}
+
 #[derive(Deserialize)]
 pub struct OutlineGenForm {
     /// 장 수(비우면 자동)
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_string_as_none")]
     pub chapters: Option<i64>,
     /// 장당 절 수(비우면 자동)
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_string_as_none")]
     pub sections_per: Option<i64>,
     /// 절당 목표 글자수(기본 2000)
-    #[serde(default)]
+    #[serde(default, deserialize_with = "empty_string_as_none")]
     pub chars_per: Option<i64>,
 }
 
@@ -2195,6 +2209,24 @@ mod tests {
         assert_eq!(extract_json("```json\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("```\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("  {\"a\":1}  "), "{\"a\":1}");
+    }
+
+    #[test]
+    fn outline_form_empty_counts_parse_as_none() {
+        // 장수·절수를 비우면(자동) 브라우저가 빈 값으로 보낸다 — 과거엔 Option<i64>가 ""에서
+        // 파싱 실패해 폼 전체가 깨져 "디폴트로 생성 불가"였다. 이제 빈 값은 None으로.
+        let f: OutlineGenForm =
+            serde_urlencoded::from_str("chapters=&sections_per=&chars_per=2000").unwrap();
+        assert_eq!(f.chapters, None);
+        assert_eq!(f.sections_per, None);
+        assert_eq!(f.chars_per, Some(2000));
+        // 숫자를 넣으면 그대로 파싱.
+        let g: OutlineGenForm =
+            serde_urlencoded::from_str("chapters=3&sections_per=2&chars_per=1500").unwrap();
+        assert_eq!((g.chapters, g.sections_per, g.chars_per), (Some(3), Some(2), Some(1500)));
+        // 필드 자체가 없어도 OK(기본 None).
+        let h: OutlineGenForm = serde_urlencoded::from_str("chars_per=2000").unwrap();
+        assert_eq!((h.chapters, h.sections_per), (None, None));
     }
 
     #[test]
