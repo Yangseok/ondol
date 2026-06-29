@@ -562,6 +562,79 @@ struct OutlineSection {
     brief: String,
 }
 
+/// 객체에서 후보 키들 중 첫 비어있지 않은 문자열을 꺼낸다.
+fn json_str(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(s) = o.get(*k).and_then(|x| x.as_str()) {
+            if !s.trim().is_empty() {
+                return s.trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+/// 객체에서 후보 키들 중 첫 배열을 꺼낸다.
+fn json_arr<'a>(
+    o: &'a serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> Option<&'a Vec<serde_json::Value>> {
+    keys.iter().find_map(|k| o.get(*k).and_then(|x| x.as_array()))
+}
+
+/// 목차 응답을 관대하게 파싱한다(D-070): 추론형/타 모델이 우리 스키마를 안 지켜도 복구.
+/// ① 먼저 엄격 파싱(로컬에서 잘 되던 정상 출력은 그대로 통과 — 회귀 없음).
+/// ② 실패 시 변형 키(structure/parts, sections/chapters, brief/summary 등)를 매핑.
+fn parse_outline(text: &str) -> Option<OutlineJson> {
+    let js = extract_json(text);
+    // ① 엄격 — 정상 스키마면 즉시 채택.
+    if let Ok(p) = serde_json::from_str::<OutlineJson>(js) {
+        if !p.chapters.is_empty() {
+            return Some(p);
+        }
+    }
+    // ② 관대 — Value로 받아 변형 스키마를 흡수.
+    let v: serde_json::Value = serde_json::from_str(js).ok()?;
+    // 최상위 장 배열: 객체면 후보 키, 배열이면 그대로.
+    let top: Vec<serde_json::Value> = if let Some(arr) = v.as_array() {
+        arr.clone()
+    } else if let Some(o) = v.as_object() {
+        json_arr(o, &["chapters", "structure", "parts", "outline", "toc", "목차"])?.clone()
+    } else {
+        return None;
+    };
+    let sec_keys = ["sections", "chapters", "subsections", "items", "절"];
+    let title_keys = ["title", "name", "heading", "제목"];
+    let brief_keys = ["brief", "summary", "description", "content", "desc", "요약"];
+    let mut chapters: Vec<OutlineChapter> = Vec::new();
+    let mut loose: Vec<OutlineSection> = Vec::new(); // 하위 배열 없는 잎 요소(평면 목록 대비)
+    for el in &top {
+        let Some(o) = el.as_object() else { continue };
+        let title = json_str(o, &title_keys);
+        if let Some(subs) = json_arr(o, &sec_keys) {
+            let sections: Vec<OutlineSection> = subs
+                .iter()
+                .filter_map(|s| s.as_object())
+                .map(|so| OutlineSection { title: json_str(so, &title_keys), brief: json_str(so, &brief_keys) })
+                .filter(|s| !s.title.is_empty())
+                .collect();
+            if !sections.is_empty() {
+                chapters.push(OutlineChapter { title, sections });
+            }
+        } else if !title.is_empty() {
+            // 장 없이 절만 평면 나열된 경우 → 한 장으로 모음.
+            loose.push(OutlineSection { title, brief: json_str(o, &brief_keys) });
+        }
+    }
+    if !loose.is_empty() {
+        chapters.push(OutlineChapter { title: "본문".into(), sections: loose });
+    }
+    if chapters.is_empty() {
+        None
+    } else {
+        Some(OutlineJson { chapters })
+    }
+}
+
 /// LLM 응답에서 코드펜스(```json …```)를 벗겨 순수 JSON만 남긴다.
 fn extract_json(s: &str) -> &str {
     let t = s.trim();
@@ -661,17 +734,41 @@ pub async fn outline_generate(
          {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
         project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, beats_block, constraint
     );
-    let text = match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
+    // 구조화 출력(JSON 스키마 강제) — 추론형 등 모델이 임의 스키마로 답하는 것을 막는다.
+    // 백엔드가 미지원이면 ai 계층이 일반 호출로 폴백(로컬 호환 보존).
+    let schema = serde_json::json!({
+        "type": "object",
+        "properties": {
+            "chapters": {"type": "array", "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "sections": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "brief": {"type": "string"}},
+                        "required": ["title", "brief"]
+                    }}
+                },
+                "required": ["title", "sections"]
+            }}
+        },
+        "required": ["chapters"]
+    });
+    let text = match writer
+        .generate_json(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32, schema)
+        .await
+    {
         Ok(t) => t,
         Err(e) => {
             eprintln!("[studio] 목차 생성 실패(project {id}): {e}");
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=gen")));
         }
     };
-    let parsed: OutlineJson = match serde_json::from_str(extract_json(&text)) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("[studio] 목차 JSON 파싱 실패(project {id}): {e}");
+    // 관대한 파싱(엄격 우선 → 변형 스키마 흡수) — 로컬에서 잘 되던 출력은 그대로 통과.
+    let parsed: OutlineJson = match parse_outline(&text) {
+        Some(p) => p,
+        None => {
+            eprintln!("[studio] 목차 JSON 파싱 실패(project {id}): {}", text.chars().take(200).collect::<String>());
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
         }
     };
@@ -2237,5 +2334,34 @@ mod tests {
         assert_eq!(p.chapters[0].sections.len(), 2);
         assert_eq!(p.chapters[0].sections[0].brief, "핵심");
         assert_eq!(p.chapters[0].sections[1].brief, ""); // brief 누락도 허용
+    }
+
+    #[test]
+    fn parse_outline_tolerant() {
+        // ① 정상 스키마(로컬에서 잘 되던 출력) — 그대로 통과(회귀 없음). 코드펜스도 허용.
+        let ok = "```json\n{\"chapters\":[{\"title\":\"1장\",\"sections\":[{\"title\":\"1절\",\"brief\":\"핵심\"}]}]}\n```";
+        let p = parse_outline(ok).expect("정상 스키마");
+        assert_eq!(p.chapters.len(), 1);
+        assert_eq!(p.chapters[0].sections[0].brief, "핵심");
+
+        // ② 추론형 모델 변형 스키마(structure/part/chapter_number/summary) — 흡수해야.
+        let weird = r#"{"title":"테스트","structure":[
+            {"part":1,"title":"1부","chapters":[
+                {"chapter_number":1,"title":"파도","summary":"도착"},
+                {"chapter_number":2,"title":"숲","summary":"탐험"}
+            ]},
+            {"part":2,"title":"2부","chapters":[
+                {"chapter_number":3,"title":"유적","summary":"발견"}
+            ]}
+        ]}"#;
+        let p = parse_outline(weird).expect("변형 스키마 복구");
+        assert_eq!(p.chapters.len(), 2, "part→chapter 매핑");
+        assert_eq!(p.chapters[0].title, "1부");
+        assert_eq!(p.chapters[0].sections.len(), 2, "chapters→sections 매핑");
+        assert_eq!(p.chapters[0].sections[0].title, "파도");
+        assert_eq!(p.chapters[0].sections[0].brief, "도착", "summary→brief 매핑");
+
+        // ③ 도저히 못 읽으면 None.
+        assert!(parse_outline("그냥 산문 텍스트, JSON 아님").is_none());
     }
 }

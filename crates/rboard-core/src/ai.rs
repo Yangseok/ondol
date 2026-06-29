@@ -26,6 +26,19 @@ pub trait AiWriter: Send + Sync {
 
     /// 시스템 지시 + 사용자 프롬프트로 텍스트 1건 생성.
     fn generate<'a>(&'a self, system: &'a str, user: &'a str, max_tokens: u32) -> AiFuture<'a>;
+
+    /// JSON 스키마를 강제(구조화 출력)해 생성. 추론형 모델이 임의 스키마로 답하는 것을 막는다.
+    /// 기본 구현은 일반 `generate`로 폴백(스키마 미지원 프로바이더 호환). OpenAI 호환 구현은
+    /// `response_format: json_schema`를 싣고, 백엔드가 거부하면 일반 호출로 폴백한다(로컬 호환 보존).
+    fn generate_json<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+        max_tokens: u32,
+        _schema: serde_json::Value,
+    ) -> AiFuture<'a> {
+        self.generate(system, user, max_tokens)
+    }
 }
 
 fn http_client() -> reqwest::Client {
@@ -178,6 +191,49 @@ impl AiWriter for OpenAiCompatWriter {
             let text = resp.text().await?;
             if !status.is_success() {
                 anyhow::bail!("AI 요청 실패({status})");
+            }
+            let v: Value = serde_json::from_str(&text)?;
+            let out = v["choices"][0]["message"]["content"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
+            Ok(out.trim().to_string())
+        })
+    }
+    fn generate_json<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+        max_tokens: u32,
+        schema: serde_json::Value,
+    ) -> AiFuture<'a> {
+        Box::pin(async move {
+            let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+            let body = json!({
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user}
+                ],
+                "max_tokens": max_tokens,
+                "temperature": 0.7,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "schema", "schema": schema}
+                }
+            });
+            let resp = self
+                .client
+                .post(&url)
+                .header("authorization", format!("Bearer {}", self.api_key))
+                .header("content-type", "application/json")
+                .body(serde_json::to_string(&body)?)
+                .send()
+                .await?;
+            let status = resp.status();
+            let text = resp.text().await?;
+            if !status.is_success() {
+                // 구조화 출력을 거부하는 백엔드(구버전 등)일 수 있음 → 일반 호출로 폴백(로컬 호환 보존).
+                return self.generate(system, user, max_tokens).await;
             }
             let v: Value = serde_json::from_str(&text)?;
             let out = v["choices"][0]["message"]["content"]
