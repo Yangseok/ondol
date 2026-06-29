@@ -1379,31 +1379,61 @@ fn parse_review(raw: &str) -> (String, String) {
     }
 }
 
-/// 퇴고 본문에 새어든 메타(마크다운 헤딩·'제목:' 라벨·'다음은…버전' 머리말·여러 버전·작가 호명)를
-/// 줄 단위로 제거. 구조화 출력이 무시될 때를 대비한 안전망.
+/// 퇴고 본문에서 메타/여러 버전/꼬리 채팅을 걷어내고 **첫 번째 완결 버전 하나만** 남긴다.
+/// 추론형 모델이 한 응답에 "[핵심 변화]…/***구분선/여러 버전/[선택지]/원하시는 톤을…" 식으로
+/// 여러 안을 쏟아내도 발행본이 깨지지 않게 하는 안전망. 산문 블록을 못 찾으면 빈 문자열
+/// (→ process_review가 거부하고 원문 보존).
 fn sanitize_review_body(s: &str) -> String {
-    let mut out: Vec<&str> = Vec::new();
-    for line in s.lines() {
-        let l = line.trim();
-        if l.starts_with('#') {
-            continue; // 마크다운 헤딩
+    // 1) 선택지/꼬리 채팅이 시작되는 지점부터 잘라낸다(그 뒤는 전부 메타).
+    let tail_markers = [
+        "[선택지", "**[선택지", "선택지 1", "선택지 2", "세 가지 버전", "두 가지 버전",
+        "원하시는 톤", "원하시는 방향", "반영해 드리겠", "선택하시면 됩니다", "말씀해주시면",
+    ];
+    let mut body = s;
+    for m in tail_markers {
+        if let Some(p) = body.find(m) {
+            body = &body[..p];
         }
-        let label = l.trim_start_matches(['*', '[', ' ']);
-        if label.starts_with("제목:") || label.starts_with("제목 :") {
-            continue; // 제목 라벨
-        }
-        if l.contains("세 가지 버전")
-            || l.contains("두 가지 버전")
-            || l.contains("작가님")
-            || l.contains("선택하시면")
-            || (l.contains("버전") && l.chars().any(|c| c.is_ascii_digit()))
-            || (l.starts_with("다음은") && (l.contains("버전") || l.contains("다듬") || l.contains("원문")))
-        {
-            continue; // 채팅 머리말·여러 버전 안내
-        }
-        out.push(line);
     }
-    out.join("\n").trim().to_string()
+    // 2) 구분선('***'/'---') 또는 메타 라벨 라인('#', '[핵심 변화]', '제목:', '버전 N' 등)으로
+    //    블록을 나누고, 그 라인 자체는 버린다.
+    fn is_divider(t: &str) -> bool {
+        let m = t.chars().filter(|c| *c == '*' || *c == '-' || *c == '=' || *c == '_').count();
+        m >= 3 && t.chars().all(|c| matches!(c, '*' | '-' | '=' | '_' | ' '))
+    }
+    fn is_meta(t: &str) -> bool {
+        if t.starts_with('#') {
+            return true;
+        }
+        let lab = t.trim_start_matches(['*', '[', ' ']);
+        lab.starts_with("제목:")
+            || lab.starts_with("제목 :")
+            || lab.starts_with("핵심 변화")
+            || lab.starts_with("변경")
+            || lab.starts_with("버전")
+            || t.contains("[핵심 변화]")
+            || t.contains("[버전")
+            || (t.starts_with("다음은") && (t.contains("버전") || t.contains("다듬") || t.contains("원문")))
+    }
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in body.lines() {
+        let t = line.trim();
+        if is_divider(t) || is_meta(t) {
+            if !blocks.last().unwrap().is_empty() {
+                blocks.push(Vec::new());
+            }
+            continue;
+        }
+        blocks.last_mut().unwrap().push(line);
+    }
+    // 3) 한국어가 든(20자+) 첫 산문 블록을 채택(= 첫 번째 완결 버전; 빈/메타 잔여 블록은 건너뜀).
+    for b in blocks {
+        let txt = b.join("\n").trim().to_string();
+        if txt.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 20 {
+            return txt;
+        }
+    }
+    String::new()
 }
 
 /// 섹션 생성 프롬프트 입력(컨텍스트 조립용 — 순수 함수로 분리해 테스트).
@@ -1760,18 +1790,27 @@ mod tests {
 
     #[test]
     fn sanitize_review_strips_meta_leak() {
-        // 모델이 쏟아낸 머리말·여러 버전·제목·헤딩이 제거되고 본문만 남아야.
-        let leaked = "다음은 원문을 다듬은 세 가지 버전입니다. 작가님이 선택하시면 됩니다.\n\
-            ### 버전 1\n**제목: 새 아침**\n서린은 천천히 눈을 떴다.\n그리고 창밖을 바라보았다.\n[제목: 다른 안]\n또 다른 군더더기.";
+        // 실제 망가진 출력 패턴: [핵심 변화]·*** 구분선·여러 버전·[선택지]·꼬리 채팅.
+        // → 메타/꼬리 제거 후 '첫 번째 완결 버전' 하나만 남아야.
+        let leaked = "**[핵심 변화]** 문장의 간결성을 높였습니다.\n\
+            ***\n\
+            낡은 나무 바닥을 닦는 소리가 텅 빈 매장에 울렸다. 그는 습관처럼 바닥을 닦았다. \
+            주변 공기가 미묘하게 달라졌다. 그는 본능적으로 등을 곧게 세웠다.\n\
+            ***\n\
+            **[핵심 변화]** 심리 묘사를 강화했습니다.\n\
+            ***\n\
+            낡은 걸레가 나무 바닥과 마찰하는 소리. 그는 닦고 있었다. 두 번째 버전 본문.\n\
+            ***\n\
+            1. **[선택지 1]** 몰입감 강화 (추천)\n\
+            2. **[선택지 2]** 내면 독백 강화\n\
+            원하시는 톤을 말씀해주시면 반영해 드리겠습니다!";
         let clean = sanitize_review_body(leaked);
-        assert!(clean.contains("서린은 천천히 눈을 떴다."));
-        assert!(clean.contains("창밖을 바라보았다."));
-        assert!(!clean.contains("세 가지 버전"));
-        assert!(!clean.contains("제목:"));
-        assert!(!clean.contains("###"));
-        assert!(!clean.contains("작가님"));
-        // 정상 본문은 그대로(메타 오인 제거 없음).
-        let normal = "그는 문을 열었다.\n빛이 쏟아졌다.";
+        assert!(clean.contains("낡은 나무 바닥을 닦는 소리"), "첫 버전 본문은 남음");
+        assert!(clean.contains("등을 곧게 세웠다"));
+        assert!(!clean.contains("두 번째 버전"), "둘째 버전은 버림");
+        assert!(!clean.contains("[핵심 변화]") && !clean.contains("선택지") && !clean.contains("원하시는 톤") && !clean.contains("***"));
+        // 정상 단일 본문은 그대로.
+        let normal = "그는 문을 열었다. 빛이 쏟아졌다. 그녀가 천천히 돌아보며 미소를 지었다 그리고 말했다.";
         assert_eq!(sanitize_review_body(normal), normal);
     }
 
