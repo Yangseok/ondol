@@ -453,6 +453,42 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
             }
         }
     }
+    // 비인접 절 포함 반복 탐지용: 앞선 모든 절의 12자+ 문장 집합(B-2).
+    let prior_contents: Vec<String> = sqlx::query_scalar(
+        r#"SELECT content FROM book_nodes
+           WHERE project_id=$1 AND kind='section' AND order_index < $2 AND content <> ''"#,
+    )
+    .bind(project_id)
+    .bind(order_index)
+    .fetch_all(&state.pool)
+    .await?;
+    let prior_sents: std::collections::HashSet<String> = prior_contents
+        .iter()
+        .flat_map(|c| sentences(c).filter(|s| s.chars().count() >= 12).map(|s| s.to_string()))
+        .collect();
+    // 고칠 수 있는 품질 문제(길이·주제이탈·반복) 판정 — 교정 재생성·최종 상태 양쪽에서 사용.
+    let issue_of = |c: &str| -> Option<&'static str> {
+        quality_check(c, &brief, &prev_full, target_chars)
+            .or_else(|| (repeated_against_prior(c, &prior_sents) >= 3).then_some("앞선 절들과 중복 과다"))
+    };
+
+    // (a) 교정 재생성 (§E "실패 시 1회 자동 재시도"): needs_review로 넘기기 전에 집필 시점에 고친다.
+    // 문제를 구체적으로 지목해 한 번만 다시 쓰게 한다(1회 상한 — 무한 루프·LLM 과열 방지).
+    if let Some(reason) = issue_of(&content) {
+        let fix_user = format!(
+            "{user}\n\n[교정 요청] 직전 초안에 '{reason}' 문제가 있었습니다. \
+             앞 절의 문장을 그대로 반복하지 말고, 반드시 이 절의 핵심(「{}」)을 본문에서 다루며 \
+             완전히 새로운 문장으로 다시 써 주세요. 머리말·사족 없이 본문만 출력하세요.",
+            brief.trim()
+        );
+        if let Ok(retry) = writer.generate(&system, &fix_user, out_tokens).await {
+            let retry = retry.trim();
+            if !retry.is_empty() {
+                eprintln!("[book] 교정 재생성(node {node_id}): {reason}");
+                content = retry.to_string();
+            }
+        }
+    }
     let cc = content.chars().count() as i64;
 
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
@@ -470,29 +506,12 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     };
     let summary = pp.summary.clone();
 
-    // 비인접 절 포함 반복 탐지(B-2): 앞선 모든 절의 12자+ 문장 집합과 대조.
-    let prior_contents: Vec<String> = sqlx::query_scalar(
-        r#"SELECT content FROM book_nodes
-           WHERE project_id=$1 AND kind='section' AND order_index < $2 AND content <> ''"#,
-    )
-    .bind(project_id)
-    .bind(order_index)
-    .fetch_all(&state.pool)
-    .await?;
-    let prior_sents: std::collections::HashSet<String> = prior_contents
-        .iter()
-        .flat_map(|c| sentences(c).filter(|s| s.chars().count() >= 12).map(|s| s.to_string()))
-        .collect();
-
-    // 상태: 연속성 모순(§3.5#3) → 품질 게이트(§10) → 비인접 절 반복 순으로 검사, 실패 시 needs_review.
+    // 최종 상태: 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순. 실패 시 needs_review.
     let status = if !pp.contradictions.is_empty() {
         eprintln!("[book] 연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
         "needs_review"
-    } else if let Some(reason) = quality_check(&content, &brief, &prev_full, target_chars) {
+    } else if let Some(reason) = issue_of(&content) {
         eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
-        "needs_review"
-    } else if repeated_against_prior(&content, &prior_sents) >= 3 {
-        eprintln!("[book] 앞선 절들과 중복 과다 needs_review(node {node_id})");
         "needs_review"
     } else {
         "drafted"
@@ -1368,11 +1387,16 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
         u.push('\n');
     }
     if !i.prev_tail.trim().is_empty() {
-        u.push_str(&format!("[직전 단락(이어서 자연스럽게)]\n{}\n\n", i.prev_tail.trim()));
+        u.push_str(&format!(
+            "[직전 단락 끝(여기서 이어가되, 이 문장들을 그대로 베껴 쓰지 말고 다음 사건으로 전개하세요)]\n{}\n\n",
+            i.prev_tail.trim()
+        ));
     }
     u.push_str(&format!(
-        "[이번 절: {}]\n{}\n\n위 맥락에 모순 없이 이어서, 이 절을 약 {}자 분량으로 써 주세요.",
+        "[이번 절: {}]\n{}\n\n위 맥락에 모순 없이 이어서, **반드시 이 절의 핵심(「{}」)을 본문에서 다루고**, \
+         앞 절의 문장·표현을 반복하지 말고 새로운 전개로 이 절을 약 {}자 분량으로 써 주세요.",
         i.title.trim(),
+        i.brief.trim(),
         i.brief.trim(),
         i.target_chars
     ));
@@ -1569,6 +1593,8 @@ mod tests {
         // B-1 반복 억제 지시 포함
         assert!(sys.contains("다시 설명하지 말고") && sys.contains("어휘를 다양하게"));
         assert!(sys.contains("영어를 괄호로 병기하지"));
+        // b1 강화: brief를 '반드시 다루고'로 못박고, 앞 절 반복 회피를 본문 지시에 명시
+        assert!(user.contains("반드시 이 절의 핵심") && user.contains("앞 절의 문장·표현을 반복하지"));
     }
 
     #[test]
