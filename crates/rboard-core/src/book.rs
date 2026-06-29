@@ -470,18 +470,32 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     };
     let summary = pp.summary.clone();
 
-    // 상태: 연속성 모순(§3.5#3) 또는 품질 게이트(§10) 실패 → needs_review.
+    // 비인접 절 포함 반복 탐지(B-2): 앞선 모든 절의 12자+ 문장 집합과 대조.
+    let prior_contents: Vec<String> = sqlx::query_scalar(
+        r#"SELECT content FROM book_nodes
+           WHERE project_id=$1 AND kind='section' AND order_index < $2 AND content <> ''"#,
+    )
+    .bind(project_id)
+    .bind(order_index)
+    .fetch_all(&state.pool)
+    .await?;
+    let prior_sents: std::collections::HashSet<String> = prior_contents
+        .iter()
+        .flat_map(|c| sentences(c).filter(|s| s.chars().count() >= 12).map(|s| s.to_string()))
+        .collect();
+
+    // 상태: 연속성 모순(§3.5#3) → 품질 게이트(§10) → 비인접 절 반복 순으로 검사, 실패 시 needs_review.
     let status = if !pp.contradictions.is_empty() {
         eprintln!("[book] 연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
         "needs_review"
+    } else if let Some(reason) = quality_check(&content, &brief, &prev_full, target_chars) {
+        eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
+        "needs_review"
+    } else if repeated_against_prior(&content, &prior_sents) >= 3 {
+        eprintln!("[book] 앞선 절들과 중복 과다 needs_review(node {node_id})");
+        "needs_review"
     } else {
-        match quality_check(&content, &brief, &prev_full, target_chars) {
-            Some(reason) => {
-                eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
-                "needs_review"
-            }
-            None => "drafted",
-        }
+        "drafted"
     };
 
     sqlx::query(
@@ -945,6 +959,20 @@ async fn rag_related(
 }
 
 /// 품질 게이트(규칙 기반, §10). 통과면 None, 실패면 사유. ①길이 ②주제 이탈 ③직전 절 중복.
+/// 문장 분리(마침표·물음표·느낌표·줄바꿈·구두점 기준), 트림된 것만.
+fn sentences(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| matches!(c, '.' | '!' | '?' | '\n' | '。'))
+        .map(|x| x.trim())
+        .filter(|x| !x.is_empty())
+}
+
+/// 새 본문에서 12자+ 문장 중 앞선 절들(prior)에 이미 나온 것의 개수(비인접 절 반복 탐지, B-2).
+fn repeated_against_prior(content: &str, prior: &std::collections::HashSet<String>) -> usize {
+    sentences(content)
+        .filter(|s| s.chars().count() >= 12 && prior.contains(*s))
+        .count()
+}
+
 fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> Option<&'static str> {
     let cc = content.chars().count() as i64;
     // ① 길이: 목표의 절반 미만(최소 200자)
@@ -961,19 +989,35 @@ fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> O
     }
     // ③ 직전 절과 과도 중복: 12자+ 동일 문장이 3개 이상
     if !prev.trim().is_empty() {
-        let is_sep = |c: char| matches!(c, '.' | '!' | '?' | '\n' | '。');
-        let prev_sents: std::collections::HashSet<String> = prev
-            .split(is_sep)
-            .map(|s| s.trim().to_string())
-            .filter(|s| s.chars().count() >= 12)
-            .collect();
-        let dup = content
-            .split(is_sep)
-            .map(|s| s.trim())
+        let prev_sents: std::collections::HashSet<&str> =
+            sentences(prev).filter(|s| s.chars().count() >= 12).collect();
+        let dup = sentences(content)
             .filter(|s| s.chars().count() >= 12 && prev_sents.contains(*s))
             .count();
         if dup >= 3 {
             return Some("직전 절과 중복 과다");
+        }
+    }
+    // ④ 절 내 자기 반복: 같은 12자+ 문장이 이 절 안에서 2번 이상
+    let mut seen: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for s in sentences(content).filter(|s| s.chars().count() >= 12) {
+        let n = seen.entry(s).or_insert(0);
+        *n += 1;
+        if *n >= 2 {
+            return Some("절 내 문장 반복");
+        }
+    }
+    // ⑤ 표현 반복 과다: 같은 3어절(각 2글자+)이 이 절 안에서 5번 이상
+    let toks: Vec<&str> = content
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    let mut grams: std::collections::HashMap<[&str; 3], u32> = std::collections::HashMap::new();
+    for w in toks.windows(3) {
+        let n = grams.entry([w[0], w[1], w[2]]).or_insert(0);
+        *n += 1;
+        if *n >= 5 {
+            return Some("표현 반복 과다");
         }
     }
     None
@@ -1078,9 +1122,10 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
         "당신은 노련한 한국어 {role}입니다. 작가의 초고 한 '절'을 퇴고합니다. \
          사건 전개·구조·핵심 설정은 그대로 두고, 다음 관점으로 문장을 다듬으세요: \
          (1) 앞뒤 일관성·연속성 — 설정(캐논)·줄거리와 어긋나는 모순, 시간·사건 충돌 교정 \
-         (2) 반복·군더더기 제거 \
+         (2) 반복·군더더기 제거 — 이미 설명한 세계관·설정·컨셉의 재설명을 덜어내고, \
+             같은 단어·문장·상투적 동작(입술 깨물기 등)의 잦은 반복을 줄임 \
          (3) 캐릭터 말투·성격 일관성 \
-         (4) 문체·가독성. \
+         (4) 문체·가독성 — 단조로운 어휘·문장 끝맺음을 다양화하고, 용어의 영어 병기('법칙(Law)' 등)는 한국어로 정리. \
          새로운 설정을 창작하지 말고, 분량은 원문과 비슷하게 유지하세요."
     );
     if !i.pov.trim().is_empty() {
@@ -1270,6 +1315,14 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
         sys.push_str(&format!(" 톤: {}.", i.tone.trim()));
     }
     sys.push_str(" 머리말·사족 없이 본문만 출력하세요.");
+    // 반복 억제(B-1) — 섹션별 독립 생성이라 같은 컨셉·표현이 매 절 되풀이되는 문제 방지.
+    sys.push_str(
+        " 중요: 세계관·설정·인물의 능력처럼 앞에서 이미 설명한 내용은 \
+         다시 설명하지 말고 새로운 사건 전개에 집중하세요. \
+         아래 '지금까지의 줄거리'·'직전 단락'과 같은 문장·표현·문장 끝맺음을 반복하지 말고, \
+         상투적 동작(입술 깨물기·눈을 질끈 감기 등)과 같은 단어의 잦은 반복을 피해 어휘를 다양하게 쓰세요. \
+         용어에 영어를 괄호로 병기하지 마세요(한국어로만).",
+    );
 
     let mut u = String::new();
     if !i.synopsis.trim().is_empty() {
@@ -1441,17 +1494,46 @@ mod tests {
 
     #[test]
     fn quality_check_rules() {
-        // 정상(긴 본문 + brief 키워드 포함)
-        let body = "서린은 폭풍우 속에서 등대를 지켰다. ".repeat(80);
-        assert_eq!(quality_check(&body, "서린 등대", "", 2000), None);
+        // 정상(다양한 문장 + brief 키워드 포함 — 반복 없음)
+        let body = "서린은 절벽 위 등대로 천천히 올라갔다. 파도가 검은 바위를 거세게 두드렸다. \
+            낡은 나무 계단이 발밑에서 삐걱거렸다. 희미한 등불이 바람에 흔들리고 있었다. \
+            차가운 새벽 공기가 뺨을 스치고 지나갔다. 그는 멀리 잿빛 수평선을 오래 바라보았다. \
+            짙은 안개가 서서히 걷히기 시작했다. 갈매기 한 마리가 길게 울며 날아올랐다. \
+            녹슨 철문이 무겁게 열리며 소리를 냈다. 방 안에는 오래된 종이 냄새가 가득했다.";
+        assert_eq!(quality_check(body, "서린 등대", "", 300), None);
         // 길이 부족
         assert_eq!(quality_check("짧다", "서린", "", 2000), Some("길이 부족"));
         // 주제 이탈(brief 키워드 미반영)
         let off = "전혀 다른 이야기. ".repeat(60);
         assert_eq!(quality_check(&off, "용가리트랜스포머", "", 200), Some("주제 이탈(brief 키워드 미반영)"));
-        // 직전 절과 중복 과다(동일 문장 3개+; 길이 체크 통과하도록 충분히 길게)
+        // 직전 절과 중복 과다(동일 문장 3개+)
         let dupe = "서린은 등대를 지켰다 매우 길게도 그렇게 적었다.\n".repeat(10);
         assert_eq!(quality_check(&dupe, "서린", &dupe, 200), Some("직전 절과 중복 과다"));
+        // ④ 절 내 자기 반복(같은 12자+ 문장이 절 안에서 2회+)
+        let selfrep = "이 문장은 충분히 길어서 열두 자가 넘는 문장이다.\n".repeat(8);
+        assert_eq!(quality_check(&selfrep, "문장", "", 200), Some("절 내 문장 반복"));
+        // ⑤ 표현 반복 과다(같은 3어절이 5회+; 문장은 서로 달라 ④는 피함)
+        let mut phrase = String::new();
+        for n in 0..6 {
+            phrase.push_str(&format!("그는 빠르게 앞으로 달려서 멀리 도망쳤다 그리고 {n}번 크게 외쳤다. "));
+        }
+        assert_eq!(quality_check(&phrase, "도망쳤다", "", 200), Some("표현 반복 과다"));
+    }
+
+    #[test]
+    fn cross_section_repetition_detected() {
+        use std::collections::HashSet;
+        let prior: HashSet<String> = ["민준은 입술을 깨물며 깊은 생각에 잠겼다 정말로",
+            "이것은 마법이 아니라 물리 법칙의 계산이었다 분명히",
+            "거대한 에너지가 주변 공간을 가득 메우고 있었다 역시"]
+            .iter().map(|s| s.to_string()).collect();
+        // 새 본문이 앞선 절 문장 3개를 그대로 반복 → 3 이상
+        let content = "민준은 입술을 깨물며 깊은 생각에 잠겼다 정말로. 새로운 전개. \
+            이것은 마법이 아니라 물리 법칙의 계산이었다 분명히. 또 다른 전개. \
+            거대한 에너지가 주변 공간을 가득 메우고 있었다 역시.";
+        assert_eq!(repeated_against_prior(content, &prior), 3);
+        // 겹치지 않으면 0
+        assert_eq!(repeated_against_prior("완전히 새로운 문장들로만 이루어진 본문이다.", &prior), 0);
     }
 
     #[test]
@@ -1484,6 +1566,9 @@ mod tests {
         assert!(sys.contains("3인칭"));
         assert!(user.contains("서린과 노아의 첫 대화"));
         assert!(user.contains("2000자"));
+        // B-1 반복 억제 지시 포함
+        assert!(sys.contains("다시 설명하지 말고") && sys.contains("어휘를 다양하게"));
+        assert!(sys.contains("영어를 괄호로 병기하지"));
     }
 
     #[test]
@@ -1560,5 +1645,16 @@ mod tests {
         assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
         assert!(user.contains("작가의 추가 지시"), "유저 프롬프트에 지시 블록");
         assert!(user.contains("대사를 줄이고 묘사 위주로"));
+    }
+
+    #[test]
+    fn build_review_prompt_targets_repetition_and_glossing() {
+        // B-4: 퇴고 관점에 재설명·반복 제거·어휘 다양화·영어 병기 정리가 명시되는지.
+        let (sys, _) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "", canon_cap: 0,
+        });
+        assert!(sys.contains("재설명") && sys.contains("어휘") && sys.contains("영어 병기"));
     }
 }
