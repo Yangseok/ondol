@@ -17,6 +17,9 @@
   {% if node.status == "stale" %}
   <div class="np-warn">⚠️ 앞 절 수정의 영향으로 <b>재검토(stale)</b> 상태입니다. 내용은 보존돼 있으며, 필요하면 재생성하거나 그대로 두고 승인하세요.</div>
   {% endif %}
+  {% if review_error %}
+  <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>마지막 AI 퇴고가 적용되지 않았습니다</b> — 원문은 그대로 보존됐습니다.<br><span class="desc" style="font-size:12px">사유: {{ review_error }}</span><br><span class="desc" style="font-size:12px">모델이 형식을 어겨 여러 버전을 출력하면 발행본 보호를 위해 자동 거부됩니다. 다시 시도하거나, 퇴고 모델을 비추론(instruct) 모델/외부 API로 바꾸면 안정적입니다.</span></div>
+  {% endif %}
   {% if node.status == "reviewed" %}
   <div class="np-warn" style="border-color:#86efac;background:#f0fdf4">🔍 <b>AI 퇴고본</b>입니다. 아래 <b>버전 기록</b>의 ‘퇴고’ 메모에서 무엇을 고쳤는지 확인하세요. 마음에 들면 <b>✓ 승인</b>, 원본으로 되돌리려면 이전 버전의 <b>되돌리기</b>.</div>
   {% endif %}

@@ -615,12 +615,13 @@ async fn process_review(
     node_id: i64,
     directive: &str,
 ) -> anyhow::Result<()> {
-    let (title, content, summary, order_index): (String, String, String, i64) = sqlx::query_as(
-        "SELECT title, content, summary, order_index FROM book_nodes WHERE id=$1",
-    )
-    .bind(node_id)
-    .fetch_one(&state.pool)
-    .await?;
+    let (title, content, summary, order_index, target_chars): (String, String, String, i64, i64) =
+        sqlx::query_as(
+            "SELECT title, content, summary, order_index, target_chars FROM book_nodes WHERE id=$1",
+        )
+        .bind(node_id)
+        .fetch_one(&state.pool)
+        .await?;
     if content.trim().is_empty() {
         anyhow::bail!("퇴고할 본문이 비어 있음");
     }
@@ -676,6 +677,7 @@ async fn process_review(
         content: &content,
         directive,
         canon_cap: budget.canon_cap,
+        target_chars,
     };
     let (system, user) = build_review_prompt(&input);
     // 구조화 출력으로 {revised, note}를 강제 → 추론형 모델이 머리말·여러 버전·제목을 본문에
@@ -685,21 +687,53 @@ async fn process_review(
         "properties": {"revised": {"type": "string"}, "note": {"type": "string"}},
         "required": ["revised"]
     });
-    let raw = editor
-        .generate_json(&system, &user, cfg.output_tokens.clamp(500, 8192) as u32, schema)
-        .await?;
-    let (revised, note) = parse_review(&raw);
-    // 안전망: 모델이 형식을 어겨도 본문에 새어든 머리말·제목·헤딩·여러 버전 라인을 제거.
-    let revised = sanitize_review_body(&revised);
+    let out_tokens = cfg.output_tokens.clamp(500, 8192) as u32;
+    // 한 번의 (system,user) 호출 → 파싱·정화한 (본문, 메모)을 돌려주는 헬퍼.
+    let run = |sys: String, usr: String| {
+        let editor = &editor;
+        let schema = schema.clone();
+        async move {
+            let raw = editor.generate_json(&sys, &usr, out_tokens, schema).await?;
+            let (body, note) = parse_review(&raw);
+            // 안전망: 형식을 어겨 새어든 머리말·제목·헤딩·여러 버전 라인을 제거.
+            anyhow::Ok((sanitize_review_body(&body).trim().to_string(), note))
+        }
+    };
+
+    let orig_len = content.chars().count() as i64;
+    // 목표 분량(미지정이면 원문 길이 기준). 결과가 이 분량의 70% 미만이면 "충분치 않음"으로 본다.
+    let want = if target_chars > 0 { target_chars } else { orig_len };
+
+    // ① 풍부한 컨텍스트 프롬프트로 1차 시도.
+    let (mut revised, mut note) = run(system, user).await?;
+    // ② 부족(빈 결과/과소 분량)하면 — 추론형 모델이 큰 프롬프트에서 JSON을 무시하고
+    //    여러 버전 채팅을 뱉어 한 토막만 남는 경우 — 컨텍스트를 걷어낸 '최소 프롬프트'로 1회 재시도.
+    //    (작은 프롬프트에선 같은 모델도 스키마를 잘 지킨다는 점을 이용.)
+    if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
+        let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, target_chars);
+        if let Ok((r2, n2)) = run(msys, muser).await {
+            eprintln!(
+                "[book] 퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
+                revised.chars().count(),
+                r2.chars().count()
+            );
+            // 더 긴(=덜 축약된) 결과를 채택.
+            if r2.chars().count() > revised.chars().count() {
+                revised = r2;
+                if !n2.trim().is_empty() {
+                    note = n2;
+                }
+            }
+        }
+    }
     let revised = revised.trim();
     if revised.is_empty() {
-        anyhow::bail!("빈 퇴고 결과");
+        anyhow::bail!("빈 퇴고 결과(모델이 형식을 지키지 않음)");
     }
     // 과잉 삭제/오작동 가드: 결과가 원문의 40% 미만이면 거부(원문 보존 — 워커가 drafted로 복구).
-    let orig_len = content.chars().count();
-    if orig_len > 0 && revised.chars().count() < orig_len * 4 / 10 {
+    if orig_len > 0 && (revised.chars().count() as i64) < orig_len * 4 / 10 {
         anyhow::bail!(
-            "퇴고 결과가 원문의 40% 미만(과잉 삭제·오작동 의심) — 원문 보존: {} → {}자",
+            "퇴고 결과가 원문의 40% 미만(과잉 삭제·여러 버전 출력 의심) — 원문 보존: {} → {}자",
             orig_len,
             revised.chars().count()
         );
@@ -1162,6 +1196,8 @@ pub struct ReviewInput<'a> {
     pub directive: &'a str,
     /// 캐논 주입 글자 상한(0=무제한, §7).
     pub canon_cap: usize,
+    /// 절당 목표 글자수(0=미지정). 퇴고 결과가 이 분량에 맞도록 유도(요약·축소 방지).
+    pub target_chars: i64,
 }
 
 /// 퇴고 (system, user) 프롬프트. 4관점: 일관성·연속성/반복·군더더기/캐릭터/문체.
@@ -1175,8 +1211,17 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
              같은 단어·문장·상투적 동작(입술 깨물기 등)의 잦은 반복을 줄임 \
          (3) 캐릭터 말투·성격 일관성 \
          (4) 문체·가독성 — 단조로운 어휘·문장 끝맺음을 다양화하고, 용어의 영어 병기('법칙(Law)' 등)는 한국어로 정리. \
-         새로운 설정을 창작하지 말고, 분량은 원문과 비슷하게 유지하세요."
+         새로운 설정을 창작하지 말고, 내용을 요약·축약하지 마세요."
     );
+    if i.target_chars > 0 {
+        // 절당 목표 분량을 명시 → 추론형 모델이 본문을 짧게 압축/요약해 버리는 것을 막는다.
+        sys.push_str(&format!(
+            " 분량은 원문과 비슷하되 최소 약 {}자 이상을 유지하세요(짧게 줄이지 말 것).",
+            i.target_chars
+        ));
+    } else {
+        sys.push_str(" 분량은 원문과 비슷하게 유지하세요.");
+    }
     if !i.pov.trim().is_empty() {
         sys.push_str(&format!(" 서술 시점: {}.", i.pov.trim()));
     }
@@ -1242,6 +1287,38 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
         if i.directive.trim().is_empty() { "" } else { "과 작가 지시" }
     ));
     (sys, u)
+}
+
+/// 퇴고 재시도용 '최소' 프롬프트 — 컨텍스트(캐논·요약·앞뒤 절)를 모두 걷어내고 본문만 준다.
+/// 추론형 모델은 프롬프트가 작을수록 JSON 스키마를 잘 지키므로, 큰 프롬프트에서 여러 버전
+/// 채팅으로 망가질 때의 구제책이다(분량은 목표/원문 기준 유지 요구).
+pub fn build_review_prompt_minimal(
+    title: &str,
+    content: &str,
+    directive: &str,
+    target_chars: i64,
+) -> (String, String) {
+    let len_req = if target_chars > 0 {
+        format!("최소 약 {}자 이상", target_chars)
+    } else {
+        "원문과 비슷한 분량".to_string()
+    };
+    let mut sys = format!(
+        "당신은 한국어 소설 퇴고 편집자입니다. 주어진 본문 하나를 다듬되 내용을 요약·축약하지 말고 \
+         반복·군더더기를 정리하고 문장을 매끄럽게 고치세요. 분량은 {len_req}을 유지하세요. \
+         반드시 아래 JSON 하나만 출력하세요(설명·코드펜스·머리말 금지): \
+         {{\"revised\":\"다듬은 본문 전체 하나\",\"note\":\"무엇을 왜 고쳤는지 한국어로\"}}. \
+         여러 버전·선택지·마크다운 제목(#)·작가에게 묻는 말은 절대 금지(고친 본문 하나만). 한국어로만."
+    );
+    if !directive.trim().is_empty() {
+        sys.push_str(&format!(" 작가의 지시를 최우선 반영: 「{}」.", directive.trim()));
+    }
+    let user = format!(
+        "[퇴고할 절: {}]\n--- 본문 시작 ---\n{}\n--- 본문 끝 ---\n\n이 본문 하나만 다듬어 revised에 전부 담아라.",
+        title.trim(),
+        content.trim()
+    );
+    (sys, user)
 }
 
 /// 텍스트에서 JSON 본문만 추출(코드펜스·앞뒤 잡음 제거). 첫 '{'~마지막 '}'.
@@ -1832,6 +1909,7 @@ mod tests {
             content: "퇴고할 초고 본문",
             directive: "",
             canon_cap: 0,
+            target_chars: 2000,
         });
         assert!(sys.contains("퇴고") && sys.contains("일관성"));
         assert!(user.contains("주인공 이름은 서린"), "캐논 포함");
@@ -1843,7 +1921,7 @@ mod tests {
         let (sys, user) = build_review_prompt(&ReviewInput {
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
             canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
-            content: "초고", directive: "대사를 줄이고 묘사 위주로", canon_cap: 0,
+            content: "초고", directive: "대사를 줄이고 묘사 위주로", canon_cap: 0, target_chars: 0,
         });
         assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
         assert!(user.contains("작가의 추가 지시"), "유저 프롬프트에 지시 블록");
@@ -1856,8 +1934,32 @@ mod tests {
         let (sys, _) = build_review_prompt(&ReviewInput {
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
             canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
-            content: "초고", directive: "", canon_cap: 0,
+            content: "초고", directive: "", canon_cap: 0, target_chars: 0,
         });
         assert!(sys.contains("재설명") && sys.contains("어휘") && sys.contains("영어 병기"));
+    }
+
+    #[test]
+    fn build_review_prompt_states_target_length() {
+        // 목표 글자수가 있으면 프롬프트가 "최소 약 N자 이상"을 명시(축약 방지).
+        let (sys, _) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "", canon_cap: 0, target_chars: 2000,
+        });
+        assert!(sys.contains("2000자"), "목표 글자수 명시: {sys}");
+        assert!(sys.contains("요약·축약하지"), "요약 금지 명시");
+    }
+
+    #[test]
+    fn review_minimal_prompt_is_compact_and_keeps_directive() {
+        // 최소 프롬프트: 컨텍스트 없이 본문만, 목표 분량·작가 지시·여러 버전 금지를 담는다.
+        let (sys, user) = build_review_prompt_minimal("3절", "다듬을 본문입니다", "긴장감 ↑", 1500);
+        assert!(sys.contains("1500자"), "목표 분량 포함");
+        assert!(sys.contains("여러 버전") && sys.contains("선택지"), "여러 버전/선택지 금지 포함");
+        assert!(sys.contains("긴장감 ↑"), "작가 지시 반영");
+        assert!(user.contains("다듬을 본문입니다"), "본문 포함");
+        // 컨텍스트(캐논·요약 라벨)가 없어 풍부 프롬프트보다 짧다.
+        assert!(!user.contains("절대 지켜야 할 설정"), "컨텍스트 미포함");
     }
 }

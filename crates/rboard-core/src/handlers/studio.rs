@@ -1931,11 +1931,23 @@ pub async fn node_panel(
     .bind(nid)
     .fetch_all(&state.pool)
     .await?;
+    // 가장 최근 퇴고 잡이 실패(failed)로 끝났으면 모달에 사유 노출 → 백그라운드 실패가 묻히지
+    // 않게. (이후 성공한 퇴고가 있으면 최신 잡이 done이라 표시 안 됨 = 잔상 방지.)
+    let review_error: Option<String> = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT status, last_error FROM book_jobs WHERE node_id=$1 AND kind='review'
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(nid)
+    .fetch_optional(&state.pool)
+    .await?
+    .filter(|(st, _)| st == "failed")
+    .and_then(|(_, err)| err);
     // csrf_token이 필요해 page_context를 재사용(나머지 컨텍스트는 fragment에서 미사용).
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("node", &node);
     ctx.insert("revs", &revs);
+    ctx.insert("review_error", &review_error);
     Ok(render(&state, "studio/node_panel.html", &ctx)?.into_response())
 }
 
