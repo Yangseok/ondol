@@ -363,6 +363,9 @@ async fn write_post_idempotent_and_attributed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn order_create_idempotent_and_decrements_stock() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 공유 테스트 DB(D-044)에 다른 테스트가 남긴 배송비 설정에 영향받지 않도록 명시 초기화.
+    app.set_setting("shop_ship_fee", "0").await;
+    app.set_setting("shop_free_ship_threshold", "0").await;
     let buyer = app.register().await;
     let uid = app.user_id(&buyer.username).await;
     let pid = app.create_product(10000, 5).await;
