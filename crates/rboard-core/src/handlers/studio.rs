@@ -688,7 +688,7 @@ pub async fn outline_generate(
         return Ok(Redirect::to("/studio"));
     }
     let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
     if !writer.is_enabled() {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
     }
@@ -1319,7 +1319,7 @@ pub async fn bible_suggest(
         _ => return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response()),
     };
     let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
     if !writer.is_enabled() {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     }
@@ -1380,7 +1380,7 @@ pub async fn report_run(
 
     let report: String = {
         let cfg = load_model_config(&state, id, "planner").await?;
-        let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+        let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
         if !writer.is_enabled() {
             "⚠️ AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 지정하세요.".to_string()
         } else {
@@ -1440,7 +1440,7 @@ pub async fn plan_draft(
         return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
     }
     let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
     if !writer.is_enabled() {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     }

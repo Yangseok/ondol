@@ -361,7 +361,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     let wcfg = load_model_config(state, project_id, "writer").await?;
     let scfg = load_model_config(state, project_id, "summarizer").await?;
-    let writer = crate::ai::writer_from(&wcfg.provider, &wcfg.model, &wcfg.base_url, &wcfg.api_key_env);
+    let writer = crate::ai::writer_from(&wcfg.provider, &wcfg.model, &wcfg.base_url, &wcfg.api_key_env, wcfg.context_window);
     if !writer.is_enabled() {
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -493,7 +493,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
     // summarizer 미설정/파싱 실패 시 요약만(기존 동작) 유지하고 구조화 효과는 건너뛴다(graceful).
-    let summarizer = crate::ai::writer_from(&scfg.provider, &scfg.model, &scfg.base_url, &scfg.api_key_env);
+    let summarizer = crate::ai::writer_from(&scfg.provider, &scfg.model, &scfg.base_url, &scfg.api_key_env, scfg.context_window);
     let pp = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
         // 출력 토큰을 넉넉히(≥1000): 긴 절을 입력하면 작은 모델이 600 토큰 내에 JSON을
@@ -633,7 +633,7 @@ async fn process_review(
 
     // 퇴고도 writer 모델을 사용(별도 role을 두지 않고 단순화).
     let cfg = load_model_config(state, project_id, "writer").await?;
-    let editor = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env);
+    let editor = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
     if !editor.is_enabled() {
         anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
     }
