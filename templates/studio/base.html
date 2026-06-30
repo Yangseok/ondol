@@ -138,6 +138,16 @@
   var panelUrl = null;
   var nodePath = null;  // /studio/{id}/node/{nid} — 버전 본문 조회용
   var dirty = false;  // 모달 안에서 상태를 바꾸면(재생성/수정/승인/되돌리기) 닫을 때 목록을 새로고침해 반영
+  // 백그라운드 작업(퇴고/재생성)은 즉시 결과가 안 보이므로 토스트로 "시작됨"을 알린다.
+  function nodeToast(msg, err){
+    var t=document.createElement('div'); t.textContent=msg;
+    t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;max-width:90vw;'
+      +'background:'+(err?'#c92a2a':'#1f2430')+';color:#fff;padding:11px 16px;border-radius:9px;font-size:13px;'
+      +'line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;transition:opacity .15s';
+    document.body.appendChild(t);
+    requestAnimationFrame(function(){ t.style.opacity='1'; });
+    setTimeout(function(){ t.style.opacity='0'; setTimeout(function(){ t.remove(); }, 200); }, 4500);
+  }
   window.closeNodeModal = function(){ modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); } };
   window.openNodePanel = function(href){ openPanel(href); };
 
@@ -165,7 +175,15 @@
         if(conf && !confirm(conf)) return;
         // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
         var body = new URLSearchParams(new FormData(f));
-        try{ await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'}); dirty = true; }catch(e){}
+        try{
+          await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'});
+          dirty = true;
+          // 백그라운드 잡(퇴고·재생성)은 즉시 변화가 안 보이므로 진행 중임을 알린다.
+          if(action.indexOf('/review')>=0) nodeToast('🔍 이 절 퇴고를 시작했습니다 — 백그라운드 처리 중. 완료되면 배지가 ‘퇴고됨 ✓’으로 바뀌고, 이 창의 버전 기록에서 비교할 수 있어요.');
+          else if(action.indexOf('/regenerate')>=0) nodeToast('↻ 이 절을 다시 집필 중입니다 — 백그라운드 처리 중. 완료되면 배지가 갱신됩니다.');
+          else if(action.indexOf('/revert')>=0) nodeToast('이전 버전으로 되돌렸습니다.');
+          else if(action.indexOf('/approve')>=0) nodeToast('승인했습니다.');
+        }catch(e){ nodeToast('요청을 처리하지 못했습니다. 다시 시도해 주세요.', true); }
         await refresh();
       });
     });

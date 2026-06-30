@@ -2077,7 +2077,8 @@ pub async fn node_revision(
     Ok(axum::http::StatusCode::NOT_FOUND.into_response())
 }
 
-/// POST .../revert/{rev} — 지정 버전으로 되돌리기(새 버전으로 기록). 하류 stale.
+/// POST .../revert/{rev} — 지정 버전으로 되돌리기(새 버전으로 기록).
+/// 되돌리기는 '복원'이므로 하류를 stale로 만들지 않고, 직전 변경으로 생긴 하류 stale을 해제한다.
 pub async fn node_revert(
     State(state): State<AppState>,
     session: Session,
@@ -2101,8 +2102,16 @@ pub async fn node_revert(
                     sqlx::query("INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'human','되돌리기')")
                         .bind(nid).bind(&content).bind(&summary)
                         .execute(&state.pool).await?;
+                    // 복원이므로 하류를 stale로 만들지 않고, 앞선 변경으로 생긴 하류 stale을 해제(→drafted).
                     if let Some(oi) = node_order(&state, id, nid).await? {
-                        mark_downstream_stale(&state.pool, id, oi).await?;
+                        sqlx::query(
+                            "UPDATE book_nodes SET status='drafted'
+                             WHERE project_id=$1 AND order_index>$2 AND kind='section' AND status='stale'",
+                        )
+                        .bind(id)
+                        .bind(oi)
+                        .execute(&state.pool)
+                        .await?;
                     }
                 }
             }

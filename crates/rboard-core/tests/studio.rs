@@ -307,6 +307,9 @@ async fn node_review_edit_stale_approve_revert() {
     app.post_form(&admin.client, &format!("/studio/{pid}/node/{n1}/revert/{ai_rev}"), &format!("/studio/{pid}/node/{n1}"), &[]).await;
     let (rc,): (String,) = rboard_core::sqlx::query_as("SELECT content FROM book_nodes WHERE id=$1").bind(n1).fetch_one(&app.pool).await.unwrap();
     assert_eq!(rc, "원본1", "되돌리기로 옛 버전 복원");
+    // 되돌리기는 복원이므로 하류 stale을 해제해야(재검토 안 뜸).
+    let (s2b,): (String,) = rboard_core::sqlx::query_as("SELECT status FROM book_nodes WHERE id=$1").bind(ids[1]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(s2b, "drafted", "되돌리기 후 하류 stale 해제");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
