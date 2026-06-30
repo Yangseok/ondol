@@ -1258,7 +1258,8 @@ pub async fn report_run(
                 }
             }
             let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
-            match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32).await {
+            // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
+            match writer.generate(&system, &prompt, cfg.output_tokens.clamp(2000, 8192) as u32).await {
                 Ok(t) => t.trim().to_string(),
                 Err(e) => format!("분석 실패(모델 호출 오류): {e}"),
             }

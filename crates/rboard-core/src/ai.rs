@@ -149,6 +149,48 @@ pub fn writer_from(provider: &str, model: &str, base_url: &str, api_key_env: &st
     }
 }
 
+/// 추론형 모델이 본문에 끼워 넣는 `<think>…</think>` 블록을 제거(여러 개·미닫힘 허용).
+fn strip_think_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find("<think>") {
+        out.push_str(&rest[..start]);
+        match rest[start..].find("</think>") {
+            Some(end) => rest = &rest[start + end + "</think>".len()..],
+            None => {
+                rest = ""; // 닫는 태그가 없으면(토큰 고갈) 이후는 통째로 버린다.
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// OpenAI 호환 응답에서 본문을 뽑되, 추론형 모델 때문에 본문이 비는 경우를 친절한 에러로.
+/// (qwen3·gemma-reasoning 등은 사고를 `reasoning`/`reasoning_content` 필드나 `<think>`에 쏟고
+///  토큰이 부족하면 `content`가 빈 채 `finish=length`로 끝난다 → 조용한 빈 결과 방지.)
+fn extract_openai_content(v: &Value) -> anyhow::Result<String> {
+    let msg = &v["choices"][0]["message"];
+    let content = strip_think_tags(msg["content"].as_str().unwrap_or(""));
+    if !content.is_empty() {
+        return Ok(content);
+    }
+    let finish = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
+    let has_reasoning = msg["reasoning"].as_str().is_some_and(|s| !s.trim().is_empty())
+        || msg["reasoning_content"].as_str().is_some_and(|s| !s.trim().is_empty());
+    if has_reasoning || finish == "length" {
+        anyhow::bail!(
+            "추론형 모델이 사고에만 토큰을 소진해 본문이 비었습니다(finish={finish}). \
+             모델·컨텍스트 설정에서 출력 토큰을 늘리거나(예: 8000 이상) 비추론(instruct) 모델을 쓰세요."
+        );
+    }
+    if msg["content"].is_null() && v["choices"][0].is_null() {
+        anyhow::bail!("AI 응답 형식 오류");
+    }
+    anyhow::bail!("AI 응답이 비어 있습니다(모델이 빈 본문을 반환).")
+}
+
 /// OpenAI Chat Completions 호환 — 로컬 LLM 포함.
 pub struct OpenAiCompatWriter {
     client: reqwest::Client,
@@ -193,10 +235,7 @@ impl AiWriter for OpenAiCompatWriter {
                 anyhow::bail!("AI 요청 실패({status})");
             }
             let v: Value = serde_json::from_str(&text)?;
-            let out = v["choices"][0]["message"]["content"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
-            Ok(out.trim().to_string())
+            extract_openai_content(&v)
         })
     }
     fn generate_json<'a>(
@@ -236,10 +275,12 @@ impl AiWriter for OpenAiCompatWriter {
                 return self.generate(system, user, max_tokens).await;
             }
             let v: Value = serde_json::from_str(&text)?;
-            let out = v["choices"][0]["message"]["content"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
-            Ok(out.trim().to_string())
+            // 구조화 출력도 추론형 모델이면 본문이 빌 수 있어 동일 처리(친절 에러 + <think> 제거).
+            match extract_openai_content(&v) {
+                Ok(s) => Ok(s),
+                // 빈 본문일 때만 일반 호출로 한 번 더 시도(스키마 강제가 사고를 유발하는 경우 회피).
+                Err(_) => self.generate(system, user, max_tokens).await,
+            }
         })
     }
 }
@@ -371,5 +412,32 @@ mod tests {
     async fn disabled_generate_errors() {
         let r = DisabledWriter.generate("s", "u", 100).await;
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn strip_think_removes_reasoning_blocks() {
+        assert_eq!(strip_think_tags("<think>속으로 고민</think>실제 답"), "실제 답");
+        assert_eq!(strip_think_tags("앞<think>x</think>뒤"), "앞뒤");
+        // 닫는 태그 없으면(토큰 고갈) 이후는 버린다.
+        assert_eq!(strip_think_tags("정답<think>미완성 사고"), "정답");
+        assert_eq!(strip_think_tags("그냥 본문"), "그냥 본문");
+    }
+
+    #[test]
+    fn extract_content_handles_reasoning_starvation() {
+        // 정상: content 추출.
+        let ok = json!({"choices":[{"finish_reason":"stop","message":{"content":"답변"}}]});
+        assert_eq!(extract_openai_content(&ok).unwrap(), "답변");
+
+        // 추론형 모델이 reasoning만 채우고 content가 빈 경우 → 친절한 에러(빈 문자열 아님).
+        let starved = json!({"choices":[{"finish_reason":"length",
+            "message":{"content":"","reasoning":"길게 생각만 함..."}}]});
+        let err = extract_openai_content(&starved).unwrap_err().to_string();
+        assert!(err.contains("추론형") && err.contains("출력 토큰"), "안내 메시지: {err}");
+
+        // <think>만 있고 본문이 없으면 빈 결과로 보고 에러.
+        let only_think = json!({"choices":[{"finish_reason":"stop",
+            "message":{"content":"<think>사고</think>"}}]});
+        assert!(extract_openai_content(&only_think).is_err());
     }
 }
