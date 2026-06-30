@@ -672,6 +672,15 @@ pub struct OutlineGenForm {
 
 /// POST /studio/{id}/outline/generate — 기획으로 목차 트리를 AI 생성(기존 목차 교체).
 /// 장수·장당 절수·절당 글자수를 지정할 수 있고, 비우면 분량 기준 자동.
+/// 저작 스튜디오 배정 프리셋(빈 모델/미배정이면 None) — 동기 핸들러의 graceful 처리용. D-071.
+async fn studio_preset_opt(state: &AppState) -> Option<crate::ai::Preset> {
+    crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "studio")
+        .await
+        .ok()
+        .flatten()
+        .filter(|p| !p.model.trim().is_empty())
+}
+
 pub async fn outline_generate(
     State(state): State<AppState>,
     session: Session,
@@ -687,11 +696,10 @@ pub async fn outline_generate(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio"));
     }
-    let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
-    if !writer.is_enabled() {
+    let Some(preset) = studio_preset_opt(&state).await else {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
-    }
+    };
+    let writer = crate::ai::writer_from_preset(&preset);
     // 절당 글자수(기본 2000) → 절 수·장 수 제약 문구를 동적으로 구성.
     let chars_per = form.chars_per.filter(|n| *n > 0).unwrap_or(2000).clamp(300, 20000);
     let ch_opt = form.chapters.filter(|n| *n > 0).map(|n| n.min(100));
@@ -756,7 +764,7 @@ pub async fn outline_generate(
         "required": ["chapters"]
     });
     let text = match writer
-        .generate_json(&system, &prompt, cfg.output_tokens.clamp(500, 8192) as u32, schema)
+        .generate_json(&system, &prompt, preset.max_tokens(), schema)
         .await
     {
         Ok(t) => t,
@@ -1318,11 +1326,10 @@ pub async fn bible_suggest(
         "canon" => sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
         _ => return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response()),
     };
-    let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
-    if !writer.is_enabled() {
+    let Some(preset) = studio_preset_opt(&state).await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
-    }
+    };
+    let writer = crate::ai::writer_from_preset(&preset);
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     let ctx = crate::book::SuggestCtx {
         kind_label,
@@ -1336,7 +1343,7 @@ pub async fn bible_suggest(
         directive: form.directive.trim(),
     };
     let (system, prompt) = crate::book::build_suggest_prompt(target, &ctx);
-    match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
+    match writer.generate(&system, &prompt, preset.max_tokens()).await {
         Ok(text) => {
             // 모델이 {"items":[...]} 또는 배열만 줄 수 있어 둘 다 수용.
             let v: serde_json::Value = serde_json::from_str(extract_json(&text)).unwrap_or(serde_json::Value::Null);
@@ -1378,12 +1385,10 @@ pub async fn report_run(
     let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
     if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
 
-    let report: String = {
-        let cfg = load_model_config(&state, id, "planner").await?;
-        let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
-        if !writer.is_enabled() {
-            "⚠️ AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 지정하세요.".to_string()
-        } else {
+    let report: String = match studio_preset_opt(&state).await {
+        None => "⚠️ AI 모델이 배정되지 않았습니다. 관리자 ▸ AI 모델 관리에서 배정하세요.".to_string(),
+        Some(preset) => {
+            let writer = crate::ai::writer_from_preset(&preset);
             let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
             let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
@@ -1404,7 +1409,7 @@ pub async fn report_run(
             }
             let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
             // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
-            match writer.generate(&system, &prompt, cfg.output_tokens.clamp(2000, 8192) as u32).await {
+            match writer.generate(&system, &prompt, preset.max_tokens()).await {
                 Ok(t) => t.trim().to_string(),
                 Err(e) => format!("분석 실패(모델 호출 오류): {e}"),
             }
@@ -1439,17 +1444,16 @@ pub async fn plan_draft(
     if !can_access(project.created_by, &user) {
         return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
     }
-    let cfg = load_model_config(&state, id, "planner").await?;
-    let writer = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
-    if !writer.is_enabled() {
+    let Some(preset) = studio_preset_opt(&state).await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
-    }
+    };
+    let writer = crate::ai::writer_from_preset(&preset);
     let kind = if form.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 시드(아이디어)는 별도 입력. 비어 있으면 기존 시놉시스를 씨앗으로 사용.
     let seed = if form.seed.trim().is_empty() { form.synopsis.trim() } else { form.seed.trim() };
     let (system, prompt) =
         crate::book::build_plan_prompt(kind, form.title.trim(), form.genre.trim(), seed);
-    match writer.generate(&system, &prompt, cfg.output_tokens.clamp(500, 4096) as u32).await {
+    match writer.generate(&system, &prompt, preset.max_tokens()).await {
         Ok(text) => {
             #[derive(Deserialize, Default, Serialize)]
             struct Draft {

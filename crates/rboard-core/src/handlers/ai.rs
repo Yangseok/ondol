@@ -175,12 +175,17 @@ pub async fn assist(
     if !user.is_admin {
         return Ok(err(StatusCode::FORBIDDEN, "AI 보조는 관리자만 사용할 수 있습니다."));
     }
-    if !state.ai.is_enabled() {
+    // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용(없으면 .env 폴백 → 그래도 없으면 비활성).
+    let writer = crate::ai::resolve_writer(&state.pool, &state.config.app_secret, "admin_assist")
+        .await
+        .ok()
+        .flatten();
+    let Some(writer) = writer.filter(|w| w.is_enabled()) else {
         return Ok(err(
             StatusCode::SERVICE_UNAVAILABLE,
-            "AI 보조가 설정되지 않았습니다. 관리자에게 문의하세요.",
+            "AI 보조가 설정되지 않았습니다. 관리자 ▸ AI 모델 관리에서 배정하세요.",
         ));
-    }
+    };
     if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
         return Ok(err(StatusCode::BAD_REQUEST, "내용 또는 지시를 입력하세요."));
     }
@@ -189,10 +194,10 @@ pub async fn assist(
     }
     // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
     let result = if form.task == "synthesize" && form.context.chars().count() > 6000 {
-        synthesize_long(&state, &form).await
+        synthesize_long(&writer, &form).await
     } else {
         let (system, prompt) = build_prompt(&form);
-        state.ai.generate(&system, &prompt, effective_max_tokens(&form)).await
+        writer.generate(&system, &prompt, effective_max_tokens(&form)).await
     };
     match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
@@ -205,7 +210,10 @@ pub async fn assist(
 
 /// 2단계 reduce: 요약 블록([1]...[2]...)을 글자수 예산으로 그룹핑 → 그룹별 중간 합성 →
 /// 그 결과들을 최종 합성. 입력이 토큰 한도를 넘어도 안정적으로 묶는다(요청 1회로 과금).
-async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<String> {
+async fn synthesize_long(
+    writer: &std::sync::Arc<dyn crate::ai::AiWriter>,
+    form: &AssistForm,
+) -> anyhow::Result<String> {
     const BUDGET: usize = 5000;
     let blocks: Vec<&str> = form
         .context
@@ -233,7 +241,7 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
     let mut partials = Vec::new();
     for g in &groups {
         let p = format!("다음 내용들을 핵심을 빠짐없이 살려 하나의 단락으로 묶어줘.\n\n---\n{g}");
-        partials.push(state.ai.generate(&system, &p, 1500).await?);
+        partials.push(writer.generate(&system, &p, 1500).await?);
     }
     // 최종 합성(프리셋/지시 반영) — 길이 프리셋으로 토큰 상한을 결정해 긴 글 잘림 방지.
     let joined = partials.join("\n\n");
@@ -246,7 +254,7 @@ async fn synthesize_long(state: &AppState, form: &AssistForm) -> anyhow::Result<
         max_tokens: form.max_tokens,
     };
     let (sys2, prompt2) = build_prompt(&final_form);
-    state.ai.generate(&sys2, &prompt2, effective_max_tokens(form)).await
+    writer.generate(&sys2, &prompt2, effective_max_tokens(form)).await
 }
 
 // ── 묶음 작성기 /admin/compose (D-064 Step 1) ──────────────────────

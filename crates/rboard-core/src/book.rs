@@ -4,7 +4,6 @@
 //! 컨텍스트는 원문이 아니라 **캐논(불변 원문) + 롤링 요약 + 직전 꼬리 + brief**로 조립해
 //! 책이 길어도 입력 토큰을 일정하게 유지한다(일관성 §3.5/§6).
 
-use crate::handlers::studio::load_model_config;
 use crate::AppState;
 
 /// 집필 진행 이벤트 — 연결된 outline 화면에 WebSocket으로 푸시한다(D-070).
@@ -343,6 +342,15 @@ async fn fetch_bible(
 }
 
 /// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
+/// 저작 스튜디오에 배정된 단일 모델 프리셋(목차·본문·요약·퇴고 공용). 배정/폴백 없으면 에러. D-071.
+pub(crate) async fn studio_preset(state: &AppState) -> anyhow::Result<crate::ai::Preset> {
+    crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "studio")
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!("AI 저작 스튜디오 모델이 배정되지 않았습니다(관리자 ▸ AI 모델 관리에서 배정하세요)")
+        })
+}
+
 async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
     let node: (String, String, i64, i64) = sqlx::query_as(
         "SELECT title, brief, target_chars, order_index FROM book_nodes WHERE id=$1",
@@ -359,9 +367,9 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .await?;
     let (kind, tone, pov, synopsis, _ptitle) = project;
 
-    let wcfg = load_model_config(state, project_id, "writer").await?;
-    let scfg = load_model_config(state, project_id, "summarizer").await?;
-    let writer = crate::ai::writer_from(&wcfg.provider, &wcfg.model, &wcfg.base_url, &wcfg.api_key_env, wcfg.context_window);
+    // D-071: 저작 스튜디오는 단일 배정 모델로 목차·본문·요약을 모두 호출.
+    let preset = studio_preset(state).await?;
+    let writer = crate::ai::writer_from_preset(&preset);
     if !writer.is_enabled() {
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -393,7 +401,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .fetch_all(&state.pool)
     .await?;
     // 토큰 예산을 모델 컨텍스트 크기에 맞춰 자동 분배(§7) — 작은 모델에서 입력 폭주 방지.
-    let budget = budget_for(wcfg.context_window);
+    let budget = budget_for(preset.context_window);
     let rolling = join_budget(&summaries, budget.summary_budget);
     // 키워드 RAG(§6): brief 키워드로 과거 완료 절 중 '관련 절' 요약 K개를 점수순으로.
     // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
@@ -429,7 +437,8 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         canon_cap: budget.canon_cap,
     };
     let (system, user) = build_section_prompt(&input);
-    let out_tokens = wcfg.output_tokens.clamp(500, 8192) as u32;
+    // D-071: 캡 제거 — 유저가 설정한 출력 토큰을 그대로(limit_output 꺼졌으면 writer가 생략).
+    let out_tokens = preset.max_tokens();
     let mut content = writer.generate(&system, &user, out_tokens).await?.trim().to_string();
     if content.is_empty() {
         anyhow::bail!("빈 본문이 생성됨");
@@ -492,13 +501,12 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     let cc = content.chars().count() as i64;
 
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
-    // summarizer 미설정/파싱 실패 시 요약만(기존 동작) 유지하고 구조화 효과는 건너뛴다(graceful).
-    let summarizer = crate::ai::writer_from(&scfg.provider, &scfg.model, &scfg.base_url, &scfg.api_key_env, scfg.context_window);
+    // D-071: 단일 studio 모델을 요약에도 사용(같은 프리셋). 파싱 실패 시 요약만 유지(graceful).
+    let summarizer = crate::ai::writer_from_preset(&preset);
     let pp = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
-        // 출력 토큰을 넉넉히(≥1000): 긴 절을 입력하면 작은 모델이 600 토큰 내에 JSON을
-        // 다 못 내고 빈 응답(finish=length)을 주는 일이 있어 요약·캐논이 통째로 누락됐다.
-        let pp_tokens = scfg.output_tokens.clamp(1000, 4096) as u32;
+        // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
+        let pp_tokens = preset.max_tokens().max(1000);
         // 구조화 출력으로 스키마(요약+캐논+회수+모순, 문자열 배열)를 강제 → 추론형 모델이
         // 영어/다른 스키마/JSON 덩어리로 답하는 것을 막는다. 미지원 백엔드는 일반 호출 폴백.
         let pp_schema = serde_json::json!({
@@ -586,16 +594,19 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 }
 
 /// 절 요약(없으면 본문)을 임베딩해 book_embeddings에 upsert. pgvector/embedder 미설정 시 no-op.
-async fn store_embedding(state: &AppState, project_id: i64, node_id: i64, summary: &str, content: &str) {
+async fn store_embedding(state: &AppState, _project_id: i64, node_id: i64, summary: &str, content: &str) {
     if !pgvector_ready(&state.pool).await {
         return;
     }
-    let Ok(ecfg) = load_model_config(state, project_id, "embedder").await else { return };
-    if ecfg.model.trim().is_empty() {
+    let Ok(Some(ep)) = crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder").await
+    else {
+        return;
+    };
+    if ep.model.trim().is_empty() {
         return;
     }
     let text = if summary.trim().is_empty() { content } else { summary };
-    if let Some(v) = crate::ai::embed(&ecfg.base_url, &ecfg.model, &ecfg.api_key_env, text).await {
+    if let Some(v) = crate::ai::embed(&ep.base_url, &ep.model, &ep.api_key, text).await {
         let lit = format!("[{}]", v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(","));
         let _ = sqlx::query(&format!(
             "INSERT INTO book_embeddings (node_id, embedding) VALUES ($1, '{lit}'::vector)
@@ -631,9 +642,9 @@ async fn process_review(
             .fetch_one(&state.pool)
             .await?;
 
-    // 퇴고도 writer 모델을 사용(별도 role을 두지 않고 단순화).
-    let cfg = load_model_config(state, project_id, "writer").await?;
-    let editor = crate::ai::writer_from(&cfg.provider, &cfg.model, &cfg.base_url, &cfg.api_key_env, cfg.context_window);
+    // D-071: 퇴고도 단일 studio 모델 사용.
+    let preset = studio_preset(state).await?;
+    let editor = crate::ai::writer_from_preset(&preset);
     if !editor.is_enabled() {
         anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -650,7 +661,7 @@ async fn process_review(
     .bind(project_id)
     .fetch_all(&state.pool)
     .await?;
-    let budget = budget_for(cfg.context_window);
+    let budget = budget_for(preset.context_window);
     let outline = join_budget(&summaries, budget.summary_budget);
     let prev: Option<String> = sqlx::query_scalar(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index<$2 AND content<>'' ORDER BY order_index DESC LIMIT 1",
@@ -687,7 +698,7 @@ async fn process_review(
         "properties": {"revised": {"type": "string"}, "note": {"type": "string"}},
         "required": ["revised"]
     });
-    let out_tokens = cfg.output_tokens.clamp(500, 8192) as u32;
+    let out_tokens = preset.max_tokens(); // D-071: 캡 제거(유저값), limit_output 꺼지면 writer가 생략
     // 한 번의 (system,user) 호출 → 파싱·정화한 (본문, 메모)을 돌려주는 헬퍼.
     let run = |sys: String, usr: String| {
         let editor = &editor;
@@ -1057,12 +1068,13 @@ async fn rag_related(
     if kws.is_empty() {
         return Ok(Vec::new());
     }
-    // 1차: 임베딩 RAG(pgvector + embedder 설정 있을 때). 실패하면 키워드로 폴백.
+    // 1차: 임베딩 RAG(pgvector + embedder 배정 있을 때). 실패하면 키워드로 폴백.
     if pgvector_ready(&state.pool).await {
-        if let Ok(ecfg) = load_model_config(state, project_id, "embedder").await {
-            if !ecfg.model.trim().is_empty() {
-                if let Some(qvec) =
-                    crate::ai::embed(&ecfg.base_url, &ecfg.model, &ecfg.api_key_env, brief).await
+        if let Ok(Some(ep)) =
+            crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder").await
+        {
+            if !ep.model.trim().is_empty() {
+                if let Some(qvec) = crate::ai::embed(&ep.base_url, &ep.model, &ep.api_key, brief).await
                 {
                     if let Ok(rows) = vector_search(&state.pool, project_id, order_index, &qvec, k).await {
                         if !rows.is_empty() {

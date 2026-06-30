@@ -57,12 +57,12 @@ fn http_client() -> reqwest::Client {
 
 /// 텍스트 임베딩(OpenAI 호환 `/embeddings`). 임베딩 RAG(pgvector)용. 실패/미설정 시 None
 /// → 호출 측은 키워드 RAG로 폴백한다. base_url은 보통 `.../v1`로 끝난다.
-pub async fn embed(base_url: &str, model: &str, api_key_env: &str, text: &str) -> Option<Vec<f32>> {
+pub async fn embed(base_url: &str, model: &str, api_key: &str, text: &str) -> Option<Vec<f32>> {
     let (base, model) = (base_url.trim(), model.trim());
     if base.is_empty() || model.is_empty() {
         return None;
     }
-    let key = std::env::var(api_key_env.trim()).unwrap_or_default();
+    let key = api_key.trim().to_string(); // D-071: 복호화된 평문 키(빈값=로컬)
     let url = format!("{}/embeddings", base.trim_end_matches('/'));
     let body = json!({ "model": model, "input": text });
     let resp = http_client()
@@ -222,11 +222,34 @@ pub async fn resolve_preset(
     .await?;
     let Some((provider, model, base_url, key_enc, context_window, limit_output, output_tokens)) = row
     else {
-        return Ok(None);
+        // 배정이 없으면 전환기 폴백으로 .env(AI_*)를 사용(6단계에서 제거 예정).
+        return Ok(preset_from_env());
     };
     // 키 복호화 실패(APP_SECRET 변경 등)는 빈 키로 폴백(로컬은 무관, 유료는 호출 시 실패로 드러남).
     let api_key = crate::crypto::decrypt(app_secret, &key_enc).unwrap_or_default();
     Ok(Some(Preset { provider, model, base_url, api_key, context_window, limit_output, output_tokens }))
+}
+
+/// 전환기 폴백: `.env`의 AI_* 설정을 Preset으로(배정 전까지 기존 동작 유지). 아무 것도 없으면 None.
+/// D-071 6단계에서 제거 예정.
+fn preset_from_env() -> Option<Preset> {
+    let provider = env_nonempty("AI_PROVIDER", "").to_lowercase();
+    let model = std::env::var("AI_MODEL").unwrap_or_default().trim().to_string();
+    let base_url = std::env::var("AI_BASE_URL").unwrap_or_default().trim().to_string();
+    let api_key = std::env::var("AI_API_KEY").unwrap_or_default().trim().to_string();
+    if provider.is_empty() && model.is_empty() && base_url.is_empty() && api_key.is_empty() {
+        return None;
+    }
+    let provider = if provider == "anthropic" { "anthropic" } else { "openai_compat" }.to_string();
+    Some(Preset {
+        provider,
+        model,
+        base_url,
+        api_key,
+        context_window: 32000,
+        limit_output: true, // 기존 .env 동작(항상 max_tokens 전송) 보존
+        output_tokens: 4000,
+    })
 }
 
 /// 용도에 배정된 writer를 바로 생성(배정 없으면 None). 컨텍스트/토큰이 필요하면 `resolve_preset` 사용.
