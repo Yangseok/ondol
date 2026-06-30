@@ -1198,6 +1198,10 @@ async fn model_preset_save_list_and_delete() {
         .await
         .unwrap();
     assert!(body.contains(&name), "설정 화면에 프리셋 표시");
+    // 역할별 적용 셀렉트와 JS 데이터(presets_json)가 렌더되는지 — 적용 기능의 핵심.
+    assert!(body.contains("class=\"preset-pick\" data-role=\"writer\""), "writer 프리셋 셀렉트 렌더");
+    assert!(body.contains("class=\"preset-pick\" data-role=\"planner\""), "planner 프리셋 셀렉트 렌더");
+    assert!(body.contains("\"model\":\"gemma4:12b\""), "presets_json에 프리셋 데이터 포함");
 
     // 삭제
     let res = app
