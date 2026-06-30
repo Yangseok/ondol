@@ -384,6 +384,7 @@ mod tests {
             static_dir: String::new(),
             themes_dir: String::new(),
             skins_dir: String::new(),
+            app_secret: String::new(),
         }
     }
 

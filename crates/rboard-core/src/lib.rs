@@ -21,6 +21,7 @@ pub mod application;
 pub mod auth;
 pub mod ai;
 pub mod config;
+pub mod crypto;
 pub mod db;
 pub mod domain;
 pub mod entities;

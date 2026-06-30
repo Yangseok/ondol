@@ -30,6 +30,10 @@ dotenvy = "0.15"
 ammonia = "4"
 # 일관성 점검 리포트(마크다운) → HTML 렌더 (D-070). 순수 Rust, CDN 불필요.
 pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+# AI API 키를 DB에 암호화 저장(at-rest) — 키는 .env APP_SECRET에서 파생 (D-070 재설계)
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }

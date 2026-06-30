@@ -642,6 +642,25 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             output_tokens BIGINT NOT NULL DEFAULT 4000,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        -- AI 모델 프리셋 (D-071 재설계) — 관리자가 만드는 재사용 모델 묶음.
+        -- API 키는 평문이 아니라 AES-256-GCM 암호화(api_key_enc)로 저장(.env APP_SECRET로 복호화).
+        CREATE TABLE IF NOT EXISTS ai_presets (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            provider TEXT NOT NULL DEFAULT 'openai_compat', -- openai_compat | anthropic
+            model TEXT NOT NULL DEFAULT '',
+            base_url TEXT NOT NULL DEFAULT '',
+            api_key_enc TEXT NOT NULL DEFAULT '',           -- 암호화된 API 키(base64). 로컬은 빈값
+            context_window BIGINT NOT NULL DEFAULT 32000,
+            limit_output BOOLEAN NOT NULL DEFAULT false,    -- true=max_tokens 전송(유료 보호), false=생략(로컬)
+            output_tokens BIGINT NOT NULL DEFAULT 4000,     -- limit_output=true일 때만 의미
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        -- AI 용도별 프리셋 배정 (D-071) — purpose: studio | admin_assist | embedder
+        CREATE TABLE IF NOT EXISTS ai_assignments (
+            purpose TEXT PRIMARY KEY,
+            preset_id BIGINT REFERENCES ai_presets(id) ON DELETE SET NULL
+        );
         -- 픽션 캐릭터 시트
         CREATE TABLE IF NOT EXISTS book_characters (
             id BIGSERIAL PRIMARY KEY,

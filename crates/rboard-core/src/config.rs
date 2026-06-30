@@ -34,6 +34,9 @@ pub struct Config {
     pub themes_dir: String,
     /// 스킨 패키지 디렉터리 (D-066, 기본 "skins") — `<skins_dir>/<id>/templates|assets`
     pub skins_dir: String,
+    /// 앱 시크릿 (.env APP_SECRET) — AI API 키 등 민감정보 DB 암호화에 사용 (D-070 재설계).
+    /// 비어 있으면 키 암호화 기능 비활성(로컬 모델은 키가 없어 무관).
+    pub app_secret: String,
 }
 
 impl Config {
@@ -67,6 +70,7 @@ impl Config {
             static_dir: env_or("STATIC_DIR", "static"),
             themes_dir: env_or("THEMES_DIR", "themes"),
             skins_dir: env_or("SKINS_DIR", "skins"),
+            app_secret: env_or("APP_SECRET", ""),
         }
     }
 

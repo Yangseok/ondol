@@ -157,6 +157,87 @@ pub fn writer_from(
     }
 }
 
+/// 런타임 해석된 AI 모델 프리셋(API 키는 이미 복호화된 평문). 용도 배정 → 프리셋 로드 결과. D-071.
+#[derive(Clone, Debug)]
+pub struct Preset {
+    pub provider: String,
+    pub model: String,
+    pub base_url: String,
+    pub api_key: String, // 복호화된 평문(빈값=로컬, 키 불필요)
+    pub context_window: i64,
+    pub limit_output: bool,
+    pub output_tokens: i64,
+}
+
+impl Preset {
+    /// 이 프리셋이 작업에 넘길 출력 토큰 상한(limit_output일 때만 의미; 0/음수면 4096 보정).
+    pub fn max_tokens(&self) -> u32 {
+        if self.output_tokens > 0 { self.output_tokens as u32 } else { 4096 }
+    }
+}
+
+/// 프리셋 스펙으로 writer 생성. provider별 분기 + limit_output/num_ctx 반영.
+pub fn writer_from_preset(p: &Preset) -> Arc<dyn AiWriter> {
+    let key = p.api_key.trim().to_string();
+    match p.provider.trim().to_lowercase().as_str() {
+        "anthropic" => {
+            let base = if p.base_url.trim().is_empty() {
+                "https://api.anthropic.com".to_string()
+            } else {
+                p.base_url.trim().to_string()
+            };
+            let model =
+                if p.model.trim().is_empty() { "claude-sonnet-4-6".into() } else { p.model.trim().into() };
+            // Anthropic은 max_tokens 필수 → 항상 전송(AnthropicWriter가 처리).
+            Arc::new(AnthropicWriter::new(base, key, model))
+        }
+        _ => {
+            let base = if p.base_url.trim().is_empty() {
+                "http://localhost:11434/v1".to_string()
+            } else {
+                p.base_url.trim().to_string()
+            };
+            let model = if p.model.trim().is_empty() { "qwen2.5".into() } else { p.model.trim().into() };
+            Arc::new(
+                OpenAiCompatWriter::new(base, key, model)
+                    .with_context_window(p.context_window)
+                    .with_limit_output(p.limit_output),
+            )
+        }
+    }
+}
+
+/// 용도(purpose: studio|admin_assist|embedder)에 배정된 프리셋을 로드·복호화. 배정 없으면 None.
+pub async fn resolve_preset(
+    pool: &sqlx::PgPool,
+    app_secret: &str,
+    purpose: &str,
+) -> anyhow::Result<Option<Preset>> {
+    let row: Option<(String, String, String, String, i64, bool, i64)> = sqlx::query_as(
+        "SELECT p.provider, p.model, p.base_url, p.api_key_enc, p.context_window, p.limit_output, p.output_tokens
+         FROM ai_assignments a JOIN ai_presets p ON p.id = a.preset_id WHERE a.purpose = $1",
+    )
+    .bind(purpose)
+    .fetch_optional(pool)
+    .await?;
+    let Some((provider, model, base_url, key_enc, context_window, limit_output, output_tokens)) = row
+    else {
+        return Ok(None);
+    };
+    // 키 복호화 실패(APP_SECRET 변경 등)는 빈 키로 폴백(로컬은 무관, 유료는 호출 시 실패로 드러남).
+    let api_key = crate::crypto::decrypt(app_secret, &key_enc).unwrap_or_default();
+    Ok(Some(Preset { provider, model, base_url, api_key, context_window, limit_output, output_tokens }))
+}
+
+/// 용도에 배정된 writer를 바로 생성(배정 없으면 None). 컨텍스트/토큰이 필요하면 `resolve_preset` 사용.
+pub async fn resolve_writer(
+    pool: &sqlx::PgPool,
+    app_secret: &str,
+    purpose: &str,
+) -> anyhow::Result<Option<Arc<dyn AiWriter>>> {
+    Ok(resolve_preset(pool, app_secret, purpose).await?.map(|p| writer_from_preset(&p)))
+}
+
 /// 추론형 모델이 본문에 끼워 넣는 `<think>…</think>` 블록을 제거(여러 개·미닫힘 허용).
 fn strip_think_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -208,19 +289,27 @@ pub struct OpenAiCompatWriter {
     /// >0이면 Ollama `options.num_ctx`로 전송(추론형 모델이 컨텍스트 부족으로 빈 응답 내는 것 방지).
     /// Ollama 엔드포인트에만 채워진다(진짜 OpenAI는 `options`를 거부하므로).
     num_ctx: u32,
+    /// true면 `max_tokens`를 전송(유료 과금 보호), false면 생략(로컬 자유 생성 — num_ctx가 자연 한계). D-071.
+    limit_output: bool,
 }
 
 impl OpenAiCompatWriter {
     pub fn new(base_url: String, api_key: String, model: String) -> Self {
-        Self { client: http_client(), base_url, api_key, model, num_ctx: 0 }
+        // 기본 limit_output=true: 기존 동작(항상 max_tokens 전송) 보존. 프리셋 경로가 명시적으로 끈다.
+        Self { client: http_client(), base_url, api_key, model, num_ctx: 0, limit_output: true }
     }
-    /// Ollama 백엔드면 context_window를 num_ctx로 설정(과도한 VRAM 방지로 32768 상한).
+    /// Ollama 백엔드면 context_window를 num_ctx로 설정. 상한 없음 — 유저 설정(하드웨어)을 그대로 존중(D-071).
     pub fn with_context_window(mut self, context_window: i64) -> Self {
         let b = self.base_url.to_lowercase();
         let is_ollama = b.contains("11434") || b.contains("ollama");
         if is_ollama && context_window > 0 {
-            self.num_ctx = context_window.min(32768) as u32;
+            self.num_ctx = context_window as u32;
         }
+        self
+    }
+    /// 출력 토큰 제한 사용 여부. false면 `max_tokens`를 아예 보내지 않는다(로컬 무제한).
+    pub fn with_limit_output(mut self, limit: bool) -> Self {
+        self.limit_output = limit;
         self
     }
 }
@@ -238,9 +327,11 @@ impl AiWriter for OpenAiCompatWriter {
                     {"role": "system", "content": system},
                     {"role": "user", "content": user}
                 ],
-                "max_tokens": max_tokens,
                 "temperature": 0.7
             });
+            if self.limit_output {
+                body["max_tokens"] = json!(max_tokens); // 끄면 생략 → 로컬은 num_ctx까지 자유 생성
+            }
             if self.num_ctx > 0 {
                 body["options"] = json!({ "num_ctx": self.num_ctx });
             }
@@ -276,13 +367,15 @@ impl AiWriter for OpenAiCompatWriter {
                     {"role": "system", "content": system},
                     {"role": "user", "content": user}
                 ],
-                "max_tokens": max_tokens,
                 "temperature": 0.7,
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {"name": "schema", "schema": schema}
                 }
             });
+            if self.limit_output {
+                body["max_tokens"] = json!(max_tokens);
+            }
             if self.num_ctx > 0 {
                 body["options"] = json!({ "num_ctx": self.num_ctx });
             }
@@ -442,16 +535,24 @@ mod tests {
 
     #[test]
     fn num_ctx_only_for_ollama_endpoints() {
-        // Ollama(11434)면 context_window를 num_ctx로(상한 32768), 진짜 OpenAI엔 미적용.
+        // Ollama(11434)면 context_window를 num_ctx로(상한 없음 — 하드웨어 존중), 진짜 OpenAI엔 미적용.
         let ollama = OpenAiCompatWriter::new("http://192.168.0.3:11434/v1".into(), "".into(), "m".into())
             .with_context_window(16000);
         assert_eq!(ollama.num_ctx, 16000);
-        let capped = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into())
+        let big = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into())
             .with_context_window(200000);
-        assert_eq!(capped.num_ctx, 32768, "VRAM 보호 상한");
+        assert_eq!(big.num_ctx, 200000, "상한 없이 그대로(D-071)");
         let openai = OpenAiCompatWriter::new("https://api.openai.com/v1".into(), "k".into(), "m".into())
             .with_context_window(16000);
         assert_eq!(openai.num_ctx, 0, "진짜 OpenAI엔 options 미전송");
+    }
+
+    #[test]
+    fn limit_output_default_on_and_toggle() {
+        let w = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into());
+        assert!(w.limit_output, "기본은 켜짐(기존 동작 보존)");
+        let off = w.with_limit_output(false);
+        assert!(!off.limit_output);
     }
 
     #[test]
