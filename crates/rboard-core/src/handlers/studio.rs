@@ -1105,6 +1105,50 @@ pub async fn preset_save(
     Ok(Redirect::to(&format!("/studio/{id}/settings?ok=preset")))
 }
 
+/// POST .../settings/preset/{pid}/update — 기존 프리셋 수정(이름 변경 포함, id 기준).
+pub async fn preset_update(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, pid)): Path<(i64, i64)>,
+    Form(form): Form<PresetForm>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Ok(Redirect::to(&format!("/studio/{id}/settings?err=preset_name")));
+    }
+    // 다른 프리셋이 같은 이름을 쓰면(UNIQUE 충돌) 친절히 안내.
+    let dup: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM book_model_presets WHERE name=$1 AND id<>$2")
+            .bind(name)
+            .bind(pid)
+            .fetch_optional(&state.pool)
+            .await?;
+    if dup.is_some() {
+        return Ok(Redirect::to(&format!("/studio/{id}/settings?err=preset_dup")));
+    }
+    let provider = if form.provider.trim() == "anthropic" { "anthropic" } else { "openai_compat" };
+    let cw = form.context_window.unwrap_or(32000).clamp(2000, 200_000);
+    let ot = form.output_tokens.unwrap_or(4000).clamp(500, 16000);
+    sqlx::query(
+        "UPDATE book_model_presets SET name=$2, provider=$3, model=$4, base_url=$5,
+           api_key_env=$6, context_window=$7, output_tokens=$8 WHERE id=$1",
+    )
+    .bind(pid)
+    .bind(name)
+    .bind(provider)
+    .bind(form.model.trim())
+    .bind(form.base_url.trim())
+    .bind(form.key.trim())
+    .bind(cw)
+    .bind(ot)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to(&format!("/studio/{id}/settings?ok=preset_updated")))
+}
+
 /// POST .../settings/preset/{pid}/delete — 프리셋 삭제(전역).
 pub async fn preset_delete(
     State(state): State<AppState>,

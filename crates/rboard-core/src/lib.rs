@@ -791,6 +791,10 @@ fn core_router() -> Router<AppState> {
         )
         .route("/studio/{id}/settings/preset", post(handlers::studio::preset_save))
         .route(
+            "/studio/{id}/settings/preset/{pid}/update",
+            post(handlers::studio::preset_update),
+        )
+        .route(
             "/studio/{id}/settings/preset/{pid}/delete",
             post(handlers::studio::preset_delete),
         )

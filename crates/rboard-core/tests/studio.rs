@@ -1203,7 +1203,38 @@ async fn model_preset_save_list_and_delete() {
     assert!(body.contains("class=\"preset-pick\" data-role=\"planner\""), "planner 프리셋 셀렉트 렌더");
     assert!(body.contains("\"model\":\"gemma4:12b\""), "presets_json에 프리셋 데이터 포함");
 
-    // 삭제
+    // 수정(이름 변경 + 모델/컨텍스트 변경)
+    let new_name = format!("{name}-수정");
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/settings/preset/{pre_id}/update"),
+            &format!("/studio/{pid}/settings"),
+            &[
+                ("name", &new_name),
+                ("provider", "anthropic"),
+                ("model", "claude-sonnet-4-6"),
+                ("base_url", ""),
+                ("key", "AI_API_KEY"),
+                ("context_window", "200000"),
+                ("output_tokens", "8000"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (nm, prov, model2, cw2): (String, String, String, i64) = rboard_core::sqlx::query_as(
+        "SELECT name, provider, model, context_window FROM book_model_presets WHERE id=$1",
+    )
+    .bind(pre_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(nm, new_name, "이름 변경됨");
+    assert_eq!(prov, "anthropic", "제공자 변경됨");
+    assert_eq!(model2, "claude-sonnet-4-6", "모델 변경됨");
+    assert_eq!(cw2, 200000, "컨텍스트 변경됨");
+
+    // 삭제(수정된 이름 기준 referer)
     let res = app
         .post_form(
             &admin.client,
