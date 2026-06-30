@@ -1142,3 +1142,78 @@ async fn studio_group_member_enters_and_access_is_isolated() {
         "관리자는 전체 접근"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn model_preset_save_list_and_delete() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 라우트에 project id가 필요해 프로젝트 하나 생성(프리셋 자체는 전역).
+    let res = app
+        .post_form(
+            &admin.client,
+            "/studio",
+            "/studio/new",
+            &[("title", "프리셋책"), ("kind", "fiction"), ("genre", "SF"), ("topic", "x"), ("model_preset", "local")],
+        )
+        .await;
+    let pid: i64 =
+        location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+
+    // 프리셋 저장(공유 DB 충돌 방지 위해 유니크 이름)
+    let name = format!("QA프리셋-{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/settings/preset"),
+            &format!("/studio/{pid}/settings"),
+            &[
+                ("name", &name),
+                ("provider", "openai_compat"),
+                ("model", "gemma4:12b"),
+                ("base_url", "http://192.168.0.3:11434/v1"),
+                ("key", ""),
+                ("context_window", "16000"),
+                ("output_tokens", "6000"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let (pre_id, model, cw): (i64, String, i64) = rboard_core::sqlx::query_as(
+        "SELECT id, model, context_window FROM book_model_presets WHERE name=$1",
+    )
+    .bind(&name)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(model, "gemma4:12b", "모델 저장");
+    assert_eq!(cw, 16000, "컨텍스트 저장");
+
+    // 설정 화면에 프리셋 이름이 노출(셀렉트·목록)
+    let body = app
+        .cget(&admin.client, &format!("/studio/{pid}/settings"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains(&name), "설정 화면에 프리셋 표시");
+
+    // 삭제
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/settings/preset/{pre_id}/delete"),
+            &format!("/studio/{pid}/settings"),
+            &[],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (n,): (i64,) =
+        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_presets WHERE id=$1")
+            .bind(pre_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 0, "프리셋 삭제됨");
+}

@@ -5,12 +5,79 @@
 <p class="desc">스튜디오 전용 설정입니다. <b>역할 <span class="studio-help" title="작업마다 다른 AI를 쓸 수 있어요. 목차 짜기·본문 쓰기·요약하기에 각각 다른 모델을 골라도 됩니다(예: 목차는 똑똑한 외부 AI, 본문은 무료 로컬 AI).">?</span></b>별로 다른 모델을 쓸 수 있어요.
   현재 서버 전역 설정: 제공자 <span class="studio-help" title="AI를 어디서 가져올지. OpenAI 호환=로컬(Ollama)·OpenAI·게이트웨이, Anthropic=Claude.">?</span> <code>{{ env_provider or "미설정" }}</code> · 모델 <code>{{ env_model or "미설정" }}</code>.</p>
 
+{% if request_ok == "preset" %}<div class="np-warn" style="border-color:#86efac;background:#f0fdf4;max-width:760px">✓ 프리셋을 저장했습니다.</div>{% endif %}
+{% if request_err == "preset_name" %}<div class="np-warn" style="border-color:#fca5a5;background:#fef2f2;max-width:760px">⚠️ 프리셋 이름을 입력하세요.</div>{% endif %}
+
+<div class="card" style="max-width:760px">
+  <h3 style="margin:0 0 4px">💾 모델 프리셋 <span class="studio-help" title="자주 쓰는 모델 설정을 이름 붙여 저장해 두고, 각 역할에서 셀렉트로 골라 채울 수 있어요. 프리셋은 모든 작품에서 공유됩니다.">?</span></h3>
+  <p class="desc" style="font-size:12px;margin:0 0 10px">자주 쓰는 모델 묶음을 저장해 두고, 아래 각 역할에서 셀렉트로 불러오세요(모든 작품 공유).</p>
+
+  {% if presets %}
+  <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:10px">
+    <thead><tr style="text-align:left;border-bottom:1px solid var(--border,#e5e7eb)">
+      <th style="padding:6px 8px">이름</th><th style="padding:6px 8px">제공자</th><th style="padding:6px 8px">모델</th><th style="padding:6px 8px">엔드포인트</th><th style="padding:6px 8px">ctx/out</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for p in presets %}
+      <tr style="border-bottom:1px solid var(--border,#f0f2f4)">
+        <td style="padding:6px 8px"><b>{{ p.name }}</b></td>
+        <td style="padding:6px 8px">{% if p.provider == "anthropic" %}Anthropic{% else %}OpenAI호환{% endif %}</td>
+        <td style="padding:6px 8px"><code>{{ p.model }}</code></td>
+        <td style="padding:6px 8px"><span class="desc" style="font-size:11px">{{ p.base_url or "기본" }}</span></td>
+        <td style="padding:6px 8px"><span class="desc" style="font-size:11px">{{ p.context_window }}/{{ p.output_tokens }}</span></td>
+        <td style="padding:6px 8px;text-align:right">
+          <form method="post" action="/studio/{{ project.id }}/settings/preset/{{ p.id }}/delete" style="display:inline" data-confirm="프리셋 ‘{{ p.name }}’을(를) 삭제할까요?">
+            {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">삭제</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty" style="font-size:12px">아직 저장된 프리셋이 없습니다. 아래에서 추가하세요.</p>
+  {% endif %}
+
+  <details class="report-raw" style="margin-top:6px;border-top:1px dashed var(--border,#e5e7eb);padding-top:10px">
+    <summary style="cursor:pointer;font-size:13px;color:var(--muted,#57606a)">➕ 새 프리셋 추가 / 덮어쓰기</summary>
+    <form method="post" action="/studio/{{ project.id }}/settings/preset" class="studio-form" style="margin-top:10px">
+      {% include "partials/csrf.html" %}
+      <div class="studio-cols">
+        <div>
+          <label class="f">프리셋 이름 <small>(같은 이름이면 덮어씀)</small></label>
+          <input type="text" name="name" placeholder="예: 로컬 gemma4:12b" required>
+          <label class="f">제공자</label>
+          <select name="provider">
+            <option value="openai_compat">OpenAI 호환(로컬·OpenAI·게이트웨이)</option>
+            <option value="anthropic">Anthropic(Claude)</option>
+          </select>
+          <label class="f">모델명</label>
+          <input type="text" name="model" value="{{ writer.model }}" placeholder="예: gemma4:12b">
+        </div>
+        <div>
+          <label class="f">엔드포인트 URL <small>(로컬: http://localhost:11434/v1)</small></label>
+          <input type="text" name="base_url" value="{{ writer.base_url }}" placeholder="비우면 제공자 기본값">
+          <label class="f">API 키 환경변수명 <small>(로컬은 비움)</small></label>
+          <input type="text" name="key" value="{{ writer.api_key_env }}" placeholder="예: AI_API_KEY">
+          <div class="studio-cols" style="margin-top:6px">
+            <div><label class="f">컨텍스트(토큰)</label><input type="number" name="context_window" value="{{ writer.context_window }}" min="2000" step="1000"></div>
+            <div><label class="f">출력(토큰)</label><input type="number" name="output_tokens" value="{{ writer.output_tokens }}" min="500" step="500"></div>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:10px"><button type="submit" class="btn btn-primary btn-sm">프리셋 저장</button></div>
+    </form>
+  </details>
+</div>
+
 <form method="post" action="/studio/{{ project.id }}/settings" class="studio-form" style="max-width:760px">
   {% include "partials/csrf.html" %}
 
   <div class="card">
     <h3 style="margin:0 0 4px">목차·기획 (planner)</h3>
     <p class="desc" style="font-size:12px;margin:0 0 8px">목차 생성·기획 초안. 품질이 중요하면 큰 모델.</p>
+    {% if presets %}<label class="f">프리셋에서 채우기</label>
+    <select class="preset-pick" data-role="planner"><option value="">— 직접 입력 —</option>{% for p in presets %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>{% endif %}
     <div class="studio-cols">
       <div>
         <label class="f">제공자</label>
@@ -33,6 +100,8 @@
   <div class="card">
     <h3 style="margin:0 0 4px">본문 집필 (writer)</h3>
     <p class="desc" style="font-size:12px;margin:0 0 8px">섹션 본문을 쓰는 핵심 모델.</p>
+    {% if presets %}<label class="f">프리셋에서 채우기 <small>(컨텍스트·출력도 함께 채워짐)</small></label>
+    <select class="preset-pick" data-role="writer"><option value="">— 직접 입력 —</option>{% for p in presets %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>{% endif %}
     <div class="studio-cols">
       <div>
         <label class="f">제공자</label>
@@ -55,6 +124,8 @@
   <div class="card">
     <h3 style="margin:0 0 4px">요약 (summarizer)</h3>
     <p class="desc" style="font-size:12px;margin:0 0 8px">롤링 요약용. 작은 모델로 충분.</p>
+    {% if presets %}<label class="f">프리셋에서 채우기</label>
+    <select class="preset-pick" data-role="summarizer"><option value="">— 직접 입력 —</option>{% for p in presets %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select>{% endif %}
     <div class="studio-cols">
       <div>
         <label class="f">제공자</label>
@@ -94,4 +165,25 @@
   </div>
   <p class="desc" style="font-size:12px">🔑 API 키는 DB에 저장하지 않고 <code>.env</code>의 <b>환경변수 이름</b>만 저장합니다(보안·이식성). 로컬 모델(Ollama 등)은 키가 필요 없습니다 — 해당 서버가 실행 중이어야 합니다.</p>
 </form>
+
+<script>
+  (function(){
+    var PRESETS = {{ presets_json | safe }};
+    var byId = {}; PRESETS.forEach(function(p){ byId[String(p.id)] = p; });
+    var form = document.querySelector('form[action$="/settings"]');
+    if (!form) return;
+    document.querySelectorAll('.preset-pick').forEach(function(sel){
+      sel.addEventListener('change', function(){
+        var p = byId[this.value]; if (!p) return;
+        var role = this.dataset.role;
+        var set = function(name, val){ var el = form.querySelector('[name="'+name+'"]'); if (el) el.value = val; };
+        set(role+'_provider', p.provider);
+        set(role+'_model', p.model);
+        set(role+'_base_url', p.base_url);
+        set(role+'_key', p.api_key_env);
+        if (role === 'writer') { set('context_window', p.context_window); set('output_tokens', p.output_tokens); }
+      });
+    });
+  })();
+</script>
 {% endblock studio %}

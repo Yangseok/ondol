@@ -903,10 +903,19 @@ pub async fn project_delete(
 }
 
 // ── /studio/{id}/settings — 모델·컨텍스트 설정 ────────────────────
+#[derive(Deserialize)]
+pub struct SettingsQuery {
+    #[serde(default)]
+    pub ok: Option<String>,
+    #[serde(default)]
+    pub err: Option<String>,
+}
+
 pub async fn settings(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<SettingsQuery>,
 ) -> Result<Response> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -920,11 +929,23 @@ pub async fn settings(
     let planner = load_model_config(&state, id, "planner").await?;
     let writer = load_model_config(&state, id, "writer").await?;
     let summarizer = load_model_config(&state, id, "summarizer").await?;
+    let presets = sqlx::query_as::<_, ModelPreset>(
+        "SELECT id, name, provider, model, base_url, api_key_env, context_window, output_tokens
+         FROM book_model_presets ORDER BY name",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    // 셀렉트 선택 시 칸을 채우기 위해 JS용 JSON으로도 전달.
+    let presets_json = serde_json::to_string(&presets).unwrap_or_else(|_| "[]".into());
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("planner", &planner);
     ctx.insert("writer", &writer);
     ctx.insert("summarizer", &summarizer);
+    ctx.insert("presets", &presets);
+    ctx.insert("presets_json", &presets_json);
+    ctx.insert("request_ok", &q.ok.unwrap_or_default());
+    ctx.insert("request_err", &q.err.unwrap_or_default());
     ctx.insert("ai_enabled", &state.ai.is_enabled());
     ctx.insert("env_provider", &std::env::var("AI_PROVIDER").unwrap_or_default());
     ctx.insert("env_model", &std::env::var("AI_MODEL").unwrap_or_default());
@@ -1014,6 +1035,86 @@ pub async fn settings_save(
         .execute(&state.pool)
         .await?;
     }
+    Ok(Redirect::to(&format!("/studio/{id}/settings")))
+}
+
+// ── 모델 프리셋(전역 재사용) — 설정 화면에서 셀렉트로 불러오기 (D-070) ──────────
+#[derive(Serialize, sqlx::FromRow)]
+struct ModelPreset {
+    id: i64,
+    name: String,
+    provider: String,
+    model: String,
+    base_url: String,
+    api_key_env: String,
+    context_window: i64,
+    output_tokens: i64,
+}
+
+#[derive(Deserialize)]
+pub struct PresetForm {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    context_window: Option<i64>,
+    #[serde(default)]
+    output_tokens: Option<i64>,
+}
+
+/// POST .../settings/preset — 현재 입력값을 이름붙인 프리셋으로 저장(같은 이름이면 덮어씀).
+pub async fn preset_save(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<PresetForm>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Ok(Redirect::to(&format!("/studio/{id}/settings?err=preset_name")));
+    }
+    let provider = if form.provider.trim() == "anthropic" { "anthropic" } else { "openai_compat" };
+    let cw = form.context_window.unwrap_or(32000).clamp(2000, 200_000);
+    let ot = form.output_tokens.unwrap_or(4000).clamp(500, 16000);
+    sqlx::query(
+        "INSERT INTO book_model_presets (name, provider, model, base_url, api_key_env, context_window, output_tokens)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT (name) DO UPDATE SET
+           provider=EXCLUDED.provider, model=EXCLUDED.model, base_url=EXCLUDED.base_url,
+           api_key_env=EXCLUDED.api_key_env, context_window=EXCLUDED.context_window, output_tokens=EXCLUDED.output_tokens",
+    )
+    .bind(name)
+    .bind(provider)
+    .bind(form.model.trim())
+    .bind(form.base_url.trim())
+    .bind(form.key.trim())
+    .bind(cw)
+    .bind(ot)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to(&format!("/studio/{id}/settings?ok=preset")))
+}
+
+/// POST .../settings/preset/{pid}/delete — 프리셋 삭제(전역).
+pub async fn preset_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, pid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    sqlx::query("DELETE FROM book_model_presets WHERE id=$1").bind(pid).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/settings")))
 }
 

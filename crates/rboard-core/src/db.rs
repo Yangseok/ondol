@@ -630,6 +630,18 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             rag_k BIGINT NOT NULL DEFAULT 4,
             UNIQUE(project_id, role)
         );
+        -- 모델 설정 프리셋(전역·프로젝트 무관, 재사용) — 설정 화면에서 셀렉트로 불러오기 (D-070)
+        CREATE TABLE IF NOT EXISTS book_model_presets (
+            id BIGSERIAL PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            provider TEXT NOT NULL DEFAULT 'openai_compat',
+            model TEXT NOT NULL DEFAULT '',
+            base_url TEXT NOT NULL DEFAULT '',
+            api_key_env TEXT NOT NULL DEFAULT '',
+            context_window BIGINT NOT NULL DEFAULT 32000,
+            output_tokens BIGINT NOT NULL DEFAULT 4000,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
         -- 픽션 캐릭터 시트
         CREATE TABLE IF NOT EXISTS book_characters (
             id BIGSERIAL PRIMARY KEY,

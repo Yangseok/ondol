@@ -789,6 +789,11 @@ fn core_router() -> Router<AppState> {
             "/studio/{id}/settings",
             get(handlers::studio::settings).post(handlers::studio::settings_save),
         )
+        .route("/studio/{id}/settings/preset", post(handlers::studio::preset_save))
+        .route(
+            "/studio/{id}/settings/preset/{pid}/delete",
+            post(handlers::studio::preset_delete),
+        )
         .route("/studio/{id}/publish", get(handlers::studio::publish))
         .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
         .route("/studio/{id}/publish/serial", post(handlers::studio::publish_serial))
