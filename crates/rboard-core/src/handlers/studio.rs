@@ -1218,6 +1218,7 @@ pub async fn report_page(
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("report", &Option::<String>::None);
+    ctx.insert("report_html", &Option::<String>::None);
     ctx.insert("studio_screen", "report");
     Ok(render(&state, "studio/report.html", &ctx)?.into_response())
 }
@@ -1263,9 +1264,12 @@ pub async fn report_run(
             }
         }
     };
+    // 마크다운 리포트를 안전한 HTML로 렌더(웹 표기) + 원문은 펼치기/복사용으로 함께 전달.
+    let report_html = crate::book::render_report_html(&report);
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("report", &Some(report));
+    ctx.insert("report_html", &Some(report_html));
     ctx.insert("studio_screen", "report");
     Ok(render(&state, "studio/report.html", &ctx)?.into_response())
 }

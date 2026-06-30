@@ -864,6 +864,65 @@ pub fn build_report_prompt(
     (system, u)
 }
 
+/// `\cmd{...}` 형태를 내용만 남기고 벗긴다(예: `\text{능력}` → `능력`).
+fn unwrap_latex_cmd(s: &str, cmd: &str) -> String {
+    let pat = format!("\\{cmd}{{");
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(&pat) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + pat.len()..];
+        match after.find('}') {
+            Some(j) => {
+                out.push_str(&after[..j]);
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push_str(after);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// LLM 리포트에 섞인 간단한 LaTeX 수식을 유니코드 기호로 정리(MathJax 없이 읽히게).
+/// `\leftarrow`·`\leq`처럼 부분 문자열이 겹치는 항목은 긴 것부터 치환한다.
+fn latex_to_unicode(s: &str) -> String {
+    let t = s
+        .replace("\\rightarrow", "→")
+        .replace("\\leftarrow", "←")
+        .replace("\\Rightarrow", "⇒")
+        .replace("\\propto", "∝")
+        .replace("\\approx", "≈")
+        .replace("\\times", "×")
+        .replace("\\cdot", "·")
+        .replace("\\leq", "≤")
+        .replace("\\geq", "≥")
+        .replace("\\neq", "≠")
+        .replace("\\pm", "±")
+        .replace("\\to", "→");
+    let t = unwrap_latex_cmd(&t, "text");
+    let t = unwrap_latex_cmd(&t, "mathrm");
+    // 남은 수식 구분자($) 제거 — 인라인·디스플레이 모두.
+    t.replace("$$", "").replace('$', "")
+}
+
+/// 일관성 점검 리포트(마크다운)를 안전한 HTML로 렌더(§10). 테이블·취소선 지원,
+/// 간단한 LaTeX는 유니코드로 정리, 최종적으로 ammonia로 XSS 정화.
+pub fn render_report_html(md: &str) -> String {
+    use pulldown_cmark::{html, Options, Parser};
+    let cleaned = latex_to_unicode(md);
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    let parser = Parser::new_ext(&cleaned, opts);
+    let mut raw_html = String::new();
+    html::push_html(&mut raw_html, parser);
+    ammonia::clean(&raw_html)
+}
+
 /// 기획 AI 초안 프롬프트 — 제목·장르·아이디어로 로그라인/시놉시스/톤을 JSON으로.
 pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (String, String) {
     let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획의 빈칸을 채울 초안을 작성합니다. \
@@ -1657,6 +1716,23 @@ mod tests {
         // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
         assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn render_report_html_tables_latex_and_sanitizes() {
+        let md = "# 제목\n\n| 단계 | 동력원 |\n| :--- | :--- |\n| 초반 | 공포 |\n\n\
+                  공식: $\\text{강도} \\propto \\text{공포} \\times 0.5$ 이며 A $\\rightarrow$ B.\n\n\
+                  <script>alert('x')</script>";
+        let html = render_report_html(md);
+        // 마크다운 구조가 HTML 태그로 렌더된다.
+        assert!(html.contains("<h1>") && html.contains("제목"), "헤더 렌더: {html}");
+        assert!(html.contains("<table>") && html.contains("<td>"), "테이블 렌더: {html}");
+        // LaTeX는 유니코드 기호로 정리되고 구분자($)·\text{}는 사라진다.
+        assert!(html.contains('∝') && html.contains('×') && html.contains('→'), "수식 기호: {html}");
+        assert!(!html.contains('$') && !html.contains("\\text"), "수식 잡음 제거: {html}");
+        assert!(html.contains("강도") && html.contains("공포"), "수식 내용 보존: {html}");
+        // XSS 정화: script 태그는 제거된다.
+        assert!(!html.contains("<script"), "스크립트 정화: {html}");
     }
 
     #[test]

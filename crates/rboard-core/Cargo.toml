@@ -28,6 +28,8 @@ ipnet = "2"
 anyhow = "1"
 dotenvy = "0.15"
 ammonia = "4"
+# 일관성 점검 리포트(마크다운) → HTML 렌더 (D-070). 순수 Rust, CDN 불필요.
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
