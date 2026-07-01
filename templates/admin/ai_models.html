@@ -97,7 +97,12 @@
   .ai-grid{display:grid;grid-template-columns:170px 1fr;gap:8px 12px;align-items:center;max-width:660px}
   .ai-grid .f{font-weight:600;font-size:13px;margin:0}
   /* 체크박스는 제외 — width:100%가 걸리면 체크박스가 폭 전체로 늘어나 텍스트가 밀린다 */
-  .ai-grid input:not([type=checkbox]),.ai-grid select{width:100%}
+  /* .ai-form은 .form이 아니라 어드민 기본 입력 스타일이 안 먹으므로 여기서 명시 */
+  .ai-grid input:not([type=checkbox]),.ai-grid select,.ai-assign-row select{
+    width:100%;padding:8px 10px;border:1px solid var(--c-border,#d0d7de);
+    border-radius:6px;background:var(--c-surface,#fff);color:var(--c-text,#1f2328);
+    font:inherit;font-size:13px;box-sizing:border-box}
+  .ai-assign-row select{width:auto}
   .ai-grid label input[type=checkbox]{width:auto;margin-right:6px;vertical-align:middle}
   .ai-actions{margin-top:10px}
   .ai-help{position:relative;display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;border-radius:50%;background:#e5e7eb;color:#555;font-size:11px;cursor:help;font-weight:700}
