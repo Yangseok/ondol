@@ -459,99 +459,6 @@ async fn outline_ws_loop(
     }
 }
 
-#[derive(serde::Deserialize)]
-struct OutlineJson {
-    #[serde(default)]
-    chapters: Vec<OutlineChapter>,
-}
-#[derive(serde::Deserialize)]
-struct OutlineChapter {
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    sections: Vec<OutlineSection>,
-}
-#[derive(serde::Deserialize)]
-struct OutlineSection {
-    #[serde(default)]
-    title: String,
-    #[serde(default)]
-    brief: String,
-}
-
-/// 객체에서 후보 키들 중 첫 비어있지 않은 문자열을 꺼낸다.
-fn json_str(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
-    for k in keys {
-        if let Some(s) = o.get(*k).and_then(|x| x.as_str()) {
-            if !s.trim().is_empty() {
-                return s.trim().to_string();
-            }
-        }
-    }
-    String::new()
-}
-/// 객체에서 후보 키들 중 첫 배열을 꺼낸다.
-fn json_arr<'a>(
-    o: &'a serde_json::Map<String, serde_json::Value>,
-    keys: &[&str],
-) -> Option<&'a Vec<serde_json::Value>> {
-    keys.iter().find_map(|k| o.get(*k).and_then(|x| x.as_array()))
-}
-
-/// 목차 응답을 관대하게 파싱한다(D-070): 추론형/타 모델이 우리 스키마를 안 지켜도 복구.
-/// ① 먼저 엄격 파싱(로컬에서 잘 되던 정상 출력은 그대로 통과 — 회귀 없음).
-/// ② 실패 시 변형 키(structure/parts, sections/chapters, brief/summary 등)를 매핑.
-fn parse_outline(text: &str) -> Option<OutlineJson> {
-    let js = extract_json(text);
-    // ① 엄격 — 정상 스키마면 즉시 채택.
-    if let Ok(p) = serde_json::from_str::<OutlineJson>(js) {
-        if !p.chapters.is_empty() {
-            return Some(p);
-        }
-    }
-    // ② 관대 — Value로 받아 변형 스키마를 흡수.
-    let v: serde_json::Value = serde_json::from_str(js).ok()?;
-    // 최상위 장 배열: 객체면 후보 키, 배열이면 그대로.
-    let top: Vec<serde_json::Value> = if let Some(arr) = v.as_array() {
-        arr.clone()
-    } else if let Some(o) = v.as_object() {
-        json_arr(o, &["chapters", "structure", "parts", "outline", "toc", "목차"])?.clone()
-    } else {
-        return None;
-    };
-    let sec_keys = ["sections", "chapters", "subsections", "items", "절"];
-    let title_keys = ["title", "name", "heading", "제목"];
-    let brief_keys = ["brief", "summary", "description", "content", "desc", "요약"];
-    let mut chapters: Vec<OutlineChapter> = Vec::new();
-    let mut loose: Vec<OutlineSection> = Vec::new(); // 하위 배열 없는 잎 요소(평면 목록 대비)
-    for el in &top {
-        let Some(o) = el.as_object() else { continue };
-        let title = json_str(o, &title_keys);
-        if let Some(subs) = json_arr(o, &sec_keys) {
-            let sections: Vec<OutlineSection> = subs
-                .iter()
-                .filter_map(|s| s.as_object())
-                .map(|so| OutlineSection { title: json_str(so, &title_keys), brief: json_str(so, &brief_keys) })
-                .filter(|s| !s.title.is_empty())
-                .collect();
-            if !sections.is_empty() {
-                chapters.push(OutlineChapter { title, sections });
-            }
-        } else if !title.is_empty() {
-            // 장 없이 절만 평면 나열된 경우 → 한 장으로 모음.
-            loose.push(OutlineSection { title, brief: json_str(o, &brief_keys) });
-        }
-    }
-    if !loose.is_empty() {
-        chapters.push(OutlineChapter { title: "본문".into(), sections: loose });
-    }
-    if chapters.is_empty() {
-        None
-    } else {
-        Some(OutlineJson { chapters })
-    }
-}
-
 /// LLM 응답에서 코드펜스(```json …```)를 벗겨 순수 JSON만 남긴다.
 fn extract_json(s: &str) -> &str {
     let t = s.trim();
@@ -616,105 +523,110 @@ pub async fn outline_generate(
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
     };
     let writer = crate::ai::writer_from_preset(&preset);
-    // 절당 글자수(기본 2000) → 절 수·장 수 제약 문구를 동적으로 구성.
+    // D-070 수정: 2단계 목차 생성(장 제목 → 장별 절). 한 번에 큰 목차를 못 만드는 로컬/추론형
+    // 모델에서도 원하는 장·절 수가 안정적으로 나온다(각 호출이 작아 모델 무관).
     let chars_per = form.chars_per.filter(|n| *n > 0).unwrap_or(2000).clamp(300, 20000);
     let ch_opt = form.chapters.filter(|n| *n > 0).map(|n| n.min(100));
     let sp_opt = form.sections_per.filter(|n| *n > 0).map(|n| n.min(30));
-    let constraint = match (ch_opt, sp_opt) {
-        (Some(c), Some(s)) => format!("정확히 {c}개의 '장', 각 장마다 정확히 {s}개의 '절'"),
-        (Some(c), None) => {
-            let total = (project.target_chars / chars_per).max(c).min(300);
-            format!("정확히 {c}개의 '장'(절은 적절히 배분, 총 약 {total}개 절)")
-        }
-        (None, Some(s)) => {
-            let total = (project.target_chars / chars_per).max(s).min(300);
-            let chs = (total / s).max(1);
-            format!("각 장마다 정확히 {s}개의 '절'(약 {chs}개 장)")
-        }
-        (None, None) => {
-            let total = (project.target_chars / chars_per).clamp(2, 200);
-            format!("약 {total}개의 '절'")
-        }
-    };
-    let system = "당신은 전문 편집자입니다. 주어진 기획으로 책의 목차(장/절)를 설계합니다. \
-                  지정된 장·절 개수를 정확히 지키고, 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
-        .to_string();
+    let total_sections = (project.target_chars / chars_per).clamp(2, 400);
+    // 장 수 / 장당 절 수 결정(입력 우선, 없으면 총 분량에서 산정).
+    let chapters_n = match (ch_opt, sp_opt) {
+        (Some(c), _) => c,
+        (None, Some(s)) => total_sections / s,
+        (None, None) => total_sections / 8,
+    }
+    .clamp(1, 60);
+    let per_ch = match (ch_opt, sp_opt) {
+        (_, Some(s)) => s,
+        (Some(c), None) => total_sections / c.max(1),
+        (None, None) => 8,
+    }
+    .clamp(1, 40);
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 작품 바이블의 플롯 비트를 구조 가이드로 주입(§1).
     let beats: Vec<(String, String)> = sqlx::query_as(
         "SELECT label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id",
-    ).bind(id).fetch_all(&state.pool).await?;
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
     let beats_block = if beats.is_empty() {
         String::new()
     } else {
-        let mut s = String::from("\n[플롯 구조(이 단계 흐름을 따르도록 장을 배치)]\n");
+        let mut s = String::from("\n[플롯 구조(이 흐름을 따르도록 장을 배치)]\n");
         for (l, d) in &beats {
             s.push_str(&format!("- {}{}\n", l.trim(), if d.trim().is_empty() { String::new() } else { format!(": {}", d.trim()) }));
         }
         s
     };
-    let prompt = format!(
-        "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n{}\n\
-         {}로 구성된 목차를 아래 JSON 스키마로 작성:\n\
-         {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
-        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, beats_block, constraint
-    );
-    // 구조화 출력(JSON 스키마 강제) — 추론형 등 모델이 임의 스키마로 답하는 것을 막는다.
-    // 백엔드가 미지원이면 ai 계층이 일반 호출로 폴백(로컬 호환 보존).
-    let schema = serde_json::json!({
-        "type": "object",
-        "properties": {
-            "chapters": {"type": "array", "items": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "sections": {"type": "array", "items": {
-                        "type": "object",
-                        "properties": {"title": {"type": "string"}, "brief": {"type": "string"}},
-                        "required": ["title", "brief"]
-                    }}
-                },
-                "required": ["title", "sections"]
-            }}
-        },
-        "required": ["chapters"]
+    let octx = crate::book::OutlineCtx {
+        kind_label,
+        title: &project.title,
+        genre: &project.genre,
+        logline: &project.logline,
+        tone: &project.tone,
+        synopsis: &project.synopsis,
+        beats_block: &beats_block,
+    };
+
+    // ── 1단계: 장 제목 생성 ──
+    let chapters_schema = serde_json::json!({
+        "type":"object","properties":{"chapters":{"type":"array","items":{
+            "type":"object","properties":{"title":{"type":"string"},"focus":{"type":"string"}},
+            "required":["title"]}}},"required":["chapters"]
     });
-    let text = match writer
-        .generate_json(&system, &prompt, preset.max_tokens(), schema)
-        .await
-    {
+    let (csys, cusr) = crate::book::build_chapters_prompt(&octx, chapters_n);
+    let ctext = match writer.generate_json(&csys, &cusr, preset.max_tokens(), chapters_schema).await {
         Ok(t) => t,
         Err(e) => {
-            tracing::warn!("[studio] 목차 생성 실패(project {id}): {e}");
+            tracing::warn!("목차 1단계(장) 생성 실패(project {id}): {e}");
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=gen")));
         }
     };
-    // 관대한 파싱(엄격 우선 → 변형 스키마 흡수) — 로컬에서 잘 되던 출력은 그대로 통과.
-    let parsed: OutlineJson = match parse_outline(&text) {
-        Some(p) => p,
-        None => {
-            tracing::warn!("[studio] 목차 JSON 파싱 실패(project {id}): {}", text.chars().take(200).collect::<String>());
-            return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
-        }
-    };
-    // 절당 목표 글자수는 사용자가 지정한 chars_per를 그대로 사용.
-    let per = chars_per;
+    let mut chapters = crate::book::parse_chapters(&ctext);
+    if chapters.is_empty() {
+        tracing::warn!("목차 1단계 파싱 실패(project {id}): {}", ctext.chars().take(160).collect::<String>());
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
+    }
+    chapters.truncate(60); // 폭주 방지 상한
+    let all_titles: Vec<String> = chapters.iter().map(|(t, _)| t.clone()).collect();
 
-    // 기존 목차 교체
+    // 기존 목차 교체(1단계 성공 후에만).
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+
+    // ── 2단계: 장별 절 생성 ──
+    let sections_schema = serde_json::json!({
+        "type":"object","properties":{"sections":{"type":"array","items":{
+            "type":"object","properties":{"title":{"type":"string"},"brief":{"type":"string"}},
+            "required":["title","brief"]}}},"required":["sections"]
+    });
+    let per = chars_per; // 절 목표 글자수
     let mut oi = 0i64;
-    for ch in parsed.chapters {
+    for (idx, (ctitle, focus)) in chapters.iter().enumerate() {
         let chap_id: i64 = sqlx::query_scalar(
             "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
              VALUES ($1, NULL, $2, 0, 'chapter', $3) RETURNING id",
         )
         .bind(id)
         .bind(oi)
-        .bind(ch.title.trim())
+        .bind(ctitle.trim())
         .fetch_one(&state.pool)
         .await?;
         oi += 1;
-        for se in ch.sections {
+        let (ssys, susr) = crate::book::build_sections_prompt(&octx, &all_titles, idx, focus, per_ch);
+        let mut secs =
+            match writer.generate_json(&ssys, &susr, preset.max_tokens(), sections_schema.clone()).await {
+                Ok(t) => crate::book::parse_sections(&t),
+                Err(e) => {
+                    tracing::warn!("목차 2단계(절) 생성 실패(project {id}, {}장): {e}", idx + 1);
+                    Vec::new()
+                }
+            };
+        if secs.is_empty() {
+            // 절이 하나도 안 나오면 편집용 placeholder 1개(사용자가 채우거나 재생성).
+            secs.push((format!("{}-1", idx + 1), String::new()));
+        }
+        for (stitle, brief) in secs {
             sqlx::query(
                 "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, brief, target_chars, status)
                  VALUES ($1,$2,$3,1,'section',$4,$5,$6,'pending')",
@@ -722,8 +634,8 @@ pub async fn outline_generate(
             .bind(id)
             .bind(chap_id)
             .bind(oi)
-            .bind(se.title.trim())
-            .bind(se.brief.trim())
+            .bind(stitle.trim())
+            .bind(brief.trim())
             .bind(per)
             .execute(&state.pool)
             .await?;
@@ -2183,42 +2095,4 @@ mod tests {
         assert_eq!((h.chapters, h.sections_per), (None, None));
     }
 
-    #[test]
-    fn parse_outline_json_shape() {
-        let j = r#"{"chapters":[{"title":"1장","sections":[{"title":"1절","brief":"핵심"},{"title":"2절"}]}]}"#;
-        let p: OutlineJson = serde_json::from_str(j).unwrap();
-        assert_eq!(p.chapters.len(), 1);
-        assert_eq!(p.chapters[0].sections.len(), 2);
-        assert_eq!(p.chapters[0].sections[0].brief, "핵심");
-        assert_eq!(p.chapters[0].sections[1].brief, ""); // brief 누락도 허용
-    }
-
-    #[test]
-    fn parse_outline_tolerant() {
-        // ① 정상 스키마(로컬에서 잘 되던 출력) — 그대로 통과(회귀 없음). 코드펜스도 허용.
-        let ok = "```json\n{\"chapters\":[{\"title\":\"1장\",\"sections\":[{\"title\":\"1절\",\"brief\":\"핵심\"}]}]}\n```";
-        let p = parse_outline(ok).expect("정상 스키마");
-        assert_eq!(p.chapters.len(), 1);
-        assert_eq!(p.chapters[0].sections[0].brief, "핵심");
-
-        // ② 추론형 모델 변형 스키마(structure/part/chapter_number/summary) — 흡수해야.
-        let weird = r#"{"title":"테스트","structure":[
-            {"part":1,"title":"1부","chapters":[
-                {"chapter_number":1,"title":"파도","summary":"도착"},
-                {"chapter_number":2,"title":"숲","summary":"탐험"}
-            ]},
-            {"part":2,"title":"2부","chapters":[
-                {"chapter_number":3,"title":"유적","summary":"발견"}
-            ]}
-        ]}"#;
-        let p = parse_outline(weird).expect("변형 스키마 복구");
-        assert_eq!(p.chapters.len(), 2, "part→chapter 매핑");
-        assert_eq!(p.chapters[0].title, "1부");
-        assert_eq!(p.chapters[0].sections.len(), 2, "chapters→sections 매핑");
-        assert_eq!(p.chapters[0].sections[0].title, "파도");
-        assert_eq!(p.chapters[0].sections[0].brief, "도착", "summary→brief 매핑");
-
-        // ③ 도저히 못 읽으면 None.
-        assert!(parse_outline("그냥 산문 텍스트, JSON 아님").is_none());
-    }
 }

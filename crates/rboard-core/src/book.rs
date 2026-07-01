@@ -933,6 +933,134 @@ pub fn render_report_html(md: &str) -> String {
     ammonia::clean(&raw_html)
 }
 
+// ── 목차 2단계 생성 (D-070 수정): 한 번에 큰 목차를 못 만드는 로컬/추론형 모델 대응. ──────
+// 1단계로 '장 제목'만, 2단계로 각 장의 '절'을 생성 → 각 호출이 작아 모델 무관하게 안정적.
+
+/// 목차 생성용 기획 컨텍스트(1·2단계 공용).
+pub struct OutlineCtx<'a> {
+    pub kind_label: &'a str, // "소설" | "논픽션"
+    pub title: &'a str,
+    pub genre: &'a str,
+    pub logline: &'a str,
+    pub tone: &'a str,
+    pub synopsis: &'a str,
+    pub beats_block: &'a str, // "[플롯 구조]\n- ...\n" 또는 ""
+}
+
+/// 1단계: 장(챕터) 제목 `chapters_n`개 생성 프롬프트. (작은 출력이라 모델이 개수를 잘 지킴.)
+pub fn build_chapters_prompt(c: &OutlineCtx, chapters_n: i64) -> (String, String) {
+    let system = format!(
+        "당신은 전문 {} 편집자입니다. 책의 '장(챕터)' 구조만 설계합니다. \
+         반드시 JSON만 출력하세요(설명·코드펜스 금지).",
+        c.kind_label
+    );
+    let user = format!(
+        "[기획]\n제목: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n{}\n\
+         이야기 흐름(발단→전개→위기→절정→결말)에 따라 **정확히 {}개의 '장'**을 배치하고, \
+         각 장의 제목과 그 장에서 다룰 내용 한 줄(focus)을 작성하세요. \
+         chapters 배열 길이는 정확히 {}이어야 합니다.\n\
+         {{\"chapters\":[{{\"title\":\"장 제목\",\"focus\":\"이 장에서 다룰 핵심 한 줄\"}}]}}",
+        c.title, c.genre, c.logline, c.tone, c.synopsis, c.beats_block, chapters_n, chapters_n
+    );
+    (system, user)
+}
+
+/// 2단계: `idx`번째 장(제목 `title`, focus)을 이루는 절 `sections_n`개 생성 프롬프트.
+/// 전체 장 목록을 맥락으로 줘 앞뒤 흐름을 잇게 한다.
+pub fn build_sections_prompt(
+    c: &OutlineCtx,
+    all_titles: &[String],
+    idx: usize,
+    focus: &str,
+    sections_n: i64,
+) -> (String, String) {
+    let system = "당신은 전문 편집자입니다. 주어진 '한 장'을 이루는 '절' 목록만 설계합니다. \
+                  반드시 JSON만 출력하세요(설명·코드펜스 금지)."
+        .to_string();
+    let mut outline = String::new();
+    for (i, t) in all_titles.iter().enumerate() {
+        let mark = if i == idx { " ← 지금 작성" } else { "" };
+        outline.push_str(&format!("{}. {}{}\n", i + 1, t.trim(), mark));
+    }
+    let cur = all_titles.get(idx).map(|s| s.as_str()).unwrap_or("");
+    let user = format!(
+        "[작품]\n제목: {}\n시놉시스:\n{}\n\n[전체 장 목록(맥락)]\n{}\n\
+         [지금 작성할 장] {}장: {}{}\n\n\
+         이 장을 **정확히 {}개의 '절'**로 나눠, 각 절의 제목과 이 절에서 다룰 핵심 1~2문장(brief)을 작성하세요. \
+         sections 배열 길이는 정확히 {}이어야 하며, 앞뒤 장과 자연스럽게 이어지게 하세요.\n\
+         {{\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절의 핵심 1~2문장\"}}]}}",
+        c.title,
+        c.synopsis,
+        outline.trim_end(),
+        idx + 1,
+        cur,
+        if focus.trim().is_empty() { String::new() } else { format!(" (초점: {})", focus.trim()) },
+        sections_n,
+        sections_n
+    );
+    (system, user)
+}
+
+/// 1단계 응답 파싱 → (장 제목, focus) 목록. `{"chapters":[{title,focus}]}` 또는 문자열 배열 수용.
+pub fn parse_chapters(text: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(text)) else {
+        return Vec::new();
+    };
+    let arr = v
+        .get("chapters")
+        .and_then(|c| c.as_array())
+        .cloned()
+        .or_else(|| v.as_array().cloned())
+        .unwrap_or_default();
+    arr.iter()
+        .filter_map(|it| {
+            if let Some(s) = it.as_str() {
+                let t = s.trim();
+                return (!t.is_empty()).then(|| (t.to_string(), String::new()));
+            }
+            let o = it.as_object()?;
+            let title = o.get("title").or_else(|| o.get("name")).and_then(|x| x.as_str())
+                .unwrap_or("").trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            let focus = o.get("focus").or_else(|| o.get("brief")).or_else(|| o.get("summary"))
+                .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            Some((title, focus))
+        })
+        .collect()
+}
+
+/// 2단계 응답 파싱 → (절 제목, brief) 목록. `{"sections":[{title,brief}]}` 또는 배열 수용.
+pub fn parse_sections(text: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(text)) else {
+        return Vec::new();
+    };
+    let arr = v
+        .get("sections")
+        .and_then(|c| c.as_array())
+        .cloned()
+        .or_else(|| v.as_array().cloned())
+        .unwrap_or_default();
+    arr.iter()
+        .filter_map(|it| {
+            if let Some(s) = it.as_str() {
+                let t = s.trim();
+                return (!t.is_empty()).then(|| (t.to_string(), String::new()));
+            }
+            let o = it.as_object()?;
+            let title = o.get("title").or_else(|| o.get("name")).and_then(|x| x.as_str())
+                .unwrap_or("").trim().to_string();
+            if title.is_empty() {
+                return None;
+            }
+            let brief = o.get("brief").or_else(|| o.get("summary")).or_else(|| o.get("focus"))
+                .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            Some((title, brief))
+        })
+        .collect()
+}
+
 /// 기획 AI 초안 프롬프트 — 제목·장르·아이디어로 로그라인/시놉시스/톤을 JSON으로.
 pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (String, String) {
     let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획의 빈칸을 채울 초안을 작성합니다. \
@@ -1727,6 +1855,44 @@ mod tests {
         // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
         assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn outline_two_phase_prompts_and_parsers() {
+        let ctx = OutlineCtx {
+            kind_label: "소설",
+            title: "잿빛 세계의 귀환자",
+            genre: "판타지",
+            logline: "절대자가 현대로 귀환",
+            tone: "웅장함",
+            synopsis: "판타지 절대자가 현대로 돌아와 질서를 세운다",
+            beats_block: "\n[플롯 구조]\n- 각성\n- 귀환\n",
+        };
+        // 1단계: 장 개수를 명시.
+        let (csys, cusr) = build_chapters_prompt(&ctx, 5);
+        assert!(csys.contains("장") && csys.contains("JSON"));
+        assert!(cusr.contains("정확히 5개의 '장'") && cusr.contains("잿빛 세계의 귀환자"));
+        assert!(cusr.contains("각성"), "플롯 비트 주입");
+
+        // 2단계: 특정 장의 절 개수 + 전체 장 목록 맥락.
+        let titles = vec!["1장 각성".to_string(), "2장 귀환".to_string(), "3장 대치".to_string()];
+        let (ssys, susr) = build_sections_prompt(&ctx, &titles, 1, "귀환 과정", 6);
+        assert!(ssys.contains("절"));
+        assert!(susr.contains("정확히 6개의 '절'"), "절 개수 지정");
+        assert!(susr.contains("2장: 2장 귀환") && susr.contains("← 지금 작성"), "현재 장 표시");
+        assert!(susr.contains("귀환 과정"), "focus 주입");
+
+        // 파서: 정상 스키마.
+        let cs = parse_chapters(r#"{"chapters":[{"title":"1장","focus":"발단"},{"title":"2장","focus":"전개"}]}"#);
+        assert_eq!(cs.len(), 2);
+        assert_eq!(cs[0], ("1장".to_string(), "발단".to_string()));
+        // 파서: 문자열 배열도 수용.
+        let cs2 = parse_chapters(r#"{"chapters":["가","나","다"]}"#);
+        assert_eq!(cs2.len(), 3);
+        let ss = parse_sections(r#"{"sections":[{"title":"1절","brief":"핵심"}]}"#);
+        assert_eq!(ss, vec![("1절".to_string(), "핵심".to_string())]);
+        // 파서: JSON 아니면 빈 벡터.
+        assert!(parse_chapters("그냥 텍스트").is_empty());
     }
 
     #[test]
