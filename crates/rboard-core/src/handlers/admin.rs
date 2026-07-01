@@ -2470,7 +2470,7 @@ pub async fn promotion_reevaluate(
         .await?;
     for uid in ids {
         if let Err(e) = crate::application::promote_member::evaluate(&state, uid).await {
-            eprintln!("[promotion] 재평가 실패(user {}): {}", uid, e.message);
+            tracing::warn!("[promotion] 재평가 실패(user {}): {}", uid, e.message);
         }
     }
     Ok(Redirect::to("/admin/promotions"))

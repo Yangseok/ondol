@@ -685,7 +685,7 @@ pub async fn outline_generate(
     {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("[studio] 목차 생성 실패(project {id}): {e}");
+            tracing::warn!("[studio] 목차 생성 실패(project {id}): {e}");
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=gen")));
         }
     };
@@ -693,7 +693,7 @@ pub async fn outline_generate(
     let parsed: OutlineJson = match parse_outline(&text) {
         Some(p) => p,
         None => {
-            eprintln!("[studio] 목차 JSON 파싱 실패(project {id}): {}", text.chars().take(200).collect::<String>());
+            tracing::warn!("[studio] 목차 JSON 파싱 실패(project {id}): {}", text.chars().take(200).collect::<String>());
             return Ok(Redirect::to(&format!("/studio/{id}/outline?err=parse")));
         }
     };
@@ -1444,7 +1444,7 @@ async fn render_pdf(pool: &sqlx::PgPool, project_id: i64) -> Option<(String, Vec
     match result {
         Ok(bytes) => Some((title, bytes)),
         Err(e) => {
-            eprintln!("[studio] Typst PDF 실패(project {project_id}): {e}");
+            tracing::warn!("[studio] Typst PDF 실패(project {project_id}): {e}");
             None
         }
     }

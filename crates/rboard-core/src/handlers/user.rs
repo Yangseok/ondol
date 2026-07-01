@@ -204,7 +204,7 @@ pub async fn login(
             session.insert("user_id", grant.user_id).await?;
             // 자동 등업 평가 (D-058) — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
             if let Err(e) = crate::application::promote_member::evaluate(&state, grant.user_id).await {
-                eprintln!("[promotion] 평가 실패(user {}): {}", grant.user_id, e.message);
+                tracing::warn!("[promotion] 평가 실패(user {}): {}", grant.user_id, e.message);
             }
             // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
             if form.remember.is_some() {

@@ -245,28 +245,19 @@ impl OpenAiCompatWriter {
     }
 }
 
-/// `AI_DEBUG` 환경변수가 켜져 있으면 AI 요청/응답 **전문**을 stderr로 찍는다(디버그용).
-/// - `AI_DEBUG=1`(또는 아무 값): 사람이 읽기 좋은 블록 형태
-/// - `AI_DEBUG=json`: 한 줄 JSON(구조화 로깅 — 파이프/수집 용이)
-/// API 키는 HTTP 헤더에만 있고 body엔 없으므로 로그에 노출되지 않는다.
+/// AI 요청/응답 **전문**을 trace 레벨로 남긴다(target=`rboard_core::ai`). D-072.
+/// 보려면 `RUST_LOG=rboard_core::ai=trace`(전문) 또는 `RUST_LOG=debug`.
+/// `LOG_FORMAT=json`이면 각 필드가 JSON으로. API 키는 HTTP 헤더에만 있어 body 로그엔 노출 안 됨.
 fn ai_debug_log(kind: &str, url: &str, body: &Value, status: u16, resp: &str) {
-    let mode = match std::env::var("AI_DEBUG") {
-        Ok(v) if !v.trim().is_empty() && v.trim() != "0" && v.trim().to_lowercase() != "false" => v,
-        _ => return,
-    };
-    if mode.trim() == "json" {
-        let line = json!({
-            "ts": chrono::Utc::now().to_rfc3339(),
-            "ai": kind, "url": url, "status": status,
-            "request": body, "response": resp,
-        });
-        eprintln!("{line}");
-    } else {
-        eprintln!("\n──[AI {kind}] {url} (status {status})──────────────────────────");
-        eprintln!("[REQUEST]\n{}", serde_json::to_string_pretty(body).unwrap_or_default());
-        eprintln!("[RESPONSE]\n{resp}");
-        eprintln!("──[/AI {kind}]──────────────────────────\n");
-    }
+    tracing::trace!(
+        target: "rboard_core::ai",
+        kind,
+        url,
+        status,
+        request = %body,
+        response = %resp,
+        "AI 호출"
+    );
 }
 
 impl AiWriter for OpenAiCompatWriter {

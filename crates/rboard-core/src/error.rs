@@ -49,8 +49,8 @@ impl IntoResponse for AppError {
         // (내부 구현/스택을 HTTP 응답으로 흘리지 않는다 — 보안)
         if self.status.is_server_error() {
             match &self.source {
-                Some(err) => eprintln!("[error] {} {:#}", self.status, err),
-                None => eprintln!("[error] {} {}", self.status, self.message),
+                Some(err) => tracing::error!("[error] {} {:#}", self.status, err),
+                None => tracing::error!("[error] {} {}", self.status, self.message),
             }
         }
         (self.status, self.message).into_response()

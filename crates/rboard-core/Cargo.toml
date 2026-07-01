@@ -34,6 +34,9 @@ pulldown-cmark = { version = "0.12", default-features = false, features = ["html
 aes-gcm = "0.10"
 base64 = "0.22"
 rand = "0.8"
+# 구조화 로깅 (D-072) — RUST_LOG로 레벨/모듈 필터, LOG_FORMAT=json으로 JSON 라인
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }

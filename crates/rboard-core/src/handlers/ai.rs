@@ -202,7 +202,7 @@ pub async fn assist(
     match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
         Err(e) => {
-            eprintln!("[ai] 생성 실패(user {}): {e}", user.id);
+            tracing::warn!("[ai] 생성 실패(user {}): {e}", user.id);
             Ok(err(StatusCode::BAD_GATEWAY, "AI 생성에 실패했습니다. 잠시 후 다시 시도하세요."))
         }
     }

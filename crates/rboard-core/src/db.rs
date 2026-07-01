@@ -803,7 +803,7 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
     {
         // 과거 시드(admin123)가 그대로면 기동 때마다 경고
         if bcrypt::verify("admin123", &admin.password_hash).unwrap_or(false) {
-            eprintln!("[경고] admin 비밀번호가 기본값(admin123)입니다. /profile에서 즉시 변경하세요.");
+            tracing::warn!("[경고] admin 비밀번호가 기본값(admin123)입니다. /profile에서 즉시 변경하세요.");
         }
     }
 

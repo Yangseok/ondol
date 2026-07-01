@@ -212,9 +212,30 @@ fn collect_templates(
 }
 
 /// 서버 기동 진입점: 파생 사이트는 `rboard_core::run(MySite).await` 한 줄로 시작한다
+/// 구조화 로깅 초기화 (D-072). `RUST_LOG`로 레벨/모듈 필터(미설정 시 info),
+/// `LOG_FORMAT=json`이면 JSON 라인 출력. 여러 번 호출돼도 안전(try_init).
+pub fn init_logging() {
+    use tracing_subscriber::prelude::*;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let json = std::env::var("LOG_FORMAT").map(|v| v.eq_ignore_ascii_case("json")).unwrap_or(false);
+    if json {
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer().json().with_target(true))
+            .try_init();
+    } else {
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer().with_target(true))
+            .try_init();
+    }
+}
+
 pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // .env 파일을 프로세스 환경변수로 로드 (파일이 없으면 시스템 환경변수만 사용)
     dotenvy::dotenv().ok();
+    init_logging(); // RUST_LOG/LOG_FORMAT 반영 (D-072)
     let config = config::Config::from_env();
 
     // 풀 크기 설정화 (D-025): 인스턴스 수 × DB_MAX_CONNECTIONS ≤ PG max_connections 가 되도록 운영
@@ -276,7 +297,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         loop {
             interval.tick().await;
             if let Err(e) = mail::process_queue(&mail_state).await {
-                eprintln!("[mail-queue] 오류: {e}");
+                tracing::error!("[mail-queue] 오류: {e}");
             }
         }
     });
@@ -289,7 +310,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         loop {
             interval.tick().await;
             if let Err(e) = file_jobs::process_queue(&filejob_state).await {
-                eprintln!("[file-jobs] 오류: {e}");
+                tracing::error!("[file-jobs] 오류: {e}");
             }
         }
     });
@@ -302,7 +323,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         loop {
             interval.tick().await;
             if let Err(e) = book::process_queue(&book_state).await {
-                eprintln!("[book] 워커 오류: {e}");
+                tracing::error!("[book] 워커 오류: {e}");
             }
         }
     });
@@ -317,7 +338,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         loop {
             interval.tick().await;
             if let Err(e) = maintenance::run_locked(&sched_state, sched_site.as_ref()).await {
-                eprintln!("[maintenance] 오류: {e}");
+                tracing::error!("[maintenance] 오류: {e}");
             }
         }
     });

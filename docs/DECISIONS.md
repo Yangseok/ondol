@@ -824,6 +824,18 @@
 - **QA**: 단위(crypto 5·ai 리졸버/토큰) + 통합(tests/ai.rs `admin_ai_models_*` CRUD·배정, 비관리자 차단). lib/ai/studio 그린. (promotion.rs의 전체-재평가 테스트는 공유 DB 병렬 flaky — 본 변경과 무관.)
 - **잔존물**: 기존 DB의 `book_model_config`/`book_model_presets` 테이블은 DROP하지 않고 무해한 잔존으로 둔다(새로 만들지 않음). 유료 API 키가 있었다면 `/admin/ai`에서 재입력(암호화 저장).
 
+## D-072: 구조화 로깅 도입 (tracing) — RUST_LOG/LOG_FORMAT (구현 완료)
+
+**날짜**: 2026-07-02.
+
+기능별 boolean(`AI_DEBUG`)은 전역 디버깅에 안 맞아, Rust 표준인 `tracing`으로 통일.
+- **의존성**: `tracing` + `tracing-subscriber`(env-filter, json). `run()` 진입에서 `init_logging()` 호출(dotenv 직후, `try_init`으로 재호출 안전).
+- **환경변수**: **`RUST_LOG`**(레벨/모듈 필터, 미설정 시 info) — 예 `RUST_LOG=rboard_core::ai=trace`로 AI 요청/응답 전문만, `RUST_LOG=debug`로 전역. **`LOG_FORMAT=json`**이면 JSON 라인(수집·파이프), 미설정이면 사람이 읽기 좋은 형태.
+- **AI 와이어 로깅**: 이전 `AI_DEBUG`(eprintln)를 제거하고 `tracing::trace!(target:"rboard_core::ai", request=%body, response=%resp, …)`로 이관. 키는 HTTP 헤더에만 있어 body 로그엔 미노출.
+- **이관**: 기존 `eprintln!` 21개(에러/워커/승급/스튜디오 등)를 레벨에 맞춰 `tracing::error!/warn!/info!/debug!`로 전부 교체. 기동 배너(`println!`, admin 초기 비번 등 항상 보여야 하는 것)는 유지.
+- 파생 사이트/테스트에서도 `init_logging()` 재사용 가능. 테스트는 subscriber 미초기화 시 이벤트가 no-op(무해).
+- QA: lib 193 · studio 25 · ai 10 green.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

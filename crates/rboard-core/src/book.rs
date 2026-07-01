@@ -249,7 +249,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                 emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
             }
             Err(e) => {
-                eprintln!("[book] {}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
+                tracing::warn!("{}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
                 let failed = attempts + 1 >= MAX_ATTEMPTS;
                 sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
                     .bind(job_id)
@@ -280,7 +280,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                             .bind(project_id)
                             .execute(&state.pool)
                             .await?;
-                        eprintln!("[book] 연속 실패로 프로젝트 {project_id} 자동 일시정지");
+                        tracing::warn!("연속 실패로 프로젝트 {project_id} 자동 일시정지");
                     }
                 }
             }
@@ -493,7 +493,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         if let Ok(retry) = writer.generate(&system, &fix_user, out_tokens).await {
             let retry = retry.trim();
             if !retry.is_empty() {
-                eprintln!("[book] 교정 재생성(node {node_id}): {reason}");
+                tracing::debug!("교정 재생성(node {node_id}): {reason}");
                 content = retry.to_string();
             }
         }
@@ -528,10 +528,10 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // 최종 상태: 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순. 실패 시 needs_review.
     let status = if !pp.contradictions.is_empty() {
-        eprintln!("[book] 연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
+        tracing::info!("연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
         "needs_review"
     } else if let Some(reason) = issue_of(&content) {
-        eprintln!("[book] 품질 게이트 needs_review(node {node_id}): {reason}");
+        tracing::info!("품질 게이트 needs_review(node {node_id}): {reason}");
         "needs_review"
     } else {
         "drafted"
@@ -723,8 +723,7 @@ async fn process_review(
     if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
         let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, target_chars);
         if let Ok((r2, n2)) = run(msys, muser).await {
-            eprintln!(
-                "[book] 퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
+            tracing::debug!("퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
                 revised.chars().count(),
                 r2.chars().count()
             );
