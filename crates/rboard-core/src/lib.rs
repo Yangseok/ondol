@@ -854,6 +854,12 @@ fn core_router() -> Router<AppState> {
             "/admin/mail/templates/{scenario}",
             post(handlers::admin::mail_template_save),
         )
+        // AI 모델 관리 (D-071) — 프리셋 CRUD + 용도 배정
+        .route("/admin/ai", get(handlers::ai::ai_models_page))
+        .route("/admin/ai/preset", post(handlers::ai::ai_preset_create))
+        .route("/admin/ai/preset/{id}", post(handlers::ai::ai_preset_update))
+        .route("/admin/ai/preset/{id}/delete", post(handlers::ai::ai_preset_delete))
+        .route("/admin/ai/assign", post(handlers::ai::ai_assign))
         .route(
             "/admin/settings",
             get(handlers::admin::settings_form).post(handlers::admin::settings_update),

@@ -1,0 +1,113 @@
+{% extends "admin/base.html" %}
+{% block title %}AI 모델 관리{% endblock title %}
+{% block content %}
+<h1>AI 모델 관리</h1>
+{% if message %}<p class="success">{{ message }}</p>{% endif %}
+
+<p class="desc">
+  AI 모델을 <b>프리셋</b>으로 등록하고, 각 <b>용도</b>에 배정합니다. 저작 스튜디오와 관리자 글쓰기 보조가
+  각각 배정된 모델로 동작합니다. API 키는 <b>암호화되어 저장</b>됩니다(.env의 <code>APP_SECRET</code>로 복호화).
+</p>
+{% if not has_app_secret %}
+<p class="error">⚠️ <code>APP_SECRET</code>이 설정되지 않았습니다. 유료 API 키를 저장하려면 <code>.env</code>에 <code>APP_SECRET</code>을 넣으세요(로컬 모델은 키가 없어 무관).</p>
+{% endif %}
+
+<section class="form-block" style="margin-bottom:24px">
+  <h2>용도 배정</h2>
+  <p class="desc" style="font-size:13px">아래 프리셋 중에서 각 용도에 쓸 모델을 고르세요.</p>
+
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="studio">
+    <div class="ai-assign-label"><b>AI 저작 스튜디오</b><br><span class="desc" style="font-size:12px">장편 집필·목차·요약·퇴고</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_studio %} selected{% endif %}>— 미배정 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+  </form>
+
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="admin_assist">
+    <div class="ai-assign-label"><b>관리자 글쓰기 보조</b><br><span class="desc" style="font-size:12px">게시판 AI 글쓰기(요약·확장 등)</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_admin_assist %} selected{% endif %}>— 미배정 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_admin_assist == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+  </form>
+
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="embedder">
+    <div class="ai-assign-label"><b>임베딩(벡터 RAG)</b><br><span class="desc" style="font-size:12px">선택 — pgvector 설치 시 유사 절 검색용 임베딩 모델</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_embedder %} selected{% endif %}>— 미배정 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_embedder == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+  </form>
+</section>
+
+<section class="form-block">
+  <h2>프리셋</h2>
+  {% if presets %}
+  {% for p in presets %}
+    <details class="ai-preset">
+      <summary>
+        <b>{{ p.name }}</b>
+        <span class="desc" style="font-size:12px">{% if p.provider == "anthropic" %}Anthropic{% else %}OpenAI호환{% endif %} · <code>{{ p.model or "(모델 미지정)" }}</code>
+          · ctx {{ p.context_window }} · 출력제한 {% if p.limit_output %}켜짐({{ p.output_tokens }}){% else %}꺼짐{% endif %}
+          · 키 {% if p.has_key %}설정됨{% else %}없음{% endif %}</span>
+        <span class="desc" style="font-size:12px;margin-left:auto">✎ 펼쳐 수정</span>
+      </summary>
+      <form method="post" action="/admin/ai/preset/{{ p.id }}" class="ai-form">
+        {% include "partials/csrf.html" %}
+        {% include "admin/_ai_preset_fields.html" %}
+        <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">변경 저장</button></div>
+      </form>
+      <form method="post" action="/admin/ai/preset/{{ p.id }}/delete" onsubmit="return confirm('프리셋 “{{ p.name }}”을(를) 삭제할까요? 배정은 자동 해제됩니다.')" style="margin:0 12px 12px">
+        {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">이 프리셋 삭제</button>
+      </form>
+    </details>
+  {% endfor %}
+  {% else %}
+  <p class="desc">아직 프리셋이 없습니다. 아래에서 추가하세요.</p>
+  {% endif %}
+
+  <details class="ai-preset" style="margin-top:10px">
+    <summary><b>➕ 새 프리셋 추가</b></summary>
+    <form method="post" action="/admin/ai/preset" class="ai-form">
+      {% include "partials/csrf.html" %}
+      {% set p = false %}
+      {% include "admin/_ai_preset_fields.html" %}
+      <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">프리셋 추가</button></div>
+    </form>
+  </details>
+</section>
+
+<style>
+  .ai-assign-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border,#eee)}
+  .ai-assign-label{min-width:220px}
+  .ai-assign-row select{min-width:260px}
+  .ai-preset{border:1px solid var(--border,#e5e7eb);border-radius:7px;margin-bottom:6px}
+  .ai-preset>summary{cursor:pointer;padding:9px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .ai-form{padding:6px 12px 12px}
+  .ai-grid{display:grid;grid-template-columns:170px 1fr;gap:8px 12px;align-items:center;max-width:660px}
+  .ai-grid .f{font-weight:600;font-size:13px;margin:0}
+  .ai-grid input,.ai-grid select{width:100%}
+  .ai-actions{margin-top:10px}
+  .ai-help{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;border-radius:50%;background:#e5e7eb;color:#555;font-size:10px;cursor:help}
+</style>
+<script>
+  // 출력 길이 제한 체크박스 → 토큰 입력칸 활성/비활성.
+  document.addEventListener('change', function(e){
+    if (e.target && e.target.classList && e.target.classList.contains('ai-limit-cb')) {
+      var box = e.target.closest('div');
+      var num = box ? box.querySelector('.ai-limit-num') : null;
+      if (num) num.disabled = !e.target.checked;
+    }
+  });
+</script>
+{% endblock content %}
