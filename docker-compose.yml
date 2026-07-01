@@ -1,6 +1,9 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    # pgvector 포함 PG16 이미지 — 임베딩(벡터 RAG, D-071) 활성화용.
+    # (기존 postgres:16-alpine 볼륨과 호환: 같은 PG16이라 재초기화 불필요.)
+    # 앱이 기동 시 CREATE EXTENSION IF NOT EXISTS vector 를 자동 실행한다.
+    image: pgvector/pgvector:pg16
     container_name: rboard-pg
     environment:
       POSTGRES_USER: rboard
