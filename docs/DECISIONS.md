@@ -834,7 +834,8 @@
 - **AI 와이어 로깅**: 이전 `AI_DEBUG`(eprintln)를 제거하고 `tracing::trace!(target:"rboard_core::ai", request=%body, response=%resp, …)`로 이관. 키는 HTTP 헤더에만 있어 body 로그엔 미노출.
 - **이관**: 기존 `eprintln!` 21개(에러/워커/승급/스튜디오 등)를 레벨에 맞춰 `tracing::error!/warn!/info!/debug!`로 전부 교체. 기동 배너(`println!`, admin 초기 비번 등 항상 보여야 하는 것)는 유지.
 - 파생 사이트/테스트에서도 `init_logging()` 재사용 가능. 테스트는 subscriber 미초기화 시 이벤트가 no-op(무해).
-- QA: lib 193 · studio 25 · ai 10 green.
+- **파일 로깅 + 로테이션(winston-daily-rotate 대응)**: `tracing-appender` 추가. 콘솔(stderr)은 항상, `LOG_DIR` 설정 시 **롤링 파일**도 병행(논블로킹 쓰기). `LOG_ROTATION`=daily(기본)/hourly/never, `LOG_KEEP`(기본 14)로 보관 개수 제한(초과분 자동 삭제). `init_logging()`이 `WorkerGuard`를 반환하고 `run()`이 수명 동안 붙잡아 종료 시 flush. `/logs`는 .gitignore. QA +1(`rolling_file_appender_writes_log_line`).
+- QA: lib 194 · studio 25 · ai 10 green.
 
 ## 미해결 과제 (결정 대기)
 

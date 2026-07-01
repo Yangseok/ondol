@@ -8,3 +8,6 @@
 
 # claude.ai/design 동기화용 프리뷰 번들 (빌드 산출물)
 .design-sync/
+
+# 로그 파일 (D-072)
+/logs/

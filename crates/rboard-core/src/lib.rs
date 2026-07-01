@@ -212,30 +212,85 @@ fn collect_templates(
 }
 
 /// 서버 기동 진입점: 파생 사이트는 `rboard_core::run(MySite).await` 한 줄로 시작한다
-/// 구조화 로깅 초기화 (D-072). `RUST_LOG`로 레벨/모듈 필터(미설정 시 info),
-/// `LOG_FORMAT=json`이면 JSON 라인 출력. 여러 번 호출돼도 안전(try_init).
-pub fn init_logging() {
+/// 구조화 로깅 초기화 (D-072). 콘솔(stderr)은 항상, `LOG_DIR` 설정 시 **파일 롤링**도 추가.
+/// - `RUST_LOG`: 레벨/모듈 필터(미설정 시 info). 예 `rboard_core::ai=trace`
+/// - `LOG_FORMAT=json`: JSON 라인(콘솔·파일 공통)
+/// - `LOG_DIR`: 로그 파일 디렉터리(미설정=콘솔만). 파일명 `rboard.YYYY-MM-DD.log`
+/// - `LOG_ROTATION`: daily(기본)|hourly|never — 로테이션 주기
+/// - `LOG_KEEP`: 보관할 롤링 파일 개수(기본 14). 초과분 자동 삭제
+///
+/// 반환한 [`tracing_appender::non_blocking::WorkerGuard`]는 **프로그램 수명 동안 유지**해야
+/// 종료 시 버퍼가 flush된다(`run()`이 붙잡는다). 여러 번 호출돼도 안전(try_init).
+#[must_use]
+pub fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::prelude::*;
+    use tracing_subscriber::Layer;
+
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     let json = std::env::var("LOG_FORMAT").map(|v| v.eq_ignore_ascii_case("json")).unwrap_or(false);
-    if json {
-        let _ = tracing_subscriber::registry()
-            .with(filter)
-            .with(tracing_subscriber::fmt::layer().json().with_target(true))
-            .try_init();
+
+    // 콘솔 레이어(stderr) — json/plain을 boxed로 통일.
+    type BoxedLayer = Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync>;
+    let console: BoxedLayer = if json {
+        tracing_subscriber::fmt::layer().json().with_target(true).boxed()
     } else {
-        let _ = tracing_subscriber::registry()
-            .with(filter)
-            .with(tracing_subscriber::fmt::layer().with_target(true))
-            .try_init();
+        tracing_subscriber::fmt::layer().with_target(true).boxed()
+    };
+
+    // 파일 레이어(선택) — LOG_DIR이 있으면 롤링 파일 + 논블로킹.
+    let mut guard = None;
+    let file: Option<BoxedLayer> = match std::env::var("LOG_DIR") {
+        Ok(dir) if !dir.trim().is_empty() => {
+            let dir = dir.trim();
+            let rotation = match std::env::var("LOG_ROTATION").ok().as_deref() {
+                Some("hourly") => tracing_appender::rolling::Rotation::HOURLY,
+                Some("never") => tracing_appender::rolling::Rotation::NEVER,
+                _ => tracing_appender::rolling::Rotation::DAILY,
+            };
+            let keep: usize =
+                std::env::var("LOG_KEEP").ok().and_then(|s| s.parse().ok()).unwrap_or(14);
+            let _ = std::fs::create_dir_all(dir);
+            match tracing_appender::rolling::RollingFileAppender::builder()
+                .rotation(rotation)
+                .filename_prefix("rboard")
+                .filename_suffix("log")
+                .max_log_files(keep)
+                .build(dir)
+            {
+                Ok(appender) => {
+                    let (nb, g) = tracing_appender::non_blocking(appender);
+                    guard = Some(g);
+                    let l: BoxedLayer = if json {
+                        tracing_subscriber::fmt::layer().json().with_ansi(false).with_writer(nb).boxed()
+                    } else {
+                        tracing_subscriber::fmt::layer().with_ansi(false).with_writer(nb).boxed()
+                    };
+                    Some(l)
+                }
+                Err(e) => {
+                    eprintln!("[log] 파일 로깅 초기화 실패({dir}): {e} — 콘솔로만 기록합니다.");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    // 레이어(콘솔[+파일])를 먼저 쌓고 EnvFilter를 바깥 전역 필터로 얹는다(다중 출력 + 공통 필터).
+    let mut layers: Vec<BoxedLayer> = vec![console];
+    if let Some(f) = file {
+        layers.push(f);
     }
+    let _ = tracing_subscriber::registry().with(layers).with(filter).try_init();
+    guard
 }
 
 pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // .env 파일을 프로세스 환경변수로 로드 (파일이 없으면 시스템 환경변수만 사용)
     dotenvy::dotenv().ok();
-    init_logging(); // RUST_LOG/LOG_FORMAT 반영 (D-072)
+    // 로깅 초기화 (D-072). 가드는 프로그램 수명 동안 유지해야 종료 시 파일 버퍼가 flush됨.
+    let _log_guard = init_logging();
     let config = config::Config::from_env();
 
     // 풀 크기 설정화 (D-025): 인스턴스 수 × DB_MAX_CONNECTIONS ≤ PG max_connections 가 되도록 운영
@@ -889,5 +944,36 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod logging_tests {
+    /// 파일 롤링 로깅(tracing-appender)이 실제로 파일에 기록되는지 — winston-daily-rotate 대응 (D-072).
+    #[test]
+    fn rolling_file_appender_writes_log_line() {
+        let dir = std::env::temp_dir().join(format!("rb-log-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let appender = tracing_appender::rolling::RollingFileAppender::builder()
+            .rotation(tracing_appender::rolling::Rotation::DAILY)
+            .filename_prefix("rboard")
+            .filename_suffix("log")
+            .max_log_files(3)
+            .build(&dir)
+            .expect("build appender");
+        let (nb, guard) = tracing_appender::non_blocking(appender);
+        // 전역 오염 없이 이 블록에서만 적용.
+        let sub = tracing_subscriber::fmt().with_writer(nb).with_ansi(false).finish();
+        tracing::subscriber::with_default(sub, || {
+            tracing::info!(target: "rboard_core::test", "rolling-file-marker-XYZ");
+        });
+        drop(guard); // 워커 flush 대기
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let found = std::fs::read_dir(&dir)
+            .expect("read log dir")
+            .flatten()
+            .any(|e| std::fs::read_to_string(e.path()).map(|s| s.contains("rolling-file-marker-XYZ")).unwrap_or(false));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found, "롤링 파일에 로그 라인이 기록돼야 한다");
     }
 }
