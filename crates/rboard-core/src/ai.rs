@@ -245,6 +245,30 @@ impl OpenAiCompatWriter {
     }
 }
 
+/// `AI_DEBUG` 환경변수가 켜져 있으면 AI 요청/응답 **전문**을 stderr로 찍는다(디버그용).
+/// - `AI_DEBUG=1`(또는 아무 값): 사람이 읽기 좋은 블록 형태
+/// - `AI_DEBUG=json`: 한 줄 JSON(구조화 로깅 — 파이프/수집 용이)
+/// API 키는 HTTP 헤더에만 있고 body엔 없으므로 로그에 노출되지 않는다.
+fn ai_debug_log(kind: &str, url: &str, body: &Value, status: u16, resp: &str) {
+    let mode = match std::env::var("AI_DEBUG") {
+        Ok(v) if !v.trim().is_empty() && v.trim() != "0" && v.trim().to_lowercase() != "false" => v,
+        _ => return,
+    };
+    if mode.trim() == "json" {
+        let line = json!({
+            "ts": chrono::Utc::now().to_rfc3339(),
+            "ai": kind, "url": url, "status": status,
+            "request": body, "response": resp,
+        });
+        eprintln!("{line}");
+    } else {
+        eprintln!("\n──[AI {kind}] {url} (status {status})──────────────────────────");
+        eprintln!("[REQUEST]\n{}", serde_json::to_string_pretty(body).unwrap_or_default());
+        eprintln!("[RESPONSE]\n{resp}");
+        eprintln!("──[/AI {kind}]──────────────────────────\n");
+    }
+}
+
 impl AiWriter for OpenAiCompatWriter {
     fn is_enabled(&self) -> bool {
         true
@@ -276,6 +300,7 @@ impl AiWriter for OpenAiCompatWriter {
                 .await?;
             let status = resp.status();
             let text = resp.text().await?;
+            ai_debug_log("chat", &url, &body, status.as_u16(), &text);
             if !status.is_success() {
                 anyhow::bail!("AI 요청 실패({status})");
             }
@@ -320,6 +345,7 @@ impl AiWriter for OpenAiCompatWriter {
                 .await?;
             let status = resp.status();
             let text = resp.text().await?;
+            ai_debug_log("chat_json", &url, &body, status.as_u16(), &text);
             if !status.is_success() {
                 // 구조화 출력을 거부하는 백엔드(구버전 등)일 수 있음 → 일반 호출로 폴백(로컬 호환 보존).
                 return self.generate(system, user, max_tokens).await;
