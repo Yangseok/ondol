@@ -839,6 +839,8 @@
 
 **세부 역할 배정(2026-07-02)**: 저작 스튜디오를 단일 studio에서 **역할별 오버라이드**로 확장(D-071 단일화 부분 완화). 용도에 `studio_planner`(목차·기획·제안·리포트)/`studio_writer`(집필·퇴고)/`studio_summarizer`(요약·후처리) 추가. `studio_preset(state, role)`/`studio_preset_opt(state, role)`가 `studio_{role}` 우선, 없으면 기본 `studio`로 폴백 → 하나만 배정해도 동작하고, 원하면 목차만 다른(더 깔끔한) 모델로 분리 가능. 후처리(요약)는 studio_summarizer, 없으면 집필 프리셋 재사용. 관리자 ▸ AI 모델 관리에 세부 역할 배정 행 3개(└ 들여쓰기, "기본 사용" 기본값) 추가. `ai_assign` 검증에 새 purpose 추가. QA: tests/ai.rs에 studio_writer 배정 단언 추가 → lib 193·studio 25·ai green.
 
+**목차 2단계 생성 번복 → 1단계 복원(2026-07-02)**: 5add4f6의 2단계 목차 생성(장 제목 N회 + 장별 절 N회 = 최대 N+1회 LLM 호출)은 큰 목차에서 **호출 수가 곱해져 너무 느렸다**. 위 세부 역할 배정으로 목차만 깔끔한 모델(studio_planner)로 분리할 수 있게 됐으므로, 안정성 목적의 2단계는 불필요 → **단일 호출 1단계로 복원**(`outline_generate`가 관대 파서 `parse_outline`/`OutlineJson`으로 한 번에 장·절 트리 생성, 프리셋은 studio_planner 유지). book.rs의 `OutlineCtx`/`build_chapters_prompt`/`build_sections_prompt`/`parse_chapters`/`parse_sections` 및 2단계 단위테스트 제거, studio.rs 관대 파서·`parse_outline_json_shape`/`parse_outline_tolerant` 복원. QA: lib 194·studio 25 green. (장·절 수가 부족하면 studio_planner에 더 큰/깔끔한 모델을 배정하는 방향으로 대응.)
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
