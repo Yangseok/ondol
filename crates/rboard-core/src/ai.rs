@@ -246,17 +246,25 @@ impl OpenAiCompatWriter {
 }
 
 /// AI 요청/응답 **전문**을 trace 레벨로 남긴다(target=`rboard_core::ai`). D-072.
-/// 보려면 `RUST_LOG=rboard_core::ai=trace`(전문) 또는 `RUST_LOG=debug`.
-/// `LOG_FORMAT=json`이면 각 필드가 JSON으로. API 키는 HTTP 헤더에만 있어 body 로그엔 노출 안 됨.
+/// 보려면 `RUST_LOG=rboard_core::ai=trace`. 요청/응답 JSON을 **여러 줄로 pretty 출력**해 사람이 읽기 쉽게.
+/// API 키는 HTTP 헤더에만 있어 body 로그엔 노출 안 됨.
 fn ai_debug_log(kind: &str, url: &str, body: &Value, status: u16, resp: &str) {
+    // trace가 꺼져 있으면 비싼 pretty 직렬화를 아예 하지 않는다(운영 오버헤드 0).
+    if !tracing::enabled!(target: "rboard_core::ai", tracing::Level::TRACE) {
+        return;
+    }
+    let req = serde_json::to_string_pretty(body).unwrap_or_else(|_| body.to_string());
+    // 응답이 JSON이면 파싱해 pretty, 아니면 원문 그대로.
+    let resp_pretty = serde_json::from_str::<Value>(resp)
+        .ok()
+        .and_then(|v| serde_json::to_string_pretty(&v).ok())
+        .unwrap_or_else(|| resp.to_string());
     tracing::trace!(
         target: "rboard_core::ai",
-        kind,
-        url,
-        status,
-        request = %body,
-        response = %resp,
-        "AI 호출"
+        "AI {kind} → {url} (status {status})\n\
+         ┌─ REQUEST ──────────────────────────────\n{req}\n\
+         ├─ RESPONSE ─────────────────────────────\n{resp_pretty}\n\
+         └────────────────────────────────────────"
     );
 }
 
