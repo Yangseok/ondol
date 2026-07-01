@@ -77,8 +77,10 @@ src/
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
                    + render_template(시나리오별 mail_templates 템플릿 → {{변수}} 치환, D-068)
-  ai.rs            AiWriter 트레이트(PSA, D-064) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled, AppState 주입
-                   handlers/ai.rs: /ai/assist(task별 생성)·/compose(묶음 작성기). 인라인 위젯은 static/ai-assist.js
+  ai.rs            AiWriter 트레이트(PSA) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled.
+                   모델 설정은 DB(ai_presets/ai_assignments) — resolve_preset(purpose)로 로드, writer_from_preset로 생성 (D-071)
+                   handlers/ai.rs: /ai/assist(task별 생성)·/compose(묶음 작성기)·/admin/ai(프리셋·배정 관리). 위젯은 static/ai-assist.js
+  crypto.rs        민감정보(AI API 키) AES-256-GCM 암호화 — .env APP_SECRET 파생 (D-071)
                    (.ai-bar data 속성 → textarea/Toast 에디터). ai_enabled는 page_context 공통 주입
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
@@ -169,7 +171,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
 - `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, rBoard `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
 - `src/book.rs`: 집필 엔진 — 잡 적재 + 백그라운드 워커(`run()` spawn, 10초·advisory lock 727005·heartbeat reclaim·paused 스킵) + 컨텍스트 조립(`build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief) + 책 컴파일(md/게시판 요약본).
-- 모델은 프로젝트별(`book_model_config`, 역할 planner/writer/summarizer) — D-064 전역 AI와 분리, 키는 env 이름 참조. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
+- 모델은 **관리자 ▸ AI 모델 관리(/admin/ai)**에서 프리셋 등록 후 `studio` 용도에 배정한 단일 모델을 목차·본문·요약·퇴고에 공용(D-071, 프로젝트별·역할별 설정 폐지). 키는 DB에 암호화 저장. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
 - 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.
 
 ## 다중 인스턴스 배포 (D-024/D-025)

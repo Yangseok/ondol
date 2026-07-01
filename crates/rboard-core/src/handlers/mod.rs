@@ -252,10 +252,15 @@ pub async fn page_context(
     };
     ctx.insert("unread_count", &unread);
     ctx.insert("unread_msg_count", &unread_msg);
-    // AI 보조 활성 여부 — 키 설정 + 관리자일 때만 노출 (D-064, 관리자 전용).
+    // AI 보조 활성 여부 — 관리자 + admin_assist 배정이 있을 때만 노출 (D-064/D-071, 관리자 전용).
     // 폼 위젯·/compose 링크 표시의 단일 기준. 백엔드 핸들러도 동일하게 관리자 게이팅한다.
-    let ai_enabled =
-        state.ai.is_enabled() && user.as_ref().map(|u| u.is_admin).unwrap_or(false);
+    let is_admin = user.as_ref().map(|u| u.is_admin).unwrap_or(false);
+    let ai_enabled = is_admin
+        && crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "admin_assist")
+            .await
+            .ok()
+            .flatten()
+            .is_some();
     ctx.insert("ai_enabled", &ai_enabled);
 
     Ok(ctx)

@@ -39,22 +39,7 @@ async fn admin_creates_project_with_model_seed() {
     let pid: i64 =
         loc.trim_start_matches("/studio/").trim_end_matches("/plan").parse().expect("pid");
 
-    // 역할별 모델 설정 3행 자동 시드(mix: planner=외부, writer/summarizer=로컬)
-    let (n,): (i64,) =
-        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_config WHERE project_id=$1")
-            .bind(pid)
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    assert_eq!(n, 3, "model_config 3행 시드");
-    let (writer,): (String,) = rboard_core::sqlx::query_as(
-        "SELECT provider FROM book_model_config WHERE project_id=$1 AND role='writer'",
-    )
-    .bind(pid)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(writer, "openai_compat", "본문은 로컬(openai_compat)");
+    // (D-071) 모델 시드 폐지 — 프로젝트 생성은 별도 모델 설정을 만들지 않는다.
 
     // 입력한 한 줄 아이디어는 seed(씨앗)로 보관되고 synopsis는 비어 있어야(AI가 채움)
     let (seed, syn): (String, String) =
@@ -325,14 +310,6 @@ async fn auto_pause_on_consecutive_failures() {
         .trim_end_matches("/plan")
         .parse()
         .unwrap();
-    // writer를 죽은 주소로 → 섹션 생성이 즉시 연결 실패
-    rboard_core::sqlx::query(
-        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
-    )
-    .bind(pid)
-    .execute(&app.pool)
-    .await
-    .unwrap();
     let chap: i64 = rboard_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
     )
@@ -508,9 +485,6 @@ async fn write_progress_broadcasts_generating_then_review() {
         .post_form(&admin.client, "/studio", "/studio/new", &[("title", "진행이벤트QA"), ("model_preset", "local")])
         .await;
     let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-    rboard_core::sqlx::query(
-        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
-    ).bind(pid).execute(&app.pool).await.unwrap();
     let chap: i64 = rboard_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
     ).bind(pid).fetch_one(&app.pool).await.unwrap();
@@ -597,10 +571,6 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
         .post_form(&admin.client, "/studio", "/studio/new", &[("title", "퇴고QA"), ("model_preset", "local")])
         .await;
     let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-    // writer를 죽은 주소로 → 퇴고 호출이 즉시 실패(reviewing은 호출 전 전이되므로 관찰 가능)
-    rboard_core::sqlx::query(
-        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
-    ).bind(pid).execute(&app.pool).await.unwrap();
     let chap: i64 = rboard_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
     ).bind(pid).fetch_one(&app.pool).await.unwrap();
@@ -651,8 +621,6 @@ async fn report_and_plan_draft_graceful() {
         .post_form(&admin.client, "/studio", "/studio/new", &[("title", "리포트QA"), ("model_preset", "local")])
         .await;
     let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-    // writer/planner를 죽은 주소로 → 호출 실패해도 핸들러는 안전해야
-    rboard_core::sqlx::query("UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x'").execute(&app.pool).await.unwrap();
 
     // 리포트 페이지 200
     assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/report")).await.status(), 200);
@@ -683,7 +651,6 @@ async fn bible_suggest_graceful_and_nondestructive() {
         .post_form(&admin.client, "/studio", "/studio/new", &[("title", "제안QA"), ("model_preset", "local")])
         .await;
     let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-    rboard_core::sqlx::query("UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x'").execute(&app.pool).await.unwrap();
 
     // 캐릭터 제안: 모델 죽었으니 200 + error(크래시 X)
     let res = app.post_form(&admin.client, &format!("/studio/{pid}/suggest"), &format!("/studio/{pid}/bible"),
@@ -940,9 +907,6 @@ async fn orphaned_inprogress_recovers_on_next_tick() {
         .post_form(&admin.client, "/studio", "/studio/new", &[("title", "재개QA"), ("model_preset", "local")])
         .await;
     let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-    rboard_core::sqlx::query(
-        "UPDATE book_model_config SET base_url='http://127.0.0.1:9/v1', model='x' WHERE project_id=$1 AND role='writer'",
-    ).bind(pid).execute(&app.pool).await.unwrap();
     let chap: i64 = rboard_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
     ).bind(pid).fetch_one(&app.pool).await.unwrap();
@@ -1005,50 +969,6 @@ async fn outline_clear_and_project_delete() {
     app.post_form(&admin.client, &format!("/studio/{pid}/delete"), "/studio", &[]).await;
     let (exists,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
     assert_eq!(exists, 0, "프로젝트 통째 삭제");
-    let (cfgs,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_config WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
-    assert_eq!(cfgs, 0, "모델설정도 CASCADE 삭제");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial]
-async fn model_settings_save() {
-    let Some(app) = TestApp::spawn().await else { return };
-    let admin = app.register_admin().await;
-    let res = app
-        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "모델설정QA"), ("model_preset", "local")])
-        .await;
-    let pid: i64 = location(&res)
-        .trim_start_matches("/studio/")
-        .trim_end_matches("/plan")
-        .parse()
-        .unwrap();
-    // 설정 화면 200
-    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/settings")).await.status(), 200);
-    // writer를 anthropic/claude로 변경 + 토큰
-    let res = app
-        .post_form(
-            &admin.client,
-            &format!("/studio/{pid}/settings"),
-            &format!("/studio/{pid}/settings"),
-            &[
-                ("planner_provider", "openai_compat"), ("planner_model", "qwen2.5"),
-                ("writer_provider", "anthropic"), ("writer_model", "claude-sonnet-4-6"), ("writer_key", "AI_API_KEY"),
-                ("summarizer_provider", "openai_compat"), ("summarizer_model", "qwen2.5"),
-                ("context_window", "64000"), ("output_tokens", "5000"),
-            ],
-        )
-        .await;
-    assert_eq!(res.status(), 303);
-    let (prov, model, ot): (String, String, i64) = rboard_core::sqlx::query_as(
-        "SELECT provider, model, output_tokens FROM book_model_config WHERE project_id=$1 AND role='writer'",
-    )
-    .bind(pid)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(prov, "anthropic");
-    assert_eq!(model, "claude-sonnet-4-6");
-    assert_eq!(ot, 5000);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1141,114 +1061,4 @@ async fn studio_group_member_enters_and_access_is_isolated() {
         200,
         "관리자는 전체 접근"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial]
-async fn model_preset_save_list_and_delete() {
-    let Some(app) = TestApp::spawn().await else { return };
-    let admin = app.register_admin().await;
-    // 라우트에 project id가 필요해 프로젝트 하나 생성(프리셋 자체는 전역).
-    let res = app
-        .post_form(
-            &admin.client,
-            "/studio",
-            "/studio/new",
-            &[("title", "프리셋책"), ("kind", "fiction"), ("genre", "SF"), ("topic", "x"), ("model_preset", "local")],
-        )
-        .await;
-    let pid: i64 =
-        location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
-
-    // 프리셋 저장(공유 DB 충돌 방지 위해 유니크 이름)
-    let name = format!("QA프리셋-{}", uniq());
-    let res = app
-        .post_form(
-            &admin.client,
-            &format!("/studio/{pid}/settings/preset"),
-            &format!("/studio/{pid}/settings"),
-            &[
-                ("name", &name),
-                ("provider", "openai_compat"),
-                ("model", "gemma4:12b"),
-                ("base_url", "http://192.168.0.3:11434/v1"),
-                ("key", ""),
-                ("context_window", "16000"),
-                ("output_tokens", "6000"),
-            ],
-        )
-        .await;
-    assert_eq!(res.status(), 303);
-
-    let (pre_id, model, cw): (i64, String, i64) = rboard_core::sqlx::query_as(
-        "SELECT id, model, context_window FROM book_model_presets WHERE name=$1",
-    )
-    .bind(&name)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(model, "gemma4:12b", "모델 저장");
-    assert_eq!(cw, 16000, "컨텍스트 저장");
-
-    // 설정 화면에 프리셋 이름이 노출(셀렉트·목록)
-    let body = app
-        .cget(&admin.client, &format!("/studio/{pid}/settings"))
-        .await
-        .text()
-        .await
-        .unwrap();
-    assert!(body.contains(&name), "설정 화면에 프리셋 표시");
-    // 역할별 적용 셀렉트와 JS 데이터(presets_json)가 렌더되는지 — 적용 기능의 핵심.
-    assert!(body.contains("class=\"preset-pick\" data-role=\"writer\""), "writer 프리셋 셀렉트 렌더");
-    assert!(body.contains("class=\"preset-pick\" data-role=\"planner\""), "planner 프리셋 셀렉트 렌더");
-    assert!(body.contains("\"model\":\"gemma4:12b\""), "presets_json에 프리셋 데이터 포함");
-
-    // 수정(이름 변경 + 모델/컨텍스트 변경)
-    let new_name = format!("{name}-수정");
-    let res = app
-        .post_form(
-            &admin.client,
-            &format!("/studio/{pid}/settings/preset/{pre_id}/update"),
-            &format!("/studio/{pid}/settings"),
-            &[
-                ("name", &new_name),
-                ("provider", "anthropic"),
-                ("model", "claude-sonnet-4-6"),
-                ("base_url", ""),
-                ("key", "AI_API_KEY"),
-                ("context_window", "200000"),
-                ("output_tokens", "8000"),
-            ],
-        )
-        .await;
-    assert_eq!(res.status(), 303);
-    let (nm, prov, model2, cw2): (String, String, String, i64) = rboard_core::sqlx::query_as(
-        "SELECT name, provider, model, context_window FROM book_model_presets WHERE id=$1",
-    )
-    .bind(pre_id)
-    .fetch_one(&app.pool)
-    .await
-    .unwrap();
-    assert_eq!(nm, new_name, "이름 변경됨");
-    assert_eq!(prov, "anthropic", "제공자 변경됨");
-    assert_eq!(model2, "claude-sonnet-4-6", "모델 변경됨");
-    assert_eq!(cw2, 200000, "컨텍스트 변경됨");
-
-    // 삭제(수정된 이름 기준 referer)
-    let res = app
-        .post_form(
-            &admin.client,
-            &format!("/studio/{pid}/settings/preset/{pre_id}/delete"),
-            &format!("/studio/{pid}/settings"),
-            &[],
-        )
-        .await;
-    assert_eq!(res.status(), 303);
-    let (n,): (i64,) =
-        rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_model_presets WHERE id=$1")
-            .bind(pre_id)
-            .fetch_one(&app.pool)
-            .await
-            .unwrap();
-    assert_eq!(n, 0, "프리셋 삭제됨");
 }

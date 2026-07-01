@@ -615,33 +615,8 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
             created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
-        -- 역할별 모델 설정(planner/writer/summarizer). 키는 평문 대신 env 이름만 저장(보안·이식성).
-        CREATE TABLE IF NOT EXISTS book_model_config (
-            id BIGSERIAL PRIMARY KEY,
-            project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
-            role TEXT NOT NULL,                             -- planner | writer | summarizer
-            provider TEXT NOT NULL DEFAULT 'openai_compat', -- openai_compat | anthropic
-            model TEXT NOT NULL DEFAULT '',
-            base_url TEXT NOT NULL DEFAULT '',
-            api_key_env TEXT NOT NULL DEFAULT '',
-            context_window BIGINT NOT NULL DEFAULT 32000,
-            output_tokens BIGINT NOT NULL DEFAULT 4000,
-            summary_budget BIGINT NOT NULL DEFAULT 8000,
-            rag_k BIGINT NOT NULL DEFAULT 4,
-            UNIQUE(project_id, role)
-        );
-        -- 모델 설정 프리셋(전역·프로젝트 무관, 재사용) — 설정 화면에서 셀렉트로 불러오기 (D-070)
-        CREATE TABLE IF NOT EXISTS book_model_presets (
-            id BIGSERIAL PRIMARY KEY,
-            name TEXT NOT NULL UNIQUE,
-            provider TEXT NOT NULL DEFAULT 'openai_compat',
-            model TEXT NOT NULL DEFAULT '',
-            base_url TEXT NOT NULL DEFAULT '',
-            api_key_env TEXT NOT NULL DEFAULT '',
-            context_window BIGINT NOT NULL DEFAULT 32000,
-            output_tokens BIGINT NOT NULL DEFAULT 4000,
-            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-        );
+        -- (D-071에서 book_model_config·book_model_presets 폐지 → ai_presets/ai_assignments로 대체.
+        --  기존 DB의 두 테이블은 무해한 잔존물로 남으며 새로 만들지 않는다.)
         -- AI 모델 프리셋 (D-071 재설계) — 관리자가 만드는 재사용 모델 묶음.
         -- API 키는 평문이 아니라 AES-256-GCM 암호화(api_key_enc)로 저장(.env APP_SECRET로 복호화).
         CREATE TABLE IF NOT EXISTS ai_presets (

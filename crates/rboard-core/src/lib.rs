@@ -70,8 +70,6 @@ pub struct AppState {
     pub waf_rate: Arc<security::RateLimiter>,
     /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
     pub login_throttle: Arc<security::LoginThrottle>,
-    /// AI 글쓰기 보조 (PSA, D-064) — 환경에 맞는 구현체 주입. 키 없으면 비활성.
-    pub ai: Arc<dyn ai::AiWriter>,
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
     pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
@@ -267,7 +265,6 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         mailer,
         waf_rate: Arc::new(security::RateLimiter::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
-        ai: ai::from_env(),
         book_progress: tokio::sync::broadcast::channel(256).0,
     };
     let site = Arc::new(site);
@@ -786,19 +783,7 @@ fn core_router() -> Router<AppState> {
         .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))
         .route("/studio/{id}/node/{nid}/revert/{rev}", post(handlers::studio::node_revert))
         .route("/studio/{id}/node/{nid}/revision/{rev}", get(handlers::studio::node_revision))
-        .route(
-            "/studio/{id}/settings",
-            get(handlers::studio::settings).post(handlers::studio::settings_save),
-        )
-        .route("/studio/{id}/settings/preset", post(handlers::studio::preset_save))
-        .route(
-            "/studio/{id}/settings/preset/{pid}/update",
-            post(handlers::studio::preset_update),
-        )
-        .route(
-            "/studio/{id}/settings/preset/{pid}/delete",
-            post(handlers::studio::preset_delete),
-        )
+        // D-071: 모델 설정은 관리자 ▸ AI 모델 관리(/admin/ai)로 통합(스튜디오별 설정 폐지)
         .route("/studio/{id}/publish", get(handlers::studio::publish))
         .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
         .route("/studio/{id}/publish/serial", post(handlers::studio::publish_serial))

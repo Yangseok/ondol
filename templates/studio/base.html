@@ -85,7 +85,7 @@
       <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 일관성 점검</a>
       <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 발행</a>
       <div class="ph">설정</div>
-      <a href="/studio/{{ project.id }}/settings" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ 모델·컨텍스트</a>
+      <a href="/admin/ai" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ 모델·컨텍스트</a>
     </nav>
     {% else %}
     <nav class="studio-nav">
@@ -357,7 +357,7 @@
     var b=e.target.closest('.ai-suggest'); if(!b) return;
     e.preventDefault();
     curTarget=b.getAttribute('data-target'); curAdd=b.getAttribute('data-add');
-    curSuggest=b.getAttribute('data-suggest'); curSettings=curSuggest.replace(/\/suggest$/,'/settings');
+    curSuggest=b.getAttribute('data-suggest'); curSettings='/admin/ai';
     curLabel=b.getAttribute('data-label')||''; curDirective='';
     modal.querySelector('#sg-title').textContent='✨ AI 제안 — '+curLabel;
     open(); showIntro();

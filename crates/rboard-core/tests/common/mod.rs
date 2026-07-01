@@ -171,7 +171,6 @@ impl TestApp {
             mailer: rboard_core::mail::from_env(),
             waf_rate: Arc::new(rboard_core::security::RateLimiter::new()),
             login_throttle: Arc::new(rboard_core::security::LoginThrottle::new()),
-            ai: rboard_core::ai::from_env(),
             book_progress: rboard_core::tokio::sync::broadcast::channel(256).0,
         };
 

@@ -1,12 +1,13 @@
 //! AI 글쓰기 보조 — 이식 가능한 서비스 추상화(PSA, D-034). 메일([`crate::mail`])과 동형.
 //!
-//! 핸들러는 구현체가 아니라 [`AiWriter`] 트레이트에만 의존하고, 기동 시 환경에 맞는
-//! 구현체가 `AppState.ai`로 주입된다. **OpenAI Chat Completions 형식**을 기본으로 써서
-//! 로컬 LLM(Ollama/vLLM 등)·OpenAI·호환 게이트웨이를 한 경로로 커버하고, Claude는
-//! Anthropic 네이티브 어댑터로 붙는다. 키가 없으면 기능을 끄는 [`DisabledWriter`].
+//! 핸들러는 구현체가 아니라 [`AiWriter`] 트레이트에만 의존한다. **OpenAI Chat Completions 형식**을
+//! 기본으로 써서 로컬 LLM(Ollama/vLLM 등)·OpenAI·호환 게이트웨이를 한 경로로 커버하고, Claude는
+//! Anthropic 네이티브 어댑터로 붙는다.
 //!
-//! 설정(.env): `AI_API_KEY`(없으면 비활성), `AI_PROVIDER`(openai|anthropic, 기본 openai),
-//! `AI_BASE_URL`(미설정 시 프로바이더 기본), `AI_MODEL`. 로컬 예시는 .env.example 참고.
+//! 모델 설정(D-071): `.env`가 아니라 **DB의 `ai_presets`/`ai_assignments`**로 관리한다.
+//! 용도(purpose: studio|admin_assist|embedder)에 배정된 프리셋을 [`resolve_preset`]로 로드해
+//! [`writer_from_preset`]로 writer를 만든다. API 키는 암호화 저장되며 [`crate::crypto`]로 복호화한다.
+//! 관리 UI는 관리자 ▸ AI 모델 관리(/admin/ai). 운영 파라미터(AI_DAILY_LIMIT/AI_TIMEOUT_SECS)만 .env.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -86,77 +87,6 @@ pub async fn embed(base_url: &str, model: &str, api_key: &str, text: &str) -> Op
     }
 }
 
-fn env_nonempty(key: &str, default: &str) -> String {
-    match std::env::var(key) {
-        Ok(v) if !v.trim().is_empty() => v.trim().to_string(),
-        _ => default.to_string(),
-    }
-}
-
-/// 기동 시 환경에 맞는 AiWriter 선택 (Convention over Configuration):
-/// 키가 있으면 프로바이더별 구현, 없으면 비활성.
-pub fn from_env() -> Arc<dyn AiWriter> {
-    let key = std::env::var("AI_API_KEY").unwrap_or_default();
-    if key.trim().is_empty() {
-        return Arc::new(DisabledWriter);
-    }
-    let key = key.trim().to_string();
-    let model = std::env::var("AI_MODEL").unwrap_or_default().trim().to_string();
-    match env_nonempty("AI_PROVIDER", "openai").to_lowercase().as_str() {
-        "anthropic" => {
-            let base = env_nonempty("AI_BASE_URL", "https://api.anthropic.com");
-            let model = if model.is_empty() { "claude-sonnet-4-6".to_string() } else { model };
-            Arc::new(AnthropicWriter::new(base, key, model))
-        }
-        // openai 호환(로컬 LLM·OpenAI·호환 게이트웨이)
-        _ => {
-            let base = env_nonempty("AI_BASE_URL", "https://api.openai.com/v1");
-            let model = if model.is_empty() { "gpt-4o-mini".to_string() } else { model };
-            Arc::new(OpenAiCompatWriter::new(base, key, model))
-        }
-    }
-}
-
-/// 저작 스튜디오(D-070) 프로젝트별 모델 설정으로 writer 생성. 전역 `from_env`(D-064)와 독립.
-/// 키는 `api_key_env`에 담긴 **환경변수 이름**에서 읽는다(평문 DB 저장 회피). 로컬 모델은 키 불필요.
-pub fn writer_from(
-    provider: &str,
-    model: &str,
-    base_url: &str,
-    api_key_env: &str,
-    context_window: i64,
-) -> Arc<dyn AiWriter> {
-    let key = if api_key_env.trim().is_empty() {
-        String::new()
-    } else {
-        std::env::var(api_key_env.trim()).unwrap_or_default().trim().to_string()
-    };
-    match provider.trim().to_lowercase().as_str() {
-        "anthropic" => {
-            let base = if base_url.trim().is_empty() {
-                "https://api.anthropic.com".to_string()
-            } else {
-                base_url.trim().to_string()
-            };
-            let model =
-                if model.trim().is_empty() { "claude-sonnet-4-6".into() } else { model.trim().into() };
-            Arc::new(AnthropicWriter::new(base, key, model))
-        }
-        // openai 호환(로컬 Ollama/vLLM·OpenAI·게이트웨이) — 로컬 기본 Ollama 엔드포인트
-        _ => {
-            let base = if base_url.trim().is_empty() {
-                "http://localhost:11434/v1".to_string()
-            } else {
-                base_url.trim().to_string()
-            };
-            let model = if model.trim().is_empty() { "qwen2.5".into() } else { model.trim().into() };
-            // Ollama면 context_window를 num_ctx로 전달 → 추론형 모델이 컨텍스트 부족으로
-            // 빈 응답 내는 것을 방지(§D-070). 진짜 OpenAI 등에는 적용 안 됨(base_url로 판별).
-            Arc::new(OpenAiCompatWriter::new(base, key, model).with_context_window(context_window))
-        }
-    }
-}
-
 /// 런타임 해석된 AI 모델 프리셋(API 키는 이미 복호화된 평문). 용도 배정 → 프리셋 로드 결과. D-071.
 #[derive(Clone, Debug)]
 pub struct Preset {
@@ -222,34 +152,12 @@ pub async fn resolve_preset(
     .await?;
     let Some((provider, model, base_url, key_enc, context_window, limit_output, output_tokens)) = row
     else {
-        // 배정이 없으면 전환기 폴백으로 .env(AI_*)를 사용(6단계에서 제거 예정).
-        return Ok(preset_from_env());
+        // D-071(A): 배정이 없으면 None — 관리자 ▸ AI 모델 관리에서 배정해야 동작(.env 폴백 폐지).
+        return Ok(None);
     };
     // 키 복호화 실패(APP_SECRET 변경 등)는 빈 키로 폴백(로컬은 무관, 유료는 호출 시 실패로 드러남).
     let api_key = crate::crypto::decrypt(app_secret, &key_enc).unwrap_or_default();
     Ok(Some(Preset { provider, model, base_url, api_key, context_window, limit_output, output_tokens }))
-}
-
-/// 전환기 폴백: `.env`의 AI_* 설정을 Preset으로(배정 전까지 기존 동작 유지). 아무 것도 없으면 None.
-/// D-071 6단계에서 제거 예정.
-fn preset_from_env() -> Option<Preset> {
-    let provider = env_nonempty("AI_PROVIDER", "").to_lowercase();
-    let model = std::env::var("AI_MODEL").unwrap_or_default().trim().to_string();
-    let base_url = std::env::var("AI_BASE_URL").unwrap_or_default().trim().to_string();
-    let api_key = std::env::var("AI_API_KEY").unwrap_or_default().trim().to_string();
-    if provider.is_empty() && model.is_empty() && base_url.is_empty() && api_key.is_empty() {
-        return None;
-    }
-    let provider = if provider == "anthropic" { "anthropic" } else { "openai_compat" }.to_string();
-    Some(Preset {
-        provider,
-        model,
-        base_url,
-        api_key,
-        context_window: 32000,
-        limit_output: true, // 기존 .env 동작(항상 max_tokens 전송) 보존
-        output_tokens: 4000,
-    })
 }
 
 /// 용도에 배정된 writer를 바로 생성(배정 없으면 None). 컨텍스트/토큰이 필요하면 `resolve_preset` 사용.
