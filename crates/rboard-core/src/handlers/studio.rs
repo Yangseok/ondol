@@ -351,6 +351,7 @@ pub async fn outline(
     ctx.insert("nodes", &nodes);
     ctx.insert("chapters", &chapters);
     ctx.insert("err_msg", &err_msg);
+    ctx.insert("err_kind", &q.err);
     ctx.insert("started", &q.started);
     ctx.insert("studio_screen", "outline");
     Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
@@ -777,6 +778,16 @@ pub async fn node_update(
 /// 집필/퇴고 진행 중인지 — 대기·실행 잡이 있거나 생성·퇴고 중인 절이 있으면 true.
 /// 진행 중 삭제(절/목차/프로젝트)를 막아 워커가 사라진 노드를 처리하다 꼬이는 것을 방지.
 async fn project_busy(state: &AppState, project_id: i64) -> Result<bool> {
+    // 일시정지/종료된 프로젝트는 워커가 잡을 집지 않으므로(진행 중 아님) 삭제를 허용한다
+    // — 종료 후에도 잔여 상태 때문에 영영 못 지우던 교착을 푼다. paused면 즉시 not-busy.
+    let paused: bool = sqlx::query_scalar("SELECT paused FROM book_projects WHERE id=$1")
+        .bind(project_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or(false);
+    if paused {
+        return Ok(false);
+    }
     let (n,): (i64,) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running'))
               + (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status IN ('generating','reviewing'))",
@@ -2032,8 +2043,19 @@ pub async fn write_pause(
             if can_access(project.created_by, &user) {
                 match action.as_str() {
                     "stop" => {
-                        // 대기 잡 제거 + 정지. 진행 중(running)은 끝까지 두고, 미생성 절은 pending 유지.
-                        sqlx::query("DELETE FROM book_jobs WHERE project_id=$1 AND status='pending'")
+                        // 종료 = 완전 정지: 대기·진행 잡을 모두 취소하고, 진행 중이던 절 상태를
+                        // 안정 상태로 되돌린다(생성 중→대기, 퇴고 중→초안 — 워커 기동 시 고아 회수와
+                        // 동일). 이렇게 해야 '진행 중' 잔여가 남지 않아 이후 목차/프로젝트 삭제가 가능.
+                        // 이미 작성된 본문은 보존한다.
+                        sqlx::query("DELETE FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running')")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                        sqlx::query("UPDATE book_nodes SET status='pending' WHERE project_id=$1 AND status='generating'")
+                            .bind(id)
+                            .execute(&state.pool)
+                            .await?;
+                        sqlx::query("UPDATE book_nodes SET status='drafted' WHERE project_id=$1 AND status='reviewing'")
                             .bind(id)
                             .execute(&state.pool)
                             .await?;

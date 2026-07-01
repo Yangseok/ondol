@@ -7,7 +7,11 @@
 {% if err_msg %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
   ⚠️ {{ err_msg }}
+  {% if err_kind == "busy" %}
+  <a href="/studio/{{ project.id }}" class="btn btn-sm" style="margin-left:8px">📊 대시보드로 이동(종료)</a>
+  {% else %}
   <a href="/admin/ai" class="btn btn-sm" style="margin-left:8px">⚙️ 모델 설정 열기</a>
+  {% endif %}
 </div>
 {% endif %}
 

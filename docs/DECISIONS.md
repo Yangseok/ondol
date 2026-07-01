@@ -841,6 +841,8 @@
 
 **목차 2단계 생성 번복 → 1단계 복원(2026-07-02)**: 5add4f6의 2단계 목차 생성(장 제목 N회 + 장별 절 N회 = 최대 N+1회 LLM 호출)은 큰 목차에서 **호출 수가 곱해져 너무 느렸다**. 위 세부 역할 배정으로 목차만 깔끔한 모델(studio_planner)로 분리할 수 있게 됐으므로, 안정성 목적의 2단계는 불필요 → **단일 호출 1단계로 복원**(`outline_generate`가 관대 파서 `parse_outline`/`OutlineJson`으로 한 번에 장·절 트리 생성, 프리셋은 studio_planner 유지). book.rs의 `OutlineCtx`/`build_chapters_prompt`/`build_sections_prompt`/`parse_chapters`/`parse_sections` 및 2단계 단위테스트 제거, studio.rs 관대 파서·`parse_outline_json_shape`/`parse_outline_tolerant` 복원. QA: lib 194·studio 25 green. (장·절 수가 부족하면 studio_planner에 더 큰/깔끔한 모델을 배정하는 방향으로 대응.)
 
+**종료 후 삭제 교착 수정(2026-07-02)**: 사용자 보고 — 목차 전체삭제가 "진행 중"으로 막히는데, 대시보드 ‘종료’를 눌러도 여전히 못 지웠다. 원인 ①`write/stop`이 `pending` 잡만 지우고 `running` 잡·`generating`/`reviewing` 절을 남겨 `project_busy`가 계속 true(paused면 워커가 안 돌아 영영 안 풀리는 교착), ②busy 에러 배너 버튼이 안내문("대시보드에서 종료")과 달리 `/admin/ai`(모델 패널)로 감. 수정: ⓐ`project_busy`는 **paused 프로젝트를 not-busy로 판정**(워커가 잡을 안 집으므로 삭제 안전), ⓑ`stop`을 완전 정지로 — 진행·대기 잡 모두 취소 + `generating→pending`·`reviewing→drafted`(워커 기동 시 고아 회수와 동일, 본문 보존), ⓒ배너 버튼을 `err_kind=="busy"`면 대시보드로 분기. QA: tests/studio.rs `stop_unblocks_delete_after_busy` 추가 → lib 194·studio 26 green.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

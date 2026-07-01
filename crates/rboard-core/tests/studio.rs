@@ -706,6 +706,49 @@ async fn delete_blocked_while_busy() {
     assert!(!location(&res).contains("err=busy"), "한가하면 삭제 허용");
 }
 
+/// 종료(stop)는 진행·대기 잡을 모두 취소하고 진행 중 절을 되돌려 삭제 교착을 푼다.
+/// 기존엔 종료해도 running 잡/generating 절이 남아 영영 삭제 못 하던 문제(사용자 보고).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn stop_unblocks_delete_after_busy() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "종료가드QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title) VALUES ($1,NULL,0,0,'chapter','1장') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    // 진행 중 절 + 진행 중(running) 잡 → busy
+    let sec: i64 = rboard_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,1,1,'section','1절','generating') RETURNING id")
+        .bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    rboard_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,status) VALUES ($1,$2,'section','running')")
+        .bind(pid).bind(sec).execute(&app.pool).await.unwrap();
+
+    // 진행 중 → 삭제 차단
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/outline/clear"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert!(location(&res).contains("err=busy"), "진행 중엔 차단");
+
+    // 종료 → running 잡 제거 + generating→pending
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert_eq!(res.status(), 303);
+    let (jobs,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running')")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(jobs, 0, "종료 시 진행·대기 잡 취소");
+    let (paused,): (bool,) = rboard_core::sqlx::query_as("SELECT paused FROM book_projects WHERE id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert!(paused, "종료 시 정지");
+
+    // 종료 후 → 목차 삭제 허용(교착 해소)
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/outline/clear"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert!(!location(&res).contains("err=busy"), "종료 후 삭제 허용");
+    let (n,): (i64,) = rboard_core::sqlx::query_as("SELECT COUNT(*) FROM book_nodes WHERE project_id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(n, 0, "종료 후 목차 삭제됨");
+}
+
 /// 발행 확장: 장별 연재(장마다 글) + 위키 발행(색인+장별) + Typst PDF 폴백.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
