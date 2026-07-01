@@ -226,8 +226,11 @@ pub fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     use tracing_subscriber::prelude::*;
     use tracing_subscriber::Layer;
 
+    // RUST_LOG 미설정 시 기본: 앱은 info, sqlx는 warn으로 죽인다.
+    // (sqlx가 매 쿼리·기동 시 PostgreSQL "already exists" NOTICE를 info로 쏟아 로그를 뒤덮음.)
+    // sqlx 쿼리를 보려면 RUST_LOG=sqlx=debug 처럼 명시.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,sqlx=warn"));
     let json = std::env::var("LOG_FORMAT").map(|v| v.eq_ignore_ascii_case("json")).unwrap_or(false);
 
     // 콘솔 레이어(stderr) — json/plain을 boxed로 통일.
