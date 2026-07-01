@@ -342,13 +342,21 @@ async fn fetch_bible(
 }
 
 /// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
-/// 저작 스튜디오에 배정된 단일 모델 프리셋(목차·본문·요약·퇴고 공용). 배정/폴백 없으면 에러. D-071.
-pub(crate) async fn studio_preset(state: &AppState) -> anyhow::Result<crate::ai::Preset> {
-    crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "studio")
-        .await?
-        .ok_or_else(|| {
-            anyhow::anyhow!("AI 저작 스튜디오 모델이 배정되지 않았습니다(관리자 ▸ AI 모델 관리에서 배정하세요)")
-        })
+/// 저작 스튜디오 역할(role: planner|writer|summarizer)에 배정된 프리셋.
+/// 세부 역할(`studio_{role}`)이 배정돼 있으면 그것을, 없으면 기본 `studio`를 쓴다(D-072).
+/// 어느 것도 없으면 에러.
+pub(crate) async fn studio_preset(state: &AppState, role: &str) -> anyhow::Result<crate::ai::Preset> {
+    let secret = &state.config.app_secret;
+    if !role.is_empty() {
+        if let Some(p) =
+            crate::ai::resolve_preset(&state.pool, secret, &format!("studio_{role}")).await?
+        {
+            return Ok(p);
+        }
+    }
+    crate::ai::resolve_preset(&state.pool, secret, "studio").await?.ok_or_else(|| {
+        anyhow::anyhow!("AI 저작 스튜디오 모델이 배정되지 않았습니다(관리자 ▸ AI 모델 관리에서 배정하세요)")
+    })
 }
 
 async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
@@ -367,8 +375,8 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .await?;
     let (kind, tone, pov, synopsis, _ptitle) = project;
 
-    // D-071: 저작 스튜디오는 단일 배정 모델로 목차·본문·요약을 모두 호출.
-    let preset = studio_preset(state).await?;
+    // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
+    let preset = studio_preset(state, "writer").await?;
     let writer = crate::ai::writer_from_preset(&preset);
     if !writer.is_enabled() {
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
@@ -501,12 +509,13 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     let cc = content.chars().count() as i64;
 
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
-    // D-071: 단일 studio 모델을 요약에도 사용(같은 프리셋). 파싱 실패 시 요약만 유지(graceful).
-    let summarizer = crate::ai::writer_from_preset(&preset);
+    // D-072: 요약은 studio_summarizer(없으면 studio) 프리셋으로. 미배정이면 집필 프리셋 재사용.
+    let sum_preset = studio_preset(state, "summarizer").await.unwrap_or_else(|_| preset.clone());
+    let summarizer = crate::ai::writer_from_preset(&sum_preset);
     let pp = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
-        let pp_tokens = preset.max_tokens().max(1000);
+        let pp_tokens = sum_preset.max_tokens().max(1000);
         // 구조화 출력으로 스키마(요약+캐논+회수+모순, 문자열 배열)를 강제 → 추론형 모델이
         // 영어/다른 스키마/JSON 덩어리로 답하는 것을 막는다. 미지원 백엔드는 일반 호출 폴백.
         let pp_schema = serde_json::json!({
@@ -642,8 +651,8 @@ async fn process_review(
             .fetch_one(&state.pool)
             .await?;
 
-    // D-071: 퇴고도 단일 studio 모델 사용.
-    let preset = studio_preset(state).await?;
+    // D-072: 퇴고는 집필과 같은 studio_writer(없으면 studio) 프리셋 사용.
+    let preset = studio_preset(state, "writer").await?;
     let editor = crate::ai::writer_from_preset(&preset);
     if !editor.is_enabled() {
         anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");

@@ -19,7 +19,7 @@
   <form method="post" action="/admin/ai/assign" class="ai-assign-row">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="studio">
-    <div class="ai-assign-label"><b>AI 저작 스튜디오</b><br><span class="desc" style="font-size:12px">장편 집필·목차·요약·퇴고</span></div>
+    <div class="ai-assign-label"><b>AI 저작 스튜디오 · 기본</b><br><span class="desc" style="font-size:12px">아래 세부 역할을 비우면 이 모델을 사용</span></div>
     <select name="preset_id">
       <option value="0"{% if not assign_studio %} selected{% endif %}>— 미배정 —</option>
       {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
@@ -27,7 +27,39 @@
     <button type="submit" class="btn btn-sm btn-primary">배정</button>
   </form>
 
-  <form method="post" action="/admin/ai/assign" class="ai-assign-row">
+  {# 저작 스튜디오 세부 역할 오버라이드(비우면 기본 사용) — D-072 #}
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="studio_planner">
+    <div class="ai-assign-label">└ <b>목차·기획</b><br><span class="desc" style="font-size:12px">목차 생성·기획 초안·AI 제안·일관성 리포트</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_studio_planner %} selected{% endif %}>— 기본 사용 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_planner == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm">배정</button>
+  </form>
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="studio_writer">
+    <div class="ai-assign-label">└ <b>본문 집필·퇴고</b><br><span class="desc" style="font-size:12px">섹션 본문 생성 및 AI 퇴고</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_studio_writer %} selected{% endif %}>— 기본 사용 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_writer == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm">배정</button>
+  </form>
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="studio_summarizer">
+    <div class="ai-assign-label">└ <b>요약·후처리</b><br><span class="desc" style="font-size:12px">롤링 요약·캐논 승격·복선 회수(작은 모델로 충분)</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_studio_summarizer %} selected{% endif %}>— 기본 사용 —</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_summarizer == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm">배정</button>
+  </form>
+
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row" style="margin-top:8px">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="admin_assist">
     <div class="ai-assign-label"><b>관리자 글쓰기 보조</b><br><span class="desc" style="font-size:12px">게시판 AI 글쓰기(요약·확장 등)</span></div>
@@ -89,6 +121,7 @@
 
 <style>
   .ai-assign-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--border,#eee)}
+  .ai-assign-row.ai-sub{padding:5px 0 5px 16px;border-bottom:1px dashed var(--border,#f0f0f0);background:var(--surface-2,#fafbfc)}
   .ai-assign-label{min-width:220px}
   .ai-assign-row select{min-width:260px}
   .ai-preset{border:1px solid var(--border,#e5e7eb);border-radius:7px;margin-bottom:6px}

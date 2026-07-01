@@ -189,6 +189,24 @@ async fn admin_ai_models_crud_and_assign() {
             .unwrap();
     assert_eq!(assigned, Some(pid), "studio에 배정됨");
 
+    // 세부 역할 배정(D-072): studio_writer에도 같은 프리셋 배정 가능해야
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/ai/assign",
+            "/admin/ai",
+            &[("purpose", "studio_writer"), ("preset_id", &pid.to_string())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let sub: Option<i64> = rboard_core::sqlx::query_scalar(
+        "SELECT preset_id FROM ai_assignments WHERE purpose='studio_writer'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(sub, Some(pid), "studio_writer 세부 역할 배정됨");
+
     // 수정: limit_output 켜기 + 모델 변경(키는 비워 유지)
     let res = app
         .post_form(

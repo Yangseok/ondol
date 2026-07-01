@@ -597,6 +597,9 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session) -> 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("presets", &presets);
     ctx.insert("assign_studio", &pick("studio"));
+    ctx.insert("assign_studio_planner", &pick("studio_planner"));
+    ctx.insert("assign_studio_writer", &pick("studio_writer"));
+    ctx.insert("assign_studio_summarizer", &pick("studio_summarizer"));
     ctx.insert("assign_admin_assist", &pick("admin_assist"));
     ctx.insert("assign_embedder", &pick("embedder"));
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
@@ -766,7 +769,10 @@ pub async fn ai_assign(
         return Ok(Redirect::to("/"));
     }
     let purpose = form.purpose.trim();
-    if !matches!(purpose, "studio" | "admin_assist" | "embedder") {
+    if !matches!(
+        purpose,
+        "studio" | "studio_planner" | "studio_writer" | "studio_summarizer" | "admin_assist" | "embedder"
+    ) {
         return Ok(Redirect::to("/admin/ai"));
     }
     let pid = form.preset_id.filter(|n| *n > 0);

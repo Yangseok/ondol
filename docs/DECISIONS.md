@@ -837,6 +837,8 @@
 - **파일 로깅 + 로테이션(winston-daily-rotate 대응)**: `tracing-appender` 추가. 콘솔(stderr)은 항상, `LOG_DIR` 설정 시 **롤링 파일**도 병행(논블로킹 쓰기). `LOG_ROTATION`=daily(기본)/hourly/never, `LOG_KEEP`(기본 14)로 보관 개수 제한(초과분 자동 삭제). `init_logging()`이 `WorkerGuard`를 반환하고 `run()`이 수명 동안 붙잡아 종료 시 flush. `/logs`는 .gitignore. QA +1(`rolling_file_appender_writes_log_line`).
 - QA: lib 194 · studio 25 · ai 10 green.
 
+**세부 역할 배정(2026-07-02)**: 저작 스튜디오를 단일 studio에서 **역할별 오버라이드**로 확장(D-071 단일화 부분 완화). 용도에 `studio_planner`(목차·기획·제안·리포트)/`studio_writer`(집필·퇴고)/`studio_summarizer`(요약·후처리) 추가. `studio_preset(state, role)`/`studio_preset_opt(state, role)`가 `studio_{role}` 우선, 없으면 기본 `studio`로 폴백 → 하나만 배정해도 동작하고, 원하면 목차만 다른(더 깔끔한) 모델로 분리 가능. 후처리(요약)는 studio_summarizer, 없으면 집필 프리셋 재사용. 관리자 ▸ AI 모델 관리에 세부 역할 배정 행 3개(└ 들여쓰기, "기본 사용" 기본값) 추가. `ai_assign` 검증에 새 purpose 추가. QA: tests/ai.rs에 studio_writer 배정 단언 추가 → lib 193·studio 25·ai green.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
