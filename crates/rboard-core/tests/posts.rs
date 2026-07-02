@@ -3,6 +3,18 @@
 mod common;
 use common::{location, uniq, TestApp};
 
+/// 글쓰기 에디터가 CDN이 아니라 로컬 vendor(버전 고정)를 로드한다 (D-076 A).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn write_editor_uses_local_vendored_toastui() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register_admin().await;
+    let slug = app.create_board().await;
+    let html = app.cget_text(&u.client, &format!("/board/{slug}/write")).await;
+    assert!(html.contains("/static/vendor/toastui-editor-all.min.js"), "로컬 vendor JS");
+    assert!(html.contains("/static/vendor/toastui-editor.min.css"), "로컬 vendor CSS");
+    assert!(!html.contains("uicdn.toast.com"), "CDN 참조 제거됨");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn web_publish_emits_post_created_webhook() {
     let Some(app) = TestApp::spawn().await else { return };

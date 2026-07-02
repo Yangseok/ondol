@@ -3,7 +3,8 @@
 {% block content %}
 <h1>페이지 편집 — /page/{{ page.slug }}</h1>
 
-<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+<link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
 
 <form method="post" action="/admin/pages/{{ page.id }}/edit" class="form" id="page-form">
   {% include "partials/csrf.html" %}
@@ -18,7 +19,7 @@
   </div>
 </form>
 
-<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script src="/static/vendor/toastui-editor-all.min.js?v={{ asset_version }}"></script>
 <script>
   const editor = new toastui.Editor({
     el: document.querySelector('#editor'),

@@ -21,7 +21,7 @@
 | 데이터 접근 | SeaORM(단순) + sqlx(복잡) | 풀 공유 (D-003) |
 | 스키마 관리 | 마이그레이션 러너 + `migrations/*.sql` | 기동 시 미적용분만 적용·`schema_migrations` 기록 (D-073) |
 | 템플릿 | Tera (SSR) | `templates/**/*.html`, 한국어 UI |
-| 에디터 | Toast UI Editor (CDN) | HTML 저장 + ammonia 정화 (D-008) |
+| 에디터 | Toast UI Editor (로컬 vendor·3.2.2 고정) | HTML 저장 + ammonia 정화 (D-008), static/vendor (D-076) |
 | 프런트 상호작용 | htmx 아일랜드(로컬 vendor) | SSR 유지, 목록 검색·페이지 부분 갱신 (D-076) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
 | CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |

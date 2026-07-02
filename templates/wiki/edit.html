@@ -6,7 +6,8 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if approval %}<p class="desc">ℹ 이 편집은 <strong>관리자 승인 후</strong> 문서에 반영됩니다.</p>{% endif %}
 
-<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+<link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
 
 <form method="post" action="{% if is_new %}/wiki/new{% else %}/wiki/{{ title }}/edit{% endif %}" class="form" id="wiki-form">
   {% include "partials/csrf.html" %}
@@ -31,7 +32,7 @@
   </div>
 </form>
 
-<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script src="/static/vendor/toastui-editor-all.min.js?v={{ asset_version }}"></script>
 <script>
   function base64Fallback(blob, callback) {
     const reader = new FileReader();

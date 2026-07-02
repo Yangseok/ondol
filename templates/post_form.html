@@ -6,7 +6,8 @@
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
-<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+<link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
 
 {# 멀티파트 폼은 본문이 커서 CSRF 토큰을 쿼리 스트링으로 보낸다 (D-016) #}
 <form method="post" enctype="multipart/form-data"
@@ -104,7 +105,7 @@
 </div>
 {% endif %}
 
-<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script src="/static/vendor/toastui-editor-all.min.js?v={{ asset_version }}"></script>
 <script>
   // 이미지 붙여넣기/선택 시 base64 인라인 대신 서버 업로드 (D-027, 회원 전용)
   // 실패하거나 비회원이면 기존 base64 방식으로 폴백한다

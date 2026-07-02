@@ -882,9 +882,10 @@
 - **적용 목록**: members·boards·faqs·pages·polls·posts·shop_products·shop_orders·api·promo(2) + 페이저형 inquiries·reports·waf·uploads(탭). 행 내 POST(삭제/토글)는 일반 동작 유지(confirm 보존) — in-place 삭제는 후속.
 - **공개 목록 확대**: 같은 hx-select 패턴을 공개 목록에도 — 게시판 글목록(`board_toolbar` 검색폼·카테고리탭 + `board_pager`를 공용 hx화, 각 스킨이 `#board-list`로 감쌈; 코어 list·blog·gallery. magazine은 검색/페이저 미사용이라 제외)·상점 목록(`#shop-list`). SSR 유지라 SEO 무영향(전체 응답 그대로 + htmx가 영역만 교체).
 - **상호작용 in-place**: 글보기 댓글 영역(`#comments`) 등록/답글/좋아요/삭제, 추천·스크랩 바(`#vote-bar`), 홈 설문 투표(`#poll-box`)를 부분 갱신 — POST→리다이렉트를 htmx가 따라가 해당 영역만 추출·교체(핸들러 변경 없음). 삭제는 `hx-confirm`(네이티브 onsubmit 대체).
-- **제외(의도)**: 상세보기 본문·글쓰기/설정 폼·로그인/가입 등 1회성 페이지는 이득 없어 미적용. 에디터 교체(C안)는 정화·업로드 재배선 동반해 별도.
-- **검증**: `admin_lists_have_htmx_partial_markup`(관리자), `post_view_has_htmx_interaction_markup`(#comments·#vote-bar), 공개 목록/댓글 렌더 → 통합 그린.
-- **상태**: 관리자·공개 목록 + 핵심 상호작용 적용 완료 / 에디터(C안)는 후속.
+- **제외(의도)**: 상세보기 본문·글쓰기/설정 폼·로그인/가입 등 1회성 페이지는 이득 없어 미적용.
+- **에디터 현대화(A안 채택)**: 블록 에디터 교체(B)/경량 WYSIWYG(C) 대신 **Toast UI 유지 + 로컬 vendor + 버전 고정**을 택함 — 진짜 약점은 "낡음"이 아니라 CDN `latest` 의존(이식성·안정성). `static/vendor/toastui-editor(-all).(css|js)`(3.2.2 고정, htmx와 동일 vendoring), 에디터 3곳(post_form·admin/page_edit·wiki/edit)의 CDN → 로컬 경로(`?v=asset_version`). 저장 계약(getHTML→content-field→ammonia)·이미지 업로드 훅·AI훅 **무변경**. 최소 디자인 정합 `static/editor-theme.css`(외곽·글꼴만, 내부 레이아웃 불변). B/C는 저장포맷·정화·업로드·기존글 호환 재작업이 커 트리거 시에만.
+- **검증**: `admin_lists_have_htmx_partial_markup`(관리자), `post_view_has_htmx_interaction_markup`(#comments·#vote-bar), `write_editor_uses_local_vendored_toastui`(CDN 제거·로컬 로드) + 공개 목록/댓글 렌더 → 통합 그린.
+- **상태**: 관리자·공개 목록 + 핵심 상호작용 + 에디터 vendoring(A) 완료.
 
 ## 보류(트리거 시에만): 멀티 DB / 연합
 
