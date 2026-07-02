@@ -887,6 +887,19 @@
 - **검증**: `admin_lists_have_htmx_partial_markup`(관리자), `post_view_has_htmx_interaction_markup`(#comments·#vote-bar), `write_editor_uses_local_vendored_toastui`(CDN 제거·로컬 로드) + 공개 목록/댓글 렌더 → 통합 그린.
 - **상태**: 관리자·공개 목록 + 핵심 상호작용 + 에디터 vendoring(A) 완료.
 
+## D-077: CI/CD — GitHub Actions + Docker/GHCR 자동 배포 (구현)
+
+- **날짜**: 2026-07-02
+- **배경**: 원격이 자체 git뿐이라 GitHub 추가 + Actions로 운영 자동 배포가 필요. 배포 방식 3택(Docker/GHCR·바이너리+systemd·서버빌드) 중 **Docker/GHCR** 채택(사용자 선택) — 이미 docker-compose 사용, 런타임 리소스(templates/static/themes/skins) 번들·glibc 불일치 없음·재현성.
+- **결정/구성**:
+  - `Dockerfile` 멀티스테이지(rust:1-bookworm 빌더 → debian:bookworm-slim 런타임, glibc 일치). 마이그레이션·i18n은 빌드 시 내장, 템플릿·정적·테마·스킨은 이미지에 복사, uploads/logs는 볼륨. 비루트 실행, `BIND_ADDR=0.0.0.0:3000`.
+  - `docker-compose.prod.yml`: 앱(GHCR 이미지)+postgres, `.env` env_file(APP_SECRET/SMTP…), `DATABASE_URL`은 compose가 `postgres` 서비스로 주입, 포트 `127.0.0.1:3000`(nginx 앞단), PG healthcheck.
+  - `.github/workflows/ci.yml`: PG 서비스 컨테이너 + `cargo test --workspace --locked`(테스트가 rboard_test 자동 생성, `TEST_DATABASE_URL`).
+  - `.github/workflows/deploy.yml`: build-push(GHCR, GHA 캐시) → deploy(appleboy/ssh-action로 `compose pull && up -d`). GHCR 인증은 `GITHUB_TOKEN`으로 처리(별도 PAT 불필요). 시크릿: `DEPLOY_HOST/USER/SSH_KEY`.
+  - 스키마 자동 마이그레이션(D-073)이라 배포=이미지 교체+재기동. 시크릿은 서버 `.env`에만.
+- **문서**: [DEPLOY-CICD.md](DEPLOY-CICD.md)(신규, 이 경로) + 기존 [DEPLOY.md](DEPLOY.md)(바이너리+systemd 네이티브)에 상호 링크. `.env.example`에 POSTGRES_PASSWORD/APP_IMAGE 추가.
+- **대안**: 바이너리+systemd(가볍지만 glibc·다중디렉터리 동기 직접 관리), 서버빌드(운영서버 빌드 부하) — 미채택(문서엔 네이티브 병기 유지).
+
 ## 보류(트리거 시에만): 멀티 DB / 연합
 
 - **멀티 DB(SQLite/MySQL)**: D-002(PostgreSQL 확정)와 충돌. `$n` 바인딩·TIMESTAMPTZ·`ON CONFLICT`·advisory lock·pgvector·JSON 연산이 Postgres 특화 → 이식 비용(수천 줄) 대비 단일 서버 대상에선 이득 미미. **미채택**(필요 시 리포지토리 경계에서만 추상화).

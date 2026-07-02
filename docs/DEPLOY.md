@@ -1,5 +1,9 @@
 # rBoard 배포 가이드
 
+> **두 가지 배포 방식이 있다:** ① 이 문서 = **바이너리 + systemd(네이티브)** 수동 배포,
+> ② [DEPLOY-CICD.md](DEPLOY-CICD.md) = **GitHub Actions + Docker/GHCR 자동 배포**(D-077).
+> nginx/TLS/백업/성능 절은 양쪽이 공유한다.
+
 > 단일 서버 운영을 기본으로 한 실배포 절차. 설정 키는 [.env.example](../.env.example),
 > 분산/다중 인스턴스 근거는 [DECISIONS.md](DECISIONS.md) D-024/D-025, 구조는
 > [ARCHITECTURE.md](ARCHITECTURE.md) "다중 인스턴스 배포" 절을 함께 본다.
