@@ -221,8 +221,9 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
     for (key, value) in [
         ("theme", "default"),
         ("site_name", "Ondol"),
-        ("site_description", "Rust로 만든 그누보드 스타일 게시판"),
-        ("footer_text", "Ondol CMS — Rust로 만든 그누보드 스타일 게시판"),
+        ("site_description", "함께 모여 이야기하는 따뜻한 공간"),
+        // 빈 값이면 푸터가 i18n 문구("Ondol로 제작되었습니다" / "Powered by Ondol")로 폴백 (D-075)
+        ("footer_text", ""),
         ("write_interval_sec", "30"),
         ("banned_words", ""),
         ("banned_ips", ""),
