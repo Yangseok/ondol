@@ -843,6 +843,8 @@
 
 **종료 후 삭제 교착 수정(2026-07-02)**: 사용자 보고 — 목차 전체삭제가 "진행 중"으로 막히는데, 대시보드 ‘종료’를 눌러도 여전히 못 지웠다. 원인 ①`write/stop`이 `pending` 잡만 지우고 `running` 잡·`generating`/`reviewing` 절을 남겨 `project_busy`가 계속 true(paused면 워커가 안 돌아 영영 안 풀리는 교착), ②busy 에러 배너 버튼이 안내문("대시보드에서 종료")과 달리 `/admin/ai`(모델 패널)로 감. 수정: ⓐ`project_busy`는 **paused 프로젝트를 not-busy로 판정**(워커가 잡을 안 집으므로 삭제 안전), ⓑ`stop`을 완전 정지로 — 진행·대기 잡 모두 취소 + `generating→pending`·`reviewing→drafted`(워커 기동 시 고아 회수와 동일, 본문 보존), ⓒ배너 버튼을 `err_kind=="busy"`면 대시보드로 분기. QA: tests/studio.rs `stop_unblocks_delete_after_busy` 추가 → lib 194·studio 26 green.
 
+**목차 개수 지시 강화(2026-07-02, 프롬프트만)**: 장/절 수를 명시해도 모델이 힌트로만 받아 개수를 안 지키던 문제 완화. 자르기/채우기·재생성 없이 **프롬프트 지시만 강화** — 시스템 문구에 "개수는 절대 조건", `constraint`에 "반드시 정확히 N개"(둘 다 입력 시 총 N×M 명시), JSON 스키마 뒤에 `[개수 엄수 — 절대 조건] 배열 길이를 정확히 N/M으로, 이야기를 그 안에서 완결되게 배분` 못박음. 개수 100% 보장은 아님(큰/지시 잘 따르는 모델을 studio_planner에 배정 권장). 코드 강제(자르기/채우기)는 스토리 아크 훼손 우려로 채택 안 함.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

@@ -627,23 +627,39 @@ pub async fn outline_generate(
     let ch_opt = form.chapters.filter(|n| *n > 0).map(|n| n.min(100));
     let sp_opt = form.sections_per.filter(|n| *n > 0).map(|n| n.min(30));
     let constraint = match (ch_opt, sp_opt) {
-        (Some(c), Some(s)) => format!("정확히 {c}개의 '장', 각 장마다 정확히 {s}개의 '절'"),
+        (Some(c), Some(s)) => {
+            format!("반드시 정확히 {c}개의 '장', 그리고 각 장마다 반드시 정확히 {s}개의 '절'(총 {}개 절)", c * s)
+        }
         (Some(c), None) => {
             let total = (project.target_chars / chars_per).max(c).min(300);
-            format!("정확히 {c}개의 '장'(절은 적절히 배분, 총 약 {total}개 절)")
+            format!("반드시 정확히 {c}개의 '장'(절은 각 장에 적절히 배분, 총 약 {total}개 절)")
         }
         (None, Some(s)) => {
             let total = (project.target_chars / chars_per).max(s).min(300);
             let chs = (total / s).max(1);
-            format!("각 장마다 정확히 {s}개의 '절'(약 {chs}개 장)")
+            format!("각 장마다 반드시 정확히 {s}개의 '절'(약 {chs}개 장)")
         }
         (None, None) => {
             let total = (project.target_chars / chars_per).clamp(2, 200);
             format!("약 {total}개의 '절'")
         }
     };
+    // 개수를 명시한 경우, 스키마 뒤에 '절대 조건'으로 한 번 더 못박아 모델 준수율을 높인다.
+    let count_emphasis = match (ch_opt, sp_opt) {
+        (Some(c), Some(s)) => format!(
+            "\n\n[개수 엄수 — 절대 조건] chapters 배열 길이는 정확히 {c}, 각 chapter의 sections 배열 길이는 정확히 {s}여야 합니다. 어떤 경우에도 이보다 많거나 적게 만들지 말고, 이야기를 이 개수 안에서 완결되게 배분하세요."
+        ),
+        (Some(c), None) => format!(
+            "\n\n[개수 엄수 — 절대 조건] chapters 배열 길이는 정확히 {c}여야 합니다. 어떤 경우에도 이보다 많거나 적게 만들지 말고, 이야기를 {c}개 장 안에서 완결되게 배분하세요."
+        ),
+        (None, Some(s)) => format!(
+            "\n\n[개수 엄수 — 절대 조건] 각 chapter의 sections 배열 길이는 정확히 {s}여야 합니다. 어떤 경우에도 이보다 많거나 적게 만들지 마세요."
+        ),
+        (None, None) => String::new(),
+    };
     let system = "당신은 전문 편집자입니다. 주어진 기획으로 책의 목차(장/절)를 설계합니다. \
-                  지정된 장·절 개수를 정확히 지키고, 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
+                  지정된 장·절 개수는 반드시 정확히 지켜야 하는 절대 조건입니다(더도 덜도 안 됨 — \
+                  배열 길이를 지정된 수와 정확히 일치시키세요). 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
         .to_string();
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 작품 바이블의 플롯 비트를 구조 가이드로 주입(§1).
@@ -662,8 +678,8 @@ pub async fn outline_generate(
     let prompt = format!(
         "[기획]\n제목: {}\n종류: {}\n장르: {}\n로그라인: {}\n톤: {}\n시놉시스:\n{}\n{}\n\
          {}로 구성된 목차를 아래 JSON 스키마로 작성:\n\
-         {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}",
-        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, beats_block, constraint
+         {{\"chapters\":[{{\"title\":\"장 제목\",\"sections\":[{{\"title\":\"절 제목\",\"brief\":\"이 절에서 다룰 핵심 1~2문장\"}}]}}]}}{}",
+        project.title, kind_label, project.genre, project.logline, project.tone, project.synopsis, beats_block, constraint, count_emphasis
     );
     // 구조화 출력(JSON 스키마 강제) — 추론형 등 모델이 임의 스키마로 답하는 것을 막는다.
     // 백엔드가 미지원이면 ai 계층이 일반 호출로 폴백(로컬 호환 보존).
