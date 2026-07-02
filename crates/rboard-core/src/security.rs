@@ -385,6 +385,7 @@ mod tests {
             themes_dir: String::new(),
             skins_dir: String::new(),
             app_secret: String::new(),
+            default_lang: "ko".to_string(),
         }
     }
 

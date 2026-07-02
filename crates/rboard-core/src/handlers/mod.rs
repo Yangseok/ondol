@@ -234,6 +234,9 @@ pub async fn page_context(
     // 전역 site_url (D-041) — OG/canonical/JSON-LD에서 절대 URL 구성에 사용
     ctx.insert("site_url", &state.config.site_url);
     ctx.insert("asset_version", asset_version()); // CSS 캐시 버스팅 (D-051)
+    // 현재 UI 언어 (D-075) — 템플릿에서 {{ t(key=..., lang=lang) }} 로 번역 조회.
+    // 현재는 사이트 기본 언어(DEFAULT_LANG). 회원별/Accept-Language 결정은 후속.
+    ctx.insert("lang", &state.config.default_lang);
 
     let (unread, unread_msg) = match user {
         Some(u) => (

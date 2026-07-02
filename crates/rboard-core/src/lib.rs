@@ -27,6 +27,7 @@ pub mod domain;
 pub mod entities;
 pub mod error;
 pub mod handlers;
+pub mod i18n;
 pub mod infrastructure;
 pub mod mail;
 pub mod book;
@@ -121,6 +122,12 @@ pub fn register_template_filters(tera: &mut Tera) {
             Ok(tera::Value::String(permissions::level_label(n)))
         },
     );
+    // {{ t(key="nav.home", lang=lang) }} → i18n 번역 (D-075). lang 생략 시 기본(ko).
+    tera.register_function("t", |args: &std::collections::HashMap<String, tera::Value>| {
+        let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
+        let lang = args.get("lang").and_then(|v| v.as_str()).unwrap_or(i18n::DEFAULT_LANG);
+        Ok(tera::Value::String(i18n::translate(lang, key)))
+    });
 }
 
 /// 템플릿 해석 체인 조립 (D-031/D-066). 나중에 등록된 템플릿이 같은 이름을 이긴다:

@@ -1,4 +1,5 @@
 {# 사이트 푸터 (D-066 P1) — 테마가 오버라이드 가능. base.html의 {% block footer %}에서 include. #}
+{# i18n(D-075) 예시: 관리자가 지정한 footer_text가 있으면 그걸, 없으면 번역 문자열로 폴백. #}
 <footer class="site-footer">
-  <div class="container">{{ site.footer }}</div>
+  <div class="container">{% if site.footer %}{{ site.footer }}{% else %}{{ t(key="footer.powered_by", lang=lang) }}{% endif %}</div>
 </footer>

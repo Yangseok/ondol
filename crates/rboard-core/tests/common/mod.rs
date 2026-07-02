@@ -159,6 +159,7 @@ impl TestApp {
             themes_dir: format!("{root}/themes"),
             skins_dir: format!("{root}/skins"),
             app_secret: String::new(),
+            default_lang: "ko".to_string(),
         };
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = rboard_core::build_tera(&config, None).expect("템플릿 로드 실패");

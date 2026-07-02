@@ -1,0 +1,13 @@
+{
+  "nav.home": "홈",
+  "nav.search": "검색",
+  "nav.login": "로그인",
+  "nav.logout": "로그아웃",
+  "nav.signup": "회원가입",
+  "nav.mypage": "내 정보",
+  "footer.powered_by": "rBoard로 제작되었습니다",
+  "common.write": "글쓰기",
+  "common.list": "목록",
+  "common.search": "검색",
+  "common.login_required": "로그인이 필요합니다"
+}

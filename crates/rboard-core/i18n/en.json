@@ -1,0 +1,12 @@
+{
+  "nav.search": "Search",
+  "nav.login": "Log in",
+  "nav.logout": "Log out",
+  "nav.signup": "Sign up",
+  "nav.mypage": "My page",
+  "footer.powered_by": "Powered by rBoard",
+  "common.write": "Write",
+  "common.list": "List",
+  "common.search": "Search",
+  "common.login_required": "Login required"
+}

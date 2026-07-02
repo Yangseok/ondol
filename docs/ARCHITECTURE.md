@@ -64,6 +64,8 @@ src/
   config.rs        .env/환경변수 → Config (D-015)
   db.rs            마이그레이션 러너(migrate) + pgvector best-effort + 시드 (D-073)
 migrations/        NNNN_*.sql — 버전드 스키마(include_dir 임베드). 0000_baseline=기준선 (D-073)
+i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템플릿 {{ t(key,lang) }} (D-075)
+  i18n.rs          translate(lang,key) 폴백 체인(lang→ko→키) + Tera t() (D-075)
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
   domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf

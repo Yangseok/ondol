@@ -37,6 +37,8 @@ pub struct Config {
     /// 앱 시크릿 (.env APP_SECRET) — AI API 키 등 민감정보 DB 암호화에 사용 (D-070 재설계).
     /// 비어 있으면 키 암호화 기능 비활성(로컬 모델은 키가 없어 무관).
     pub app_secret: String,
+    /// 기본 UI 언어 (.env DEFAULT_LANG, 기본 "ko") — i18n 카탈로그 조회 언어 (D-075).
+    pub default_lang: String,
 }
 
 impl Config {
@@ -71,6 +73,7 @@ impl Config {
             themes_dir: env_or("THEMES_DIR", "themes"),
             skins_dir: env_or("SKINS_DIR", "skins"),
             app_secret: env_or("APP_SECRET", ""),
+            default_lang: env_or("DEFAULT_LANG", "ko"),
         }
     }
 
