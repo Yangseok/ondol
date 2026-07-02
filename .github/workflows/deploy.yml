@@ -1,7 +1,9 @@
 name: Deploy
 on:
-  push:
-    branches: [main]      # main 푸시 시 자동 배포 (원하면 tags/workflow_dispatch로 변경)
+  # 서버·시크릿(DEPLOY_HOST/USER/SSH_KEY) 준비 후 아래 push 트리거 주석을 해제하면 main 푸시마다 자동 배포.
+  # 그 전까지는 수동 실행(Actions ▸ Deploy ▸ Run workflow)만 — 준비 안 된 자동 배포 실패 방지.
+  # push:
+  #   branches: [main]
   workflow_dispatch:
 
 concurrency:
