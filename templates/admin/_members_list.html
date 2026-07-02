@@ -1,0 +1,58 @@
+{# 회원 목록 부분 (D-076 아일랜드) — 검색/페이지네이션 시 이 #members-region 만 htmx로 교체된다.
+   전체 페이지(members.html)와 htmx 부분응답(members_page fragment)이 공유한다. #}
+<div id="members-region">
+  {# 검색: Enter/버튼(form)과 타이핑(입력 live) 모두 이 영역만 갱신 #}
+  <form method="get" action="/admin/members" class="admin-search"
+        hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">
+    <input type="text" name="q" value="{{ q }}" placeholder="아이디·닉네임·이메일 검색"
+           hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true"
+           hx-trigger="keyup changed delay:300ms">
+    <button type="submit" class="btn">검색</button>
+    {% if q %}<a href="/admin/members" class="btn btn-sm"
+                 hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">초기화</a>{% endif %}
+  </form>
+
+  <table class="list-table">
+    <thead>
+      <tr><th>ID</th><th>아이디</th><th>닉네임</th><th>이메일</th><th>가입일</th><th class="num">글</th><th class="num">포인트</th><th class="num">레벨</th><th>등급</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% if members | length == 0 %}<tr><td colspan="10" class="empty">검색 결과가 없습니다.</td></tr>{% endif %}
+      {% for m in members %}
+      <tr>
+        <td>{{ m.id }}</td>
+        <td><a href="/admin/members/{{ m.id }}" class="strong">{{ m.username }}</a></td>
+        <td>{{ m.nickname }}</td>
+        <td>{{ m.email }}</td>
+        <td class="date">{{ m.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+        <td class="num">{{ m.post_count }}</td>
+        <td class="num">{{ m.point }}</td>
+        <td>{% if m.is_admin %}관리자{% else %}{{ m.level | level_label }}{% endif %}</td>
+        <td>{% if m.is_admin %}<span class="badge">관리자</span>{% elif m.is_blocked %}<span class="badge" style="background:var(--c-danger)">차단</span>{% elif m.withdrawing %}<span class="badge" style="background:var(--c-muted)">탈퇴대기</span>{% elif m.is_dormant %}<span class="badge" style="background:var(--c-muted)">휴면</span>{% else %}일반{% endif %}</td>
+        <td class="actions">
+          <a href="/admin/members/{{ m.id }}" class="btn btn-sm">상세</a>
+          {% if user.id != m.id %}
+          <form method="post" action="/admin/members/{{ m.id }}/toggle-admin" class="inline">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="btn btn-sm">
+              {% if m.is_admin %}관리자 해제{% else %}관리자 지정{% endif %}
+            </button>
+          </form>
+          <form method="post" action="/admin/members/{{ m.id }}/delete" class="inline"
+                onsubmit="return confirm('회원과 회원의 모든 글/댓글이 삭제됩니다. 계속하시겠습니까?');">
+            {% include "partials/csrf.html" %}
+            <button type="submit" class="btn btn-danger btn-sm">탈퇴</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% set q_enc = q | urlencode %}
+  {% set base_url = "/admin/members?q=" ~ q_enc ~ "&page=" %}
+  {# 페이지 링크만 boost해서 이 영역만 갱신(행 안의 POST 폼은 일반 동작 유지) #}
+  <div hx-boost="true" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">
+    {% include "partials/pager.html" %}
+  </div>
+</div>

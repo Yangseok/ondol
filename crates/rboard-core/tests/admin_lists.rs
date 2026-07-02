@@ -140,6 +140,25 @@ async fn members_search_and_pagination() {
     assert!(none.contains("검색 결과가 없습니다"), "결과 없음 표시");
 }
 
+/// htmx 부분 요청은 목록 영역(#members-region)만, 일반 요청은 전체 페이지를 반환 (D-076).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn members_list_htmx_returns_fragment_only() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    // 일반 GET = 전체 페이지: 목록 영역 + '회원 등록' 폼 + 레이아웃 스크립트 포함
+    let full = app.cget_text(&admin.client, "/admin/members").await;
+    assert!(full.contains("id=\"members-region\""), "전체 페이지에 목록 영역");
+    assert!(full.contains("회원 등록"), "전체 페이지엔 등록 폼");
+    assert!(full.contains("htmx.min.js"), "전체 페이지엔 htmx 로드");
+
+    // htmx GET = 부분 응답: 목록 영역만(등록 폼·레이아웃 없음)
+    let frag = app.cget_hx_text(&admin.client, "/admin/members").await;
+    assert!(frag.contains("id=\"members-region\""), "부분 응답에 목록 영역");
+    assert!(!frag.contains("회원 등록"), "부분 응답엔 등록 폼 없음");
+    assert!(!frag.contains("<body"), "부분 응답엔 레이아웃(body) 없음");
+}
+
 /// 비관리자는 회원 목록 접근 불가(공통 require_admin 회귀).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_admin_cannot_list_members() {

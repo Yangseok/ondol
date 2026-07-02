@@ -56,5 +56,7 @@ function dismissAnnounce(){var b=document.getElementById('announce-bar');try{loc
 {% block content %}{% endblock content %}
 </main>
 {% block footer %}{% include "partials/footer.html" %}{% endblock footer %}
+{# 아일랜드 상호작용(D-076): 로컬 vendor htmx — 목록 검색·페이지네이션 부분 갱신 등 #}
+<script defer src="/static/vendor/htmx.min.js?v={{ asset_version }}"></script>
 </body>
 </html>

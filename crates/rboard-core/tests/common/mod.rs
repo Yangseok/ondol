@@ -217,6 +217,17 @@ impl TestApp {
     pub async fn cget_text(&self, c: &reqwest::Client, path: &str) -> String {
         self.cget(c, path).await.text().await.expect("본문 읽기 실패")
     }
+    /// htmx 부분 요청(HX-Request 헤더 부착)으로 GET → 본문 (D-076)
+    pub async fn cget_hx_text(&self, c: &reqwest::Client, path: &str) -> String {
+        c.get(self.url(path))
+            .header("HX-Request", "true")
+            .send()
+            .await
+            .expect("GET 실패")
+            .text()
+            .await
+            .expect("본문 읽기 실패")
+    }
     /// GET 페이지에서 CSRF 토큰을 얻는다(세션 발급 겸용)
     pub async fn csrf(&self, c: &reqwest::Client, path: &str) -> String {
         extract_csrf(&self.cget_text(c, path).await)
