@@ -1,13 +1,13 @@
 # 파생 사이트 제작·운영 가이드 (D-030/D-031)
 
-rBoard는 여러 서비스의 뼈대(베이스 스켈레톤)다. 이 문서는 뼈대 위에 새 사이트를 만들고,
+Ondol는 여러 서비스의 뼈대(베이스 스켈레톤)다. 이 문서는 뼈대 위에 새 사이트를 만들고,
 뼈대 개선을 계속 받아오고, 한 서버에 여러 사이트를 배포하는 절차를 정리한다.
 
 ## 1. 새 파생 사이트 시작하기
 
 ```bash
 # 1) 뼈대를 clone해 새 저장소로
-git clone <NAS의 rboard 저장소> mysite && cd mysite
+git clone <NAS의 ondol 저장소> mysite && cd mysite
 git remote rename origin upstream            # 뼈대 = upstream
 git remote add origin <NAS의 mysite 저장소>  # 사이트 자체 저장소
 git push -u origin main
@@ -33,14 +33,14 @@ cargo run   # 첫 기동 시 스키마 생성 + admin 비밀번호 콘솔 출력
 
 | 자유롭게 수정 | 수정 금지 (뼈대 영역) |
 |---|---|
-| `sites/<자기 사이트>/` (라우트·테이블·로직) | `crates/rboard-core/` |
+| `sites/<자기 사이트>/` (라우트·테이블·로직) | `crates/ondol-core/` |
 | `site-templates/` (오버레이 — 바꿀 파일만) | `templates/` (코어 템플릿) |
 | `.env`, 관리자 설정(site_settings) | `docs/`의 뼈대 결정(D-번호) |
 | `static/` 추가 파일·테마 | 코어 static 파일 수정 |
 
 - **화면 변경**: 코어 템플릿을 직접 고치지 말고, 같은 상대 경로로 `SITE_TEMPLATE_DIR`에 복사해 수정한다 (예: `site-templates/base.html`). 기동 시 코어 템플릿을 덮어쓴다.
 - **기능 추가**: `SiteHooks` 구현 — `routes()`(새 경로만, 코어와 겹치면 기동 시 패닉), `init_db()`(사이트 전용 테이블, IF NOT EXISTS로 멱등하게), `hourly()`(주기 작업). 예시는 `sites/main/src/main.rs` 주석 참고.
-- **의존성**: axum/sea_orm 등은 `rboard_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
+- **의존성**: axum/sea_orm 등은 `ondol_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
 - **코어를 고치고 싶다면**: 그것은 뼈대가 일반화가 덜 된 신호다. 뼈대 저장소에서 설정/확장 지점으로 구현하고 태그를 발행한 뒤 머지로 받는다.
 
 ## 3. 뼈대 개선 받아오기 (업스트림 머지)
@@ -66,8 +66,8 @@ git push origin main
 
 ```
 nginx (80/443, 도메인별 server 블록)
-  ├── site-a.com → proxy_pass 127.0.0.1:3001   (systemd: rboard-site-a)
-  └── site-b.com → proxy_pass 127.0.0.1:3002   (systemd: rboard-site-b)
+  ├── site-a.com → proxy_pass 127.0.0.1:3001   (systemd: ondol-site-a)
+  └── site-b.com → proxy_pass 127.0.0.1:3002   (systemd: ondol-site-b)
 PostgreSQL 1개 인스턴스: DB site_a / site_b 분리 (백업도 사이트 단위 pg_dump)
 ```
 
@@ -77,11 +77,11 @@ PostgreSQL 1개 인스턴스: DB site_a / site_b 분리 (백업도 사이트 단
 - 배포 절차: `git merge → cargo build --release → systemctl restart <unit>`
   (graceful shutdown이라 처리 중 요청 유실 없음, 기동 시 자동 마이그레이션)
 
-systemd 유닛 예시 (`/etc/systemd/system/rboard-mysite.service`):
+systemd 유닛 예시 (`/etc/systemd/system/ondol-mysite.service`):
 
 ```ini
 [Unit]
-Description=rBoard - mysite
+Description=Ondol - mysite
 After=network.target postgresql.service
 
 [Service]

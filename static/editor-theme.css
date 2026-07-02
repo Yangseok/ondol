@@ -1,4 +1,4 @@
-/* Toast UI 에디터 디자인 정합 (D-076 A) — 컨테이너를 rBoard 디자인 토큰(D-051/D-063)에 맞춘다.
+/* Toast UI 에디터 디자인 정합 (D-076 A) — 컨테이너를 Ondol 디자인 토큰(D-051/D-063)에 맞춘다.
    에디터 내부 레이아웃/동작은 건드리지 않고 외곽·글꼴만 정렬(안전 범위). */
 .toastui-editor-defaultUI {
   border: 1px solid var(--c-border, #d0d7de);

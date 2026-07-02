@@ -1,0 +1,83 @@
+//! 환경 설정 (D-015): .env 파일(dotenvy) 또는 시스템 환경변수에서 읽는다.
+//! 모든 키와 기본값은 .env.example 참고.
+
+fn env_or(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+#[derive(Clone)]
+pub struct Config {
+    /// PostgreSQL 접속 문자열
+    pub database_url: String,
+    /// 서버 바인드 주소 (예: 127.0.0.1:3000, 0.0.0.0:8080)
+    pub bind_addr: String,
+    /// 요청 본문 최대 크기(MB) — 파일 첨부 총 용량의 상한
+    pub max_upload_mb: usize,
+    /// 첨부파일 저장 디렉터리
+    pub upload_dir: String,
+    /// 외부에서 접근하는 사이트 주소 (비밀번호 재설정 메일 링크 등에 사용)
+    pub site_url: String,
+    /// 신뢰하는 프록시(LB) 목록 — 단일 IP("10.0.0.1") 또는 CIDR("10.0.0.0/24") 혼용 가능.
+    /// 비어있지 않고 접속 IP가 여기 속하면 X-Forwarded-For에서 실제 클라이언트 IP를 복원한다 (D-025/D-027)
+    pub trusted_proxies: Vec<ipnet::IpNet>,
+    /// DB 커넥션 풀 최대 크기 (인스턴스 수 × 이 값 ≤ PG max_connections 가 되도록 운영)
+    pub db_max_connections: u32,
+    /// 프록시에서 HTTPS 종단 시 1로 설정 — 세션 쿠키에 Secure 속성을 붙인다
+    pub session_secure: bool,
+    /// 코어 템플릿 디렉터리 (D-031, 기본 "templates")
+    pub template_dir: String,
+    /// 사이트 템플릿 오버레이 디렉터리 (D-031) — 설정 시 같은 이름의 코어 템플릿을 덮어쓴다
+    pub site_template_dir: Option<String>,
+    /// 정적 파일 디렉터리 (기본 "static")
+    pub static_dir: String,
+    /// 테마 패키지 디렉터리 (D-066, 기본 "themes") — `<themes_dir>/<id>/templates|assets`
+    pub themes_dir: String,
+    /// 스킨 패키지 디렉터리 (D-066, 기본 "skins") — `<skins_dir>/<id>/templates|assets`
+    pub skins_dir: String,
+    /// 앱 시크릿 (.env APP_SECRET) — AI API 키 등 민감정보 DB 암호화에 사용 (D-070 재설계).
+    /// 비어 있으면 키 암호화 기능 비활성(로컬 모델은 키가 없어 무관).
+    pub app_secret: String,
+    /// 기본 UI 언어 (.env DEFAULT_LANG, 기본 "ko") — i18n 카탈로그 조회 언어 (D-075).
+    pub default_lang: String,
+}
+
+impl Config {
+    pub fn from_env() -> Self {
+        Self {
+            database_url: env_or(
+                "DATABASE_URL",
+                "postgres://ondol:ondol@localhost:5432/ondol",
+            ),
+            bind_addr: env_or("BIND_ADDR", "127.0.0.1:3000"),
+            max_upload_mb: env_or("MAX_UPLOAD_MB", "20").parse().unwrap_or(20),
+            upload_dir: env_or("UPLOAD_DIR", "uploads"),
+            site_url: env_or("SITE_URL", "http://127.0.0.1:3000"),
+            trusted_proxies: env_or("TRUSTED_PROXIES", "")
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .filter_map(|s| {
+                    // CIDR("10.0.0.0/24") 우선, 아니면 단일 IP("10.0.0.1" → /32 또는 /128)
+                    s.parse::<ipnet::IpNet>()
+                        .ok()
+                        .or_else(|| s.parse::<std::net::IpAddr>().ok().map(ipnet::IpNet::from))
+                })
+                .collect(),
+            db_max_connections: env_or("DB_MAX_CONNECTIONS", "10").parse().unwrap_or(10),
+            session_secure: matches!(env_or("SESSION_SECURE", "0").as_str(), "1" | "true"),
+            template_dir: env_or("TEMPLATE_DIR", "templates"),
+            site_template_dir: std::env::var("SITE_TEMPLATE_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
+            static_dir: env_or("STATIC_DIR", "static"),
+            themes_dir: env_or("THEMES_DIR", "themes"),
+            skins_dir: env_or("SKINS_DIR", "skins"),
+            app_secret: env_or("APP_SECRET", ""),
+            default_lang: env_or("DEFAULT_LANG", "ko"),
+        }
+    }
+
+    pub fn max_body_bytes(&self) -> usize {
+        self.max_upload_mb * 1024 * 1024
+    }
+}

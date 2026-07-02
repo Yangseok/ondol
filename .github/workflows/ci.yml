@@ -11,19 +11,19 @@ jobs:
       postgres:
         image: pgvector/pgvector:pg16
         env:
-          POSTGRES_USER: rboard
-          POSTGRES_PASSWORD: rboard
-          POSTGRES_DB: rboard
+          POSTGRES_USER: ondol
+          POSTGRES_PASSWORD: ondol
+          POSTGRES_DB: ondol
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U rboard"
+          --health-cmd "pg_isready -U ondol"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      # 통합 테스트는 rboard_test 를 자동 생성한다 (D-044). rboard 유저가 컨테이너 슈퍼유저라 CREATE DB 가능.
-      TEST_DATABASE_URL: postgres://rboard:rboard@localhost:5432/rboard_test
+      # 통합 테스트는 ondol_test 를 자동 생성한다 (D-044). ondol 유저가 컨테이너 슈퍼유저라 CREATE DB 가능.
+      TEST_DATABASE_URL: postgres://ondol:ondol@localhost:5432/ondol_test
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

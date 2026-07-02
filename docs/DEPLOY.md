@@ -1,4 +1,4 @@
-# rBoard 배포 가이드
+# Ondol 배포 가이드
 
 > **두 가지 배포 방식이 있다:** ① 이 문서 = **바이너리 + systemd(네이티브)** 수동 배포,
 > ② [DEPLOY-CICD.md](DEPLOY-CICD.md) = **GitHub Actions + Docker/GHCR 자동 배포**(D-077).
@@ -8,7 +8,7 @@
 > 분산/다중 인스턴스 근거는 [DECISIONS.md](DECISIONS.md) D-024/D-025, 구조는
 > [ARCHITECTURE.md](ARCHITECTURE.md) "다중 인스턴스 배포" 절을 함께 본다.
 >
-> **권장 구성(단일 서버):** `nginx`(HTTPS 종단 + 정적 서빙) → `rboard`(앱, localhost) → `PostgreSQL`.
+> **권장 구성(단일 서버):** `nginx`(HTTPS 종단 + 정적 서빙) → `ondol`(앱, localhost) → `PostgreSQL`.
 
 ## 0. 사전 준비
 
@@ -19,17 +19,17 @@
 ## 1. 빌드
 
 ```bash
-cargo build --release        # 산출물: target/release/rboard
+cargo build --release        # 산출물: target/release/ondol
 ```
 
-운영 머신으로 옮길 것: `target/release/rboard`, `templates/`, `static/`, (필요 시) `site-templates/`.
+운영 머신으로 옮길 것: `target/release/ondol`, `templates/`, `static/`, (필요 시) `site-templates/`.
 `uploads/`는 런타임 생성(쓰기 가능 위치에).
 
 ## 2. PostgreSQL 준비
 
 ```sql
-CREATE USER rboard WITH PASSWORD '강한_비밀번호';
-CREATE DATABASE rboard OWNER rboard;
+CREATE USER ondol WITH PASSWORD '강한_비밀번호';
+CREATE DATABASE ondol OWNER ondol;
 ```
 
 - 스키마는 앱이 **최초 기동 시 자동 생성**(`db::init`, advisory lock으로 다중 인스턴스에서도 안전).
@@ -42,15 +42,15 @@ CREATE DATABASE rboard OWNER rboard;
 
 | 키 | 운영 권장값 | 설명 |
 |----|-------------|------|
-| `DATABASE_URL` | `postgres://rboard:비번@localhost:5432/rboard` | DB 접속 |
+| `DATABASE_URL` | `postgres://ondol:비번@localhost:5432/ondol` | DB 접속 |
 | `BIND_ADDR` | `127.0.0.1:3000` | **localhost만** — 외부는 nginx 통해서만 |
 | `SITE_URL` | `https://board.example.com` | 메일 링크·절대 URL 생성 기준 |
 | `SESSION_SECURE` | `1` | HTTPS 종단 시 쿠키 Secure 부여 |
 | `TRUSTED_PROXIES` | `127.0.0.1` | nginx의 `X-Forwarded-For`를 신뢰해 실제 클라 IP 복원(WAF·통계 정확). **미설정 시 모든 IP가 nginx로 보임** |
 | `DB_MAX_CONNECTIONS` | `10`(→ 부하 시 25~50) | 풀 크기. 처리량 1차 상한 |
 | `MAX_UPLOAD_MB` | `20` | nginx `client_max_body_size`와 맞출 것 |
-| `UPLOAD_DIR` | `/srv/rboard/uploads` | 업로드 저장 위치(쓰기 가능) |
-| `STATIC_DIR` | `/srv/rboard/static` | 정적 자산(보통 기본값) |
+| `UPLOAD_DIR` | `/srv/ondol/uploads` | 업로드 저장 위치(쓰기 가능) |
+| `STATIC_DIR` | `/srv/ondol/static` | 정적 자산(보통 기본값) |
 | `ADMIN_INITIAL_PASSWORD` | (미설정 권장) | 빈 DB 최초 기동 시 admin 초기 비번. 미설정이면 랜덤 생성→콘솔 1회 출력 |
 | `SMTP_*` | 선택 | 미설정 시 메일(가입 인증·비번 재설정) 비활성 |
 
@@ -58,19 +58,19 @@ CREATE DATABASE rboard OWNER rboard;
 
 ## 4. 서비스 실행(systemd)
 
-`/etc/systemd/system/rboard.service`:
+`/etc/systemd/system/ondol.service`:
 
 ```ini
 [Unit]
-Description=rBoard
+Description=Ondol
 After=network.target postgresql.service
 
 [Service]
 Type=simple
-User=rboard
-WorkingDirectory=/srv/rboard
-EnvironmentFile=/srv/rboard/.env
-ExecStart=/srv/rboard/rboard
+User=ondol
+WorkingDirectory=/srv/ondol
+EnvironmentFile=/srv/ondol/.env
+ExecStart=/srv/ondol/ondol
 Restart=on-failure
 RestartSec=2
 # SIGTERM 시 처리 중 요청을 마치고 종료(graceful shutdown, D-025)
@@ -82,9 +82,9 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-systemctl enable --now rboard
-systemctl status rboard
-journalctl -u rboard -f      # 로그(최초 기동 admin 비번 포함)
+systemctl enable --now ondol
+systemctl status ondol
+journalctl -u ondol -f      # 로그(최초 기동 admin 비번 포함)
 ```
 
 - **헬스체크**: `GET /health` — DB ping 포함, `ip_guard` 면제. LB/모니터링에서 사용.
@@ -105,8 +105,8 @@ server {
     client_max_body_size 20m;            # MAX_UPLOAD_MB 이상
 
     # 정적 자산 — nginx가 직접 서빙(앱 안 거침)
-    location /static/  { alias /srv/rboard/static/;  expires 30d; access_log off; }
-    location /uploads/ { alias /srv/rboard/uploads/; expires 7d; }
+    location /static/  { alias /srv/ondol/static/;  expires 30d; access_log off; }
+    location /uploads/ { alias /srv/ondol/uploads/; expires 7d; }
 
     # 나머지(동적) — 앱으로 프록시
     location / {
@@ -126,7 +126,7 @@ server { listen 80; server_name board.example.com; return 301 https://$host$requ
 
 ## 6. 백업
 
-- **DB**: `pg_dump -U rboard rboard | gzip > rboard-$(date +%F).sql.gz` (cron 일 1회 권장).
+- **DB**: `pg_dump -U ondol ondol | gzip > ondol-$(date +%F).sql.gz` (cron 일 1회 권장).
 - **업로드**: `uploads/` 디렉터리 동기화(rsync/스냅샷). DB와 함께 보관.
 
 ## 7. 용량 / 성능 레버

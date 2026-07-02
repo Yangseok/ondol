@@ -1,8 +1,8 @@
-// rBoard 헤드리스 API 클라이언트 (D-066 P3)
+// Ondol 헤드리스 API 클라이언트 (D-066 P3)
 const BASE = process.env.RBOARD_API_URL ?? "http://127.0.0.1:3000";
 
 // ISR: 60초마다 정적 재생성 + 웹훅 온디맨드 재검증(app/api/revalidate)
-const ISR = { next: { revalidate: 60, tags: ["rboard"] } } as const;
+const ISR = { next: { revalidate: 60, tags: ["ondol"] } } as const;
 
 export interface MenuNode { id: number; title: string; url: string; children: MenuNode[] }
 export interface SiteData {
@@ -15,7 +15,7 @@ export interface SiteData {
 
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`, ISR);
-  if (!res.ok) throw new Error(`rBoard ${path} → ${res.status}`);
+  if (!res.ok) throw new Error(`Ondol ${path} → ${res.status}`);
   return res.json() as Promise<T>;
 }
 

@@ -1,15 +1,15 @@
-//! rBoard 레퍼런스 사이트 (D-031): 코어를 아무 확장 없이 그대로 실행한다.
+//! Ondol 레퍼런스 사이트 (D-031): 코어를 아무 확장 없이 그대로 실행한다.
 //! 파생 사이트는 이 크레이트를 본보기로 SiteHooks를 구현하는 것으로 시작한다.
 //! 단계별 절차는 docs/DERIVED-SITES.md 참고.
 //!
-//! 의존성은 반드시 `rboard_core::axum` 처럼 코어가 재노출한 것을 쓴다 —
+//! 의존성은 반드시 `ondol_core::axum` 처럼 코어가 재노출한 것을 쓴다 —
 //! 사이트가 자체로 axum 을 추가하면 버전이 갈려 타입이 안 맞을 수 있다.
 //!
 //! 확장 예시 — 필요한 훅만 골라 재정의한다:
 //! ```ignore
-//! use rboard_core::axum::{routing::get, Router};
-//! use rboard_core::sea_orm::{self, ConnectionTrait};
-//! use rboard_core::{anyhow, AppState, SiteHooks};
+//! use ondol_core::axum::{routing::get, Router};
+//! use ondol_core::sea_orm::{self, ConnectionTrait};
+//! use ondol_core::{anyhow, AppState, SiteHooks};
 //!
 //! struct MySite;
 //!
@@ -33,12 +33,12 @@
 //!
 //! async fn shop_home() -> &'static str { "shop" }
 //!
-//! // main 에서: rboard_core::run(MySite).await
+//! // main 에서: ondol_core::run(MySite).await
 //! ```
 //! 템플릿은 .env `SITE_TEMPLATE_DIR` 로 오버라이드한다 — 바꾸고 싶은 파일만
 //! 같은 상대 경로로 두면 코어 템플릿을 덮어쓴다.
 
-#[rboard_core::tokio::main]
-async fn main() -> rboard_core::anyhow::Result<()> {
-    rboard_core::run(rboard_core::DefaultSite).await
+#[ondol_core::tokio::main]
+async fn main() -> ondol_core::anyhow::Result<()> {
+    ondol_core::run(ondol_core::DefaultSite).await
 }

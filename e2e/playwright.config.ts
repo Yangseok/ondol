@@ -6,7 +6,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:3000';
 
 /**
- * rBoard E2E 설정.
+ * Ondol E2E 설정.
  * - 기본은 로컬 dev 서버(http://127.0.0.1:3000)를 대상으로 한다.
  * - webServer: 서버가 안 떠 있으면 `cargo run`으로 자동 기동(이미 떠 있으면 재사용).
  *   (PostgreSQL은 `docker compose up -d`로 먼저 떠 있어야 함 — README 참고)

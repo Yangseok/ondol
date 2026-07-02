@@ -1,8 +1,8 @@
 {
-  "name": "rboard-e2e",
+  "name": "ondol-e2e",
   "version": "0.1.0",
   "private": true,
-  "description": "rBoard CMS end-to-end 테스트 (Playwright) — 실제 사용자 액션(등록/작성/수정/삭제)을 끝까지 검증",
+  "description": "Ondol CMS end-to-end 테스트 (Playwright) — 실제 사용자 액션(등록/작성/수정/삭제)을 끝까지 검증",
   "type": "module",
   "scripts": {
     "test": "playwright test",

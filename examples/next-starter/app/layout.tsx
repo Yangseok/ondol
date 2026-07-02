@@ -1,5 +1,5 @@
-// 루트 레이아웃 — rBoard /api/site의 디자인 토큰을 CSS 변수로 주입하고 메뉴를 렌더 (D-066 P3)
-import { getSite, tokensToCss } from "../lib/rboard";
+// 루트 레이아웃 — Ondol /api/site의 디자인 토큰을 CSS 변수로 주입하고 메뉴를 렌더 (D-066 P3)
+import { getSite, tokensToCss } from "../lib/ondol";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const data = await getSite();

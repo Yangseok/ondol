@@ -6,7 +6,7 @@
 # 사전 준비:
 #   - 서버 기동: cargo run  (기본 http://127.0.0.1:3000)
 #   - oha 설치:  cargo install oha   (또는 brew install oha)
-#   - 느린 요청 로그 보기:  RUST_LOG=info,rboard_core::perf=warn cargo run
+#   - 느린 요청 로그 보기:  RUST_LOG=info,ondol_core::perf=warn cargo run
 #     (임계값 조정: SLOW_REQUEST_MS=200)
 #
 # 사용:

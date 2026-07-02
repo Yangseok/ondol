@@ -4,17 +4,17 @@ services:
     # (기존 postgres:16-alpine 볼륨과 호환: 같은 PG16이라 재초기화 불필요.)
     # 앱이 기동 시 CREATE EXTENSION IF NOT EXISTS vector 를 자동 실행한다.
     image: pgvector/pgvector:pg16
-    container_name: rboard-pg
+    container_name: ondol-pg
     environment:
-      POSTGRES_USER: rboard
-      POSTGRES_PASSWORD: rboard
-      POSTGRES_DB: rboard
+      POSTGRES_USER: ondol
+      POSTGRES_PASSWORD: ondol
+      POSTGRES_DB: ondol
     ports:
       - "5432:5432"
     volumes:
-      - rboard-pgdata:/var/lib/postgresql/data
-      # 전용 테스트 DB(rboard_test) 자동 생성 — 볼륨 최초 초기화 시 1회 (D-044)
+      - ondol-pgdata:/var/lib/postgresql/data
+      # 전용 테스트 DB(ondol_test) 자동 생성 — 볼륨 최초 초기화 시 1회 (D-044)
       - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
 
 volumes:
-  rboard-pgdata:
+  ondol-pgdata:

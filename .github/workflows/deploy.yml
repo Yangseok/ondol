@@ -59,7 +59,7 @@ jobs:
           envs: GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
-            cd /opt/rboard
+            cd /opt/ondol
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             docker compose -f docker-compose.prod.yml pull
             docker compose -f docker-compose.prod.yml up -d

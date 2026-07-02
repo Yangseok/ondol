@@ -1,0 +1,437 @@
+//! 통합 테스트 공유 지원 (D-034 / Phase 8) — Spring의 `@SpringBootTest` 컨텍스트 +
+//! `TestRestTemplate` + 테스트 픽스처에 해당한다.
+//!
+//! 각 기능별 테스트 파일(`tests/*.rs`)은 `mod common;`으로 이 모듈을 포함해
+//! 동일한 하네스/픽스처를 공유한다. 실제 PostgreSQL + HTTP 서버를 띄워 검증하며,
+//! **DB가 없으면 `spawn()`이 None을 돌려줘 각 테스트가 조용히 skip**된다(자동 실행 훅 보호).
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use ondol_core::axum::Router;
+use ondol_core::config::Config;
+use ondol_core::sea_orm::{ConnectOptions, Database};
+use ondol_core::sqlx::PgPool;
+use ondol_core::tokio::sync::OnceCell;
+use ondol_core::{build_app, AppState};
+
+/// 스키마 부트스트랩(db::init)은 프로세스당 1회만 — 병렬 테스트가 매번 호출하면
+/// `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`가 (no-op이라도) ACCESS EXCLUSIVE 락을 잡아
+/// 다른 테스트의 DML과 데드락을 일으킨다. OnceCell로 최초 1회만 실행한다.
+static SCHEMA_READY: OnceCell<bool> = OnceCell::const_new();
+
+/// 모든 테스트가 쓰는 표준 비밀번호
+pub const PW: &str = "secret123";
+
+/// 등록된 테스트 사용자 자격
+#[derive(Clone)]
+pub struct User {
+    pub username: String,
+    pub nickname: String,
+    pub client: reqwest::Client,
+}
+
+pub struct TestApp {
+    pub base: String,
+    /// 익명(비로그인) 기본 클라이언트
+    pub client: reqwest::Client,
+    pub pool: PgPool,
+    /// 백그라운드 워커(file_jobs/maintenance) 구동·업로드 경로 확인용
+    pub state: AppState,
+}
+
+/// 테스트 간 충돌하지 않는 고유 접미사
+pub fn uniq() -> String {
+    static C: AtomicU64 = AtomicU64::new(0);
+    let n = C.fetch_add(1, Ordering::Relaxed);
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    format!("{t}{n}")
+}
+
+fn workspace_root() -> String {
+    format!("{}/../..", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// 쿠키를 보존하고 리다이렉트를 따라가지 않는 클라이언트(=하나의 브라우저 세션)
+pub fn new_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("클라이언트 생성 실패")
+}
+
+/// 폼 HTML에서 CSRF 토큰 추출 — 숨은 필드(urlencoded)와 멀티파트 action 쿼리 둘 다 지원
+pub fn extract_csrf(html: &str) -> String {
+    if let Some(i) = html.find("name=\"csrf_token\"") {
+        let rest = &html[i..];
+        if let Some(v) = rest.find("value=\"") {
+            let after = &rest[v + "value=\"".len()..];
+            let end = after.find('"').unwrap();
+            return after[..end].to_string();
+        }
+    }
+    if let Some(i) = html.find("csrf_token=") {
+        let after = &html[i + "csrf_token=".len()..];
+        let end = after.find(['"', '&', '\'']).unwrap_or(after.len());
+        return after[..end].to_string();
+    }
+    panic!("csrf 토큰을 찾을 수 없음");
+}
+
+/// 회원가입 폼의 산술 캡차("a + b")를 풀어 정답 문자열을 돌려준다
+pub fn solve_captcha(html: &str) -> String {
+    let anchor = html.find("자동등록").expect("캡차 라벨 없음");
+    let s = &html[anchor..];
+    let a = s.find("<strong>").expect("strong 없음") + "<strong>".len();
+    let after = &s[a..];
+    let end = after.find("</strong>").unwrap();
+    let expr = &after[..end];
+    let mut parts = expr.split('+');
+    let x: i64 = parts.next().unwrap().trim().parse().expect("캡차 좌변");
+    let y: i64 = parts.next().unwrap().trim().parse().expect("캡차 우변");
+    (x + y).to_string()
+}
+
+impl TestApp {
+    /// 서버를 임의 포트에 띄운다. DB 접속 불가면 None(테스트 skip).
+    pub async fn spawn() -> Option<TestApp> {
+        // 개발 DB와 분리된 전용 테스트 DB를 쓴다 (D-044). 없으면 자동 생성하므로
+        // 별도 셋업 없이 동작한다. TEST_DATABASE_URL로 재정의 가능.
+        let database_url = std::env::var("TEST_DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://ondol:ondol@localhost:5432/ondol_test".to_string());
+        ensure_test_db(&database_url).await;
+
+        let mut opts = ConnectOptions::new(&database_url);
+        opts.max_connections(5).sqlx_logging(false);
+        let db = match Database::connect(opts).await {
+            Ok(db) => db,
+            Err(e) => {
+                eprintln!("[통합테스트 skip] DB 접속 불가({database_url}): {e}");
+                return None;
+            }
+        };
+        let pool = db.get_postgres_connection_pool().clone();
+
+        // 스키마 부트스트랩 + 공통 설정은 프로세스당 1회만 (데드락 방지)
+        let ready = SCHEMA_READY
+            .get_or_init(|| {
+                let db = db.clone();
+                let pool = pool.clone();
+                async move {
+                    if let Err(e) = ondol_core::db::init(&db).await {
+                        eprintln!("[통합테스트 skip] db::init 실패: {e}");
+                        return false;
+                    }
+                    // 도배 방지 간격은 끄고 테스트(한 세션에서 글→댓글 연속)
+                    sql_set(&pool, "write_interval_sec", "0").await;
+                    true
+                }
+            })
+            .await;
+        if !ready {
+            return None;
+        }
+
+        let root = workspace_root();
+        let upload_dir = std::env::temp_dir()
+            .join(format!("ondol-test-{}", uniq()))
+            .to_string_lossy()
+            .to_string();
+
+        let config = Config {
+            database_url,
+            bind_addr: "127.0.0.1:0".to_string(),
+            max_upload_mb: 20,
+            upload_dir,
+            site_url: "http://127.0.0.1".to_string(),
+            trusted_proxies: vec![],
+            db_max_connections: 5,
+            session_secure: false,
+            template_dir: format!("{root}/templates"),
+            site_template_dir: None,
+            static_dir: format!("{root}/static"),
+            themes_dir: format!("{root}/themes"),
+            skins_dir: format!("{root}/skins"),
+            app_secret: String::new(),
+            default_lang: "ko".to_string(),
+        };
+        // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
+        let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");
+
+        let state = AppState {
+            db,
+            pool: pool.clone(),
+            tera: Arc::new(ondol_core::arc_swap::ArcSwap::from_pointee(tera)),
+            config,
+            mailer: ondol_core::mail::from_env(),
+            waf_rate: Arc::new(ondol_core::security::RateLimiter::new()),
+            login_throttle: Arc::new(ondol_core::security::LoginThrottle::new()),
+            book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
+        };
+
+        // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.
+        let state_for_test = state.clone();
+        let app = build_app(state, Router::new()).await.expect("build_app 실패");
+        let listener = ondol_core::tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("바인드 실패");
+        let addr = listener.local_addr().expect("주소 조회 실패");
+        ondol_core::tokio::spawn(async move {
+            let _ = ondol_core::axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+
+        Some(TestApp {
+            base: format!("http://{addr}"),
+            client: new_client(),
+            pool,
+            state: state_for_test,
+        })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base, path)
+    }
+
+    // ---- 익명(기본 클라이언트) 단축 ----
+    pub async fn get(&self, path: &str) -> reqwest::Response {
+        self.client.get(self.url(path)).send().await.expect("GET 실패")
+    }
+    pub async fn get_text(&self, path: &str) -> String {
+        self.get(path).await.text().await.expect("본문 읽기 실패")
+    }
+
+    // ---- 임의 클라이언트(세션) 기준 ----
+    pub async fn cget(&self, c: &reqwest::Client, path: &str) -> reqwest::Response {
+        c.get(self.url(path)).send().await.expect("GET 실패")
+    }
+    pub async fn cget_text(&self, c: &reqwest::Client, path: &str) -> String {
+        self.cget(c, path).await.text().await.expect("본문 읽기 실패")
+    }
+    /// GET 페이지에서 CSRF 토큰을 얻는다(세션 발급 겸용)
+    pub async fn csrf(&self, c: &reqwest::Client, path: &str) -> String {
+        extract_csrf(&self.cget_text(c, path).await)
+    }
+
+    /// urlencoded POST (CSRF 자동 부착). 리다이렉트는 따라가지 않음.
+    pub async fn post_form(
+        &self,
+        c: &reqwest::Client,
+        path: &str,
+        csrf_path: &str,
+        fields: &[(&str, &str)],
+    ) -> reqwest::Response {
+        let token = self.csrf(c, csrf_path).await;
+        let mut form: Vec<(&str, &str)> = vec![("csrf_token", token.as_str())];
+        form.extend_from_slice(fields);
+        c.post(self.url(path)).form(&form).send().await.expect("POST 실패")
+    }
+
+    // ---- 픽스처 ----
+
+    /// HTTP 회원가입(캡차+CSRF) 후 로그인된 사용자를 돌려준다
+    pub async fn register(&self) -> User {
+        let c = new_client();
+        let username = format!("u{}", uniq());
+        let nickname = format!("n{}", uniq());
+        let html = self.cget_text(&c, "/register").await;
+        let csrf = extract_csrf(&html);
+        let captcha = solve_captcha(&html);
+        let res = c
+            .post(self.url("/register"))
+            .form(&[
+                ("csrf_token", csrf.as_str()),
+                ("username", username.as_str()),
+                ("password", PW),
+                ("password2", PW),
+                ("nickname", nickname.as_str()),
+                ("email", ""),
+                ("captcha", captcha.as_str()),
+                ("agree_terms", "on"),
+                ("agree_privacy", "on"),
+            ])
+            .send()
+            .await
+            .expect("회원가입 실패");
+        assert_eq!(res.status(), 303, "회원가입 성공 시 홈으로 리다이렉트");
+        User { username, nickname, client: c }
+    }
+
+    /// 회원가입 후 관리자(is_admin, level 10)로 승격된 사용자
+    pub async fn register_admin(&self) -> User {
+        let u = self.register().await;
+        ondol_core::sqlx::query("UPDATE users SET is_admin = true, level = 10 WHERE username = $1")
+            .bind(&u.username)
+            .execute(&self.pool)
+            .await
+            .expect("관리자 승격 실패");
+        u
+    }
+
+    /// 회원가입 후 특정 레벨로 올린 사용자(비관리자). 위키 작성/편집 레벨 테스트용.
+    pub async fn register_level(&self, level: i64) -> User {
+        let u = self.register().await;
+        ondol_core::sqlx::query("UPDATE users SET level = $1 WHERE username = $2")
+            .bind(level)
+            .bind(&u.username)
+            .execute(&self.pool)
+            .await
+            .expect("레벨 변경 실패");
+        u
+    }
+
+    /// 권한 그룹을 만들어 회원에 부여 (D-048 RBAC 테스트용). 비관리자 스태프를 만든다.
+    pub async fn grant_caps(&self, username: &str, caps: &[&str]) {
+        let gname = format!("grp{}", uniq());
+        let (gid,): (i64,) = ondol_core::sqlx::query_as(
+            "INSERT INTO member_groups (name, rank) VALUES ($1, 8) RETURNING id",
+        )
+        .bind(&gname)
+        .fetch_one(&self.pool)
+        .await
+        .expect("그룹 생성 실패");
+        for c in caps {
+            ondol_core::sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2)")
+                .bind(gid)
+                .bind(*c)
+                .execute(&self.pool)
+                .await
+                .expect("권한 부여 실패");
+        }
+        let uid = self.user_id(username).await;
+        ondol_core::sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2)")
+            .bind(uid)
+            .bind(gid)
+            .execute(&self.pool)
+            .await
+            .expect("그룹 배정 실패");
+    }
+
+    /// 전용 게시판 생성(직접 INSERT) — 레벨을 명시. slug 반환.
+    pub async fn create_board_levels(&self, write: i64, read: i64, list: i64) -> String {
+        let slug = format!("b{}", uniq());
+        ondol_core::sqlx::query(
+            "INSERT INTO boards (slug, name, write_level, read_level, list_level, comment_level, download_level)
+             VALUES ($1, $2, $3, $4, $5, $3, 1)",
+        )
+        .bind(&slug)
+        .bind("테스트게시판")
+        .bind(write)
+        .bind(read)
+        .bind(list)
+        .execute(&self.pool)
+        .await
+        .expect("게시판 생성 실패");
+        slug
+    }
+
+    /// 일반 게시판(회원 레벨2가 읽기/쓰기/댓글 가능)
+    pub async fn create_board(&self) -> String {
+        self.create_board_levels(2, 1, 1).await
+    }
+
+    /// 로그인 사용자로 글 1건 작성하고 post_id 반환
+    pub async fn write_post(&self, u: &User, slug: &str, title: &str, content: &str) -> i64 {
+        let csrf = self.csrf(&u.client, &format!("/board/{slug}/write")).await;
+        let form = reqwest::multipart::Form::new()
+            .text("title", title.to_string())
+            .text("content", content.to_string())
+            .text("category", "");
+        let res = u
+            .client
+            .post(self.url(&format!("/board/{slug}/write?csrf_token={csrf}")))
+            .multipart(form)
+            .send()
+            .await
+            .expect("글쓰기 실패");
+        assert_eq!(res.status(), 303, "글쓰기 성공 시 /post/{{id}}로 리다이렉트");
+        let loc = location(&res);
+        assert!(loc.starts_with("/post/"), "리다이렉트 위치: {loc}");
+        loc.trim_start_matches("/post/").parse().expect("post_id 파싱")
+    }
+
+    pub async fn user_id(&self, username: &str) -> i64 {
+        let (id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+            .bind(username)
+            .fetch_one(&self.pool)
+            .await
+            .expect("user_id 조회 실패");
+        id
+    }
+
+    /// 활성 상품 1건을 직접 생성하고 product_id 반환(상점 사용자 흐름 테스트용 픽스처)
+    pub async fn create_product(&self, price: i64, stock: i64) -> i64 {
+        let (id,): (i64,) = ondol_core::sqlx::query_as(
+            "INSERT INTO shop_products (name, price, stock, is_active) VALUES ($1, $2, $3, true) RETURNING id",
+        )
+        .bind(format!("상품{}", uniq()))
+        .bind(price)
+        .bind(stock)
+        .fetch_one(&self.pool)
+        .await
+        .expect("상품 생성 실패");
+        id
+    }
+
+    pub async fn user_point(&self, username: &str) -> i64 {
+        let (p,): (i64,) =
+            ondol_core::sqlx::query_as("SELECT point FROM users WHERE username = $1")
+                .bind(username)
+                .fetch_one(&self.pool)
+                .await
+                .expect("포인트 조회 실패");
+        p
+    }
+
+    pub async fn set_setting(&self, key: &str, value: &str) {
+        sql_set(&self.pool, key, value).await;
+    }
+}
+
+/// 전용 테스트 DB가 없으면 생성한다 (D-044) — 개발 DB 오염 방지.
+/// 관리용 `postgres` DB에 접속해 `CREATE DATABASE`를 시도하고, 이미 있으면(또는 접속 불가면) 조용히 넘어간다.
+async fn ensure_test_db(url: &str) {
+    use ondol_core::sqlx::Connection;
+    let Some((base, db)) = url.rsplit_once('/') else { return };
+    let db = db.split('?').next().unwrap_or(db);
+    if db.is_empty() || db == "postgres" {
+        return;
+    }
+    let admin_url = format!("{base}/postgres");
+    if let Ok(mut conn) = ondol_core::sqlx::postgres::PgConnection::connect(&admin_url).await {
+        // CREATE DATABASE에는 IF NOT EXISTS가 없으므로 중복 오류는 무시한다
+        let _ = ondol_core::sqlx::query(&format!("CREATE DATABASE \"{db}\""))
+            .execute(&mut conn)
+            .await;
+        let _ = conn.close().await;
+    }
+}
+
+async fn sql_set(pool: &PgPool, key: &str, value: &str) {
+    let _ = ondol_core::sqlx::query(
+        "INSERT INTO site_settings (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(key)
+    .bind(value)
+    .execute(pool)
+    .await;
+}
+
+/// 응답의 Location 헤더(리다이렉트 대상)
+pub fn location(res: &reqwest::Response) -> String {
+    res.headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string()
+}

@@ -1,4 +1,4 @@
-# rBoard 아키텍처
+# Ondol 아키텍처
 
 > 그누보드 스타일 CMS. 의사결정 배경은 [DECISIONS.md](DECISIONS.md) 참고.
 > 구조가 바뀌면 이 문서를 갱신한다.
@@ -54,8 +54,8 @@
 
 ```
 Cargo.toml         워크스페이스 (default-member = sites/main → 루트 cargo run 그대로)
-sites/main/        레퍼런스 사이트 (bin "rboard") — SiteHooks 확장 예시 주석 포함
-crates/rboard-core/  뼈대 라이브러리 (아래 src/ = crates/rboard-core/src/)
+sites/main/        레퍼런스 사이트 (bin "ondol") — SiteHooks 확장 예시 주석 포함
+crates/ondol-core/  뼈대 라이브러리 (아래 src/ = crates/ondol-core/src/)
 src/
   lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립 —
                    run()과 통합 테스트가 공유, D-034), core_router(),
@@ -174,7 +174,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
-- `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, rBoard `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
+- `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
 - `src/book.rs`: 집필 엔진 — 잡 적재 + 백그라운드 워커(`run()` spawn, 10초·advisory lock 727005·heartbeat reclaim·paused 스킵) + 컨텍스트 조립(`build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief) + 책 컴파일(md/게시판 요약본).
 - 모델은 **관리자 ▸ AI 모델 관리(/admin/ai)**에서 프리셋 등록 후 `studio` 용도에 배정한 단일 모델을 목차·본문·요약·퇴고에 공용(D-071, 프로젝트별·역할별 설정 폐지). 키는 DB에 암호화 저장. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
 - 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.

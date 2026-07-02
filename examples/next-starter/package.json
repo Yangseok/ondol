@@ -1,8 +1,8 @@
 {
-  "name": "rboard-next-starter",
+  "name": "ondol-next-starter",
   "private": true,
   "version": "0.1.0",
-  "description": "rBoard 헤드리스 레퍼런스 프론트엔드 (D-066)",
+  "description": "Ondol 헤드리스 레퍼런스 프론트엔드 (D-066)",
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",

@@ -1,5 +1,5 @@
-// 온디맨드 재검증 (D-066 P3) — rBoard 웹훅(D-057)이 글 발행 시 호출.
-// 예: POST /api/revalidate?secret=...&tag=rboard
+// 온디맨드 재검증 (D-066 P3) — Ondol 웹훅(D-057)이 글 발행 시 호출.
+// 예: POST /api/revalidate?secret=...&tag=ondol
 import { revalidateTag, revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 

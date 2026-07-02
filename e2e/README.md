@@ -1,10 +1,10 @@
-# rBoard E2E 테스트 (Playwright)
+# Ondol E2E 테스트 (Playwright)
 
 실제 브라우저로 **사용자 액션(등록·작성·수정·삭제)을 끝까지 수행**하며 검증하는 end-to-end 테스트.
 페이지 도달성(smoke)부터 게시글/게시판/메뉴/위키/상점/문의/신고의 전체 CRUD, AI 게이팅, 테마·스킨
 핫스왑 설치, 헤드리스 API까지 덮는다.
 
-> cargo 통합 테스트(`crates/rboard-core/tests`)가 서버 내부 로직을 검증한다면, 이 E2E는
+> cargo 통합 테스트(`crates/ondol-core/tests`)가 서버 내부 로직을 검증한다면, 이 E2E는
 > **실제 렌더된 화면 + 폼 제출 + JS(에디터·모달)** 까지 포함한 브라우저 관점을 검증한다.
 
 ## 사전 준비

@@ -1,19 +1,19 @@
-# rBoard 설계 원칙 (Spring 의미체계 정렬) — D-034
+# Ondol 설계 원칙 (Spring 의미체계 정렬) — D-034
 
-> rBoard는 여러 파생 서비스의 뼈대(베이스 스켈레톤)다 (D-026). 뼈대가 오래 유지되고
+> Ondol는 여러 파생 서비스의 뼈대(베이스 스켈레톤)다 (D-026). 뼈대가 오래 유지되고
 > 파생 사이트가 코어를 고치지 않고 확장하려면, "왜 이렇게 짰는가"를 흩어진 결정(D-번호)이
 > 아니라 **하나의 원칙 체계**로 가질 필요가 있다. 이 문서는 그 원칙을 **Spring 프레임워크의
-> 설계 철학과 동일한 의미**로 정리하고, rBoard의 현 상태와 목표를 매핑한다.
+> 설계 철학과 동일한 의미**로 정리하고, Ondol의 현 상태와 목표를 매핑한다.
 >
 > 표기: ✅ 충족 · 🟡 부분 충족 · ⬜ 미충족(계획 있음). 구현 계획은 [ROADMAP.md](ROADMAP.md) Phase 8.
 
 ---
 
-## 1. Spring이 표방하는 5대 설계 철학 → rBoard
+## 1. Spring이 표방하는 5대 설계 철학 → Ondol
 
 Spring 레퍼런스의 "Design Philosophy"를 그대로 가져와 뼈대 프로젝트의 언어로 옮긴 것이다.
 
-| Spring 철학 | 의미 | rBoard 적용 | 상태 |
+| Spring 철학 | 의미 | Ondol 적용 | 상태 |
 |---|---|---|---|
 | **모든 계층에서 선택권 제공** (Provide choice) | 특정 구현에 묶지 않고 결정을 늦춘다 | 서비스(메일/저장소 등)는 트레이트 뒤에 두고 구현체를 주입 (PSA) | 🟡 메일은 추상화 완료, 저장소는 계획 |
 | **다양한 관점 수용** (Accommodate perspectives) | 하나의 정답을 강요하지 않는 유연성 | SiteHooks·템플릿 오버레이로 파생 사이트가 자기 방식대로 확장 | ✅ |
@@ -23,22 +23,22 @@ Spring 레퍼런스의 "Design Philosophy"를 그대로 가져와 뼈대 프로�
 
 ---
 
-## 2. Spring이 구현으로 체화한 핵심 원칙 → rBoard
+## 2. Spring이 구현으로 체화한 핵심 원칙 → Ondol
 
-Spring을 Spring답게 만드는 기술적 기둥들. 각 항목에 rBoard의 현 위치를 명시한다.
+Spring을 Spring답게 만드는 기술적 기둥들. 각 항목에 Ondol의 현 위치를 명시한다.
 
 ### 2.1 IoC / DI (제어의 역전 / 의존성 주입) — 🟡
 - **의미**: 객체가 자기 의존성을 직접 생성하지 않고 외부에서 주입받는다. 결합도를 낮추는 핵심.
-- **rBoard**: `AppState`(db/pool/tera/config/**mailer**)를 기동 시 조립해 Axum `with_state`로 전 핸들러에 주입한다. 이것이 rBoard의 "애플리케이션 컨텍스트"다.
+- **Ondol**: `AppState`(db/pool/tera/config/**mailer**)를 기동 시 조립해 Axum `with_state`로 전 핸들러에 주입한다. 이것이 Ondol의 "애플리케이션 컨텍스트"다.
 - **갭**: 대부분의 의존성이 **구체 타입**이다. 메일은 `Arc<dyn Mailer>`로 추상화했지만(아래 PSA), 데이터 접근·파일 저장소는 아직 구체 타입에 직접 의존한다. → 인터페이스 기반 주입으로 점진 확대(계획).
 
 ### 2.2 POJO 중심 / 비침투성 (Non-invasive) — ✅
 - **의미**: 프레임워크 클래스를 상속·구현하도록 강제하지 않는다. 비즈니스 코드가 프레임워크에 종속되지 않는다.
-- **rBoard**: 핸들러는 평범한 async 함수다. 도메인 로직(`points::give`, 금지어 검사 등)은 프레임워크 타입 없이 순수하게 호출 가능하다.
+- **Ondol**: 핸들러는 평범한 async 함수다. 도메인 로직(`points::give`, 금지어 검사 등)은 프레임워크 타입 없이 순수하게 호출 가능하다.
 
 ### 2.3 PSA (Portable Service Abstraction, 이식 가능한 서비스 추상화) — 🟡
 - **의미**: 트랜잭션·메일·캐시·저장소 같은 서비스를 **추상 인터페이스 뒤에 숨겨** 구현체를 갈아 끼울 수 있게 한다. Spring의 가장 큰 특징.
-- **rBoard 적용 (D-034 완료분)**:
+- **Ondol 적용 (D-034 완료분)**:
   - **메일**: `mail::Mailer` 트레이트 + `SmtpMailer`(lettre/SMTP) + `LogMailer`(미설정 폴백). 기동 시 환경에 맞는 구현체를 `AppState.mailer`로 주입. 호출부(user.rs/admin.rs)는 전송 수단을 모른 채 `state.mailer.send(...)`만 호출 — 추후 SES/SendGrid 등 외부 API로 바꿔도 호출부는 불변.
 - **갭 (계획)**:
   - **파일 저장소**: 현재 로컬 `uploads/`에 직접 결합(D-009). `FileStore` 트레이트(로컬 → 추후 S3) 도입 시 D-009의 "추후 S3 전환"이 호출부 수정 없이 가능.
@@ -46,15 +46,15 @@ Spring을 Spring답게 만드는 기술적 기둥들. 각 항목에 rBoard의 �
 
 ### 2.4 AOP (관심사의 분리) — ✅
 - **의미**: 로깅·트랜잭션·보안 같은 횡단 관심사를 비즈니스 로직에서 떼어낸다.
-- **rBoard**: tower/axum **미들웨어**가 이 역할을 한다 — `ip_guard`(접근 제어), `csrf_protect`(CSRF), `visitor_track`(접속 기록). 핸들러는 이들을 의식하지 않는다. 계층 순서는 lib.rs에 명시(바깥→안: IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF).
+- **Ondol**: tower/axum **미들웨어**가 이 역할을 한다 — `ip_guard`(접근 제어), `csrf_protect`(CSRF), `visitor_track`(접속 기록). 핸들러는 이들을 의식하지 않는다. 계층 순서는 lib.rs에 명시(바깥→안: IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF).
 
 ### 2.5 Convention over Configuration — ✅
 - **의미**: 합리적 기본값으로 설정을 최소화한다.
-- **rBoard**: `IF NOT EXISTS` 멱등 부트스트랩(별도 마이그레이션 명령 불필요), `.env` 키마다 기본값, `mail::from_env()`가 SMTP 유무로 구현체 자동 선택, SiteHooks 전 메서드 기본 구현.
+- **Ondol**: `IF NOT EXISTS` 멱등 부트스트랩(별도 마이그레이션 명령 불필요), `.env` 키마다 기본값, `mail::from_env()`가 SMTP 유무로 구현체 자동 선택, SiteHooks 전 메서드 기본 구현.
 
 ### 2.6 Template Method (반복 골격의 추상화) — 🟡
 - **의미**: 반복되는 보일러플레이트를 골격으로 묶고 변하는 부분만 끼운다 (Spring의 `JdbcTemplate`).
-- **rBoard**: `page_context()`(공통 컨텍스트)/`render()`(렌더), `points::give()`(포인트 단일 경로)가 이에 해당. 관리 핸들러의 권한검사는 `require_cap(Capability)`/`require_staff()` 공통 가드로 추출됨(D-048). 남은 "조회→처리→PRG 리다이렉트" 골격은 손으로 반복 — 추가 추출 여지.
+- **Ondol**: `page_context()`(공통 컨텍스트)/`render()`(렌더), `points::give()`(포인트 단일 경로)가 이에 해당. 관리 핸들러의 권한검사는 `require_cap(Capability)`/`require_staff()` 공통 가드로 추출됨(D-048). 남은 "조회→처리→PRG 리다이렉트" 골격은 손으로 반복 — 추가 추출 여지.
 
 ---
 

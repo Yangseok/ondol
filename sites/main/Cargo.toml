@@ -1,11 +1,11 @@
 [package]
-name = "rboard"
+name = "ondol"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "rBoard 레퍼런스 사이트 — 파생 사이트는 이 크레이트를 본보기로 만든다 (D-031)"
+description = "Ondol 레퍼런스 사이트 — 파생 사이트는 이 크레이트를 본보기로 만든다 (D-031)"
 
 [dependencies]
-rboard-core = { path = "../../crates/rboard-core" }
+ondol-core = { path = "../../crates/ondol-core" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"

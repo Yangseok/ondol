@@ -13,7 +13,7 @@
 ```
 
 - **스키마**: 마이그레이션이 바이너리에 내장돼 기동 시 자동 적용(D-073) → 배포=이미지 교체+재기동.
-- **시크릿**: 서버 `/opt/rboard/.env` 에만 존재(깃·이미지에 없음).
+- **시크릿**: 서버 `/opt/ondol/.env` 에만 존재(깃·이미지에 없음).
 - **영속**: `uploads/`·`logs/`·DB 볼륨은 컨테이너 교체에도 유지.
 
 관련 파일(리포에 포함): `Dockerfile`, `.dockerignore`, `docker-compose.prod.yml`,
@@ -24,8 +24,8 @@
 ## 1. GitHub 저장소 + 시크릿
 
 ```bash
-# GitHub에서 비공개 repo 생성(예: tenbilsoft/cms) 후
-git remote add github git@github.com:tenbilsoft/cms.git   # 기존 자체 git과 병행
+# GitHub에서 비공개 repo 생성(예: tenbilsoft/ondol) 후
+git remote add github git@github.com:tenbilsoft/ondol.git   # 기존 자체 git과 병행
 git push github main
 ```
 
@@ -49,16 +49,16 @@ Settings ▸ Secrets and variables ▸ Actions:
 ```bash
 curl -fsSL https://get.docker.com | sh
 sudo usermod -aG docker $USER      # 재로그인
-sudo mkdir -p /opt/rboard/uploads /opt/rboard/logs
-sudo chown -R $USER:$USER /opt/rboard
+sudo mkdir -p /opt/ondol/uploads /opt/ondol/logs
+sudo chown -R $USER:$USER /opt/ondol
 ```
 
-`/opt/rboard/`에 리포의 **`docker-compose.prod.yml`** 복사 + **`.env`** 작성:
+`/opt/ondol/`에 리포의 **`docker-compose.prod.yml`** 복사 + **`.env`** 작성:
 
 ```bash
 APP_SECRET=<openssl rand -hex 32>
 POSTGRES_PASSWORD=<강력한 DB 비밀번호>
-APP_IMAGE=ghcr.io/tenbilsoft/cms:latest
+APP_IMAGE=ghcr.io/tenbilsoft/ondol:latest
 SITE_URL=https://board.example.com
 SESSION_SECURE=1
 # nginx=호스트, 앱=컨테이너 → 컨테이너가 보는 접속IP는 도커 게이트웨이.
@@ -68,11 +68,11 @@ TRUSTED_PROXIES=172.16.0.0/12
 ```
 
 > `.env`의 `DATABASE_URL`은 compose가 `postgres` 서비스로 덮어쓰므로 불필요.
-> 게이트웨이를 좁히려면 기동 후 `docker network inspect rboard_default | grep Gateway`로 확인.
+> 게이트웨이를 좁히려면 기동 후 `docker network inspect ondol_default | grep Gateway`로 확인.
 
 **nginx**는 [DEPLOY.md §5](DEPLOY.md)와 동일(HTTPS 종단 + `proxy_pass http://127.0.0.1:3000` + XFF).
 단, 정적/업로드는 컨테이너 안에 있으므로 `/static`·`/uploads`를 nginx `alias`로 직접 서빙하려면
-호스트에 마운트된 경로(`/opt/rboard/uploads`)와 이미지 내 `static`을 함께 고려해야 한다.
+호스트에 마운트된 경로(`/opt/ondol/uploads`)와 이미지 내 `static`을 함께 고려해야 한다.
 간단히 하려면 전부 앱으로 프록시(정적 오프로드 없이)해도 동작한다.
 
 ---
@@ -87,7 +87,7 @@ TRUSTED_PROXIES=172.16.0.0/12
 - **롤백**: GHCR의 이전 `sha` 태그로 `APP_IMAGE`를 바꿔 `up -d`. (마이그레이션은 전진 전용)
 - **백업**:
   ```bash
-  docker compose -f docker-compose.prod.yml exec -T postgres pg_dump -U rboard rboard | gzip > backup_$(date +%F).sql.gz
+  docker compose -f docker-compose.prod.yml exec -T postgres pg_dump -U ondol ondol | gzip > backup_$(date +%F).sql.gz
   ```
   `uploads/`도 함께 백업.
 
