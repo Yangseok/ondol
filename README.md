@@ -1,106 +1,94 @@
-# rBoard — Rust로 만든 그누보드 스타일 CMS
+<div align="center">
 
-Axum + **PostgreSQL** + SeaORM/sqlx 하이브리드 + Tera 템플릿 기반의 한국형 게시판 CMS입니다.
+# 🔥 Ondol
 
-**이 저장소는 여러 파생 서비스의 뼈대(베이스 스켈레톤)입니다** — 구조는
-`crates/rboard-core`(코어 라이브러리) + `sites/main`(레퍼런스 사이트) 워크스페이스이며,
-파생 사이트 제작·머지·배포 절차는 [docs/DERIVED-SITES.md](docs/DERIVED-SITES.md)를 따릅니다.
+**A warm, batteries-included CMS in Rust** — boards, shop, wiki, blog & an AI authoring studio, all under one roof.
 
-> 상세 구조는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), 기술 의사결정 이력은 [docs/DECISIONS.md](docs/DECISIONS.md) 참고.
+[English](README.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-## 파생 사이트 목록 (보안 수정 시 전파 체크리스트 — D-030)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
+<!-- After pushing to GitHub, enable the CI badge:
+![CI](https://github.com/OWNER/ondol/actions/workflows/ci.yml/badge.svg) -->
 
-| 사이트 | 저장소 | 기반 버전 |
-|---|---|---|
-| (아직 없음) | | |
+</div>
 
-## 실행
+> **Ondol** (온돌) is the traditional Korean underfloor heating that keeps a home warm — the idea behind this
+> project: a single, cozy place where your whole community lives. Inspired by Korea's *Gnuboard*, rebuilt in Rust.
+
+Most Rust "CMS" projects are single-purpose (a static-site generator, a forum, a blog). **Ondol fills the empty
+niche: a full, dynamic, WordPress/Gnuboard-class CMS in a single binary** — memory-safe, fast, and self-hostable.
+
+---
+
+## Screenshots
+
+> _Screenshots coming soon._ Drop images into `docs/screenshots/` and the links below will render.
+
+| Board | Admin dashboard | AI authoring studio |
+|:---:|:---:|:---:|
+| ![Board](docs/screenshots/board.png) | ![Admin](docs/screenshots/admin.png) | ![AI Studio](docs/screenshots/ai-studio.png) |
+
+---
+
+## Features
+
+- 📋 **Boards** — categories, nested comments, per-board permission levels, points, secret posts, notices, tags, attachments, full-text search
+- 👥 **Members & RBAC** — level system, role groups, auto-promotion, dormant/withdrawal flows, multi-admin per board
+- 🛒 **Shop** — products & options, cart, orders, inventory, shipping fees, tracking, reviews, points (Gnuboard *Youngcart*-class)
+- 📚 **Wiki & Blog** — versioned wiki with access control; blog skin reusing the board engine
+- 🤖 **AI authoring studio** — long-form book generation (outline → draft → review → publish) + admin writing assist, with a provider abstraction (**local Ollama or cloud**) and **encrypted API keys**
+- 🛡️ **Security** — CSRF, in-process WAF (bot/scanner blocking), RBAC, OAuth2 (PKCE, refresh, webhooks, OpenAPI), SSRF guards, AES-256-GCM secret encryption, bcrypt isolated on a blocking pool
+- 🔎 **SEO** — OpenGraph/Twitter, JSON-LD (Article/Product/Breadcrumb), sitemap & robots, per-page noindex
+- ⚡ **Modern SSR** — Tera server-rendering + **htmx islands** (list search / pagination / comments update without full reloads)
+- 🧩 **Skeleton for derived sites** — build new services on top via `SiteHooks` + template overlay, keeping the core untouched
+- 🧰 **Ops-ready** — versioned schema migrations (auto-applied on boot), structured logging (`tracing`), i18n scaffold, polls · FAQ · 1:1 inquiry · messages · notifications · mail templates · visitor stats
+
+## Tech stack
+
+| Area | Choice |
+|------|--------|
+| Language / runtime | Rust + Tokio |
+| Web framework | Axum 0.8 |
+| Data access | SeaORM (simple) + sqlx (joins/aggregates) |
+| Database | PostgreSQL 16 (+ pgvector, optional) |
+| Templates | Tera (SSR) + htmx |
+| Sessions | tower-sessions (PostgreSQL store) |
+
+## Quick start
 
 ```bash
-# 1. 설정 파일 생성 (최초 1회) — DB 접속, 포트, 업로드 용량, SMTP 등
-cp .env.example .env
+# 1. Config
+cp .env.example .env          # edit DB, port, upload size, SMTP, APP_SECRET …
 
-# 2. 개발용 PostgreSQL 기동
+# 2. Dev database (PostgreSQL 16)
 docker compose up -d
 
-# 3. 서버 실행
-cargo run
+# 3. Run
+cargo run                     # http://127.0.0.1:3000
 ```
 
-## 설정 (.env)
+The admin account is `admin`; the initial password is printed **once** to the console on first boot
+(or set `ADMIN_INITIAL_PASSWORD` in `.env`). The schema is created/migrated automatically on startup.
 
-`.env` 파일(또는 시스템 환경변수)로 설정합니다. `.env`는 git에 커밋되지 않으며, 전체 키 목록은 [.env.example](.env.example) 참고.
+## Documentation
 
-| 키 | 기본값 | 설명 |
-|----|--------|------|
-| `DATABASE_URL` | `postgres://rboard:rboard@localhost:5432/rboard` | PostgreSQL 접속 문자열 |
-| `BIND_ADDR` | `127.0.0.1:3000` | 서버 바인드 주소 (외부 공개 시 `0.0.0.0:포트`) |
-| `MAX_UPLOAD_MB` | `20` | 요청 본문 최대 크기(MB) — 글+첨부 총 용량 상한 |
-| `UPLOAD_DIR` | `uploads` | 첨부파일 저장 디렉터리 |
-| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASS` `SMTP_FROM` | (없음) | 미설정 시 메일 발송 비활성화 |
+- [Architecture](docs/ARCHITECTURE.md) · [Decisions (ADR)](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md)
+- Deploy: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [Native (systemd)](docs/DEPLOY.md)
+- [Derived sites](docs/DERIVED-SITES.md) · [Theme system](docs/THEME-SYSTEM.md)
 
-서버: http://127.0.0.1:3000 — 첫 실행 시 테이블 자동 생성 + 시드:
+## Contributing
 
-- 관리자 계정: `admin` — 초기 비밀번호는 최초 기동 시 콘솔에 1회 출력 (`.env ADMIN_INITIAL_PASSWORD`로 지정 가능)
-- 게시판 그룹(안내/커뮤니티), 게시판 3개(공지사항·자유게시판·질문답변), 기본 메뉴
+Issues and PRs welcome. Run the test suite before submitting:
 
-## 기능
+```bash
+docker compose up -d
+cargo test --workspace
+```
 
-**회원**
-- 가입(축하 포인트 +1000) / 로그인(자동 로그인 30일) / 로그아웃 — bcrypt, PostgreSQL 세션(재시작 유지)
-- 내 정보 수정(닉네임/이메일/비밀번호), 회원 탈퇴, **비밀번호 찾기**(메일 재설정 링크)
-- **쪽지**(회원 간, 미읽음 배지), **프로필 이미지**
-- **회원 레벨 1~10** (가입 기본 2, 관리자 10) — 게시판별 권한의 기준
-- 포인트 제도: 글/댓글 적립(게시판별 설정), 삭제 시 회수, 다운로드 차감, 내역 조회
-
-**게시판**
-- 게시판 그룹, 글 카테고리(게시판별 `|` 구분 설정), 검색(ILIKE), 페이지네이션
-- 웹 에디터(Toast UI, WYSIWYG) — 서버측 ammonia HTML 정화
-- 파일 업로드(다중) / 다운로드 — 이미지 첨부는 갤러리 스킨 썸네일로 사용
-- 댓글 + **재귀 대댓글**(깊이 8까지 들여쓰기, 하위 포함 삭제)
-- **알림**: 댓글/답글 시 글 작성자·부모 댓글 작성자·관리자에게 알림, 헤더 배지, 클릭 시 이동
-- **공지 고정글**(상단 고정), **비밀글**(작성자/관리자만, 검색 유출 방지)
-- **추천/비추천**(1인 1회), **스크랩**(토글), **신고**(관리자 신고함)
-- 게시판 스킨: 일반 목록 / 갤러리(썸네일 카드)
-
-**확장 기능**
-- 이메일 인증 가입(옵션), 가입 약관/개인정보 동의
-- **답변글**(스레드 정렬·들여쓰기·알림), 글 이동(스레드 전체)
-- 댓글 좋아요, 비밀댓글
-- RSS(`/rss/게시판주소`) / 사이트맵(`/sitemap.xml`)
-- FAQ(`/faq`), 1:1 문의(`/inquiry`, 답변 시 알림)
-- 인기검색어(30일), 검색어 하이라이트
-- **설문조사**(홈 위젯, 1인 1표), **팝업**("오늘 하루 보지 않기")/**배너** 관리
-- **임시저장**(초안함 `/drafts`), 글 이동/**복사**, **일괄 삭제**
-- **휴면회원**(미로그인 기준일, 재로그인 자동 해제), **탈퇴 유예**(유예 중 로그인 시 철회, 만료 시 영구 삭제) — 1시간 주기 백그라운드 스케줄러
-
-**운영/스팸 방어**
-- 자동등록 방지 캡차(가입·비회원 작성), 도배 방지(작성 간격 제한), 금지어 필터
-- **비회원 글쓰기/댓글**(쓰기 레벨 1 게시판, 이름+비밀번호, 비밀번호로 삭제)
-- 회원 차단, 접근 IP 차단, 관리자 페이지 IP 허용 목록
-- **전체 게시판 통합검색**(헤더 검색창), 일별 방문자 통계
-
-**관리자** (`/admin`)
-- 대시보드(통계), 게시판 생성/수정/삭제 — 그룹·카테고리·스킨·**권한 레벨(목록/읽기/쓰기/댓글/다운로드)·포인트·부관리자** 설정
-- 게시판 그룹 관리, 상단 메뉴 관리
-- 회원 목록/상세(정보·**레벨** 수정, 관리자 지정/해제, 포인트 지급·차감, 강제 탈퇴)
-- 부관리자: 게시판별 위임 관리자 — 해당 게시판의 글/댓글 관리
-- 회원 메일 발송(전체/개별, SMTP 환경변수), **신고 관리**
-- **페이지 관리**(회사소개 등 자유 페이지, 메뉴 연결)
-- **환경설정**(사이트명/메타 설명/푸터) + 테마(default/dark/forest — CSS 변수 기반)
-
-## 배포
-
-- **자동(권장)**: GitHub Actions → Docker/GHCR → 운영서버 — [docs/DEPLOY-CICD.md](docs/DEPLOY-CICD.md)
-- **수동(네이티브)**: 바이너리 + systemd + nginx — [docs/DEPLOY.md](docs/DEPLOY.md)
-- 스키마는 기동 시 **버전드 마이그레이션이 자동 적용**(D-073), 세션은 **PostgreSQL 공유**(재시작에도 유지, D-017),
-  CSRF·WAF·RBAC·OAuth2 등 보안 계층은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 참고.
-
-## 라이선스
+## License
 
 [MIT](LICENSE) © tenbilsoft
 
-### 서드파티 (번들)
-
-- [htmx](https://htmx.org/) — `static/vendor/htmx.min.js` (0BSD)
-- [TOAST UI Editor](https://ui.toast.com/tui-editor) — `static/vendor/toastui-editor*` (MIT)
+**Bundled third-party:** [htmx](https://htmx.org/) (0BSD) · [TOAST UI Editor](https://ui.toast.com/tui-editor) (MIT)
