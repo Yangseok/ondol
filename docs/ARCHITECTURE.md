@@ -19,6 +19,7 @@
 | 설정 | .env (dotenvy) + src/config.rs | D-015, 키 목록은 .env.example |
 | DB | PostgreSQL 16 | 개발은 docker-compose |
 | 데이터 접근 | SeaORM(단순) + sqlx(복잡) | 풀 공유 (D-003) |
+| 스키마 관리 | 마이그레이션 러너 + `migrations/*.sql` | 기동 시 미적용분만 적용·`schema_migrations` 기록 (D-073) |
 | 템플릿 | Tera (SSR) | `templates/**/*.html`, 한국어 UI |
 | 에디터 | Toast UI Editor (CDN) | HTML 저장 + ammonia 정화 (D-008) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
@@ -61,7 +62,8 @@ src/
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
                    주요 의존성 재노출(axum/sea_orm/...)
   config.rs        .env/환경변수 → Config (D-015)
-  db.rs            스키마 DDL 부트스트랩 + 시드
+  db.rs            마이그레이션 러너(migrate) + pgvector best-effort + 시드 (D-073)
+migrations/        NNNN_*.sql — 버전드 스키마(include_dir 임베드). 0000_baseline=기준선 (D-073)
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
   domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf
