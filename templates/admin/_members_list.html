@@ -1,15 +1,12 @@
-{# 회원 목록 부분 (D-076 아일랜드) — 검색/페이지네이션 시 이 #members-region 만 htmx로 교체된다.
-   전체 페이지(members.html)와 htmx 부분응답(members_page fragment)이 공유한다. #}
-<div id="members-region">
-  {# 검색: Enter/버튼(form)과 타이핑(입력 live) 모두 이 영역만 갱신 #}
+{# 회원 목록 부분 (D-076 아일랜드) — 검색/페이지네이션 시 이 #admin-list 영역만 부분 갱신.
+   검색은 버튼/Enter로만 동작(즉시검색 아님). 모든 관리자 목록과 동일한 패턴. #}
+<div id="admin-list">
   <form method="get" action="/admin/members" class="admin-search"
-        hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">
-    <input type="text" name="q" value="{{ q }}" placeholder="아이디·닉네임·이메일 검색"
-           hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true"
-           hx-trigger="keyup changed delay:300ms">
+        hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
+    <input type="text" name="q" value="{{ q }}" placeholder="아이디·닉네임·이메일 검색">
     <button type="submit" class="btn">검색</button>
     {% if q %}<a href="/admin/members" class="btn btn-sm"
-                 hx-get="/admin/members" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">초기화</a>{% endif %}
+                 hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">초기화</a>{% endif %}
   </form>
 
   <table class="list-table">
@@ -51,8 +48,5 @@
   </table>
   {% set q_enc = q | urlencode %}
   {% set base_url = "/admin/members?q=" ~ q_enc ~ "&page=" %}
-  {# 페이지 링크만 boost해서 이 영역만 갱신(행 안의 POST 폼은 일반 동작 유지) #}
-  <div hx-boost="true" hx-target="#members-region" hx-swap="outerHTML" hx-push-url="true">
-    {% include "partials/pager.html" %}
-  </div>
+  {% include "partials/pager_admin.html" %}
 </div>

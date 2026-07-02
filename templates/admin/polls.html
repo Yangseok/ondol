@@ -4,7 +4,9 @@
 <h1>설문조사 관리</h1>
 <p class="desc">활성 설문 중 가장 최근 것이 홈에 표시됩니다.</p>
 
-<form method="get" action="/admin/polls" class="admin-search">
+<div id="admin-list">
+<form method="get" action="/admin/polls" class="admin-search"
+      hx-get="/admin/polls" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
   <button type="submit" class="btn">검색</button>
   {% if q %}<a href="/admin/polls" class="btn btn-sm">초기화</a>{% endif %}
@@ -47,5 +49,6 @@
 
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/polls?q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

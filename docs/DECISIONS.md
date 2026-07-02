@@ -877,10 +877,12 @@
 - **날짜**: 2026-07-02
 - **배경**: 헤드리스 API는 이미 존재(D-057). 진짜 공백은 관리자/작성 편집 경험.
 - **결정**: SSR·SEO 철학을 버리는 **전면 SPA 재작성은 하지 않는다**. 관리자 상호작용을 **HTMX 아일랜드**로 점진 강화(사용자 선택). 라이브러리는 이식성(외부 의존 최소화, CLAUDE.md)을 위해 **로컬 vendor**(`static/vendor/htmx.min.js`, CDN 아님).
-- **첫 슬라이스(구현)**: 회원 목록(`/admin/members`) 검색·페이지네이션을 **부분 갱신**으로 — `HX-Request` 헤더면 핸들러가 목록 영역만(`admin/_members_list.html`) 렌더, 아니면 전체 페이지. 검색 form/live 입력·페이지 링크(boost)가 `#members-region`만 교체(`hx-push-url`로 URL·뒤로가기 유지). 행 내 POST(관리자지정/탈퇴)는 1차 범위 밖(일반 동작 유지) — 리다이렉트 처리라 후속에 fragment화.
-- **후속**: 다른 관리자 목록 확대, 삭제 in-place(HX-Redirect/부분 응답), 필요 시 Alpine 곁들이기, 에디터 교체(C안)는 정화·업로드 재배선 동반해 별도.
-- **검증**: `tests/admin_lists.rs::members_list_htmx_returns_fragment_only`(부분=영역만·전체=등록폼+레이아웃 포함) → 통합 그린.
-- **상태**: 첫 슬라이스 완료 / 확대는 점진.
+- **구현(전 관리자 목록 일괄)**: 처음엔 회원만 fragment 방식으로 했으나(사용자 지적 "왜 회원만"), **모든 관리자 목록에 동일 패턴으로 확대**하며 방식을 통일 — 핸들러 변경 없는 **클라이언트 `hx-select`** 방식으로 표준화(회원의 특수 fragment 핸들러 분기는 되돌림). 규약: 목록 영역을 `<div id="admin-list">`로 감싸고, 검색 폼/페이지 링크(boost)/필터 탭이 `hx-target=#admin-list hx-select=#admin-list hx-swap=outerHTML hx-push-url` 로 **그 영역만 교체**(서버는 전체 페이지 응답, htmx가 영역 추출). 공용 `partials/pager_admin.html`(pager를 boost로 감쌈). 한 페이지 2목록(promo=팝업/배너, uploads=탭)은 고유 id(`admin-list-popup/banner`)로 분리.
+- **검색은 버튼/Enter로만**: 즉시검색(keyup 트리거)은 UX상 별로라 제거(사용자 요청).
+- **적용 목록**: members·boards·faqs·pages·polls·posts·shop_products·shop_orders·api·promo(2) + 페이저형 inquiries·reports·waf·uploads(탭). 행 내 POST(삭제/토글)는 일반 동작 유지(confirm 보존) — in-place 삭제는 후속.
+- **후속**: 삭제 in-place(HX-Redirect), 필요 시 Alpine, 에디터 교체(C안)는 정화·업로드 재배선 동반해 별도.
+- **검증**: `tests/admin_lists.rs::admin_lists_have_htmx_partial_markup`(대표 목록들이 #admin-list·hx-select 보유 + keyup 없음) → 통합 그린.
+- **상태**: 전 관리자 목록 적용 완료 / 삭제 in-place·에디터는 후속.
 
 ## 보류(트리거 시에만): 멀티 DB / 연합
 

@@ -4,7 +4,9 @@
 <h1>페이지 관리</h1>
 <p class="desc">회사소개 등 자유 페이지를 만들고 메뉴 관리에서 <code>/page/주소</code>로 연결하세요.</p>
 
-<form method="get" action="/admin/pages" class="admin-search">
+<div id="admin-list">
+<form method="get" action="/admin/pages" class="admin-search"
+      hx-get="/admin/pages" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="text" name="q" value="{{ q }}" placeholder="제목·주소 검색">
   <button type="submit" class="btn">검색</button>
   {% if q %}<a href="/admin/pages" class="btn btn-sm">초기화</a>{% endif %}
@@ -47,5 +49,6 @@
 
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/pages?q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

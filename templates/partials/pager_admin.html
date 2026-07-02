@@ -1,0 +1,5 @@
+{# 관리자 목록 페이지네이션 (D-076) — 페이지 링크를 htmx boost로 만들어
+   전체 응답에서 #admin-list 영역만 추출·교체(부분 갱신). pager.html을 감싼다. #}
+<div hx-boost="true" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
+{% include "partials/pager.html" %}
+</div>

@@ -3,8 +3,10 @@
 {% block content %}
 <h1>글 일괄 관리</h1>
 
-<form method="get" action="/admin/posts" class="admin-search">
-  <select name="board_id" onchange="this.form.submit()">
+<div id="admin-list">
+<form method="get" action="/admin/posts" class="admin-search"
+      hx-get="/admin/posts" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
+  <select name="board_id" onchange="this.form.requestSubmit()">
     {% for b in boards %}
     <option value="{{ b.id }}" {% if b.id == sel_board %}selected{% endif %}>{{ b.name }}</option>
     {% endfor %}
@@ -41,5 +43,6 @@
 </form>
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/posts?board_id=" ~ sel_board ~ "&q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

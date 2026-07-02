@@ -25,6 +25,7 @@
   <button type="submit" class="btn btn-primary">규칙 저장</button>
 </form>
 
+<div id="admin-list">
 <h2 style="margin-top:28px">최근 차단 로그 (최대 200건)</h2>
 <table class="list-table">
   <thead>
@@ -47,5 +48,6 @@
   </tbody>
 </table>
 {% set base_url = "/admin/waf?page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

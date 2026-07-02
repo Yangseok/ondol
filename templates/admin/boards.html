@@ -3,7 +3,9 @@
 {% block content %}
 <h1>게시판 관리</h1>
 
-<form method="get" action="/admin/boards" class="admin-search">
+<div id="admin-list">
+<form method="get" action="/admin/boards" class="admin-search"
+      hx-get="/admin/boards" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="text" name="q" value="{{ q }}" placeholder="이름·주소(slug) 검색">
   <button type="submit" class="btn">검색</button>
   {% if q %}<a href="/admin/boards" class="btn btn-sm">초기화</a>{% endif %}
@@ -48,5 +50,6 @@
 
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/boards?q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

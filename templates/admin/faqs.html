@@ -4,7 +4,9 @@
 <h1>FAQ 관리</h1>
 <p class="desc">공개 페이지: <a href="/faq">/faq</a> — 메뉴 관리에서 연결할 수 있습니다.</p>
 
-<form method="get" action="/admin/faqs" class="admin-search">
+<div id="admin-list">
+<form method="get" action="/admin/faqs" class="admin-search"
+      hx-get="/admin/faqs" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
   <button type="submit" class="btn">검색</button>
   {% if q %}<a href="/admin/faqs" class="btn btn-sm">초기화</a>{% endif %}
@@ -42,5 +44,6 @@
 
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/faqs?q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

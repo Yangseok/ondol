@@ -4,14 +4,16 @@
 <h1>주문 관리</h1>
 <p class="desc">입금 확인 시 "결제완료"로 변경하면 구매 포인트(배송비 제외)가 적립됩니다. 취소 시 재고가 복원되고, 결제완료 이후 취소는 적립 포인트도 회수됩니다. 상태를 바꾸면 주문자에게 알림이 발송됩니다.</p>
 
-<p class="cat-tabs">
+<div id="admin-list">
+<p class="cat-tabs" hx-boost="true" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <a href="/admin/shop/orders" class="btn btn-sm {% if not status_filter %}btn-primary{% endif %}">전체</a>
   {% for s in statuses %}
   <a href="/admin/shop/orders?status={{ s.0 }}" class="btn btn-sm {% if status_filter == s.0 %}btn-primary{% endif %}">{{ s.1 }}</a>
   {% endfor %}
 </p>
 
-<form method="get" action="/admin/shop/orders" class="admin-search">
+<form method="get" action="/admin/shop/orders" class="admin-search"
+      hx-get="/admin/shop/orders" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="hidden" name="status" value="{{ status_filter }}">
   <input type="text" name="q" value="{{ q }}" placeholder="주문번호·주문자·입금자 검색">
   <button type="submit" class="btn">검색</button>
@@ -54,5 +56,6 @@
 </table>
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/shop/orders?status=" ~ status_filter ~ "&q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

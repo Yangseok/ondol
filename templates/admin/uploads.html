@@ -6,7 +6,9 @@
   <strong>에디터 이미지</strong>를 삭제하면 본문에는 "삭제된 이미지입니다" 플레이스홀더가 표시되고,
   <strong>첨부파일</strong>을 삭제하면 글의 첨부 목록에 "삭제된 파일입니다"로 남습니다(파일만 제거).</p>
 
-<nav class="tabs" style="display:flex;gap:8px;margin:16px 0">
+<div id="admin-list">
+<nav class="tabs" style="display:flex;gap:8px;margin:16px 0"
+     hx-boost="true" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <a class="btn {% if tab == 'editor' %}btn-primary{% endif %}" href="/admin/uploads?tab=editor">에디터 이미지</a>
   <a class="btn {% if tab == 'attach' %}btn-primary{% endif %}" href="/admin/uploads?tab=attach">첨부파일</a>
 </nav>
@@ -58,7 +60,7 @@
     {% endfor %}
   </div>
   {% set base_url = "/admin/uploads?tab=attach&page=" %}
-  {% include "partials/pager.html" %}
+  {% include "partials/pager_admin.html" %}
 {% else %}
   {% if images | length == 0 %}<p class="empty">에디터 이미지가 없습니다.</p>{% endif %}
   <div class="upl-grid">
@@ -84,6 +86,7 @@
     {% endfor %}
   </div>
   {% set base_url = "/admin/uploads?tab=editor&page=" %}
-  {% include "partials/pager.html" %}
+  {% include "partials/pager_admin.html" %}
 {% endif %}
+</div>
 {% endblock content %}

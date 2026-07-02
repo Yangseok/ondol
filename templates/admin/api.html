@@ -4,7 +4,9 @@
 <h1>API 연동 관리</h1>
 <p class="desc">회원이 만든 외부 연동 앱을 감독합니다. 쓰기·주문 스코프는 여기서 승인해야 활성화됩니다. (D-057)</p>
 
-<form method="get" action="/admin/api" class="admin-search">
+<div id="admin-list">
+<form method="get" action="/admin/api" class="admin-search"
+      hx-get="/admin/api" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <input type="text" name="q" value="{{ q }}" placeholder="앱 이름·client_id 검색">
   <button type="submit" class="btn">검색</button>
   {% if q %}<a href="/admin/api" class="btn btn-sm">초기화</a>{% endif %}
@@ -47,5 +49,6 @@
 
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/api?q=" ~ q_enc ~ "&page=" %}
-{% include "partials/pager.html" %}
+{% include "partials/pager_admin.html" %}
+</div>
 {% endblock content %}

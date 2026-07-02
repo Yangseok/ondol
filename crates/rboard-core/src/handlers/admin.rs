@@ -1236,16 +1236,13 @@ pub async fn shop_products_bulk_delete(
 pub async fn members(
     State(state): State<AppState>,
     session: Session,
-    headers: axum::http::HeaderMap,
     axum::extract::Query(params): axum::extract::Query<super::ListQuery>,
 ) -> Result<Response> {
     let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let q = params.q.unwrap_or_default().trim().to_string();
-    // htmx 요청이면 목록 영역(#members-region)만 부분 렌더 (D-076)
-    let fragment = headers.contains_key("HX-Request");
-    members_page(&state, &session, user, &q, params.page.unwrap_or(1), "", fragment).await
+    members_page(&state, &session, user, &q, params.page.unwrap_or(1), "").await
 }
 
 /// 회원 목록 페이지 렌더 (목록 GET + 등록 실패 시 에러 재렌더 공용 — D-053)
@@ -1256,7 +1253,6 @@ async fn members_page(
     q: &str,
     page: i64,
     error: &str,
-    fragment: bool,
 ) -> Result<Response> {
     // 검색: 아이디/닉네임/이메일 (D-043)
     let like = format!("%{q}%");
@@ -1291,9 +1287,7 @@ async fn members_page(
     if !error.is_empty() {
         ctx.insert("error", error);
     }
-    // htmx 부분 요청이면 목록 영역만, 아니면 전체 페이지.
-    let tpl = if fragment { "admin/_members_list.html" } else { "admin/members.html" };
-    Ok(render(state, tpl, &ctx)?.into_response())
+    Ok(render(state, "admin/members.html", &ctx)?.into_response())
 }
 
 #[derive(Deserialize)]
@@ -1326,7 +1320,7 @@ pub async fn member_create(
     };
     match service.register(request).await? {
         Ok(_) => Ok(Redirect::to("/admin/members").into_response()),
-        Err(e) => members_page(&state, &session, user, "", 1, super::user::reg_error_message(&e), false).await,
+        Err(e) => members_page(&state, &session, user, "", 1, super::user::reg_error_message(&e)).await,
     }
 }
 
