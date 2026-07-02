@@ -13,6 +13,23 @@ async fn last_comment_id(app: &TestApp, post_id: i64) -> i64 {
     id
 }
 
+/// 글보기의 상호작용(댓글·추천/스크랩)이 htmx 부분 갱신 마크업을 갖춘다 (D-076).
+/// JS 없이도 폼은 그대로 동작(점진 강화) — 여기선 마크업 존재만 확인.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn post_view_has_htmx_interaction_markup() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register_admin().await;
+    let slug = app.create_board().await;
+    let pid = app.write_post(&author, &slug, "상호작용글", "본문").await;
+    let html = app.cget_text(&author.client, &format!("/post/{pid}")).await;
+    // 댓글 영역 in-place: #comments + 댓글 폼 hx-post
+    assert!(html.contains("id=\"comments\""), "댓글 영역");
+    assert!(html.contains("hx-target=\"#comments\""), "댓글 폼 부분 갱신");
+    // 추천/스크랩 바 in-place
+    assert!(html.contains("id=\"vote-bar\""), "추천/스크랩 바");
+    assert!(html.contains("hx-target=\"#vote-bar\""), "추천/스크랩 부분 갱신");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn comment_appears_and_grants_points() {
     let Some(app) = TestApp::spawn().await else { return };

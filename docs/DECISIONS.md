@@ -880,9 +880,11 @@
 - **구현(전 관리자 목록 일괄)**: 처음엔 회원만 fragment 방식으로 했으나(사용자 지적 "왜 회원만"), **모든 관리자 목록에 동일 패턴으로 확대**하며 방식을 통일 — 핸들러 변경 없는 **클라이언트 `hx-select`** 방식으로 표준화(회원의 특수 fragment 핸들러 분기는 되돌림). 규약: 목록 영역을 `<div id="admin-list">`로 감싸고, 검색 폼/페이지 링크(boost)/필터 탭이 `hx-target=#admin-list hx-select=#admin-list hx-swap=outerHTML hx-push-url` 로 **그 영역만 교체**(서버는 전체 페이지 응답, htmx가 영역 추출). 공용 `partials/pager_admin.html`(pager를 boost로 감쌈). 한 페이지 2목록(promo=팝업/배너, uploads=탭)은 고유 id(`admin-list-popup/banner`)로 분리.
 - **검색은 버튼/Enter로만**: 즉시검색(keyup 트리거)은 UX상 별로라 제거(사용자 요청).
 - **적용 목록**: members·boards·faqs·pages·polls·posts·shop_products·shop_orders·api·promo(2) + 페이저형 inquiries·reports·waf·uploads(탭). 행 내 POST(삭제/토글)는 일반 동작 유지(confirm 보존) — in-place 삭제는 후속.
-- **후속**: 삭제 in-place(HX-Redirect), 필요 시 Alpine, 에디터 교체(C안)는 정화·업로드 재배선 동반해 별도.
-- **검증**: `tests/admin_lists.rs::admin_lists_have_htmx_partial_markup`(대표 목록들이 #admin-list·hx-select 보유 + keyup 없음) → 통합 그린.
-- **상태**: 전 관리자 목록 적용 완료 / 삭제 in-place·에디터는 후속.
+- **공개 목록 확대**: 같은 hx-select 패턴을 공개 목록에도 — 게시판 글목록(`board_toolbar` 검색폼·카테고리탭 + `board_pager`를 공용 hx화, 각 스킨이 `#board-list`로 감쌈; 코어 list·blog·gallery. magazine은 검색/페이저 미사용이라 제외)·상점 목록(`#shop-list`). SSR 유지라 SEO 무영향(전체 응답 그대로 + htmx가 영역만 교체).
+- **상호작용 in-place**: 글보기 댓글 영역(`#comments`) 등록/답글/좋아요/삭제, 추천·스크랩 바(`#vote-bar`), 홈 설문 투표(`#poll-box`)를 부분 갱신 — POST→리다이렉트를 htmx가 따라가 해당 영역만 추출·교체(핸들러 변경 없음). 삭제는 `hx-confirm`(네이티브 onsubmit 대체).
+- **제외(의도)**: 상세보기 본문·글쓰기/설정 폼·로그인/가입 등 1회성 페이지는 이득 없어 미적용. 에디터 교체(C안)는 정화·업로드 재배선 동반해 별도.
+- **검증**: `admin_lists_have_htmx_partial_markup`(관리자), `post_view_has_htmx_interaction_markup`(#comments·#vote-bar), 공개 목록/댓글 렌더 → 통합 그린.
+- **상태**: 관리자·공개 목록 + 핵심 상호작용 적용 완료 / 에디터(C안)는 후속.
 
 ## 보류(트리거 시에만): 멀티 DB / 연합
 

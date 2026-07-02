@@ -69,15 +69,17 @@
 </section>
 {% endif %}
 
-<div class="vote-bar">
+<div class="vote-bar" id="vote-bar">
   {% if user and user.id != post.user_id %}
-  <form method="post" action="/post/{{ post.id }}/vote" class="inline">
+  <form method="post" action="/post/{{ post.id }}/vote" class="inline"
+        hx-post="/post/{{ post.id }}/vote" hx-target="#vote-bar" hx-select="#vote-bar" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="1">
     <button type="submit" class="btn {% if my_vote and my_vote == 1 %}btn-primary{% endif %}"
             title="{% if my_vote and my_vote == 1 %}다시 누르면 추천 취소{% elif my_vote %}비추천에서 추천으로 변경{% else %}추천{% endif %}">👍 추천 {{ post.likes }}</button>
   </form>
-  <form method="post" action="/post/{{ post.id }}/vote" class="inline">
+  <form method="post" action="/post/{{ post.id }}/vote" class="inline"
+        hx-post="/post/{{ post.id }}/vote" hx-target="#vote-bar" hx-select="#vote-bar" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="-1">
     <button type="submit" class="btn {% if my_vote and my_vote == -1 %}btn-danger{% endif %}"
@@ -87,7 +89,8 @@
   <span class="btn" style="cursor:default">👍 {{ post.likes }} · 👎 {{ post.dislikes }}</span>
   {% endif %}
   {% if user %}
-  <form method="post" action="/post/{{ post.id }}/scrap" class="inline">
+  <form method="post" action="/post/{{ post.id }}/scrap" class="inline"
+        hx-post="/post/{{ post.id }}/scrap" hx-target="#vote-bar" hx-select="#vote-bar" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     <button type="submit" class="btn {% if scrapped %}btn-primary{% endif %}">{% if scrapped %}★ 스크랩됨{% else %}☆ 스크랩{% endif %}</button>
   </form>
@@ -153,7 +156,8 @@
       {% if c.is_secret %}<span title="비밀댓글">🔒</span>{% endif %}
       <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
       {% if user and (not c.user_id or user.id != c.user_id) %}
-      <form method="post" action="/comment/{{ c.id }}/like" class="inline">
+      <form method="post" action="/comment/{{ c.id }}/like" class="inline"
+            hx-post="/comment/{{ c.id }}/like" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">
         {% include "partials/csrf.html" %}
         <button type="submit" class="link-btn" style="color:var(--c-primary)">👍{% if c.likes > 0 %} {{ c.likes }}{% endif %}</button>
       </form>
@@ -161,10 +165,13 @@
       <span class="date">👍 {{ c.likes }}</span>
       {% endif %}
       {% if can_comment %}
-      <a class="reply-link" href="/post/{{ post.id }}?reply={{ c.id }}#comment-form">답글</a>
+      <a class="reply-link" href="/post/{{ post.id }}?reply={{ c.id }}#comment-form"
+         hx-get="/post/{{ post.id }}?reply={{ c.id }}" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">답글</a>
       {% endif %}
       {% if user and (user.is_admin or (c.user_id and user.id == c.user_id)) %}
-      <form method="post" action="/comment/{{ c.id }}/delete" class="inline" onsubmit="return confirm('댓글을 삭제하시겠습니까? 하위 답글도 함께 삭제됩니다.');">
+      <form method="post" action="/comment/{{ c.id }}/delete" class="inline"
+            hx-post="/comment/{{ c.id }}/delete" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML"
+            hx-confirm="댓글을 삭제하시겠습니까? 하위 답글도 함께 삭제됩니다.">
         {% include "partials/csrf.html" %}
         <button type="submit" class="link-btn">삭제</button>
       </form>
@@ -185,7 +192,8 @@
   {% endfor %}
 
   {% if can_comment or (not user and board.comment_level <= 1) %}
-  <form method="post" action="/post/{{ post.id }}/comment" class="comment-form" id="comment-form">
+  <form method="post" action="/post/{{ post.id }}/comment" class="comment-form" id="comment-form"
+        hx-post="/post/{{ post.id }}/comment" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     {% if reply_id %}
     <p class="replying">↳ <strong>{{ reply_nick }}</strong>님의 댓글에 답글 작성 중

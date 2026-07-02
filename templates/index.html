@@ -31,7 +31,7 @@
 {% endfor %}
 
 {% if poll %}
-<div class="poll-box">
+<div class="poll-box" id="poll-box">
   <h2>📊 {{ poll.question }}</h2>
   {% if poll_voted or not user %}
   {# 결과 보기 #}
@@ -46,7 +46,8 @@
   {% endfor %}
   <p class="desc">총 {{ poll_total }}표{% if not user %} — <a href="/login">로그인</a> 후 투표할 수 있습니다{% endif %}</p>
   {% else %}
-  <form method="post" action="/poll/{{ poll.id }}/vote" class="form">
+  <form method="post" action="/poll/{{ poll.id }}/vote" class="form"
+        hx-post="/poll/{{ poll.id }}/vote" hx-target="#poll-box" hx-select="#poll-box" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     {% for i in poll_items %}
     <label class="checkbox"><input type="radio" name="item_id" value="{{ i.id }}" required> {{ i.title }}</label>
