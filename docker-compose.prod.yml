@@ -3,7 +3,7 @@
 # 로 띄운다. 이미지는 Actions가 GHCR에 push한 것을 pull.
 services:
   app:
-    image: ${APP_IMAGE:-ghcr.io/tenbilsoft/ondol:latest}   # 실제 owner/repo(소문자)로 수정
+    image: ${APP_IMAGE:-ghcr.io/yangseok/ondol:latest}   # 실제 owner/repo(소문자)로 수정
     container_name: ondol-app
     restart: unless-stopped
     env_file: .env                       # APP_SECRET, SMTP, AI 한도 등 (DATABASE_URL은 아래가 우선)

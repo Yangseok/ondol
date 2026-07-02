@@ -10,7 +10,7 @@
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
 <!-- After pushing to GitHub, enable the CI badge:
-![CI](https://github.com/OWNER/ondol/actions/workflows/ci.yml/badge.svg) -->
+![CI](https://github.com/Yangseok/ondol/actions/workflows/ci.yml/badge.svg) -->
 
 </div>
 
@@ -24,7 +24,6 @@ niche: a full, dynamic, WordPress/Gnuboard-class CMS in a single binary** — me
 
 ## Screenshots
 
-> _Screenshots coming soon._ Drop images into `docs/screenshots/` and the links below will render.
 
 | Board | Admin dashboard | AI authoring studio |
 |:---:|:---:|:---:|

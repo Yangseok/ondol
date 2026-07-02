@@ -24,8 +24,8 @@
 ## 1. GitHub 저장소 + 시크릿
 
 ```bash
-# GitHub에서 비공개 repo 생성(예: tenbilsoft/ondol) 후
-git remote add github git@github.com:tenbilsoft/ondol.git   # 기존 자체 git과 병행
+# GitHub에서 비공개 repo 생성(예: yangseok/ondol) 후
+git remote add github git@github.com:yangseok/ondol.git   # 기존 자체 git과 병행
 git push github main
 ```
 
@@ -58,7 +58,7 @@ sudo chown -R $USER:$USER /opt/ondol
 ```bash
 APP_SECRET=<openssl rand -hex 32>
 POSTGRES_PASSWORD=<강력한 DB 비밀번호>
-APP_IMAGE=ghcr.io/tenbilsoft/ondol:latest
+APP_IMAGE=ghcr.io/yangseok/ondol:latest
 SITE_URL=https://board.example.com
 SESSION_SECURE=1
 # nginx=호스트, 앱=컨테이너 → 컨테이너가 보는 접속IP는 도커 게이트웨이.
