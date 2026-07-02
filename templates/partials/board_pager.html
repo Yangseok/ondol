@@ -1,5 +1,5 @@
 {# 게시판 목록 페이지네이션 (D-066) — 코어/스킨 공통. #}
-<div class="pagination">
+<div class="pagination" hx-boost="true" hx-target="#board-list" hx-select="#board-list" hx-swap="outerHTML" hx-push-url="true">
   {% for p in range(start=1, end=total_pages + 1) %}
     {% if p == page %}
       <span class="page current">{{ p }}</span>

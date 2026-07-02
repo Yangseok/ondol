@@ -13,7 +13,7 @@
 {% if error_msg %}<p class="error">{{ error_msg }}</p>{% endif %}
 
 {% if categories | length > 0 %}
-<div class="cat-tabs">
+<div class="cat-tabs" hx-boost="true" hx-target="#board-list" hx-select="#board-list" hx-swap="outerHTML" hx-push-url="true">
   <a href="/board/{{ board.slug }}" class="cat {% if cat == '' %}current{% endif %}">전체</a>
   {% for c in categories %}
   <a href="/board/{{ board.slug }}?cat={{ c }}" class="cat {% if cat == c %}current{% endif %}">{{ c }}</a>
@@ -21,7 +21,8 @@
 </div>
 {% endif %}
 
-<form method="get" action="/board/{{ board.slug }}" class="search-form">
+<form method="get" action="/board/{{ board.slug }}" class="search-form"
+      hx-get="/board/{{ board.slug }}" hx-target="#board-list" hx-select="#board-list" hx-swap="outerHTML" hx-push-url="true">
   {% if cat %}<input type="hidden" name="cat" value="{{ cat }}">{% endif %}
   <input type="text" name="q" value="{{ q }}" placeholder="제목/내용 검색">
   <button type="submit" class="btn">검색</button>

@@ -7,13 +7,15 @@
   {% if user %}<a href="/shop/orders" class="btn">📦 주문 내역</a>{% endif %}
 </p>
 
-<form method="get" action="/shop" class="search-bar" style="margin-bottom:8px">
+<div id="shop-list">
+<form method="get" action="/shop" class="search-bar" style="margin-bottom:8px"
+      hx-get="/shop" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
   <input type="text" name="q" value="{{ q }}" placeholder="상품명 검색">
   <button type="submit" class="btn btn-sm">검색</button>
 </form>
 
-<p class="cat-tabs">
+<p class="cat-tabs" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">전체</a>
   {% for c in categories %}
   <a href="/shop?category={{ c.0 }}" class="btn btn-sm {% if current_category == c.0 %}btn-primary{% endif %}">{{ c.1 }}</a>
@@ -45,11 +47,12 @@
 </div>
 
 {% if total_pages > 1 %}
-<p class="cat-tabs" style="margin-top:14px">
+<p class="cat-tabs" style="margin-top:14px" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   {% for pg in range(start=1, end=total_pages + 1) %}
   <a href="/shop?page={{ pg }}{% if current_category %}&category={{ current_category }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
      class="btn btn-sm {% if pg == page %}btn-primary{% endif %}">{{ pg }}</a>
   {% endfor %}
 </p>
 {% endif %}
+</div>
 {% endblock content %}
