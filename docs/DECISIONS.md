@@ -900,7 +900,13 @@
 - **문서**: [DEPLOY-CICD.md](DEPLOY-CICD.md)(신규, 이 경로) + 기존 [DEPLOY.md](DEPLOY.md)(바이너리+systemd 네이티브)에 상호 링크. `.env.example`에 POSTGRES_PASSWORD/APP_IMAGE 추가.
 - **대안**: 바이너리+systemd(가볍지만 glibc·다중디렉터리 동기 직접 관리), 서버빌드(운영서버 빌드 부하) — 미채택(문서엔 네이티브 병기 유지).
 
-## 보류(트리거 시에만): 멀티 DB / 연합
+## D-078: 오픈소스 공개 — MIT 라이선스 (준비)
+
+- **날짜**: 2026-07-02
+- **배경**: public 공개(스타·채택 목표) 전 보안·법적 감사. **git 히스토리 감사 결과 시크릿 유출 없음**(.env 미커밋·키/인증서/실 크리덴셜 없음, 210커밋 전량 확인) → 히스토리 재작성 불필요.
+- **결정**: **MIT** 라이선스 채택(관대·생태계 표준, 스타/채택 최적; Apache-2.0/AGPL 대비 초기 진입장벽 최소). `LICENSE` 추가, 두 크레이트 `Cargo.toml`에 `license = "MIT"`, README에 라이선스·서드파티(htmx 0BSD·TOAST UI Editor MIT) 표기.
+- **정리**: 내부망 IP `192.168.0.3`(ai.rs 단위테스트 리터럴, 런타임 아님 — 실 주소는 DB 프리셋 D-071) → `localhost`로 일반화. README의 낡은 "미구현" 문구(CSRF/세션/마이그레이션)를 실제 구현 상태로 수정.
+- **사용자 몫(자동화 불가)**: GitHub repo 생성·push·Public 전환, repo 설명/토픽, (선택) 커밋 author 이메일 정책·영어 README·스크린샷.
 
 - **멀티 DB(SQLite/MySQL)**: D-002(PostgreSQL 확정)와 충돌. `$n` 바인딩·TIMESTAMPTZ·`ON CONFLICT`·advisory lock·pgvector·JSON 연산이 Postgres 특화 → 이식 비용(수천 줄) 대비 단일 서버 대상에선 이득 미미. **미채택**(필요 시 리포지토리 경계에서만 추상화).
 - **연합(ActivityPub)**: actor/서명HTTP/inbox·outbox/WebFinger 등 대형 서브시스템. 비공개 다중 서비스 뼈대 성격과 불일치 → **보류**(특정 파생이 요구하면 옵션 feature 크레이트로).

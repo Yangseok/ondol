@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn num_ctx_only_for_ollama_endpoints() {
         // Ollama(11434)면 context_window를 num_ctx로(상한 없음 — 하드웨어 존중), 진짜 OpenAI엔 미적용.
-        let ollama = OpenAiCompatWriter::new("http://192.168.0.3:11434/v1".into(), "".into(), "m".into())
+        let ollama = OpenAiCompatWriter::new("http://localhost:11434/v1".into(), "".into(), "m".into())
             .with_context_window(16000);
         assert_eq!(ollama.num_ctx, 16000);
         let big = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into())

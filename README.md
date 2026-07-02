@@ -89,10 +89,18 @@ cargo run
 - **페이지 관리**(회사소개 등 자유 페이지, 메뉴 연결)
 - **환경설정**(사이트명/메타 설명/푸터) + 테마(default/dark/forest — CSS 변수 기반)
 
-## 참고 사항 (프로덕션 전 권장 작업)
+## 배포
 
-- 스키마가 `CREATE TABLE IF NOT EXISTS` 방식 → 운영에서는 `sea-orm-migration`으로 버전 관리 권장
-- 세션이 메모리 저장소라 재시작 시 로그아웃 → `tower-sessions-sqlx-store`(PostgreSQL)로 교체 가능
-- CSRF 토큰 미적용 → 외부 공개 전 적용 권장
-- HTTPS 뒤에 배포 시 `SessionManagerLayer`의 `with_secure(true)` 사용
-- 첨부파일은 로컬 `uploads/` 저장 → 다중 서버면 S3 호환 스토리지로 이전
+- **자동(권장)**: GitHub Actions → Docker/GHCR → 운영서버 — [docs/DEPLOY-CICD.md](docs/DEPLOY-CICD.md)
+- **수동(네이티브)**: 바이너리 + systemd + nginx — [docs/DEPLOY.md](docs/DEPLOY.md)
+- 스키마는 기동 시 **버전드 마이그레이션이 자동 적용**(D-073), 세션은 **PostgreSQL 공유**(재시작에도 유지, D-017),
+  CSRF·WAF·RBAC·OAuth2 등 보안 계층은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 참고.
+
+## 라이선스
+
+[MIT](LICENSE) © tenbilsoft
+
+### 서드파티 (번들)
+
+- [htmx](https://htmx.org/) — `static/vendor/htmx.min.js` (0BSD)
+- [TOAST UI Editor](https://ui.toast.com/tui-editor) — `static/vendor/toastui-editor*` (MIT)
