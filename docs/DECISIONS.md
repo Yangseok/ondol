@@ -856,11 +856,13 @@
 - **대안**: sea-orm-migration(러너·CLI 무겁고 엔티티 결합↑), sqlx migrate(빌드타임 DB 필요). 둘 다 현 스타일과 마찰이 커 미채택.
 - **검증**: 빈 DB에 기준선 적용 시 67테이블 생성·재적용 멱등(psql), 기존 test DB 재실행 no-op, 통합 `tests/migrations.rs`(기준선 1회 기록·러너 재실행 멱등). 전체 스위트 그린.
 
-## D-074: 성능 — 측정 우선 + 인프로세스 캐시 (계획)
+## D-074: 성능 — 측정 우선 + 인프로세스 캐시 (측정 인프라 구현, 캐시는 측정 후)
 
 - **날짜**: 2026-07-02
-- **결정(방향)**: 단일 서버 전제(메모리 원칙) 유지 → **Redis 없이** 진행. ①**측정 먼저**: `oha`/`k6` 부하 스크립트 + tracing 요청 타이밍 스팬으로 핫 경로 확정. ②`moka`(인프로세스 캐시)로 `page_context`(메뉴/테마/site_settings)·게시판 목록·렌더 조각 캐시(쓰기 시 무효화). ③공개 GET에 ETag/Cache-Control, 정적 자산 장기 캐시. "측정 없는 최적화 금지"(PRINCIPLES) 준수.
-- **상태**: 미구현(계획).
+- **결정(방향)**: 단일 서버 전제(메모리 원칙) 유지 → **Redis 없이** 진행. ①**측정 먼저**, ②`moka`/ArcSwap 인프로세스 캐시(`page_context`의 메뉴/테마/site_settings 등, 쓰기 시 무효화), ③공개 GET에 ETag/Cache-Control. "측정 없는 최적화 금지"(PRINCIPLES) 준수.
+- **1단계 구현(측정 인프라)**: 요청 지연 계측 미들웨어 `request_timing`(build_app, error_page 바로 바깥) — target `rboard_core::perf`, 평소 DEBUG·**느린 요청(`SLOW_REQUEST_MS`, 기본 500ms↑)은 WARN 승격**. 부하 스크립트 `scripts/loadtest.sh`(oha) 추가. `.env.example`에 perf 로그/임계값 문서화.
+- **보류(의도적)**: `page_context`의 menus·site_settings 쿼리는 초소형 인덱스 테이블(수십 행)이라 **핫 경로로 확인되기 전까진 캐시하지 않는다** — 6+ 쓰기 지점 무효화 결합·테스트 write-then-read 리스크를 감수할 근거가 아직 없음. 위 계측/부하로 병목이 실측되면 그 경로에만 캐시 적용.
+- **상태**: 측정 인프라 완료 / 캐시는 측정 결과 대기.
 
 ## D-075: i18n 골격 도입 (계획)
 

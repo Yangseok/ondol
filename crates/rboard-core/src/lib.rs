@@ -423,6 +423,32 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 느린 요청 임계값(ms). `SLOW_REQUEST_MS`(.env)로 조정, 기본 500ms. 프로세스당 1회만 읽는다.
+static SLOW_REQUEST_MS: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+    std::env::var("SLOW_REQUEST_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500)
+});
+
+/// 요청 지연 계측 미들웨어 (D-074, "측정 우선"). method/path/status/elapsed를 tracing으로 남긴다.
+/// 평소엔 DEBUG(target `rboard_core::perf` — 꺼두면 사실상 비용 0), **느린 요청은 WARN으로 승격**해
+/// 병목 엔드포인트를 눈에 띄게 한다. 캐시 등 최적화는 이 계측으로 핫 경로를 확인한 뒤 적용한다.
+async fn request_timing(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let start = std::time::Instant::now();
+    let resp = next.run(req).await;
+    let ms = start.elapsed().as_millis();
+    let status = resp.status().as_u16();
+    if ms >= *SLOW_REQUEST_MS {
+        tracing::warn!(target: "rboard_core::perf", "SLOW {method} {path} → {status} {ms}ms");
+    } else {
+        tracing::debug!(target: "rboard_core::perf", "{method} {path} → {status} {ms}ms");
+    }
+    resp
+}
+
 /// HTTP 앱(라우터 + 미들웨어 계층)을 조립한다 — `run()`과 통합 테스트가 공유한다 (DRY, D-034).
 /// 세션 저장소 마이그레이션과 만료 세션 정리 태스크는 포함하되, 메일 큐/유지보수 같은
 /// 도메인 백그라운드 워커는 포함하지 않는다(그건 `run()`의 책임).
@@ -524,6 +550,8 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .fallback(handlers::not_found)
         // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::error_page))
+        // 요청 지연 계측(D-074) — error_page 바로 바깥에서 라우팅+핸들러 시간을 측정
+        .layer(axum::middleware::from_fn(request_timing))
         // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
