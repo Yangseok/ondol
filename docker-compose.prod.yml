@@ -45,5 +45,19 @@ services:
       timeout: 3s
       retries: 10
 
+  # 무인 자동 배포 (D-077). GHCR에 새 ondol 이미지가 올라오면 ondol-app을 자동으로 최신으로 교체.
+  # 코드 push → GitHub Actions 이미지 빌드 → (아래 주기마다) watchtower가 감지·교체 → 손 안 대도 반영.
+  # ※ ondol-app 만 감시(postgres는 자동 갱신하지 않음). compose/.env 변경은 여전히 수동.
+  # ※ GHCR 이미지가 private면 인증 필요(~/.docker/config.json 마운트 등). Public이면 추가 설정 불필요.
+  watchtower:
+    image: containrrr/watchtower
+    container_name: ondol-watchtower
+    restart: unless-stopped
+    # opt-in — 기본 up 에선 안 뜨고, 켜려면:  docker compose ... --profile autodeploy up -d
+    profiles: ["autodeploy"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --interval ${WATCHTOWER_INTERVAL:-300} --cleanup ondol-app
+
 volumes:
   ondol-pgdata:

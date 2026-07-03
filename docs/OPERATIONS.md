@@ -66,17 +66,18 @@ push 한 번으로 서버 반영까지 자동화하는 방법. 서버 네트워�
 > 앱 서버가 LAN(예: `192.168.0.10`, NAT 뒤)이면 GitHub 클라우드 러너가 SSH로 직접 못 닿는다.
 > 이땐 **서버가 새 이미지를 스스로 감지해 갱신**하는 pull 방식이 깔끔하다.
 
-`docker-compose.prod.yml`이 있는 곳에 watchtower를 추가:
-```yaml
-  watchtower:
-    image: containrrr/watchtower
-    restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    command: --interval 300 --cleanup ondol-app   # 5분마다 ondol-app 새 이미지 확인·교체
+`docker-compose.prod.yml`에 **이미 watchtower가 포함**돼 있다(opt-in 프로필 `autodeploy`).
+기본 `up`에선 안 뜨고, 켤 때만 `--profile autodeploy`를 붙인다:
+```bash
+cd /work/ondol
+docker compose -f docker-compose.prod.yml --profile autodeploy up -d
+# → ondol-watchtower 컨테이너가 뜨고, 이후 코드 push → 이미지 빌드되면
+#    (기본 5분 주기) 서버가 ondol-app을 자동으로 최신 이미지로 교체.
 ```
-→ 코드 push → 이미지 빌드되면 몇 분 내 서버가 알아서 최신으로 교체.
-(GHCR 이미지가 private면 watchtower에 인증 설정 필요 — public이면 그대로 동작.)
+- 주기 변경: `.env`에 `WATCHTOWER_INTERVAL=60`(초) 등.
+- 끄기: `docker compose -f docker-compose.prod.yml --profile autodeploy down` 후 프로필 없이 `up -d`, 또는 `docker rm -f ondol-watchtower`.
+- GHCR 이미지가 private면 watchtower 인증 설정 필요 — **Public이면 그대로 동작**.
+- watchtower는 **이미지(코드)** 변경만 자동. `compose`/`.env` 변경은 여전히 수동(`git pull` + `up -d`).
 
 ### 방식 C. 수동 (방식 A/B 없이) — 가장 단순
 위 "2) 서버에 반영"을 코드 바꿀 때마다 한 번 실행. 소규모엔 이걸로 충분.
