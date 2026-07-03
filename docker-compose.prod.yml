@@ -55,6 +55,10 @@ services:
     restart: unless-stopped
     # opt-in — 기본 up 에선 안 뜨고, 켜려면:  docker compose ... --profile autodeploy up -d
     profiles: ["autodeploy"]
+    environment:
+      # containrrr 이미지가 오래된 도커 API 클라이언트(1.25)라 최신 데몬(최소 1.40)에서 죽는다.
+      # 클라이언트 API 버전을 강제해 호환. (여전히 실패하면 유지보수 포크로 image 교체)
+      DOCKER_API_VERSION: "1.40"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     command: --interval ${WATCHTOWER_INTERVAL:-300} --cleanup ondol-app
