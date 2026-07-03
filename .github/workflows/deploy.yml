@@ -45,6 +45,9 @@ jobs:
 
   deploy:
     needs: build-push
+    # 서버·시크릿 준비 후 repo 변수 DEPLOY_ENABLED=true 를 설정하면 SSH 배포가 돈다.
+    # 그 전까지는 이 잡을 건너뛰고 build-push(이미지 GHCR 게시)만 수행 → 실패 없이 깔끔.
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       packages: read
