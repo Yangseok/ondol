@@ -17,7 +17,10 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:3000:3000"            # 외부 직접 노출 금지 — nginx만 접근
+      # 기본은 로컬(127.0.0.1)만 — nginx가 같은 호스트일 때 안전. nginx가 다른 호스트면
+      # .env의 APP_BIND에 LAN IP(예: 192.168.0.10)를 지정해 그 인터페이스에서 수신하게 한다.
+      # (공용망 직접 노출 금지 — LAN IP 또는 방화벽으로 nginx 호스트만 3000 접근 허용)
+      - "${APP_BIND:-127.0.0.1}:3000:3000"
     volumes:
       # 업로드·로그 영속. .env의 UPLOADS_DIR/LOGS_DIR로 위치 지정(예: 별도 데이터 디스크 /data/ondol/...).
       # 미설정 시 compose 폴더 기준 ./uploads, ./logs.
