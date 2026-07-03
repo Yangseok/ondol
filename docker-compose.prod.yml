@@ -19,8 +19,10 @@ services:
     ports:
       - "127.0.0.1:3000:3000"            # 외부 직접 노출 금지 — nginx만 접근
     volumes:
-      - ./uploads:/app/uploads           # 업로드 영속 (컨테이너 교체에도 유지)
-      - ./logs:/app/logs                 # 로그 영속 (LOG_DIR=logs 일 때)
+      # 업로드·로그 영속. .env의 UPLOADS_DIR/LOGS_DIR로 위치 지정(예: 별도 데이터 디스크 /data/ondol/...).
+      # 미설정 시 compose 폴더 기준 ./uploads, ./logs.
+      - ${UPLOADS_DIR:-./uploads}:/app/uploads
+      - ${LOGS_DIR:-./logs}:/app/logs
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -31,7 +33,9 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ondol
     volumes:
-      - ondol-pgdata:/var/lib/postgresql/data
+      # DB 데이터. .env의 PGDATA에 경로(예: /data/ondol/pgdata)를 주면 그 디스크에 저장,
+      # 미설정 시 named volume(ondol-pgdata, /var/lib/docker 아래 = 보통 루트 디스크).
+      - ${PGDATA:-ondol-pgdata}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ondol"]
       interval: 5s
