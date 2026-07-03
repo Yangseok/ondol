@@ -442,24 +442,8 @@ pub async fn group_delete(
     Ok(Redirect::to("/admin/groups"))
 }
 
-/// POST /admin/groups/bulk-delete — 선택한 게시판그룹 일괄 삭제
-/// (소속 게시판은 group_id가 NULL로 남는다, group_delete와 동일)
-pub async fn groups_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        board_groups::Entity::delete_many()
-            .filter(board_groups::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/groups"))
-}
+// POST /admin/groups/bulk-delete — 소속 게시판은 group_id가 NULL로 남는다(FK SET NULL).
+bulk_delete_handler!(groups_bulk_delete, board_groups::Entity, board_groups::Column, Capability::Boards, "/admin/groups");
 
 // ----- 메뉴 관리 -----
 
@@ -650,27 +634,6 @@ pub async fn menu_move(
     Ok(Redirect::to("/admin/menus"))
 }
 
-#[derive(Deserialize)]
-pub struct MenuBulkForm {
-    #[serde(default)]
-    pub ids: Vec<i64>,
-}
-
-/// POST /admin/menus/bulk-delete — 선택한 메뉴 일괄 삭제 (하위 메뉴는 FK CASCADE)
-pub async fn menus_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<MenuBulkForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        menus::Entity::delete_many()
-            .filter(menus::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/menus"))
-}
+// POST /admin/menus/bulk-delete — 선택한 메뉴 일괄 삭제 (하위 메뉴는 FK CASCADE).
+bulk_delete_handler!(menus_bulk_delete, menus::Entity, menus::Column, Capability::Settings, "/admin/menus");
 

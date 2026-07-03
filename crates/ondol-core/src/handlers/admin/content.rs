@@ -16,97 +16,14 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::{require_cap, IdsForm};
+use super::require_cap;
 
-/// POST /admin/faqs/bulk-delete
-pub async fn faqs_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        crate::entities::faqs::Entity::delete_many()
-            .filter(crate::entities::faqs::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/faqs"))
-}
-
-/// POST /admin/pages/bulk-delete
-pub async fn pages_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        pages::Entity::delete_many()
-            .filter(pages::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/pages"))
-}
-
-/// POST /admin/polls/bulk-delete (poll_items/poll_votes는 FK CASCADE)
-pub async fn polls_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        crate::entities::polls::Entity::delete_many()
-            .filter(crate::entities::polls::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/polls"))
-}
-
-/// POST /admin/promo/popup/bulk-delete
-pub async fn popups_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        crate::entities::popups::Entity::delete_many()
-            .filter(crate::entities::popups::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/promo"))
-}
-
-/// POST /admin/promo/banner/bulk-delete
-pub async fn banners_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        crate::entities::banners::Entity::delete_many()
-            .filter(crate::entities::banners::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/promo"))
-}
+// 목록 체크박스 일괄 삭제(단순형) — 권한 확인 → delete_many → 목록 복귀. 매크로는 admin/mod.rs.
+bulk_delete_handler!(faqs_bulk_delete, crate::entities::faqs::Entity, crate::entities::faqs::Column, Capability::Faqs, "/admin/faqs");
+bulk_delete_handler!(pages_bulk_delete, pages::Entity, pages::Column, Capability::Pages, "/admin/pages");
+bulk_delete_handler!(polls_bulk_delete, crate::entities::polls::Entity, crate::entities::polls::Column, Capability::Polls, "/admin/polls");
+bulk_delete_handler!(popups_bulk_delete, crate::entities::popups::Entity, crate::entities::popups::Column, Capability::Promo, "/admin/promo");
+bulk_delete_handler!(banners_bulk_delete, crate::entities::banners::Entity, crate::entities::banners::Column, Capability::Promo, "/admin/promo");
 
 #[derive(Deserialize)]
 pub struct PageForm {
@@ -318,23 +235,8 @@ pub async fn report_resolve(
     Ok(Redirect::to("/admin/reports"))
 }
 
-/// POST /admin/reports/bulk-delete — 선택한 신고 건 일괄 삭제(신고 기록만 삭제, 대상 글/댓글은 보존).
-pub async fn reports_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        reports::Entity::delete_many()
-            .filter(reports::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/reports"))
-}
+// POST /admin/reports/bulk-delete — 신고 기록만 삭제(대상 글/댓글은 보존, FK 없음).
+bulk_delete_handler!(reports_bulk_delete, reports::Entity, reports::Column, Capability::Reports, "/admin/reports");
 
 /// POST /admin/reports/{id}/delete — 신고 건 단일 삭제(대상 글/댓글은 보존).
 pub async fn report_delete(
@@ -576,23 +478,8 @@ pub async fn inquiry_delete(
     Ok(Redirect::to("/admin/inquiries"))
 }
 
-/// POST /admin/inquiries/bulk-delete — 선택한 문의 일괄 삭제.
-pub async fn inquiries_bulk_delete(
-    State(state): State<AppState>,
-    session: Session,
-    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
-) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
-    if !form.ids.is_empty() {
-        crate::entities::inquiries::Entity::delete_many()
-            .filter(crate::entities::inquiries::Column::Id.is_in(form.ids))
-            .exec(&state.db)
-            .await?;
-    }
-    Ok(Redirect::to("/admin/inquiries"))
-}
+// POST /admin/inquiries/bulk-delete — 선택한 문의 일괄 삭제.
+bulk_delete_handler!(inquiries_bulk_delete, crate::entities::inquiries::Entity, crate::entities::inquiries::Column, Capability::Inquiries, "/admin/inquiries");
 
 // ----- 설문조사 관리 (D-023) -----
 

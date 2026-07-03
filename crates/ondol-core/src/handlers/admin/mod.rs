@@ -101,6 +101,33 @@ pub struct IdsForm {
     pub ids: Vec<i64>,
 }
 
+/// 관리자 목록의 체크박스 일괄 삭제 핸들러를 생성한다.
+/// 권한 확인 → 선택 id를 `delete_many` → 목록으로 복귀하는 동일 골격을 한 줄로 선언한다.
+/// (파일/추가 정리가 필요한 boards·posts·shop_products는 전용 핸들러를 유지한다.)
+macro_rules! bulk_delete_handler {
+    ($name:ident, $entity:ty, $col:ty, $cap:expr, $redirect:literal) => {
+        pub async fn $name(
+            State(state): State<AppState>,
+            session: Session,
+            axum_extra::extract::Form(form): axum_extra::extract::Form<$crate::handlers::admin::IdsForm>,
+        ) -> $crate::error::Result<Redirect> {
+            if $crate::handlers::admin::require_cap(&state, &session, $cap)
+                .await?
+                .is_none()
+            {
+                return Ok(Redirect::to("/"));
+            }
+            if !form.ids.is_empty() {
+                <$entity>::delete_many()
+                    .filter(<$col>::Id.is_in(form.ids))
+                    .exec(&state.db)
+                    .await?;
+            }
+            Ok(Redirect::to($redirect))
+        }
+    };
+}
+
 /// site_settings 단일 키 upsert (관리 화면 공용)
 pub(super) async fn upsert_setting(state: &AppState, key: &str, value: &str) -> Result<()> {
     match site_settings::Entity::find_by_id(key.to_string()).one(&state.db).await? {
