@@ -9,8 +9,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql&logoColor=white)
-<!-- After pushing to GitHub, enable the CI badge:
-![CI](https://github.com/Yangseok/ondol/actions/workflows/ci.yml/badge.svg) -->
+After pushing to GitHub, enable the CI badge:
+![CI](https://github.com/Yangseok/ondol/actions/workflows/ci.yml/badge.svg)
 
 </div>
 
@@ -88,6 +88,6 @@ cargo test --workspace
 
 ## License
 
-[MIT](LICENSE) © tenbilsoft
+[MIT](LICENSE) © Yangseok
 
 **Bundled third-party:** [htmx](https://htmx.org/) (0BSD) · [TOAST UI Editor](https://ui.toast.com/tui-editor) (MIT)

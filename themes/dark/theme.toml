@@ -1,7 +1,7 @@
 id = "dark"
 name = "다크"
 version = "1.0.0"
-author = "tenbilsoft"
+author = "Yangseok"
 type = "server"
 # 색상 테마(Modern Light 다크 변형, D-051) — 레이아웃 오버라이드 없음, assets/style.css가 :root 토큰을 덮어씀
 

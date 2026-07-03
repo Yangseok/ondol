@@ -48,7 +48,7 @@ skins/<id>/
 id = "editorial"
 name = "Editorial"
 version = "1.0.0"
-author = "tenbilsoft"
+author = "Yangseok"
 type = "server"          # server | headless
 slots = ["base", "partials/header", "partials/footer", "partials/aside"]
 [tokens]                 # 디자인 토큰 → CSS 변수로 노출(헤드리스 API에서도 제공)

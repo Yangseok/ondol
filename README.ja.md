@@ -87,6 +87,6 @@ cargo test --workspace
 
 ## ライセンス
 
-[MIT](LICENSE) © tenbilsoft
+[MIT](LICENSE) © Yangseok
 
 **同梱サードパーティ:** [htmx](https://htmx.org/) (0BSD) · [TOAST UI Editor](https://ui.toast.com/tui-editor) (MIT)

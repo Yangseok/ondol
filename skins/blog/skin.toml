@@ -1,6 +1,6 @@
 id = "blog"
 name = "블로그"
 version = "1.0.0"
-author = "tenbilsoft"
+author = "Yangseok"
 templates = ["board"]
 features = ["blog"]

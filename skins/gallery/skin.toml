@@ -1,6 +1,6 @@
 id = "gallery"
 name = "갤러리"
 version = "1.0.0"
-author = "tenbilsoft"
+author = "Yangseok"
 templates = ["board"]
 features = ["gallery"]
