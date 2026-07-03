@@ -1,9 +1,13 @@
 name: Deploy
 on:
-  # 서버·시크릿(DEPLOY_HOST/USER/SSH_KEY) 준비 후 아래 push 트리거 주석을 해제하면 main 푸시마다 자동 배포.
-  # 그 전까지는 수동 실행(Actions ▸ Deploy ▸ Run workflow)만 — 준비 안 된 자동 배포 실패 방지.
-  # push:
-  #   branches: [main]
+  # main 푸시마다 이미지를 빌드해 GHCR에 게시(build-push). 문서만 바뀐 커밋은 스킵.
+  # 서버 SSH 배포(deploy 잡)는 repo 변수 DEPLOY_ENABLED=true 일 때만 실행(아래 if 가드).
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
   workflow_dispatch:
 
 concurrency:

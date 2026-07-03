@@ -74,7 +74,7 @@ The admin account is `admin`; the initial password is printed **once** to the co
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) · [Decisions (ADR)](docs/DECISIONS.md) · [Roadmap](docs/ROADMAP.md)
-- Deploy: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [Native (systemd)](docs/DEPLOY.md)
+- Deploy: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [Native (systemd)](docs/DEPLOY.md) · [Operations & updates](docs/OPERATIONS.md)
 - [Derived sites](docs/DERIVED-SITES.md) · [Theme system](docs/THEME-SYSTEM.md)
 
 ## Contributing

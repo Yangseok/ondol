@@ -73,7 +73,7 @@ cargo run                     # http://127.0.0.1:3000
 ## 문서
 
 - [아키텍처](docs/ARCHITECTURE.md) · [의사결정(ADR)](docs/DECISIONS.md) · [로드맵](docs/ROADMAP.md)
-- 배포: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [네이티브 (systemd)](docs/DEPLOY.md)
+- 배포: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [네이티브 (systemd)](docs/DEPLOY.md) · [운영·업데이트](docs/OPERATIONS.md)
 - [파생 사이트](docs/DERIVED-SITES.md) · [테마 시스템](docs/THEME-SYSTEM.md)
 
 ## 기여
