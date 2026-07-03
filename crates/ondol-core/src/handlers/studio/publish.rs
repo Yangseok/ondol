@@ -1,0 +1,365 @@
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
+use serde::{Deserialize, Serialize};
+use tower_sessions::Session;
+
+use crate::handlers::{page_context, render};
+use crate::error::Result;
+use crate::AppState;
+use super::*;
+
+// ── /studio/{id}/publish — 발행 ───────────────────────────────────
+#[derive(Serialize, sqlx::FromRow)]
+struct BoardOpt {
+    slug: String,
+    name: String,
+}
+
+pub async fn publish(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    let (sections, chars): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(char_count),0)::bigint FROM book_nodes WHERE project_id=$1 AND kind='section'",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    // 발행 전 미회수 복선 경고(§3.5)
+    let open_threads: Vec<String> = sqlx::query_scalar(
+        "SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("boards", &boards);
+    ctx.insert("sections", &sections);
+    ctx.insert("total_chars", &chars);
+    ctx.insert("open_threads", &open_threads);
+    ctx.insert("studio_screen", "publish");
+    Ok(render(&state, "studio/publish.html", &ctx)?.into_response())
+}
+
+/// GET .../export/markdown — 전문 마크다운 다운로드.
+pub async fn export_markdown(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    let (title, md) = crate::book::compile_markdown(&state.pool, id).await?;
+    let fname =
+        percent_encoding::utf8_percent_encode(&format!("{title}.md"), percent_encoding::NON_ALPHANUMERIC)
+            .to_string();
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8".to_string()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename*=UTF-8''{fname}"),
+            ),
+        ],
+        md,
+    )
+        .into_response())
+}
+
+/// GET .../export/print — 인쇄 최적화 HTML(브라우저에서 PDF로 저장).
+pub async fn export_print(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio").into_response());
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio").into_response());
+    }
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PNode {
+        kind: String,
+        title: String,
+        content: String,
+    }
+    let nodes = sqlx::query_as::<_, PNode>(
+        "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    ctx.insert("nodes", &nodes);
+    Ok(render(&state, "studio/print.html", &ctx)?.into_response())
+}
+
+/// Typst 마크업에 안전하게 텍스트를 넣기 위해 문자열 리터럴 `#"..."`로 감싼다(특수문자 무해화).
+fn typst_text(s: &str) -> String {
+    let cleaned = s
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace(['\n', '\r'], " ");
+    format!("#\"{cleaned}\"")
+}
+
+async fn build_typst(pool: &sqlx::PgPool, project_id: i64) -> Result<(String, String)> {
+    let (title,): (String,) = sqlx::query_as("SELECT title FROM book_projects WHERE id=$1").bind(project_id).fetch_one(pool).await?;
+    let nodes: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    ).bind(project_id).fetch_all(pool).await?;
+    let mut s = String::from("#set page(numbering: \"1\")\n#set par(justify: true)\n#set text(size: 11pt)\n");
+    s.push_str(&format!("#align(center)[#text(22pt, weight: \"bold\")[{}]]\n#v(2em)\n", typst_text(&title)));
+    for (kind, t, content) in &nodes {
+        if kind == "chapter" {
+            s.push_str(&format!("#pagebreak(weak: true)\n#heading(level: 1)[{}]\n", typst_text(t.trim())));
+        } else {
+            s.push_str(&format!("#heading(level: 2)[{}]\n", typst_text(t.trim())));
+            for para in content.split("\n\n") {
+                let p = para.trim();
+                if !p.is_empty() {
+                    s.push_str(&format!("{}\n\n", typst_text(p)));
+                }
+            }
+        }
+    }
+    Ok((title, s))
+}
+
+/// Typst CLI로 책 PDF 바이트를 생성. 미설치/실패 시 None(호출부가 폴백 처리).
+/// export_pdf(다운로드)와 publish_board(첨부) 양쪽에서 재사용.
+async fn render_pdf(pool: &sqlx::PgPool, project_id: i64) -> Option<(String, Vec<u8>)> {
+    let bin = std::env::var("TYPST_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "typst".into());
+    let available = tokio::process::Command::new(&bin).arg("--version").output().await.map(|o| o.status.success()).unwrap_or(false);
+    if !available {
+        return None;
+    }
+    let (title, src) = build_typst(pool, project_id).await.ok()?;
+    let dir = std::env::temp_dir().join(format!("ondol-typst-{}", uuid::Uuid::new_v4()));
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let typ = dir.join("book.typ");
+    let pdf = dir.join("book.pdf");
+    let result: std::result::Result<Vec<u8>, String> = async {
+        tokio::fs::write(&typ, src.as_bytes()).await.map_err(|e| e.to_string())?;
+        let out = tokio::process::Command::new(&bin).arg("compile").arg(&typ).arg(&pdf).output().await.map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+        }
+        tokio::fs::read(&pdf).await.map_err(|e| e.to_string())
+    }
+    .await;
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    match result {
+        Ok(bytes) => Some((title, bytes)),
+        Err(e) => {
+            tracing::warn!("[studio] Typst PDF 실패(project {project_id}): {e}");
+            None
+        }
+    }
+}
+
+/// GET .../export/pdf — Typst CLI로 서버 PDF 생성. 미설치/실패 시 인쇄 HTML로 폴백(의존성 0).
+pub async fn export_pdf(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
+
+    match render_pdf(&state.pool, id).await {
+        Some((title, bytes)) => {
+            let fname = percent_encoding::utf8_percent_encode(&format!("{title}.pdf"), percent_encoding::NON_ALPHANUMERIC).to_string();
+            Ok((
+                [
+                    (axum::http::header::CONTENT_TYPE, "application/pdf".to_string()),
+                    (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{fname}")),
+                ],
+                bytes,
+            ).into_response())
+        }
+        // Typst 미설치/실패 시 인쇄용 HTML(브라우저 PDF로 저장)로 폴백(의존성 0).
+        None => Ok(Redirect::to(&format!("/studio/{id}/export/print?pdf=unavailable")).into_response()),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct PublishBoard {
+    pub board: String,
+}
+
+/// POST .../publish/board — 요약본 게시글(초안) + 전문 md 첨부로 게시판 발행.
+pub async fn publish_board(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<PublishBoard>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio"));
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio"));
+    }
+    let Some((board_id,)): Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+    else {
+        return Ok(Redirect::to(&format!("/studio/{id}/publish")));
+    };
+    // 요약본 본문(게시글) — 전체 전문은 첨부로.
+    let (title, html) = crate::book::compile_board_html(&state.pool, id).await?;
+    let content = crate::handlers::post::sanitize_html(&html);
+    let post_id: i64 = sqlx::query_scalar(
+        "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1,$2,$3,$4,true) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(user.id)
+    .bind(&title)
+    .bind(&content)
+    .fetch_one(&state.pool)
+    .await?;
+    // 전문 마크다운을 첨부로 저장.
+    let (_, md) = crate::book::compile_markdown(&state.pool, id).await?;
+    let dir = format!("{}/attach", form.board.trim());
+    let upload_dir = std::path::Path::new(&state.config.upload_dir);
+    let _ = tokio::fs::create_dir_all(upload_dir.join(&dir)).await;
+    let stored = format!("{dir}/{}.md", uuid::Uuid::new_v4());
+    if tokio::fs::write(upload_dir.join(&stored), md.as_bytes()).await.is_ok() {
+        let _ = sqlx::query(
+            "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
+        )
+        .bind(post_id)
+        .bind(format!("{title}.md"))
+        .bind(&stored)
+        .bind(md.len() as i64)
+        .execute(&state.pool)
+        .await;
+    }
+    // 전문 PDF도 첨부(Typst 설치 시, §D "전문=PDF+md"). 미설치/실패면 md만(graceful).
+    if let Some((_, pdf)) = render_pdf(&state.pool, id).await {
+        let stored_pdf = format!("{dir}/{}.pdf", uuid::Uuid::new_v4());
+        if tokio::fs::write(upload_dir.join(&stored_pdf), &pdf).await.is_ok() {
+            let _ = sqlx::query(
+                "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
+            )
+            .bind(post_id)
+            .bind(format!("{title}.pdf"))
+            .bind(&stored_pdf)
+            .bind(pdf.len() as i64)
+            .execute(&state.pool)
+            .await;
+        }
+    }
+    let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'board',$2)")
+        .bind(id)
+        .bind(post_id.to_string())
+        .execute(&state.pool)
+        .await;
+    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
+    // 임시저장 초안으로 — 게시판 편집에서 최종 검토·발행(자동 게시 X).
+    Ok(Redirect::to(&format!("/post/{post_id}/edit")))
+}
+
+/// POST .../publish/serial — 장별 연재: 각 장을 게시판 **초안 글 1개씩**으로(전문 포함). 자동 게시 X.
+pub async fn publish_serial(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<PublishBoard>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    let Some((board_id,)): Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+    else { return Ok(Redirect::to(&format!("/studio/{id}/publish"))); };
+
+    let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
+    let mut n = 0i64;
+    for (i, (chap_title, html)) in chapters.iter().enumerate() {
+        if html.trim().is_empty() { continue; }
+        let title = format!("{book_title} ({}화) {chap_title}", i + 1);
+        let content = crate::handlers::post::sanitize_html(html);
+        let post_id: i64 = sqlx::query_scalar(
+            "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1,$2,$3,$4,true) RETURNING id",
+        ).bind(board_id).bind(user.id).bind(&title).bind(&content).fetch_one(&state.pool).await?;
+        let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'serial',$2)")
+            .bind(id).bind(post_id.to_string()).execute(&state.pool).await;
+        n += 1;
+    }
+    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
+    // 연재는 글이 여러 개 → 해당 게시판 목록으로(모두 초안, 검토 후 발행).
+    Ok(Redirect::to(&format!("/board/{}?published={n}", form.board.trim())))
+}
+
+/// POST .../publish/wiki — 위키 발행: 색인 1개 + 장별 문서. 제목 충돌 시 갱신(자동 노출 X, 검토 후).
+pub async fn publish_wiki(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
+    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
+    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+
+    let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
+    // 색인 페이지: 장 제목을 [[위키링크]]로
+    let mut index = format!("<p>{}</p>\n<h3>목차</h3>\n<ul>\n", crate::handlers::post::sanitize_html(&project.synopsis));
+    for (chap_title, _) in &chapters {
+        let page = format!("{book_title}: {chap_title}");
+        index.push_str(&format!("<li>[[{}]]</li>\n", page));
+    }
+    index.push_str("</ul>\n");
+    let upsert = |title: String, content: String| {
+        let pool = state.pool.clone();
+        async move {
+            let _ = sqlx::query(
+                "INSERT INTO wiki_pages (title, content, updated_at) VALUES ($1,$2,now())
+                 ON CONFLICT (title) DO UPDATE SET content=EXCLUDED.content, updated_at=now()",
+            ).bind(title).bind(content).execute(&pool).await;
+        }
+    };
+    upsert(book_title.clone(), crate::handlers::post::sanitize_html(&index)).await;
+    for (chap_title, html) in &chapters {
+        let page = format!("{book_title}: {chap_title}");
+        upsert(page, crate::handlers::post::sanitize_html(html)).await;
+    }
+    let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'wiki',$2)")
+        .bind(id).bind(&book_title).execute(&state.pool).await;
+    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
+    // 위키 색인 문서로 이동(검토).
+    let enc = percent_encoding::utf8_percent_encode(&book_title, percent_encoding::NON_ALPHANUMERIC).to_string();
+    Ok(Redirect::to(&format!("/wiki/{enc}")))
+}
+
