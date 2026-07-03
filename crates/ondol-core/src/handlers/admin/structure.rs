@@ -1,0 +1,676 @@
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Form;
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    QueryOrder,
+};
+use serde::{Deserialize, Serialize};
+use tower_sessions::Session;
+
+use crate::domain::access::Capability;
+use crate::entities::{
+    board_groups, boards, menus,
+    users,
+};
+use crate::error::Result;
+use crate::AppState;
+use crate::handlers::{page_context, render};
+use super::{require_cap, IdsForm, installed_skins};
+
+#[derive(Serialize, sqlx::FromRow)]
+struct BoardRow {
+    id: i64,
+    slug: String,
+    name: String,
+    description: String,
+    write_level: i64,
+    group_name: Option<String>,
+    manager_name: Option<String>,
+    manager_count: i64,
+    skin: String,
+    post_count: i64,
+}
+
+#[derive(Deserialize)]
+pub struct BoardForm {
+    /// 수정 폼은 slug를 보내지 않으므로(고정값) 기본값을 허용한다
+    #[serde(default)]
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub group_id: String,
+    #[serde(default)]
+    pub categories: String,
+    #[serde(default)]
+    pub skin: String,
+    // 권한 레벨/포인트 (D-019) — 생성 폼은 보내지 않으므로 기본값 사용
+    pub list_level: Option<i64>,
+    pub read_level: Option<i64>,
+    pub write_level: Option<i64>,
+    pub comment_level: Option<i64>,
+    pub download_level: Option<i64>,
+    pub point_write: Option<i64>,
+    pub point_comment: Option<i64>,
+    pub point_download: Option<i64>,
+    /// 부관리자 아이디(username). 빈 값이면 해제
+    #[serde(default)]
+    pub manager: String,
+}
+
+#[derive(Deserialize)]
+pub struct GroupForm {
+    pub name: String,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+}
+
+#[derive(Deserialize)]
+pub struct MenuForm {
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub sort_order: Option<i64>,
+    /// 상위 메뉴 id 문자열 (빈 값=최상위, D-050)
+    #[serde(default)]
+    pub parent: String,
+}
+
+/// GET /admin/boards — 게시판 목록(이름/주소 검색 + 페이지네이션). 등록은 /new로 분리.
+pub async fn boards(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
+) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let q = params.q.unwrap_or_default().trim().to_string();
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM boards b WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)",
+    )
+    .bind(&q)
+    .bind(&like)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
+    let board_list = sqlx::query_as::<_, BoardRow>(
+        r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin,
+                  g.name AS group_name, m.username AS manager_name,
+                  (SELECT COUNT(*) FROM board_managers bm WHERE bm.board_id = b.id) AS manager_count,
+                  (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id) AS post_count
+           FROM boards b
+           LEFT JOIN board_groups g ON g.id = b.group_id
+           LEFT JOIN users m ON m.id = b.manager_id
+           WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)
+           ORDER BY b.id LIMIT $3 OFFSET $4"#,
+    )
+    .bind(&q)
+    .bind(&like)
+    .bind(pager.per_page)
+    .bind(pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("boards", &board_list);
+    ctx.insert("pager", &pager);
+    ctx.insert("q", &q);
+    Ok(render(&state, "admin/boards.html", &ctx)?.into_response())
+}
+
+/// GET /admin/boards/new — 새 게시판 등록 폼
+pub async fn board_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let groups = board_groups::Entity::find()
+        .order_by_asc(board_groups::Column::SortOrder)
+        .all(&state.db)
+        .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("groups", &groups);
+    ctx.insert("skins", &installed_skins(&state));
+    Ok(render(&state, "admin/board_new.html", &ctx)?.into_response())
+}
+
+fn parse_group_id(raw: &str) -> Option<i64> {
+    raw.parse::<i64>().ok()
+}
+
+fn normalize_skin(state: &AppState, raw: &str) -> String {
+    // 기본 목록(list, 코어) 또는 설치된 스킨 패키지(gallery/blog/magazine…) id만 통과 (D-066).
+    // gallery/blog도 이제 skins/ 패키지라 installed_skins로 검증된다.
+    match raw {
+        "list" => "list".to_string(),
+        other if installed_skins(state).iter().any(|(id, _)| id == other) => other.to_string(),
+        _ => "list".to_string(),
+    }
+}
+
+fn clamp_level(v: Option<i64>, fallback: i64) -> i64 {
+    v.unwrap_or(fallback).clamp(1, 10)
+}
+
+/// 부관리자 username → 회원 id (없거나 빈 값이면 None)
+async fn resolve_manager(state: &AppState, username: &str) -> Result<Option<i64>> {
+    let name = username.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    Ok(users::Entity::find()
+        .filter(users::Column::Username.eq(name))
+        .one(&state.db)
+        .await?
+        .map(|u| u.id))
+}
+
+/// 공백/쉼표/줄바꿈으로 구분된 username 목록 → 실재 회원 id (D-049 다중 관리자)
+async fn resolve_managers(state: &AppState, raw: &str) -> Result<Vec<i64>> {
+    let names: Vec<String> = raw
+        .split([',', ' ', '\n', '\r', '\t'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ANY($1)")
+        .bind(&names)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(ids)
+}
+
+/// 게시판 관리자 명단(board_managers) 교체 + 대표 manager_id 동기화
+async fn set_board_managers(state: &AppState, board_id: i64, manager_ids: &[i64]) -> Result<()> {
+    sqlx::query("DELETE FROM board_managers WHERE board_id = $1")
+        .bind(board_id)
+        .execute(&state.pool)
+        .await?;
+    for uid in manager_ids {
+        sqlx::query("INSERT INTO board_managers (board_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(board_id)
+            .bind(uid)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(())
+}
+
+pub async fn board_create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<BoardForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let slug = form.slug.trim().to_lowercase();
+    let name = form.name.trim();
+    if !slug.is_empty()
+        && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !name.is_empty()
+    {
+        let exists = boards::Entity::find()
+            .filter(boards::Column::Slug.eq(&slug))
+            .one(&state.db)
+            .await?;
+        if exists.is_none() {
+            boards::ActiveModel {
+                slug: Set(slug),
+                name: Set(name.to_string()),
+                description: Set(form.description.trim().to_string()),
+                group_id: Set(parse_group_id(&form.group_id)),
+                categories: Set(form.categories.trim().to_string()),
+                skin: Set(normalize_skin(&state, &form.skin)),
+                list_level: Set(clamp_level(form.list_level, 1)),
+                read_level: Set(clamp_level(form.read_level, 1)),
+                write_level: Set(clamp_level(form.write_level, 2)),
+                comment_level: Set(clamp_level(form.comment_level, 2)),
+                download_level: Set(clamp_level(form.download_level, 2)),
+                point_write: Set(form.point_write.unwrap_or(10)),
+                point_comment: Set(form.point_comment.unwrap_or(5)),
+                point_download: Set(form.point_download.unwrap_or(0).max(0)),
+                manager_id: Set(resolve_manager(&state, &form.manager).await?),
+                ..Default::default()
+            }
+            .insert(&state.db)
+            .await?;
+        }
+    }
+    Ok(Redirect::to("/admin/boards"))
+}
+
+pub async fn board_edit_form(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/admin/boards").into_response());
+    };
+    let groups = board_groups::Entity::find()
+        .order_by_asc(board_groups::Column::SortOrder)
+        .all(&state.db)
+        .await?;
+    // 게시판 관리자 명단 (D-049): board_managers의 username 목록
+    let managers: Vec<String> = sqlx::query_scalar(
+        "SELECT u.username FROM board_managers bm JOIN users u ON u.id = bm.user_id WHERE bm.board_id = $1 ORDER BY u.username",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    // 권한 등급(member_groups)을 드롭다운으로 — 순위(rank)가 곧 저장값 (D-048 #2)
+    #[derive(Serialize, sqlx::FromRow)]
+    struct PermGroup {
+        name: String,
+        rank: i64,
+    }
+    let perm_groups: Vec<PermGroup> = sqlx::query_as(
+        "SELECT DISTINCT ON (rank) name, rank FROM member_groups ORDER BY rank, sort_order",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let perm_ranks: Vec<i64> = perm_groups.iter().map(|g| g.rank).collect();
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("board", &board);
+    ctx.insert("groups", &groups);
+    ctx.insert("managers", &managers.join(", "));
+    ctx.insert("perm_groups", &perm_groups);
+    ctx.insert("perm_ranks", &perm_ranks);
+    ctx.insert("skins", &installed_skins(&state));
+    Ok(render(&state, "admin/board_edit.html", &ctx)?.into_response())
+}
+
+pub async fn board_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<BoardForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/admin/boards"));
+    };
+    let name = form.name.trim();
+    if !name.is_empty() {
+        // 다중 관리자 (D-049): username 목록 → board_managers, 대표는 manager_id에 동기화(목록 표시용)
+        let manager_ids = resolve_managers(&state, &form.manager).await?;
+        let mut am: boards::ActiveModel = board.into();
+        am.name = Set(name.to_string());
+        am.description = Set(form.description.trim().to_string());
+        am.group_id = Set(parse_group_id(&form.group_id));
+        am.categories = Set(form.categories.trim().to_string());
+        am.skin = Set(normalize_skin(&state, &form.skin));
+        am.list_level = Set(clamp_level(form.list_level, 1));
+        am.read_level = Set(clamp_level(form.read_level, 1));
+        am.write_level = Set(clamp_level(form.write_level, 2));
+        am.comment_level = Set(clamp_level(form.comment_level, 2));
+        am.download_level = Set(clamp_level(form.download_level, 2));
+        am.point_write = Set(form.point_write.unwrap_or(10));
+        am.point_comment = Set(form.point_comment.unwrap_or(5));
+        am.point_download = Set(form.point_download.unwrap_or(0).max(0));
+        am.manager_id = Set(manager_ids.first().copied());
+        am.update(&state.db).await?;
+        set_board_managers(&state, id, &manager_ids).await?;
+    }
+    Ok(Redirect::to("/admin/boards"))
+}
+
+pub async fn board_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    // 디스크 파일(첨부·에디터 이미지)은 CASCADE 대상이 아니므로, 삭제 전에 잡큐에 적재해
+    // 백그라운드 워커가 비동기로 지운다 (D-065). 게시물/댓글/첨부 행은 FK CASCADE로 삭제.
+    crate::file_jobs::enqueue_for_boards(&state.pool, &[id]).await?;
+    boards::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/boards"))
+}
+
+/// POST /admin/boards/bulk-delete — 선택한 게시판 일괄 삭제.
+/// 단건 삭제와 동일하게 디스크 파일은 잡큐로 비동기 정리한다 (D-065).
+pub async fn boards_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        crate::file_jobs::enqueue_for_boards(&state.pool, &form.ids).await?;
+        boards::Entity::delete_many()
+            .filter(boards::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/boards"))
+}
+
+// ----- 게시판 그룹 관리 -----
+
+pub async fn groups(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let group_list = sqlx::query_as::<_, GroupRow>(
+        r#"SELECT g.id, g.name, g.sort_order,
+                  (SELECT COUNT(*) FROM boards b WHERE b.group_id = g.id) AS board_count
+           FROM board_groups g ORDER BY g.sort_order, g.id"#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("groups", &group_list);
+    Ok(render(&state, "admin/groups.html", &ctx)?.into_response())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct GroupRow {
+    id: i64,
+    name: String,
+    sort_order: i64,
+    board_count: i64,
+}
+
+pub async fn group_create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<GroupForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let name = form.name.trim();
+    if !name.is_empty() {
+        board_groups::ActiveModel {
+            name: Set(name.to_string()),
+            sort_order: Set(form.sort_order.unwrap_or(0)),
+            ..Default::default()
+        }
+        .insert(&state.db)
+        .await?;
+    }
+    Ok(Redirect::to("/admin/groups"))
+}
+
+pub async fn group_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<GroupForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let name = form.name.trim();
+    if !name.is_empty() {
+        if let Some(group) = board_groups::Entity::find_by_id(id).one(&state.db).await? {
+            let mut am: board_groups::ActiveModel = group.into();
+            am.name = Set(name.to_string());
+            am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.update(&state.db).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/groups"))
+}
+
+pub async fn group_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    // 그룹 삭제 시 소속 게시판은 group_id가 NULL(기타)로 남는다 (ON DELETE SET NULL)
+    board_groups::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/groups"))
+}
+
+/// POST /admin/groups/bulk-delete — 선택한 게시판그룹 일괄 삭제
+/// (소속 게시판은 group_id가 NULL로 남는다, group_delete와 동일)
+pub async fn groups_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        board_groups::Entity::delete_many()
+            .filter(board_groups::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/groups"))
+}
+
+// ----- 메뉴 관리 -----
+
+pub async fn menus_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let all = menus::Entity::find()
+        .order_by_asc(menus::Column::SortOrder)
+        .order_by_asc(menus::Column::Id)
+        .all(&state.db)
+        .await?;
+    // 트리 순서로 평탄화: 상위 → 그 하위들, 깊이(depth) 포함 (D-050 관리 목록)
+    #[derive(Serialize)]
+    struct MenuRow {
+        id: i64,
+        title: String,
+        url: String,
+        sort_order: i64,
+        parent_id: Option<i64>,
+        depth: i64,
+    }
+    let row = |m: &menus::Model, depth: i64| MenuRow {
+        id: m.id,
+        title: m.title.clone(),
+        url: m.url.clone(),
+        sort_order: m.sort_order,
+        parent_id: m.parent_id,
+        depth,
+    };
+    let mut menu_rows: Vec<MenuRow> = Vec::new();
+    for top in all.iter().filter(|m| m.parent_id.is_none()) {
+        menu_rows.push(row(top, 0));
+        for child in all.iter().filter(|m| m.parent_id == Some(top.id)) {
+            menu_rows.push(row(child, 1));
+        }
+    }
+    // 안전망: 부모가 사라진 고아 항목도 최상위로 노출(누락 방지)
+    for m in &all {
+        if !menu_rows.iter().any(|r| r.id == m.id) {
+            menu_rows.push(row(m, 0));
+        }
+    }
+    // 상위 메뉴 후보 = 최상위 메뉴만 (2뎁스 유지)
+    let top_menus = menus::Entity::find()
+        .filter(menus::Column::ParentId.is_null())
+        .order_by_asc(menus::Column::SortOrder)
+        .all(&state.db)
+        .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("menu_list", &menu_rows);
+    ctx.insert("top_menus", &top_menus);
+    Ok(render(&state, "admin/menus.html", &ctx)?.into_response())
+}
+
+/// 상위 메뉴 문자열 → 검증된 parent_id. 빈 값/자기자신/비최상위는 None(=최상위) (D-050, 2뎁스 유지)
+async fn resolve_menu_parent(state: &AppState, raw: &str, self_id: Option<i64>) -> Result<Option<i64>> {
+    let Some(pid) = raw.trim().parse::<i64>().ok() else {
+        return Ok(None);
+    };
+    if Some(pid) == self_id {
+        return Ok(None);
+    }
+    match menus::Entity::find_by_id(pid).one(&state.db).await? {
+        Some(p) if p.parent_id.is_none() => Ok(Some(pid)),
+        _ => Ok(None),
+    }
+}
+
+pub async fn menu_create(
+    State(state): State<AppState>,
+    session: Session,
+    Form(form): Form<MenuForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let title = form.title.trim();
+    let url = form.url.trim();
+    if !title.is_empty() && !url.is_empty() {
+        let parent_id = resolve_menu_parent(&state, &form.parent, None).await?;
+        menus::ActiveModel {
+            title: Set(title.to_string()),
+            url: Set(url.to_string()),
+            sort_order: Set(form.sort_order.unwrap_or(0)),
+            parent_id: Set(parent_id),
+            ..Default::default()
+        }
+        .insert(&state.db)
+        .await?;
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
+pub async fn menu_edit(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<MenuForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let title = form.title.trim();
+    let url = form.url.trim();
+    if !title.is_empty() && !url.is_empty() {
+        if let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? {
+            // 자식이 있는 메뉴는 다시 하위로 만들 수 없다(3뎁스 방지)
+            let has_children = menus::Entity::find()
+                .filter(menus::Column::ParentId.eq(id))
+                .count(&state.db)
+                .await?
+                > 0;
+            let parent_id = if has_children {
+                None
+            } else {
+                resolve_menu_parent(&state, &form.parent, Some(id)).await?
+            };
+            let mut am: menus::ActiveModel = menu.into();
+            am.title = Set(title.to_string());
+            am.url = Set(url.to_string());
+            am.sort_order = Set(form.sort_order.unwrap_or(0));
+            am.parent_id = Set(parent_id);
+            am.update(&state.db).await?;
+        }
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
+pub async fn menu_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    menus::Entity::delete_by_id(id).exec(&state.db).await?;
+    Ok(Redirect::to("/admin/menus"))
+}
+
+/// POST /admin/menus/{id}/move/{dir} — 형제(같은 상위) 메뉴 사이에서 위/아래로 이동.
+/// 이동 후 형제들의 sort_order를 0,1,2…로 재부여해 결정적으로 반영(동일값 문제 회피).
+pub async fn menu_move(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, dir)): Path<(i64, String)>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/admin/menus"));
+    };
+    // 같은 상위(최상위면 parent_id IS NULL)의 형제들을 표시 순서대로 로드
+    let mut q = menus::Entity::find();
+    q = match menu.parent_id {
+        Some(pid) => q.filter(menus::Column::ParentId.eq(pid)),
+        None => q.filter(menus::Column::ParentId.is_null()),
+    };
+    let mut siblings = q
+        .order_by_asc(menus::Column::SortOrder)
+        .order_by_asc(menus::Column::Id)
+        .all(&state.db)
+        .await?;
+    let Some(idx) = siblings.iter().position(|m| m.id == id) else {
+        return Ok(Redirect::to("/admin/menus"));
+    };
+    let target = match dir.as_str() {
+        "up" if idx > 0 => idx - 1,
+        "down" if idx + 1 < siblings.len() => idx + 1,
+        _ => return Ok(Redirect::to("/admin/menus")), // 가장자리 등 → 변화 없음
+    };
+    siblings.swap(idx, target);
+    // 형제 전체에 1,2,3… 순차 표시순서 부여(바뀐 행만). 1-기반이라 "표시순서"로 자연스럽다.
+    // sqlx UPDATE는 대상이 사라져도(0건) 오류 없이 넘어가 동시 삭제 등에 견고
+    // (ActiveModel::update의 RecordNotUpdated 회피).
+    for (i, m) in siblings.iter().enumerate() {
+        let pos = i as i64 + 1;
+        if m.sort_order != pos {
+            sqlx::query("UPDATE menus SET sort_order = $1 WHERE id = $2")
+                .bind(pos)
+                .bind(m.id)
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
+#[derive(Deserialize)]
+pub struct MenuBulkForm {
+    #[serde(default)]
+    pub ids: Vec<i64>,
+}
+
+/// POST /admin/menus/bulk-delete — 선택한 메뉴 일괄 삭제 (하위 메뉴는 FK CASCADE)
+pub async fn menus_bulk_delete(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<MenuBulkForm>,
+) -> Result<Redirect> {
+    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
+        return Ok(Redirect::to("/"));
+    }
+    if !form.ids.is_empty() {
+        menus::Entity::delete_many()
+            .filter(menus::Column::Id.is_in(form.ids))
+            .exec(&state.db)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/menus"))
+}
+
