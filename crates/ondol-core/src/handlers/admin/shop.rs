@@ -6,22 +6,20 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use crate::application::order_status::{ChangeOrderStatusService, ChangeStatusRequest};
-use crate::domain::access::Capability;
 use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::{require_cap, IdsForm};
+use super::{IdsForm};
+use crate::handlers::guard::{caps, RequireCap};
 
 /// POST /admin/shop/products/bulk-delete (이미지 파일 정리 — 개별 삭제와 동일)
 pub async fn shop_products_bulk_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if !form.ids.is_empty() {
         let images: Vec<(String,)> =
             sqlx::query_as("SELECT image FROM shop_products WHERE id = ANY($1)")
@@ -72,11 +70,9 @@ pub struct ProductListQuery {
 pub async fn shop_products(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Shop>,
     axum::extract::Query(params): axum::extract::Query<ProductListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let cat: Option<i64> = params.cat.as_deref().and_then(|s| s.trim().parse().ok());
@@ -120,10 +116,7 @@ pub async fn shop_products(
 }
 
 /// GET /admin/shop/products/new — 새 상품 등록 폼(목록과 분리)
-pub async fn shop_product_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn shop_product_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Shop>) -> Result<Response> {
     let categories: Vec<(i64, String, i64)> =
         sqlx::query_as("SELECT id, name, sort_order FROM shop_categories ORDER BY sort_order, id")
             .fetch_all(&state.pool)
@@ -142,12 +135,10 @@ pub struct ShopCategoryForm {
 
 pub async fn shop_category_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Form(form): Form<ShopCategoryForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if !form.name.trim().is_empty() {
         sqlx::query("INSERT INTO shop_categories (name, sort_order) VALUES ($1, $2)")
             .bind(form.name.trim())
@@ -160,12 +151,10 @@ pub async fn shop_category_create(
 
 pub async fn shop_category_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     // 소속 상품은 category_id가 NULL로 남는다 (ON DELETE SET NULL)
     sqlx::query("DELETE FROM shop_categories WHERE id = $1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to("/admin/shop/products"))
@@ -240,12 +229,10 @@ async fn save_product_image(
 /// POST /admin/shop/products — 상품 등록
 pub async fn shop_product_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     multipart: axum::extract::Multipart,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let input = parse_product_multipart(multipart).await;
     if input.name.is_empty() {
         return Ok(Redirect::to("/admin/shop/products"));
@@ -272,11 +259,9 @@ pub async fn shop_product_create(
 pub async fn shop_product_edit_form(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     #[derive(Serialize, sqlx::FromRow)]
     struct Edit {
         id: i64,
@@ -327,13 +312,11 @@ pub async fn shop_product_edit_form(
 /// POST /admin/shop/products/{id}/edit — 상품 수정 (새 이미지 업로드 시 기존 파일 삭제)
 pub async fn shop_product_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
     multipart: axum::extract::Multipart,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let input = parse_product_multipart(multipart).await;
     if input.name.is_empty() {
         return Ok(Redirect::to("/admin/shop/products"));
@@ -377,12 +360,10 @@ pub async fn shop_product_edit(
 /// POST /admin/shop/products/{id}/delete — 주문 이력은 스냅샷(product_name/price)이라 보존된다
 pub async fn shop_product_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let old: Option<(String,)> = sqlx::query_as("SELECT image FROM shop_products WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -410,11 +391,9 @@ pub struct ShopOrdersParams {
 pub async fn shop_orders(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Shop>,
     axum::extract::Query(params): axum::extract::Query<ShopOrdersParams>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Shop).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let filter = params.status.unwrap_or_default();
     // 검색: 주문번호/주문자/입금자 (D-043)
     let q = params.q.unwrap_or_default();
@@ -494,13 +473,11 @@ pub struct OrderStatusForm {
 /// 입금확인(→paid) 시 구매 포인트 적립(shop_point_rate %), 취소 시 재고 복원 + 적립 회수
 pub async fn shop_order_status(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
     Form(form): Form<OrderStatusForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     // 적립률 설정을 읽어 유스케이스에 위임 (DDD, D-036)
     // 상태 전이 규칙(입금확인 적립·취소 재고복원/적립회수·취소 종결)은 도메인이 책임진다.
     let point_rate: i64 = crate::handlers::setting_value(&state, "shop_point_rate", "1")
@@ -539,13 +516,11 @@ pub struct ShopOptionForm {
 /// POST /admin/shop/products/{id}/options — 옵션 추가
 pub async fn shop_option_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(product_id): Path<i64>,
     Form(form): Form<ShopOptionForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if !form.name.trim().is_empty() {
         sqlx::query(
             "INSERT INTO shop_product_options (product_id, name, extra_price, stock, sort_order) VALUES ($1, $2, $3, $4, $5)",
@@ -564,13 +539,11 @@ pub async fn shop_option_create(
 /// POST /admin/shop/options/{id}/edit — 옵션 수정 (이름/추가금/재고/순서)
 pub async fn shop_option_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
     Form(form): Form<ShopOptionForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -597,12 +570,10 @@ pub async fn shop_option_edit(
 /// 주문 이력은 option_name 스냅샷이라 보존된다
 pub async fn shop_option_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Shop).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(i64,)> = sqlx::query_as("SELECT product_id FROM shop_product_options WHERE id = $1")
         .bind(id)
         .fetch_optional(&state.pool)
@@ -616,7 +587,7 @@ pub async fn shop_option_delete(
 
 #[cfg(test)]
 mod tests {
-    use super::overview::parse_user_agent;
+    use super::super::overview::parse_user_agent;
 
     #[test]
     fn classifies_chrome_on_windows() {

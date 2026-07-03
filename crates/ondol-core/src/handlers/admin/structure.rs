@@ -16,7 +16,8 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::{require_cap, IdsForm, installed_skins};
+use super::{IdsForm, installed_skins};
+use crate::handlers::guard::{caps, RequireCap};
 
 #[derive(Serialize, sqlx::FromRow)]
 struct BoardRow {
@@ -81,11 +82,9 @@ pub struct MenuForm {
 pub async fn boards(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Boards>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) = sqlx::query_as(
@@ -122,10 +121,7 @@ pub async fn boards(
 }
 
 /// GET /admin/boards/new — 새 게시판 등록 폼
-pub async fn board_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn board_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Boards>) -> Result<Response> {
     let groups = board_groups::Entity::find()
         .order_by_asc(board_groups::Column::SortOrder)
         .all(&state.db)
@@ -203,12 +199,10 @@ async fn set_board_managers(state: &AppState, board_id: i64, manager_ids: &[i64]
 
 pub async fn board_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Form(form): Form<BoardForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let slug = form.slug.trim().to_lowercase();
     let name = form.name.trim();
     if !slug.is_empty()
@@ -248,11 +242,9 @@ pub async fn board_create(
 pub async fn board_edit_form(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/boards").into_response());
     };
@@ -291,13 +283,11 @@ pub async fn board_edit_form(
 
 pub async fn board_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
     Form(form): Form<BoardForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let Some(board) = boards::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/boards"));
     };
@@ -328,12 +318,10 @@ pub async fn board_edit(
 
 pub async fn board_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     // 디스크 파일(첨부·에디터 이미지)은 CASCADE 대상이 아니므로, 삭제 전에 잡큐에 적재해
     // 백그라운드 워커가 비동기로 지운다 (D-065). 게시물/댓글/첨부 행은 FK CASCADE로 삭제.
     crate::file_jobs::enqueue_for_boards(&state.pool, &[id]).await?;
@@ -345,12 +333,10 @@ pub async fn board_delete(
 /// 단건 삭제와 동일하게 디스크 파일은 잡큐로 비동기 정리한다 (D-065).
 pub async fn boards_bulk_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<IdsForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if !form.ids.is_empty() {
         crate::file_jobs::enqueue_for_boards(&state.pool, &form.ids).await?;
         boards::Entity::delete_many()
@@ -363,10 +349,7 @@ pub async fn boards_bulk_delete(
 
 // ----- 게시판 그룹 관리 -----
 
-pub async fn groups(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn groups(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Boards>) -> Result<Response> {
     let group_list = sqlx::query_as::<_, GroupRow>(
         r#"SELECT g.id, g.name, g.sort_order,
                   (SELECT COUNT(*) FROM boards b WHERE b.group_id = g.id) AS board_count
@@ -389,12 +372,10 @@ struct GroupRow {
 
 pub async fn group_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Form(form): Form<GroupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let name = form.name.trim();
     if !name.is_empty() {
         board_groups::ActiveModel {
@@ -410,13 +391,11 @@ pub async fn group_create(
 
 pub async fn group_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
     Form(form): Form<GroupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let name = form.name.trim();
     if !name.is_empty() {
         if let Some(group) = board_groups::Entity::find_by_id(id).one(&state.db).await? {
@@ -431,12 +410,10 @@ pub async fn group_edit(
 
 pub async fn group_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     // 그룹 삭제 시 소속 게시판은 group_id가 NULL(기타)로 남는다 (ON DELETE SET NULL)
     board_groups::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/groups"))
@@ -447,10 +424,7 @@ bulk_delete_handler!(groups_bulk_delete, board_groups::Entity, board_groups::Col
 
 // ----- 메뉴 관리 -----
 
-pub async fn menus_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn menus_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let all = menus::Entity::find()
         .order_by_asc(menus::Column::SortOrder)
         .order_by_asc(menus::Column::Id)
@@ -515,12 +489,10 @@ async fn resolve_menu_parent(state: &AppState, raw: &str, self_id: Option<i64>) 
 
 pub async fn menu_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     Form(form): Form<MenuForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let title = form.title.trim();
     let url = form.url.trim();
     if !title.is_empty() && !url.is_empty() {
@@ -540,13 +512,11 @@ pub async fn menu_create(
 
 pub async fn menu_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     Path(id): Path<i64>,
     Form(form): Form<MenuForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let title = form.title.trim();
     let url = form.url.trim();
     if !title.is_empty() && !url.is_empty() {
@@ -575,12 +545,10 @@ pub async fn menu_edit(
 
 pub async fn menu_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     menus::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/menus"))
 }
@@ -589,12 +557,10 @@ pub async fn menu_delete(
 /// 이동 후 형제들의 sort_order를 0,1,2…로 재부여해 결정적으로 반영(동일값 문제 회피).
 pub async fn menu_move(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     Path((id, dir)): Path<(i64, String)>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let Some(menu) = menus::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/menus"));
     };

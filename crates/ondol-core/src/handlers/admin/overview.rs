@@ -1,5 +1,5 @@
 use axum::extract::State;
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     EntityTrait, PaginatorTrait,
@@ -7,7 +7,6 @@ use sea_orm::{
 use serde::Serialize;
 use tower_sessions::Session;
 
-use crate::domain::access::Capability;
 use crate::entities::{
     boards, comments, posts,
     users,
@@ -15,12 +14,9 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::{require_cap, require_staff};
+use crate::handlers::guard::{caps, RequireCap, Staff};
 
-pub async fn dashboard(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_staff(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(user): Staff) -> Result<Response> {
     let member_cnt = users::Entity::find().count(&state.db).await?;
     let board_cnt = boards::Entity::find().count(&state.db).await?;
     let post_cnt = posts::Entity::find().count(&state.db).await?;
@@ -135,10 +131,7 @@ pub(super) fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'stati
     (browser, os, device)
 }
 
-pub async fn visitors_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Stats).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn visitors_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Stats>) -> Result<Response> {
 
     // 최근 접속 100건 (시각/IP/브라우저/OS/유입경로)
     #[derive(sqlx::FromRow)]

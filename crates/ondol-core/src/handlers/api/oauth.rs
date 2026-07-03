@@ -39,7 +39,7 @@ fn b64url(bytes: &[u8]) -> String {
     out
 }
 
-fn pkce_s256(verifier: &str) -> String {
+pub(super) fn pkce_s256(verifier: &str) -> String {
     let mut h = Sha256::new();
     h.update(verifier.as_bytes());
     b64url(&h.finalize())

@@ -17,9 +17,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Serialize;
 use tower_sessions::Session;
 
-use super::admin::{installed_skins, installed_themes, require_cap};
+use super::admin::{installed_skins, installed_themes};
+use crate::handlers::guard::{caps, RequireCap};
 use super::{page_context, render, setting_value};
-use crate::domain::access::Capability;
 use crate::error::Result;
 use crate::AppState;
 
@@ -60,10 +60,7 @@ struct PkgView {
 }
 
 /// GET /admin/appearance — 설치된 테마/스킨 목록 + 활성 테마.
-pub async fn page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let raw_active = setting_value(&state, "theme", "default").await?;
     let installed = installed_themes(&state);
     // 설정값이 설치돼 있지 않은 테마(외부에서 제거됨 등)를 가리키면 default로 정규화해 노출.
@@ -94,12 +91,10 @@ pub struct ActivateForm {
 }
 pub async fn activate_theme(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     axum::Form(form): axum::Form<ActivateForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let id = sanitize_id(&form.id);
     // 설치된 테마 패키지(내장 default/dark/forest 포함)만 허용
     let ok = id == "default" || installed_themes(&state).iter().any(|(tid, _)| tid == &id);
@@ -119,12 +114,10 @@ pub async fn activate_theme(
 /// POST /admin/appearance/install — zip 업로드 설치.
 pub async fn install(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     mut multipart: Multipart,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let mut bytes: Option<Vec<u8>> = None;
     while let Ok(Some(field)) = multipart.next_field().await {
         if field.name() == Some("package") {
@@ -153,12 +146,10 @@ pub struct InstallUrlForm {
 }
 pub async fn install_url(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     axum::Form(form): axum::Form<InstallUrlForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let url = form.url.trim().to_string();
     // 내부망 우회 차단(웹훅과 동일 기준)
     if !super::api::webhook_url_is_safe(&url).await {
@@ -246,12 +237,10 @@ fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
 /// GET /admin/appearance/{kind}/{id}/export — 패키지를 zip으로 다운로드.
 pub async fn export(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     AxPath((kind, id)): AxPath<(String, String)>,
 ) -> Result<Response> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/").into_response());
-    }
     let id = sanitize_id(&id);
     let Some(root) = kind_dir(&state, &kind) else {
         return Ok(Redirect::to("/admin/appearance").into_response());
@@ -304,12 +293,10 @@ fn zip_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
 /// POST /admin/appearance/{kind}/{id}/delete — 패키지 디렉터리 삭제 + 핫스왑.
 pub async fn delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     AxPath((kind, id)): AxPath<(String, String)>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let id = sanitize_id(&id);
     // default 테마는 폴백 기준이라 삭제 금지
     if kind == "theme" && id == "default" {

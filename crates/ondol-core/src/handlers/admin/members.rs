@@ -20,7 +20,7 @@ use crate::entities::{
 use crate::error::Result;
 use crate::{points, AppState};
 use crate::handlers::{page_context, render};
-use super::require_cap;
+use crate::handlers::guard::{caps, RequireCap};
 
 #[derive(Serialize, sqlx::FromRow)]
 struct MemberRow {
@@ -58,11 +58,9 @@ pub struct PointForm {
 pub async fn members(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Members>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     members_page(&state, &session, user, &q, params.page.unwrap_or(1), "").await
 }
@@ -126,11 +124,9 @@ pub struct MemberCreateForm {
 pub async fn member_create(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Members>,
     Form(form): Form<MemberCreateForm>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let service = RegisterMemberService::new(SeaOrmMemberRepository::new(state.db.clone()));
     let request = RegisterRequest {
         username: form.username.clone(),
@@ -149,11 +145,9 @@ pub async fn member_create(
 pub async fn member_detail(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let Some(member) = users::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/members").into_response());
     };
@@ -222,13 +216,11 @@ pub async fn member_detail(
 
 pub async fn member_update(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: me, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
     Form(form): Form<MemberUpdateForm>,
 ) -> Result<Redirect> {
-    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     let Some(member) = users::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/members"));
     };
@@ -250,13 +242,11 @@ pub async fn member_update(
 
 pub async fn member_point(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Members>,
     Path(id): Path<i64>,
     Form(form): Form<PointForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if users::Entity::find_by_id(id).one(&state.db).await?.is_some() {
         let reason = if form.reason.trim().is_empty() {
             "관리자 지급/차감".to_string()
@@ -270,12 +260,10 @@ pub async fn member_point(
 
 pub async fn member_toggle_admin(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: me, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     if me.id != id {
         if let Some(target) = users::Entity::find_by_id(id).one(&state.db).await? {
             let toggled = !target.is_admin;
@@ -289,12 +277,10 @@ pub async fn member_toggle_admin(
 
 pub async fn member_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: me, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(me) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     if me.id != id {
         // 회원의 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제된다.
         users::Entity::delete_by_id(id).exec(&state.db).await?;
@@ -321,10 +307,7 @@ fn all_caps() -> Vec<(String, String)> {
         .collect()
 }
 
-pub async fn roles_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Roles).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn roles_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Roles>) -> Result<Response> {
     #[derive(sqlx::FromRow)]
     struct GRow {
         id: i64,
@@ -393,12 +376,10 @@ async fn write_role_caps(state: &AppState, group_id: i64, caps: &[String]) -> Re
 
 pub async fn role_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Roles>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let name = form.name.trim();
     if name.is_empty() {
         return Ok(Redirect::to("/admin/roles"));
@@ -418,13 +399,11 @@ pub async fn role_create(
 
 pub async fn role_update(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Roles>,
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let rank = form.rank.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
     // 시스템 그룹은 이름 변경 불가(권한/순위만)
     sqlx::query("UPDATE member_groups SET rank = $1, name = CASE WHEN is_system THEN name ELSE $2 END WHERE id = $3")
@@ -439,12 +418,10 @@ pub async fn role_update(
 
 pub async fn role_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Roles>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Roles).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     sqlx::query("DELETE FROM member_groups WHERE id = $1 AND NOT is_system")
         .bind(id)
         .execute(&state.pool)
@@ -461,13 +438,11 @@ pub struct MemberGroupsForm {
 /// POST /admin/members/{id}/groups — 회원의 그룹 배정 (회원 관리 권한)
 pub async fn member_groups_update(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<MemberGroupsForm>,
 ) -> Result<Redirect> {
-    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     // 권한상승 차단: 액터가 부여 가능한 그룹만 변경한다. 부여 불가(상위 권한) 그룹의
     // 기존 배정은 건드리지 않고 보존한다(스코프 밖 임명을 박탈하지도, 신설하지도 못함).
     let existing: Vec<i64> = sqlx::query_scalar("SELECT group_id FROM user_groups WHERE user_id = $1")
@@ -519,10 +494,7 @@ async fn actor_may_grant_group(state: &AppState, actor: &CurrentUser, group_id: 
 // ----- 자동 등업 관리 (D-058) -----
 
 /// GET /admin/promotions — 규칙 목록 + 승인 대기 큐(auto=false) + 그룹 드롭다운.
-pub async fn promotions_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn promotions_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Members>) -> Result<Response> {
     #[derive(Serialize, sqlx::FromRow)]
     struct RuleRow {
         id: i64,
@@ -620,12 +592,10 @@ fn parse_nonneg(s: &str) -> i64 {
 /// POST /admin/promotions — 규칙 생성/수정(그룹당 1개, target_group_id 기준 upsert).
 pub async fn promotion_save(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
     Form(form): Form<PromotionForm>,
 ) -> Result<Redirect> {
-    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     let Some(gid) = form.target_group_id.trim().parse::<i64>().ok() else {
         return Ok(Redirect::to("/admin/promotions"));
     };
@@ -656,12 +626,10 @@ pub async fn promotion_save(
 /// POST /admin/promotions/{id}/delete
 pub async fn promotion_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Members>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     sqlx::query("DELETE FROM promotion_rules WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
@@ -672,11 +640,9 @@ pub async fn promotion_delete(
 /// POST /admin/promotions/reevaluate — 전체 회원 재평가(규칙 변경 후 소급 적용).
 pub async fn promotion_reevaluate(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Members>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Members).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM users WHERE deleted_at IS NULL")
         .fetch_all(&state.pool)
         .await?;
@@ -696,13 +662,11 @@ pub struct ManualGroupForm {
 /// POST /admin/promotions/approve — 승인 큐에서 수동 승급(관리자 확인).
 pub async fn promotion_approve(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
     Path(user_id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     grant_group(&state, &actor, user_id, form.group_id, "관리자 승인 등업").await?;
     Ok(Redirect::to("/admin/promotions"))
 }
@@ -710,13 +674,11 @@ pub async fn promotion_approve(
 /// 회원 상세에서 수동 승급. POST /admin/members/{id}/promote
 pub async fn member_promote(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     grant_group(&state, &actor, id, form.group_id, "관리자 수동 등업").await?;
     Ok(Redirect::to(&format!("/admin/members/{id}")))
 }
@@ -724,13 +686,11 @@ pub async fn member_promote(
 /// 회원 상세에서 수동 강등. POST /admin/members/{id}/demote
 pub async fn member_demote(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
     Form(form): Form<ManualGroupForm>,
 ) -> Result<Redirect> {
-    let Some(actor) = require_cap(&state, &session, Capability::Members).await? else {
-        return Ok(Redirect::to("/"));
-    };
     // 스코프 밖(상위 권한) 그룹은 강등으로 박탈할 수 없다(권한상승/사보타주 차단)
     if !actor_may_grant_group(&state, &actor, form.group_id).await? {
         return Ok(Redirect::to(&format!("/admin/members/{id}")));

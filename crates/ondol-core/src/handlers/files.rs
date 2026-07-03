@@ -12,9 +12,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
-use super::admin::require_cap;
+use crate::handlers::guard::{caps, RequireCap};
 use super::{page_context, paginate, render, ADMIN_PER_PAGE};
-use crate::domain::access::Capability;
 use crate::error::Result;
 use crate::AppState;
 
@@ -53,11 +52,9 @@ struct AttachItem {
 pub async fn page(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Boards>,
     Query(q): Query<UploadsQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let tab = match q.tab.as_deref() {
         Some("attach") => "attach",
         _ => "editor",
@@ -109,12 +106,10 @@ pub async fn page(
 /// 본문 URL은 두고 파일만 지운다 → 폴백 플레이스홀더가 처리(D-069).
 pub async fn editor_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(String,)> =
         sqlx::query_as("SELECT stored_name FROM editor_images WHERE id = $1")
             .bind(id)
@@ -136,12 +131,10 @@ pub async fn editor_delete(
 /// POST /admin/uploads/attachment/{id}/delete — 첨부 소프트 삭제(파일만 삭제, 행은 deleted_at).
 pub async fn attachment_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(String,)> =
         sqlx::query_as("SELECT stored_name FROM attachments WHERE id = $1 AND deleted_at IS NULL")
             .bind(id)

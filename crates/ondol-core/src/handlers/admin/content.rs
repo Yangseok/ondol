@@ -16,7 +16,7 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::require_cap;
+use crate::handlers::guard::{caps, RequireCap};
 
 // 목록 체크박스 일괄 삭제(단순형) — 권한 확인 → delete_many → 목록 복귀. 매크로는 admin/mod.rs.
 bulk_delete_handler!(faqs_bulk_delete, crate::entities::faqs::Entity, crate::entities::faqs::Column, Capability::Faqs, "/admin/faqs");
@@ -38,11 +38,9 @@ pub struct PageForm {
 pub async fn pages_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Pages>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) = sqlx::query_as(
@@ -79,22 +77,17 @@ pub async fn pages_list(
 }
 
 /// GET /admin/pages/new — 새 페이지 등록 폼(주소+제목 → 생성 후 내용 편집)
-pub async fn page_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn page_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Pages>) -> Result<Response> {
     let ctx = page_context(&state, &session, &Some(user)).await?;
     Ok(render(&state, "admin/page_new.html", &ctx)?.into_response())
 }
 
 pub async fn page_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Pages>,
     Form(form): Form<PageForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let slug = form.slug.trim().to_lowercase();
     let title = form.title.trim();
     if !slug.is_empty()
@@ -123,11 +116,9 @@ pub async fn page_create(
 pub async fn page_edit_form(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Pages>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Pages).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let Some(page) = pages::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/pages").into_response());
     };
@@ -138,13 +129,11 @@ pub async fn page_edit_form(
 
 pub async fn page_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Pages>,
     Path(id): Path<i64>,
     Form(form): Form<PageForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let Some(page) = pages::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/pages"));
     };
@@ -161,12 +150,10 @@ pub async fn page_edit(
 
 pub async fn page_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Pages>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Pages).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     pages::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/pages"))
 }
@@ -189,11 +176,9 @@ struct ReportRow {
 pub async fn reports_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Reports>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Reports).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM reports")
         .fetch_one(&state.pool)
         .await?;
@@ -221,12 +206,10 @@ pub async fn reports_list(
 
 pub async fn report_resolve(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Reports>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if let Some(r) = reports::Entity::find_by_id(id).one(&state.db).await? {
         let mut am: reports::ActiveModel = r.into();
         am.resolved = Set(true);
@@ -241,12 +224,10 @@ bulk_delete_handler!(reports_bulk_delete, reports::Entity, reports::Column, Capa
 /// POST /admin/reports/{id}/delete — 신고 건 단일 삭제(대상 글/댓글은 보존).
 pub async fn report_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Reports>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Reports).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     reports::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/reports"))
 }
@@ -265,11 +246,9 @@ pub struct FaqForm {
 pub async fn faqs_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Faqs>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) =
@@ -304,10 +283,7 @@ pub async fn faqs_list(
 }
 
 /// GET /admin/faqs/new — 새 FAQ 등록 폼
-pub async fn faq_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn faq_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Faqs>) -> Result<Response> {
     let ctx = page_context(&state, &session, &Some(user)).await?;
     Ok(render(&state, "admin/faq_new.html", &ctx)?.into_response())
 }
@@ -316,11 +292,9 @@ pub async fn faq_new_form(State(state): State<AppState>, session: Session) -> Re
 pub async fn faq_edit_form(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Faqs>,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Faqs).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let Some(faq) = crate::entities::faqs::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/faqs").into_response());
     };
@@ -332,13 +306,11 @@ pub async fn faq_edit_form(
 /// POST /admin/faqs/{id}/edit — FAQ 수정
 pub async fn faq_edit(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Faqs>,
     Path(id): Path<i64>,
     Form(form): Form<FaqForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let question = form.question.trim();
     let answer = form.answer.trim();
     if !question.is_empty() && !answer.is_empty() {
@@ -355,12 +327,10 @@ pub async fn faq_edit(
 
 pub async fn faq_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Faqs>,
     Form(form): Form<FaqForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let question = form.question.trim();
     let answer = form.answer.trim();
     if !question.is_empty() && !answer.is_empty() {
@@ -378,12 +348,10 @@ pub async fn faq_create(
 
 pub async fn faq_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Faqs>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Faqs).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     crate::entities::faqs::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/faqs"))
 }
@@ -409,11 +377,9 @@ pub struct AnswerForm {
 pub async fn inquiries_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Inquiries>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Inquiries).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM inquiries")
         .fetch_one(&state.pool)
         .await?;
@@ -435,13 +401,11 @@ pub async fn inquiries_list(
 
 pub async fn inquiry_answer(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Inquiries>,
     Path(id): Path<i64>,
     Form(form): Form<AnswerForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let answer = form.answer.trim();
     if let Some(inq) = crate::entities::inquiries::Entity::find_by_id(id).one(&state.db).await? {
         if !answer.is_empty() {
@@ -468,12 +432,10 @@ pub async fn inquiry_answer(
 /// POST /admin/inquiries/{id}/delete — 문의 단일 삭제.
 pub async fn inquiry_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Inquiries>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Inquiries).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     crate::entities::inquiries::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/inquiries"))
 }
@@ -494,11 +456,9 @@ pub struct PollForm {
 pub async fn polls_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Polls>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Polls).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) =
@@ -538,22 +498,17 @@ pub async fn polls_list(
 }
 
 /// GET /admin/polls/new — 새 설문 등록 폼
-pub async fn poll_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Polls).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn poll_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Polls>) -> Result<Response> {
     let ctx = page_context(&state, &session, &Some(user)).await?;
     Ok(render(&state, "admin/poll_new.html", &ctx)?.into_response())
 }
 
 pub async fn poll_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Polls>,
     Form(form): Form<PollForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let question = form.question.trim();
     let items: Vec<&str> = form.items.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if !question.is_empty() && items.len() >= 2 {
@@ -580,12 +535,10 @@ pub async fn poll_create(
 
 pub async fn poll_toggle(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Polls>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if let Some(p) = crate::entities::polls::Entity::find_by_id(id).one(&state.db).await? {
         let toggled = !p.is_active;
         let mut am: crate::entities::polls::ActiveModel = p.into();
@@ -597,12 +550,10 @@ pub async fn poll_toggle(
 
 pub async fn poll_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Polls>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Polls).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     crate::entities::polls::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/polls"))
 }
@@ -639,11 +590,9 @@ pub struct PromoListQuery {
 pub async fn promo_list(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Promo>,
     axum::extract::Query(params): axum::extract::Query<PromoListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let pq = params.pq.unwrap_or_default().trim().to_string();
     let bq = params.bq.unwrap_or_default().trim().to_string();
     let plike = format!("%{pq}%");
@@ -714,31 +663,23 @@ pub async fn promo_list(
 }
 
 /// GET /admin/promo/popup/new — 새 팝업 등록 폼
-pub async fn popup_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn popup_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Promo>) -> Result<Response> {
     let ctx = page_context(&state, &session, &Some(user)).await?;
     Ok(render(&state, "admin/popup_new.html", &ctx)?.into_response())
 }
 
 /// GET /admin/promo/banner/new — 새 배너 등록 폼
-pub async fn banner_new_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Promo).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn banner_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Promo>) -> Result<Response> {
     let ctx = page_context(&state, &session, &Some(user)).await?;
     Ok(render(&state, "admin/banner_new.html", &ctx)?.into_response())
 }
 
 pub async fn popup_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
     Form(form): Form<PopupForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let title = form.title.trim();
     if !title.is_empty() {
         crate::entities::popups::ActiveModel {
@@ -755,12 +696,10 @@ pub async fn popup_create(
 
 pub async fn popup_toggle(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if let Some(p) = crate::entities::popups::Entity::find_by_id(id).one(&state.db).await? {
         let toggled = !p.is_active;
         let mut am: crate::entities::popups::ActiveModel = p.into();
@@ -772,24 +711,20 @@ pub async fn popup_toggle(
 
 pub async fn popup_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     crate::entities::popups::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/promo"))
 }
 
 pub async fn banner_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
     Form(form): Form<BannerForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let title = form.title.trim();
     let image = form.image_url.trim();
     if !title.is_empty() && !image.is_empty() {
@@ -809,12 +744,10 @@ pub async fn banner_create(
 
 pub async fn banner_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Promo).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     crate::entities::banners::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/promo"))
 }
@@ -838,11 +771,9 @@ pub struct BulkDeleteForm {
 pub async fn posts_manage(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Boards>,
     axum::extract::Query(params): axum::extract::Query<PostsPageParams>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Boards).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     #[derive(Serialize, sqlx::FromRow)]
     struct ManageRow {
         id: i64,
@@ -896,12 +827,10 @@ pub async fn posts_manage(
 
 pub async fn posts_bulk_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Boards>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<BulkDeleteForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Boards).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     if !form.ids.is_empty() {
         // 첨부파일 디스크 정리 후 글 삭제 (댓글/첨부 행은 CASCADE)
         let files: Vec<(String,)> = sqlx::query_as(

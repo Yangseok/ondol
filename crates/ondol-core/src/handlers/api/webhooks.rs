@@ -357,7 +357,8 @@ pub async fn webhook_delete(State(state): State<AppState>, session: Session, Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{hmac_sha256_hex, is_global_ip, pkce_s256, webhook_host_port};
+    use super::super::oauth::pkce_s256;
+    use super::{hmac_sha256_hex, is_global_ip, webhook_host_port};
 
     #[test]
     fn webhook_host_port_parses() {

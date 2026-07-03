@@ -552,8 +552,7 @@ pub async fn compose_source(
 }
 
 // ── 관리자 ▸ AI 모델 관리 (D-071) — 프리셋 CRUD + 용도 배정 ──────────────
-use crate::domain::access::Capability;
-use crate::handlers::admin::require_cap;
+use crate::handlers::guard::{caps, RequireCap};
 
 /// 목록/폼 표시용 프리셋(키 자체는 노출하지 않고 설정 여부만).
 #[derive(Serialize, sqlx::FromRow)]
@@ -578,10 +577,7 @@ struct AiAssignRow {
 }
 
 /// GET /admin/ai — AI 모델 관리(프리셋 + 용도 배정).
-pub async fn ai_models_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn ai_models_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let presets = sqlx::query_as::<_, AiPresetRow>(
         "SELECT id, name, provider, model, base_url, context_window, limit_output, output_tokens,
                 (api_key_enc <> '') AS has_key
@@ -639,11 +635,9 @@ fn norm_provider(p: &str) -> &'static str {
 pub async fn ai_preset_create(
     State(state): State<AppState>,
     session: Session,
+    _: RequireCap<caps::Settings>,
     Form(form): Form<AiPresetForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let name = form.name.trim();
     if name.is_empty() {
         session.insert("ai_msg", "프리셋 이름을 입력하세요.").await?;
@@ -684,12 +678,10 @@ pub async fn ai_preset_create(
 pub async fn ai_preset_update(
     State(state): State<AppState>,
     session: Session,
+    _: RequireCap<caps::Settings>,
     Path(id): Path<i64>,
     Form(form): Form<AiPresetForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let name = form.name.trim();
     if name.is_empty() {
         session.insert("ai_msg", "프리셋 이름을 입력하세요.").await?;
@@ -741,11 +733,9 @@ pub async fn ai_preset_update(
 pub async fn ai_preset_delete(
     State(state): State<AppState>,
     session: Session,
+    _: RequireCap<caps::Settings>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     sqlx::query("DELETE FROM ai_presets WHERE id=$1").bind(id).execute(&state.pool).await?;
     session.insert("ai_msg", "프리셋을 삭제했습니다.").await?;
     Ok(Redirect::to("/admin/ai"))
@@ -763,11 +753,9 @@ pub struct AiAssignForm {
 pub async fn ai_assign(
     State(state): State<AppState>,
     session: Session,
+    _: RequireCap<caps::Settings>,
     Form(form): Form<AiAssignForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let purpose = form.purpose.trim();
     if !matches!(
         purpose,

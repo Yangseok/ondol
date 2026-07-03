@@ -25,15 +25,6 @@ pub async fn require_cap(
     }
 }
 
-/// 관리 권한을 하나라도 가진 스태프만 통과 (대시보드 등 공통 진입).
-pub(super) async fn require_staff(state: &AppState, session: &Session) -> Result<Option<CurrentUser>> {
-    let user = current_user(&state.db, session).await?;
-    match user {
-        Some(u) if u.access().is_staff() => Ok(Some(u)),
-        _ => Ok(None),
-    }
-}
-
 /// 설치된 스킨 패키지 목록 (D-066): `skins_dir` 하위에서 `templates/board.html`을 가진 디렉터리.
 /// 반환 `(id, 표시이름)` — `skin.toml`의 `name = "..."` 있으면 사용, 없으면 id.
 pub fn installed_skins(state: &AppState) -> Vec<(String, String)> {

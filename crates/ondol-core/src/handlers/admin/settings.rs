@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use crate::auth::CurrentUser;
-use crate::domain::access::Capability;
 use crate::entities::{
     site_settings,
     users,
@@ -18,7 +17,8 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use super::{require_cap, upsert_setting, installed_themes};
+use super::{upsert_setting, installed_themes};
+use crate::handlers::guard::{caps, RequireCap};
 
 #[derive(Deserialize)]
 pub struct MailForm {
@@ -94,10 +94,7 @@ pub struct SettingsForm {
     pub announce_link: String,
 }
 
-pub async fn mail_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn mail_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Mail>) -> Result<Response> {
     mail_page(&state, &session, user, "", "").await
 }
 
@@ -137,11 +134,9 @@ async fn mail_page(state: &AppState, session: &Session, user: CurrentUser, error
 pub async fn mail_send(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Mail>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<MailForm>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     if !state.mailer.is_enabled() {
         return mail_page(&state, &session, user, "SMTP가 설정되지 않았습니다. SMTP_HOST/SMTP_USER/SMTP_PASS 환경변수를 설정하세요.", "").await;
     }
@@ -192,10 +187,7 @@ struct MailTemplateView {
 }
 
 /// GET /admin/mail/templates — 시나리오별 템플릿 편집 화면.
-pub async fn mail_templates_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Mail).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn mail_templates_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Mail>) -> Result<Response> {
     let mut templates = Vec::new();
     for (scenario, label) in crate::mail::MAIL_SCENARIOS {
         let row: Option<(String, String)> =
@@ -229,12 +221,10 @@ pub struct MailTemplateForm {
 pub async fn mail_template_save(
     State(state): State<AppState>,
     session: Session,
+    _: RequireCap<caps::Mail>,
     axum::extract::Path(scenario): axum::extract::Path<String>,
     Form(form): Form<MailTemplateForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Mail).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     let known = crate::mail::MAIL_SCENARIOS.iter().any(|(s, _)| *s == scenario);
     if known && !form.subject.trim().is_empty() && !form.body.trim().is_empty() {
         sqlx::query(
@@ -254,10 +244,7 @@ pub async fn mail_template_save(
 
 // ----- 사이트 설정 (테마) -----
 
-pub async fn settings_form(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Settings).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
+pub async fn settings_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     // 설치된 테마 패키지 (id, 표시이름) — 내장 색상 테마도 패키지로 이관됨 (D-066)
     ctx.insert("themes", &installed_themes(&state));
@@ -291,12 +278,10 @@ pub async fn settings_form(State(state): State<AppState>, session: Session) -> R
 
 pub async fn settings_update(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Settings>,
     Form(form): Form<SettingsForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Settings).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     async fn upsert(state: &AppState, key: &str, value: &str) -> Result<()> {
         match site_settings::Entity::find_by_id(key.to_string()).one(&state.db).await? {
             Some(row) => {
@@ -391,11 +376,9 @@ struct WafEventRow {
 pub async fn waf_page(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Waf>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let Some(user) = require_cap(&state, &session, Capability::Waf).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM waf_events")
         .fetch_one(&state.pool)
         .await?;
@@ -426,12 +409,10 @@ pub struct WafForm {
 
 pub async fn waf_update(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Waf>,
     Form(form): Form<WafForm>,
 ) -> Result<Redirect> {
-    if require_cap(&state, &session, Capability::Waf).await?.is_none() {
-        return Ok(Redirect::to("/"));
-    }
     upsert_setting(&state, "waf_ua_block", form.waf_ua_block.trim()).await?;
     upsert_setting(&state, "waf_honeypots", form.waf_honeypots.trim()).await?;
     let rate = form.waf_rate_limit.trim().parse::<i64>().unwrap_or(0).max(0);

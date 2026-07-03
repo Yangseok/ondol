@@ -6,6 +6,7 @@ pub mod comment;
 pub mod faq;
 pub mod feed;
 pub mod files;
+pub mod guard;
 pub mod home;
 pub mod inquiry;
 pub mod message;
