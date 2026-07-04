@@ -222,3 +222,24 @@ async fn find_password_disabled_without_smtp() {
     assert_eq!(res.status(), 200);
     assert!(res.text().await.unwrap().contains("설정되지 않아"));
 }
+
+/// 소셜 로그인 (D-087): 제공자 미설정이면 버튼이 노출되지 않고, 진입/콜백은
+/// 오류 안내와 함께 로그인으로 돌려보낸다(500 아님).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_login_hidden_and_guarded_when_unconfigured() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 버튼 미노출 (테스트 하네스는 OAUTH_* 미설정)
+    let html = app.get_text("/login").await;
+    assert!(!html.contains("/auth/kakao") && !html.contains("소셜 계정으로"), "미설정 제공자 버튼 없음");
+    // 미설정 제공자 진입 → 로그인으로 안내
+    let res = app.get("/auth/kakao").await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/login?error=social_unavailable");
+    // 알 수 없는 제공자도 동일
+    let res2 = app.get("/auth/github").await;
+    assert_eq!(location(&res2), "/login?error=social_unavailable");
+    // state 없이 콜백 직행(위조) → 오류 안내
+    let res3 = app.get("/auth/kakao/callback?code=x&state=y").await;
+    assert_eq!(res3.status(), 303);
+    assert_eq!(location(&res3), "/login?error=social");
+}

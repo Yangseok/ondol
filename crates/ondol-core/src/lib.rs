@@ -582,6 +582,7 @@ fn core_router() -> Router<AppState> {
         .merge(handlers::upload::routes())
         .merge(handlers::notification::routes())
         .merge(handlers::shop::routes())
+        .merge(handlers::social::routes())
         .merge(handlers::ai::routes())
         .merge(handlers::appearance::routes())
         .merge(handlers::files::routes())

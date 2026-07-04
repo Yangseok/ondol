@@ -139,6 +139,27 @@ pub fn evaluate_login(
     Ok(LoginGrant { user_id: id, reactivated_message })
 }
 
+/// 소셜 로그인 판정 (순수, D-087). 제공자(카카오/네이버/구글)가 본인 인증을 대신하므로
+/// 비밀번호·이메일 인증 검사가 없다 — 차단만 거른다. 휴면/탈퇴 복원 규칙은 일반 로그인과 동일.
+pub fn evaluate_social_login(
+    user: Option<(i64, MemberAuthState)>,
+) -> Result<LoginGrant, LoginError> {
+    let Some((id, st)) = user else {
+        return Err(LoginError::BadCredentials);
+    };
+    if st.is_blocked {
+        return Err(LoginError::Blocked);
+    }
+    let reactivated_message = if st.is_withdrawing {
+        Some(WITHDRAW_REACTIVATED)
+    } else if st.is_dormant {
+        Some(DORMANT_REACTIVATED)
+    } else {
+        None
+    };
+    Ok(LoginGrant { user_id: id, reactivated_message })
+}
+
 // ──────────────────── 계정 관리: 프로필 수정 / 탈퇴 (D-036) ────────────────────
 
 /// 계정 관리 오류(프로필 수정·탈퇴 공통)
@@ -289,4 +310,28 @@ mod tests {
         assert_eq!(withdraw_decision(7), Withdrawal::SoftDelete);
         assert_eq!(withdraw_decision(0), Withdrawal::HardDelete);
     }
+    #[test]
+    fn social_login_skips_password_and_email_but_not_block() {
+        let st = MemberAuthState { is_blocked: false, email_verified: false, is_dormant: false, is_withdrawing: false };
+        // 이메일 미인증이어도 소셜은 통과(제공자가 본인 인증)
+        let g = evaluate_social_login(Some((7, st.clone()))).unwrap();
+        assert_eq!(g.user_id, 7);
+        assert!(g.reactivated_message.is_none());
+        // 차단은 소셜로도 우회 불가
+        let blocked = MemberAuthState { is_blocked: true, ..st };
+        assert_eq!(evaluate_social_login(Some((7, blocked))), Err(LoginError::Blocked));
+        // 연결된 회원이 없으면 자격 오류
+        assert_eq!(evaluate_social_login(None), Err(LoginError::BadCredentials));
+    }
+
+    #[test]
+    fn social_login_reactivates_dormant_and_withdrawing() {
+        let dormant = MemberAuthState { is_blocked: false, email_verified: true, is_dormant: true, is_withdrawing: false };
+        let g = evaluate_social_login(Some((1, dormant))).unwrap();
+        assert_eq!(g.reactivated_message, Some(DORMANT_REACTIVATED));
+        let withdrawing = MemberAuthState { is_blocked: false, email_verified: true, is_dormant: true, is_withdrawing: true };
+        let g2 = evaluate_social_login(Some((1, withdrawing))).unwrap();
+        assert_eq!(g2.reactivated_message, Some(WITHDRAW_REACTIVATED), "탈퇴 복원이 휴면보다 우선");
+    }
+
 }

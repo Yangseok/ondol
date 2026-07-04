@@ -4,7 +4,7 @@
 
 use std::future::Future;
 
-use crate::domain::member::{evaluate_login, LoginError, LoginGrant, MemberAuthState};
+use crate::domain::member::{evaluate_login, evaluate_social_login, LoginError, LoginGrant, MemberAuthState};
 
 /// 인증에 필요한 회원 레코드(영속 계층이 돌려줌)
 pub struct MemberAuthRecord {
@@ -22,6 +22,9 @@ pub trait MemberAuthRepository {
     /// 비밀번호 검증(bcrypt) — 인프라 책임. 해시 오류는 false로 처리한다.
     /// CPU 무거운 bcrypt는 블로킹 풀에서 수행하므로 async다(이벤트 루프 굶김 방지).
     fn verify_password(&self, password: &str, hash: &str) -> impl Future<Output = bool> + Send;
+
+    /// 소셜 로그인용 — 연결된 회원의 인증 상태 조회 (D-087).
+    fn find_state(&self, user_id: i64) -> impl Future<Output = anyhow::Result<Option<MemberAuthState>>> + Send;
 
     /// 마지막 로그인 기록 + 휴면/탈퇴 복원(+ 복원 시 안내 알림).
     fn record_login(
@@ -63,6 +66,25 @@ impl<R: MemberAuthRepository> LoginService<R> {
             Err(e) => Ok(Err(e)),
         }
     }
+    /// 소셜 로그인 (D-087) — 이미 연결된 회원을 제공자 인증만으로 로그인.
+    /// 차단·휴면/탈퇴 복원 정책은 일반 로그인과 같은 도메인 규칙을 지난다.
+    pub async fn authenticate_social(
+        &self,
+        user_id: i64,
+        ip: &str,
+    ) -> anyhow::Result<Result<LoginGrant, LoginError>> {
+        let state = self.repo.find_state(user_id).await?;
+        match evaluate_social_login(state.map(|st| (user_id, st))) {
+            Ok(grant) => {
+                self.repo
+                    .record_login(grant.user_id, ip, grant.reactivated_message)
+                    .await?;
+                Ok(Ok(grant))
+            }
+            Err(e) => Ok(Err(e)),
+        }
+    }
+
 }
 
 #[cfg(test)]
@@ -81,6 +103,9 @@ mod tests {
         }
     }
     impl MemberAuthRepository for FakeRepo {
+        async fn find_state(&self, _id: i64) -> anyhow::Result<Option<MemberAuthState>> {
+            Ok(self.record.as_ref().map(|r| r.state.clone()))
+        }
         async fn find_auth(&self, _u: &str) -> anyhow::Result<Option<MemberAuthRecord>> {
             Ok(self.record.as_ref().map(|r| MemberAuthRecord {
                 id: r.id,

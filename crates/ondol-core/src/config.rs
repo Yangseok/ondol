@@ -5,6 +5,15 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+/// 소셜 로그인 제공자 자격 (D-087). 엔드포인트/스코프는 제공자별 상수(handlers/social.rs).
+#[derive(Clone, Debug)]
+pub struct OauthProviderCfg {
+    /// kakao | naver | google
+    pub provider: String,
+    pub client_id: String,
+    pub client_secret: String,
+}
+
 #[derive(Clone)]
 pub struct Config {
     /// PostgreSQL 접속 문자열
@@ -37,6 +46,9 @@ pub struct Config {
     /// 앱 시크릿 (.env APP_SECRET) — AI API 키 등 민감정보 DB 암호화에 사용 (D-070 재설계).
     /// 비어 있으면 키 암호화 기능 비활성(로컬 모델은 키가 없어 무관).
     pub app_secret: String,
+    /// 소셜 로그인 제공자 설정 (D-087) — OAUTH_{KAKAO|NAVER|GOOGLE}_CLIENT_ID/SECRET가
+    /// 둘 다 있으면 활성. 미설정 제공자는 로그인 화면에 노출되지 않는다(뼈대 이식성, D-026).
+    pub oauth: Vec<OauthProviderCfg>,
     /// 기본 UI 언어 (.env DEFAULT_LANG, 기본 "ko") — i18n 카탈로그 조회 언어 (D-075).
     pub default_lang: String,
 }
@@ -73,6 +85,19 @@ impl Config {
             themes_dir: env_or("THEMES_DIR", "themes"),
             skins_dir: env_or("SKINS_DIR", "skins"),
             app_secret: env_or("APP_SECRET", ""),
+            oauth: ["kakao", "naver", "google"]
+                .iter()
+                .filter_map(|p| {
+                    let up = p.to_uppercase();
+                    let id = std::env::var(format!("OAUTH_{up}_CLIENT_ID")).ok()?;
+                    let secret = std::env::var(format!("OAUTH_{up}_CLIENT_SECRET")).ok()?;
+                    (!id.trim().is_empty() && !secret.trim().is_empty()).then(|| OauthProviderCfg {
+                        provider: p.to_string(),
+                        client_id: id.trim().to_string(),
+                        client_secret: secret.trim().to_string(),
+                    })
+                })
+                .collect(),
             default_lang: env_or("DEFAULT_LANG", "ko"),
         }
     }

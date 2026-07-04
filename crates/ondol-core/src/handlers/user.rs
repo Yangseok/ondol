@@ -170,7 +170,9 @@ pub(crate) fn reg_error_message(e: &crate::domain::member::RegError) -> &'static
 
 pub async fn login_form(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
     let user = current_user(&state.db, &session).await?;
-    let ctx = page_context(&state, &session, &user).await?;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    // 소셜 로그인 버튼 (D-087) — 설정된 제공자만 노출
+    ctx.insert("social_providers", &crate::handlers::social::enabled_providers(&state));
     render(&state, "login.html", &ctx)
 }
 
@@ -198,15 +200,7 @@ pub async fn login(
     match service.authenticate(form.username.trim(), &form.password, &ip).await? {
         Ok(grant) => {
             state.login_throttle.reset(&throttle_key);
-            // 비회원 장바구니 병합 (D-033) — cycle_id 전에 세션의 visitor_id를 읽어야 한다
-            crate::handlers::shop::merge_guest_cart(&state, &session, grant.user_id).await?;
-            // 세션 고정(fixation) 방지: 로그인 시 세션 id 교체
-            session.cycle_id().await?;
-            session.insert("user_id", grant.user_id).await?;
-            // 자동 등업 평가 (D-058) — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
-            if let Err(e) = crate::application::promote_member::evaluate(&state, grant.user_id).await {
-                tracing::warn!("[promotion] 평가 실패(user {}): {}", grant.user_id, e.message);
-            }
+            complete_login(&state, &session, grant.user_id).await?;
             // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
             if form.remember.is_some() {
                 session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(
@@ -228,6 +222,20 @@ pub async fn login(
             Ok(render(&state, "login.html", &ctx)?.into_response())
         }
     }
+}
+
+/// 인증 통과 후 공통 세션 확립 — 일반 로그인과 소셜 로그인(D-087)이 공유한다.
+/// 비회원 장바구니 병합(D-033) → 세션 고정 방지 cycle → user_id 기록 → 자동 등업 평가(D-058).
+pub(crate) async fn complete_login(state: &AppState, session: &Session, user_id: i64) -> Result<()> {
+    // 장바구니 병합은 cycle_id 전에 세션의 visitor_id를 읽어야 한다
+    crate::handlers::shop::merge_guest_cart(state, session, user_id).await?;
+    session.cycle_id().await?;
+    session.insert("user_id", user_id).await?;
+    // 자동 등업 평가 — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
+    if let Err(e) = crate::application::promote_member::evaluate(state, user_id).await {
+        tracing::warn!("[promotion] 평가 실패(user {}): {}", user_id, e.message);
+    }
+    Ok(())
 }
 
 /// 도메인 로그인 오류 → 사용자 안내 문구

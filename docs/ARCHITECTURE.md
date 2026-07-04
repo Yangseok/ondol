@@ -100,6 +100,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
                    실패=/login). 시그니처에서 강제 (D-080/D-084, AOP)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
     user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴
+    social.rs      소셜 로그인 (D-087) — 카카오/네이버/구글 OAuth2, /auth/{p}(+callback),
+                   키 미설정 제공자는 미노출. 계정 연결은 user_identities
     post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·
                    write(멀티파트 쓰기·수정·삭제)·attach(첨부 다운로드·삭제)·
                    actions(추천·스크랩·신고·이동·복사). 공용(HTML 정화 등)은 mod.rs

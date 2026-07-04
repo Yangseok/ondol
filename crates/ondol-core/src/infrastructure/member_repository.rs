@@ -94,6 +94,16 @@ impl MemberAuthRepository for SeaOrmMemberRepository {
         }))
     }
 
+    async fn find_state(&self, user_id: i64) -> anyhow::Result<Option<MemberAuthState>> {
+        let found = users::Entity::find_by_id(user_id).one(&self.db).await?;
+        Ok(found.map(|u| MemberAuthState {
+            is_blocked: u.is_blocked,
+            email_verified: u.email_verified,
+            is_dormant: u.is_dormant,
+            is_withdrawing: u.deleted_at.is_some(),
+        }))
+    }
+
     async fn verify_password(&self, password: &str, hash: &str) -> bool {
         crate::pwhash::verify(password, hash).await
     }

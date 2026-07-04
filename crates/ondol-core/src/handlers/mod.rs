@@ -16,6 +16,7 @@ pub mod poll;
 pub mod post;
 pub mod search;
 pub mod shop;
+pub mod social;
 pub mod studio;
 pub mod upload;
 pub mod user;
