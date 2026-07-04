@@ -977,6 +977,18 @@
 - **의도적 보류**: book/worker process_one(242줄 — 선형 파이프라인), api/public·prompts 파일 크기(응집), 2곳뿐인 SQL 중복(mail_templates 등).
 - **검증**: 각 단계 관련 통합 슬라이스 그린(promotion·rbac·api·shop·posts·comments·auth·extras·migrations·site_settings) + 단위 그린.
 
+## D-085: 3차 리팩터링 — 미들웨어 규칙 캐시 + 잔여 응집도 정리 (완료)
+
+- **날짜**: 2026-07-04
+- **핵심(성능)**: 최외곽 미들웨어 waf_guard·ip_guard가 **모든 요청에서 site_settings를 각 1회 조회**하던 것을 `security::RuleCache`(ArcSwapOption) 인프로세스 캐시로 대체. 갱신은 ①관리자 저장(설정/WAF) 시 `invalidate()` 즉시 ②TTL 60초(다중 인스턴스 D-025·직접 SQL 변경 1분 내 수렴). 실패 시 이전 스냅샷 유지(없으면 빈 규칙 fail-open). D-074 "실측된 핫 경로에만 캐시" 기준의 **첫 적용** — 쓰기 지점 2곳뿐이라 D-074가 우려한 무효화 결합이 없음. **효과(release·글 2만·c=50)**: sitemap 522→765rps(+47%), 목록 390→480(+23%), 검색 395→477(+21%). page_context류 캐시는 여전히 보류(홈은 자체 쿼리 지배로 캐시 무관 확인).
+- **구조 정리**:
+  - `spawn_periodic` 헬퍼 — run()의 워커 4개(interval 루프 골격 복사) 한 줄 선언화.
+  - 글 보기 `view()` 235줄 → 단계 헬퍼 5개(bump_hit/load_comments/my_interactions/insert_blog_nav/insert_seo).
+  - `handlers/ai.rs` 865줄 → `ai/{assist,compose,models}` (D-064/D-071 관심사 분리).
+  - `security.rs` 466줄 → `security/{csrf,captcha,ip,throttle,rules,waf}` (관심사 6개 분리).
+- **주의(파생 사이트)**: 보안 규칙(waf_*·banned_ips·admin_ips)을 앱 밖에서 직접 SQL로 바꾸면 반영까지 최대 60초. 즉시 반영이 필요하면 `state.rules_cache.invalidate()` 호출(테스트 하네스 set_setting이 예시).
+- **검증**: 각 단계 관련 슬라이스 + 심볼 전수 대조(ai/security 분할) 그린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

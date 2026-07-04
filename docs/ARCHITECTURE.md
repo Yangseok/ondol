@@ -76,8 +76,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
-  security.rs      CSRF·IP가드·캡차 + WAF(waf_guard/RateLimiter, D-040) 미들웨어 (D-016/D-021)
-                   + LoginThrottle((IP,아이디)별 로그인 실패 잠금, D-059)
+  security/        보안 (D-085 분해) — csrf(D-016)·captcha(D-021)·ip(XFF 복원+차단)·
+                   throttle(레이트리밋 D-040+로그인 잠금 D-059)·rules(**규칙 캐시 D-085** —
+                   waf/ip 규칙을 요청마다 DB 조회하지 않음, 관리자 저장 시 무효화+TTL 60s)·waf(D-040)
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
@@ -87,7 +88,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
                    + render_template(시나리오별 mail_templates 템플릿 → {{변수}} 치환, D-068)
   ai.rs            AiWriter 트레이트(PSA) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled.
                    모델 설정은 DB(ai_presets/ai_assignments) — resolve_preset(purpose)로 로드, writer_from_preset로 생성 (D-071)
-                   handlers/ai.rs: /ai/assist(task별 생성)·/compose(묶음 작성기)·/admin/ai(프리셋·배정 관리). 위젯은 static/ai-assist.js
+                   handlers/ai/: assist(/ai/assist task별 생성)·compose(묶음 작성기)·models(/admin/ai 프리셋·배정) (D-085 분해). 위젯은 static/ai-assist.js
   crypto.rs        민감정보(AI API 키) AES-256-GCM 암호화 — .env APP_SECRET 파생 (D-071)
                    (.ai-bar data 속성 → textarea/Toast 에디터). ai_enabled는 page_context 공통 주입
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
