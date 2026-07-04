@@ -54,15 +54,8 @@ pub fn order_comment_tree(rows: Vec<CommentRow>) -> Vec<CommentRow> {
     out
 }
 
-pub async fn view(
-    State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
-    Query(params): Query<ViewParams>,
-) -> Result<Response> {
-    let user = current_user(&state.db, &session).await?;
-
-    // 조회수 중복 방지 (D-018): 세션에 본 글 목록을 기록해 새로고침으로 늘지 않게 한다
+/// 조회수 증가 — 세션에 본 글 목록을 기록해 새로고침으로 늘지 않게 한다 (D-018).
+async fn bump_hit(state: &AppState, session: &Session, id: i64) -> Result<()> {
     let mut viewed: Vec<i64> = session.get("viewed_posts").await?.unwrap_or_default();
     if !viewed.contains(&id) {
         posts::Entity::update_many()
@@ -76,45 +69,27 @@ pub async fn view(
         }
         session.insert("viewed_posts", &viewed).await?;
     }
+    Ok(())
+}
 
-    let Some(post) = fetch_detail(&state, id).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-
-    let board = boards::Entity::find_by_id(post.board_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("게시판이 없습니다"))?;
-
-    // 읽기 권한 (D-019): 부족하면 목록으로 돌려보내며 안내
-    if level_of(&user) < board.read_level && !is_board_admin(&user, &board) {
-        return Ok(Redirect::to(&format!("/board/{}?error=read", board.slug)).into_response());
-    }
-    // 비밀글 (D-020): 작성자(회원)/게시판 관리 권한자만 열람
-    let is_author = post.user_id.is_some() && user.as_ref().map(|u| u.id) == post.user_id;
-    if post.is_secret && !is_author && !is_board_admin(&user, &board) {
-        return Ok(Redirect::to(&format!("/board/{}?error=secret", board.slug)).into_response());
-    }
-    // 임시저장 글 (D-023): 작성자/관리 권한자만
-    if post.is_draft && !is_author && !is_board_admin(&user, &board) {
-        return Ok(Redirect::to(&format!("/board/{}", board.slug)).into_response());
-    }
-
-    let comments = sqlx::query_as::<_, CommentRow>(
+/// 댓글 로드 → 트리 정렬 → 비밀댓글 마스킹(D-022: 관리 권한자/글 작성자/댓글 작성자만 열람).
+async fn load_comments(
+    state: &AppState,
+    post: &PostDetail,
+    viewer_id: Option<i64>,
+    admin_view: bool,
+) -> Result<Vec<CommentRow>> {
+    let rows = sqlx::query_as::<_, CommentRow>(
         r#"SELECT c.id, c.user_id, c.parent_id, c.depth, c.content, c.likes, c.is_secret, c.created_at,
                   COALESCE(u.nickname, c.guest_name || ' (손님)') AS nickname,
                   COALESCE(u.avatar, '') AS avatar
            FROM comments c LEFT JOIN users u ON u.id = c.user_id
            WHERE c.post_id = $1 ORDER BY c.id"#,
     )
-    .bind(id)
+    .bind(post.id)
     .fetch_all(&state.pool)
     .await?;
-    let mut comments = order_comment_tree(comments);
-
-    // 비밀댓글 마스킹 (D-022): 관리 권한자/글 작성자/댓글 작성자만 내용 열람
-    let viewer_id = user.as_ref().map(|u| u.id);
-    let admin_view = is_board_admin(&user, &board);
+    let mut comments = order_comment_tree(rows);
     let post_author_view = post.user_id.is_some() && viewer_id == post.user_id;
     for c in comments.iter_mut() {
         let comment_author_view = c.user_id.is_some() && viewer_id == c.user_id;
@@ -122,6 +97,156 @@ pub async fn view(
             c.content = "🔒 비밀댓글입니다.".to_string();
         }
     }
+    Ok(comments)
+}
+
+/// 내 추천/스크랩 상태 (D-020). 비로그인은 (None, false).
+async fn my_interactions(
+    state: &AppState,
+    user: &Option<crate::auth::CurrentUser>,
+    id: i64,
+) -> Result<(Option<i64>, bool)> {
+    let Some(u) = user else { return Ok((None, false)) };
+    let vote = post_votes::Entity::find()
+        .filter(post_votes::Column::PostId.eq(id))
+        .filter(post_votes::Column::UserId.eq(u.id))
+        .one(&state.db)
+        .await?
+        .map(|v| v.value);
+    let scrapped = scraps::Entity::find()
+        .filter(scraps::Column::PostId.eq(id))
+        .filter(scraps::Column::UserId.eq(u.id))
+        .one(&state.db)
+        .await?
+        .is_some();
+    Ok((vote, scrapped))
+}
+
+/// 블로그 스킨 전용 컨텍스트 (D-037): 이전/다음 글 + 태그를 공유하는 관련 글.
+async fn insert_blog_nav(
+    state: &AppState,
+    ctx: &mut tera::Context,
+    board_id: i64,
+    id: i64,
+) -> Result<()> {
+    #[derive(Serialize, sqlx::FromRow)]
+    struct NavPost {
+        id: i64,
+        title: String,
+    }
+    // 같은 게시판의 발행글 기준 이전(더 오래된)/다음(더 최신) 글
+    let prev: Option<NavPost> = sqlx::query_as(
+        "SELECT id, title FROM posts WHERE board_id = $1 AND id < $2 AND NOT is_draft AND NOT is_notice ORDER BY id DESC LIMIT 1",
+    )
+    .bind(board_id)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let next: Option<NavPost> = sqlx::query_as(
+        "SELECT id, title FROM posts WHERE board_id = $1 AND id > $2 AND NOT is_draft AND NOT is_notice ORDER BY id ASC LIMIT 1",
+    )
+    .bind(board_id)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    ctx.insert("prev_post", &prev);
+    ctx.insert("next_post", &next);
+
+    // 관련 글: 태그를 공유하는 같은 게시판의 다른 글(없으면 같은 카테고리)
+    #[derive(Serialize, sqlx::FromRow)]
+    struct RelatedPost {
+        id: i64,
+        title: String,
+        cover_image: String,
+        created_at: DateTime<Utc>,
+    }
+    let related: Vec<RelatedPost> = sqlx::query_as(
+        r#"SELECT DISTINCT p.id, p.title, p.cover_image, p.created_at
+           FROM posts p JOIN post_tags pt ON pt.post_id = p.id
+           WHERE p.board_id = $1 AND p.id <> $2 AND NOT p.is_draft AND NOT p.is_secret
+             AND pt.tag IN (SELECT tag FROM post_tags WHERE post_id = $2)
+           ORDER BY p.id DESC LIMIT 4"#,
+    )
+    .bind(board_id)
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    ctx.insert("related", &related);
+    Ok(())
+}
+
+/// SEO 컨텍스트 (D-041): OG/Twitter 공용 메타 + Article/BreadcrumbList JSON-LD.
+fn insert_seo(ctx: &mut tera::Context, site_url: &str, post: &PostDetail, board: &boards::Model) {
+    let canonical = format!("{}/post/{}", site_url, post.id);
+    let og_image = crate::seo::abs_url(site_url, &post.cover_image);
+    ctx.insert("og_title", &post.title);
+    ctx.insert("og_desc", &post.summary);
+    ctx.insert("og_type", "article");
+    ctx.insert("og_url", &canonical);
+    ctx.insert("og_image", &og_image);
+
+    let mut article = serde_json::json!({
+        "@type": "Article",
+        "headline": post.title,
+        "url": canonical,
+        "mainEntityOfPage": canonical,
+        "datePublished": post.created_at.to_rfc3339(),
+        "author": { "@type": "Person", "name": post.nickname },
+    });
+    if !post.summary.is_empty() {
+        article["description"] = post.summary.clone().into();
+    }
+    if !og_image.is_empty() {
+        article["image"] = og_image.clone().into();
+    }
+    if let Some(u) = post.updated_at {
+        article["dateModified"] = u.to_rfc3339().into();
+    }
+    let breadcrumb = serde_json::json!({
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            { "@type": "ListItem", "position": 1, "name": board.name,
+              "item": format!("{}/board/{}", site_url, board.slug) },
+            { "@type": "ListItem", "position": 2, "name": post.title, "item": canonical },
+        ],
+    });
+    let graph = serde_json::json!({ "@context": "https://schema.org", "@graph": [article, breadcrumb] });
+    ctx.insert("jsonld", &crate::seo::ld_json(&graph));
+}
+
+/// 글 보기 — 접근 규칙(읽기 레벨·비밀글·임시저장)을 거른 뒤 화면 조각을 헬퍼로 조립한다.
+pub async fn view(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Query(params): Query<ViewParams>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    bump_hit(&state, &session, id).await?;
+
+    let Some(post) = fetch_detail(&state, id).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let board = boards::Entity::find_by_id(post.board_id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("게시판이 없습니다"))?;
+
+    // ── 접근 규칙: 읽기 레벨(D-019) · 비밀글(D-020) · 임시저장(D-023) ──
+    let admin_view = is_board_admin(&user, &board);
+    let is_author = post.user_id.is_some() && user.as_ref().map(|u| u.id) == post.user_id;
+    if level_of(&user) < board.read_level && !admin_view {
+        return Ok(Redirect::to(&format!("/board/{}?error=read", board.slug)).into_response());
+    }
+    if post.is_secret && !is_author && !admin_view {
+        return Ok(Redirect::to(&format!("/board/{}?error=secret", board.slug)).into_response());
+    }
+    if post.is_draft && !is_author && !admin_view {
+        return Ok(Redirect::to(&format!("/board/{}", board.slug)).into_response());
+    }
+
+    let viewer_id = user.as_ref().map(|u| u.id);
+    let comments = load_comments(&state, &post, viewer_id, admin_view).await?;
 
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(id))
@@ -135,37 +260,16 @@ pub async fn view(
         .and_then(|rid| comments.iter().find(|c| c.id == rid))
         .map(|c| (c.id, c.nickname.clone()));
 
-    let can_edit = match &user {
-        Some(u) => post.user_id == Some(u.id) || is_board_admin(&user, &board),
-        None => false,
-    };
+    let can_edit = user.is_some() && (is_author || admin_view);
     // 댓글 권한 (D-019): 회원이면서 comment_level 이상
-    let can_comment = user.is_some()
-        && (level_of(&user) >= board.comment_level || is_board_admin(&user, &board));
+    let can_comment = user.is_some() && (level_of(&user) >= board.comment_level || admin_view);
     // 다운로드 권한: 템플릿에서 안내용으로 사용
-    let can_download = level_of(&user) >= board.download_level || is_board_admin(&user, &board);
+    let can_download = level_of(&user) >= board.download_level || admin_view;
 
-    // 내 추천/스크랩 상태 (D-020)
-    let (my_vote, scrapped) = match &user {
-        Some(u) => (
-            post_votes::Entity::find()
-                .filter(post_votes::Column::PostId.eq(id))
-                .filter(post_votes::Column::UserId.eq(u.id))
-                .one(&state.db)
-                .await?
-                .map(|v| v.value),
-            scraps::Entity::find()
-                .filter(scraps::Column::PostId.eq(id))
-                .filter(scraps::Column::UserId.eq(u.id))
-                .one(&state.db)
-                .await?
-                .is_some(),
-        ),
-        None => (None, false),
-    };
+    let (my_vote, scrapped) = my_interactions(&state, &user, id).await?;
 
     // 글 이동 (D-022): 관리 권한자에게 게시판 목록 제공
-    let move_boards = if is_board_admin(&user, &board) {
+    let move_boards = if admin_view {
         boards::Entity::find()
             .order_by_asc(boards::Column::Id)
             .all(&state.db)
@@ -197,7 +301,7 @@ pub async fn view(
         ctx.insert("reply_nick", &rnick);
     }
 
-    // 블로그 스킨 (D-037): 태그 · 이전/다음 글 · 관련 글 · OG 메타
+    // 블로그 스킨 (D-037): 태그 · 이전/다음 글 · 관련 글
     let tags: Vec<String> = sqlx::query_scalar("SELECT tag FROM post_tags WHERE post_id = $1 ORDER BY tag")
         .bind(id)
         .fetch_all(&state.pool)
@@ -205,87 +309,9 @@ pub async fn view(
     ctx.insert("tags", &tags);
     ctx.insert("site_url", &state.config.site_url);
     if board.skin == "blog" {
-        #[derive(Serialize, sqlx::FromRow)]
-        struct NavPost {
-            id: i64,
-            title: String,
-        }
-        // 같은 게시판의 발행글 기준 이전(더 오래된)/다음(더 최신) 글
-        let prev: Option<NavPost> = sqlx::query_as(
-            "SELECT id, title FROM posts WHERE board_id = $1 AND id < $2 AND NOT is_draft AND NOT is_notice ORDER BY id DESC LIMIT 1",
-        )
-        .bind(board.id)
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?;
-        let next: Option<NavPost> = sqlx::query_as(
-            "SELECT id, title FROM posts WHERE board_id = $1 AND id > $2 AND NOT is_draft AND NOT is_notice ORDER BY id ASC LIMIT 1",
-        )
-        .bind(board.id)
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await?;
-        ctx.insert("prev_post", &prev);
-        ctx.insert("next_post", &next);
-
-        // 관련 글: 태그를 공유하는 같은 게시판의 다른 글(없으면 같은 카테고리)
-        #[derive(Serialize, sqlx::FromRow)]
-        struct RelatedPost {
-            id: i64,
-            title: String,
-            cover_image: String,
-            created_at: DateTime<Utc>,
-        }
-        let related: Vec<RelatedPost> = sqlx::query_as(
-            r#"SELECT DISTINCT p.id, p.title, p.cover_image, p.created_at
-               FROM posts p JOIN post_tags pt ON pt.post_id = p.id
-               WHERE p.board_id = $1 AND p.id <> $2 AND NOT p.is_draft AND NOT p.is_secret
-                 AND pt.tag IN (SELECT tag FROM post_tags WHERE post_id = $2)
-               ORDER BY p.id DESC LIMIT 4"#,
-        )
-        .bind(board.id)
-        .bind(id)
-        .fetch_all(&state.pool)
-        .await?;
-        ctx.insert("related", &related);
+        insert_blog_nav(&state, &mut ctx, board.id, id).await?;
     }
 
-    // SEO (D-041): OG/Twitter 공용 메타 + Article/BreadcrumbList JSON-LD
-    let canonical = format!("{}/post/{}", state.config.site_url, post.id);
-    let og_image = crate::seo::abs_url(&state.config.site_url, &post.cover_image);
-    ctx.insert("og_title", &post.title);
-    ctx.insert("og_desc", &post.summary);
-    ctx.insert("og_type", "article");
-    ctx.insert("og_url", &canonical);
-    ctx.insert("og_image", &og_image);
-
-    let mut article = serde_json::json!({
-        "@type": "Article",
-        "headline": post.title,
-        "url": canonical,
-        "mainEntityOfPage": canonical,
-        "datePublished": post.created_at.to_rfc3339(),
-        "author": { "@type": "Person", "name": post.nickname },
-    });
-    if !post.summary.is_empty() {
-        article["description"] = post.summary.clone().into();
-    }
-    if !og_image.is_empty() {
-        article["image"] = og_image.clone().into();
-    }
-    if let Some(u) = post.updated_at {
-        article["dateModified"] = u.to_rfc3339().into();
-    }
-    let breadcrumb = serde_json::json!({
-        "@type": "BreadcrumbList",
-        "itemListElement": [
-            { "@type": "ListItem", "position": 1, "name": board.name,
-              "item": format!("{}/board/{}", state.config.site_url, board.slug) },
-            { "@type": "ListItem", "position": 2, "name": post.title, "item": canonical },
-        ],
-    });
-    let graph = serde_json::json!({ "@context": "https://schema.org", "@graph": [article, breadcrumb] });
-    ctx.insert("jsonld", &crate::seo::ld_json(&graph));
-
+    insert_seo(&mut ctx, &state.config.site_url, &post, &board);
     Ok(render(&state, "post_view.html", &ctx)?.into_response())
 }
