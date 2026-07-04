@@ -964,6 +964,19 @@
 - **효과(재측정)**: `/search` **75→395rps(5.3배), p50 639→126ms, 단건 117→22ms**. 다른 경로는 특정 나쁜 쿼리 없이 DB 풀(기본 10) 대기가 지배 — 인스턴스/풀 증설로 선형 확장되는 정상 패턴.
 - **캐시 보류 확정**: 실측 결과 page_context(메뉴/설정)류는 병목이 아님 → D-074의 인프로세스 캐시(무효화 결합 리스크)는 도입하지 않는다. 추후 트래픽 실측에서 핫 경로가 확인되면 그 경로에만.
 
+## D-084: 2차 리팩터링 — 도메인 규칙 단일 경로화 + 잔여 구조 정리 (완료)
+
+- **날짜**: 2026-07-04
+- **배경**: D-080 캠페인 후 재감사. 크기 부채보다 **같은 도메인 행위가 두 벌로 구현된 정합성 위험**이 상위로 확인됨.
+- **실행 내역**:
+  1. **API 주문 → PlaceOrderService 재배선**: api create_order의 자체 재고차감/INSERT/배송비를 제거하고 `place_lines` 유스케이스 + 리포지토리 `place_tx` 공유 트랜잭션으로 통일. API 핸들러엔 읽기 전용 사전 검증과 전송 관심사만 잔류.
+  2. **수동 등업/강등 → promote_member 통합**: user_groups+promotion_history+알림 쓰기 묶음을 `apply_grant`(공유)/`grant_manual`/`revoke_manual`로 단일화. 권한상승 차단은 표현 계층 유지.
+  3. **post.rs 갓 파일 분해**: 1,477줄 → `post/{list,view,write,attach,actions}` (마지막 갓 파일. attachments는 엔티티명 충돌로 attach).
+  4. **Member 추출기**: 로그인 필수 가드 22곳을 `guard::Member`(비로그인→/login)로 승격 — RequireCap(D-080 #3)과 같은 AOP 패턴. 조건 분기 속 리다이렉트(위키 레벨 게이트·비회원 허용 분기·OAuth 동의)는 로직이므로 유지.
+  5. **db::init 시드 분리**: seed() 함수로 초기화 흐름 정리.
+- **의도적 보류**: book/worker process_one(242줄 — 선형 파이프라인), api/public·prompts 파일 크기(응집), 2곳뿐인 SQL 중복(mail_templates 등).
+- **검증**: 각 단계 관련 통합 슬라이스 그린(promotion·rbac·api·shop·posts·comments·auth·extras·migrations·site_settings) + 단위 그린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

@@ -95,11 +95,13 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
                    attachments, site_settings
   handlers/        ※ 각 모듈이 자기 라우트를 pub fn routes()로 노출, core_router가 merge (D-080)
     mod.rs         page_context() / render() 공통 헬퍼
-    guard.rs       관리 권한 추출기 RequireCap<caps::X> / Staff — 시그니처에서 인가 강제 (D-080, AOP)
+    guard.rs       인증/인가 추출기 — RequireCap<caps::X>/Staff(관리, 실패=홈)·Member(로그인 필수,
+                   실패=/login). 시그니처에서 강제 (D-080/D-084, AOP)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
     user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴
-    post.rs        목록(카테고리/검색/갤러리) / 보기 / 멀티파트 쓰기·수정 /
-                   삭제, 첨부 다운로드·삭제, 댓글 트리 정렬, HTML 정화
+    post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·
+                   write(멀티파트 쓰기·수정·삭제)·attach(첨부 다운로드·삭제)·
+                   actions(추천·스크랩·신고·이동·복사). 공용(HTML 정화 등)은 mod.rs
     comment.rs     댓글/대댓글 작성(+알림·포인트), 삭제
     notification.rs 알림 목록 / 읽음+이동 / 모두 읽음
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
