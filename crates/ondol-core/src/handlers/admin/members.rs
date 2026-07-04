@@ -691,50 +691,18 @@ pub async fn member_demote(
     if !actor_may_grant_group(&state, &actor, form.group_id).await? {
         return Ok(Redirect::to(&format!("/admin/members/{id}")));
     }
-    // 시스템 그룹이라도 회원에서 제거는 허용(그룹 자체 삭제와 다름)
-    sqlx::query("DELETE FROM user_groups WHERE user_id = $1 AND group_id = $2")
-        .bind(id)
-        .bind(form.group_id)
-        .execute(&state.pool)
-        .await?;
-    sqlx::query("INSERT INTO promotion_history (user_id, group_id, kind, note) VALUES ($1, $2, 'demote', '관리자 수동 강등')")
-        .bind(id)
-        .bind(form.group_id)
-        .execute(&state.pool)
-        .await?;
+    // 시스템 그룹이라도 회원에서 제거는 허용(그룹 자체 삭제와 다름) — 기록 규칙은 유스케이스에
+    crate::application::promote_member::revoke_manual(&state, id, form.group_id).await?;
     Ok(Redirect::to(&format!("/admin/members/{id}")))
 }
 
-/// 수동 그룹 부여 공통: user_groups INSERT + history(manual) + 알림.
-/// 권한상승 차단: 액터가 부여 가능한 그룹만 허용.
+/// 수동 그룹 부여: 권한상승 차단(표현 계층 책임)만 하고, 기록 규칙(user_groups +
+/// history + 알림)은 자동 등업과 공유하는 유스케이스에 위임한다 (D-084 규칙 단일화).
 async fn grant_group(state: &AppState, actor: &CurrentUser, user_id: i64, group_id: i64, note: &str) -> Result<()> {
     if !actor_may_grant_group(state, actor, group_id).await? {
         return Ok(());
     }
-    let name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM member_groups WHERE id = $1")
-            .bind(group_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some(name) = name else {
-        return Ok(());
-    };
-    sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(user_id)
-        .bind(group_id)
-        .execute(&state.pool)
-        .await?;
-    sqlx::query("INSERT INTO promotion_history (user_id, group_id, kind, note) VALUES ($1, $2, 'manual', $3)")
-        .bind(user_id)
-        .bind(group_id)
-        .bind(note)
-        .execute(&state.pool)
-        .await?;
-    sqlx::query("INSERT INTO notifications (user_id, message, post_id, is_read) VALUES ($1, $2, NULL, false)")
-        .bind(user_id)
-        .bind(format!("'{}' 등급으로 등업되었습니다.", name))
-        .execute(&state.pool)
-        .await?;
+    crate::application::promote_member::grant_manual(state, user_id, group_id, note).await?;
     Ok(())
 }
 

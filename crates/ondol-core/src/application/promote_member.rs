@@ -96,6 +96,66 @@ async fn notify(state: &AppState, user_id: i64, message: &str) -> Result<()> {
     Ok(())
 }
 
+/// 그룹 부여 쓰기 묶음(단일 경로): user_groups + promotion_history + 알림.
+/// 자동 등업(evaluate)과 관리자 수동 등업이 이 한 경로를 공유해 기록·알림 형식이 갈라지지 않는다.
+async fn apply_grant(
+    state: &AppState,
+    user_id: i64,
+    group_id: i64,
+    kind: &str,
+    note: &str,
+    message: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(user_id)
+        .bind(group_id)
+        .execute(&state.pool)
+        .await?;
+    sqlx::query("INSERT INTO promotion_history (user_id, group_id, kind, note) VALUES ($1, $2, $3, $4)")
+        .bind(user_id)
+        .bind(group_id)
+        .bind(kind)
+        .bind(note)
+        .execute(&state.pool)
+        .await?;
+    notify(state, user_id, message).await
+}
+
+/// 관리자 수동 등업/승인 (kind='manual'). 그룹이 없으면 아무것도 하지 않고 None.
+/// 권한상승 차단(액터 검사)은 표현 계층(관리자 핸들러)의 책임 — 여기는 기록 규칙만 담당.
+pub async fn grant_manual(
+    state: &AppState,
+    user_id: i64,
+    group_id: i64,
+    note: &str,
+) -> Result<Option<String>> {
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM member_groups WHERE id = $1")
+        .bind(group_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    apply_grant(state, user_id, group_id, "manual", note, &format!("'{}' 등급으로 등업되었습니다.", name))
+        .await?;
+    Ok(Some(name))
+}
+
+/// 관리자 수동 강등 — 그룹 회수 + 이력(kind='demote'). 알림은 보내지 않는다(운영 관행 유지).
+pub async fn revoke_manual(state: &AppState, user_id: i64, group_id: i64) -> Result<()> {
+    sqlx::query("DELETE FROM user_groups WHERE user_id = $1 AND group_id = $2")
+        .bind(user_id)
+        .bind(group_id)
+        .execute(&state.pool)
+        .await?;
+    sqlx::query("INSERT INTO promotion_history (user_id, group_id, kind, note) VALUES ($1, $2, 'demote', '관리자 수동 강등')")
+        .bind(user_id)
+        .bind(group_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(())
+}
+
 /// 등업 판정 단일 진입점. 트리거(글/댓글 작성·로그인·재평가)에서 호출한다.
 /// 승급이 일어났으면 새 그룹 이름을 돌려준다(없으면 None). 강등도 여기서 처리.
 pub async fn evaluate(state: &AppState, user_id: i64) -> Result<Option<String>> {
@@ -113,23 +173,16 @@ pub async fn evaluate(state: &AppState, user_id: i64) -> Result<Option<String>> 
             .find(|r| r.rule.target_group_id == best.target_group_id)
             .map(|r| r.group_name.clone())
             .unwrap_or_default();
-        // user_groups 부여 + 이력 + 알림 + (설정 시) 축하 포인트
-        sqlx::query(
-            "INSERT INTO user_groups (user_id, group_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        // user_groups 부여 + 이력 + 알림(공유 경로) + (설정 시) 축하 포인트
+        apply_grant(
+            state,
+            user_id,
+            best.target_group_id,
+            "auto",
+            &format!("자동 등업: {}", name),
+            &format!("축하합니다! '{}' 등급으로 등업되었습니다.", name),
         )
-        .bind(user_id)
-        .bind(best.target_group_id)
-        .execute(&state.pool)
         .await?;
-        sqlx::query(
-            "INSERT INTO promotion_history (user_id, group_id, kind, note) VALUES ($1, $2, 'auto', $3)",
-        )
-        .bind(user_id)
-        .bind(best.target_group_id)
-        .bind(format!("자동 등업: {}", name))
-        .execute(&state.pool)
-        .await?;
-        notify(state, user_id, &format!("축하합니다! '{}' 등급으로 등업되었습니다.", name)).await?;
         let bonus = crate::handlers::setting_value(state, "promotion_bonus_point", "0")
             .await?
             .parse::<i64>()
