@@ -16,6 +16,13 @@ use crate::AppState;
 use crate::handlers::{page_context, render};
 use crate::handlers::guard::{caps, RequireCap, Staff};
 
+/// 일별 방문자 수 — 대시보드 미니 차트와 접속자 통계 페이지가 공유한다 (D-021/D-029).
+#[derive(Serialize, sqlx::FromRow)]
+struct DayCount {
+    day: String,
+    cnt: i64,
+}
+
 pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(user): Staff) -> Result<Response> {
     let member_cnt = users::Entity::find().count(&state.db).await?;
     let board_cnt = boards::Entity::find().count(&state.db).await?;
@@ -23,11 +30,6 @@ pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(us
     let comment_cnt = comments::Entity::find().count(&state.db).await?;
 
     // 방문자 통계 (D-021)
-    #[derive(Serialize, sqlx::FromRow)]
-    struct DayCount {
-        day: String,
-        cnt: i64,
-    }
     let visitors_today: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM visitor_log WHERE visit_date = CURRENT_DATE")
             .fetch_one(&state.pool)
@@ -164,11 +166,6 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
     .collect();
 
     // 최근 30일 일별 방문자
-    #[derive(Serialize, sqlx::FromRow)]
-    struct DayCount {
-        day: String,
-        cnt: i64,
-    }
     let daily = sqlx::query_as::<_, DayCount>(
         r#"SELECT visit_date::text AS day, COUNT(*) AS cnt
            FROM visitor_log WHERE visit_date > CURRENT_DATE - 30

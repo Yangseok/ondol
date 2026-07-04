@@ -22,6 +22,14 @@ use crate::{points, AppState};
 use crate::handlers::{page_context, render};
 use crate::handlers::guard::{caps, RequireCap};
 
+/// 그룹 선택 드롭다운 옵션 — 회원 상세(그룹 배정)와 등업 규칙 화면이 공유한다.
+#[derive(Serialize, sqlx::FromRow)]
+struct GroupOpt {
+    id: i64,
+    name: String,
+    rank: i64,
+}
+
 #[derive(Serialize, sqlx::FromRow)]
 struct MemberRow {
     id: i64,
@@ -167,12 +175,6 @@ pub async fn member_detail(
         .await?;
 
     // 그룹 배정 (D-048): 전체 그룹 + 이 회원이 속한 그룹 id
-    #[derive(Serialize, sqlx::FromRow)]
-    struct GroupOpt {
-        id: i64,
-        name: String,
-        rank: i64,
-    }
     let all_groups: Vec<GroupOpt> = sqlx::query_as(
         "SELECT id, name, rank FROM member_groups ORDER BY sort_order, rank, id",
     )
@@ -518,12 +520,6 @@ pub async fn promotions_page(State(state): State<AppState>, session: Session, Re
     .await?;
 
     // 규칙이 아직 없는 그룹만 "규칙 추가" 드롭다운에 (그룹당 규칙 1개, UNIQUE)
-    #[derive(Serialize, sqlx::FromRow)]
-    struct GroupOpt {
-        id: i64,
-        name: String,
-        rank: i64,
-    }
     let group_opts: Vec<GroupOpt> = sqlx::query_as(
         r#"SELECT id, name, rank FROM member_groups
            WHERE id NOT IN (SELECT target_group_id FROM promotion_rules)
