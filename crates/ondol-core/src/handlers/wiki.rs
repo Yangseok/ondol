@@ -648,3 +648,21 @@ pub async fn reject(
 fn urlencode(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
+
+/// 위키 라우트 (공개 + 승인 큐 관리, D-038/D-047) — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/wiki", get(index))
+        .route("/wiki/new", get(new_form).post(create))
+        .route("/wiki/{title}", get(view))
+        .route("/wiki/{title}/edit", get(edit_form).post(edit))
+        .route("/wiki/{title}/history", get(history))
+        .route("/wiki/{title}/rev/{id}", get(revision))
+        .route("/wiki/{title}/revert/{id}", post(revert))
+        .route("/wiki/{title}/lock", post(toggle_lock))
+        // 위키 승인 큐 (D-047)
+        .route("/admin/wiki", get(admin_queue))
+        .route("/admin/wiki/rev/{id}/approve", post(approve))
+        .route("/admin/wiki/rev/{id}/reject", post(reject))
+}

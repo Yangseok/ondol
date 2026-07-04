@@ -316,3 +316,15 @@ pub async fn delete(
     }
     Ok(Redirect::to("/admin/appearance"))
 }
+
+/// 테마/스킨 관리 라우트 (D-066) — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/admin/appearance", get(page))
+        .route("/admin/appearance/install", post(install))
+        .route("/admin/appearance/install-url", post(install_url))
+        .route("/admin/appearance/activate", post(activate_theme))
+        .route("/admin/appearance/{kind}/{id}/export", get(export))
+        .route("/admin/appearance/{kind}/{id}/delete", post(delete))
+}

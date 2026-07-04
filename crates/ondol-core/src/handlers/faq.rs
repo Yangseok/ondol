@@ -25,3 +25,8 @@ pub async fn list(State(state): State<AppState>, session: Session) -> Result<Res
     ctx.insert("og_url", &format!("{}/faq", state.config.site_url));
     Ok(render(&state, "faq.html", &ctx)?.into_response())
 }
+
+/// FAQ 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    axum::Router::new().route("/faq", axum::routing::get(list))
+}

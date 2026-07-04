@@ -44,7 +44,7 @@ use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
 use axum::{
-    routing::{any, get, post},
+    routing::{any, get},
     Router,
 };
 use sea_orm::{Database, DatabaseConnection};
@@ -502,45 +502,15 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         }
     });
 
-    // 외부 연동 API (D-057). /api/v1/*는 require_api(Bearer 토큰) 미들웨어 안쪽,
-    // /api/oauth/token은 client_id/secret로 인증하므로 토큰 미들웨어 밖. CSRF는 경로로 면제됨.
-    let api_v1 = Router::new()
-        .route("/api/v1/boards", get(handlers::api::boards))
-        .route(
-            "/api/v1/boards/{slug}/posts",
-            get(handlers::api::board_posts).post(handlers::api::create_post),
-        )
-        .route("/api/v1/posts/{id}", get(handlers::api::post))
-        .route("/api/v1/posts/{id}/comments", post(handlers::api::create_comment))
-        .route("/api/v1/wiki/pages", get(handlers::api::wiki_pages))
-        .route("/api/v1/wiki/pages/{title}", get(handlers::api::wiki_page))
-        .route("/api/v1/shop/products", get(handlers::api::products))
-        .route("/api/v1/shop/products/{id}", get(handlers::api::product))
-        .route("/api/v1/shop/orders", post(handlers::api::create_order))
-        .route("/api/v1/shop/orders/{id}", get(handlers::api::order_view))
-        .route("/api/v1/search", get(handlers::api::search))
-        // route_layer: 미들웨어를 **매칭된 라우트에만** 적용 — 매칭 안 된 경로(fallback)는
-        // 통과시켜, /ss 같은 없는 페이지가 API 토큰 검사를 거치지 않고 404로 가게 한다.
-        .route_layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            handlers::api::require_api,
-        ));
-
-    // 헤드리스 공개 API (D-066 P3) — 토큰 없이 읽기, CORS 허용(브라우저 SPA/SSR가 직접 호출).
-    // 사이트 메타/네비/디자인 토큰/렌더 모드를 한 번에 주는 부트스트랩 엔드포인트.
-    let public_api = Router::new()
-        .route("/api/site", get(handlers::api::site))
-        .layer(tower_http::cors::CorsLayer::permissive());
-
+    // 외부 연동 API 라우트(D-057/D-066 P3)는 handlers/api/mod.rs에 정의돼 있다 (라우트 분산).
     let app = core_router()
-        .merge(public_api)
+        // 헤드리스 공개 API — 토큰 없이 읽기, CORS 허용
+        .merge(handlers::api::public_routes())
         // 사이트 전용 라우트 (D-031) — 코어와 경로가 겹치면 기동 시 패닉하므로 즉시 발견됨
         .merge(site_routes)
-        .route("/api/oauth/token", post(handlers::api::oauth_token))
-        .route("/api/oauth/revoke", post(handlers::api::oauth_revoke))
-        .route("/api/oauth/introspect", post(handlers::api::oauth_introspect))
-        .route("/api/openapi.json", get(handlers::api::openapi))
-        .merge(api_v1)
+        // OAuth2 토큰 발급/철회/검사(토큰 미들웨어 밖) + Bearer 토큰 API(/api/v1/*)
+        .merge(handlers::api::oauth_endpoints())
+        .merge(handlers::api::v1_routes(state.clone()))
         .nest_service("/static", ServeDir::new(&state.config.static_dir))
         // 업로드 파일이 없을 때(관리자가 삭제한 에디터 이미지 등): 이미지 요청이면
         // '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로 돌려준다(본문 URL 미수정·엑박 방지, D-069).
@@ -598,371 +568,35 @@ async fn uploads_placeholder(uri: axum::http::Uri) -> axum::response::Response {
         .into_response()
 }
 
-/// 뼈대가 제공하는 전체 라우트 (게시판/회원/관리자/피드 등)
+/// 뼈대가 제공하는 전체 라우트 — 각 핸들러 모듈의 `routes()`를 merge한다 (라우트 분산).
+/// 라우트 정의는 핸들러와 같은 파일에 있어 응집도가 높고, 파생 사이트가 참조하기도 쉽다.
+/// 경로가 겹치면 axum이 기동/테스트 시 패닉하므로 중복은 즉시 드러난다.
 fn core_router() -> Router<AppState> {
     Router::new()
         .route("/", get(handlers::home::index))
         // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
         .route("/health", get(handlers::health))
-        // 회원
-        .route(
-            "/register",
-            get(handlers::user::register_form).post(handlers::user::register),
-        )
-        .route(
-            "/login",
-            get(handlers::user::login_form).post(handlers::user::login),
-        )
-        .route("/logout", get(handlers::user::logout))
-        .route(
-            "/profile",
-            get(handlers::user::profile_form).post(handlers::user::profile_update),
-        )
-        .route("/profile/delete", post(handlers::user::profile_delete))
-        .route("/profile/avatar", post(handlers::user::avatar_upload))
-        .route(
-            "/find-password",
-            get(handlers::user::find_password_form).post(handlers::user::find_password),
-        )
-        .route(
-            "/reset-password",
-            get(handlers::user::reset_password_form).post(handlers::user::reset_password),
-        )
-        // 쪽지
-        .route("/messages", get(handlers::message::inbox).post(handlers::message::send))
-        .route("/messages/sent", get(handlers::message::sent))
-        .route("/messages/{id}/read", post(handlers::message::mark_read))
-        .route("/messages/{id}/delete", post(handlers::message::delete))
-        // 외부 연동 API — 개발자 셀프서비스 + 관리자 오버사이트 (D-057, 웹 페이지)
-        .route(
-            "/developer/apps",
-            get(handlers::api::developer_apps).post(handlers::api::developer_create),
-        )
-        .route("/developer/apps/{id}/delete", post(handlers::api::developer_delete))
-        .route("/developer/apps/{id}/rotate", post(handlers::api::developer_rotate))
-        .route(
-            "/developer/apps/{id}/webhooks",
-            get(handlers::api::webhooks_page).post(handlers::api::webhook_create),
-        )
-        .route("/developer/webhooks/{id}/delete", post(handlers::api::webhook_delete))
-        .route("/developer/docs", get(handlers::api::developer_docs))
-        .route("/admin/api", get(handlers::api::admin_api))
-        .route("/admin/api/{id}/approve", post(handlers::api::admin_api_approve))
-        .route("/admin/api/{id}/toggle", post(handlers::api::admin_api_toggle))
-        // OAuth2 사용자 위임 동의 화면(웹, CSRF+세션) — D-057 Phase 2
-        .route(
-            "/oauth/authorize",
-            get(handlers::api::authorize_get).post(handlers::api::authorize_post),
-        )
-        // 스크랩 / 페이지 / 통합검색 / FAQ / 문의 / 피드
-        .route("/scraps", get(handlers::post::scraps_page))
-        .route("/page/{slug}", get(handlers::page::view))
-        .route("/search", get(handlers::search::search))
-        .route("/verify-email", get(handlers::user::verify_email))
-        .route("/faq", get(handlers::faq::list))
-        .route(
-            "/inquiry",
-            get(handlers::inquiry::my_list).post(handlers::inquiry::create),
-        )
-        .route("/rss/{slug}", get(handlers::feed::rss))
-        .route("/sitemap.xml", get(handlers::feed::sitemap))
-        .route("/robots.txt", get(handlers::feed::robots))
-        .route("/drafts", get(handlers::post::drafts_page))
-        .route("/upload/editor-image", post(handlers::upload::editor_image))
-        .route("/poll/{id}/vote", post(handlers::poll::vote))
-        // 상점 (D-032)
-        .route("/shop", get(handlers::shop::list))
-        .route("/shop/item/{id}", get(handlers::shop::item))
-        .route("/shop/cart", get(handlers::shop::cart_page).post(handlers::shop::cart_add))
-        .route("/shop/cart/{id}/update", post(handlers::shop::cart_update))
-        .route("/shop/cart/{id}/delete", post(handlers::shop::cart_delete))
-        .route(
-            "/shop/checkout",
-            get(handlers::shop::checkout_form).post(handlers::shop::checkout),
-        )
-        .route("/shop/orders", get(handlers::shop::my_orders))
-        .route("/shop/order/{id}", get(handlers::shop::order_view))
-        .route("/shop/order/{id}/cancel", post(handlers::shop::order_cancel))
-        .route("/shop/item/{id}/review", post(handlers::shop::review_create))
-        .route("/shop/review/{id}/delete", post(handlers::shop::review_delete))
-        // 알림
-        .route("/notifications", get(handlers::notification::list))
-        .route("/notifications/{id}/go", get(handlers::notification::go))
-        .route("/notifications/read-all", post(handlers::notification::read_all))
-        // 게시판/게시물
-        .route("/board/{slug}", get(handlers::post::list))
-        .route("/board/{slug}/tag/{tag}", get(handlers::post::tag_list))
-        // 위키 (D-038)
-        .route("/wiki", get(handlers::wiki::index))
-        .route(
-            "/wiki/new",
-            get(handlers::wiki::new_form).post(handlers::wiki::create),
-        )
-        .route("/wiki/{title}", get(handlers::wiki::view))
-        .route(
-            "/wiki/{title}/edit",
-            get(handlers::wiki::edit_form).post(handlers::wiki::edit),
-        )
-        .route("/wiki/{title}/history", get(handlers::wiki::history))
-        .route("/wiki/{title}/rev/{id}", get(handlers::wiki::revision))
-        .route("/wiki/{title}/revert/{id}", post(handlers::wiki::revert))
-        .route("/wiki/{title}/lock", post(handlers::wiki::toggle_lock))
-        .route(
-            "/board/{slug}/write",
-            get(handlers::post::write_form).post(handlers::post::write),
-        )
-        .route("/post/{id}", get(handlers::post::view))
-        .route(
-            "/post/{id}/edit",
-            get(handlers::post::edit_form).post(handlers::post::edit),
-        )
-        .route("/post/{id}/delete", post(handlers::post::delete))
-        .route("/post/{id}/guest-delete", post(handlers::post::guest_delete))
-        .route("/post/{id}/vote", post(handlers::post::vote))
-        .route("/post/{id}/scrap", post(handlers::post::scrap_toggle))
-        .route("/post/{id}/report", post(handlers::post::report_post))
-        .route("/post/{id}/comment", post(handlers::comment::create))
-        .route("/post/{id}/move", post(handlers::post::move_post))
-        .route("/post/{id}/copy", post(handlers::post::copy_post))
-        .route("/comment/{id}/delete", post(handlers::comment::delete))
-        .route("/comment/{id}/report", post(handlers::post::report_comment))
-        .route("/comment/{id}/like", post(handlers::comment::like))
-        .route("/attachment/{id}", get(handlers::post::attachment_download))
-        .route("/attachment/{id}/delete", post(handlers::post::attachment_delete))
-        // 관리자
-        // AI 글쓰기 보조 (D-064) — 로그인 회원, CSRF·세션 계층 안
-        .route("/ai/assist", post(handlers::ai::assist))
-        .route("/admin/compose", get(handlers::ai::compose_page))
-        .route("/admin/compose/draft", post(handlers::ai::compose_draft))
-        .route("/admin/compose/search", get(handlers::ai::compose_search))
-        .route("/admin/compose/source", get(handlers::ai::compose_source))
-        .route("/admin", get(handlers::admin::dashboard))
-        .route("/admin/visitors", get(handlers::admin::visitors_page))
-        // 상점 관리 (D-032)
-        .route("/admin/shop/products/bulk-delete", post(handlers::admin::shop_products_bulk_delete))
-        .route("/admin/shop/products", get(handlers::admin::shop_products))
-        .route(
-            "/admin/shop/products/new",
-            get(handlers::admin::shop_product_new_form).post(handlers::admin::shop_product_create),
-        )
-        .route(
-            "/admin/shop/products/{id}/edit",
-            get(handlers::admin::shop_product_edit_form).post(handlers::admin::shop_product_edit),
-        )
-        .route("/admin/shop/products/{id}/delete", post(handlers::admin::shop_product_delete))
-        .route(
-            "/admin/shop/products/{id}/options",
-            post(handlers::admin::shop_option_create),
-        )
-        .route("/admin/shop/options/{id}/edit", post(handlers::admin::shop_option_edit))
-        .route("/admin/shop/options/{id}/delete", post(handlers::admin::shop_option_delete))
-        .route("/admin/shop/categories", post(handlers::admin::shop_category_create))
-        .route("/admin/shop/categories/{id}/delete", post(handlers::admin::shop_category_delete))
-        .route("/admin/shop/orders", get(handlers::admin::shop_orders))
-        .route("/admin/shop/orders/{id}/status", post(handlers::admin::shop_order_status))
-        .route("/admin/appearance", get(handlers::appearance::page))
-        .route("/admin/appearance/install", post(handlers::appearance::install))
-        .route("/admin/appearance/install-url", post(handlers::appearance::install_url))
-        .route("/admin/appearance/activate", post(handlers::appearance::activate_theme))
-        .route("/admin/appearance/{kind}/{id}/export", get(handlers::appearance::export))
-        .route("/admin/appearance/{kind}/{id}/delete", post(handlers::appearance::delete))
-        .route("/admin/boards", get(handlers::admin::boards))
-        .route("/admin/boards/bulk-delete", post(handlers::admin::boards_bulk_delete))
-        .route(
-            "/admin/boards/new",
-            get(handlers::admin::board_new_form).post(handlers::admin::board_create),
-        )
-        .route(
-            "/admin/boards/{id}/edit",
-            get(handlers::admin::board_edit_form).post(handlers::admin::board_edit),
-        )
-        .route("/admin/boards/{id}/delete", post(handlers::admin::board_delete))
-        .route(
-            "/admin/groups",
-            get(handlers::admin::groups).post(handlers::admin::group_create),
-        )
-        .route("/admin/groups/{id}/edit", post(handlers::admin::group_edit))
-        .route("/admin/groups/{id}/delete", post(handlers::admin::group_delete))
-        .route("/admin/groups/bulk-delete", post(handlers::admin::groups_bulk_delete))
-        .route(
-            "/admin/menus",
-            get(handlers::admin::menus_page).post(handlers::admin::menu_create),
-        )
-        .route("/admin/menus/{id}/edit", post(handlers::admin::menu_edit))
-        .route("/admin/menus/{id}/delete", post(handlers::admin::menu_delete))
-        .route("/admin/menus/{id}/move/{dir}", post(handlers::admin::menu_move))
-        .route("/admin/menus/bulk-delete", post(handlers::admin::menus_bulk_delete))
-        .route(
-            "/admin/members",
-            get(handlers::admin::members).post(handlers::admin::member_create),
-        )
-        .route(
-            "/admin/members/{id}",
-            get(handlers::admin::member_detail).post(handlers::admin::member_update),
-        )
-        .route("/admin/members/{id}/point", post(handlers::admin::member_point))
-        .route(
-            "/admin/members/{id}/toggle-admin",
-            post(handlers::admin::member_toggle_admin),
-        )
-        .route("/admin/members/{id}/delete", post(handlers::admin::member_delete))
-        .route("/admin/pages", get(handlers::admin::pages_list))
-        .route(
-            "/admin/pages/new",
-            get(handlers::admin::page_new_form).post(handlers::admin::page_create),
-        )
-        .route(
-            "/admin/pages/{id}/edit",
-            get(handlers::admin::page_edit_form).post(handlers::admin::page_edit),
-        )
-        .route("/admin/pages/{id}/delete", post(handlers::admin::page_delete))
-        .route("/admin/pages/bulk-delete", post(handlers::admin::pages_bulk_delete))
-        .route("/admin/faqs", get(handlers::admin::faqs_list))
-        .route(
-            "/admin/faqs/new",
-            get(handlers::admin::faq_new_form).post(handlers::admin::faq_create),
-        )
-        .route(
-            "/admin/faqs/{id}/edit",
-            get(handlers::admin::faq_edit_form).post(handlers::admin::faq_edit),
-        )
-        .route("/admin/faqs/{id}/delete", post(handlers::admin::faq_delete))
-        .route("/admin/faqs/bulk-delete", post(handlers::admin::faqs_bulk_delete))
-        .route("/admin/polls", get(handlers::admin::polls_list))
-        .route(
-            "/admin/polls/new",
-            get(handlers::admin::poll_new_form).post(handlers::admin::poll_create),
-        )
-        .route("/admin/polls/bulk-delete", post(handlers::admin::polls_bulk_delete))
-        .route("/admin/polls/{id}/toggle", post(handlers::admin::poll_toggle))
-        .route("/admin/polls/{id}/delete", post(handlers::admin::poll_delete))
-        .route("/admin/promo", get(handlers::admin::promo_list))
-        .route(
-            "/admin/promo/popup/new",
-            get(handlers::admin::popup_new_form).post(handlers::admin::popup_create),
-        )
-        .route("/admin/promo/popup/{id}/toggle", post(handlers::admin::popup_toggle))
-        .route("/admin/promo/popup/{id}/delete", post(handlers::admin::popup_delete))
-        .route("/admin/promo/popup/bulk-delete", post(handlers::admin::popups_bulk_delete))
-        .route(
-            "/admin/promo/banner/new",
-            get(handlers::admin::banner_new_form).post(handlers::admin::banner_create),
-        )
-        .route("/admin/promo/banner/{id}/delete", post(handlers::admin::banner_delete))
-        .route("/admin/promo/banner/bulk-delete", post(handlers::admin::banners_bulk_delete))
-        .route(
-            "/admin/posts",
-            get(handlers::admin::posts_manage).post(handlers::admin::posts_bulk_delete),
-        )
-        // AI 장편 저작 스튜디오 (D-070) — 독립 도메인 /studio (Capability::Studio)
-        .route("/studio", get(handlers::studio::home).post(handlers::studio::create))
-        .route("/studio/new", get(handlers::studio::new_form))
-        .route("/studio/{id}", get(handlers::studio::dashboard))
-        .route(
-            "/studio/{id}/plan",
-            get(handlers::studio::plan).post(handlers::studio::plan_save),
-        )
-        .route("/studio/{id}/plan/draft", post(handlers::studio::plan_draft))
-        .route("/studio/{id}/report", get(handlers::studio::report_page))
-        .route("/studio/{id}/report/run", post(handlers::studio::report_run))
-        .route("/studio/{id}/bible", get(handlers::studio::bible_page))
-        .route("/studio/{id}/bible/canon/add", post(handlers::studio::canon_add))
-        .route("/studio/{id}/bible/character/add", post(handlers::studio::character_add))
-        .route("/studio/{id}/bible/lore/add", post(handlers::studio::lore_add))
-        .route("/studio/{id}/bible/beat/add", post(handlers::studio::beat_add))
-        .route("/studio/{id}/bible/{kind}/{item}/delete", post(handlers::studio::bible_delete))
-        .route("/studio/{id}/suggest", post(handlers::studio::bible_suggest))
-        .route("/studio/{id}/threads", get(handlers::studio::threads_page))
-        .route("/studio/{id}/threads/add", post(handlers::studio::thread_add))
-        .route("/studio/{id}/threads/{tid}/resolve", post(handlers::studio::thread_resolve))
-        .route("/studio/{id}/threads/{tid}/reopen", post(handlers::studio::thread_reopen))
-        .route("/studio/{id}/threads/{tid}/delete", post(handlers::studio::thread_delete))
-        .route("/studio/{id}/outline", get(handlers::studio::outline))
-        .route("/studio/{id}/outline/status", get(handlers::studio::outline_status))
-        .route("/studio/{id}/outline/ws", get(handlers::studio::outline_ws))
-        .route("/studio/{id}/outline/generate", post(handlers::studio::outline_generate))
-        .route("/studio/{id}/outline/add", post(handlers::studio::node_add))
-        .route("/studio/{id}/outline/clear", post(handlers::studio::outline_clear))
-        .route("/studio/{id}/delete", post(handlers::studio::project_delete))
-        .route("/studio/{id}/outline/node/{nid}", post(handlers::studio::node_update))
-        .route("/studio/{id}/outline/node/{nid}/delete", post(handlers::studio::node_delete))
-        .route("/studio/{id}/write/start", post(handlers::studio::write_start))
-        .route("/studio/{id}/review/start", post(handlers::studio::review_start))
-        .route("/studio/{id}/write/{action}", post(handlers::studio::write_pause))
-        .route("/studio/{id}/node/{nid}", get(handlers::studio::node_view))
-        .route("/studio/{id}/node/{nid}/panel", get(handlers::studio::node_panel))
-        .route("/studio/{id}/node/{nid}/edit", post(handlers::studio::node_edit))
-        .route("/studio/{id}/node/{nid}/regenerate", post(handlers::studio::node_regenerate))
-        .route("/studio/{id}/node/{nid}/review", post(handlers::studio::node_review))
-        .route("/studio/{id}/node/{nid}/approve", post(handlers::studio::node_approve))
-        .route("/studio/{id}/node/{nid}/revert/{rev}", post(handlers::studio::node_revert))
-        .route("/studio/{id}/node/{nid}/revision/{rev}", get(handlers::studio::node_revision))
-        // D-071: 모델 설정은 관리자 ▸ AI 모델 관리(/admin/ai)로 통합(스튜디오별 설정 폐지)
-        .route("/studio/{id}/publish", get(handlers::studio::publish))
-        .route("/studio/{id}/publish/board", post(handlers::studio::publish_board))
-        .route("/studio/{id}/publish/serial", post(handlers::studio::publish_serial))
-        .route("/studio/{id}/publish/wiki", post(handlers::studio::publish_wiki))
-        .route("/studio/{id}/export/pdf", get(handlers::studio::export_pdf))
-        .route("/studio/{id}/export/markdown", get(handlers::studio::export_markdown))
-        .route("/studio/{id}/export/print", get(handlers::studio::export_print))
-        // 업로드 파일 관리 (D-069) — 에디터 이미지/첨부 갤러리 + 삭제
-        .route("/admin/uploads", get(handlers::files::page))
-        .route("/admin/uploads/editor/{id}/delete", post(handlers::files::editor_delete))
-        .route("/admin/uploads/attachment/{id}/delete", post(handlers::files::attachment_delete))
-        .route("/admin/inquiries", get(handlers::admin::inquiries_list))
-        .route("/admin/inquiries/bulk-delete", post(handlers::admin::inquiries_bulk_delete))
-        .route("/admin/inquiries/{id}/answer", post(handlers::admin::inquiry_answer))
-        .route("/admin/inquiries/{id}/delete", post(handlers::admin::inquiry_delete))
-        .route("/admin/reports", get(handlers::admin::reports_list))
-        .route("/admin/reports/bulk-delete", post(handlers::admin::reports_bulk_delete))
-        .route("/admin/reports/{id}/resolve", post(handlers::admin::report_resolve))
-        .route("/admin/reports/{id}/delete", post(handlers::admin::report_delete))
-        // WAF 관리 (D-040): 봇 차단 규칙 편집 + 차단 로그 조회
-        .route(
-            "/admin/waf",
-            get(handlers::admin::waf_page).post(handlers::admin::waf_update),
-        )
-        // 그룹/권한 관리 (D-048)
-        .route(
-            "/admin/roles",
-            get(handlers::admin::roles_page).post(handlers::admin::role_create),
-        )
-        .route("/admin/roles/{id}/edit", post(handlers::admin::role_update))
-        .route("/admin/roles/{id}/delete", post(handlers::admin::role_delete))
-        .route("/admin/members/{id}/groups", post(handlers::admin::member_groups_update))
-        // 자동 등업 (D-058)
-        .route(
-            "/admin/promotions",
-            get(handlers::admin::promotions_page).post(handlers::admin::promotion_save),
-        )
-        .route("/admin/promotions/{id}/delete", post(handlers::admin::promotion_delete))
-        .route("/admin/promotions/reevaluate", post(handlers::admin::promotion_reevaluate))
-        .route("/admin/promotions/approve/{user_id}", post(handlers::admin::promotion_approve))
-        .route("/admin/members/{id}/promote", post(handlers::admin::member_promote))
-        .route("/admin/members/{id}/demote", post(handlers::admin::member_demote))
-        // 위키 승인 큐 (D-047)
-        .route("/admin/wiki", get(handlers::wiki::admin_queue))
-        .route("/admin/wiki/rev/{id}/approve", post(handlers::wiki::approve))
-        .route("/admin/wiki/rev/{id}/reject", post(handlers::wiki::reject))
-        .route(
-            "/admin/mail",
-            get(handlers::admin::mail_form).post(handlers::admin::mail_send),
-        )
-        .route("/admin/mail/templates", get(handlers::admin::mail_templates_page))
-        .route(
-            "/admin/mail/templates/{scenario}",
-            post(handlers::admin::mail_template_save),
-        )
-        // AI 모델 관리 (D-071) — 프리셋 CRUD + 용도 배정
-        .route("/admin/ai", get(handlers::ai::ai_models_page))
-        .route("/admin/ai/preset", post(handlers::ai::ai_preset_create))
-        .route("/admin/ai/preset/{id}", post(handlers::ai::ai_preset_update))
-        .route("/admin/ai/preset/{id}/delete", post(handlers::ai::ai_preset_delete))
-        .route("/admin/ai/assign", post(handlers::ai::ai_assign))
-        .route(
-            "/admin/settings",
-            get(handlers::admin::settings_form).post(handlers::admin::settings_update),
-        )
+        .merge(handlers::user::routes())
+        .merge(handlers::message::routes())
+        .merge(handlers::post::routes())
+        .merge(handlers::comment::routes())
+        .merge(handlers::wiki::routes())
+        .merge(handlers::page::routes())
+        .merge(handlers::search::routes())
+        .merge(handlers::faq::routes())
+        .merge(handlers::inquiry::routes())
+        .merge(handlers::feed::routes())
+        .merge(handlers::poll::routes())
+        .merge(handlers::upload::routes())
+        .merge(handlers::notification::routes())
+        .merge(handlers::shop::routes())
+        .merge(handlers::ai::routes())
+        .merge(handlers::appearance::routes())
+        .merge(handlers::files::routes())
+        .merge(handlers::studio::routes())
+        .merge(handlers::admin::routes())
+        // 외부 연동 API의 웹 화면(개발자 콘솔·관리자 오버사이트·OAuth 동의) — D-057
+        .merge(handlers::api::web_routes())
 }
 
 /// Ctrl+C(SIGINT) 또는 SIGTERM(systemd/k8s 종료 신호)을 기다린다

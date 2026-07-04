@@ -146,3 +146,13 @@ pub async fn delete(
     }
     Ok(Redirect::to("/messages"))
 }
+
+/// 쪽지 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/messages", get(inbox).post(send))
+        .route("/messages/sent", get(sent))
+        .route("/messages/{id}/read", post(mark_read))
+        .route("/messages/{id}/delete", post(delete))
+}

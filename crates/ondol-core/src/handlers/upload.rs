@@ -91,3 +91,8 @@ pub async fn editor_image(
 
     Ok(Json(serde_json::json!({ "url": format!("/uploads/{stored}") })).into_response())
 }
+
+/// 에디터 이미지 업로드 라우트 (D-027) — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    axum::Router::new().route("/upload/editor-image", axum::routing::post(editor_image))
+}

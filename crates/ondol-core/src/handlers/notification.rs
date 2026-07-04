@@ -69,3 +69,12 @@ pub async fn read_all(State(state): State<AppState>, session: Session) -> Result
         .await?;
     Ok(Redirect::to("/notifications"))
 }
+
+/// 알림 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/notifications", get(list))
+        .route("/notifications/{id}/go", get(go))
+        .route("/notifications/read-all", post(read_all))
+}

@@ -37,3 +37,8 @@ pub async fn view(
     ctx.insert("page", &page);
     Ok(render(&state, "page_view.html", &ctx)?.into_response())
 }
+
+/// 자유 페이지 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    axum::Router::new().route("/page/{slug}", axum::routing::get(view))
+}

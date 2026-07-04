@@ -152,3 +152,12 @@ pub async fn attachment_delete(
     }
     Ok(Redirect::to("/admin/uploads?tab=attach"))
 }
+
+/// 업로드 파일 관리 라우트 (D-069) — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/admin/uploads", get(page))
+        .route("/admin/uploads/editor/{id}/delete", post(editor_delete))
+        .route("/admin/uploads/attachment/{id}/delete", post(attachment_delete))
+}

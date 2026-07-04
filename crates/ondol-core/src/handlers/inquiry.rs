@@ -56,3 +56,9 @@ pub async fn create(
     }
     Ok(Redirect::to("/inquiry"))
 }
+
+/// 1:1 문의 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::get;
+    axum::Router::new().route("/inquiry", get(my_list).post(create))
+}

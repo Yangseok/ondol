@@ -846,3 +846,21 @@ mod tests {
         assert!(!user.contains("요약 모음"), "요약 전용 문구 제거됨");
     }
 }
+
+/// AI 글쓰기 보조(D-064) + AI 모델 관리(D-071) 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        // AI 글쓰기 보조 — 로그인 회원, CSRF·세션 계층 안
+        .route("/ai/assist", post(assist))
+        .route("/admin/compose", get(compose_page))
+        .route("/admin/compose/draft", post(compose_draft))
+        .route("/admin/compose/search", get(compose_search))
+        .route("/admin/compose/source", get(compose_source))
+        // AI 모델 관리 — 프리셋 CRUD + 용도 배정
+        .route("/admin/ai", get(ai_models_page))
+        .route("/admin/ai/preset", post(ai_preset_create))
+        .route("/admin/ai/preset/{id}", post(ai_preset_update))
+        .route("/admin/ai/preset/{id}/delete", post(ai_preset_delete))
+        .route("/admin/ai/assign", post(ai_assign))
+}

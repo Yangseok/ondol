@@ -835,3 +835,20 @@ pub async fn review_delete(
     }
     Ok(Redirect::to(&format!("/shop/item/{product_id}#reviews")))
 }
+
+/// 상점 라우트 (D-032) — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/shop", get(list))
+        .route("/shop/item/{id}", get(item))
+        .route("/shop/cart", get(cart_page).post(cart_add))
+        .route("/shop/cart/{id}/update", post(cart_update))
+        .route("/shop/cart/{id}/delete", post(cart_delete))
+        .route("/shop/checkout", get(checkout_form).post(checkout))
+        .route("/shop/orders", get(my_orders))
+        .route("/shop/order/{id}", get(order_view))
+        .route("/shop/order/{id}/cancel", post(order_cancel))
+        .route("/shop/item/{id}/review", post(review_create))
+        .route("/shop/review/{id}/delete", post(review_delete))
+}

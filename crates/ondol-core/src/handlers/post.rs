@@ -1459,3 +1459,27 @@ pub async fn copy_post(
     }
     Ok(Redirect::to(&format!("/post/{}", copied.id)))
 }
+
+/// 게시판/게시물 라우트 — `core_router()`가 merge한다 (라우트 분산).
+/// 댓글 신고(report_comment)는 핸들러가 이 모듈에 있어 여기서 등록한다.
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/board/{slug}", get(list))
+        .route("/board/{slug}/tag/{tag}", get(tag_list))
+        .route("/board/{slug}/write", get(write_form).post(write))
+        .route("/post/{id}", get(view))
+        .route("/post/{id}/edit", get(edit_form).post(edit))
+        .route("/post/{id}/delete", post(delete))
+        .route("/post/{id}/guest-delete", post(guest_delete))
+        .route("/post/{id}/vote", post(vote))
+        .route("/post/{id}/scrap", post(scrap_toggle))
+        .route("/post/{id}/report", post(report_post))
+        .route("/post/{id}/move", post(move_post))
+        .route("/post/{id}/copy", post(copy_post))
+        .route("/comment/{id}/report", post(report_comment))
+        .route("/attachment/{id}", get(attachment_download))
+        .route("/attachment/{id}/delete", post(attachment_delete))
+        .route("/scraps", get(scraps_page))
+        .route("/drafts", get(drafts_page))
+}

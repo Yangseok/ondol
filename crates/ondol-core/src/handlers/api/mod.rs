@@ -237,3 +237,61 @@ pub use oauth::*;
 pub use developer::*;
 pub use webhooks::*;
 
+
+// ───────────────────── 라우트 (라우트 분산 — build_app/core_router가 merge) ─────────────────────
+
+/// 웹 화면 라우트(세션·CSRF 계층 안) — 개발자 셀프서비스 콘솔 + 관리자 오버사이트 +
+/// OAuth2 사용자 위임 동의 화면 (D-057). `core_router()`가 merge한다.
+pub fn web_routes() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/developer/apps", get(developer_apps).post(developer_create))
+        .route("/developer/apps/{id}/delete", post(developer_delete))
+        .route("/developer/apps/{id}/rotate", post(developer_rotate))
+        .route("/developer/apps/{id}/webhooks", get(webhooks_page).post(webhook_create))
+        .route("/developer/webhooks/{id}/delete", post(webhook_delete))
+        .route("/developer/docs", get(developer_docs))
+        .route("/admin/api", get(admin_api))
+        .route("/admin/api/{id}/approve", post(admin_api_approve))
+        .route("/admin/api/{id}/toggle", post(admin_api_toggle))
+        .route("/oauth/authorize", get(authorize_get).post(authorize_post))
+}
+
+/// 외부 연동 API /api/v1/* (D-057) — require_api(Bearer 토큰) 미들웨어 안쪽.
+/// route_layer: 미들웨어를 **매칭된 라우트에만** 적용 — 매칭 안 된 경로(fallback)는
+/// 통과시켜, /ss 같은 없는 페이지가 API 토큰 검사를 거치지 않고 404로 가게 한다.
+pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
+    use axum::routing::{get, post as post_to};
+    axum::Router::new()
+        .route("/api/v1/boards", get(boards))
+        .route("/api/v1/boards/{slug}/posts", get(board_posts).post(create_post))
+        .route("/api/v1/posts/{id}", get(self::post))
+        .route("/api/v1/posts/{id}/comments", post_to(create_comment))
+        .route("/api/v1/wiki/pages", get(wiki_pages))
+        .route("/api/v1/wiki/pages/{title}", get(wiki_page))
+        .route("/api/v1/shop/products", get(products))
+        .route("/api/v1/shop/products/{id}", get(product))
+        .route("/api/v1/shop/orders", post_to(create_order))
+        .route("/api/v1/shop/orders/{id}", get(order_view))
+        .route("/api/v1/search", get(search))
+        .route_layer(axum::middleware::from_fn_with_state(state, require_api))
+}
+
+/// OAuth2 토큰 발급/철회/검사 + OpenAPI 명세 — client_id/secret로 인증하므로
+/// 토큰 미들웨어 밖. CSRF는 경로로 면제됨.
+pub fn oauth_endpoints() -> axum::Router<AppState> {
+    use axum::routing::{get, post as post_to};
+    axum::Router::new()
+        .route("/api/oauth/token", post_to(oauth_token))
+        .route("/api/oauth/revoke", post_to(oauth_revoke))
+        .route("/api/oauth/introspect", post_to(oauth_introspect))
+        .route("/api/openapi.json", get(openapi))
+}
+
+/// 헤드리스 공개 API (D-066 P3) — 토큰 없이 읽기, CORS 허용(브라우저 SPA/SSR가 직접 호출).
+/// 사이트 메타/네비/디자인 토큰/렌더 모드를 한 번에 주는 부트스트랩 엔드포인트.
+pub fn public_routes() -> axum::Router<AppState> {
+    axum::Router::new()
+        .route("/api/site", axum::routing::get(site))
+        .layer(tower_http::cors::CorsLayer::permissive())
+}

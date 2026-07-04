@@ -125,3 +125,8 @@ pub async fn search(
     ctx.insert("popular", &popular);
     Ok(render(&state, "search.html", &ctx)?.into_response())
 }
+
+/// 통합검색 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    axum::Router::new().route("/search", axum::routing::get(search))
+}

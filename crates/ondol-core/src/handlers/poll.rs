@@ -61,3 +61,8 @@ pub async fn vote(
     }
     Ok(Redirect::to("/"))
 }
+
+/// 설문 투표 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    axum::Router::new().route("/poll/{id}/vote", axum::routing::post(vote))
+}

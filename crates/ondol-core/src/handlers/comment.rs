@@ -192,3 +192,12 @@ pub async fn like(
     }
     Ok(Redirect::to(&format!("/post/{}#comment-{}", comment.post_id, id)))
 }
+
+/// 댓글 라우트 — `core_router()`가 merge한다 (라우트 분산).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::post;
+    axum::Router::new()
+        .route("/post/{id}/comment", post(create))
+        .route("/comment/{id}/delete", post(delete))
+        .route("/comment/{id}/like", post(like))
+}

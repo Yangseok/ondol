@@ -612,3 +612,18 @@ pub async fn verify_email(
     }
     Ok(render(&state, "login.html", &ctx)?.into_response())
 }
+
+/// 회원 라우트 — `core_router()`가 merge한다 (라우트 분산: 라우트를 핸들러와 같은 파일에).
+pub fn routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/register", get(register_form).post(register))
+        .route("/login", get(login_form).post(login))
+        .route("/logout", get(logout))
+        .route("/profile", get(profile_form).post(profile_update))
+        .route("/profile/delete", post(profile_delete))
+        .route("/profile/avatar", post(avatar_upload))
+        .route("/find-password", get(find_password_form).post(find_password))
+        .route("/reset-password", get(reset_password_form).post(reset_password))
+        .route("/verify-email", get(verify_email))
+}
