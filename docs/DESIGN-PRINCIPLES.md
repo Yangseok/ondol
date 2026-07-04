@@ -18,7 +18,7 @@ Spring 레퍼런스의 "Design Philosophy"를 그대로 가져와 뼈대 프로�
 | **모든 계층에서 선택권 제공** (Provide choice) | 특정 구현에 묶지 않고 결정을 늦춘다 | 서비스(메일/저장소 등)는 트레이트 뒤에 두고 구현체를 주입 (PSA) | 🟡 메일은 추상화 완료, 저장소는 계획 |
 | **다양한 관점 수용** (Accommodate perspectives) | 하나의 정답을 강요하지 않는 유연성 | SiteHooks·템플릿 오버레이로 파생 사이트가 자기 방식대로 확장 | ✅ |
 | **강한 하위 호환성** (Backward compatibility) | 버전 간 마이그레이션 부담 최소화 | 업스트림 머지 모델 + 태그(semver) + 멱등 부트스트랩 마이그레이션 (D-030) | ✅ |
-| **API 설계에 신경** (Care about API design) | 공개 인터페이스를 직관적이고 오래가게 | `SiteHooks`가 파생 사이트 대상 공개 API — 전부 기본 구현, 경로 충돌은 기동 패닉으로 즉시 발견 (D-031) | 🟡 변경/폐기(deprecation) 정책 미명문화 |
+| **API 설계에 신경** (Care about API design) | 공개 인터페이스를 직관적이고 오래가게 | `SiteHooks`가 파생 사이트 대상 공개 API — 전부 기본 구현, 경로 충돌은 기동 패닉으로 즉시 발견 (D-031) | ✅ 폐기 정책 명문화 (D-081, [DERIVED-SITES.md §4](DERIVED-SITES.md)) |
 | **높은 코드 품질** (High code quality) | 의미 있는 문서화, 순환 의존성 없음, 테스트 | docs/ 완결성, 크레이트 경계, 단위 14 + 기능(통합) 62(전 기능) + 작업 완료 시 자동 실행(Stop 훅) | ✅ 전 기능 테스트 |
 
 ---
@@ -81,7 +81,7 @@ Spring 위 원칙들의 이론적 근거. 변경 시 체크리스트로 쓴다.
 | 서비스/리포지토리 계층(SoC, 포트/어댑터) | ✅(로직 컨텍스트) | 상점·댓글·글·회원 핵심 유스케이스 domain/application/infrastructure 분리(D-035/D-036) |
 | PSA — 파일 저장소(`FileStore`) | ⬜ | Phase 8: 트레이트 도입 후 업로드 호출부 이관 |
 | 자동 테스트(코드 품질) + TDD | ✅ | 단위 100(도메인/유스케이스 포함) + 통합 51(전 기능) + Stop 훅 자동 실행. 도메인/유스케이스는 TDD(D-034~D-036) |
-| 공개 API 폐기(deprecation) 정책 | ⬜ | Phase 8: SiteHooks 변경 시 한 버전 유예 규칙 명문화 |
+| 공개 API 폐기(deprecation) 정책 | ✅ | D-081: `#[deprecated]` 표시 후 한 버전 유예, SiteHooks 추가는 기본 구현 필수 — [DERIVED-SITES.md §4](DERIVED-SITES.md) |
 
 > 원칙은 **점진 적용**한다. 동작하는 뼈대를 한 번에 갈아엎지 않고 컨텍스트 단위로 도입한다.
 > 완료: 예외 변환·PSA(메일)·자동 테스트(D-034), DDD 계층+TDD 상점 레퍼런스(D-035).

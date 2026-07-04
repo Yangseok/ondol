@@ -62,6 +62,21 @@ git push origin main
 - 릴리스: `git tag v0.x && git push upstream --tags` + CHANGELOG 한 줄
 - README에 **파생 사이트 목록**(사이트명 / 저장소 / 기반 버전)을 유지 — 보안 수정 시 전파 체크리스트로 사용
 
+### 공개 API 폐기(deprecation) 정책 (D-081)
+
+파생 사이트가 의존하는 **공개 API**(= `SiteHooks` 트레이트, `run()`/`build_app()` 진입점,
+`ondol_core::` 재노출 의존성, 각 핸들러 모듈의 `routes()`, `AppState` 공개 필드)를 바꿀 때는:
+
+1. **깨는 변경은 바로 하지 않는다** — 기존 시그니처를 유지한 채 새 항목을 추가하고,
+   기존 항목에는 `#[deprecated(note = "vX.Y에서 제거 예정 — 대신 ○○ 사용")]`을 단다.
+   (컴파일 경고로 파생 사이트가 머지 시점에 즉시 인지)
+2. **한 버전 유예** — deprecated 표시된 릴리스(`v0.N`)의 **다음** 릴리스(`v0.N+1`)부터 제거할 수 있다.
+   CHANGELOG에 "Deprecated"/"Removed" 항목으로 명시한다.
+3. **기본 구현 우선** — `SiteHooks`에 메서드를 추가할 때는 반드시 기본(no-op) 구현을 제공해
+   기존 파생 사이트가 수정 없이 컴파일되게 한다(지금까지의 관례를 규칙으로 승격).
+4. **불가피한 즉시 파괴**(보안 수정 등)는 CHANGELOG에 **BREAKING**으로 표기하고
+   README의 파생 사이트 목록을 따라 개별 통지한다.
+
 ## 5. 배포 — 한 서버에 여러 사이트
 
 ```

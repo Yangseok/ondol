@@ -938,6 +938,13 @@
   7. **DTO 중복 제거**: 갓 파일 분해가 파일 간 중복을 이미 해소 → 남은 실중복은 파일 내 이중 정의 2건(GroupOpt·DayCount)뿐이라 모듈 상단 단일 정의로 승격. 파일 간 동형 DTO(BoardOpt 등)는 맥락이 달라 공용화 시 결합만 생겨 **의도적으로 유지**(뷰별 DTO 컨벤션 존속).
 - **효과**: 최대 파일 3,861줄→수백 줄대, 인가·라우트가 선언적으로. 동작 변화 없음(전 단계 전체 스위트 그린).
 
+## D-081: 공개 API 폐기(deprecation) 정책 — 한 버전 유예 (명문화)
+
+- **날짜**: 2026-07-04
+- **배경**: Phase 8 잔여 과제. 파생 사이트(D-030/D-031)가 `SiteHooks`·`routes()`·재노출 의존성에 의존하므로, 뼈대의 공개 API를 깨는 변경이 머지 시 파생을 조용히 부수는 위험.
+- **결정**: ①깨는 변경은 `#[deprecated(note=...)]` 표시 후 **다음 릴리스부터 제거 가능**(한 버전 유예) ②`SiteHooks` 메서드 추가는 기본(no-op) 구현 필수 ③CHANGELOG에 Deprecated/Removed 명시 ④불가피한 즉시 파괴(보안)는 BREAKING 표기 + 파생 사이트 목록 따라 개별 통지. 전문은 [DERIVED-SITES.md §4](DERIVED-SITES.md).
+- **적용 범위(공개 API 정의)**: `SiteHooks`, `run()`/`build_app()`, `ondol_core::` 재노출, 핸들러 모듈 `routes()`, `AppState` 공개 필드.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
