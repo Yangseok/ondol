@@ -204,6 +204,7 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   padding: 10px 18px; font-size: 14px; font-weight: 500; cursor: pointer; line-height: 1.2;
+  white-space: nowrap; /* 좁은 flex 셀에서 "등급 제거"가 세로로 꺾이는 것 방지 */
   font-family: var(--font-body);
   background: var(--c-surface); color: var(--c-ink); border: 1px solid var(--c-border);
   border-radius: var(--radius-pill); transition: all .15s ease;
@@ -613,3 +614,26 @@ ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix
 .admin-top a { color: #fff; opacity: .85; }
 .admin-top a:hover { color: #fff; opacity: 1; text-decoration: none; }
 .admin-who { color: #fff; font-weight: 600; }
+
+/* ── 소셜 로그인 (D-087/D-088) — 제공자 브랜드 버튼 + 프로필 연결 목록 ── */
+.social-login { margin-top: 20px; padding-top: 4px; }
+.social-login .auth-alt { margin-bottom: 10px; }
+.btn.social-btn { font-weight: 600; }
+.social-login .social-btn + .social-btn { margin-top: 8px; }
+/* 카카오/네이버는 공식 브랜드 색(고정값 — 테마와 무관), 구글은 공식 라이트 버튼 규격 */
+.btn.social-kakao { background: #fee500; border-color: #fee500; color: #191919; }
+.btn.social-kakao:hover { background: #f2d900; border-color: #f2d900; color: #191919; }
+.btn.social-naver { background: #03c75a; border-color: #03c75a; color: #fff; }
+.btn.social-naver:hover { background: #02b351; border-color: #02b351; color: #fff; }
+.btn.social-google { background: #fff; border-color: var(--c-border); color: #3c4043; }
+.btn.social-google:hover { background: #f8f9fa; border-color: var(--c-ink); color: #3c4043; }
+
+/* 프로필 ▸ 소셜 로그인 연결 — 불릿 대신 카드 행 */
+.social-identities { list-style: none; padding: 0; margin: 12px 0 14px; }
+.social-identities li {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 16px; margin-bottom: 8px;
+  border: 1px solid var(--c-border-light); border-radius: 12px; background: var(--c-surface);
+}
+.social-identities li form { margin-left: auto; }
+.social-identities .date { color: var(--c-muted); font-size: 13px; }
