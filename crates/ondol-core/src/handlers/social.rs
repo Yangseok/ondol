@@ -9,7 +9,7 @@
 //! 계정 탈취 벡터가 되기 때문(연결은 로그인 상태에서만).
 
 use axum::extract::{Path, Query, State};
-use axum::response::Redirect;
+use axum::response::{Redirect, Response};
 use serde::Deserialize;
 use tower_sessions::Session;
 
@@ -131,6 +131,8 @@ fn parse_userinfo(provider: &str, v: &serde_json::Value) -> Option<(String, Stri
 }
 
 const SESSION_KEY: &str = "social_state";
+/// 콜백에서 받은 제공자 프로필(제공자, uid, 닉네임, 이메일) — 가입 확인 화면까지 세션에 보관.
+const PENDING_KEY: &str = "social_pending";
 
 /// GET /auth/{provider} — state 토큰을 세션에 심고 제공자 인가 화면으로.
 pub async fn start(
@@ -261,8 +263,63 @@ pub async fn callback(
         return Ok(Redirect::to("/profile?msg=social_linked"));
     }
 
-    // ③ 신규 가입 — 공개 가입과 같은 유스케이스(형식/중복 규칙 공유, D-036). 아이디는
-    //    "{제공자}_{uid}" 기반 자동 생성, 닉네임 충돌은 접미사로 최대 5회 재시도.
+    // ③ 신규 — 바로 계정을 만들지 않고 **가입 확인 화면**으로 (D-087 개선안 #1).
+    //    연결 안 한 기존 회원이 실수로 별도 계정을 만드는 것을 안내로 방지한다.
+    //    프로필은 세션에 보관(인가 코드는 1회용이라 재교환 불가) — 확인 POST에서 사용.
+    session
+        .insert(PENDING_KEY, (provider.clone(), uid, nickname, email))
+        .await?;
+    Ok(Redirect::to("/auth/confirm"))
+}
+
+/// 아이디 마스킹 — 확인 화면에서 기존 계정 존재를 알리되 노출은 최소화(앞 2자 + ***).
+fn mask_username(u: &str) -> String {
+    let head: String = u.chars().take(2).collect();
+    format!("{head}***")
+}
+
+/// GET /auth/confirm — 새 계정 생성 확인 화면 (D-087 개선안 #1·#2).
+/// 같은 이메일의 기존 계정이 있으면 "그 계정으로 로그인 후 연결"을 안내한다(자동 병합은 금지).
+pub async fn confirm_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    use axum::response::IntoResponse;
+    let Some((provider, _uid, nickname, email)) =
+        session.get::<(String, String, String, String)>(PENDING_KEY).await?
+    else {
+        return Ok(Redirect::to("/login?error=social").into_response());
+    };
+    let Some(m) = meta(&provider) else {
+        return Ok(Redirect::to("/login?error=social").into_response());
+    };
+    // 이메일이 같은 기존 계정 안내 (#2) — 로그인시켜 주지는 않는다(계정 탈취 벡터 차단)
+    let existing_masked: Option<String> = if email.trim().is_empty() {
+        None
+    } else {
+        sqlx::query_scalar::<_, String>("SELECT username FROM users WHERE email = $1 AND email <> '' LIMIT 1")
+            .bind(email.trim())
+            .fetch_optional(&state.pool)
+            .await?
+            .map(|u| mask_username(&u))
+    };
+    let user = current_user(&state.db, &session).await?;
+    let mut ctx = crate::handlers::page_context(&state, &session, &user).await?;
+    ctx.insert("provider_label", m.label);
+    ctx.insert("social_nickname", &nickname);
+    ctx.insert("social_email", &email);
+    ctx.insert("existing_masked", &existing_masked);
+    Ok(crate::handlers::render(&state, "social_confirm.html", &ctx)?.into_response())
+}
+
+/// POST /auth/confirm — 확인 후 실제 계정 생성 + 로그인.
+/// 가입은 공개 가입과 같은 유스케이스(형식/중복/포인트/그룹 규칙 공유), 닉네임 충돌은 접미사.
+pub async fn confirm_create(State(state): State<AppState>, session: Session) -> Result<Redirect> {
+    let Some((provider, uid, nickname, email)) =
+        session.remove::<(String, String, String, String)>(PENDING_KEY).await?
+    else {
+        return Ok(Redirect::to("/login?error=social"));
+    };
+    let Some(m) = meta(&provider) else {
+        return Ok(Redirect::to("/login?error=social"));
+    };
     let base_username: String = format!(
         "{}_{}",
         provider,
@@ -295,12 +352,12 @@ pub async fn callback(
             Err(crate::domain::member::RegError::Duplicate) => continue,
             Err(e) => {
                 tracing::warn!("[social] {provider} 자동 가입 실패: {e:?}");
-                return Ok(fail("social"));
+                return Ok(Redirect::to("/login?error=social"));
             }
         }
     }
     let Some(user_id) = created else {
-        return Ok(fail("social"));
+        return Ok(Redirect::to("/login?error=social"));
     };
     sqlx::query(
         "INSERT INTO user_identities (user_id, provider, provider_uid, email) VALUES ($1, $2, $3, $4)",
@@ -315,12 +372,49 @@ pub async fn callback(
     Ok(Redirect::to("/profile?msg=social_joined"))
 }
 
+/// POST /auth/{provider}/unlink — 소셜 연결 해제 (D-087 개선안 #3).
+/// 마지막 로그인 수단이면서 이메일도 없으면(복구 불가) 해제를 거부한다.
+pub async fn unlink(
+    State(state): State<AppState>,
+    _session: Session,
+    crate::handlers::guard::Member(u): crate::handlers::guard::Member,
+    Path(provider): Path<String>,
+) -> Result<Redirect> {
+    let (total,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM user_identities WHERE user_id = $1")
+            .bind(u.id)
+            .fetch_one(&state.pool)
+            .await?;
+    let (email,): (String,) = sqlx::query_as("SELECT email FROM users WHERE id = $1")
+        .bind(u.id)
+        .fetch_one(&state.pool)
+        .await?;
+    if total <= 1 && email.trim().is_empty() {
+        // 비밀번호를 모를 수 있는 소셜 계정 + 이메일 없음 → 해제하면 계정 복구 수단이 없다
+        return Ok(Redirect::to("/profile?error=social_last"));
+    }
+    sqlx::query("DELETE FROM user_identities WHERE user_id = $1 AND provider = $2")
+        .bind(u.id)
+        .bind(&provider)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to("/profile?msg=social_unlinked"))
+}
+
 /// 소셜 로그인 라우트 — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::get;
+    use axum::routing::post;
     axum::Router::new()
+        .route("/auth/confirm", get(confirm_page).post(post_confirm_alias))
         .route("/auth/{provider}", get(start))
         .route("/auth/{provider}/callback", get(callback))
+        .route("/auth/{provider}/unlink", post(unlink))
+}
+
+/// POST /auth/confirm 별칭 — get(...).post(...) 체인용.
+async fn post_confirm_alias(state: State<AppState>, session: Session) -> Result<Redirect> {
+    confirm_create(state, session).await
 }
 
 #[cfg(test)]
@@ -340,6 +434,13 @@ mod tests {
         // 스코프 없는 제공자는 scope 파라미터 자체가 없다
         let k = meta("kakao").unwrap();
         assert!(!authorize_url(&k, "c", "r", "s").contains("scope="));
+    }
+
+    #[test]
+    fn masks_username_for_hint() {
+        assert_eq!(mask_username("kakao_1234"), "ka***");
+        assert_eq!(mask_username("ab"), "ab***");
+        assert_eq!(mask_username("한글아이디"), "한글***");
     }
 
     #[test]

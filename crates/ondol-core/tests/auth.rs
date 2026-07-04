@@ -1,7 +1,7 @@
 //! 인증/회원 기능 테스트 (D-034) — 가입·로그인·로그아웃·프로필·비밀번호 찾기.
 
 mod common;
-use common::{extract_csrf, location, new_client, solve_captcha, TestApp, PW};
+use common::{extract_csrf, location, new_client, solve_captcha, uniq, TestApp, PW};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn register_succeeds_and_grants_signup_points() {
@@ -242,4 +242,67 @@ async fn social_login_hidden_and_guarded_when_unconfigured() {
     let res3 = app.get("/auth/kakao/callback?code=x&state=y").await;
     assert_eq!(res3.status(), 303);
     assert_eq!(location(&res3), "/login?error=social");
+}
+
+/// 소셜 가입 확인 화면 (D-087 #1): 대기 프로필 없이 직행하면 로그인으로 안내.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_confirm_requires_pending_profile() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let res = app.get("/auth/confirm").await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/login?error=social");
+}
+
+/// 소셜 연결 관리 (D-087 #3): 프로필에 연결 목록이 보이고 해제할 수 있다.
+/// 단, 이메일 없는 계정의 마지막 연결은 해제 불가(복구 수단 상실 방지).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_unlink_from_profile_with_last_method_guard() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await; // 이메일 없이 가입
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid) VALUES ($1, 'kakao', $2)",
+    )
+    .bind(uid)
+    .bind(format!("uid{}", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    // 프로필에 연결 목록 + 해제 버튼 노출
+    let html = app.cget_text(&u.client, "/profile").await;
+    assert!(html.contains("소셜 로그인 연결") && html.contains("kakao"), "연결 목록 표시");
+    assert!(html.contains("/auth/kakao/unlink"), "해제 버튼");
+
+    // 이메일 없는 계정의 마지막 연결 → 해제 거부
+    let res = app.post_form(&u.client, "/auth/kakao/unlink", "/profile", &[]).await;
+    assert_eq!(location(&res), "/profile?error=social_last");
+    let (left,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM user_identities WHERE user_id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, 1, "연결이 남아 있어야 함");
+
+    // 이메일을 등록하면(복구 수단 확보) 해제 가능
+    ondol_core::sqlx::query("UPDATE users SET email = $2 WHERE id = $1")
+        .bind(uid)
+        .bind(format!("s{}@example.com", uniq()))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res2 = app.post_form(&u.client, "/auth/kakao/unlink", "/profile", &[]).await;
+    assert_eq!(location(&res2), "/profile?msg=social_unlinked");
+    let (left2,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM user_identities WHERE user_id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(left2, 0, "연결 해제됨");
 }

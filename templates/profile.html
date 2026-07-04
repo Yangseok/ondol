@@ -31,6 +31,30 @@
       <button type="submit" class="btn btn-primary">수정하기</button>
     </form>
 
+    <h2>소셜 로그인 연결</h2>
+    {# D-087 #3: 연결된 소셜 계정 목록 + 해제, 설정된 제공자 중 미연결은 연결 버튼 #}
+    {% if social_identities | length > 0 %}
+    <ul class="social-identities">
+      {% for i in social_identities %}
+      <li>
+        <strong>{{ i.provider }}</strong>
+        {% if i.email %}({{ i.email }}){% endif %}
+        — {{ i.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} 연결
+        <form method="post" action="/auth/{{ i.provider }}/unlink" class="inline"
+              onsubmit="return confirm('{{ i.provider }} 연결을 해제할까요? 해제 후에는 이 소셜 계정으로 로그인할 수 없습니다.')">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">해제</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">연결된 소셜 계정이 없습니다.</p>
+    {% endif %}
+    {% for p in social_linkable %}
+    <a class="btn social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ p.1 }} 연결하기</a>
+    {% endfor %}
+
     <h2>회원 탈퇴</h2>
     <form method="post" action="/profile/delete" class="form"
           onsubmit="return confirm('탈퇴하면 작성한 글/댓글이 모두 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?');">

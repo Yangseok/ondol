@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}소셜 계정으로 가입{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<div class="auth-box">
+  <h1>{{ provider_label }} 계정으로 가입</h1>
+  <p>이 {{ provider_label }} 계정으로 로그인한 적이 없습니다. <strong>새 계정을 만들까요?</strong></p>
+  <ul>
+    <li>닉네임: <strong>{{ social_nickname | default(value="(제공자 미제공)") }}</strong></li>
+    {% if social_email %}<li>이메일: {{ social_email }}</li>{% endif %}
+  </ul>
+  {% if existing_masked %}
+  <p class="error">이 이메일로 가입된 기존 계정(<strong>{{ existing_masked }}</strong>)이 이미 있습니다.
+  그 계정의 글·포인트를 그대로 쓰려면 새로 만들지 말고, <a href="/login">기존 계정으로 로그인</a>한 뒤
+  프로필에서 {{ provider_label }} 계정을 연결하세요.</p>
+  {% else %}
+  <p class="auth-alt">이미 이 사이트 계정이 있다면 새로 만들지 말고, <a href="/login">기존 계정으로 로그인</a>한 뒤
+  프로필에서 연결하는 것을 권합니다 (포인트·글이 분리되지 않게).</p>
+  {% endif %}
+  <form method="post" action="/auth/confirm" class="form">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-primary btn-block">새 계정 만들기</button>
+  </form>
+  <p class="auth-alt"><a href="/login">돌아가기</a></p>
+</div>
+{% endblock content %}

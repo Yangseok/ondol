@@ -263,10 +263,30 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     let cu = current_user_view(&me);
     // 다음 등급까지 진행 현황 (D-058)
     let promo_progress = crate::application::promote_member::member_progress(state, me.id).await?;
+    // 소셜 로그인 연결 현황 (D-087 #3): 연결 목록 + 아직 연결 안 한 활성 제공자
+    #[derive(serde::Serialize, sqlx::FromRow)]
+    struct IdentityRow {
+        provider: String,
+        email: String,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    let identities: Vec<IdentityRow> = sqlx::query_as(
+        "SELECT provider, email, created_at FROM user_identities WHERE user_id = $1 ORDER BY id",
+    )
+    .bind(me.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let linkable: Vec<(String, &'static str)> = crate::handlers::social::enabled_providers(state)
+        .into_iter()
+        .filter(|(id, _)| !identities.iter().any(|i| &i.provider == id))
+        .collect();
+
     let mut ctx = page_context(state, session, &Some(cu)).await?;
     ctx.insert("me", &me);
     ctx.insert("point_history", &history);
     ctx.insert("promo_progress", &promo_progress);
+    ctx.insert("social_identities", &identities);
+    ctx.insert("social_linkable", &linkable);
     if !error.is_empty() {
         ctx.insert("error", error);
     }
@@ -309,10 +329,14 @@ pub async fn profile_form(
         Some("avatar_type") => "이미지 파일(jpg/jpeg/png/gif/webp)만 업로드할 수 있습니다.",
         Some("avatar_size") => "이미지가 너무 큽니다. 8MB 이하로 올려 주세요.",
         Some("avatar_none") => "업로드할 파일이 전달되지 않았습니다. 파일을 선택한 뒤 업로드를 눌러 주세요.",
+        Some("social_last") => "마지막 로그인 수단은 해제할 수 없습니다. 먼저 이메일을 등록하고 비밀번호를 설정해 주세요.",
         _ => "",
     };
     let message = match params.msg.as_deref() {
         Some("avatar") => "프로필 이미지가 등록되었습니다.",
+        Some("social_linked") => "소셜 계정이 연결되었습니다. 이제 그 계정으로도 로그인할 수 있습니다.",
+        Some("social_joined") => "소셜 계정으로 가입되었습니다. 환영합니다!",
+        Some("social_unlinked") => "소셜 계정 연결이 해제되었습니다.",
         _ => "",
     };
     profile_page(&state, &session, me, error, message).await
