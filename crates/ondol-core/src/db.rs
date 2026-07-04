@@ -96,7 +96,13 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         let _ = db.execute_unprepared(stmt).await;
     }
 
-    // 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
+    seed(db).await
+}
+
+/// 최초 기동 시드 — 관리자 계정(D-027)·기본 그룹/게시판/메뉴·약관 페이지·site_settings 기본값.
+/// 전부 멱등(비어 있을 때만/키 없을 때만 삽입)이라 재기동·다중 인스턴스 순차 기동에 안전하다.
+/// 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
+async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
         // 최초 1회만 콘솔에 출력한다 — 고정 비밀번호(admin123)가 배포본에 남는 것을 방지
