@@ -924,6 +924,20 @@
 - **검증**: `cargo build`(ondol-core/ondol) + 새 ondol DB로 전체 스위트 재실행. Cargo.lock 자동 재생성.
 - **주의**: `rboard-*` 이름의 기존 개발 볼륨/컨테이너는 폐기. 파생 사이트(있다면)는 `ondol_core::` 참조·이미지명 갱신 필요.
 
+## D-080: 구조 리팩터링 캠페인 — 갓 파일 분해·가드 추출기·라우트 분산 (완료)
+
+- **날짜**: 2026-07-03~04
+- **배경**: 코드베이스 부채 감사(2026-07-03) 결과 "구조는 건강하나 핸들러 갓 파일과 반쯤 걸친 계층이 부채". 우선순위 7개를 사용자 승인 후 순차 실행(각 단계 커밋+전체 테스트).
+- **실행 내역**:
+  1. **갓 파일 분해**: `handlers/admin.rs`(3,861줄)→`admin/{overview,structure,members,content,settings,shop}`, `handlers/api.rs`(2,180줄)→`api/{oauth,public,developer,webhooks}`, `handlers/studio.rs`(2,267줄)→`studio/{projects,outline,bible,publish,nodes}`. 공용 헬퍼는 각 mod.rs + `pub use` 재노출로 외부 참조 무변경.
+  2. **일괄 삭제 중복 제거**: 동일 골격 핸들러 9종 → `bulk_delete_handler!` 매크로(admin/mod.rs).
+  3. **가드 추출기**: `require_cap`/`require_staff` 검사·리다이렉트 107곳 → 시그니처의 `RequireCap<caps::X>`/`Staff` 추출기(handlers/guard.rs). 인가가 타입으로 강제돼 누락이 컴파일 에러로 드러남(Spring 메서드 시큐리티 대응, AOP D-034).
+  4. **DDD 경계 확정(a안)**: post/comment/member의 로직-리치 유스케이스는 이미 4계층(D-036) — 추가 이관은 보일러플레이트만 늘어 **하지 않기로 확정**. 기준을 [DDD-MIGRATION.md](DDD-MIGRATION.md) "경계 확정"에 명문화(규칙 2개+면 4계층, 아니면 직결).
+  5. **라우트 분산**: `core_router()` 240개 라우트를 각 핸들러 모듈의 `pub fn routes()`로 이동, core_router는 merge만. 라우트가 핸들러와 같은 파일에 있어 응집도↑, api의 특수 계층 라우터(v1 토큰·oauth·공개 CORS)도 `api::{v1_routes,oauth_endpoints,public_routes}`로 이동. 중복 경로는 axum이 기동/테스트 시 패닉으로 즉시 검출.
+  6. **book.rs 분할**: 2,061줄 → `book/{mod(예산·잡 적재·프리셋), worker(잡 처리·품질 게이트·RAG), prompts(프롬프트 조립·파싱 순수 함수), compile(발행 컴파일)}`. `book::*` 경로는 재노출로 유지.
+  7. **DTO 중복 제거**: 갓 파일 분해가 파일 간 중복을 이미 해소 → 남은 실중복은 파일 내 이중 정의 2건(GroupOpt·DayCount)뿐이라 모듈 상단 단일 정의로 승격. 파일 간 동형 DTO(BoardOpt 등)는 맥락이 달라 공용화 시 결합만 생겨 **의도적으로 유지**(뷰별 DTO 컨벤션 존속).
+- **효과**: 최대 파일 3,861줄→수백 줄대, 인가·라우트가 선언적으로. 동작 변화 없음(전 단계 전체 스위트 그린).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

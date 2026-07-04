@@ -58,7 +58,8 @@ sites/main/        레퍼런스 사이트 (bin "ondol") — SiteHooks 확장 예
 crates/ondol-core/  뼈대 라이브러리 (아래 src/ = crates/ondol-core/src/)
 src/
   lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립 —
-                   run()과 통합 테스트가 공유, D-034), core_router(),
+                   run()과 통합 테스트가 공유, D-034), core_router()(각 핸들러 모듈의
+                   routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
                    AppState(db/pool/tera/config/**mailer** 주입 — IoC/DI, D-034),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
                    주요 의존성 재노출(axum/sea_orm/...)
@@ -90,8 +91,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
   entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
                    board_groups, menus, notifications, point_history,
                    attachments, site_settings
-  handlers/
+  handlers/        ※ 각 모듈이 자기 라우트를 pub fn routes()로 노출, core_router가 merge (D-080)
     mod.rs         page_context() / render() 공통 헬퍼
+    guard.rs       관리 권한 추출기 RequireCap<caps::X> / Staff — 시그니처에서 인가 강제 (D-080, AOP)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
     user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴
     post.rs        목록(카테고리/검색/갤러리) / 보기 / 멀티파트 쓰기·수정 /
@@ -107,8 +109,12 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
     poll.rs        설문 투표 (/poll/{id}/vote)
     shop.rs        상점 (D-032): 상품 목록/상세, 장바구니(비회원 가능), 무통장 주문
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
-    admin.rs       대시보드, 게시판 CRUD+수정, 그룹, 메뉴, 회원(목록/상세/
-                   포인트), 메일 발송, 테마 설정
+    admin/         관리자 — overview(대시보드/접속통계)·structure(게시판/그룹/메뉴)·
+                   members(회원/RBAC/등업)·content(페이지/FAQ/설문/팝업·배너/신고/문의/글관리)·
+                   settings(환경설정/메일/WAF)·shop(상품/주문). 공용(가드 매크로·헬퍼)은 mod.rs (D-080)
+    api/           외부 연동 API (D-057) — oauth(토큰)·public(v1 읽기/쓰기)·developer(콘솔)·
+                   webhooks. 공용 인증 인프라는 mod.rs (D-080)
+    studio/        AI 저작 스튜디오 (D-070) — projects·outline·bible·publish·nodes (D-080)
 templates/         Tera. base.html(헤더는 {% block header %}로 교체 가능)
   admin/base.html  관리자 전용 레이아웃 — 헤더 블록을 관리자 헤더+메뉴 바로 교체 (D-052)
                    관리자 페이지는 admin/base.html 상속, _nav.html은 헤더 바에 포함
@@ -175,7 +181,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
 - `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
-- `src/book.rs`: 집필 엔진 — 잡 적재 + 백그라운드 워커(`run()` spawn, 10초·advisory lock 727005·heartbeat reclaim·paused 스킵) + 컨텍스트 조립(`build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief) + 책 컴파일(md/게시판 요약본).
+- `src/book/`: 집필 엔진 (D-080에서 서브모듈 분할) — `mod.rs`(잡 적재·토큰 예산·프리셋 해석) + `worker.rs`(백그라운드 워커: 10초·advisory lock 727005·heartbeat reclaim·paused 스킵, 품질 게이트·RAG) + `prompts.rs`(컨텍스트 조립 순수 함수 — `build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief, 응답 파싱) + `compile.rs`(책 컴파일: md/게시판 요약본).
 - 모델은 **관리자 ▸ AI 모델 관리(/admin/ai)**에서 프리셋 등록 후 `studio` 용도에 배정한 단일 모델을 목차·본문·요약·퇴고에 공용(D-071, 프로젝트별·역할별 설정 폐지). 키는 DB에 암호화 저장. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
 - 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.
 
@@ -195,7 +201,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 ## 권한 모델 (D-019 레벨 → D-048 통합 그룹/RBAC)
 
 - **통합 그룹 (D-048)**: "사람은 그룹에 속하고, 권한은 그룹에 준다". 그룹은 **순위(rank)**(콘텐츠 접근, 계단식) + **권한(Capability)**(관리, 평면·배타) 두 면. `member_groups`/`member_group_caps`/`user_groups`. 회원 실효 = 그룹 rank 최댓값 + capability 합집합. `is_admin`=슈퍼관리자 단축.
-  - 관리 검사: 핸들러 `require_cap(Capability::X)`/`require_staff()` (← `require_admin` 대체). 판정 순수 로직은 `domain/access.rs`(`Access::has`). 네비/대시보드는 보유 권한 메뉴만.
+  - 관리 검사: 핸들러 **시그니처의 추출기** `RequireCap<caps::X>`/`Staff`(handlers/guard.rs, D-080 — 구 `require_cap()`/`require_staff()` 헬퍼 대체). 추출 단계에서 세션→회원→권한을 확인해 부족하면 홈으로 리다이렉트, 본문은 실행되지 않는다. 판정 순수 로직은 `domain/access.rs`(`Access::has`). 네비/대시보드는 보유 권한 메뉴만.
   - 관리 화면: `/admin/roles`(그룹·권한 CRUD), 회원 상세에서 그룹 배정.
 - **레벨(콘텐츠 접근)**: 비로그인=1, 가입 기본=2, 관리자=10. `CurrentUser.level` = max(users.level, 그룹 rank). 관리 UI는 등급 이름 표시 (D-046 `level_label`)
 - **위키 (D-047)**: 작성(새 문서)=`wiki_create_level`(기본 5) ≥ 편집(기존)=`wiki_edit_level`(기본 2). 문서 잠금(`is_locked`)은 관리자 전용. `wiki_require_approval` 시 비관리자의 기존 편집은 승인 큐(`/admin/wiki`) 경유
@@ -205,7 +211,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)
 - **게시판 관리자 (D-049)**: `board_managers`로 게시판당 **여러 명** 지정(로그인 시 `CurrentUser.managed_boards` 적재 → `is_board_admin` 동기 유지). 또는 `boards` 권한 보유자(전체 게시판). `auth::is_board_admin()`
 - **전체 관리자**: `is_admin`(슈퍼관리자 단축) 또는 `superadmin` 권한 그룹 — 모든 권한. 본인 계정 강등·삭제 불가
-- 판단은 반드시 헬퍼 사용: 콘텐츠=`auth::level_of()`/`is_board_admin()`, 관리=`auth::has_cap()`·핸들러 `require_cap()`
+- 판단은 반드시 공통 경로 사용: 콘텐츠=`auth::level_of()`/`is_board_admin()`, 관리=핸들러 시그니처의 `RequireCap<caps::X>`/`Staff` 추출기(또는 로직 내부는 `auth::has_cap()`)
 
 ## 코딩 컨벤션
 
