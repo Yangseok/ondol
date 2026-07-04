@@ -58,14 +58,19 @@ impl MemberRepository for SeaOrmMemberRepository {
             .await
             .map_err(|e| anyhow::anyhow!("가입 포인트 적립 실패: {}", e.message))?;
 
-        // 기본 '회원' 그룹 자동 배정 (D-048) — 그룹 관리 화면이 실제 회원을 반영하도록
-        let _ = sqlx::query(
+        // 기본 '회원' 그룹 자동 배정 (D-048) — 그룹 관리 화면이 실제 회원을 반영하도록.
+        // 배정 실패로 가입 자체를 되돌리진 않지만(베스트에포트), 조용히 삼키면 그룹 없는
+        // 회원이 관찰 불가로 생기므로 경고는 남긴다 (D-086).
+        if let Err(e) = sqlx::query(
             "INSERT INTO user_groups (user_id, group_id)
              SELECT $1, id FROM member_groups WHERE name = '회원' ON CONFLICT DO NOTHING",
         )
         .bind(created.id)
         .execute(self.db.get_postgres_connection_pool())
-        .await;
+        .await
+        {
+            tracing::warn!("[가입] 기본 '회원' 그룹 배정 실패(user {}): {e}", created.id);
+        }
 
         Ok(created.id)
     }

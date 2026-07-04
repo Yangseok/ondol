@@ -552,7 +552,9 @@ pub async fn revert(
     .await?;
     if let Some(content) = content {
         let editor_name = user.as_ref().map(|u| u.nickname.clone()).unwrap_or_default();
-        let _ = service(&state)
+        // 도메인 검증 실패(빈 내용 등)를 성공처럼 삼키지 않는다 (D-086) — 기존 판 내용이라
+        // 사실상 발생하지 않지만, 발생하면 편집 화면과 같은 오류 안내로 돌려보낸다.
+        if let Err(e) = service(&state)
             .save(SaveRequest {
                 title: title.clone(),
                 content,
@@ -560,7 +562,11 @@ pub async fn revert(
                 editor_name,
                 comment: format!("r{rev_id} 판으로 되돌림"),
             })
-            .await?;
+            .await?
+        {
+            tracing::warn!("[wiki] 되돌리기 검증 실패({title}): {e:?}");
+            return Ok(Redirect::to(&format!("/wiki/{}?error=revert", urlencode(&title))));
+        }
     }
     Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title))))
 }

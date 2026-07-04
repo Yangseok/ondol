@@ -249,37 +249,34 @@ pub async fn publish_board(
     .bind(&content)
     .fetch_one(&state.pool)
     .await?;
-    // 전문 마크다운을 첨부로 저장.
+    // 전문 마크다운을 첨부로 저장 — 정식 업로드 파일이므로 FileStore 경유(D-082/D-086).
+    // 저장 실패는 조용히 넘기지 않고 전파한다(첨부 없는 발행글이 소리 없이 생기는 것 방지).
     let (_, md) = crate::book::compile_markdown(&state.pool, id).await?;
     let dir = format!("{}/attach", form.board.trim());
-    let upload_dir = std::path::Path::new(&state.config.upload_dir);
-    let _ = tokio::fs::create_dir_all(upload_dir.join(&dir)).await;
     let stored = format!("{dir}/{}.md", uuid::Uuid::new_v4());
-    if tokio::fs::write(upload_dir.join(&stored), md.as_bytes()).await.is_ok() {
-        let _ = sqlx::query(
+    state.files.save(&stored, md.as_bytes()).await?;
+    sqlx::query(
+        "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
+    )
+    .bind(post_id)
+    .bind(format!("{title}.md"))
+    .bind(&stored)
+    .bind(md.len() as i64)
+    .execute(&state.pool)
+    .await?;
+    // 전문 PDF도 첨부(Typst 설치 시, §D "전문=PDF+md"). 렌더 미설치/실패면 md만(graceful).
+    if let Some((_, pdf)) = render_pdf(&state.pool, id).await {
+        let stored_pdf = format!("{dir}/{}.pdf", uuid::Uuid::new_v4());
+        state.files.save(&stored_pdf, &pdf).await?;
+        sqlx::query(
             "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
         )
         .bind(post_id)
-        .bind(format!("{title}.md"))
-        .bind(&stored)
-        .bind(md.len() as i64)
+        .bind(format!("{title}.pdf"))
+        .bind(&stored_pdf)
+        .bind(pdf.len() as i64)
         .execute(&state.pool)
-        .await;
-    }
-    // 전문 PDF도 첨부(Typst 설치 시, §D "전문=PDF+md"). 미설치/실패면 md만(graceful).
-    if let Some((_, pdf)) = render_pdf(&state.pool, id).await {
-        let stored_pdf = format!("{dir}/{}.pdf", uuid::Uuid::new_v4());
-        if tokio::fs::write(upload_dir.join(&stored_pdf), &pdf).await.is_ok() {
-            let _ = sqlx::query(
-                "INSERT INTO attachments (post_id, filename, stored_name, size) VALUES ($1,$2,$3,$4)",
-            )
-            .bind(post_id)
-            .bind(format!("{title}.pdf"))
-            .bind(&stored_pdf)
-            .bind(pdf.len() as i64)
-            .execute(&state.pool)
-            .await;
-        }
+        .await?;
     }
     let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'board',$2)")
         .bind(id)
