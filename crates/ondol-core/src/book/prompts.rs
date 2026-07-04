@@ -1,0 +1,899 @@
+//! 프롬프트 조립 + LLM 응답 파싱 (D-070) — DB/HTTP 무의존 순수 함수 모음.
+//! 집필(build_section_prompt)·퇴고(build_review_prompt)·후처리(build_postprocess_prompt)·
+//! 기획/제안/리포트 프롬프트와, 응답을 구조화하는 파서(parse_*)·정화(sanitize_*)를 담당한다.
+
+use super::canon_capped;
+
+/// 전체 일관성 점검 리포트 프롬프트(§10). 캐논·캐릭터·미회수 복선·장별 요약으로 모순을 찾는다.
+pub fn build_report_prompt(
+    canon: &[String],
+    characters: &[String],
+    open_threads: &[String],
+    outline: &str,
+) -> (String, String) {
+    let system = "당신은 꼼꼼한 소설/논픽션 편집자입니다. 아래 작품 설정과 장별 줄거리 요약을 읽고 \
+                  일관성을 점검해 한국어 리포트를 작성하세요. 점검 항목: \
+                  ①설정·캐논 모순 ②캐릭터 행동·말투 불일치 ③미회수 복선/떡밥 ④플롯 구멍·시간선 오류 ⑤과도한 반복. \
+                  발견된 문제를 항목별로 구체적으로(어느 장/절인지 포함), 문제가 없으면 '문제 없음'이라고 적으세요. 간결하게."
+        .to_string();
+    let mut u = String::new();
+    if !canon.is_empty() {
+        u.push_str("[캐논(불변 설정)]\n");
+        for c in canon { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !characters.is_empty() {
+        u.push_str("[등장인물]\n");
+        for c in characters { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !open_threads.is_empty() {
+        u.push_str("[미회수 복선]\n");
+        for t in open_threads { u.push_str(&format!("- {}\n", t.trim())); }
+        u.push('\n');
+    }
+    u.push_str(&format!("[장별 줄거리 요약]\n{}\n\n위 내용으로 일관성 점검 리포트를 작성해 주세요.", outline.trim()));
+    (system, u)
+}
+
+/// `\cmd{...}` 형태를 내용만 남기고 벗긴다(예: `\text{능력}` → `능력`).
+fn unwrap_latex_cmd(s: &str, cmd: &str) -> String {
+    let pat = format!("\\{cmd}{{");
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find(&pat) {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + pat.len()..];
+        match after.find('}') {
+            Some(j) => {
+                out.push_str(&after[..j]);
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push_str(after);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// LLM 리포트에 섞인 간단한 LaTeX 수식을 유니코드 기호로 정리(MathJax 없이 읽히게).
+/// `\leftarrow`·`\leq`처럼 부분 문자열이 겹치는 항목은 긴 것부터 치환한다.
+fn latex_to_unicode(s: &str) -> String {
+    let t = s
+        .replace("\\rightarrow", "→")
+        .replace("\\leftarrow", "←")
+        .replace("\\Rightarrow", "⇒")
+        .replace("\\propto", "∝")
+        .replace("\\approx", "≈")
+        .replace("\\times", "×")
+        .replace("\\cdot", "·")
+        .replace("\\leq", "≤")
+        .replace("\\geq", "≥")
+        .replace("\\neq", "≠")
+        .replace("\\pm", "±")
+        .replace("\\to", "→");
+    let t = unwrap_latex_cmd(&t, "text");
+    let t = unwrap_latex_cmd(&t, "mathrm");
+    // 남은 수식 구분자($) 제거 — 인라인·디스플레이 모두.
+    t.replace("$$", "").replace('$', "")
+}
+
+/// 일관성 점검 리포트(마크다운)를 안전한 HTML로 렌더(§10). 테이블·취소선 지원,
+/// 간단한 LaTeX는 유니코드로 정리, 최종적으로 ammonia로 XSS 정화.
+pub fn render_report_html(md: &str) -> String {
+    use pulldown_cmark::{html, Options, Parser};
+    let cleaned = latex_to_unicode(md);
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_TABLES);
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+    let parser = Parser::new_ext(&cleaned, opts);
+    let mut raw_html = String::new();
+    html::push_html(&mut raw_html, parser);
+    ammonia::clean(&raw_html)
+}
+
+/// 기획 AI 초안 프롬프트 — 제목·장르·아이디어로 로그라인/시놉시스/톤을 JSON으로.
+pub fn build_plan_prompt(kind: &str, title: &str, genre: &str, idea: &str) -> (String, String) {
+    let system = "당신은 출판 기획자입니다. 주어진 정보로 작품 기획의 빈칸을 채울 초안을 작성합니다. \
+                  반드시 아래 JSON만 출력하세요(설명·코드펜스 금지). 모르는 항목은 합리적으로 제안하되, \
+                  target_chars는 정수(글자 수)로 출력합니다: \
+                  {\"logline\":\"한 문장 로그라인\",\"synopsis\":\"1~2문단 시놉시스\",\
+                  \"tone\":\"톤 키워드 몇 개\",\"pov\":\"서술 시점(예: 3인칭 제한적)\",\
+                  \"audience\":\"주요 독자층\",\"genre\":\"장르\",\"target_chars\":100000}"
+        .to_string();
+    let mut u = format!("[종류] {kind}\n[제목] {title}\n");
+    if !genre.trim().is_empty() {
+        u.push_str(&format!("[장르] {}\n", genre.trim()));
+    }
+    if !idea.trim().is_empty() {
+        u.push_str(&format!("[아이디어/시드]\n{}\n", idea.trim()));
+    }
+    u.push_str("\n위 정보를 살려 매력적인 로그라인·시놉시스·톤·시점·독자층·장르·목표 분량을 JSON으로 제안해 주세요.");
+    (system, u)
+}
+
+/// 작품 바이블/복선 AI 제안 컨텍스트 — 기획 메타 + 해당 카테고리의 기존 항목(중복 회피용).
+pub struct SuggestCtx<'a> {
+    pub kind_label: &'a str, // 소설 | 논픽션
+    pub title: &'a str,
+    pub genre: &'a str,
+    pub logline: &'a str,
+    pub synopsis: &'a str,
+    pub tone: &'a str,
+    pub seed: &'a str,
+    pub existing: &'a [String], // 이미 등록된 항목(한 줄 요약)
+    pub directive: &'a str,     // 작가의 방향 지시(선택)
+}
+
+/// 바이블/복선 후보를 JSON 배열로 제안하는 프롬프트.
+/// `target`: canon | character | lore | beat | thread.
+/// 출력은 항상 `{"items":[...]}` — 항목 형태는 target별로 다르다(핸들러가 그대로 전달, 프런트가 렌더).
+pub fn build_suggest_prompt(target: &str, c: &SuggestCtx) -> (String, String) {
+    let schema = match target {
+        "character" => "{\"items\":[{\"name\":\"이름\",\"role\":\"역할(주인공/조력자/적대자 등)\",\
+            \"personality\":\"성격\",\"voice\":\"말투\",\"motivation\":\"동기\",\"flaw\":\"결점\",\
+            \"arc\":\"성장 아크\",\"relationships\":\"다른 인물과의 관계\",\"appearance\":\"외형\"}]}",
+        "lore" => "{\"items\":[{\"kind\":\"setting|rule|term|fact 중 하나\",\"key\":\"이름표(짧게)\",\"value\":\"설명\"}]}",
+        "beat" => "{\"items\":[{\"label\":\"단계명(발단/전개/위기/절정/결말 등)\",\"description\":\"한 줄 설명\"}]}",
+        "thread" => "{\"items\":[{\"label\":\"회수할 복선(떡밥) 한 줄\"}]}",
+        // canon (기본)
+        _ => "{\"items\":[\"절대 안 바뀌는 핵심 사실 한 줄\"]}",
+    };
+    let what = match target {
+        "character" => "이 작품에 어울리는 새 등장인물",
+        "lore" => "세계관·설정 항목(용어/규칙/배경 사실)",
+        "beat" => "이야기의 플롯 구조 단계(비트)",
+        "thread" => "회수할 복선(떡밥) — 나중에 밝혀질 미끼",
+        _ => "절대 불변의 핵심 설정(캐논)",
+    };
+    let system = format!(
+        "당신은 출판 기획자입니다. 주어진 작품 정보를 바탕으로 {what} 후보를 제안합니다. \
+         반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): {schema} \
+         3~5개를 제안하되, '이미 있는 항목'과 중복되지 않게 새로운 것만 제안하세요. \
+         각 항목은 작품의 톤·장르에 일관되게, 한국어로 간결하게 작성하세요."
+    );
+    let mut u = format!("[종류] {}\n[제목] {}\n", c.kind_label, c.title);
+    if !c.genre.trim().is_empty() { u.push_str(&format!("[장르] {}\n", c.genre.trim())); }
+    if !c.tone.trim().is_empty() { u.push_str(&format!("[톤] {}\n", c.tone.trim())); }
+    if !c.logline.trim().is_empty() { u.push_str(&format!("[로그라인] {}\n", c.logline.trim())); }
+    if !c.seed.trim().is_empty() { u.push_str(&format!("[아이디어] {}\n", c.seed.trim())); }
+    if !c.synopsis.trim().is_empty() { u.push_str(&format!("[시놉시스]\n{}\n", c.synopsis.trim())); }
+    if !c.existing.is_empty() {
+        u.push_str("[이미 있는 항목(중복 금지)]\n");
+        for e in c.existing { u.push_str(&format!("- {}\n", e.trim())); }
+    }
+    if !c.directive.trim().is_empty() {
+        u.push_str(&format!("\n[작가 지시(최우선 반영)]\n{}\n", c.directive.trim()));
+    }
+    u.push_str("\n위 작품에 어울리는 새 후보를 JSON으로 제안해 주세요.");
+    (system, u)
+}
+
+const REVIEW_NOTE_MARK: &str = "[[수정메모]]";
+
+/// 퇴고 입력(원문 + 일관성 컨텍스트).
+pub struct ReviewInput<'a> {
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub tone: &'a str,
+    pub pov: &'a str,
+    pub synopsis: &'a str,
+    pub canon: &'a [String],
+    pub characters: &'a [String],
+    pub lore: &'a [String],
+    pub outline: &'a str,
+    pub prev_tail: &'a str,
+    pub next_head: &'a str,
+    pub content: &'a str,
+    /// 작가가 추가로 준 퇴고 방향 지시(선택). 기본 4관점 위에 우선 반영.
+    pub directive: &'a str,
+    /// 캐논 주입 글자 상한(0=무제한, §7).
+    pub canon_cap: usize,
+    /// 절당 목표 글자수(0=미지정). 퇴고 결과가 이 분량에 맞도록 유도(요약·축소 방지).
+    pub target_chars: i64,
+}
+
+/// 퇴고 (system, user) 프롬프트. 4관점: 일관성·연속성/반복·군더더기/캐릭터/문체.
+pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
+    let role = if i.kind == "nonfiction" { "논픽션 편집자" } else { "소설 편집자" };
+    let mut sys = format!(
+        "당신은 노련한 한국어 {role}입니다. 작가의 초고 한 '절'을 퇴고합니다. \
+         사건 전개·구조·핵심 설정은 그대로 두고, 다음 관점으로 문장을 다듬으세요: \
+         (1) 앞뒤 일관성·연속성 — 설정(캐논)·줄거리와 어긋나는 모순, 시간·사건 충돌 교정 \
+         (2) 반복·군더더기 제거 — 이미 설명한 세계관·설정·컨셉의 재설명을 덜어내고, \
+             같은 단어·문장·상투적 동작(입술 깨물기 등)의 잦은 반복을 줄임 \
+         (3) 캐릭터 말투·성격 일관성 \
+         (4) 문체·가독성 — 단조로운 어휘·문장 끝맺음을 다양화하고, 용어의 영어 병기('법칙(Law)' 등)는 한국어로 정리. \
+         새로운 설정을 창작하지 말고, 내용을 요약·축약하지 마세요."
+    );
+    if i.target_chars > 0 {
+        // 절당 목표 분량을 명시 → 추론형 모델이 본문을 짧게 압축/요약해 버리는 것을 막는다.
+        sys.push_str(&format!(
+            " 분량은 원문과 비슷하되 최소 약 {}자 이상을 유지하세요(짧게 줄이지 말 것).",
+            i.target_chars
+        ));
+    } else {
+        sys.push_str(" 분량은 원문과 비슷하게 유지하세요.");
+    }
+    if !i.pov.trim().is_empty() {
+        sys.push_str(&format!(" 서술 시점: {}.", i.pov.trim()));
+    }
+    if !i.tone.trim().is_empty() {
+        sys.push_str(&format!(" 톤: {}.", i.tone.trim()));
+    }
+    if !i.directive.trim().is_empty() {
+        // 작가 지시는 기본 관점보다 우선(단, 캐논·설정은 여전히 불변).
+        sys.push_str(&format!(
+            " 무엇보다 작가의 다음 지시를 최우선으로 반영하세요(단, 위 불변 설정은 지킴): 「{}」.",
+            i.directive.trim()
+        ));
+    }
+    sys.push_str(
+        " 출력은 아래 JSON만(설명·코드펜스·머리말 금지): \
+         {\"revised\":\"다듬은 본문 전체 하나\",\"note\":\"무엇을 왜 고쳤는지 한두 문장(한국어)\"}. \
+         revised에는 **본문만** 담으세요 — '다음은'·'제목:'·'버전 1/2/3' 같은 말머리, 마크다운 제목(#), \
+         여러 버전 제시, 작가에게 묻는 말은 절대 금지(고친 본문 **하나만**). 영어 병기 금지, 한국어로만.",
+    );
+
+    let mut u = String::new();
+    if !i.synopsis.trim().is_empty() {
+        u.push_str(&format!("[작품 시놉시스]\n{}\n\n", i.synopsis.trim()));
+    }
+    let canon = canon_capped(i.canon, i.canon_cap);
+    if !canon.is_empty() {
+        u.push_str("[절대 지켜야 할 설정(불변)]\n");
+        for c in &canon {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.characters.is_empty() {
+        u.push_str("[등장인물(말투·성격 일관 유지)]\n");
+        for c in i.characters {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.lore.is_empty() {
+        u.push_str("[세계관·설정]\n");
+        for l in i.lore {
+            u.push_str(&format!("- {}\n", l.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.outline.trim().is_empty() {
+        u.push_str(&format!("[전체 줄거리 요약(일관성 참고)]\n{}\n\n", i.outline.trim()));
+    }
+    if !i.prev_tail.trim().is_empty() {
+        u.push_str(&format!("[직전 절 끝부분(연결 참고)]\n{}\n\n", i.prev_tail.trim()));
+    }
+    if !i.next_head.trim().is_empty() {
+        u.push_str(&format!("[직후 절 첫부분(연결 참고)]\n{}\n\n", i.next_head.trim()));
+    }
+    if !i.directive.trim().is_empty() {
+        u.push_str(&format!("[작가의 추가 지시 — 최우선 반영]\n{}\n\n", i.directive.trim()));
+    }
+    u.push_str(&format!(
+        "[퇴고할 절: {}]\n--- 초고 시작 ---\n{}\n--- 초고 끝 ---\n\n위 관점{}으로 이 절을 퇴고해 주세요.",
+        i.title.trim(),
+        i.content.trim(),
+        if i.directive.trim().is_empty() { "" } else { "과 작가 지시" }
+    ));
+    (sys, u)
+}
+
+/// 퇴고 재시도용 '최소' 프롬프트 — 컨텍스트(캐논·요약·앞뒤 절)를 모두 걷어내고 본문만 준다.
+/// 추론형 모델은 프롬프트가 작을수록 JSON 스키마를 잘 지키므로, 큰 프롬프트에서 여러 버전
+/// 채팅으로 망가질 때의 구제책이다(분량은 목표/원문 기준 유지 요구).
+pub fn build_review_prompt_minimal(
+    title: &str,
+    content: &str,
+    directive: &str,
+    target_chars: i64,
+) -> (String, String) {
+    let len_req = if target_chars > 0 {
+        format!("최소 약 {}자 이상", target_chars)
+    } else {
+        "원문과 비슷한 분량".to_string()
+    };
+    let mut sys = format!(
+        "당신은 한국어 소설 퇴고 편집자입니다. 주어진 본문 하나를 다듬되 내용을 요약·축약하지 말고 \
+         반복·군더더기를 정리하고 문장을 매끄럽게 고치세요. 분량은 {len_req}을 유지하세요. \
+         반드시 아래 JSON 하나만 출력하세요(설명·코드펜스·머리말 금지): \
+         {{\"revised\":\"다듬은 본문 전체 하나\",\"note\":\"무엇을 왜 고쳤는지 한국어로\"}}. \
+         여러 버전·선택지·마크다운 제목(#)·작가에게 묻는 말은 절대 금지(고친 본문 하나만). 한국어로만."
+    );
+    if !directive.trim().is_empty() {
+        sys.push_str(&format!(" 작가의 지시를 최우선 반영: 「{}」.", directive.trim()));
+    }
+    let user = format!(
+        "[퇴고할 절: {}]\n--- 본문 시작 ---\n{}\n--- 본문 끝 ---\n\n이 본문 하나만 다듬어 revised에 전부 담아라.",
+        title.trim(),
+        content.trim()
+    );
+    (sys, user)
+}
+
+/// 텍스트에서 JSON 본문만 추출(코드펜스·앞뒤 잡음 제거). 첫 '{'~마지막 '}'.
+fn extract_json_str(s: &str) -> &str {
+    let t = s.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+    match (t.find('{'), t.rfind('}')) {
+        (Some(a), Some(b)) if b >= a => &t[a..=b],
+        _ => t,
+    }
+}
+
+/// 문자열 목록 정리: 트림·빈값·placeholder 제거·중복 제거·최대 3개(노이즈/폭주 방지).
+/// 모델이 빈 배열 대신 "없음"/"none" 같은 자리표시 문자열을 넣는 경우가 있어 걸러낸다
+/// (특히 contradictions에 "없음"이 들어가면 needs_review 오탐을 유발).
+fn clean_list(v: Vec<String>) -> Vec<String> {
+    const PLACEHOLDERS: &[&str] =
+        &["없음", "없다", "해당 없음", "해당없음", "n/a", "na", "none", "null", "-", "."];
+    let mut out: Vec<String> = Vec::new();
+    for s in v {
+        let s = s.trim().to_string();
+        let low = s.to_lowercase();
+        if s.is_empty()
+            || PLACEHOLDERS.contains(&low.as_str())
+            || out.iter().any(|o| o.eq_ignore_ascii_case(&s))
+        {
+            continue;
+        }
+        out.push(s);
+        if out.len() >= 3 {
+            break;
+        }
+    }
+    out
+}
+
+/// 집필 후처리 결과(§3.5/§5): 요약 + 자동 캐논 승격 + 회수된 복선 + 설정 모순(연속성).
+pub struct PostProcess {
+    pub summary: String,
+    pub canon: Vec<String>,
+    pub resolved: Vec<String>,
+    pub contradictions: Vec<String>,
+}
+
+/// 집필 후처리 프롬프트 — 방금 쓴 절을 요약하고, 새로 확정된 불변 사실(캐논)·회수된 복선·
+/// 설정 모순을 함께 JSON으로 추출. 요약 1회 호출로 B-1/2/3을 함께 처리(추가 비용 없음).
+pub fn build_postprocess_prompt(content: &str, canon: &[String], open_threads: &[String]) -> (String, String) {
+    let system = "당신은 소설 편집 보조입니다. 방금 쓴 절을 읽고 아래 JSON만 출력하세요(설명·코드펜스 금지). \
+        모든 값은 반드시 **한국어**로 작성합니다. 각 항목은 짧은 한국어 '문자열' 배열입니다(객체·중첩 금지): \
+        {\"summary\":\"인물·사건 중심 3~4문장 한국어 요약\",\
+        \"canon\":[\"이 절에서 새로 '확정된' 불변 사실(이름/핵심 설정 등), 없으면 빈 배열\"],\
+        \"resolved\":[\"이 절에서 회수(해결)된 복선 — 아래 목록의 라벨 그대로, 없으면 빈 배열\"],\
+        \"contradictions\":[\"기존 캐논·설정과 '명백히 모순'되는 점만\"]} \
+        canon은 정말 변하지 않을 핵심만(추측·일시적 사건 금지, 최대 2개). resolved는 주어진 목록에 있는 것만. \
+        contradictions는 **기존 캐논의 구체적 사실과 정면으로 충돌하는 것만** 넣으세요. \
+        인물의 성장·심경 변화·새로운 깨달음·능력 각성은 모순이 **아닙니다**. 확실하지 않으면 빈 배열로 두세요.".to_string();
+    let mut u = String::new();
+    if !canon.is_empty() {
+        u.push_str("[이미 등록된 캐논(중복 금지)]\n");
+        for c in canon { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !open_threads.is_empty() {
+        u.push_str("[미회수 복선 목록(이 중 회수된 것만 resolved에)]\n");
+        for t in open_threads { u.push_str(&format!("- {}\n", t.trim())); }
+        u.push('\n');
+    }
+    u.push_str(&format!("[방금 쓴 절]\n{}\n\n위 절을 분석해 JSON으로 출력하세요.", content.trim()));
+    (system, u)
+}
+
+/// 후처리 응답을 파싱. JSON이면 우리 키(+대체 키)를 뽑고, **요약 키를 못 찾아도 JSON 덩어리를
+/// 요약으로 쓰지 않는다**(예전엔 모델이 다른 스키마로 답하면 거대한 영어 JSON이 요약에 들어갔음).
+/// JSON이 아닌 평문이면 그 평문을 요약으로(단, 깨진 JSON처럼 보이면 비움).
+pub fn parse_postprocess(raw: &str) -> PostProcess {
+    fn pp_str(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> String {
+        for k in keys {
+            if let Some(s) = o.get(*k).and_then(|x| x.as_str()) {
+                if !s.trim().is_empty() {
+                    return s.trim().to_string();
+                }
+            }
+        }
+        String::new()
+    }
+    fn pp_arr(o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Vec<String> {
+        for k in keys {
+            if let Some(a) = o.get(*k).and_then(|x| x.as_array()) {
+                return a.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect();
+            }
+        }
+        Vec::new()
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(raw)) {
+        if let Some(o) = v.as_object() {
+            return PostProcess {
+                summary: pp_str(o, &["summary", "analysis_summary", "요약"]),
+                canon: clean_list(pp_arr(o, &["canon", "new_canon"])),
+                resolved: clean_list(pp_arr(o, &["resolved", "resolved_threads"])),
+                contradictions: clean_list(pp_arr(o, &["contradictions"])),
+            };
+        }
+    }
+    // JSON이 아닌 평문만 요약으로. 중괄호/코드펜스로 시작하면 깨진 JSON일 수 있어 요약 비움.
+    let t = raw.trim();
+    if t.starts_with('{') || t.starts_with("```") || t.starts_with('[') {
+        PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }
+    } else {
+        PostProcess { summary: t.to_string(), canon: vec![], resolved: vec![], contradictions: vec![] }
+    }
+}
+
+/// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리.
+/// ① 구조화 JSON {revised, note}(+대체 키) ② `[[수정메모]]` 구분자 ③ 전체를 본문으로 — 순서로 시도.
+pub(super) fn parse_review(raw: &str) -> (String, String) {
+    // ① 구조화 JSON
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(raw)) {
+        if let Some(o) = v.as_object() {
+            let body = o.get("revised").or_else(|| o.get("body")).or_else(|| o.get("본문"))
+                .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+            if !body.is_empty() {
+                let note = o.get("note").or_else(|| o.get("수정메모")).or_else(|| o.get("reason"))
+                    .and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                return (body, note);
+            }
+        }
+    }
+    // ② [[수정메모]] 구분자
+    let t = raw.trim();
+    if let Some(pos) = t.find(REVIEW_NOTE_MARK) {
+        let body = t[..pos].trim().to_string();
+        let note = t[pos + REVIEW_NOTE_MARK.len()..].trim().to_string();
+        (body, note)
+    } else {
+        (t.to_string(), String::new())
+    }
+}
+
+/// 퇴고 본문에서 메타/여러 버전/꼬리 채팅을 걷어내고 **첫 번째 완결 버전 하나만** 남긴다.
+/// 추론형 모델이 한 응답에 "[핵심 변화]…/***구분선/여러 버전/[선택지]/원하시는 톤을…" 식으로
+/// 여러 안을 쏟아내도 발행본이 깨지지 않게 하는 안전망. 산문 블록을 못 찾으면 빈 문자열
+/// (→ process_review가 거부하고 원문 보존).
+pub(super) fn sanitize_review_body(s: &str) -> String {
+    // 1) 선택지/꼬리 채팅이 시작되는 지점부터 잘라낸다(그 뒤는 전부 메타).
+    let tail_markers = [
+        "[선택지", "**[선택지", "선택지 1", "선택지 2", "세 가지 버전", "두 가지 버전",
+        "원하시는 톤", "원하시는 방향", "반영해 드리겠", "선택하시면 됩니다", "말씀해주시면",
+    ];
+    let mut body = s;
+    for m in tail_markers {
+        if let Some(p) = body.find(m) {
+            body = &body[..p];
+        }
+    }
+    // 2) 구분선('***'/'---') 또는 메타 라벨 라인('#', '[핵심 변화]', '제목:', '버전 N' 등)으로
+    //    블록을 나누고, 그 라인 자체는 버린다.
+    fn is_divider(t: &str) -> bool {
+        let m = t.chars().filter(|c| *c == '*' || *c == '-' || *c == '=' || *c == '_').count();
+        m >= 3 && t.chars().all(|c| matches!(c, '*' | '-' | '=' | '_' | ' '))
+    }
+    fn is_meta(t: &str) -> bool {
+        if t.starts_with('#') {
+            return true;
+        }
+        let lab = t.trim_start_matches(['*', '[', ' ']);
+        lab.starts_with("제목:")
+            || lab.starts_with("제목 :")
+            || lab.starts_with("핵심 변화")
+            || lab.starts_with("변경")
+            || lab.starts_with("버전")
+            || t.contains("[핵심 변화]")
+            || t.contains("[버전")
+            || (t.starts_with("다음은") && (t.contains("버전") || t.contains("다듬") || t.contains("원문")))
+    }
+    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in body.lines() {
+        let t = line.trim();
+        if is_divider(t) || is_meta(t) {
+            if !blocks.last().unwrap().is_empty() {
+                blocks.push(Vec::new());
+            }
+            continue;
+        }
+        blocks.last_mut().unwrap().push(line);
+    }
+    // 3) 한국어가 든(20자+) 첫 산문 블록을 채택(= 첫 번째 완결 버전; 빈/메타 잔여 블록은 건너뜀).
+    for b in blocks {
+        let txt = b.join("\n").trim().to_string();
+        if txt.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 20 {
+            return txt;
+        }
+    }
+    String::new()
+}
+
+/// 섹션 생성 프롬프트 입력(컨텍스트 조립용 — 순수 함수로 분리해 테스트).
+pub struct SectionInput<'a> {
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub tone: &'a str,
+    pub pov: &'a str,
+    pub synopsis: &'a str,
+    pub canon: &'a [String],
+    pub characters: &'a [String],
+    pub lore: &'a [String],
+    /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입.
+    pub open_threads: &'a [String],
+    pub rolling_summary: &'a str,
+    /// 키워드 RAG로 끌어온 관련 절 "제목: 요약"(§6).
+    pub rag: &'a [String],
+    pub prev_tail: &'a str,
+    pub brief: &'a str,
+    pub target_chars: i64,
+    /// 캐논 주입 글자 상한(0=무제한). 컨텍스트 크기에 맞춰 budget_for로 산정(§7).
+    pub canon_cap: usize,
+}
+
+/// 컨텍스트를 (system, user) 프롬프트로 조립. 캐논은 원문, 나머지는 요약·선별(§6).
+pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
+    let kind_label = if i.kind == "nonfiction" { "논픽션 저자" } else { "소설가" };
+    let mut sys = format!("당신은 한국어 {kind_label}입니다.");
+    if !i.pov.trim().is_empty() {
+        sys.push_str(&format!(" 서술 시점: {}.", i.pov.trim()));
+    }
+    if !i.tone.trim().is_empty() {
+        sys.push_str(&format!(" 톤: {}.", i.tone.trim()));
+    }
+    sys.push_str(" 머리말·사족 없이 본문만 출력하세요.");
+    // 반복 억제(B-1) — 섹션별 독립 생성이라 같은 컨셉·표현이 매 절 되풀이되는 문제 방지.
+    sys.push_str(
+        " 중요: 세계관·설정·인물의 능력처럼 앞에서 이미 설명한 내용은 \
+         다시 설명하지 말고 새로운 사건 전개에 집중하세요. \
+         아래 '지금까지의 줄거리'·'직전 단락'과 같은 문장·표현·문장 끝맺음을 반복하지 말고, \
+         상투적 동작(입술 깨물기·눈을 질끈 감기 등)과 같은 단어의 잦은 반복을 피해 어휘를 다양하게 쓰세요. \
+         용어에 영어를 괄호로 병기하지 마세요(한국어로만).",
+    );
+
+    let mut u = String::new();
+    if !i.synopsis.trim().is_empty() {
+        u.push_str(&format!("[작품 시놉시스]\n{}\n\n", i.synopsis.trim()));
+    }
+    let canon = canon_capped(i.canon, i.canon_cap);
+    if !canon.is_empty() {
+        u.push_str("[절대 지켜야 할 설정(불변)]\n");
+        for c in &canon {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.characters.is_empty() {
+        u.push_str("[등장인물(말투·성격 일관 유지)]\n");
+        for c in i.characters {
+            u.push_str(&format!("- {}\n", c.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.lore.is_empty() {
+        u.push_str("[세계관·설정]\n");
+        for l in i.lore {
+            u.push_str(&format!("- {}\n", l.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.open_threads.is_empty() {
+        u.push_str("[아직 회수 안 된 복선(잊지 말 것 — 자연스럽게 유지하거나 적절히 회수)]\n");
+        for t in i.open_threads {
+            u.push_str(&format!("- {}\n", t.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.rolling_summary.trim().is_empty() {
+        u.push_str(&format!("[지금까지의 줄거리]\n{}\n\n", i.rolling_summary.trim()));
+    }
+    if !i.rag.is_empty() {
+        u.push_str("[관련 절(참고 — 같은 사건/용어, 일관성 유지)]\n");
+        for r in i.rag {
+            u.push_str(&format!("- {}\n", r.trim()));
+        }
+        u.push('\n');
+    }
+    if !i.prev_tail.trim().is_empty() {
+        u.push_str(&format!(
+            "[직전 단락 끝(여기서 이어가되, 이 문장들을 그대로 베껴 쓰지 말고 다음 사건으로 전개하세요)]\n{}\n\n",
+            i.prev_tail.trim()
+        ));
+    }
+    u.push_str(&format!(
+        "[이번 절: {}]\n{}\n\n위 맥락에 모순 없이 이어서, **반드시 이 절의 핵심(「{}」)을 본문에서 다루고**, \
+         앞 절의 문장·표현을 반복하지 말고 새로운 전개로 이 절을 약 {}자 분량으로 써 주세요.",
+        i.title.trim(),
+        i.brief.trim(),
+        i.brief.trim(),
+        i.target_chars
+    ));
+    (sys, u)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> SectionInput<'static> {
+        SectionInput {
+            title: "폭풍우 치는 밤",
+            kind: "fiction",
+            tone: "서정적",
+            pov: "3인칭",
+            synopsis: "등대지기 이야기",
+            canon: &[],
+            characters: &[],
+            lore: &[],
+            open_threads: &[],
+            rolling_summary: "",
+            rag: &[],
+            prev_tail: "",
+            brief: "서린과 노아의 첫 대화",
+            target_chars: 2000,
+            canon_cap: 0,
+        }
+    }
+
+    #[test]
+    fn report_and_plan_prompts() {
+        let (sys, u) = build_report_prompt(
+            &["서린은 좌완잡이".to_string()],
+            &["서린(주인공) 성격:냉정 말투:존댓말".to_string()],
+            &["낡은 편지".to_string()],
+            "# 1장\n- 1절: 서린 등장",
+        );
+        assert!(sys.contains("일관성"));
+        assert!(u.contains("캐논") && u.contains("서린은 좌완잡이"));
+        assert!(u.contains("미회수 복선") && u.contains("낡은 편지"));
+        assert!(u.contains("장별 줄거리") && u.contains("1절: 서린 등장"));
+
+        let (psys, pu) = build_plan_prompt("소설", "등대", "스릴러", "외딴 섬");
+        assert!(psys.contains("logline") && psys.contains("synopsis"));
+        // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
+        assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
+        assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn render_report_html_tables_latex_and_sanitizes() {
+        let md = "# 제목\n\n| 단계 | 동력원 |\n| :--- | :--- |\n| 초반 | 공포 |\n\n\
+                  공식: $\\text{강도} \\propto \\text{공포} \\times 0.5$ 이며 A $\\rightarrow$ B.\n\n\
+                  <script>alert('x')</script>";
+        let html = render_report_html(md);
+        // 마크다운 구조가 HTML 태그로 렌더된다.
+        assert!(html.contains("<h1>") && html.contains("제목"), "헤더 렌더: {html}");
+        assert!(html.contains("<table>") && html.contains("<td>"), "테이블 렌더: {html}");
+        // LaTeX는 유니코드 기호로 정리되고 구분자($)·\text{}는 사라진다.
+        assert!(html.contains('∝') && html.contains('×') && html.contains('→'), "수식 기호: {html}");
+        assert!(!html.contains('$') && !html.contains("\\text"), "수식 잡음 제거: {html}");
+        assert!(html.contains("강도") && html.contains("공포"), "수식 내용 보존: {html}");
+        // XSS 정화: script 태그는 제거된다.
+        assert!(!html.contains("<script"), "스크립트 정화: {html}");
+    }
+
+    #[test]
+    fn postprocess_parse_and_prompt() {
+        // 정상 JSON: 요약·캐논·회수·모순 분리, 코드펜스 허용.
+        let raw = "```json\n{\"summary\":\"서린이 등대에 도착했다.\",\"canon\":[\"등대는 외딴 섬에 있다\"],\
+                   \"resolved\":[\"낡은 편지의 정체\"],\"contradictions\":[]}\n```";
+        let pp = parse_postprocess(raw);
+        assert_eq!(pp.summary, "서린이 등대에 도착했다.");
+        assert_eq!(pp.canon, vec!["등대는 외딴 섬에 있다"]);
+        assert_eq!(pp.resolved, vec!["낡은 편지의 정체"]);
+        assert!(pp.contradictions.is_empty());
+        // 평문(비JSON) → 그 평문을 요약으로(graceful).
+        let pp2 = parse_postprocess("그냥 줄거리 요약 텍스트");
+        assert_eq!(pp2.summary, "그냥 줄거리 요약 텍스트");
+        assert!(pp2.canon.is_empty() && pp2.resolved.is_empty());
+        // 다른 스키마 JSON(analysis_summary + 중첩 객체) → 대체 키에서 요약, 거대한 덩어리는 요약에 안 들어감.
+        let weird = "```json\n{\"analysis_summary\":\"주인공이 변화한다.\",\"resolved_and_updated_canon\":{\"x\":\"y\"}}\n```";
+        let pp3 = parse_postprocess(weird);
+        assert_eq!(pp3.summary, "주인공이 변화한다.");
+        assert!(!pp3.summary.contains("resolved_and_updated_canon"), "JSON 덩어리를 요약으로 쓰지 않음");
+        // 요약 키가 전혀 없는 JSON → 요약 비움(덩어리 금지).
+        let pp4 = parse_postprocess("{\"foo\":[1,2],\"bar\":\"baz\"}");
+        assert_eq!(pp4.summary, "");
+        // placeholder("없음") 배열 → 걸러져 빈 배열(모순 오탐 방지).
+        let pp5 = parse_postprocess("{\"summary\":\"요약\",\"contradictions\":[\"없음\"],\"resolved\":[\"none\"]}");
+        assert!(pp5.contradictions.is_empty() && pp5.resolved.is_empty(), "'없음'/'none'은 placeholder로 제거");
+        // 프롬프트: 한국어 강제·모순 완화·기존 캐논·미회수 복선·스키마 명시.
+        let (psys, pu) = build_postprocess_prompt(
+            "본문...", &["주인공은 서린".to_string()], &["깨진 시계".to_string()],
+        );
+        assert!(psys.contains("summary") && psys.contains("canon") && psys.contains("contradictions"));
+        assert!(psys.contains("한국어") && psys.contains("성장"), "한국어 강제·성장은 모순 아님");
+        assert!(pu.contains("주인공은 서린") && pu.contains("깨진 시계"));
+    }
+
+    #[test]
+    fn suggest_prompt_schema_and_context() {
+        let ctx = SuggestCtx {
+            kind_label: "소설", title: "등대", genre: "스릴러", logline: "등대지기의 비밀",
+            synopsis: "외딴 섬에서 벌어지는 일", tone: "쓸쓸한", seed: "기억상실",
+            existing: &["서린(주인공)".to_string()], directive: "적대자 위주로",
+        };
+        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어·작가 지시가 유저 프롬프트에 포함
+        let (sys, u) = build_suggest_prompt("character", &ctx);
+        assert!(sys.contains("\"name\"") && sys.contains("\"voice\"") && sys.contains("중복"));
+        assert!(u.contains("서린(주인공)") && u.contains("기억상실") && u.contains("쓸쓸한"));
+        assert!(u.contains("적대자 위주로") && u.contains("작가 지시"));
+        // 캐논: 문자열 배열 스키마
+        let (csys, _) = build_suggest_prompt("canon", &ctx);
+        assert!(csys.contains("items") && !csys.contains("\"name\""));
+        // 복선: label 스키마
+        let (tsys, _) = build_suggest_prompt("thread", &ctx);
+        assert!(tsys.contains("복선") && tsys.contains("label"));
+    }
+
+    #[test]
+    fn rag_block_injected_into_prompt() {
+        let mut i = input();
+        let rag = vec!["3절 재회: 서린과 노아가 항구에서 다시 만난다".to_string()];
+        i.rag = &rag;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("관련 절") && user.contains("항구에서 다시 만난다"));
+    }
+
+    #[test]
+    fn characters_and_lore_injected_into_prompt() {
+        let mut i = input();
+        let chars = vec!["서린(주인공) — 성격 냉정; 말투 존댓말".to_string()];
+        let lore = vec!["마력의 원천: 달빛".to_string()];
+        i.characters = &chars;
+        i.lore = &lore;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("등장인물") && user.contains("서린(주인공)"));
+        assert!(user.contains("세계관") && user.contains("마력의 원천: 달빛"));
+    }
+
+    #[test]
+    fn open_threads_injected_into_prompt() {
+        let mut i = input();
+        let threads = vec!["서랍 속 낡은 편지의 정체".to_string()];
+        i.open_threads = &threads;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("아직 회수 안 된 복선"));
+        assert!(user.contains("서랍 속 낡은 편지의 정체"));
+    }
+
+    #[test]
+    fn prompt_includes_brief_and_target() {
+        let i = input();
+        let (sys, user) = build_section_prompt(&i);
+        assert!(sys.contains("소설가"));
+        assert!(sys.contains("3인칭"));
+        assert!(user.contains("서린과 노아의 첫 대화"));
+        assert!(user.contains("2000자"));
+        // B-1 반복 억제 지시 포함
+        assert!(sys.contains("다시 설명하지 말고") && sys.contains("어휘를 다양하게"));
+        assert!(sys.contains("영어를 괄호로 병기하지"));
+        // b1 강화: brief를 '반드시 다루고'로 못박고, 앞 절 반복 회피를 본문 지시에 명시
+        assert!(user.contains("반드시 이 절의 핵심") && user.contains("앞 절의 문장·표현을 반복하지"));
+    }
+
+    #[test]
+    fn canon_is_injected_verbatim() {
+        let mut i = input();
+        let canon = vec!["서린의 본명은 하라".to_string()];
+        i.canon = &canon;
+        let (_, user) = build_section_prompt(&i);
+        assert!(user.contains("절대 지켜야 할 설정"));
+        assert!(user.contains("서린의 본명은 하라"));
+    }
+
+    #[test]
+    fn parse_review_splits_body_and_note() {
+        let (b, n) = parse_review("다듬은 본문입니다.\n[[수정메모]]\n반복 표현을 정리했습니다.");
+        assert_eq!(b, "다듬은 본문입니다.");
+        assert_eq!(n, "반복 표현을 정리했습니다.");
+        // 구분자 없으면 전체가 본문, 메모는 빈 값.
+        let (b2, n2) = parse_review("메모 없는 본문");
+        assert_eq!(b2, "메모 없는 본문");
+        assert!(n2.is_empty());
+        // 구조화 JSON {revised, note}도 인식.
+        let (b3, n3) = parse_review("```json\n{\"revised\":\"고친 본문\",\"note\":\"반복 제거\"}\n```");
+        assert_eq!(b3, "고친 본문");
+        assert_eq!(n3, "반복 제거");
+    }
+
+    #[test]
+    fn sanitize_review_strips_meta_leak() {
+        // 실제 망가진 출력 패턴: [핵심 변화]·*** 구분선·여러 버전·[선택지]·꼬리 채팅.
+        // → 메타/꼬리 제거 후 '첫 번째 완결 버전' 하나만 남아야.
+        let leaked = "**[핵심 변화]** 문장의 간결성을 높였습니다.\n\
+            ***\n\
+            낡은 나무 바닥을 닦는 소리가 텅 빈 매장에 울렸다. 그는 습관처럼 바닥을 닦았다. \
+            주변 공기가 미묘하게 달라졌다. 그는 본능적으로 등을 곧게 세웠다.\n\
+            ***\n\
+            **[핵심 변화]** 심리 묘사를 강화했습니다.\n\
+            ***\n\
+            낡은 걸레가 나무 바닥과 마찰하는 소리. 그는 닦고 있었다. 두 번째 버전 본문.\n\
+            ***\n\
+            1. **[선택지 1]** 몰입감 강화 (추천)\n\
+            2. **[선택지 2]** 내면 독백 강화\n\
+            원하시는 톤을 말씀해주시면 반영해 드리겠습니다!";
+        let clean = sanitize_review_body(leaked);
+        assert!(clean.contains("낡은 나무 바닥을 닦는 소리"), "첫 버전 본문은 남음");
+        assert!(clean.contains("등을 곧게 세웠다"));
+        assert!(!clean.contains("두 번째 버전"), "둘째 버전은 버림");
+        assert!(!clean.contains("[핵심 변화]") && !clean.contains("선택지") && !clean.contains("원하시는 톤") && !clean.contains("***"));
+        // 정상 단일 본문은 그대로.
+        let normal = "그는 문을 열었다. 빛이 쏟아졌다. 그녀가 천천히 돌아보며 미소를 지었다 그리고 말했다.";
+        assert_eq!(sanitize_review_body(normal), normal);
+    }
+
+    #[test]
+    fn build_review_prompt_includes_canon_and_original() {
+        let canon = vec!["주인공 이름은 서린".to_string()];
+        let (sys, user) = build_review_prompt(&ReviewInput {
+            title: "1절",
+            kind: "fiction",
+            tone: "담담",
+            pov: "3인칭",
+            synopsis: "시놉",
+            canon: &canon,
+            characters: &[],
+            lore: &[],
+            outline: "지금까지 줄거리",
+            prev_tail: "앞 절 끝",
+            next_head: "다음 절 시작",
+            content: "퇴고할 초고 본문",
+            directive: "",
+            canon_cap: 0,
+            target_chars: 2000,
+        });
+        assert!(sys.contains("퇴고") && sys.contains("일관성"));
+        assert!(user.contains("주인공 이름은 서린"), "캐논 포함");
+        assert!(user.contains("퇴고할 초고 본문"), "원문 포함");
+    }
+
+    #[test]
+    fn build_review_prompt_includes_author_directive() {
+        let (sys, user) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "대사를 줄이고 묘사 위주로", canon_cap: 0, target_chars: 0,
+        });
+        assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
+        assert!(user.contains("작가의 추가 지시"), "유저 프롬프트에 지시 블록");
+        assert!(user.contains("대사를 줄이고 묘사 위주로"));
+    }
+
+    #[test]
+    fn build_review_prompt_targets_repetition_and_glossing() {
+        // B-4: 퇴고 관점에 재설명·반복 제거·어휘 다양화·영어 병기 정리가 명시되는지.
+        let (sys, _) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "", canon_cap: 0, target_chars: 0,
+        });
+        assert!(sys.contains("재설명") && sys.contains("어휘") && sys.contains("영어 병기"));
+    }
+
+    #[test]
+    fn build_review_prompt_states_target_length() {
+        // 목표 글자수가 있으면 프롬프트가 "최소 약 N자 이상"을 명시(축약 방지).
+        let (sys, _) = build_review_prompt(&ReviewInput {
+            title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
+            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            content: "초고", directive: "", canon_cap: 0, target_chars: 2000,
+        });
+        assert!(sys.contains("2000자"), "목표 글자수 명시: {sys}");
+        assert!(sys.contains("요약·축약하지"), "요약 금지 명시");
+    }
+
+    #[test]
+    fn review_minimal_prompt_is_compact_and_keeps_directive() {
+        // 최소 프롬프트: 컨텍스트 없이 본문만, 목표 분량·작가 지시·여러 버전 금지를 담는다.
+        let (sys, user) = build_review_prompt_minimal("3절", "다듬을 본문입니다", "긴장감 ↑", 1500);
+        assert!(sys.contains("1500자"), "목표 분량 포함");
+        assert!(sys.contains("여러 버전") && sys.contains("선택지"), "여러 버전/선택지 금지 포함");
+        assert!(sys.contains("긴장감 ↑"), "작가 지시 반영");
+        assert!(user.contains("다듬을 본문입니다"), "본문 포함");
+        // 컨텍스트(캐논·요약 라벨)가 없어 풍부 프롬프트보다 짧다.
+        assert!(!user.contains("절대 지켜야 할 설정"), "컨텍스트 미포함");
+    }
+
+}
