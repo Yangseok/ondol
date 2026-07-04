@@ -38,6 +38,14 @@ pub trait ShopRepository {
         owner: &str,
         draft: &DraftOrder,
     ) -> impl Future<Output = anyhow::Result<Placement>> + Send;
+
+    /// 장바구니 없이 품목을 직접 받은 주문(외부 API, D-057)을 같은 트랜잭션 규칙으로 기록.
+    /// [`Self::place_order`]와 동일하되 장바구니 비움만 없다.
+    fn place_order_items(
+        &self,
+        user_id: i64,
+        draft: &DraftOrder,
+    ) -> impl Future<Output = anyhow::Result<Placement>> + Send;
 }
 
 /// 주문하기 유스케이스. 리포지토리와 배송정책을 주입받는다.
@@ -66,6 +74,26 @@ impl<R: ShopRepository> PlaceOrderService<R> {
             Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
         };
         match self.repo.place_order(owner, &draft).await? {
+            Placement::Placed(id) => Ok(Ok(id)),
+            Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
+        }
+    }
+
+    /// 장바구니를 거치지 않고 품목 줄을 직접 받은 주문(외부 API, D-057).
+    /// 배송비/총액 계산과 재고·기록 트랜잭션은 [`Self::place`]와 같은 규칙을 쓴다 —
+    /// 웹과 API의 주문 정책이 갈라지지 않게 하는 단일 진입점.
+    pub async fn place_lines(
+        &self,
+        user_id: i64,
+        lines: Vec<crate::domain::shop::CartLine>,
+        orderer: OrdererInfo,
+    ) -> anyhow::Result<Result<i64, PlaceFailure>> {
+        let draft = match DraftOrder::new(lines, orderer, &self.shipping) {
+            Ok(d) => d,
+            Err(OrderError::EmptyCart) => return Ok(Err(PlaceFailure::EmptyCart)),
+            Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
+        };
+        match self.repo.place_order_items(user_id, &draft).await? {
             Placement::Placed(id) => Ok(Ok(id)),
             Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
         }
@@ -105,6 +133,9 @@ mod tests {
             }
             *self.placed_with_total.lock().unwrap() = Some(draft.total.won());
             Ok(Placement::Placed(42))
+        }
+        async fn place_order_items(&self, _user_id: i64, draft: &DraftOrder) -> anyhow::Result<Placement> {
+            self.place_order("u:0", draft).await
         }
     }
 

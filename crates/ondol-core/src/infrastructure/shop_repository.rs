@@ -64,7 +64,23 @@ impl ShopRepository for SqlxShopRepository {
             .strip_prefix("u:")
             .and_then(|s| s.parse().ok())
             .ok_or_else(|| anyhow::anyhow!("회원 주문만 지원합니다: {owner}"))?;
+        self.place_tx(user_id, draft, Some(owner)).await
+    }
 
+    async fn place_order_items(&self, user_id: i64, draft: &DraftOrder) -> anyhow::Result<Placement> {
+        self.place_tx(user_id, draft, None).await
+    }
+}
+
+impl SqlxShopRepository {
+    /// 주문 트랜잭션 본체 — 재고 차감(옵션 인지) → 주문/품목 기록 → (장바구니 주문이면) 비움.
+    /// 웹 체크아웃과 외부 API 주문이 이 한 경로를 공유해 규칙이 갈라지지 않는다.
+    async fn place_tx(
+        &self,
+        user_id: i64,
+        draft: &DraftOrder,
+        clear_cart_owner: Option<&str>,
+    ) -> anyhow::Result<Placement> {
         let mut tx = self.pool.begin().await?;
         // 재고 차감(옵션 인지) — 조건부 UPDATE라 동시 주문에도 음수 불가
         for l in &draft.lines {
@@ -131,10 +147,12 @@ impl ShopRepository for SqlxShopRepository {
             .await?;
         }
 
-        sqlx::query("DELETE FROM shop_cart WHERE owner_key = $1")
-            .bind(owner)
-            .execute(&mut *tx)
-            .await?;
+        if let Some(owner) = clear_cart_owner {
+            sqlx::query("DELETE FROM shop_cart WHERE owner_key = $1")
+                .bind(owner)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(Placement::Placed(order_id))
     }

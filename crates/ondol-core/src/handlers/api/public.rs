@@ -7,7 +7,10 @@ use sea_orm::{EntityTrait, QueryOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::application::place_order::{PlaceFailure, PlaceOrderService};
+use crate::domain::shop::{CartLine, Money, OrdererInfo, Quantity};
 use crate::error::Result;
+use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
 use super::*;
 
@@ -514,27 +517,6 @@ pub struct CreateOrder {
     #[serde(default)]
     pub depositor_name: String,
 }
-
-async fn ship_fee_for(state: &AppState, subtotal: i64) -> i64 {
-    let fee: i64 = crate::handlers::setting_value(state, "shop_ship_fee", "0")
-        .await
-        .unwrap_or_else(|_| "0".into())
-        .parse()
-        .unwrap_or(0);
-    let threshold: i64 = crate::handlers::setting_value(state, "shop_free_ship_threshold", "0")
-        .await
-        .unwrap_or_else(|_| "0".into())
-        .parse()
-        .unwrap_or(0);
-    if subtotal <= 0 {
-        0
-    } else if threshold > 0 && subtotal >= threshold {
-        0
-    } else {
-        fee
-    }
-}
-
 /// POST /api/v1/shop/orders (shop:order) — 옵션 없는 상품 주문. 재고 차감은 트랜잭션으로 원자적.
 pub async fn create_order(
     State(state): State<AppState>,
@@ -562,111 +544,83 @@ pub async fn create_order(
         return err_json(StatusCode::BAD_REQUEST, "invalid_request", "받는사람/연락처/주소가 필요합니다.");
     }
 
-    let mut tx = match state.pool.begin().await {
-        Ok(t) => t,
-        Err(_) => return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 처리 실패."),
-    };
-    let mut subtotal: i64 = 0;
-    let mut lines: Vec<(i64, String, i64, i64)> = Vec::new();
+    // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
+    // 웹 체크아웃과 같은 PlaceOrderService/리포지토리 트랜잭션이 담당한다(단일 경로, D-035).
+    let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
     for it in &body.items {
-        if it.qty <= 0 {
-            let _ = tx.rollback().await;
+        let Ok(qty) = Quantity::new(it.qty) else {
             return err_json(StatusCode::BAD_REQUEST, "invalid_request", "수량은 1 이상이어야 합니다.");
-        }
+        };
         let prod: Option<(String, i64, bool)> =
-            sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1 FOR UPDATE")
+            sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
                 .bind(it.product_id)
-                .fetch_optional(&mut *tx)
+                .fetch_optional(&state.pool)
                 .await
                 .ok()
                 .flatten();
         let Some((name, price, active)) = prod else {
-            let _ = tx.rollback().await;
             return err_json(StatusCode::NOT_FOUND, "not_found", "상품을 찾을 수 없습니다.");
         };
         if !active {
-            let _ = tx.rollback().await;
             return err_json(StatusCode::BAD_REQUEST, "unavailable", "판매 중이 아닌 상품입니다.");
         }
         let (has_opt,): (bool,) =
             sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1)")
                 .bind(it.product_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&state.pool)
                 .await
                 .unwrap_or((false,));
         if has_opt {
-            let _ = tx.rollback().await;
             return err_json(StatusCode::BAD_REQUEST, "options_unsupported", "옵션 상품은 아직 API 주문을 지원하지 않습니다.");
         }
-        let affected = sqlx::query("UPDATE shop_products SET stock = stock - $1 WHERE id = $2 AND stock >= $1")
-            .bind(it.qty)
-            .bind(it.product_id)
-            .execute(&mut *tx)
-            .await
-            .map(|r| r.rows_affected())
-            .unwrap_or(0);
-        if affected == 0 {
-            let _ = tx.rollback().await;
+        let Ok(unit_price) = Money::new(price) else {
+            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "상품 가격 오류.");
+        };
+        lines.push(CartLine {
+            product_id: it.product_id,
+            option_id: None,
+            product_name: name,
+            option_name: String::new(),
+            unit_price,
+            qty,
+        });
+    }
+    let Ok(orderer) = OrdererInfo::new(
+        &body.orderer_name,
+        &body.phone,
+        &body.address,
+        &body.memo,
+        &body.depositor_name,
+    ) else {
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "받는사람/연락처/주소가 필요합니다.");
+    };
+    let Ok(shipping) = crate::handlers::shop::shipping_policy(&state).await else {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "배송 정책 조회 실패.");
+    };
+    let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
+    let order_id = match service.place_lines(actor, lines, orderer).await {
+        Ok(Ok(id)) => id,
+        Ok(Err(PlaceFailure::OutOfStock)) => {
             return err_json(StatusCode::CONFLICT, "out_of_stock", "재고가 부족합니다.");
         }
-        subtotal += price * it.qty;
-        lines.push((it.product_id, name, price, it.qty));
-    }
-
-    let ship_fee = ship_fee_for(&state, subtotal).await;
-    let total = subtotal + ship_fee;
-    let order_no = format!(
-        "{}-{}",
-        Utc::now().format("%Y%m%d"),
-        &uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase()
-    );
-    let depositor = if body.depositor_name.trim().is_empty() {
-        body.orderer_name.trim().to_string()
-    } else {
-        body.depositor_name.trim().to_string()
+        Ok(Err(PlaceFailure::EmptyCart)) => {
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "주문 품목이 필요합니다.");
+        }
+        Err(_) => {
+            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 처리 실패.");
+        }
     };
-    let oid: Option<(i64,)> = sqlx::query_as(
-        "INSERT INTO shop_orders(order_no, user_id, orderer_name, phone, address, memo, total, ship_fee, depositor_name)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+    // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다)
+    let Some((order_no, total)) = sqlx::query_as::<_, (String, i64)>(
+        "SELECT order_no, total FROM shop_orders WHERE id = $1",
     )
-    .bind(&order_no)
-    .bind(actor)
-    .bind(body.orderer_name.trim())
-    .bind(body.phone.trim())
-    .bind(body.address.trim())
-    .bind(body.memo.trim())
-    .bind(total)
-    .bind(ship_fee)
-    .bind(&depositor)
-    .fetch_optional(&mut *tx)
+    .bind(order_id)
+    .fetch_optional(&state.pool)
     .await
     .ok()
-    .flatten();
-    let Some((order_id,)) = oid else {
-        let _ = tx.rollback().await;
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 생성 실패.");
+    .flatten() else {
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 조회 실패.");
     };
-    for (pid, name, price, qty) in &lines {
-        if sqlx::query(
-            "INSERT INTO shop_order_items(order_id, product_id, option_id, product_name, option_name, price, qty)
-             VALUES($1,$2,NULL,$3,'',$4,$5)",
-        )
-        .bind(order_id)
-        .bind(pid)
-        .bind(name)
-        .bind(price)
-        .bind(qty)
-        .execute(&mut *tx)
-        .await
-        .is_err()
-        {
-            let _ = tx.rollback().await;
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 품목 저장 실패.");
-        }
-    }
-    if tx.commit().await.is_err() {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 확정 실패.");
-    }
     emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
 
     let payload = json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string();

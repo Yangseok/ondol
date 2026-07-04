@@ -556,7 +556,7 @@ pub struct CheckoutForm {
 }
 
 /// 설정값에서 배송비 정책(도메인 값 객체)을 구성한다 (DDD 합성, D-035)
-async fn shipping_policy(state: &AppState) -> Result<ShippingPolicy> {
+pub(crate) async fn shipping_policy(state: &AppState) -> Result<ShippingPolicy> {
     let fee: i64 = super::setting_value(state, "shop_ship_fee", "0").await?.parse().unwrap_or(0);
     let threshold: i64 = super::setting_value(state, "shop_free_ship_threshold", "0")
         .await?
