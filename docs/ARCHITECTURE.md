@@ -24,8 +24,8 @@
 | 에디터 | Toast UI Editor (로컬 vendor·3.2.2 고정) | HTML 저장 + ammonia 정화 (D-008), static/vendor (D-076) |
 | 프런트 상호작용 | htmx 아일랜드(로컬 vendor) | SSR 유지, 목록 검색·페이지 부분 갱신 (D-076) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
-| CSRF | src/security.rs 미들웨어 | 전체 POST 검사 (D-016) |
-| WAF | src/security.rs `waf_guard` (최외곽) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
+| CSRF | src/security/csrf.rs 미들웨어 (D-085 분해) | 전체 POST 검사 (D-016) |
+| WAF | src/security/waf.rs `waf_guard` (최외곽, 규칙은 D-085 캐시) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
 | SEO | base.html 중앙 렌더 + seo.rs + 핸들러 og_*/jsonld | OG/Twitter/canonical 전 페이지 자동 + Article/Product/WebSite/Breadcrumb JSON-LD + robots/sitemap + 사적페이지 noindex + 검색엔진 인증 (D-041/D-042) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
 | 비밀번호 | bcrypt | DEFAULT_COST |
@@ -91,9 +91,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
                    handlers/ai/: assist(/ai/assist task별 생성)·compose(묶음 작성기)·models(/admin/ai 프리셋·배정) (D-085 분해). 위젯은 static/ai-assist.js
   crypto.rs        민감정보(AI API 키) AES-256-GCM 암호화 — .env APP_SECRET 파생 (D-071)
                    (.ai-bar data 속성 → textarea/Toast 에디터). ai_enabled는 page_context 공통 주입
-  entities/        SeaORM 엔티티 10개: users, boards, posts, comments,
-                   board_groups, menus, notifications, point_history,
-                   attachments, site_settings
+  entities/        SeaORM 엔티티 25개 (users/boards/posts/comments/menus/
+                   notifications/point_history/attachments/site_settings/
+                   scraps/reports/messages/polls/popups/banners 등 — 단순 CRUD 경로용)
   handlers/        ※ 각 모듈이 자기 라우트를 pub fn routes()로 노출, core_router가 merge (D-080)
     mod.rs         page_context() / render() 공통 헬퍼
     guard.rs       인증/인가 추출기 — RequireCap<caps::X>/Staff(관리, 실패=홈)·Member(로그인 필수,
@@ -187,7 +187,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
-- `handlers/studio.rs`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
+- `handlers/studio/`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행 (D-080 분해). 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
 - `src/book/`: 집필 엔진 (D-080에서 서브모듈 분할) — `mod.rs`(잡 적재·토큰 예산·프리셋 해석) + `worker.rs`(백그라운드 워커: 10초·advisory lock 727005·heartbeat reclaim·paused 스킵, 품질 게이트·RAG) + `prompts.rs`(컨텍스트 조립 순수 함수 — `build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief, 응답 파싱) + `compile.rs`(책 컴파일: md/게시판 요약본).
 - 모델은 **관리자 ▸ AI 모델 관리(/admin/ai)**에서 프리셋 등록 후 `studio` 용도에 배정한 단일 모델을 목차·본문·요약·퇴고에 공용(D-071, 프로젝트별·역할별 설정 폐지). 키는 DB에 암호화 저장. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
 - 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.
