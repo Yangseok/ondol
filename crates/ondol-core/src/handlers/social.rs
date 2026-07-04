@@ -130,6 +130,59 @@ fn parse_userinfo(provider: &str, v: &serde_json::Value) -> Option<(String, Stri
     }
 }
 
+/// 콜백 처리 방침 (순수) — 로그인 상태와 기존 연결 여부로 결정.
+/// 핵심 규칙: **로그인 중이면 세션을 절대 바꾸지 않는다**(연결 의도로 해석) — 다른 계정에
+/// 연결된 소셜로 조용히 갈아타지는 사고 방지 (D-088 후속).
+#[derive(Debug, PartialEq, Eq)]
+enum CallbackAction {
+    /// 로그인 중 + 이미 내 계정에 연결됨 → 안내만
+    AlreadyMine,
+    /// 로그인 중 + 다른 계정에 연결됨 → 세션 유지, 병합 안내
+    TakenByOther,
+    /// 로그인 중 + 미연결 → 내 계정에 연결
+    LinkToMe,
+    /// 비로그인 + 연결된 계정 있음 → 그 계정으로 로그인
+    LoginLinked(i64),
+    /// 비로그인 + 미연결 → 가입 확인 화면
+    Signup,
+}
+
+fn callback_action(me: Option<i64>, linked: Option<i64>) -> CallbackAction {
+    match (me, linked) {
+        (Some(m), Some(l)) if m == l => CallbackAction::AlreadyMine,
+        (Some(_), Some(_)) => CallbackAction::TakenByOther,
+        (Some(_), None) => CallbackAction::LinkToMe,
+        (None, Some(l)) => CallbackAction::LoginLinked(l),
+        (None, None) => CallbackAction::Signup,
+    }
+}
+
+/// 소셜 연결 생성(멱등) — 콜백 연결·확인 가입·link-on-login이 공유하는 단일 경로.
+async fn link_identity(
+    state: &AppState,
+    user_id: i64,
+    provider: &str,
+    uid: &str,
+    email: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid, email)
+         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(provider)
+    .bind(uid)
+    .bind(email)
+    .execute(&state.pool)
+    .await?;
+    Ok(())
+}
+
+/// 제공자 id → 표시명 (프로필 연결 목록 등 화면용). 미지원 id는 None.
+pub(crate) fn provider_label(provider: &str) -> Option<&'static str> {
+    meta(provider).map(|m| m.label)
+}
+
 const SESSION_KEY: &str = "social_state";
 /// 콜백에서 받은 제공자 프로필(제공자, uid, 닉네임, 이메일) — 가입 확인 화면까지 세션에 보관.
 const PENDING_KEY: &str = "social_pending";
@@ -230,46 +283,42 @@ pub async fn callback(
         return Ok(fail("social"));
     };
 
-    // ① 이미 연결된 회원 → 소셜 로그인 (차단·휴면/탈퇴 복원은 도메인 규칙, D-087)
+    // 로그인 상태·연결 여부로 방침 결정 (순수 함수 — 단위 테스트) — 로그인 중이면 세션 불변.
     let linked: Option<(i64,)> =
         sqlx::query_as("SELECT user_id FROM user_identities WHERE provider = $1 AND provider_uid = $2")
             .bind(&provider)
             .bind(&uid)
             .fetch_optional(&state.pool)
             .await?;
-    if let Some((user_id,)) = linked {
-        let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
-        return match service.authenticate_social(user_id, "").await? {
-            Ok(grant) => {
-                super::user::complete_login(&state, &session, grant.user_id).await?;
-                Ok(Redirect::to("/"))
+    let me = current_user(&state.db, &session).await?;
+    match callback_action(me.as_ref().map(|u| u.id), linked.map(|(id,)| id)) {
+        CallbackAction::AlreadyMine => Ok(Redirect::to("/profile?msg=social_already")),
+        CallbackAction::TakenByOther => Ok(Redirect::to("/profile?error=social_taken")),
+        CallbackAction::LinkToMe => {
+            let me = me.expect("LinkToMe는 로그인 상태에서만");
+            link_identity(&state, me.id, &provider, &uid, &email).await?;
+            Ok(Redirect::to("/profile?msg=social_linked"))
+        }
+        CallbackAction::LoginLinked(user_id) => {
+            // 차단·휴면/탈퇴 복원은 도메인 규칙 (D-087)
+            let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+            match service.authenticate_social(user_id, "").await? {
+                Ok(grant) => {
+                    super::user::complete_login(&state, &session, grant.user_id).await?;
+                    Ok(Redirect::to("/"))
+                }
+                Err(_) => Ok(fail("blocked")),
             }
-            Err(_) => Ok(fail("blocked")),
-        };
+        }
+        CallbackAction::Signup => {
+            // 바로 계정을 만들지 않고 **가입 확인 화면**으로 (D-087 개선안 #1).
+            // 프로필은 세션에 보관(인가 코드는 1회용이라 재교환 불가) — 확인 POST에서 사용.
+            session
+                .insert(PENDING_KEY, (provider.clone(), uid, nickname, email))
+                .await?;
+            Ok(Redirect::to("/auth/confirm"))
+        }
     }
-
-    // ② 로그인 상태 → 현재 계정에 연결 (프로필에서 진입하는 흐름)
-    if let Some(me) = current_user(&state.db, &session).await? {
-        sqlx::query(
-            "INSERT INTO user_identities (user_id, provider, provider_uid, email)
-             VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-        )
-        .bind(me.id)
-        .bind(&provider)
-        .bind(&uid)
-        .bind(&email)
-        .execute(&state.pool)
-        .await?;
-        return Ok(Redirect::to("/profile?msg=social_linked"));
-    }
-
-    // ③ 신규 — 바로 계정을 만들지 않고 **가입 확인 화면**으로 (D-087 개선안 #1).
-    //    연결 안 한 기존 회원이 실수로 별도 계정을 만드는 것을 안내로 방지한다.
-    //    프로필은 세션에 보관(인가 코드는 1회용이라 재교환 불가) — 확인 POST에서 사용.
-    session
-        .insert(PENDING_KEY, (provider.clone(), uid, nickname, email))
-        .await?;
-    Ok(Redirect::to("/auth/confirm"))
 }
 
 /// 아이디 마스킹 — 확인 화면에서 기존 계정 존재를 알리되 노출은 최소화(앞 2자 + ***).
@@ -378,15 +427,7 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     let Some(user_id) = created else {
         return Ok(Redirect::to("/login?error=social"));
     };
-    sqlx::query(
-        "INSERT INTO user_identities (user_id, provider, provider_uid, email) VALUES ($1, $2, $3, $4)",
-    )
-    .bind(user_id)
-    .bind(&provider)
-    .bind(&uid)
-    .bind(&email)
-    .execute(&state.pool)
-    .await?;
+    link_identity(&state, user_id, &provider, &uid, &email).await?;
     super::user::complete_login(&state, &session, user_id).await?;
     Ok(Redirect::to("/profile?msg=social_joined"))
 }
@@ -423,16 +464,7 @@ pub async fn confirm_link(
     match service.authenticate(form.username.trim(), &form.password, &ip).await? {
         Ok(grant) => {
             state.login_throttle.reset(&throttle_key);
-            sqlx::query(
-                "INSERT INTO user_identities (user_id, provider, provider_uid, email)
-                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
-            )
-            .bind(grant.user_id)
-            .bind(&provider)
-            .bind(&uid)
-            .bind(&email)
-            .execute(&state.pool)
-            .await?;
+            link_identity(&state, grant.user_id, &provider, &uid, &email).await?;
             let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
             super::user::complete_login(&state, &session, grant.user_id).await?;
             Ok(Redirect::to("/profile?msg=social_linked"))
@@ -507,6 +539,16 @@ mod tests {
         // 스코프 없는 제공자는 scope 파라미터 자체가 없다
         let k = meta("kakao").unwrap();
         assert!(!authorize_url(&k, "c", "r", "s").contains("scope="));
+    }
+
+    #[test]
+    fn callback_action_never_switches_logged_in_session() {
+        use CallbackAction::*;
+        assert_eq!(callback_action(Some(1), Some(1)), AlreadyMine);
+        assert_eq!(callback_action(Some(1), Some(2)), TakenByOther, "다른 계정 소셜로 세션 전환 금지");
+        assert_eq!(callback_action(Some(1), None), LinkToMe);
+        assert_eq!(callback_action(None, Some(2)), LoginLinked(2));
+        assert_eq!(callback_action(None, None), Signup);
     }
 
     #[test]

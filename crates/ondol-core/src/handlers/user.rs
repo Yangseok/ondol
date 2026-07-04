@@ -270,12 +270,29 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
         email: String,
         created_at: chrono::DateTime<chrono::Utc>,
     }
-    let identities: Vec<IdentityRow> = sqlx::query_as(
+    #[derive(serde::Serialize)]
+    struct IdentityView {
+        provider: String,
+        label: String,
+        email: String,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    let identities: Vec<IdentityView> = sqlx::query_as::<_, IdentityRow>(
         "SELECT provider, email, created_at FROM user_identities WHERE user_id = $1 ORDER BY id",
     )
     .bind(me.id)
     .fetch_all(&state.pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|i| IdentityView {
+        label: crate::handlers::social::provider_label(&i.provider)
+            .map(str::to_string)
+            .unwrap_or_else(|| i.provider.clone()),
+        provider: i.provider,
+        email: i.email,
+        created_at: i.created_at,
+    })
+    .collect();
     let linkable: Vec<(String, &'static str)> = crate::handlers::social::enabled_providers(state)
         .into_iter()
         .filter(|(id, _)| !identities.iter().any(|i| &i.provider == id))
@@ -330,6 +347,7 @@ pub async fn profile_form(
         Some("avatar_size") => "이미지가 너무 큽니다. 8MB 이하로 올려 주세요.",
         Some("avatar_none") => "업로드할 파일이 전달되지 않았습니다. 파일을 선택한 뒤 업로드를 눌러 주세요.",
         Some("social_last") => "마지막 로그인 수단은 해제할 수 없습니다. 먼저 이메일을 등록하고 비밀번호를 설정해 주세요.",
+        Some("social_taken") => "이미 다른 계정에 연결된 소셜 계정입니다. 계정을 합치려면 관리자에게 병합을 요청하세요.",
         _ => "",
     };
     let message = match params.msg.as_deref() {
@@ -337,6 +355,7 @@ pub async fn profile_form(
         Some("social_linked") => "소셜 계정이 연결되었습니다. 이제 그 계정으로도 로그인할 수 있습니다.",
         Some("social_joined") => "소셜 계정으로 가입되었습니다. 환영합니다!",
         Some("social_unlinked") => "소셜 계정 연결이 해제되었습니다.",
+        Some("social_already") => "이미 이 계정에 연결된 소셜 계정입니다.",
         _ => "",
     };
     profile_page(&state, &session, me, error, message).await
