@@ -104,7 +104,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
     notification.rs 알림 목록 / 읽음+이동 / 모두 읽음
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
     page.rs        자유 페이지 보기 (/page/{slug})
-    search.rs      통합검색 + 인기검색어 + 강조 (/search)
+    search.rs      통합검색 + 인기검색어 + 강조 (/search) — ILIKE는 pg_trgm GIN 인덱스로 가속 (D-083)
     feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml) / robots.txt (D-041)
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)

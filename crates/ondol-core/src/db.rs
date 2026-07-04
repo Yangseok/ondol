@@ -83,6 +83,19 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         )
         .await;
 
+    // pg_trgm(통합검색 가속, D-083) — `ILIKE '%q%'` 검색이 순차 스캔 대신 GIN 트라이그램
+    // 인덱스를 타게 한다(실측: 2만 글 기준 검색 p50 639ms → 인덱스 후 재측정, D-074 측정 우선).
+    // contrib 확장이라 대부분의 환경에 있지만, 없으면 조용히 건너뛴다(검색은 느리지만 동작).
+    let _ = db.execute_unprepared("CREATE EXTENSION IF NOT EXISTS pg_trgm").await;
+    for stmt in [
+        "CREATE INDEX IF NOT EXISTS idx_posts_title_trgm ON posts USING gin (title gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_posts_content_trgm ON posts USING gin (content gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_wiki_pages_title_trgm ON wiki_pages USING gin (title gin_trgm_ops)",
+        "CREATE INDEX IF NOT EXISTS idx_wiki_pages_content_trgm ON wiki_pages USING gin (content gin_trgm_ops)",
+    ] {
+        let _ = db.execute_unprepared(stmt).await;
+    }
+
     // 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
