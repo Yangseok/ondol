@@ -53,7 +53,7 @@ pub async fn bible_page(
 }
 
 /// 바이블 항목 추가/삭제는 공통 가드 후 콜백만 다르다.
-async fn bible_guard<'a>(state: &AppState, session: &Session, id: i64) -> Result<bool> {
+async fn bible_guard(state: &AppState, session: &Session, id: i64) -> Result<bool> {
     if let Some(user) = gate(state, session).await? {
         if let Some(project) = load_project(state, id).await? {
             return Ok(can_access(project.created_by, &user));

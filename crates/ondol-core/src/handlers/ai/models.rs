@@ -140,7 +140,7 @@ pub async fn ai_preset_update(
     let ot = form.output_tokens.unwrap_or(4000).clamp(1, 1_000_000);
     let limit = form.limit_output.is_some();
     // 공통 필드 업데이트.
-    if let Err(_) = sqlx::query(
+    if sqlx::query(
         "UPDATE ai_presets SET name=$2, provider=$3, model=$4, base_url=$5,
            context_window=$6, limit_output=$7, output_tokens=$8 WHERE id=$1",
     )
@@ -154,6 +154,7 @@ pub async fn ai_preset_update(
     .bind(ot)
     .execute(&state.pool)
     .await
+    .is_err()
     {
         session.insert("ai_msg", "이름 충돌 등으로 저장하지 못했습니다.").await?;
         return Ok(Redirect::to("/admin/ai"));

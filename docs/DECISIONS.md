@@ -1022,6 +1022,13 @@
 - **마감 정리(2026-07-05)**: ①콜백 방침을 순수 함수 `callback_action`으로 — **로그인 중이면 세션 불변** 규칙 명문화(다른 계정에 연결된 소셜로 진입 시 조용히 계정이 전환되던 버그 수정 → "관리자 병합 요청" 안내) ②`link_identity` 단일 경로(3중 INSERT 통합) ③프로필 연결 목록에 제공자 한글 라벨.
 - **검증**: merge 통합 2(이관 전수+유일제약 1표+포인트 합산+연결 이전+source 삭제 / 스태프·미존재 거부) + callback_action 단위 5케이스 + auth·rbac·admin_lists·posts 슬라이스 그린.
 
+## D-089: clippy 청소 + CI 린트 게이트 — 리팩터링 스윕의 기계화
+
+- **날짜**: 2026-07-05
+- **배경**: 여섯 차례 수동 리팩터링 스윕(D-080~D-088) 후 잔여 확인차 clippy 최초 전수 실행 — 죽은 단언 1건(`assert!(x || true)` — 항상 통과, studio 테스트)과 경고 8건 발견.
+- **정리**: 죽은 단언 제거, `Capability` **FromStr 트레이트** 구현(`s.parse()`), `Money` **std::ops::Add** 구현(`a + b`), 관용구/문서 포맷 정리. `require_scope`의 큰 Err(Response)는 API 계층 관례라 `#[allow(result_large_err)]` + 사유 주석.
+- **게이트**: ci.yml에 `cargo clippy --workspace --all-targets -- -D warnings` 추가 — **경고 = CI 실패**. 이후 죽은 코드·관용구·논리 버그는 PR마다 기계가 잡는다(수동 스윕 종료).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

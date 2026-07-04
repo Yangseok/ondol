@@ -626,8 +626,8 @@ async fn report_and_plan_draft_graceful() {
     assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/report")).await.status(), 200);
     // 리포트 실행: 모델 호출 실패해도 200(결과에 실패 안내)
     let res = app.post_form(&admin.client, &format!("/studio/{pid}/report/run"), &format!("/studio/{pid}/report"), &[]).await;
+    // 응답 본문은 모델 유무에 따라 "분석 실패" 안내 또는 결과 — 어느 쪽이든 200이면 합격
     assert_eq!(res.status(), 200);
-    assert!(res.text().await.unwrap().contains("분석 실패") || true); // 실패 안내 또는 결과
 
     // 기획 AI 초안: 비파괴 — 200 JSON 반환(크래시 X). 모델 호출 실패 시 {"error":"fail"}.
     let res = app.post_form(&admin.client, &format!("/studio/{pid}/plan/draft"), &format!("/studio/{pid}/plan"),

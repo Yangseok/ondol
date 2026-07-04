@@ -32,13 +32,19 @@ impl Money {
     pub fn won(self) -> i64 {
         self.0
     }
-    pub fn add(self, other: Money) -> Money {
-        Money(self.0 + other.0)
-    }
     pub fn times(self, qty: Quantity) -> Money {
         Money(self.0 * qty.0)
     }
 }
+
+/// 금액 합산 — 값 객체가 `a + b`로 읽히도록 표준 연산자 구현.
+impl std::ops::Add for Money {
+    type Output = Money;
+    fn add(self, other: Money) -> Money {
+        Money(self.0 + other.0)
+    }
+}
+
 
 /// 주문 수량 — 1 이상 값 객체
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,9 +163,9 @@ impl DraftOrder {
         }
         let subtotal = lines
             .iter()
-            .fold(Money::zero(), |acc, l| acc.add(l.subtotal()));
+            .fold(Money::zero(), |acc, l| acc + l.subtotal());
         let ship_fee = shipping.fee_for(subtotal);
-        let total = subtotal.add(ship_fee);
+        let total = subtotal + ship_fee;
         Ok(DraftOrder { lines, orderer, subtotal, ship_fee, total })
     }
 }

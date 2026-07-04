@@ -722,7 +722,7 @@ async fn rag_related(
 /// 품질 게이트(규칙 기반, §10). 통과면 None, 실패면 사유. ①길이 ②주제 이탈 ③직전 절 중복.
 /// 문장 분리(마침표·물음표·느낌표·줄바꿈·구두점 기준), 트림된 것만.
 fn sentences(s: &str) -> impl Iterator<Item = &str> {
-    s.split(|c: char| matches!(c, '.' | '!' | '?' | '\n' | '。'))
+    s.split(['.', '!', '?', '\n', '。'])
         .map(|x| x.trim())
         .filter(|x| !x.is_empty())
 }

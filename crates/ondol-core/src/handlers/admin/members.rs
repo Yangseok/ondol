@@ -362,7 +362,7 @@ pub async fn roles_page(State(state): State<AppState>, session: Session, Require
             caps: cap_rows
                 .iter()
                 .filter(|(gid, _)| *gid == g.id)
-                .filter_map(|(_, c)| Capability::from_str(c).map(|c| c.as_str().to_string()))
+                .filter_map(|(_, c)| c.parse::<Capability>().ok().map(|c| c.as_str().to_string()))
                 .collect(),
             id: g.id,
             name: g.name,
@@ -392,7 +392,7 @@ async fn write_role_caps(state: &AppState, group_id: i64, caps: &[String]) -> Re
         .execute(&state.pool)
         .await?;
     for cap in caps {
-        if let Some(c) = Capability::from_str(cap) {
+        if let Ok(c) = cap.parse::<Capability>() {
             sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2) ON CONFLICT DO NOTHING")
                 .bind(group_id)
                 .bind(c.as_str())
@@ -517,7 +517,7 @@ async fn actor_may_grant_group(state: &AppState, actor: &CurrentUser, group_id: 
             .await?;
     Ok(caps
         .iter()
-        .all(|c| Capability::from_str(c).map(|cap| actor.has(cap)).unwrap_or(true)))
+        .all(|c| c.parse::<Capability>().map(|cap| actor.has(cap)).unwrap_or(true)))
 }
 
 // ----- 자동 등업 관리 (D-058) -----

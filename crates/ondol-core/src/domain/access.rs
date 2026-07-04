@@ -57,9 +57,6 @@ impl Capability {
         }
     }
 
-    pub fn from_str(s: &str) -> Option<Capability> {
-        ALL.iter().copied().find(|c| c.as_str() == s)
-    }
 
     /// 관리 화면 표시용 한글 라벨
     pub fn label(self) -> &'static str {
@@ -125,7 +122,7 @@ impl Access {
         S: AsRef<str>,
     {
         let mut caps: HashSet<Capability> =
-            cap_strs.into_iter().filter_map(|s| Capability::from_str(s.as_ref())).collect();
+            cap_strs.into_iter().filter_map(|s| s.as_ref().parse::<Capability>().ok()).collect();
         if is_admin {
             caps.insert(Capability::SuperAdmin);
         }
@@ -150,6 +147,14 @@ impl Access {
     /// 보유 권한 목록(정렬은 ALL 순서) — 표시용.
     pub fn capabilities(&self) -> Vec<Capability> {
         ALL.iter().copied().filter(|c| self.caps.contains(c)).collect()
+    }
+}
+
+/// 문자열 → Capability (DB의 capability 문자열 파싱). 표준 트레이트라 `s.parse()`로 쓴다.
+impl std::str::FromStr for Capability {
+    type Err = ();
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        ALL.iter().copied().find(|c| c.as_str() == s).ok_or(())
     }
 }
 
@@ -199,8 +204,8 @@ mod tests {
     #[test]
     fn capability_str_roundtrip() {
         for c in ALL {
-            assert_eq!(Capability::from_str(c.as_str()), Some(c));
+            assert_eq!(c.as_str().parse::<Capability>(), Ok(c));
         }
-        assert_eq!(Capability::from_str("nonsense"), None);
+        assert!("nonsense".parse::<Capability>().is_err());
     }
 }

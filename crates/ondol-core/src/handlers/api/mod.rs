@@ -51,6 +51,9 @@ impl ApiAuth {
     }
 }
 
+// Err에 완성된 JSON 오류 응답을 담는 것이 이 API 계층의 관례(err_json) — Box로 줄이면
+// 모든 호출부가 역참조로 오염돼 실익이 없다.
+#[allow(clippy::result_large_err)]
 pub(super) fn require_scope(auth: &ApiAuth, scope: &str) -> std::result::Result<(), Response> {
     if auth.has(scope) {
         Ok(())

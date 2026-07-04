@@ -217,7 +217,7 @@ pub struct OpenAiCompatWriter {
     base_url: String,
     api_key: String,
     model: String,
-    /// >0이면 Ollama `options.num_ctx`로 전송(추론형 모델이 컨텍스트 부족으로 빈 응답 내는 것 방지).
+    /// 0보다 크면 Ollama `options.num_ctx`로 전송(추론형 모델이 컨텍스트 부족으로 빈 응답 내는 것 방지).
     /// Ollama 엔드포인트에만 채워진다(진짜 OpenAI는 `options`를 거부하므로).
     num_ctx: u32,
     /// true면 `max_tokens`를 전송(유료 과금 보호), false면 생략(로컬 자유 생성 — num_ctx가 자연 한계). D-071.
