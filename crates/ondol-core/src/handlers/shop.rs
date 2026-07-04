@@ -19,6 +19,7 @@ use crate::auth::{current_user, CurrentUser};
 use crate::domain::access::Capability;
 use crate::domain::shop::{Money, OrdererInfo, ShippingPolicy};
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
@@ -573,12 +574,10 @@ pub(crate) async fn shipping_policy(state: &AppState) -> Result<ShippingPolicy> 
 /// 재고 차감/주문 기록/장바구니 비움 트랜잭션은 SqlxShopRepository(인프라)가 담당한다.
 pub async fn checkout(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(user): guard::Member,
     axum::Form(form): axum::Form<CheckoutForm>,
 ) -> Result<Redirect> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let orderer = match OrdererInfo::new(
         &form.orderer_name,
         &form.phone,
@@ -650,12 +649,10 @@ async fn enqueue_order_complete_mail(
 /// POST /shop/order/{id}/cancel — 사용자 취소 (입금대기 상태만, 재고 복원)
 pub async fn order_cancel(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     // 본인 입금대기 주문만 취소 + 재고 복원은 유스케이스에 위임 (DDD, D-036)
     CancelOrderService::new(SeaOrmOrderRepository::new(state.db.clone(), state.pool.clone()))
         .cancel(id, user.id)
@@ -707,11 +704,9 @@ pub async fn my_orders(State(state): State<AppState>, session: Session) -> Resul
 pub async fn order_view(
     State(state): State<AppState>,
     session: Session,
+    guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
     #[derive(Serialize, sqlx::FromRow)]
     struct OrderDetail {
         id: i64,
@@ -780,13 +775,11 @@ pub struct ReviewForm {
 /// POST /shop/item/{id}/review — 후기 작성 (구매 확정 회원, 상품당 1개)
 pub async fn review_create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(user): guard::Member,
     Path(id): Path<i64>,
     axum::Form(form): axum::Form<ReviewForm>,
 ) -> Result<Redirect> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let purchased: Option<(i64,)> = sqlx::query_as(
         r#"SELECT i.id FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id
            WHERE i.product_id = $1 AND o.user_id = $2 AND o.status IN ('paid','shipping','done')
@@ -816,12 +809,10 @@ pub async fn review_create(
 /// POST /shop/review/{id}/delete — 본인 또는 관리자
 pub async fn review_delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let row: Option<(i64, i64)> =
         sqlx::query_as("SELECT product_id, user_id FROM shop_reviews WHERE id = $1")
             .bind(id)

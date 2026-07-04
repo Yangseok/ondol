@@ -18,6 +18,7 @@ use tower_sessions::Session;
 use super::{page_context, render};
 use crate::auth::current_user;
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::AppState;
 
 #[derive(Deserialize)]
@@ -346,12 +347,10 @@ fn to_paragraphs(text: &str) -> String {
 /// POST /admin/compose/draft — 합성 결과를 임시저장 초안으로 만들고 편집 페이지로.
 pub async fn compose_draft(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(user): guard::Member,
     Form(form): Form<ComposeDraftForm>,
 ) -> Result<Redirect> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     if !user.is_admin {
         return Ok(Redirect::to("/"));
     }

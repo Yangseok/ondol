@@ -10,6 +10,7 @@ use crate::auth::{current_user, is_board_admin};
 use crate::domain::comment::{CommentAuthor, CommentError};
 use crate::entities::{boards, comments, posts};
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::infrastructure::comment_repository::SeaOrmCommentRepository;
 use crate::security::verify_captcha;
 use crate::{points, AppState};
@@ -124,13 +125,11 @@ pub async fn create(
 
 pub async fn delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let user = current_user(&state.db, &session).await?;
-    let Some(u) = &user else {
-        return Ok(Redirect::to("/login"));
-    };
+    let user = Some(u.clone());
     let Some(comment) = comments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };
@@ -156,12 +155,10 @@ pub async fn delete(
 
 pub async fn like(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let Some(comment) = comments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };

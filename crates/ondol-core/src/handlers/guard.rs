@@ -82,6 +82,23 @@ impl<C: CapMarker> FromRequestParts<AppState> for RequireCap<C> {
     }
 }
 
+/// 로그인 회원만 통과(회원 전용 화면·행동 — 쪽지/알림/프로필/스크랩 등).
+/// 비로그인은 **로그인 페이지로 리다이렉트**(본문 미실행). `Member(user)`로 구조분해.
+pub struct Member(pub CurrentUser);
+
+impl FromRequestParts<AppState> for Member {
+    type Rejection = Response;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        match load_user(parts, state).await {
+            Some(u) => Ok(Member(u)),
+            None => Err(Redirect::to("/login").into_response()),
+        }
+    }
+}
+
 /// 관리 권한을 하나라도 가진 스태프만 통과(대시보드 등 공통 진입). 부족하면 홈으로.
 pub struct Staff(pub CurrentUser);
 

@@ -8,6 +8,7 @@ use tower_sessions::Session;
 use crate::auth::current_user;
 use crate::entities::inquiries;
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::AppState;
 
 use super::{page_context, render};
@@ -36,12 +37,10 @@ pub async fn my_list(State(state): State<AppState>, session: Session) -> Result<
 
 pub async fn create(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Form(form): Form<InquiryForm>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let title = form.title.trim();
     let content = form.content.trim();
     if !title.is_empty() && !content.is_empty() {

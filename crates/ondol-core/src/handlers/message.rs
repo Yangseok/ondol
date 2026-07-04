@@ -9,6 +9,7 @@ use tower_sessions::Session;
 use crate::auth::current_user;
 use crate::entities::{messages, users};
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::AppState;
 
 use super::{page_context, render};
@@ -80,11 +81,9 @@ pub async fn sent(State(state): State<AppState>, session: Session) -> Result<Res
 pub async fn send(
     State(state): State<AppState>,
     session: Session,
+    guard::Member(u): guard::Member,
     Form(form): Form<SendForm>,
 ) -> Result<Response> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
     let content = form.content.trim();
     if content.is_empty() {
         return render_box(&state, &session, false, "내용을 입력해 주세요.", "").await;
@@ -113,12 +112,10 @@ pub async fn send(
 /// 받은 쪽지 열람: 읽음 처리 (목록에서 내용을 펼쳐 보여주므로 읽음 처리만 하고 돌아간다)
 pub async fn mark_read(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     if let Some(m) = messages::Entity::find_by_id(id).one(&state.db).await? {
         if m.receiver_id == u.id && !m.is_read {
             let mut am: messages::ActiveModel = m.into();
@@ -131,12 +128,10 @@ pub async fn mark_read(
 
 pub async fn delete(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     if let Some(m) = messages::Entity::find_by_id(id).one(&state.db).await? {
         if m.receiver_id == u.id || m.sender_id == u.id {
             let back = if m.sender_id == u.id { "/messages/sent" } else { "/messages" };

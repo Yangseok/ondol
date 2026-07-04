@@ -16,6 +16,7 @@ use crate::application::register_member::{RegisterMemberService, RegisterRequest
 use crate::auth::current_user;
 use crate::entities::{point_history, users};
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::infrastructure::member_repository::SeaOrmMemberRepository;
 use crate::AppState;
 
@@ -288,11 +289,9 @@ pub struct ProfileParams {
 pub async fn profile_form(
     State(state): State<AppState>,
     session: Session,
+    guard::Member(u): guard::Member,
     axum::extract::Query(params): axum::extract::Query<ProfileParams>,
 ) -> Result<Response> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
     let me = users::Entity::find_by_id(u.id)
         .one(&state.db)
         .await?
@@ -314,11 +313,9 @@ pub async fn profile_form(
 pub async fn profile_update(
     State(state): State<AppState>,
     session: Session,
+    guard::Member(u): guard::Member,
     Form(form): Form<ProfileForm>,
 ) -> Result<Response> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
 
     // 검증/중복/갱신은 유스케이스에 위임 (DDD, D-036)
     let service = UpdateProfileService::new(SeaOrmMemberRepository::new(state.db.clone()));
@@ -359,11 +356,9 @@ fn profile_error_message(e: &crate::domain::member::AccountError) -> &'static st
 pub async fn profile_delete(
     State(state): State<AppState>,
     session: Session,
+    guard::Member(u): guard::Member,
     Form(form): Form<DeleteForm>,
 ) -> Result<Response> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
     // 탈퇴 유예 (D-023): grace > 0이면 소프트 삭제(유예 중 로그인하면 철회), 0이면 즉시 삭제
     let grace: i64 = super::setting_value(&state, "withdraw_grace_days", "7")
         .await?
@@ -531,12 +526,10 @@ pub async fn reset_password(
 
 pub async fn avatar_upload(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     mut multipart: axum::extract::Multipart,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let mut data: Option<(String, axum::body::Bytes)> = None;
     while let Ok(Some(field)) = multipart.next_field().await {
         if field.name() == Some("avatar") {

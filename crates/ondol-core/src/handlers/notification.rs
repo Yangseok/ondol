@@ -9,6 +9,7 @@ use tower_sessions::Session;
 use crate::auth::current_user;
 use crate::entities::notifications;
 use crate::error::Result;
+use crate::handlers::guard;
 use crate::AppState;
 
 use super::{page_context, render};
@@ -34,12 +35,10 @@ pub async fn list(State(state): State<AppState>, session: Session) -> Result<Res
 /// 알림 클릭: 읽음 처리 후 해당 글로 이동
 pub async fn go(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let Some(n) = notifications::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/notifications"));
     };

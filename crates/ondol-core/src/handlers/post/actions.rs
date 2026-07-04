@@ -1,6 +1,7 @@
 //! 글 상호작용 — 추천/비추천·스크랩·신고·이동·복사.
 
 use super::*;
+use crate::handlers::guard;
 
 #[derive(Deserialize)]
 pub struct VoteForm {
@@ -9,13 +10,11 @@ pub struct VoteForm {
 
 pub async fn vote(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
     Form(form): Form<VoteForm>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let value = if form.value >= 0 { 1 } else { -1 };
     let Some(post) = posts::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
@@ -77,12 +76,10 @@ pub async fn vote(
 
 pub async fn scrap_toggle(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     if posts::Entity::find_by_id(id).one(&state.db).await?.is_none() {
         return Ok(Redirect::to("/"));
     }
@@ -115,13 +112,11 @@ pub struct ReportForm {
 
 pub async fn report_post(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
     Form(form): Form<ReportForm>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let reason = form.reason.trim();
     if !reason.is_empty() && posts::Entity::find_by_id(id).one(&state.db).await?.is_some() {
         reports::ActiveModel {
@@ -139,13 +134,11 @@ pub async fn report_post(
 
 pub async fn report_comment(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    guard::Member(u): guard::Member,
     Path(id): Path<i64>,
     Form(form): Form<ReportForm>,
 ) -> Result<Redirect> {
-    let Some(u) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login"));
-    };
     let reason = form.reason.trim();
     let Some(comment) = crate::entities::comments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
