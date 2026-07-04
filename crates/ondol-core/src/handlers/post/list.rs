@@ -1,0 +1,257 @@
+//! 게시판 목록 — 목록/태그/임시저장/스크랩 페이지 (스킨·검색·페이지네이션).
+
+use super::*;
+
+// 목록은 작성자 닉네임 조인 + 댓글 수/썸네일 집계 + 검색 + 카테고리 + 페이지네이션이 섞인
+// 복잡한 쿼리라 sqlx 원시 SQL을 사용한다 (D-003).
+#[derive(Serialize, sqlx::FromRow)]
+struct PostRow {
+    id: i64,
+    title: String,
+    hit: i64,
+    category: String,
+    is_notice: bool,
+    is_secret: bool,
+    likes: i64,
+    reply_depth: i64,
+    created_at: DateTime<Utc>,
+    nickname: String,
+    comment_count: i64,
+    thumb: Option<String>,
+    // 블로그 스킨 (D-037)
+    summary: String,
+    cover_image: String,
+}
+
+#[derive(Deserialize)]
+pub struct ListParams {
+    pub page: Option<i64>,
+    pub q: Option<String>,
+    pub cat: Option<String>,
+    pub error: Option<String>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    session: Session,
+    Path(slug): Path<String>,
+    Query(params): Query<ListParams>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(board) = find_board(&state, &slug).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    // 목록 권한 (D-019)
+    if level_of(&user) < board.list_level {
+        return Ok(Redirect::to("/").into_response());
+    }
+
+    let q = params.q.unwrap_or_default();
+    let cat = params.cat.unwrap_or_default();
+    let like = format!("%{}%", q);
+    let page = params.page.unwrap_or(1).max(1);
+
+    // 검색 시 비밀글은 검색 대상에서 제외 (제목/본문 유출 방지, 관리 권한자는 예외)
+    let privileged = is_board_admin(&user, &board);
+    let searching = !q.is_empty();
+
+    let total: i64 = sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM posts p
+           WHERE p.board_id = $1 AND (p.title ILIKE $2 OR p.content ILIKE $2)
+             AND ($3 = '' OR p.category = $3)
+             AND NOT p.is_notice AND NOT p.is_draft
+             AND (NOT $4 OR $5 OR NOT p.is_secret)"#,
+    )
+    .bind(board.id)
+    .bind(&like)
+    .bind(&cat)
+    .bind(searching)
+    .bind(privileged)
+    .fetch_one(&state.pool)
+    .await?;
+    let total_pages = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
+    let page = page.min(total_pages);
+
+    // 공지 고정글: 페이지와 무관하게 목록 상단에 항상 표시
+    let notices = sqlx::query_as::<_, PostRow>(&format!(
+        "{LIST_SELECT} WHERE p.board_id = $1 AND p.is_notice AND NOT p.is_draft ORDER BY p.id DESC"
+    ))
+    .bind(board.id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let posts = sqlx::query_as::<_, PostRow>(&format!(
+        r#"{LIST_SELECT}
+           WHERE p.board_id = $1 AND (p.title ILIKE $2 OR p.content ILIKE $2)
+             AND ($3 = '' OR p.category = $3)
+             AND NOT p.is_notice AND NOT p.is_draft
+             AND (NOT $6 OR $7 OR NOT p.is_secret)
+           ORDER BY COALESCE(p.reply_root, p.id) DESC, p.id ASC LIMIT $4 OFFSET $5"#
+    ))
+    .bind(board.id)
+    .bind(&like)
+    .bind(&cat)
+    .bind(PER_PAGE)
+    .bind((page - 1) * PER_PAGE)
+    .bind(searching)
+    .bind(privileged)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let can_write = user.is_some() && level_of(&user) >= board.write_level;
+
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("board", &board);
+    ctx.insert("categories", &board_categories(&board));
+    ctx.insert("posts", &posts);
+    ctx.insert("total", &total);
+    ctx.insert("page", &page);
+    ctx.insert("total_pages", &total_pages);
+    ctx.insert("q", &q);
+    ctx.insert("cat", &cat);
+    ctx.insert("can_write", &can_write);
+    ctx.insert("notices", &notices);
+    // 블로그 스킨 (D-037): 사이드바 인기 태그 클라우드
+    if board.skin == "blog" {
+        #[derive(Serialize, sqlx::FromRow)]
+        struct TagCount {
+            tag: String,
+            count: i64,
+        }
+        let cloud: Vec<TagCount> = sqlx::query_as(
+            r#"SELECT pt.tag, COUNT(*) AS count FROM post_tags pt
+               JOIN posts p ON p.id = pt.post_id
+               WHERE p.board_id = $1 AND NOT p.is_draft
+               GROUP BY pt.tag ORDER BY count DESC, pt.tag LIMIT 30"#,
+        )
+        .bind(board.id)
+        .fetch_all(&state.pool)
+        .await?;
+        ctx.insert("tag_cloud", &cloud);
+    }
+    match params.error.as_deref() {
+        Some("read") => ctx.insert("error_msg", &format!("이 게시판의 글을 읽으려면 레벨 {} 이상이 필요합니다.", board.read_level)),
+        Some("secret") => ctx.insert("error_msg", "비밀글은 작성자와 관리자만 열람할 수 있습니다."),
+        _ => {}
+    }
+    // SEO (D-042): 목록은 검색/페이지/카테고리 필터와 무관하게 정리된 URL로 canonical → 중복 색인 방지
+    ctx.insert("og_title", &board.name);
+    if !board.description.is_empty() {
+        ctx.insert("og_desc", &board.description);
+    }
+    ctx.insert("og_url", &format!("{}/board/{}", state.config.site_url, board.slug));
+    // 스킨 패키지(D-066): skins/<skin>/board.html 설치 시 사용, 없으면 코어 board.html
+    let tmpl = crate::handlers::skin_template(&state, &board.skin, "board.html");
+    Ok(render(&state, &tmpl, &ctx)?.into_response())
+}
+
+/// GET /board/{slug}/tag/{tag} — 블로그 태그별 글 목록 (board.html 블로그 카드 재사용)
+pub async fn tag_list(
+    State(state): State<AppState>,
+    session: Session,
+    Path((slug, tag)): Path<(String, String)>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(board) = find_board(&state, &slug).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    if level_of(&user) < board.list_level {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let privileged = is_board_admin(&user, &board);
+    let posts = sqlx::query_as::<_, PostRow>(&format!(
+        r#"{LIST_SELECT}
+           JOIN post_tags pt ON pt.post_id = p.id
+           WHERE p.board_id = $1 AND pt.tag = $2
+             AND NOT p.is_notice AND NOT p.is_draft
+             AND (NOT $3 OR NOT p.is_secret)
+           ORDER BY p.id DESC LIMIT 100"#
+    ))
+    .bind(board.id)
+    .bind(&tag)
+    .bind(!privileged)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let can_write = user.is_some() && level_of(&user) >= board.write_level;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("board", &board);
+    ctx.insert("categories", &Vec::<String>::new());
+    ctx.insert("posts", &posts);
+    ctx.insert("notices", &Vec::<PostRow>::new());
+    ctx.insert("total", &(posts.len() as i64));
+    ctx.insert("page", &1i64);
+    ctx.insert("total_pages", &1i64);
+    ctx.insert("q", &"");
+    ctx.insert("cat", &"");
+    ctx.insert("can_write", &can_write);
+    ctx.insert("active_tag", &tag);
+    // SEO (D-042): 태그 목록 canonical
+    ctx.insert("og_title", &format!("{} · {}", tag, board.name));
+    ctx.insert("og_url", &format!("{}/board/{}/tag/{}", state.config.site_url, board.slug, tag));
+    let tmpl = crate::handlers::skin_template(&state, &board.skin, "board.html");
+    Ok(render(&state, &tmpl, &ctx)?.into_response())
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct ScrapRow {
+    scrap_id: i64,
+    post_id: i64,
+    title: String,
+    board_name: String,
+    nickname: String,
+    created_at: DateTime<Utc>,
+}
+
+pub async fn scraps_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(u) = &user else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let rows = sqlx::query_as::<_, ScrapRow>(
+        r#"SELECT s.id AS scrap_id, p.id AS post_id, p.title, b.name AS board_name,
+                  COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname, s.created_at
+           FROM scraps s
+           JOIN posts p ON p.id = s.post_id
+           JOIN boards b ON b.id = p.board_id
+           LEFT JOIN users u ON u.id = p.user_id
+           WHERE s.user_id = $1 ORDER BY s.id DESC LIMIT 100"#,
+    )
+    .bind(u.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("scraps", &rows);
+    Ok(render(&state, "scraps.html", &ctx)?.into_response())
+}
+
+// ----- 신고 (D-020) -----
+
+#[derive(Serialize, sqlx::FromRow)]
+struct DraftRow {
+    id: i64,
+    title: String,
+    board_name: String,
+    updated_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+pub async fn drafts_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    let Some(u) = &user else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let rows = sqlx::query_as::<_, DraftRow>(
+        r#"SELECT p.id, p.title, b.name AS board_name, p.updated_at, p.created_at
+           FROM posts p JOIN boards b ON b.id = p.board_id
+           WHERE p.user_id = $1 AND p.is_draft ORDER BY p.id DESC"#,
+    )
+    .bind(u.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("drafts", &rows);
+    Ok(render(&state, "drafts.html", &ctx)?.into_response())
+}
+
+// ----- 글 복사 (D-023): 관리 권한자, 첨부파일 포함 단일 글 복사 -----

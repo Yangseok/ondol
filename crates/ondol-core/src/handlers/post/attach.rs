@@ -1,0 +1,100 @@
+//! 첨부파일 — 다운로드(포인트 차감, D-019) / 삭제.
+
+use super::*;
+
+pub async fn attachment_download(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    let Some(att) = attachments::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    // 소프트 삭제된 첨부(D-069): 물리 파일이 없으므로 410으로 안내(500 방지).
+    if att.deleted_at.is_some() {
+        return Ok((axum::http::StatusCode::GONE, "삭제된 파일입니다.").into_response());
+    }
+    let user = current_user(&state.db, &session).await?;
+    let Some(post) = fetch_detail(&state, att.post_id).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
+    let board = boards::Entity::find_by_id(post.board_id)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("게시판이 없습니다"))?;
+
+    let privileged = is_board_admin(&user, &board)
+        || (post.user_id.is_some() && user.as_ref().map(|u| u.id) == post.user_id);
+
+    // 다운로드 레벨 (D-019)
+    if !privileged && level_of(&user) < board.download_level {
+        return Ok((
+            axum::http::StatusCode::FORBIDDEN,
+            format!("다운로드하려면 레벨 {} 이상이 필요합니다.", board.download_level),
+        )
+            .into_response());
+    }
+
+    // 다운로드 포인트 차감 (D-019): 작성자/관리자는 무료, 같은 세션 재다운로드는 중복 차감 없음
+    if !privileged && board.point_download > 0 {
+        let Some(u) = &user else {
+            return Ok(Redirect::to("/login").into_response());
+        };
+        let mut downloaded: Vec<i64> = session.get("downloaded_atts").await?.unwrap_or_default();
+        if !downloaded.contains(&att.id) {
+            let me = users::Entity::find_by_id(u.id)
+                .one(&state.db)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
+            if me.point < board.point_download {
+                return Ok((
+                    axum::http::StatusCode::FORBIDDEN,
+                    format!(
+                        "포인트가 부족합니다. 다운로드에 {}포인트가 필요합니다 (보유: {}).",
+                        board.point_download, me.point
+                    ),
+                )
+                    .into_response());
+            }
+            points::give(&state.db, u.id, -board.point_download, &format!("첨부 다운로드: {}", att.filename)).await?;
+            downloaded.push(att.id);
+            if downloaded.len() > 500 {
+                downloaded.remove(0);
+            }
+            session.insert("downloaded_atts", &downloaded).await?;
+        }
+    }
+
+    let data = state.files.read(&att.stored_name).await?;
+    let encoded = utf8_percent_encode(&att.filename, NON_ALPHANUMERIC).to_string();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename*=UTF-8''{}", encoded),
+            ),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+pub async fn attachment_delete(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    let Some(att) = attachments::Entity::find_by_id(id).one(&state.db).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    // 글 소유자 또는 관리자만 삭제 가능
+    let Some((post, _)) = owned_post(&state, &session, att.post_id).await? else {
+        return Ok(Redirect::to(&format!("/post/{}", att.post_id)));
+    };
+    let _ = state.files.delete(&att.stored_name).await;
+    attachments::Entity::delete_by_id(att.id).exec(&state.db).await?;
+    Ok(Redirect::to(&format!("/post/{}/edit", post.id)))
+}
+
+// ----- 추천/비추천 (D-020) -----
