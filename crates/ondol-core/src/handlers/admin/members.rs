@@ -150,11 +150,20 @@ pub async fn member_create(
     }
 }
 
+#[derive(Deserialize)]
+pub struct DetailParams {
+    #[serde(default)]
+    pub msg: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 pub async fn member_detail(
     State(state): State<AppState>,
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
+    axum::extract::Query(params): axum::extract::Query<DetailParams>,
 ) -> Result<Response> {
     let Some(member) = users::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/admin/members").into_response());
@@ -213,6 +222,24 @@ pub async fn member_detail(
     ctx.insert("member_group_ids", &member_group_ids);
     ctx.insert("promo_progress", &progress);
     ctx.insert("promo_history", &promo_history);
+    // 병합 결과 안내 (D-088)
+    let message = match params.msg.as_deref() {
+        Some("merged") => "계정 병합이 완료되었습니다. 글·댓글·포인트가 이 계정으로 이관되었습니다.",
+        _ => "",
+    };
+    let error = match params.error.as_deref() {
+        Some("merge_self") => "자기 자신을 병합 대상으로 지정할 수 없습니다.",
+        Some("merge_target") => "존속 계정 아이디를 찾을 수 없습니다.",
+        Some("merge_same") => "같은 계정끼리는 병합할 수 없습니다.",
+        Some("merge_staff") => "관리자/관리 권한 계정은 병합(삭제) 대상이 될 수 없습니다.",
+        _ => "",
+    };
+    if !message.is_empty() {
+        ctx.insert("message", message);
+    }
+    if !error.is_empty() {
+        ctx.insert("error", error);
+    }
     Ok(render(&state, "admin/member_detail.html", &ctx)?.into_response())
 }
 
@@ -677,6 +704,47 @@ pub async fn member_promote(
 ) -> Result<Redirect> {
     grant_group(&state, &actor, id, form.group_id, "관리자 수동 등업").await?;
     Ok(Redirect::to(&format!("/admin/members/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct MergeForm {
+    /// 존속(흡수) 계정의 아이디
+    pub target: String,
+}
+
+/// 계정 병합 (D-088, Discourse Transfer & Delete 대응). POST /admin/members/{id}/merge
+/// {id}(중복 계정)의 글·댓글·포인트·소셜 연결을 target 아이디 계정으로 이관 후 {id} 삭제.
+pub async fn member_merge(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { user: actor, .. }: RequireCap<caps::Members>,
+    Path(id): Path<i64>,
+    Form(form): Form<MergeForm>,
+) -> Result<Redirect> {
+    let back = |key: &str| Redirect::to(&format!("/admin/members/{id}?error={key}"));
+    if id == actor.id {
+        return Ok(back("merge_self")); // 본인 계정을 병합(삭제) 대상으로 지정 불가
+    }
+    let target: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(form.target.trim())
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((target_id,)) = target else {
+        return Ok(back("merge_target"));
+    };
+    use crate::application::merge_member::{merge, MergeError};
+    match merge(&state, id, target_id).await? {
+        Ok(summary) => {
+            tracing::info!(
+                "[merge] {}(#{id}) → #{target_id}: 글 {} 댓글 {} 포인트 {} (by {})",
+                summary.source_username, summary.posts, summary.comments, summary.points, actor.username
+            );
+            Ok(Redirect::to(&format!("/admin/members/{target_id}?msg=merged")))
+        }
+        Err(MergeError::SameAccount) => Ok(back("merge_same")),
+        Err(MergeError::NotFound) => Ok(back("merge_target")),
+        Err(MergeError::SourceIsStaff) => Ok(back("merge_staff")),
+    }
 }
 
 /// 회원 상세에서 수동 강등. POST /admin/members/{id}/demote

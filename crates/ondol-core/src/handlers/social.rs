@@ -280,7 +280,17 @@ fn mask_username(u: &str) -> String {
 
 /// GET /auth/confirm — 새 계정 생성 확인 화면 (D-087 개선안 #1·#2).
 /// 같은 이메일의 기존 계정이 있으면 "그 계정으로 로그인 후 연결"을 안내한다(자동 병합은 금지).
-pub async fn confirm_page(State(state): State<AppState>, session: Session) -> Result<Response> {
+#[derive(Deserialize)]
+pub struct ConfirmParams {
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+pub async fn confirm_page(
+    State(state): State<AppState>,
+    session: Session,
+    Query(params): Query<ConfirmParams>,
+) -> Result<Response> {
     use axum::response::IntoResponse;
     let Some((provider, _uid, nickname, email)) =
         session.get::<(String, String, String, String)>(PENDING_KEY).await?
@@ -306,6 +316,15 @@ pub async fn confirm_page(State(state): State<AppState>, session: Session) -> Re
     ctx.insert("social_nickname", &nickname);
     ctx.insert("social_email", &email);
     ctx.insert("existing_masked", &existing_masked);
+    // 연결 시도 실패 안내 (link-on-login, D-088)
+    let link_error = match params.error.as_deref() {
+        Some("cred") => "아이디 또는 비밀번호가 올바르지 않습니다.",
+        Some("locked") => "로그인 시도가 너무 많습니다. 잠시 후(약 15분) 다시 시도해 주세요.",
+        _ => "",
+    };
+    if !link_error.is_empty() {
+        ctx.insert("link_error", link_error);
+    }
     Ok(crate::handlers::render(&state, "social_confirm.html", &ctx)?.into_response())
 }
 
@@ -372,6 +391,59 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     Ok(Redirect::to("/profile?msg=social_joined"))
 }
 
+#[derive(Deserialize)]
+pub struct LinkForm {
+    pub username: String,
+    pub password: String,
+}
+
+/// POST /auth/confirm/link — link-on-login (D-088, XenForo "Associate Existing Account" 대응).
+/// 확인 화면에서 기존 계정 자격을 그 자리에서 검증해, 새 계정을 만들지 않고 소셜을 연결한다.
+/// 인증은 일반 로그인과 같은 유스케이스(차단/이메일 인증/휴면 복원)와 무차별 대입 잠금을 지난다.
+pub async fn confirm_link(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    axum::Form(form): axum::Form<LinkForm>,
+) -> Result<Redirect> {
+    // 대기 중인 소셜 프로필이 없으면 이 폼에 올 수 없다(직접 POST 방지)
+    let Some((provider, uid, _nickname, email)) =
+        session.get::<(String, String, String, String)>(PENDING_KEY).await?
+    else {
+        return Ok(Redirect::to("/login?error=social"));
+    };
+
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let throttle_key = format!("{}|{}", ip, form.username.trim().to_lowercase());
+    if state.login_throttle.is_locked(&throttle_key) {
+        return Ok(Redirect::to("/auth/confirm?error=locked"));
+    }
+    let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    match service.authenticate(form.username.trim(), &form.password, &ip).await? {
+        Ok(grant) => {
+            state.login_throttle.reset(&throttle_key);
+            sqlx::query(
+                "INSERT INTO user_identities (user_id, provider, provider_uid, email)
+                 VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+            )
+            .bind(grant.user_id)
+            .bind(&provider)
+            .bind(&uid)
+            .bind(&email)
+            .execute(&state.pool)
+            .await?;
+            let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
+            super::user::complete_login(&state, &session, grant.user_id).await?;
+            Ok(Redirect::to("/profile?msg=social_linked"))
+        }
+        Err(_) => {
+            state.login_throttle.note_failure(&throttle_key);
+            Ok(Redirect::to("/auth/confirm?error=cred"))
+        }
+    }
+}
+
 /// POST /auth/{provider}/unlink — 소셜 연결 해제 (D-087 개선안 #3).
 /// 마지막 로그인 수단이면서 이메일도 없으면(복구 불가) 해제를 거부한다.
 pub async fn unlink(
@@ -407,6 +479,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::post;
     axum::Router::new()
         .route("/auth/confirm", get(confirm_page).post(post_confirm_alias))
+        .route("/auth/confirm/link", post(confirm_link))
         .route("/auth/{provider}", get(start))
         .route("/auth/{provider}/callback", get(callback))
         .route("/auth/{provider}/unlink", post(unlink))

@@ -11,15 +11,24 @@
   </ul>
   {% if existing_masked %}
   <p class="error">이 이메일로 가입된 기존 계정(<strong>{{ existing_masked }}</strong>)이 이미 있습니다.
-  그 계정의 글·포인트를 그대로 쓰려면 새로 만들지 말고, <a href="/login">기존 계정으로 로그인</a>한 뒤
-  프로필에서 {{ provider_label }} 계정을 연결하세요.</p>
+  그 계정의 글·포인트를 그대로 쓰려면 새로 만들지 말고, 아래 <strong>기존 계정에 연결</strong>을 이용하세요.</p>
   {% else %}
-  <p class="auth-alt">이미 이 사이트 계정이 있다면 새로 만들지 말고, <a href="/login">기존 계정으로 로그인</a>한 뒤
-  프로필에서 연결하는 것을 권합니다 (포인트·글이 분리되지 않게).</p>
+
   {% endif %}
+  {% if link_error %}<p class="error">{{ link_error }}</p>{% endif %}
+  <h2>기존 계정에 연결</h2>
+  <p class="auth-alt">이미 이 사이트 계정이 있다면, 여기서 바로 연결할 수 있습니다 (포인트·글 유지).</p>
+  <form method="post" action="/auth/confirm/link" class="form">
+    {% include "partials/csrf.html" %}
+    <label>아이디 <input type="text" name="username" required></label>
+    <label>비밀번호 <input type="password" name="password" required></label>
+    <button type="submit" class="btn btn-primary btn-block">기존 계정에 연결하고 로그인</button>
+  </form>
+
+  <h2>새 계정 만들기</h2>
   <form method="post" action="/auth/confirm" class="form">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-primary btn-block">새 계정 만들기</button>
+    <button type="submit" class="btn btn-block">새 계정 만들기</button>
   </form>
   <p class="auth-alt"><a href="/login">돌아가기</a></p>
 </div>

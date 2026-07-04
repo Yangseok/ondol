@@ -2,6 +2,8 @@
 {% block title %}회원 상세{% endblock title %}
 {% block content %}
 <h1>회원 상세 — {{ member.username }}</h1>
+  {% if message %}<p class="notice">{{ message }}</p>{% endif %}
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <div class="profile-grid">
   <div>
@@ -88,6 +90,16 @@
     <p>게시글 {{ member_posts }}개 · 댓글 {{ member_comments }}개</p>
 
     {% if user.id != member.id %}
+  <h2>계정 병합 (D-088)</h2>
+  <p class="muted">이 회원의 글·댓글·포인트·소셜 연결을 다른 계정으로 이관하고 <strong>이 계정은 삭제</strong>합니다.
+  소셜 로그인으로 중복 계정이 생긴 경우에 사용하세요. 되돌릴 수 없습니다.</p>
+  <form method="post" action="/admin/members/{{ member.id }}/merge" class="form"
+        onsubmit="return confirm('{{ member.username }} 계정을 입력한 계정으로 병합하고 삭제합니다. 되돌릴 수 없습니다. 계속할까요?')">
+    {% include "partials/csrf.html" %}
+    <label>존속(흡수) 계정 아이디 <input type="text" name="target" required placeholder="글·포인트를 받을 계정"></label>
+    <button type="submit" class="btn btn-danger">병합 실행</button>
+  </form>
+
     <h2>강제 탈퇴</h2>
     <form method="post" action="/admin/members/{{ member.id }}/delete"
           onsubmit="return confirm('회원과 회원의 모든 글/댓글이 삭제됩니다. 계속하시겠습니까?');">
