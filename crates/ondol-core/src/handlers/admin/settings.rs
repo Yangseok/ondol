@@ -357,6 +357,8 @@ pub async fn settings_update(
     // 상단 공지 바 (D-063)
     upsert(&state, "announce_text", form.announce_text.trim()).await?;
     upsert(&state, "announce_link", form.announce_link.trim()).await?;
+    // 보안 규칙 캐시 무효화 (D-085) — 다음 요청부터 새 규칙 즉시 적용
+    state.rules_cache.invalidate();
     Ok(Redirect::to("/admin/settings"))
 }
 
@@ -417,6 +419,8 @@ pub async fn waf_update(
     upsert_setting(&state, "waf_honeypots", form.waf_honeypots.trim()).await?;
     let rate = form.waf_rate_limit.trim().parse::<i64>().unwrap_or(0).max(0);
     upsert_setting(&state, "waf_rate_limit", &rate.to_string()).await?;
+    // 보안 규칙 캐시 무효화 (D-085) — 다음 요청부터 새 규칙 즉시 적용
+    state.rules_cache.invalidate();
     Ok(Redirect::to("/admin/waf"))
 }
 

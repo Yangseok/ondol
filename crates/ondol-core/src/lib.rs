@@ -73,6 +73,8 @@ pub struct AppState {
     pub files: Arc<dyn storage::FileStore>,
     /// WAF 레이트리밋 IP별 카운터 (D-040) — 인메모리, 단일 서버 전제.
     pub waf_rate: Arc<security::RateLimiter>,
+    /// 보안 규칙(WAF·IP 차단/허용) 인프로세스 캐시 (D-085) — 관리자 저장 시 invalidate + TTL 60초.
+    pub rules_cache: Arc<security::RuleCache>,
     /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
     pub login_throttle: Arc<security::LoginThrottle>,
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
@@ -355,62 +357,28 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         mailer,
         files: Arc::new(storage::LocalFileStore::new(&config.upload_dir)),
         waf_rate: Arc::new(security::RateLimiter::new()),
+        rules_cache: Arc::new(security::RuleCache::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,
     };
     let site = Arc::new(site);
 
-    // 대량 메일 큐 워커 (D-027): 60초 주기 배치 발송, advisory lock으로 1개 인스턴스만 처리
-    let mail_state = state.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
-        loop {
-            interval.tick().await;
-            if let Err(e) = mail::process_queue(&mail_state).await {
-                tracing::error!("[mail-queue] 오류: {e}");
-            }
-        }
+    // 도메인 백그라운드 워커들 — 전부 "N초 주기 + advisory lock으로 1개 인스턴스만 처리" 골격.
+    // 메일 큐(D-027) / 파일 삭제 잡큐(D-065) / 저작 스튜디오 집필(D-070, paused 스킵·heartbeat
+    // reclaim) / 유지보수(D-023, 기동 직후 1회 + 1시간 주기 — 사이트 hourly 훅 포함 D-031).
+    spawn_periodic("mail-queue", 60, state.clone(), |s| async move {
+        mail::process_queue(&s).await
     });
-
-    // 파일 삭제 잡큐 워커 (D-065): 30초 주기로 게시판 삭제가 남긴 첨부/에디터 이미지 파일을
-    // 비동기 삭제. advisory lock으로 다중 인스턴스 중 1개만 처리.
-    let filejob_state = state.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        loop {
-            interval.tick().await;
-            if let Err(e) = file_jobs::process_queue(&filejob_state).await {
-                tracing::error!("[file-jobs] 오류: {e}");
-            }
-        }
+    spawn_periodic("file-jobs", 30, state.clone(), |s| async move {
+        file_jobs::process_queue(&s).await
     });
-
-    // 저작 스튜디오 집필 워커 (D-070): 10초 주기로 pending 섹션을 순차 생성(LLM).
-    // advisory lock으로 1개 인스턴스만, paused 프로젝트는 건너뜀, heartbeat reclaim.
-    let book_state = state.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
-        loop {
-            interval.tick().await;
-            if let Err(e) = book::process_queue(&book_state).await {
-                tracing::error!("[book] 워커 오류: {e}");
-            }
-        }
+    spawn_periodic("book", 10, state.clone(), |s| async move {
+        book::process_queue(&s).await
     });
-
-    // 백그라운드 유지보수 (D-023): 시작 직후 1회 + 1시간 주기 (휴면/탈퇴 유예/토큰 정리)
-    // 다중 인스턴스에서는 advisory lock을 잡은 1개만 실행된다 (D-025)
-    // 사이트 전용 hourly 훅도 같은 잠금 안에서 이어서 실행한다 (D-031)
-    let sched_state = state.clone();
     let sched_site = site.clone();
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
-        loop {
-            interval.tick().await;
-            if let Err(e) = maintenance::run_locked(&sched_state, sched_site.as_ref()).await {
-                tracing::error!("[maintenance] 오류: {e}");
-            }
-        }
+    spawn_periodic("maintenance", 3600, state.clone(), move |s| {
+        let site = sched_site.clone();
+        async move { maintenance::run_locked(&s, site.as_ref()).await }
     });
 
     // HTTP 앱(라우터+계층) 조립은 run()과 테스트가 공유한다 (build_app, D-034)
@@ -433,6 +401,25 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     .await?;
     println!("{} 종료 완료", site.name());
     Ok(())
+}
+
+/// 주기 실행 백그라운드 워커 골격 — `interval.tick()`은 첫 호출이 즉시 반환되므로
+/// 기동 직후 1회 실행 후 N초 주기로 돈다. 오류는 로그만 남기고 다음 틱에 재시도(워커 불사).
+/// 다중 인스턴스 중복 방지(advisory lock)는 각 task 함수의 책임이다 (D-025).
+fn spawn_periodic<F, Fut>(name: &'static str, secs: u64, state: AppState, task: F)
+where
+    F: Fn(AppState) -> Fut + Send + 'static,
+    Fut: Future<Output = anyhow::Result<()>> + Send,
+{
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
+        loop {
+            interval.tick().await;
+            if let Err(e) = task(state.clone()).await {
+                tracing::error!("[{name}] 워커 오류: {e}");
+            }
+        }
+    });
 }
 
 /// 느린 요청 임계값(ms). `SLOW_REQUEST_MS`(.env)로 조정, 기본 500ms. 프로세스당 1회만 읽는다.

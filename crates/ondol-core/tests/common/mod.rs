@@ -173,6 +173,7 @@ impl TestApp {
             mailer: ondol_core::mail::from_env(),
             files,
             waf_rate: Arc::new(ondol_core::security::RateLimiter::new()),
+            rules_cache: Arc::new(ondol_core::security::RuleCache::new()),
             login_throttle: Arc::new(ondol_core::security::LoginThrottle::new()),
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
         };
@@ -396,6 +397,8 @@ impl TestApp {
 
     pub async fn set_setting(&self, key: &str, value: &str) {
         sql_set(&self.pool, key, value).await;
+        // 보안 규칙(WAF·IP)은 인프로세스 캐시(D-085)라 직접 SQL 변경 후 무효화해야 즉시 반영
+        self.state.rules_cache.invalidate();
     }
 }
 
