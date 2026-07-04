@@ -209,8 +209,6 @@ async fn save_attachments(
     // 게시판별 하위 폴더 (D-065): uploads/<slug>/attach/. slug는 [a-z0-9-_]·불변이라 안전.
     // stored_name에 상대경로로 저장되므로 과거 루트/attach/에 저장된 파일도 그대로 호환된다.
     let dir = format!("{board_slug}/attach");
-    let upload_dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(upload_dir.join(&dir)).await.map_err(anyhow::Error::from)?;
     for (filename, data) in files {
         let ext: String = filename
             .rsplit('.')
@@ -226,9 +224,7 @@ async fn save_attachments(
         } else {
             format!("{dir}/{}.{}", Uuid::new_v4(), ext)
         };
-        tokio::fs::write(upload_dir.join(&stored), data)
-            .await
-            .map_err(anyhow::Error::from)?;
+        state.files.save(&stored, data).await?;
         attachments::ActiveModel {
             post_id: Set(post_id),
             filename: Set(filename.clone()),
@@ -980,7 +976,7 @@ pub async fn delete(
         .all(&state.db)
         .await?;
     for f in &files {
-        let _ = tokio::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(&f.stored_name)).await;
+        let _ = state.files.delete(&f.stored_name).await;
     }
     // 삭제 + 포인트 회수는 유스케이스에 위임 (DDD, D-036)
     DeletePostService::new(SeaOrmPostRepository::new(state.db.clone()))
@@ -1052,9 +1048,7 @@ pub async fn attachment_download(
         }
     }
 
-    let data = tokio::fs::read(std::path::Path::new(&state.config.upload_dir).join(&att.stored_name))
-        .await
-        .map_err(anyhow::Error::from)?;
+    let data = state.files.read(&att.stored_name).await?;
     let encoded = utf8_percent_encode(&att.filename, NON_ALPHANUMERIC).to_string();
     Ok((
         [
@@ -1081,7 +1075,7 @@ pub async fn attachment_delete(
     let Some((post, _)) = owned_post(&state, &session, att.post_id).await? else {
         return Ok(Redirect::to(&format!("/post/{}", att.post_id)));
     };
-    let _ = tokio::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(&att.stored_name)).await;
+    let _ = state.files.delete(&att.stored_name).await;
     attachments::Entity::delete_by_id(att.id).exec(&state.db).await?;
     Ok(Redirect::to(&format!("/post/{}/edit", post.id)))
 }
@@ -1313,7 +1307,7 @@ pub async fn guest_delete(
         .all(&state.db)
         .await?;
     for f in &files {
-        let _ = tokio::fs::remove_file(std::path::Path::new(&state.config.upload_dir).join(&f.stored_name)).await;
+        let _ = state.files.delete(&f.stored_name).await;
     }
     posts::Entity::delete_by_id(post.id).exec(&state.db).await?;
     let _ = session.id(); // 세션 유지
@@ -1435,8 +1429,6 @@ pub async fn copy_post(
         .await?;
     // 사본은 대상 게시판 폴더로 (D-065): uploads/<target.slug>/attach/.
     let attach_dir = format!("{}/attach", target.slug);
-    let dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(dir.join(&attach_dir)).await.map_err(anyhow::Error::from)?;
     for f in &files {
         // stored_name이 ".../uuid.ext" 형태이므로 확장자는 마지막 '.' 뒤만 취한다
         let ext = f.stored_name.rsplit('.').next().unwrap_or("");
@@ -1445,7 +1437,7 @@ pub async fn copy_post(
         } else {
             format!("{attach_dir}/{}.{}", Uuid::new_v4(), ext)
         };
-        if tokio::fs::copy(dir.join(&f.stored_name), dir.join(&new_name)).await.is_ok() {
+        if state.files.copy(&f.stored_name, &new_name).await.is_ok() {
             attachments::ActiveModel {
                 post_id: Set(copied.id),
                 filename: Set(f.filename.clone()),

@@ -79,11 +79,11 @@ Spring 위 원칙들의 이론적 근거. 변경 시 체크리스트로 쓴다.
 | 예외 변환(일관된 오류 계층) | ✅ (D-034) | 핸들러에서 의미 있는 곳에 점진 채택 |
 | DDD 계층 + 값 객체/애그리거트(도메인 모델) | ✅(로직 컨텍스트) | 상점·댓글·글·포인트·회원 적용. 단순 CRUD는 의도적 미적용. 이행: [DDD-MIGRATION.md](DDD-MIGRATION.md) |
 | 서비스/리포지토리 계층(SoC, 포트/어댑터) | ✅(로직 컨텍스트) | 상점·댓글·글·회원 핵심 유스케이스 domain/application/infrastructure 분리(D-035/D-036) |
-| PSA — 파일 저장소(`FileStore`) | ⬜ | Phase 8: 트레이트 도입 후 업로드 호출부 이관 |
+| PSA — 파일 저장소(`FileStore`) | ✅ | D-082: `storage.rs` 트레이트(save/read/delete/copy) + LocalFileStore, `AppState.files` 주입, 호출부 8곳 이관 |
 | 자동 테스트(코드 품질) + TDD | ✅ | 단위 100(도메인/유스케이스 포함) + 통합 51(전 기능) + Stop 훅 자동 실행. 도메인/유스케이스는 TDD(D-034~D-036) |
 | 공개 API 폐기(deprecation) 정책 | ✅ | D-081: `#[deprecated]` 표시 후 한 버전 유예, SiteHooks 추가는 기본 구현 필수 — [DERIVED-SITES.md §4](DERIVED-SITES.md) |
 
 > 원칙은 **점진 적용**한다. 동작하는 뼈대를 한 번에 갈아엎지 않고 컨텍스트 단위로 도입한다.
-> 완료: 예외 변환·PSA(메일)·자동 테스트(D-034), DDD 계층+TDD 상점 레퍼런스(D-035).
-> 다음: PSA(파일 저장소), DDD 계층을 글/회원/포인트 컨텍스트로 확대, SiteHooks 폐기 정책.
+> 완료: 예외 변환·PSA(메일)·자동 테스트(D-034), DDD 계층+TDD 로직 컨텍스트 전체(D-035/D-036),
+> PSA(파일 저장소, D-082), SiteHooks 폐기 정책(D-081) — **Phase 8 전 항목 완료**.
 > 매 단계 `cargo test`로 검증하고 새 추상화를 도입할 때마다 이 표를 갱신한다.

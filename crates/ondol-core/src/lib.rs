@@ -38,6 +38,7 @@ pub mod points;
 pub mod pwhash;
 pub mod security;
 pub mod seo;
+pub mod storage;
 
 use std::future::Future;
 use std::sync::Arc;
@@ -67,6 +68,9 @@ pub struct AppState {
     /// 메일 발송 추상화 (PSA, D-034) — 기동 시 환경에 맞는 구현체가 주입된다.
     /// 핸들러는 `state.mailer`로만 메일을 보낸다.
     pub mailer: Arc<dyn mail::Mailer>,
+    /// 업로드 파일 저장소 추상화 (PSA, D-082) — 현재 로컬 디스크(UPLOAD_DIR), 추후 S3 등.
+    /// 핸들러는 `state.files`로만 업로드 파일을 저장/삭제/읽기한다.
+    pub files: Arc<dyn storage::FileStore>,
     /// WAF 레이트리밋 IP별 카운터 (D-040) — 인메모리, 단일 서버 전제.
     pub waf_rate: Arc<security::RateLimiter>,
     /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
@@ -349,6 +353,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         tera,
         config: config.clone(),
         mailer,
+        files: Arc::new(storage::LocalFileStore::new(&config.upload_dir)),
         waf_rate: Arc::new(security::RateLimiter::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,

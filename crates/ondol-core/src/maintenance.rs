@@ -73,10 +73,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
         .fetch_all(&state.pool)
         .await?;
         for (stored,) in &files {
-            let _ = tokio::fs::remove_file(
-                std::path::Path::new(&state.config.upload_dir).join(stored),
-            )
-            .await;
+            let _ = state.files.delete(stored).await;
         }
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(uid)
@@ -109,10 +106,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     .fetch_all(&state.pool)
     .await?;
     for (id, stored) in &orphans {
-        let _ = tokio::fs::remove_file(
-            std::path::Path::new(&state.config.upload_dir).join(stored),
-        )
-        .await;
+        let _ = state.files.delete(stored).await;
         sqlx::query("DELETE FROM editor_images WHERE id = $1")
             .bind(id)
             .execute(&state.pool)

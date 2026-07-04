@@ -81,6 +81,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
+  storage.rs       FileStore 트레이트(PSA, D-082) + LocalFileStore — 업로드 파일 save/read/delete/copy,
+                   AppState.files 주입 (상대 경로 = DB stored_name, 추후 S3 교체 지점)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
                    + render_template(시나리오별 mail_templates 템플릿 → {{변수}} 치환, D-068)
   ai.rs            AiWriter 트레이트(PSA) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled.
@@ -225,6 +227,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
 - **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
 - 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지
+- 업로드 파일 I/O는 반드시 주입된 `state.files`(save/read/delete/copy, PSA D-082) 사용 — `tokio::fs` + `config.upload_dir` 직접 조작 금지 (경로는 DB `stored_name`과 같은 상대 경로). 테마/스킨 설치 등 업로드가 아닌 서버 파일은 예외
 - 의도된 클라이언트 오류는 `AppError::{forbidden,not_found,bad_request,unauthorized}(..)`로 명시(예외 변환, D-034). 내부 오류는 `?`로 전파(자동 500). 서버 오류 상세는 응답에 노출하지 말 것(로그로만)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
 - 글쓰기/수정 폼은 multipart — curl 테스트 시 `<`로 시작하는 값은 `--form-string` 사용

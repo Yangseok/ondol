@@ -32,10 +32,7 @@ pub async fn shop_products_bulk_delete(
             .await?;
         for (image,) in images {
             if !image.is_empty() {
-                let _ = tokio::fs::remove_file(
-                    std::path::Path::new(&state.config.upload_dir).join(&image),
-                )
-                .await;
+                let _ = state.files.delete(&image).await;
             }
         }
     }
@@ -219,10 +216,8 @@ async fn save_product_image(
     if !["jpg", "jpeg", "png", "gif", "webp"].contains(&ext.as_str()) || bytes.len() > 8 * 1024 * 1024 {
         return Ok(None);
     }
-    let dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(dir.join("shop")).await.map_err(anyhow::Error::from)?;
     let stored = format!("shop/{}.{}", uuid::Uuid::new_v4(), ext);
-    tokio::fs::write(dir.join(&stored), bytes).await.map_err(anyhow::Error::from)?;
+    state.files.save(&stored, bytes).await?;
     Ok(Some(stored))
 }
 
@@ -347,10 +342,7 @@ pub async fn shop_product_edit(
             .await?;
         if let Some((old_path,)) = old {
             if !old_path.is_empty() {
-                let _ = tokio::fs::remove_file(
-                    std::path::Path::new(&state.config.upload_dir).join(&old_path),
-                )
-                .await;
+                let _ = state.files.delete(&old_path).await;
             }
         }
     }
@@ -371,10 +363,7 @@ pub async fn shop_product_delete(
     sqlx::query("DELETE FROM shop_products WHERE id = $1").bind(id).execute(&state.pool).await?;
     if let Some((image,)) = old {
         if !image.is_empty() {
-            let _ = tokio::fs::remove_file(
-                std::path::Path::new(&state.config.upload_dir).join(&image),
-            )
-            .await;
+            let _ = state.files.delete(&image).await;
         }
     }
     Ok(Redirect::to("/admin/shop/products"))

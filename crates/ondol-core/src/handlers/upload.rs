@@ -74,12 +74,8 @@ pub async fn editor_image(
     } else {
         "editor".to_string()
     };
-    let upload_dir = std::path::Path::new(&state.config.upload_dir);
-    tokio::fs::create_dir_all(upload_dir.join(&folder)).await.map_err(anyhow::Error::from)?;
     let stored = format!("{folder}/{}.{}", uuid::Uuid::new_v4(), ext);
-    tokio::fs::write(upload_dir.join(&stored), &bytes)
-        .await
-        .map_err(anyhow::Error::from)?;
+    state.files.save(&stored, &bytes).await?;
 
     // 고아 파일 정리용 추적 (D-028): 본문 어디에서도 참조되지 않으면
     // 24시간 후 maintenance 스케줄러가 파일과 함께 삭제한다

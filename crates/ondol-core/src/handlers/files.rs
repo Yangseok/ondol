@@ -116,10 +116,7 @@ pub async fn editor_delete(
             .fetch_optional(&state.pool)
             .await?;
     if let Some((stored,)) = row {
-        let _ = tokio::fs::remove_file(
-            std::path::Path::new(&state.config.upload_dir).join(&stored),
-        )
-        .await;
+        let _ = state.files.delete(&stored).await;
         sqlx::query("DELETE FROM editor_images WHERE id = $1")
             .bind(id)
             .execute(&state.pool)
@@ -141,10 +138,7 @@ pub async fn attachment_delete(
             .fetch_optional(&state.pool)
             .await?;
     if let Some((stored,)) = row {
-        let _ = tokio::fs::remove_file(
-            std::path::Path::new(&state.config.upload_dir).join(&stored),
-        )
-        .await;
+        let _ = state.files.delete(&stored).await;
         sqlx::query("UPDATE attachments SET deleted_at = now() WHERE id = $1")
             .bind(id)
             .execute(&state.pool)

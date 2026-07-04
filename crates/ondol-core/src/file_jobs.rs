@@ -82,7 +82,6 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     if jobs.is_empty() {
         return Ok(());
     }
-    let base = std::path::Path::new(&state.config.upload_dir);
     let mut removed = 0usize;
     for (id, stored, kind) in &jobs {
         if kind == "editor" {
@@ -96,7 +95,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .fetch_one(&state.pool)
             .await?;
             if !referenced {
-                let _ = tokio::fs::remove_file(base.join(stored)).await;
+                let _ = state.files.delete(stored).await;
                 // 추적 행도 정리(고아 정리 스케줄러와 중복 삭제돼도 무해).
                 sqlx::query("DELETE FROM editor_images WHERE stored_name = $1")
                     .bind(stored)
@@ -106,7 +105,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             }
         } else {
             // 첨부파일: 무조건 삭제(이미 없으면 무시).
-            let _ = tokio::fs::remove_file(base.join(stored)).await;
+            let _ = state.files.delete(stored).await;
             removed += 1;
         }
         sqlx::query("DELETE FROM file_delete_jobs WHERE id = $1")

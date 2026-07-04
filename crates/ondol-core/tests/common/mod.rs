@@ -164,12 +164,14 @@ impl TestApp {
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");
 
+        let files = Arc::new(ondol_core::storage::LocalFileStore::new(&config.upload_dir));
         let state = AppState {
             db,
             pool: pool.clone(),
             tera: Arc::new(ondol_core::arc_swap::ArcSwap::from_pointee(tera)),
             config,
             mailer: ondol_core::mail::from_env(),
+            files,
             waf_rate: Arc::new(ondol_core::security::RateLimiter::new()),
             login_throttle: Arc::new(ondol_core::security::LoginThrottle::new()),
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,

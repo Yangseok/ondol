@@ -840,10 +840,7 @@ pub async fn posts_bulk_delete(
         .fetch_all(&state.pool)
         .await?;
         for (stored,) in &files {
-            let _ = tokio::fs::remove_file(
-                std::path::Path::new(&state.config.upload_dir).join(stored),
-            )
-            .await;
+            let _ = state.files.delete(stored).await;
         }
         sqlx::query("DELETE FROM posts WHERE id = ANY($1)")
             .bind(&form.ids)

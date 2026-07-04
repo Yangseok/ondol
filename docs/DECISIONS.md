@@ -945,6 +945,15 @@
 - **결정**: ①깨는 변경은 `#[deprecated(note=...)]` 표시 후 **다음 릴리스부터 제거 가능**(한 버전 유예) ②`SiteHooks` 메서드 추가는 기본(no-op) 구현 필수 ③CHANGELOG에 Deprecated/Removed 명시 ④불가피한 즉시 파괴(보안)는 BREAKING 표기 + 파생 사이트 목록 따라 개별 통지. 전문은 [DERIVED-SITES.md §4](DERIVED-SITES.md).
 - **적용 범위(공개 API 정의)**: `SiteHooks`, `run()`/`build_app()`, `ondol_core::` 재노출, 핸들러 모듈 `routes()`, `AppState` 공개 필드.
 
+## D-082: PSA 파일 저장소 — FileStore 트레이트 (구현 완료, D-009 추후안 실현)
+
+- **날짜**: 2026-07-04
+- **배경**: Phase 8 잔여 과제. 업로드 파일 I/O가 핸들러 곳곳에서 `tokio::fs` + `config.upload_dir` 직접 조작으로 흩어져 있어, S3 등 오브젝트 스토리지 전환 시 호출부 전면 수정이 필요했다.
+- **결정**: `src/storage.rs`에 **`FileStore` 트레이트**(save/read/delete/copy — 업로드 루트 기준 상대 경로) + `LocalFileStore` 구현. `AppState.files`로 주입(mail.rs `Mailer`와 동일 패턴: 박싱 future로 dyn 호환, async-trait 의존성 없음 — D-026). 호출부 8곳(post/user/upload/admin shop·content/files/maintenance/file_jobs) 이관.
+- **경계**: 경로는 DB `stored_name`과 동일한 상대 경로라 저장소 교체 시 데이터 마이그레이션 불필요. `..`/절대 경로는 방어적으로 거부. **테마·스킨 설치와 발행 임시파일은 제외**(서버 로컬 패키지 관리 — 업로드 저장소가 아님). `/uploads` ServeDir 공개 서빙은 로컬 전용 — 원격 저장소 구현 시 서빙(프리사인 URL 등)도 함께 교체(그때의 과제).
+- **동작 계약**: `delete`는 멱등(없으면 Ok — 기존 best-effort `let _ =` 관행 보존), `save`/`copy`는 중간 디렉터리 자동 생성.
+- **검증**: storage 단위 4(저장/멱등 삭제/복사/경로 탈출 거부) + posts·shop·admin_content 통합 슬라이스.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
