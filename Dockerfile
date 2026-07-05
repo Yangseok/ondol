@@ -15,8 +15,14 @@ RUN mkdir -p crates/ondol-core/src sites/main/src \
  && echo "fn main() {}" > sites/main/src/main.rs \
  && cargo build --release --locked || true
 # 2) 실제 소스 복사 후 본 빌드 (default-members = sites/main → 바이너리 ondol)
+# ⚠ cargo는 mtime으로 재빌드를 판단한다. 더미 빌드의 지문이 COPY된 실제 소스보다 최신이면
+#   (Cargo.toml/lock 변경으로 1)층 캐시가 무효화된 빌드에서 발생) 재빌드를 건너뛰어
+#   더미 바이너리가 그대로 배포된다 — v0.1.1 운영 장애의 원인. 크레이트 루트를 touch해
+#   재빌드를 강제하고, 크기 검사로 더미(<1MB) 유출을 빌드 실패로 바꾼다(실물 ≈30MB).
 COPY . .
-RUN cargo build --release --locked \
+RUN touch crates/ondol-core/src/lib.rs sites/main/src/main.rs \
+ && cargo build --release --locked \
+ && test "$(stat -c%s target/release/ondol)" -gt 10000000 \
  && cp target/release/ondol /build/ondol
 
 # ---- 런타임 ----
