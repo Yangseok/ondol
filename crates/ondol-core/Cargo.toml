@@ -1,6 +1,6 @@
 [package]
 name = "ondol-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 뼈대 (D-026/D-031)"

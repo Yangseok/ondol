@@ -1,6 +1,6 @@
 [package]
 name = "ondol"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "Ondol 레퍼런스 사이트 — 파생 사이트는 이 크레이트를 본보기로 만든다 (D-031)"
