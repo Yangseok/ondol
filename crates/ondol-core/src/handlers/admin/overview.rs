@@ -191,7 +191,7 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
     }
     let sorted_desc = |m: std::collections::HashMap<&'static str, i64>| {
         let mut v: Vec<(&'static str, i64)> = m.into_iter().collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1));
+        v.sort_by_key(|e| std::cmp::Reverse(e.1));
         v
     };
 
