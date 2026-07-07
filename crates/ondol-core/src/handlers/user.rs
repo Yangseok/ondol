@@ -32,6 +32,9 @@ pub struct RegisterForm {
     /// 자동등록 방지 답 (D-021)
     #[serde(default)]
     pub captcha: String,
+    /// Turnstile 위젯 토큰 (D-091) — 위젯이 이 이름으로 심는다
+    #[serde(rename = "cf-turnstile-response", default)]
+    pub turnstile: String,
     /// 약관/개인정보 동의 (D-022)
     #[serde(default)]
     pub agree_terms: Option<String>,
@@ -65,8 +68,34 @@ pub struct DeleteForm {
 pub async fn register_form(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
     let user = current_user(&state.db, &session).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
-    ctx.insert("captcha_q", &crate::security::new_captcha(&session).await?);
+    ctx.insert("captcha", &crate::security::captcha_challenge(&state, &session).await?);
     render(&state, "register.html", &ctx)
+}
+
+/// GET /captcha/image — 이미지 캡차 SVG (D-091). 세션의 코드를 렌더한다
+/// (폼 렌더 시 captcha_challenge가 저장; 직접 접근 등으로 없으면 새로 발급).
+pub async fn captcha_image(
+    State(_state): State<AppState>,
+    session: Session,
+) -> Result<axum::response::Response> {
+    use crate::security::{image_code, render_svg, CAPTCHA_CODE_KEY};
+    let code: Option<String> = session.get(CAPTCHA_CODE_KEY).await?;
+    let code = match code {
+        Some(c) => c,
+        None => {
+            let c = image_code();
+            session.insert(CAPTCHA_CODE_KEY, &c).await?;
+            c
+        }
+    };
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        render_svg(&code),
+    )
+        .into_response())
 }
 
 pub async fn register(
@@ -86,7 +115,7 @@ pub async fn register(
     let policy_error: Option<&str> =
         if form.agree_terms.is_none() || form.agree_privacy.is_none() {
             Some("이용약관과 개인정보 수집·이용에 동의해 주세요.")
-        } else if !crate::security::verify_captcha(&session, &form.captcha).await? {
+        } else if !crate::security::captcha_verify(&state, &session, &form.captcha, &form.turnstile).await? {
             Some("자동등록 방지 답이 올바르지 않습니다.")
         } else if verify_email && form.email.trim().is_empty() {
             Some("이메일 인증 가입이 활성화되어 있습니다. 이메일을 입력해 주세요.")
@@ -117,7 +146,7 @@ pub async fn register(
         Err(error) => {
             let mut ctx = page_context(&state, &session, &user).await?;
             ctx.insert("error", &error);
-            ctx.insert("captcha_q", &crate::security::new_captcha(&session).await?);
+            ctx.insert("captcha", &crate::security::captcha_challenge(&state, &session).await?);
             ctx.insert("form", &[("username", username), ("nickname", nickname), ("email", form.email.trim())]
                 .into_iter().collect::<std::collections::HashMap<_, _>>());
             return Ok(render(&state, "register.html", &ctx)?.into_response());
@@ -658,6 +687,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::{get, post};
     axum::Router::new()
         .route("/register", get(register_form).post(register))
+        .route("/captcha/image", get(captcha_image))
         .route("/login", get(login_form).post(login))
         .route("/logout", get(logout))
         .route("/profile", get(profile_form).post(profile_update))

@@ -79,7 +79,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드). 템
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
-  security/        보안 (D-085 분해) — csrf(D-016)·captcha(D-021)·ip(XFF 복원+차단)·
+  security/        보안 (D-085 분해) — csrf(D-016)·captcha(D-021→D-091 프로바이더 3종:
+                   산술/이미지 SVG(/captcha/image)/Turnstile, 선택은 관리자·키는 .env)·ip(XFF 복원+차단)·
                    throttle(레이트리밋 D-040+로그인 잠금 D-059)·rules(**규칙 캐시 D-085** —
                    waf/ip 규칙을 요청마다 DB 조회하지 않음, 관리자 저장 시 무효화+TTL 60s)·waf(D-040)
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
@@ -216,6 +217,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **레벨(콘텐츠 접근)**: 비로그인=1, 가입 기본=2, 관리자=10. `CurrentUser.level` = max(users.level, 그룹 rank). 관리 UI는 등급 이름 표시 (D-046 `level_label`)
 - **위키 (D-047)**: 작성(새 문서)=`wiki_create_level`(기본 5) ≥ 편집(기존)=`wiki_edit_level`(기본 2). 문서 잠금(`is_locked`)은 관리자 전용. `wiki_require_approval` 시 비관리자의 기존 편집은 승인 큐(`/admin/wiki`) 경유
 - **비회원 작성** (D-021): write/comment_level이 1인 게시판은 비회원도 작성 가능 (캡차+이름/비밀번호). 작성자 조인은 반드시 LEFT JOIN + `COALESCE(u.nickname, x.guest_name || ' (손님)')`
+- **캡차** (D-091): 가입·비회원 작성 폼은 `{% include "partials/captcha.html" %}` + 핸들러에서 `ctx.insert("captcha", &security::captcha_challenge(..))`, 검증은 `security::captcha_verify(state, session, input, turnstile_token)` 단일 경로. 프로바이더(산술/이미지/Turnstile)는 관리자 ▸ 환경설정, Turnstile 키는 .env(`TURNSTILE_SITE_KEY/SECRET_KEY`)
 - **차단**: is_blocked 회원은 로그인 거부+세션 무력화. banned_ips는 전체 403, admin_ips는 /admin 한정 허용 목록
 - **게시판별 필요 순위**: `boards.{list,read,write,comment,download}_level`(=요구 rank) — 관리 UI는 그룹 드롭다운(순위값 저장, D-048 #2). 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터
 - **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)

@@ -59,6 +59,11 @@ pub struct Config {
     pub typst_bin: String,
     /// 느린 요청 WARN 승격 임계값(ms) (SLOW_REQUEST_MS, 기본 500) — 요청 지연 계측(D-074). D-090.
     pub slow_request_ms: u128,
+    /// Cloudflare Turnstile 사이트 키 (TURNSTILE_SITE_KEY, 공개값) — D-091. 시크릿과 둘 다
+    /// 있어야 관리자 캡차 선택지에 turnstile이 노출된다(뼈대 이식성 — 미설정 시 기능 자체가 숨음, D-026).
+    pub turnstile_site_key: String,
+    /// Cloudflare Turnstile 시크릿 키 (TURNSTILE_SECRET_KEY) — siteverify 검증용. D-091.
+    pub turnstile_secret_key: String,
 }
 
 impl Config {
@@ -119,6 +124,8 @@ impl Config {
                 if b.is_empty() { "typst".into() } else { b.to_string() }
             },
             slow_request_ms: env_or("SLOW_REQUEST_MS", "500").parse().unwrap_or(500),
+            turnstile_site_key: env_or("TURNSTILE_SITE_KEY", "").trim().to_string(),
+            turnstile_secret_key: env_or("TURNSTILE_SECRET_KEY", "").trim().to_string(),
         }
     }
 
@@ -129,5 +136,10 @@ impl Config {
     /// AI 요청 타임아웃 — `ai_timeout_secs`를 Duration으로.
     pub fn ai_timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.ai_timeout_secs)
+    }
+
+    /// Turnstile 사용 가능 여부 — 사이트 키·시크릿이 둘 다 설정돼야 한다 (D-091).
+    pub fn turnstile_enabled(&self) -> bool {
+        !self.turnstile_site_key.is_empty() && !self.turnstile_secret_key.is_empty()
     }
 }

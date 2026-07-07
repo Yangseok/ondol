@@ -22,9 +22,7 @@
     <label>이메일 (선택)
       <input type="email" name="email" value="{% if form %}{{ form.email }}{% endif %}">
     </label>
-    <label>자동등록 방지: <strong>{{ captcha_q }}</strong> = ?
-      <input type="text" name="captcha" required inputmode="numeric" autocomplete="off">
-    </label>
+    {% include "partials/captcha.html" %}
     <label class="checkbox">
       <input type="checkbox" name="agree_terms" value="1" required>
       <a href="/page/terms" target="_blank">이용약관</a>에 동의합니다 (필수)

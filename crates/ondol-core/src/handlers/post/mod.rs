@@ -44,7 +44,7 @@ use crate::infrastructure::post_repository::SeaOrmPostRepository;
 use crate::{points, AppState};
 
 use super::{check_write_interval, find_banned_word, mark_write, page_context, render, setting_value};
-use crate::security::{new_captcha, verify_captcha};
+use crate::security::{captcha_challenge, captcha_verify};
 
 
 const PER_PAGE: i64 = 15;

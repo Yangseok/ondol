@@ -59,6 +59,18 @@
   </label>
 
   <h2>운영 / 스팸 방어</h2>
+  <label>자동등록 방지 (가입·비회원 작성 캡차)
+    <select name="captcha_provider">
+      <option value="arithmetic" {% if op_captcha_provider == "arithmetic" %}selected{% endif %}>산술 문제 (기본)</option>
+      <option value="image" {% if op_captcha_provider == "image" %}selected{% endif %}>이미지 문자</option>
+      {% if turnstile_available %}
+      <option value="turnstile" {% if op_captcha_provider == "turnstile" %}selected{% endif %}>Cloudflare Turnstile</option>
+      {% endif %}
+    </select>
+  </label>
+  {% if not turnstile_available %}
+  <p class="desc">Turnstile을 쓰려면 .env에 TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY를 설정하세요.</p>
+  {% endif %}
   <label>글/댓글 작성 간격 제한 (초, 0=제한 없음 — 도배 방지)
     <input type="number" name="write_interval_sec" min="0" value="{{ op_interval }}">
   </label>

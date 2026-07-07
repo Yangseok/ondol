@@ -1,0 +1,14 @@
+{# 캡차 위젯 (D-091) — 핸들러가 ctx "captcha"(security::captcha_challenge)를 넣어야 한다.
+   arithmetic: 산술 문제(D-021 원형 마크업 유지) / image: SVG 이미지 / turnstile: Cloudflare 위젯 #}
+{% if captcha.kind == "turnstile" %}
+<div class="cf-turnstile" data-sitekey="{{ captcha.site_key }}"></div>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% elif captcha.kind == "image" %}
+<label>자동등록 방지: <img src="/captcha/image" alt="자동등록 방지 문자" class="captcha-img" style="vertical-align:middle;border-radius:6px;">
+  <input type="text" name="captcha" required autocomplete="off" autocapitalize="characters" placeholder="이미지의 문자를 입력">
+</label>
+{% else %}
+<label>자동등록 방지: <strong>{{ captcha.question }}</strong> = ?
+  <input type="text" name="captcha" required inputmode="numeric" autocomplete="off">
+</label>
+{% endif %}

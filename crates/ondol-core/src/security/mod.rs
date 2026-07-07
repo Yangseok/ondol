@@ -92,6 +92,8 @@ mod tests {
             ai_timeout_secs: 300,
             typst_bin: "typst".to_string(),
             slow_request_ms: 500,
+            turnstile_site_key: String::new(),
+            turnstile_secret_key: String::new(),
         }
     }
 

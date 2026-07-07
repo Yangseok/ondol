@@ -1049,12 +1049,33 @@
   ④(보류였다가 사용자 지시로 진행) `SLOW_REQUEST_MS`도 `Config.slow_request_ms`로 이관 — LazyLock 전역 제거, `build_app()`이 값을 캡처해 계측 미들웨어에 넘김. **이로써 env 읽기는 config.rs와 컴포지션 루트에만 존재(예외 0건)**. 테스트 411건 그린.
 - **위반 아님으로 판정(재점검 방지 기록)**: merge_member의 포인트 직접 SQL(D-088 명시 예외), 기동 조립 코드의 env 읽기(컴포지션 루트), 대형 관리자 핸들러(D-080 응집 단위), 단순 CRUD 핸들러 직결(D-036 과설계 방지).
 
+## D-091: 캡차 프로바이더 선택제 — 산술/이미지/Turnstile (D-021 미해결 과제 해소)
+
+- **날짜**: 2026-07-07
+- **배경**: 산술 캡차는 LLM 봇에 사실상 무방비(D-021 미해결 과제). 사용자 합의 — 이미지 캡차와 Turnstile을 둘 다 구현하고 선택제로.
+- **결정 — "키는 .env, 정책은 관리자"**: 프로바이더 선택은 `site_settings.captcha_provider`(관리자 ▸ 환경설정, 재시작 없이 전환 — WAF D-040과 동일 근거), Turnstile 키는 `.env`(`TURNSTILE_SITE_KEY/SECRET_KEY`, D-026). **키가 둘 다 있어야 관리자 선택지에 turnstile 노출**(소셜 로그인 D-087의 가용성 게이팅과 동일). 저장·조회 모두 `normalize_provider`로 화이트리스트 정규화 — 키 없는 turnstile 설정은 arithmetic으로 fail-safe.
+- **구현** (`security/captcha.rs` 재작성):
+  - 렌더 `captcha_challenge(state, session) → CaptchaView(kind/question/site_key)` + 공용 파셜 `partials/captcha.html`(3분기) — register/post_form/post_view(비회원 댓글)가 include. 검증은 `captcha_verify(state, session, input, turnstile_token)` 단일 경로.
+  - **arithmetic**: D-021 원형 유지(기본값 — 기존 동작·테스트·파생 사이트 무설정 보존).
+  - **image**: 자가 SVG 왜곡 렌더(`GET /captcha/image`, 글자 회전/지터 + 노이즈 선) — 의존성 0(uuid 기반 난수, rand/이미지 크레이트 미도입). 5자 혼동문자 제외, 대소문자 무시. 포지션은 "가벼운 OCR 봇 필터"(비전 LLM엔 뚫림 — 실질 방어는 turnstile).
+  - **turnstile**: 위젯 파셜 렌더(외부 스크립트 — 로컬 vendor 원칙 D-076의 유일 예외, 키 없으면 아예 미노출이라 이식성 유지) + siteverify 서버 검증(`state.http` 공유 클라이언트 D-090, 10초, **fail-closed**). 폼 3곳에 `cf-turnstile-response` 필드 수신(멀티파트 포함).
+  - **구 API**: `new_captcha`/`verify_captcha`는 `#[deprecated]` 한 버전 유예(D-081).
+- **검증**: 단위 3(정규화 fail-safe/코드 문자집합/SVG 렌더) + 통합 2(이미지 캡차 가입 흐름 — 오답 거부·소문자 정답 성공, 키 없는 turnstile 폴백) — 전체 416 그린. 통합 테스트는 SVG의 `<text>` 글리프를 파싱해 정답을 복원한다.
+- **대안**: `captcha` 크레이트(비트맵) — 이미지 스택 의존성 대비 방어력 이득 없어 자가 SVG 채택. reCAPTCHA — 프라이버시/속도에서 Turnstile 우세. env로 프로바이더 선택 — 스팸 급증 시 재시작 없이 격상 불가라 기각.
+
+## D-092: PG 결제수단 추상화 — 선행 설계 (구현은 가맹 키 확보 시)
+
+- **날짜**: 2026-07-07
+- **배경**: D-033이 "PG 도입 시 결제수단 추상화부터 설계"를 예고. 가맹점 키 없이도 가능한 설계를 미리 확정해 도입 비용을 낮춘다.
+- **결정**: 설계 문서 [docs/PAYMENTS.md](PAYMENTS.md) 확정 — `PaymentGateway` PSA 트레이트(init→PendingDeposit|RedirectToGateway / confirm=서명 검증+금액 대조), `shop_orders.payment_method` 스냅샷 + `shop_payments`(tx_id UNIQUE=멱등) 스키마, paid 전환을 `mark_paid` 유스케이스로 추출해 관리자 입금확인·PG 웹훅이 단일 경로 공유, 보안 5원칙(클라이언트 금액 불신·서명 검증·멱등·공유 http·키는 env/활성화는 관리자).
+- **지금 코드로 만들지 않는 이유(중요)**: 구현체가 무통장 하나뿐인 포트는 간접화만 남는다(YAGNI, D-026). 두 번째 구현체(실 PG)가 생기는 시점에 문서 순서대로 추출 — 호출부가 이미 checkout·관리자 입금확인 두 곳뿐이라 추출 비용이 낮음을 확인했다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
 - ~~TRUSTED_PROXIES의 CIDR 표기 지원~~ → **D-027에서 구현 완료** (단일 IP/CIDR 혼용)
-- 산술 캡차 → 이미지 캡차/Turnstile 교체 여부 (D-021)
+- ~~산술 캡차 → 이미지 캡차/Turnstile 교체 여부 (D-021)~~ → **D-091에서 프로바이더 선택제로 해소** (산술/이미지/Turnstile)
 - ~~대량 메일 발송 큐/비동기화~~ → **D-027에서 구현 완료** (mail_queue 워커, 60초 배치)
 - ~~관리자 초기 비밀번호(admin123) 정책~~ → **D-027에서 해소** (미설정 시 랜덤 생성 + 기본값 경고)
 - ~~에디터 이미지 base64 본문 저장~~ → **D-027 업로드 API + D-028 고아 정리 + D-076 에디터 훅으로 전환 완료**
-- 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: 백업/복원(운영 절차 권장), PG(카드) 연동(가맹점 키 선행)
+- 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: 백업/복원(운영 절차 권장), PG(카드) 연동(가맹점 키 선행 — **선행 설계는 D-092/[PAYMENTS.md](PAYMENTS.md) 완료**)

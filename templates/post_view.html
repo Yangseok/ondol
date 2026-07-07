@@ -204,8 +204,7 @@
     <div class="level-grid">
       <label>이름 <input type="text" name="guest_name" required maxlength="20"></label>
       <label>비밀번호 <input type="password" name="guest_password" required minlength="4"></label>
-      <label>자동등록 방지: <strong>{{ captcha_q }}</strong> = ?
-        <input type="text" name="captcha" required inputmode="numeric" autocomplete="off"></label>
+    {% include "partials/captcha.html" %}
     </div>
     {% endif %}
     <textarea name="content" rows="3" required placeholder="댓글을 입력하세요"></textarea>

@@ -19,6 +19,7 @@ struct PostInput {
     guest_name: String,
     guest_password: String,
     captcha: String,
+    turnstile: String,
     reply_to: String,
     save_draft: bool,
     // 블로그 스킨 (D-037)
@@ -38,6 +39,7 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
         guest_name: String::new(),
         guest_password: String::new(),
         captcha: String::new(),
+        turnstile: String::new(),
         reply_to: String::new(),
         save_draft: false,
         summary: String::new(),
@@ -55,6 +57,9 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
             "guest_name" => input.guest_name = field.text().await.map_err(anyhow::Error::from)?,
             "guest_password" => input.guest_password = field.text().await.map_err(anyhow::Error::from)?,
             "captcha" => input.captcha = field.text().await.map_err(anyhow::Error::from)?,
+            "cf-turnstile-response" => {
+                input.turnstile = field.text().await.map_err(anyhow::Error::from)?
+            }
             "reply_to" => input.reply_to = field.text().await.map_err(anyhow::Error::from)?,
             "save_draft" => input.save_draft = true,
             "summary" => input.summary = field.text().await.map_err(anyhow::Error::from)?,
@@ -151,7 +156,7 @@ pub async fn write_form(
     ctx.insert("mode", "write");
     ctx.insert("can_notice", &is_board_admin(&user, &board));
     if user.is_none() {
-        ctx.insert("captcha_q", &new_captcha(&session).await?);
+        ctx.insert("captcha", &captcha_challenge(&state, &session).await?);
     }
     // 답변글 (D-022): 같은 게시판의 원글에만
     if let Some(rid) = params.reply_to {
@@ -195,7 +200,7 @@ pub async fn write(
 
     // 비회원: 캡차 + 이름/비밀번호 필수 (D-021)
     if user.is_none() {
-        if !verify_captcha(&session, &input.captcha).await? {
+        if !captcha_verify(&state, &session, &input.captcha, &input.turnstile).await? {
             return Ok(back("captcha"));
         }
         if input.guest_name.trim().is_empty() || input.guest_password.len() < 4 {

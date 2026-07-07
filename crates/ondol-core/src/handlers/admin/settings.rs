@@ -47,6 +47,9 @@ pub struct SettingsForm {
     // 운영/스팸 방어 (D-021)
     #[serde(default)]
     pub write_interval_sec: String,
+    /// 캡차 프로바이더 (D-091): arithmetic | image | turnstile
+    #[serde(default)]
+    pub captcha_provider: String,
     #[serde(default)]
     pub banned_words: String,
     #[serde(default)]
@@ -250,6 +253,9 @@ pub async fn settings_form(State(state): State<AppState>, session: Session, Requ
     ctx.insert("themes", &installed_themes(&state).await);
     ctx.insert("render_mode", &crate::handlers::setting_value(&state, "render_mode", "classic").await?);
     ctx.insert("op_interval", &crate::handlers::setting_value(&state, "write_interval_sec", "30").await?);
+    // 캡차 프로바이더 (D-091) — turnstile은 .env 키가 둘 다 있을 때만 선택지에 노출
+    ctx.insert("op_captcha_provider", &crate::security::captcha_provider(&state).await);
+    ctx.insert("turnstile_available", &state.config.turnstile_enabled());
     ctx.insert("op_banned_words", &crate::handlers::setting_value(&state, "banned_words", "").await?);
     ctx.insert("op_banned_ips", &crate::handlers::setting_value(&state, "banned_ips", "").await?);
     ctx.insert("op_admin_ips", &crate::handlers::setting_value(&state, "admin_ips", "").await?);
@@ -320,6 +326,13 @@ pub async fn settings_update(
     // 운영/스팸 방어 (D-021)
     let interval = form.write_interval_sec.trim().parse::<i64>().unwrap_or(30).max(0);
     upsert(&state, "write_interval_sec", &interval.to_string()).await?;
+    // 캡차 프로바이더 (D-091) — 화이트리스트 정규화(키 없는 turnstile은 arithmetic으로)
+    upsert(
+        &state,
+        "captcha_provider",
+        crate::security::normalize_provider(&form.captcha_provider, state.config.turnstile_enabled()),
+    )
+    .await?;
     upsert(&state, "banned_words", form.banned_words.trim()).await?;
     upsert(&state, "banned_ips", form.banned_ips.trim()).await?;
     upsert(&state, "admin_ips", form.admin_ips.trim()).await?;

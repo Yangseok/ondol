@@ -12,7 +12,7 @@ use crate::entities::{boards, comments, posts};
 use crate::error::Result;
 use crate::handlers::guard;
 use crate::infrastructure::comment_repository::SeaOrmCommentRepository;
-use crate::security::verify_captcha;
+use crate::security::captcha_verify;
 use crate::{points, AppState};
 
 use super::{check_write_interval, find_banned_word, mark_write, setting_value};
@@ -30,6 +30,9 @@ pub struct CommentForm {
     pub guest_password: String,
     #[serde(default)]
     pub captcha: String,
+    /// Turnstile 위젯 토큰 (D-091)
+    #[serde(rename = "cf-turnstile-response", default)]
+    pub turnstile: String,
     /// 비밀댓글 (D-022)
     #[serde(default)]
     pub is_secret: Option<String>,
@@ -61,7 +64,7 @@ pub async fn create(
             if board.comment_level > 1 {
                 return Ok(Redirect::to("/login"));
             }
-            if !verify_captcha(&session, &form.captcha).await? {
+            if !captcha_verify(&state, &session, &form.captcha, &form.turnstile).await? {
                 return Ok(back("captcha"));
             }
             if form.guest_name.trim().is_empty() || form.guest_password.len() < 4 {

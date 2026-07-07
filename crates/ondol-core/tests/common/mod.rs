@@ -165,6 +165,8 @@ impl TestApp {
             ai_timeout_secs: 300,
             typst_bin: "typst".to_string(),
             slow_request_ms: 500,
+            turnstile_site_key: String::new(),
+            turnstile_secret_key: String::new(),
         };
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");
@@ -428,7 +430,7 @@ async fn ensure_test_db(url: &str) {
     }
 }
 
-async fn sql_set(pool: &PgPool, key: &str, value: &str) {
+pub async fn sql_set(pool: &PgPool, key: &str, value: &str) {
     let _ = ondol_core::sqlx::query(
         "INSERT INTO site_settings (key, value) VALUES ($1, $2)
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
