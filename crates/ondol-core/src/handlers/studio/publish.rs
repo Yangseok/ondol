@@ -155,9 +155,11 @@ async fn build_typst(pool: &sqlx::PgPool, project_id: i64) -> Result<(String, St
 
 /// Typst CLI로 책 PDF 바이트를 생성. 미설치/실패 시 None(호출부가 폴백 처리).
 /// export_pdf(다운로드)와 publish_board(첨부) 양쪽에서 재사용.
-async fn render_pdf(pool: &sqlx::PgPool, project_id: i64) -> Option<(String, Vec<u8>)> {
-    let bin = std::env::var("TYPST_BIN").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "typst".into());
-    let available = tokio::process::Command::new(&bin).arg("--version").output().await.map(|o| o.status.success()).unwrap_or(false);
+/// CLI 경로는 `Config.typst_bin`(TYPST_BIN)으로 주입 — env 직접 읽기 금지 (IoC, D-090).
+async fn render_pdf(state: &AppState, project_id: i64) -> Option<(String, Vec<u8>)> {
+    let pool = &state.pool;
+    let bin = &state.config.typst_bin;
+    let available = tokio::process::Command::new(bin).arg("--version").output().await.map(|o| o.status.success()).unwrap_or(false);
     if !available {
         return None;
     }
@@ -168,7 +170,7 @@ async fn render_pdf(pool: &sqlx::PgPool, project_id: i64) -> Option<(String, Vec
     let pdf = dir.join("book.pdf");
     let result: std::result::Result<Vec<u8>, String> = async {
         tokio::fs::write(&typ, src.as_bytes()).await.map_err(|e| e.to_string())?;
-        let out = tokio::process::Command::new(&bin).arg("compile").arg(&typ).arg(&pdf).output().await.map_err(|e| e.to_string())?;
+        let out = tokio::process::Command::new(bin).arg("compile").arg(&typ).arg(&pdf).output().await.map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
@@ -195,7 +197,7 @@ pub async fn export_pdf(
     let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
     if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
 
-    match render_pdf(&state.pool, id).await {
+    match render_pdf(&state, id).await {
         Some((title, bytes)) => {
             let fname = percent_encoding::utf8_percent_encode(&format!("{title}.pdf"), percent_encoding::NON_ALPHANUMERIC).to_string();
             Ok((
@@ -265,7 +267,7 @@ pub async fn publish_board(
     .execute(&state.pool)
     .await?;
     // 전문 PDF도 첨부(Typst 설치 시, §D "전문=PDF+md"). 렌더 미설치/실패면 md만(graceful).
-    if let Some((_, pdf)) = render_pdf(&state.pool, id).await {
+    if let Some((_, pdf)) = render_pdf(&state, id).await {
         let stored_pdf = format!("{dir}/{}.pdf", uuid::Uuid::new_v4());
         state.files.save(&stored_pdf, &pdf).await?;
         sqlx::query(

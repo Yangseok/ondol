@@ -233,12 +233,11 @@ pub async fn callback(
     };
 
     // 코드 → 액세스 토큰 (실패는 사용자 안내로 — 제공자 장애가 500이 되지 않게)
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .unwrap_or_default();
+    // 공유 클라이언트(D-090) — 커넥션 재사용, 타임아웃은 요청별 10초.
+    let client = &state.http;
     let token_res: Option<serde_json::Value> = match client
         .post(m.token_url)
+        .timeout(std::time::Duration::from_secs(10))
         .form(&[
             ("grant_type", "authorization_code"),
             ("code", q.code.as_str()),
@@ -268,6 +267,7 @@ pub async fn callback(
     // 프로필 조회 → (uid, 닉네임, 이메일)
     let info: Option<serde_json::Value> = match client
         .get(m.userinfo_url)
+        .timeout(std::time::Duration::from_secs(10))
         .bearer_auth(&access_token)
         .send()
         .await

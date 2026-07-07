@@ -335,7 +335,7 @@ pub async fn outline_generate(
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=ai")));
     };
-    let writer = crate::ai::writer_from_preset(&preset);
+    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     // 절당 글자수(기본 2000) → 절 수·장 수 제약 문구를 동적으로 구성.
     let chars_per = form.chars_per.filter(|n| *n > 0).unwrap_or(2000).clamp(300, 20000);
     let ch_opt = form.chapters.filter(|n| *n > 0).map(|n| n.min(100));

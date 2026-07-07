@@ -51,6 +51,14 @@ pub struct Config {
     pub oauth: Vec<OauthProviderCfg>,
     /// 기본 UI 언어 (.env DEFAULT_LANG, 기본 "ko") — i18n 카탈로그 조회 언어 (D-075).
     pub default_lang: String,
+    /// AI 보조 사용자별 일일 호출 한도 (AI_DAILY_LIMIT, 기본 50) — D-064/D-090.
+    pub ai_daily_limit: u32,
+    /// AI 요청 타임아웃(초) (AI_TIMEOUT_SECS, 기본 300) — 로컬 LLM의 긴 출력 대비. D-090.
+    pub ai_timeout_secs: u64,
+    /// Typst CLI 경로 (TYPST_BIN, 기본 "typst") — 스튜디오 PDF 발행. D-090.
+    pub typst_bin: String,
+    /// 느린 요청 WARN 승격 임계값(ms) (SLOW_REQUEST_MS, 기본 500) — 요청 지연 계측(D-074). D-090.
+    pub slow_request_ms: u128,
 }
 
 impl Config {
@@ -99,10 +107,27 @@ impl Config {
                 })
                 .collect(),
             default_lang: env_or("DEFAULT_LANG", "ko"),
+            ai_daily_limit: env_or("AI_DAILY_LIMIT", "50").parse().unwrap_or(50),
+            ai_timeout_secs: env_or("AI_TIMEOUT_SECS", "300")
+                .parse()
+                .ok()
+                .filter(|n: &u64| *n > 0)
+                .unwrap_or(300),
+            typst_bin: {
+                let b = env_or("TYPST_BIN", "typst");
+                let b = b.trim();
+                if b.is_empty() { "typst".into() } else { b.to_string() }
+            },
+            slow_request_ms: env_or("SLOW_REQUEST_MS", "500").parse().unwrap_or(500),
         }
     }
 
     pub fn max_body_bytes(&self) -> usize {
         self.max_upload_mb * 1024 * 1024
+    }
+
+    /// AI 요청 타임아웃 — `ai_timeout_secs`를 Duration으로.
+    pub fn ai_timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.ai_timeout_secs)
     }
 }

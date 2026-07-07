@@ -1029,6 +1029,26 @@
 - **정리**: 죽은 단언 제거, `Capability` **FromStr 트레이트** 구현(`s.parse()`), `Money` **std::ops::Add** 구현(`a + b`), 관용구/문서 포맷 정리. `require_scope`의 큰 Err(Response)는 API 계층 관례라 `#[allow(result_large_err)]` + 사유 주석.
 - **게이트**: ci.yml에 `cargo clippy --workspace --all-targets -- -D warnings` 추가 — **경고 = CI 실패**. 이후 죽은 코드·관용구·논리 버그는 PR마다 기계가 잡는다(수동 스윕 종료).
 
+## D-090: 설계 원칙 문서 보강 (SOLID 전면 기입) + IoC/DI 잔여 위반 백로그
+
+- **날짜**: 2026-07-07
+- **배경**: 사용자 요청 — "IoC, DI, POJO, AOP, SOLID 같은 설계원칙을 문서에 기입하고 이 관점에서 리팩터링 필요한 부분을 찾아 수정 제안." D-034가 신설한 DESIGN-PRINCIPLES.md가 그간의 구현(D-080 가드 추출기, D-082 FileStore, D-071 AiWriter 등)을 반영하지 못해 구식이었고, SOLID는 DIP/OCP만 축약 서술돼 있었다.
+- **결정 (문서)**:
+  - DESIGN-PRINCIPLES.md 현행화 — §2.1 IoC/DI(현 AppState 구성 + **"환경변수는 컴포지션 루트에서만" 규칙 명문화**), §2.3 PSA(메일·파일 저장소·AI 작가·리포지토리 포트로 ✅ 승격), §2.4 AOP(미들웨어 + 가드 추출기 2메커니즘), §2.6(구 require_cap 서술을 D-080 추출기로 교체).
+  - **§3.1 SOLID 5원칙 전면 전개** — SRP(D-080 분해·계층 분리)/OCP(SiteHooks·테마/스킨·caps 마커)/LSP(LogMailer·DisabledWriter 등 폴백 구현체의 계약 준수)/ISP(작은 트레이트·SiteHooks 기본 구현·가드 목적별 분리)/DIP(PSA·리포지토리 포트) 각각 Ondol 매핑과 상태 표기.
+- **결정 (점검 결과 — §5 백로그)**: 전수 점검에서 POJO(도메인 층 프레임워크 무의존)·AOP·SOLID는 충족. 잔여 위반은 IoC/DI 계열 3건 — ①AI 쿼터 전역 싱글턴(`handlers/ai/mod.rs` `quota_store()` → AppState 주입으로) ②요청 경로 env 직접 읽기(AI_DAILY_LIMIT/AI_TIMEOUT_SECS/TYPST_BIN → Config로) ③`reqwest::Client` 호출 지점마다 생성(social/ai/appearance → `AppState.http` 공유 주입).
+- **구현 (같은 날 완료)**:
+  - ①`AiQuota` 구조체 승격 + `AppState.ai_quota: Arc<AiQuota>` 주입 — `check_and_count(user, limit)`/`peek(user)`, 한도는 인자로 받음(env 미접근).
+  - ②`Config`에 `ai_daily_limit`(기본 50)/`ai_timeout_secs`(기본 300, 0 거부)/`typst_bin`(기본 "typst") 추가 + `Config::ai_timeout()` 헬퍼. `render_pdf`는 `&AppState`를 받아 `config.typst_bin` 사용.
+  - ③`AppState.http`(공유 reqwest 클라이언트, `shared_http_client()`) — **리다이렉트 추종 금지 기본**(웹훅/테마 설치의 SSRF 302 방어 요건을 전체 기본값으로 승격; 소셜 OAuth 토큰/프로필 API는 리다이렉트가 없어 무영향). 타임아웃은 클라이언트 전역이 아니라 **요청별 `.timeout()`**(소셜 10s/테마 20s/웹훅 10s/AI는 `ai_timeout()`). AI 작가 생성은 `writer_from_preset(&preset, &http, timeout)`·`resolve_writer(.., &http, timeout)`·`embed(&http, timeout, ..)`로 시그니처 확장, 웹훅 워커도 `state.http` 재사용. 리다이렉트 추종이 필요한 새 용도는 별도 클라이언트를 만든다(AppState 주석에 명시).
+  - **검증**: `cargo test --workspace` 408건 전부 통과 + clippy `-D warnings` 그린. LIFECYCLE.html(AppState 조립·웹훅 워커) 동반 갱신.
+- **후속 (같은 날, 2차 스윕)**: 재점검에서 위반 0건 확인(format! SQL 5곳은 전부 화이트리스트/숫자 리터럴로 안전, 가변 전역 없음). 소소 3건 정리 —
+  ①`AiQuota` 단위 테스트 3건(한도 경계·날짜 리셋·사용자 격리) — 날짜를 인자로 받는 `check_and_count_on/peek_on`으로 분리해 결정적 테스트(주입형 전환의 효과 증명).
+  ②D-071 이전 구식 문구 수정 — `DisabledWriter` 에러와 assist 주석의 "AI_API_KEY/.env 폴백" → "관리자 ▸ AI 모델 관리 배정" 안내로.
+  ③요청 경로의 동기 fs 제거 — 공개 API `theme_tokens`/테마 존재 확인(`/api/site`)과 관리자 `installed_skins/themes`(공통 골격 `installed_packages`로 통합)를 tokio::fs로 전환.
+  ④(보류였다가 사용자 지시로 진행) `SLOW_REQUEST_MS`도 `Config.slow_request_ms`로 이관 — LazyLock 전역 제거, `build_app()`이 값을 캡처해 계측 미들웨어에 넘김. **이로써 env 읽기는 config.rs와 컴포지션 루트에만 존재(예외 0건)**. 테스트 411건 그린.
+- **위반 아님으로 판정(재점검 방지 기록)**: merge_member의 포인트 직접 SQL(D-088 명시 예외), 기동 조립 코드의 env 읽기(컴포지션 루트), 대형 관리자 핸들러(D-080 응집 단위), 단순 CRUD 핸들러 직결(D-036 과설계 방지).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

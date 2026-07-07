@@ -222,7 +222,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
     let preset = studio_preset(state, "writer").await?;
-    let writer = crate::ai::writer_from_preset(&preset);
+    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     if !writer.is_enabled() {
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -356,7 +356,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
     // D-072: 요약은 studio_summarizer(없으면 studio) 프리셋으로. 미배정이면 집필 프리셋 재사용.
     let sum_preset = studio_preset(state, "summarizer").await.unwrap_or_else(|_| preset.clone());
-    let summarizer = crate::ai::writer_from_preset(&sum_preset);
+    let summarizer = crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout());
     let pp = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
@@ -460,7 +460,7 @@ async fn store_embedding(state: &AppState, _project_id: i64, node_id: i64, summa
         return;
     }
     let text = if summary.trim().is_empty() { content } else { summary };
-    if let Some(v) = crate::ai::embed(&ep.base_url, &ep.model, &ep.api_key, text).await {
+    if let Some(v) = crate::ai::embed(&state.http, state.config.ai_timeout(), &ep.base_url, &ep.model, &ep.api_key, text).await {
         let lit = format!("[{}]", v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(","));
         let _ = sqlx::query(&format!(
             "INSERT INTO book_embeddings (node_id, embedding) VALUES ($1, '{lit}'::vector)
@@ -498,7 +498,7 @@ async fn process_review(
 
     // D-072: 퇴고는 집필과 같은 studio_writer(없으면 studio) 프리셋 사용.
     let preset = studio_preset(state, "writer").await?;
-    let editor = crate::ai::writer_from_preset(&preset);
+    let editor = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     if !editor.is_enabled() {
         anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -681,7 +681,7 @@ async fn rag_related(
             crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder").await
         {
             if !ep.model.trim().is_empty() {
-                if let Some(qvec) = crate::ai::embed(&ep.base_url, &ep.model, &ep.api_key, brief).await
+                if let Some(qvec) = crate::ai::embed(&state.http, state.config.ai_timeout(), &ep.base_url, &ep.model, &ep.api_key, brief).await
                 {
                     if let Ok(rows) = vector_search(&state.pool, project_id, order_index, &qvec, k).await {
                         if !rows.is_empty() {

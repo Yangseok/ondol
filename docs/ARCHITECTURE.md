@@ -7,8 +7,9 @@
 > 기반이므로, 서비스 특화 하드코딩을 피하고 설정·확장 지점으로 일반화한다.
 > 파생 사이트 제작·머지·배포 절차는 [DERIVED-SITES.md](DERIVED-SITES.md) 참고 (D-030/D-031).
 >
-> **설계 원칙은 [DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)에 Spring 의미체계로 정리돼 있다 (D-034)** —
-> IoC/DI(AppState 주입), PSA(서비스 추상화), AOP(미들웨어), CoC, OCP/확장(SiteHooks). 새 코드는 이 원칙을 따른다.
+> **설계 원칙은 [DESIGN-PRINCIPLES.md](DESIGN-PRINCIPLES.md)에 Spring 의미체계로 정리돼 있다 (D-034/D-090)** —
+> IoC/DI(AppState 주입, env는 컴포지션 루트에서만), POJO(도메인 층 프레임워크 무의존), PSA(서비스 추상화),
+> AOP(미들웨어 + 가드 추출기), SOLID 5원칙 매핑, CoC, OCP/확장(SiteHooks). 새 코드는 이 원칙을 따른다.
 
 ## 스택 한눈에
 
@@ -60,7 +61,9 @@ src/
   lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립 —
                    run()과 통합 테스트가 공유, D-034), core_router()(각 핸들러 모듈의
                    routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
-                   AppState(db/pool/tera/config/**mailer** 주입 — IoC/DI, D-034),
+                   AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트**/
+                   **ai_quota** 주입 — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 기본,
+                   아웃바운드 호출은 새 Client 생성 금지·state.http 재사용),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
                    주요 의존성 재노출(axum/sea_orm/...)
   config.rs        .env/환경변수 → Config (D-015)
@@ -233,6 +236,8 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
 - 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지
 - 업로드 파일 I/O는 반드시 주입된 `state.files`(save/read/delete/copy, PSA D-082) 사용 — `tokio::fs` + `config.upload_dir` 직접 조작 금지 (경로는 DB `stored_name`과 같은 상대 경로). 테마/스킨 설치 등 업로드가 아닌 서버 파일은 예외
+- 아웃바운드 HTTP는 반드시 공유 `state.http` 사용 — 호출 지점에서 `reqwest::Client` 새로 만들지 말 것(커넥션 재사용, D-090). 타임아웃은 요청별 `.timeout()`. 공유 클라이언트는 리다이렉트 추종 금지가 기본(SSRF 방어) — 추종이 꼭 필요한 새 용도만 별도 클라이언트
+- 환경변수(`std::env::var`)는 `config.rs`와 기동 1회 조립 코드(컴포지션 루트)에서만 — 요청 처리 경로에서 직접 읽기 금지 (IoC, D-090 / DESIGN-PRINCIPLES §2.1)
 - 의도된 클라이언트 오류는 `AppError::{forbidden,not_found,bad_request,unauthorized}(..)`로 명시(예외 변환, D-034). 내부 오류는 `?`로 전파(자동 500). 서버 오류 상세는 응답에 노출하지 말 것(로그로만)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
 - 글쓰기/수정 폼은 multipart — curl 테스트 시 `<`로 시작하는 값은 `--form-string` 사용

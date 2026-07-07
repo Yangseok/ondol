@@ -247,7 +247,7 @@ pub async fn mail_template_save(
 pub async fn settings_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     // 설치된 테마 패키지 (id, 표시이름) — 내장 색상 테마도 패키지로 이관됨 (D-066)
-    ctx.insert("themes", &installed_themes(&state));
+    ctx.insert("themes", &installed_themes(&state).await);
     ctx.insert("render_mode", &crate::handlers::setting_value(&state, "render_mode", "classic").await?);
     ctx.insert("op_interval", &crate::handlers::setting_value(&state, "write_interval_sec", "30").await?);
     ctx.insert("op_banned_words", &crate::handlers::setting_value(&state, "banned_words", "").await?);
@@ -304,7 +304,7 @@ pub async fn settings_update(
     // 내장 테마(색상) 또는 설치된 테마 패키지만 활성화 허용 (D-066).
     // 패키지 테마의 레이아웃 오버레이는 기동 시 적용되므로 활성 변경 후 재시작 필요(P2에서 핫스왑).
     let theme_ok = form.theme == "default"
-        || installed_themes(&state).iter().any(|(id, _)| id == &form.theme);
+        || installed_themes(&state).await.iter().any(|(id, _)| id == &form.theme);
     if theme_ok {
         upsert(&state, "theme", &form.theme).await?;
     }

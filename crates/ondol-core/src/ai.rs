@@ -42,23 +42,22 @@ pub trait AiWriter: Send + Sync {
     }
 }
 
-fn http_client() -> reqwest::Client {
-    // 로컬 LLM(특히 reasoning 모델)은 긴 출력(목차·섹션 생성)에 분 단위가 걸린다.
-    // 60초로는 타임아웃(`error sending request`)이 나므로 기본 300초, `AI_TIMEOUT_SECS`로 조절.
-    let secs = std::env::var("AI_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(300);
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(secs))
-        .build()
-        .unwrap_or_default()
-}
+// AI 요청 타임아웃 기본값(초) — 로컬 LLM(특히 reasoning 모델)은 긴 출력(목차·섹션 생성)에
+// 분 단위가 걸려 60초로는 타임아웃이 난다. 운영값은 `Config.ai_timeout_secs`(AI_TIMEOUT_SECS)로
+// 주입되며, 이 상수는 빌더 기본값이다 (env 직접 읽기 금지 — IoC, D-090).
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// 텍스트 임베딩(OpenAI 호환 `/embeddings`). 임베딩 RAG(pgvector)용. 실패/미설정 시 None
 /// → 호출 측은 키워드 RAG로 폴백한다. base_url은 보통 `.../v1`로 끝난다.
-pub async fn embed(base_url: &str, model: &str, api_key: &str, text: &str) -> Option<Vec<f32>> {
+/// `http`는 공유 클라이언트(`AppState.http`), `timeout`은 `Config.ai_timeout()` (D-090).
+pub async fn embed(
+    http: &reqwest::Client,
+    timeout: Duration,
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+    text: &str,
+) -> Option<Vec<f32>> {
     let (base, model) = (base_url.trim(), model.trim());
     if base.is_empty() || model.is_empty() {
         return None;
@@ -66,8 +65,9 @@ pub async fn embed(base_url: &str, model: &str, api_key: &str, text: &str) -> Op
     let key = api_key.trim().to_string(); // D-071: 복호화된 평문 키(빈값=로컬)
     let url = format!("{}/embeddings", base.trim_end_matches('/'));
     let body = json!({ "model": model, "input": text });
-    let resp = http_client()
+    let resp = http
         .post(&url)
+        .timeout(timeout)
         .header("authorization", format!("Bearer {}", key.trim()))
         .header("content-type", "application/json")
         .body(serde_json::to_string(&body).ok()?)
@@ -107,7 +107,12 @@ impl Preset {
 }
 
 /// 프리셋 스펙으로 writer 생성. provider별 분기 + limit_output/num_ctx 반영.
-pub fn writer_from_preset(p: &Preset) -> Arc<dyn AiWriter> {
+/// `http`는 공유 클라이언트(`AppState.http`), `timeout`은 `Config.ai_timeout()` (D-090).
+pub fn writer_from_preset(
+    p: &Preset,
+    http: &reqwest::Client,
+    timeout: Duration,
+) -> Arc<dyn AiWriter> {
     let key = p.api_key.trim().to_string();
     match p.provider.trim().to_lowercase().as_str() {
         "anthropic" => {
@@ -119,7 +124,7 @@ pub fn writer_from_preset(p: &Preset) -> Arc<dyn AiWriter> {
             let model =
                 if p.model.trim().is_empty() { "claude-sonnet-4-6".into() } else { p.model.trim().into() };
             // Anthropic은 max_tokens 필수 → 항상 전송(AnthropicWriter가 처리).
-            Arc::new(AnthropicWriter::new(base, key, model))
+            Arc::new(AnthropicWriter::new(http.clone(), base, key, model).with_timeout(timeout))
         }
         _ => {
             let base = if p.base_url.trim().is_empty() {
@@ -129,7 +134,8 @@ pub fn writer_from_preset(p: &Preset) -> Arc<dyn AiWriter> {
             };
             let model = if p.model.trim().is_empty() { "qwen2.5".into() } else { p.model.trim().into() };
             Arc::new(
-                OpenAiCompatWriter::new(base, key, model)
+                OpenAiCompatWriter::new(http.clone(), base, key, model)
+                    .with_timeout(timeout)
                     .with_context_window(p.context_window)
                     .with_limit_output(p.limit_output),
             )
@@ -165,8 +171,10 @@ pub async fn resolve_writer(
     pool: &sqlx::PgPool,
     app_secret: &str,
     purpose: &str,
+    http: &reqwest::Client,
+    timeout: Duration,
 ) -> anyhow::Result<Option<Arc<dyn AiWriter>>> {
-    Ok(resolve_preset(pool, app_secret, purpose).await?.map(|p| writer_from_preset(&p)))
+    Ok(resolve_preset(pool, app_secret, purpose).await?.map(|p| writer_from_preset(&p, http, timeout)))
 }
 
 /// 추론형 모델이 본문에 끼워 넣는 `<think>…</think>` 블록을 제거(여러 개·미닫힘 허용).
@@ -222,12 +230,28 @@ pub struct OpenAiCompatWriter {
     num_ctx: u32,
     /// true면 `max_tokens`를 전송(유료 과금 보호), false면 생략(로컬 자유 생성 — num_ctx가 자연 한계). D-071.
     limit_output: bool,
+    /// 요청 타임아웃 — 공유 클라이언트에는 전역 타임아웃이 없어 요청별로 적용한다 (D-090).
+    timeout: Duration,
 }
 
 impl OpenAiCompatWriter {
-    pub fn new(base_url: String, api_key: String, model: String) -> Self {
+    /// `client`는 공유 클라이언트(`AppState.http`) — 호출 지점에서 새로 만들지 않는다 (DI, D-090).
+    pub fn new(client: reqwest::Client, base_url: String, api_key: String, model: String) -> Self {
         // 기본 limit_output=true: 기존 동작(항상 max_tokens 전송) 보존. 프리셋 경로가 명시적으로 끈다.
-        Self { client: http_client(), base_url, api_key, model, num_ctx: 0, limit_output: true }
+        Self {
+            client,
+            base_url,
+            api_key,
+            model,
+            num_ctx: 0,
+            limit_output: true,
+            timeout: DEFAULT_TIMEOUT,
+        }
+    }
+    /// 요청 타임아웃 — 운영값은 `Config.ai_timeout()`이 주입된다.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
     /// Ollama 백엔드면 context_window를 num_ctx로 설정. 상한 없음 — 유저 설정(하드웨어)을 그대로 존중(D-071).
     pub fn with_context_window(mut self, context_window: i64) -> Self {
@@ -292,6 +316,7 @@ impl AiWriter for OpenAiCompatWriter {
             let resp = self
                 .client
                 .post(&url)
+                .timeout(self.timeout)
                 .header("authorization", format!("Bearer {}", self.api_key))
                 .header("content-type", "application/json")
                 .body(serde_json::to_string(&body)?)
@@ -337,6 +362,7 @@ impl AiWriter for OpenAiCompatWriter {
             let resp = self
                 .client
                 .post(&url)
+                .timeout(self.timeout)
                 .header("authorization", format!("Bearer {}", self.api_key))
                 .header("content-type", "application/json")
                 .body(serde_json::to_string(&body)?)
@@ -366,11 +392,19 @@ pub struct AnthropicWriter {
     base_url: String,
     api_key: String,
     model: String,
+    /// 요청 타임아웃 — 공유 클라이언트에는 전역 타임아웃이 없어 요청별로 적용한다 (D-090).
+    timeout: Duration,
 }
 
 impl AnthropicWriter {
-    pub fn new(base_url: String, api_key: String, model: String) -> Self {
-        Self { client: http_client(), base_url, api_key, model }
+    /// `client`는 공유 클라이언트(`AppState.http`) — 호출 지점에서 새로 만들지 않는다 (DI, D-090).
+    pub fn new(client: reqwest::Client, base_url: String, api_key: String, model: String) -> Self {
+        Self { client, base_url, api_key, model, timeout: DEFAULT_TIMEOUT }
+    }
+    /// 요청 타임아웃 — 운영값은 `Config.ai_timeout()`이 주입된다.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
@@ -390,6 +424,7 @@ impl AiWriter for AnthropicWriter {
             let resp = self
                 .client
                 .post(&url)
+                .timeout(self.timeout)
                 .header("x-api-key", &self.api_key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
@@ -430,6 +465,7 @@ impl AiWriter for AnthropicWriter {
             let resp = self
                 .client
                 .post(&url)
+                .timeout(self.timeout)
                 .header("x-api-key", &self.api_key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
@@ -456,7 +492,7 @@ impl AiWriter for AnthropicWriter {
     }
 }
 
-/// 키 미설정 폴백 — 기능 비활성. UI는 `is_enabled()==false`로 버튼을 숨긴다.
+/// 모델 미배정 폴백(D-071) — 기능 비활성. UI는 `is_enabled()==false`로 버튼을 숨긴다.
 pub struct DisabledWriter;
 
 impl AiWriter for DisabledWriter {
@@ -464,7 +500,9 @@ impl AiWriter for DisabledWriter {
         false
     }
     fn generate<'a>(&'a self, _system: &'a str, _user: &'a str, _max_tokens: u32) -> AiFuture<'a> {
-        Box::pin(async move { anyhow::bail!("AI 보조가 설정되지 않았습니다 (AI_API_KEY 미설정).") })
+        Box::pin(async move {
+            anyhow::bail!("AI 모델이 배정되지 않았습니다. 관리자 ▸ AI 모델 관리(/admin/ai)에서 배정하세요.")
+        })
     }
 }
 
@@ -477,10 +515,16 @@ mod tests {
         assert!(!DisabledWriter.is_enabled());
     }
 
+    fn test_client() -> reqwest::Client {
+        reqwest::Client::new()
+    }
+
     #[test]
     fn configured_writers_report_enabled() {
-        assert!(OpenAiCompatWriter::new("http://x/v1".into(), "k".into(), "m".into()).is_enabled());
-        assert!(AnthropicWriter::new("http://x".into(), "k".into(), "m".into()).is_enabled());
+        assert!(OpenAiCompatWriter::new(test_client(), "http://x/v1".into(), "k".into(), "m".into())
+            .is_enabled());
+        assert!(AnthropicWriter::new(test_client(), "http://x".into(), "k".into(), "m".into())
+            .is_enabled());
     }
 
     #[tokio::test]
@@ -492,23 +536,34 @@ mod tests {
     #[test]
     fn num_ctx_only_for_ollama_endpoints() {
         // Ollama(11434)면 context_window를 num_ctx로(상한 없음 — 하드웨어 존중), 진짜 OpenAI엔 미적용.
-        let ollama = OpenAiCompatWriter::new("http://localhost:11434/v1".into(), "".into(), "m".into())
-            .with_context_window(16000);
+        let ollama =
+            OpenAiCompatWriter::new(test_client(), "http://localhost:11434/v1".into(), "".into(), "m".into())
+                .with_context_window(16000);
         assert_eq!(ollama.num_ctx, 16000);
-        let big = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into())
+        let big = OpenAiCompatWriter::new(test_client(), "http://x:11434/v1".into(), "".into(), "m".into())
             .with_context_window(200000);
         assert_eq!(big.num_ctx, 200000, "상한 없이 그대로(D-071)");
-        let openai = OpenAiCompatWriter::new("https://api.openai.com/v1".into(), "k".into(), "m".into())
-            .with_context_window(16000);
+        let openai =
+            OpenAiCompatWriter::new(test_client(), "https://api.openai.com/v1".into(), "k".into(), "m".into())
+                .with_context_window(16000);
         assert_eq!(openai.num_ctx, 0, "진짜 OpenAI엔 options 미전송");
     }
 
     #[test]
     fn limit_output_default_on_and_toggle() {
-        let w = OpenAiCompatWriter::new("http://x:11434/v1".into(), "".into(), "m".into());
+        let w = OpenAiCompatWriter::new(test_client(), "http://x:11434/v1".into(), "".into(), "m".into());
         assert!(w.limit_output, "기본은 켜짐(기존 동작 보존)");
         let off = w.with_limit_output(false);
         assert!(!off.limit_output);
+    }
+
+    #[test]
+    fn timeout_default_and_injected() {
+        // 기본은 300초, `Config.ai_timeout()` 주입으로 교체된다 (D-090).
+        let w = OpenAiCompatWriter::new(test_client(), "http://x/v1".into(), "".into(), "m".into());
+        assert_eq!(w.timeout, DEFAULT_TIMEOUT);
+        let w = w.with_timeout(Duration::from_secs(30));
+        assert_eq!(w.timeout, Duration::from_secs(30));
     }
 
     #[test]

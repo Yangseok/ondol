@@ -128,7 +128,7 @@ pub async fn board_new_form(State(state): State<AppState>, session: Session, Req
         .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("groups", &groups);
-    ctx.insert("skins", &installed_skins(&state));
+    ctx.insert("skins", &installed_skins(&state).await);
     Ok(render(&state, "admin/board_new.html", &ctx)?.into_response())
 }
 
@@ -136,13 +136,16 @@ fn parse_group_id(raw: &str) -> Option<i64> {
     raw.parse::<i64>().ok()
 }
 
-fn normalize_skin(state: &AppState, raw: &str) -> String {
+async fn normalize_skin(state: &AppState, raw: &str) -> String {
     // 기본 목록(list, 코어) 또는 설치된 스킨 패키지(gallery/blog/magazine…) id만 통과 (D-066).
     // gallery/blog도 이제 skins/ 패키지라 installed_skins로 검증된다.
-    match raw {
-        "list" => "list".to_string(),
-        other if installed_skins(state).iter().any(|(id, _)| id == other) => other.to_string(),
-        _ => "list".to_string(),
+    if raw == "list" {
+        return "list".to_string();
+    }
+    if installed_skins(state).await.iter().any(|(id, _)| id == raw) {
+        raw.to_string()
+    } else {
+        "list".to_string()
     }
 }
 
@@ -220,7 +223,7 @@ pub async fn board_create(
                 description: Set(form.description.trim().to_string()),
                 group_id: Set(parse_group_id(&form.group_id)),
                 categories: Set(form.categories.trim().to_string()),
-                skin: Set(normalize_skin(&state, &form.skin)),
+                skin: Set(normalize_skin(&state, &form.skin).await),
                 list_level: Set(clamp_level(form.list_level, 1)),
                 read_level: Set(clamp_level(form.read_level, 1)),
                 write_level: Set(clamp_level(form.write_level, 2)),
@@ -277,7 +280,7 @@ pub async fn board_edit_form(
     ctx.insert("managers", &managers.join(", "));
     ctx.insert("perm_groups", &perm_groups);
     ctx.insert("perm_ranks", &perm_ranks);
-    ctx.insert("skins", &installed_skins(&state));
+    ctx.insert("skins", &installed_skins(&state).await);
     Ok(render(&state, "admin/board_edit.html", &ctx)?.into_response())
 }
 
@@ -300,7 +303,7 @@ pub async fn board_edit(
         am.description = Set(form.description.trim().to_string());
         am.group_id = Set(parse_group_id(&form.group_id));
         am.categories = Set(form.categories.trim().to_string());
-        am.skin = Set(normalize_skin(&state, &form.skin));
+        am.skin = Set(normalize_skin(&state, &form.skin).await);
         am.list_level = Set(clamp_level(form.list_level, 1));
         am.read_level = Set(clamp_level(form.read_level, 1));
         am.write_level = Set(clamp_level(form.write_level, 2));

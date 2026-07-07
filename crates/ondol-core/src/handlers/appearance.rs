@@ -62,7 +62,7 @@ struct PkgView {
 /// GET /admin/appearance — 설치된 테마/스킨 목록 + 활성 테마.
 pub async fn page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let raw_active = setting_value(&state, "theme", "default").await?;
-    let installed = installed_themes(&state);
+    let installed = installed_themes(&state).await;
     // 설정값이 설치돼 있지 않은 테마(외부에서 제거됨 등)를 가리키면 default로 정규화해 노출.
     let active = if raw_active == "default" || installed.iter().any(|(id, _)| id == &raw_active) {
         raw_active
@@ -73,7 +73,7 @@ pub async fn page(State(state): State<AppState>, session: Session, RequireCap { 
         .into_iter()
         .map(|(id, name)| PkgView { active: id == active, id, name })
         .collect();
-    let skins: Vec<PkgView> = installed_skins(&state)
+    let skins: Vec<PkgView> = installed_skins(&state).await
         .into_iter()
         .map(|(id, name)| PkgView { id, name, active: false })
         .collect();
@@ -97,7 +97,7 @@ pub async fn activate_theme(
 ) -> Result<Redirect> {
     let id = sanitize_id(&form.id);
     // 설치된 테마 패키지(내장 default/dark/forest 포함)만 허용
-    let ok = id == "default" || installed_themes(&state).iter().any(|(tid, _)| tid == &id);
+    let ok = id == "default" || installed_themes(&state).await.iter().any(|(tid, _)| tid == &id);
     if ok {
         sqlx::query(
             "INSERT INTO site_settings (key, value) VALUES ('theme', $1)
@@ -155,12 +155,8 @@ pub async fn install_url(
     if !super::api::webhook_url_is_safe(&url).await {
         return Ok(Redirect::to("/admin/appearance?err=url"));
     }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .unwrap_or_default();
-    let bytes = match client.get(&url).send().await {
+    // 공유 클라이언트(D-090) — 리다이렉트 추종 금지가 기본이라 SSRF 302 우회도 그대로 차단.
+    let bytes = match state.http.get(&url).timeout(std::time::Duration::from_secs(20)).send().await {
         Ok(r) if r.status().is_success() => r.bytes().await.ok(),
         _ => None,
     };

@@ -12,7 +12,7 @@ pub use models::*;
 
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -35,37 +35,56 @@ const MIN_MAX_TOKENS: u32 = 200;
 const MAX_MAX_TOKENS: u32 = 8192;
 
 /// 사용자별 일일 호출 카운터 (인메모리, 단일 서버 전제 — RateLimiter/LoginThrottle와 동류).
-fn quota_store() -> &'static Mutex<(String, HashMap<i64, u32>)> {
-    static Q: OnceLock<Mutex<(String, HashMap<i64, u32>)>> = OnceLock::new();
-    Q.get_or_init(|| Mutex::new((String::new(), HashMap::new())))
+/// `AppState.ai_quota`로 주입된다 (전역 싱글턴 금지 — IoC/DI, D-090). 한도는 `Config.ai_daily_limit`.
+pub struct AiQuota {
+    /// (오늘 날짜 "YYYY-MM-DD", 사용자별 카운트) — 날짜가 바뀌면 통째로 리셋.
+    inner: Mutex<(String, HashMap<i64, u32>)>,
 }
 
-fn daily_limit() -> u32 {
-    std::env::var("AI_DAILY_LIMIT").ok().and_then(|s| s.parse().ok()).unwrap_or(50)
-}
-
-/// 한도 초과면 false. 통과 시 1 증가. `AI_DAILY_LIMIT`(기본 50). 날짜 변경 시 리셋.
-fn quota_ok(user_id: i64) -> bool {
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let mut g = quota_store().lock().unwrap();
-    if g.0 != today {
-        g.0 = today.clone();
-        g.1.clear();
+impl AiQuota {
+    pub fn new() -> Self {
+        Self { inner: Mutex::new((String::new(), HashMap::new())) }
     }
-    let c = g.1.entry(user_id).or_insert(0);
-    if *c >= daily_limit() {
-        return false;
+
+    /// 한도 초과면 false. 통과 시 1 증가. 날짜 변경 시 리셋.
+    pub fn check_and_count(&self, user_id: i64, limit: u32) -> bool {
+        self.check_and_count_on(&Self::today(), user_id, limit)
     }
-    *c += 1;
-    true
+
+    /// 증가 없이 오늘 사용량 조회 — 사용량 표시용.
+    pub fn peek(&self, user_id: i64) -> u32 {
+        self.peek_on(&Self::today(), user_id)
+    }
+
+    fn today() -> String {
+        chrono::Utc::now().format("%Y-%m-%d").to_string()
+    }
+
+    // 날짜를 인자로 받는 실제 로직 — 날짜 리셋을 결정적으로 단위 테스트하기 위한 분리.
+    fn check_and_count_on(&self, today: &str, user_id: i64, limit: u32) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        if g.0 != today {
+            g.0 = today.to_string();
+            g.1.clear();
+        }
+        let c = g.1.entry(user_id).or_insert(0);
+        if *c >= limit {
+            return false;
+        }
+        *c += 1;
+        true
+    }
+
+    fn peek_on(&self, today: &str, user_id: i64) -> u32 {
+        let g = self.inner.lock().unwrap();
+        if g.0 == today { *g.1.get(&user_id).unwrap_or(&0) } else { 0 }
+    }
 }
 
-/// 증가 없이 (오늘 사용량, 한도) 조회 — 사용량 표시용.
-pub fn quota_peek(user_id: i64) -> (u32, u32) {
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let g = quota_store().lock().unwrap();
-    let used = if g.0 == today { *g.1.get(&user_id).unwrap_or(&0) } else { 0 };
-    (used, daily_limit())
+impl Default for AiQuota {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 fn err(code: StatusCode, msg: &str) -> Response {
@@ -88,4 +107,38 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/ai/preset/{id}", post(ai_preset_update))
         .route("/admin/ai/preset/{id}/delete", post(ai_preset_delete))
         .route("/admin/ai/assign", post(ai_assign))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AiQuota;
+
+    #[test]
+    fn quota_blocks_at_limit_boundary() {
+        let q = AiQuota::new();
+        assert!(q.check_and_count_on("2026-07-07", 1, 2), "1회차 통과");
+        assert!(q.check_and_count_on("2026-07-07", 1, 2), "2회차(한도) 통과");
+        assert!(!q.check_and_count_on("2026-07-07", 1, 2), "3회차는 거부");
+        assert_eq!(q.peek_on("2026-07-07", 1), 2, "거부된 호출은 카운트 미증가");
+    }
+
+    #[test]
+    fn quota_resets_on_new_day() {
+        let q = AiQuota::new();
+        assert!(q.check_and_count_on("2026-07-07", 1, 1));
+        assert!(!q.check_and_count_on("2026-07-07", 1, 1), "당일 한도 소진");
+        assert!(q.check_and_count_on("2026-07-08", 1, 1), "날짜가 바뀌면 리셋");
+        assert_eq!(q.peek_on("2026-07-08", 1), 1);
+    }
+
+    #[test]
+    fn quota_isolates_users_and_peek_is_readonly() {
+        let q = AiQuota::new();
+        assert!(q.check_and_count_on("2026-07-07", 1, 1));
+        assert!(q.check_and_count_on("2026-07-07", 2, 1), "다른 사용자는 별도 카운트");
+        assert_eq!(q.peek_on("2026-07-07", 3), 0, "미사용자는 0");
+        q.peek_on("2026-07-07", 1);
+        assert_eq!(q.peek_on("2026-07-07", 1), 1, "peek은 증가 없음");
+        assert_eq!(q.peek_on("2026-07-08", 1), 0, "다른 날짜 조회는 0(리셋 관점)");
+    }
 }

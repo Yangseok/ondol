@@ -77,9 +77,26 @@ pub struct AppState {
     pub rules_cache: Arc<security::RuleCache>,
     /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
     pub login_throttle: Arc<security::LoginThrottle>,
+    /// 공유 아웃바운드 HTTP 클라이언트 (DI, D-090) — 소셜 로그인·AI·웹훅·테마 설치가 공용.
+    /// 커넥션 풀 재사용을 위해 호출 지점에서 새 Client를 만들지 말 것. **리다이렉트 추종 금지**가
+    /// 기본(SSRF 방어 — 웹훅/테마 설치 요구)이며, 타임아웃은 요청별 `.timeout()`으로 지정한다.
+    /// 리다이렉트 추종이 꼭 필요한 새 용도는 별도 클라이언트를 만든다.
+    pub http: reqwest::Client,
+    /// AI 보조 사용자별 일일 호출 카운터 (D-064/D-090) — 인메모리, 단일 서버 전제.
+    /// waf_rate/login_throttle과 동형의 주입 상태(전역 싱글턴 금지, DESIGN-PRINCIPLES §2.1).
+    pub ai_quota: Arc<handlers::ai::AiQuota>,
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
     pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
+}
+
+/// 공유 아웃바운드 HTTP 클라이언트 조립 (D-090) — `AppState.http`용. 테스트 하네스도 동일 조립.
+/// 리다이렉트 추종 금지(SSRF 방어 기본값), 타임아웃은 요청별 `.timeout()`으로.
+pub fn shared_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default()
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로
@@ -359,6 +376,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         waf_rate: Arc::new(security::RateLimiter::new()),
         rules_cache: Arc::new(security::RuleCache::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
+        http: shared_http_client(),
+        ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,
     };
     let site = Arc::new(site);
@@ -422,15 +441,12 @@ where
     });
 }
 
-/// 느린 요청 임계값(ms). `SLOW_REQUEST_MS`(.env)로 조정, 기본 500ms. 프로세스당 1회만 읽는다.
-static SLOW_REQUEST_MS: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
-    std::env::var("SLOW_REQUEST_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500)
-});
-
 /// 요청 지연 계측 미들웨어 (D-074, "측정 우선"). method/path/status/elapsed를 tracing으로 남긴다.
 /// 평소엔 DEBUG(target `ondol_core::perf` — 꺼두면 사실상 비용 0), **느린 요청은 WARN으로 승격**해
 /// 병목 엔드포인트를 눈에 띄게 한다. 캐시 등 최적화는 이 계측으로 핫 경로를 확인한 뒤 적용한다.
+/// 임계값(ms)은 `Config.slow_request_ms`(SLOW_REQUEST_MS)를 `build_app()`이 캡처해 넘긴다 (IoC, D-090).
 async fn request_timing(
+    slow_ms: u128,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -440,7 +456,7 @@ async fn request_timing(
     let resp = next.run(req).await;
     let ms = start.elapsed().as_millis();
     let status = resp.status().as_u16();
-    if ms >= *SLOW_REQUEST_MS {
+    if ms >= slow_ms {
         tracing::warn!(target: "ondol_core::perf", "SLOW {method} {path} → {status} {ms}ms");
     } else {
         tracing::debug!(target: "ondol_core::perf", "{method} {path} → {status} {ms}ms");
@@ -479,14 +495,10 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     });
 
     // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기적으로 처리(HMAC·재시도).
+    // 공유 클라이언트(state.http)가 리다이렉트 추종 금지라 SSRF 302 우회도 막힌다 (D-090).
     let webhook_state = state.clone();
     tokio::task::spawn(async move {
-        // 리다이렉트 추종 금지 (SSRF 방어): 공개 URL이 내부망으로 302되는 우회를 막는다.
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .unwrap_or_default();
+        let client = webhook_state.http.clone();
         let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(20));
         loop {
             interval.tick().await;
@@ -519,8 +531,12 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .fallback(handlers::not_found)
         // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::error_page))
-        // 요청 지연 계측(D-074) — error_page 바로 바깥에서 라우팅+핸들러 시간을 측정
-        .layer(axum::middleware::from_fn(request_timing))
+        // 요청 지연 계측(D-074) — error_page 바로 바깥에서 라우팅+핸들러 시간을 측정.
+        // 임계값은 Config에서 캡처(요청 경로 env 읽기 금지, D-090)
+        .layer(axum::middleware::from_fn({
+            let slow_ms = state.config.slow_request_ms;
+            move |req, next| request_timing(slow_ms, req, next)
+        }))
         // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))

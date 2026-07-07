@@ -15,12 +15,13 @@ use crate::AppState;
 use super::*;
 
 /// 활성 테마 `theme.toml`의 `[tokens]` 섹션을 파싱한다(디자인 토큰 → 헤드리스 프론트에 전달).
-fn theme_tokens(state: &AppState, theme: &str) -> serde_json::Map<String, serde_json::Value> {
+/// 공개 API 요청 경로라 비동기 fs 사용 (블로킹 I/O 회피, D-090 후속).
+async fn theme_tokens(state: &AppState, theme: &str) -> serde_json::Map<String, serde_json::Value> {
     let mut out = serde_json::Map::new();
     let path = std::path::Path::new(&state.config.themes_dir)
         .join(theme)
         .join("theme.toml");
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = tokio::fs::read_to_string(path).await else {
         return out;
     };
     let mut in_tokens = false;
@@ -60,15 +61,15 @@ pub async fn site(State(state): State<AppState>) -> Result<Response> {
     // 활성 테마 패키지가 없으면 default로 정규화(유령 테마/빈 토큰 방지).
     let theme = {
         let t = get("theme", "default");
-        if t != "default"
-            && !std::path::Path::new(&state.config.themes_dir).join(&t).is_dir()
-        {
+        let pkg_dir = std::path::Path::new(&state.config.themes_dir).join(&t);
+        let is_dir = tokio::fs::metadata(&pkg_dir).await.map(|m| m.is_dir()).unwrap_or(false);
+        if t != "default" && !is_dir {
             "default".to_string()
         } else {
             t
         }
     };
-    let tokens = theme_tokens(&state, &theme);
+    let tokens = theme_tokens(&state, &theme).await;
 
     Ok(Json(json!({
         "site": {

@@ -27,48 +27,38 @@ pub async fn require_cap(
 
 /// 설치된 스킨 패키지 목록 (D-066): `skins_dir` 하위에서 `templates/board.html`을 가진 디렉터리.
 /// 반환 `(id, 표시이름)` — `skin.toml`의 `name = "..."` 있으면 사용, 없으면 id.
-pub fn installed_skins(state: &AppState) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&state.config.skins_dir) else {
-        return out;
-    };
-    for e in entries.flatten() {
-        let dir = e.path();
-        if !dir.join("templates").join("board.html").is_file() {
-            continue;
-        }
-        let id = e.file_name().to_string_lossy().to_string();
-        let name = std::fs::read_to_string(dir.join("skin.toml"))
-            .ok()
-            .and_then(|t| {
-                t.lines()
-                    .map(str::trim)
-                    .find(|l| l.starts_with("name") && l.contains('='))
-                    .and_then(|l| l.split('=').nth(1))
-                    .map(|v| v.trim().trim_matches('"').to_string())
-            })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| id.clone());
-        out.push((id, name));
-    }
-    out.sort();
-    out
+pub async fn installed_skins(state: &AppState) -> Vec<(String, String)> {
+    installed_packages(&state.config.skins_dir, "skin.toml", Some("templates/board.html")).await
 }
 
 /// 설치된 테마 패키지 목록 (D-066): `themes_dir` 하위에서 `theme.toml`을 가진 디렉터리.
 /// 반환 `(id, 표시이름)` — `theme.toml`의 `name = "..."` 있으면 사용, 없으면 id.
-pub fn installed_themes(state: &AppState) -> Vec<(String, String)> {
+pub async fn installed_themes(state: &AppState) -> Vec<(String, String)> {
+    installed_packages(&state.config.themes_dir, "theme.toml", None).await
+}
+
+/// 패키지 디렉터리 스캔 공통 골격 — manifest(`*.toml`)의 `name = "..."`을 표시이름으로,
+/// `required`가 있으면 그 파일이 존재하는 디렉터리만 인정. 요청 경로에서 호출되므로
+/// 비동기 fs 사용 (블로킹 I/O 회피, D-090 후속).
+async fn installed_packages(
+    base_dir: &str,
+    manifest: &str,
+    required: Option<&str>,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(&state.config.themes_dir) else {
+    let Ok(mut entries) = tokio::fs::read_dir(base_dir).await else {
         return out;
     };
-    for e in entries.flatten() {
+    while let Ok(Some(e)) = entries.next_entry().await {
         let dir = e.path();
-        if !dir.join("theme.toml").is_file() {
+        let marker = dir.join(required.unwrap_or(manifest));
+        let ok = tokio::fs::metadata(&marker).await.map(|m| m.is_file()).unwrap_or(false);
+        if !ok {
             continue;
         }
         let id = e.file_name().to_string_lossy().to_string();
-        let name = std::fs::read_to_string(dir.join("theme.toml"))
+        let name = tokio::fs::read_to_string(dir.join(manifest))
+            .await
             .ok()
             .and_then(|t| {
                 t.lines()

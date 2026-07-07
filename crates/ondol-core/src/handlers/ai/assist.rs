@@ -115,11 +115,17 @@ pub async fn assist(
     if !user.is_admin {
         return Ok(err(StatusCode::FORBIDDEN, "AI 보조는 관리자만 사용할 수 있습니다."));
     }
-    // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용(없으면 .env 폴백 → 그래도 없으면 비활성).
-    let writer = crate::ai::resolve_writer(&state.pool, &state.config.app_secret, "admin_assist")
-        .await
-        .ok()
-        .flatten();
+    // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용 — 배정 없으면 비활성(.env 폴백은 폐지됨).
+    let writer = crate::ai::resolve_writer(
+        &state.pool,
+        &state.config.app_secret,
+        "admin_assist",
+        &state.http,
+        state.config.ai_timeout(),
+    )
+    .await
+    .ok()
+    .flatten();
     let Some(writer) = writer.filter(|w| w.is_enabled()) else {
         return Ok(err(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -129,7 +135,7 @@ pub async fn assist(
     if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
         return Ok(err(StatusCode::BAD_REQUEST, "내용 또는 지시를 입력하세요."));
     }
-    if !quota_ok(user.id) {
+    if !state.ai_quota.check_and_count(user.id, state.config.ai_daily_limit) {
         return Ok(err(StatusCode::TOO_MANY_REQUESTS, "오늘 AI 사용 한도를 초과했습니다."));
     }
     // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.

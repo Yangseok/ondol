@@ -168,7 +168,7 @@ pub async fn bible_suggest(
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     };
-    let writer = crate::ai::writer_from_preset(&preset);
+    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     let ctx = crate::book::SuggestCtx {
         kind_label,
@@ -227,7 +227,7 @@ pub async fn report_run(
     let report: String = match studio_preset_opt(&state, "planner").await {
         None => "⚠️ AI 모델이 배정되지 않았습니다. 관리자 ▸ AI 모델 관리에서 배정하세요.".to_string(),
         Some(preset) => {
-            let writer = crate::ai::writer_from_preset(&preset);
+            let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
             let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
             let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
@@ -286,7 +286,7 @@ pub async fn plan_draft(
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     };
-    let writer = crate::ai::writer_from_preset(&preset);
+    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     let kind = if form.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 시드(아이디어)는 별도 입력. 비어 있으면 기존 시놉시스를 씨앗으로 사용.
     let seed = if form.seed.trim().is_empty() { form.synopsis.trim() } else { form.seed.trim() };
