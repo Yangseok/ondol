@@ -2,26 +2,26 @@
    폼은 fetch로 제출되어 모달을 유지한 채 갱신된다(흐름 안 끊김). #}
 <div class="np-head" id="np-drag-handle">
   <strong>{{ node.title }}</strong>
-  {% if node.status == "approved" %}<span class="badge">승인됨</span>
-  {% elif node.status == "reviewed" %}<span class="badge">퇴고됨 ✓</span>
-  {% elif node.status == "reviewing" %}<span class="badge">퇴고 중</span>
-  {% elif node.status == "drafted" %}<span class="badge">초안</span>
-  {% elif node.status == "needs_review" %}<span class="badge">검토 필요</span>
-  {% elif node.status == "stale" %}<span class="badge">재검토</span>
-  {% elif node.status == "pending" %}<span class="badge">대기/재생성 예약</span>
-  {% elif node.status == "generating" %}<span class="badge">생성 중</span>{% endif %}
-  <span class="np-meta">{{ node.char_count }}자 / 목표 {{ node.target_chars }}자</span>
-  <button type="button" class="np-close" onclick="closeNodeModal()" title="닫기(Esc)">✕</button>
+  {% if node.status == "approved" %}<span class="badge">{{ t(key="st.badge_approved", lang=lang) }}</span>
+  {% elif node.status == "reviewed" %}<span class="badge">{{ t(key="st.badge_reviewed_short", lang=lang) }}</span>
+  {% elif node.status == "reviewing" %}<span class="badge">{{ t(key="st.badge_reviewing_short", lang=lang) }}</span>
+  {% elif node.status == "drafted" %}<span class="badge">{{ t(key="st.badge_draft", lang=lang) }}</span>
+  {% elif node.status == "needs_review" %}<span class="badge">{{ t(key="st.badge_needs_review", lang=lang) }}</span>
+  {% elif node.status == "stale" %}<span class="badge">{{ t(key="st.badge_stale", lang=lang) }}</span>
+  {% elif node.status == "pending" %}<span class="badge">{{ t(key="st.badge_pending_regen", lang=lang) }}</span>
+  {% elif node.status == "generating" %}<span class="badge">{{ t(key="st.badge_generating2", lang=lang) }}</span>{% endif %}
+  <span class="np-meta">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars }}{{ t(key="st.chars_unit", lang=lang) }}</span>
+  <button type="button" class="np-close" onclick="closeNodeModal()" title="{{ t(key="st.close_esc", lang=lang) }}">✕</button>
 </div>
 <div class="np-body">
   {% if node.status == "stale" %}
-  <div class="np-warn">⚠️ 앞 절 수정의 영향으로 <b>재검토(stale)</b> 상태입니다. 내용은 보존돼 있으며, 필요하면 재생성하거나 그대로 두고 승인하세요.</div>
+  <div class="np-warn">⚠️ {{ t(key="st.stale_warn", lang=lang) }}</div>
   {% endif %}
   {% if review_error %}
-  <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>마지막 AI 퇴고가 적용되지 않았습니다</b> — 원문은 그대로 보존됐습니다.<br><span class="desc" style="font-size:12px">사유: {{ review_error }}</span><br><span class="desc" style="font-size:12px">모델이 형식을 어겨 여러 버전을 출력하면 발행본 보호를 위해 자동 거부됩니다. 다시 시도하거나, 퇴고 모델을 비추론(instruct) 모델/외부 API로 바꾸면 안정적입니다.</span></div>
+  <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}</span><br><span class="desc" style="font-size:12px">{{ t(key="st.review_rejected_hint", lang=lang) }}</span></div>
   {% endif %}
   {% if node.status == "reviewed" %}
-  <div class="np-warn" style="border-color:#86efac;background:#f0fdf4">🔍 <b>AI 퇴고본</b>입니다. 아래 <b>버전 기록</b>의 ‘퇴고’ 메모에서 무엇을 고쳤는지 확인하세요. 마음에 들면 <b>✓ 승인</b>, 원본으로 되돌리려면 이전 버전의 <b>되돌리기</b>.</div>
+  <div class="np-warn" style="border-color:#86efac;background:#f0fdf4">🔍 {{ t(key="st.reviewed_note", lang=lang) }}</div>
   {% endif %}
   <p class="desc" style="font-size:12px;margin:0 0 6px">brief: {{ node.brief }}</p>
 
@@ -29,37 +29,37 @@
     {% include "partials/csrf.html" %}
     <textarea name="content" style="width:100%;min-height:300px;line-height:1.7">{{ node.content }}</textarea>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-      <button type="submit" class="btn btn-sm btn-primary">저장(수정)</button>
-      <button type="submit" class="btn btn-sm np-form" formaction="/studio/{{ project.id }}/node/{{ node.id }}/approve">✓ 승인</button>
+      <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.save_edit", lang=lang) }}</button>
+      <button type="submit" class="btn btn-sm np-form" formaction="/studio/{{ project.id }}/node/{{ node.id }}/approve">{{ t(key="st.approve_btn", lang=lang) }}</button>
     </div>
   </form>
   <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" class="np-form"
-          data-confirm="이 절을 brief로 처음부터 다시 씁니다(백그라운드). 계속할까요?" style="display:inline">
-      {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">↻ AI 재생성(다시 쓰기)</button>
+          data-confirm="{{ t(key="st.confirm_regen_brief", lang=lang) }}" style="display:inline">
+      {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.regen_rewrite", lang=lang) }}</button>
     </form>
   </div>
   <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" class="studio-form np-form"
-        data-confirm="이 절을 AI로 퇴고합니다(쓴 글 다듬기, 백그라운드). 계속할까요?" style="margin-top:8px;display:flex;gap:6px;align-items:center">
+        data-confirm="{{ t(key="st.confirm_review_section", lang=lang) }}" style="margin-top:8px;display:flex;gap:6px;align-items:center">
     {% include "partials/csrf.html" %}
-    <input type="text" name="directive" placeholder="이 절 퇴고 방향(선택): 예) 긴장감 ↑ / 묘사 보강" style="flex:1">
-    <button type="submit" class="btn btn-sm">🔍 이 절 퇴고</button>
+    <input type="text" name="directive" placeholder="{{ t(key="st.section_review_ph", lang=lang) }}" style="flex:1">
+    <button type="submit" class="btn btn-sm">{{ t(key="st.review_section_btn", lang=lang) }}</button>
   </form>
-  {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:8px"><b>요약(롤링용):</b> {{ node.summary }}</p>{% endif %}
+  {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:8px"><b>{{ t(key="st.rolling_summary", lang=lang) }}</b> {{ node.summary }}</p>{% endif %}
 
-  <h4 style="margin:16px 0 6px">버전 기록</h4>
-  {% if revs | length == 0 %}<p class="empty">아직 버전이 없습니다.</p>{% endif %}
+  <h4 style="margin:16px 0 6px">{{ t(key="st.versions", lang=lang) }}</h4>
+  {% if revs | length == 0 %}<p class="empty">{{ t(key="st.no_versions", lang=lang) }}</p>{% endif %}
   {% for r in revs %}
   <div class="np-rev">
-    <span class="badge">{% if r.source == "human" %}수정{% elif r.source == "ai_review" %}퇴고{% else %}AI{% endif %}</span>
-    <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}자 · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
-    <button type="button" class="btn btn-sm rev-view" data-rev="{{ r.id }}">보기</button>
+    <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% elif r.source == "ai_review" %}{{ t(key="st.src_review", lang=lang) }}{% else %}AI{% endif %}</span>
+    <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }} · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
+    <button type="button" class="btn btn-sm rev-view" data-rev="{{ r.id }}">{{ t(key="st.js.view", lang=lang) }}</button>
     {% if not loop.first %}
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="np-form"
-          data-confirm="이 버전으로 되돌릴까요?" style="display:inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">되돌리기</button></form>
-    {% else %}<span class="desc" style="font-size:11px">현재</span>{% endif %}
+          data-confirm="{{ t(key="st.confirm_revert", lang=lang) }}" style="display:inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button></form>
+    {% else %}<span class="desc" style="font-size:11px">{{ t(key="st.current", lang=lang) }}</span>{% endif %}
   </div>
   <pre class="rev-body" id="rev-body-{{ r.id }}" hidden></pre>
   {% endfor %}
-  <p class="desc" style="font-size:11px;margin-top:8px">이 절을 수정/재생성하면 뒤 절들이 <b>stale</b>로 표시됩니다(본문 보존).</p>
+  <p class="desc" style="font-size:11px;margin-top:8px">{{ t(key="st.stale_note", lang=lang) }}</p>
 </div>

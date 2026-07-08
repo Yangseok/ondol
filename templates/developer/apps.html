@@ -1,74 +1,74 @@
 {% extends "base.html" %}
-{% block title %}개발자 — API 앱{% endblock title %}
+{% block title %}{{ t(key="dev.apps_title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>개발자 — API 앱</h1>
-<p class="desc">외부 프로그램에서 Ondol 콘텐츠를 가져다 쓰려면 앱을 만들고 발급받은 자격으로 호출하세요. 읽기 권한은 즉시, 쓰기·주문 권한은 관리자 승인 후 활성화됩니다. (D-057)</p>
-<p><a href="/developer/docs" class="btn btn-sm">📖 API 문서</a> <a href="/api/openapi.json" class="btn btn-sm">OpenAPI 스펙</a></p>
+<h1>{{ t(key="dev.apps_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="dev.apps_desc", lang=lang) }}</p>
+<p><a href="/developer/docs" class="btn btn-sm">{{ t(key="dev.api_docs", lang=lang) }}</a> <a href="/api/openapi.json" class="btn btn-sm">{{ t(key="dev.openapi", lang=lang) }}</a></p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {% if new_secret %}
 <div class="success">
-  <strong>앱이 생성되었습니다.</strong> 아래 <b>client_secret</b>은 <u>지금 한 번만</u> 표시됩니다. 안전한 곳에 저장하세요.
+  <strong>{{ t(key="dev.app_created", lang=lang) }}</strong> {{ t(key="dev.secret_once", lang=lang) }}
   <table class="list-table" style="margin-top:10px">
     <tr><th>client_id</th><td><code>{{ new_client_id }}</code></td></tr>
     <tr><th>client_secret</th><td><code>{{ new_secret }}</code></td></tr>
   </table>
-  <p class="desc" style="margin-top:8px">토큰 발급 예시:<br>
+  <p class="desc" style="margin-top:8px">{{ t(key="dev.token_example", lang=lang) }}<br>
     <code>curl -X POST {{ site_url }}/api/oauth/token -d "grant_type=client_credentials&amp;client_id={{ new_client_id }}&amp;client_secret=…&amp;scope=board:read"</code></p>
 </div>
 {% endif %}
 
-<h2>내 앱 ({{ apps | length }})</h2>
-{% if apps | length == 0 %}<p class="empty">아직 만든 앱이 없습니다.</p>{% endif %}
+<h2>{{ t(key="dev.my_apps", lang=lang) }} ({{ apps | length }})</h2>
+{% if apps | length == 0 %}<p class="empty">{{ t(key="dev.no_apps", lang=lang) }}</p>{% endif %}
 {% for a in apps %}
 <div class="role-card">
   <div class="role-head">
     <strong>{{ a.name }}</strong>
-    {% if not a.is_active %}<span class="badge" style="background:var(--c-danger)">정지됨</span>{% endif %}
+    {% if not a.is_active %}<span class="badge" style="background:var(--c-danger)">{{ t(key="dev.suspended", lang=lang) }}</span>{% endif %}
     <span class="date">{{ a.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
   </div>
   {% if a.description %}<p class="desc">{{ a.description }}</p>{% endif %}
   <p><code>{{ a.client_id }}</code></p>
-  <p class="desc">호출 {{ a.calls }}회 · 오류 {{ a.errors }}회</p>
+  <p class="desc">{{ t(key="dev.calls_line_pre", lang=lang) }}{{ a.calls }}{{ t(key="dev.calls_line_mid", lang=lang) }}{{ a.errors }}{{ t(key="dev.calls_line_post", lang=lang) }}</p>
   <p>
-    활성 스코프:
-    {% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">없음</span>{% endif %}
-    {% if a.pending_scopes %}<br>승인 대기: {% for s in a.pending_scopes | split(pat=" ") %}<span class="badge" style="background:var(--c-muted)">{{ s }} 대기</span> {% endfor %}{% endif %}
+    {{ t(key="dev.active_scopes", lang=lang) }}
+    {% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">{{ t(key="common.none", lang=lang) }}</span>{% endif %}
+    {% if a.pending_scopes %}<br>{{ t(key="dev.pending_scopes", lang=lang) }}{% for s in a.pending_scopes | split(pat=" ") %}<span class="badge" style="background:var(--c-muted)">{{ s }}{{ t(key="dev.pending_suffix", lang=lang) }}</span> {% endfor %}{% endif %}
   </p>
   <div class="role-actions">
-    <a href="/developer/apps/{{ a.id }}/webhooks" class="btn btn-sm">🔔 웹훅</a>
-    <form method="post" action="/developer/apps/{{ a.id }}/rotate" class="inline" onsubmit="return confirm('시크릿을 재발급하면 이전 시크릿은 잠시 후 만료됩니다. 계속할까요?');">
+    <a href="/developer/apps/{{ a.id }}/webhooks" class="btn btn-sm">{{ t(key="dev.webhooks_btn", lang=lang) }}</a>
+    <form method="post" action="/developer/apps/{{ a.id }}/rotate" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_rotate", lang=lang) }}');">
       {% include "partials/csrf.html" %}
-      <button type="submit" class="btn btn-sm">시크릿 재발급</button>
+      <button type="submit" class="btn btn-sm">{{ t(key="dev.rotate", lang=lang) }}</button>
     </form>
-    <form method="post" action="/developer/apps/{{ a.id }}/delete" class="inline" onsubmit="return confirm('앱을 삭제하면 발급된 토큰이 모두 무효화됩니다. 계속할까요?');">
+    <form method="post" action="/developer/apps/{{ a.id }}/delete" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_app_delete", lang=lang) }}');">
       {% include "partials/csrf.html" %}
-      <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+      <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
     </form>
   </div>
 </div>
 {% endfor %}
 
-<h2>새 앱 만들기</h2>
+<h2>{{ t(key="dev.new_app", lang=lang) }}</h2>
 <form method="post" action="/developer/apps" class="form">
   {% include "partials/csrf.html" %}
-  <label>앱 이름 <input type="text" name="name" required maxlength="80"></label>
-  <label>설명 (선택) <input type="text" name="description" maxlength="200"></label>
+  <label>{{ t(key="dev.app_name", lang=lang) }} <input type="text" name="name" required maxlength="80"></label>
+  <label>{{ t(key="dev.desc_optional", lang=lang) }} <input type="text" name="description" maxlength="200"></label>
   <div class="form-checks">
-    <p class="strong">읽기 스코프 (즉시 활성)</p>
+    <p class="strong">{{ t(key="dev.read_scopes", lang=lang) }}</p>
     <div class="cap-grid">
       {% for s in read_scopes %}
       <label class="checkbox"><input type="checkbox" name="scopes" value="{{ s }}"> {{ s }}</label>
       {% endfor %}
     </div>
-    <p class="strong" style="margin-top:8px">쓰기·주문 스코프 (관리자 승인 후 활성)</p>
+    <p class="strong" style="margin-top:8px">{{ t(key="dev.write_scopes", lang=lang) }}</p>
     <div class="cap-grid">
       {% for s in write_scopes %}
       <label class="checkbox"><input type="checkbox" name="scopes" value="{{ s }}"> {{ s }}</label>
       {% endfor %}
     </div>
   </div>
-  <button type="submit" class="btn btn-primary">앱 만들기</button>
+  <button type="submit" class="btn btn-primary">{{ t(key="dev.create_app", lang=lang) }}</button>
 </form>
 {% endblock content %}

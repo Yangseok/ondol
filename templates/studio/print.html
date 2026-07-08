@@ -15,7 +15,7 @@
 </style>
 </head>
 <body>
-<div class="tip">브라우저 인쇄(⌘P) → “PDF로 저장”</div>
+<div class="tip">{{ t(key="st.print_tip", lang=lang) }}</div>
 <h1>{{ project.title }}</h1>
 {% if project.logline %}<p class="logline"><em>{{ project.logline }}</em></p>{% endif %}
 {% for n in nodes %}

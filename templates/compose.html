@@ -1,81 +1,81 @@
 {% extends "admin/base.html" %}
-{% block title %}AI 묶음 작성기{% endblock title %}
+{% block title %}{{ t(key="cp.title", lang=lang) }}{% endblock title %}
 {% block content %}
-<div class="kicker"><span class="mono-label">AI 글쓰기</span></div>
-<h1>묶음 작성기</h1>
-<p class="desc">여러 글을 붙여넣고 <strong>원문 그대로</strong>(또는 필요하면 요약해서) 묶어 새 글 초안을 만듭니다. 결과는 <strong>임시저장 초안</strong>으로 생성되어 검토·발행할 수 있습니다.{% if ai_enabled %} <span class="badge">오늘 {{ ai_used }}/{{ ai_limit }}회</span>{% endif %}</p>
+<div class="kicker"><span class="mono-label">{{ t(key="cp.kicker", lang=lang) }}</span></div>
+<h1>{{ t(key="cp.heading", lang=lang) }}</h1>
+<p class="desc">{{ t(key="cp.desc", lang=lang) }}{% if ai_enabled %} <span class="badge">{{ t(key="cp.today", lang=lang) }}{{ ai_used }}/{{ ai_limit }}{{ t(key="cp.times", lang=lang) }}</span>{% endif %}</p>
 
 {% if not ai_enabled %}
-<div class="error">AI 보조가 설정되지 않았습니다. 관리자에게 문의하세요.</div>
+<div class="error">{{ t(key="cp.not_configured", lang=lang) }}</div>
 {% else %}
 
-<h2>1. 소스 추가</h2>
-<p class="desc">원문을 붙여넣거나, 사내 공개 글/위키를 검색해 불러옵니다. 원문은 <strong>그대로 묶입니다</strong> — 원문이 너무 길어 줄이고 싶을 때만 <em>요약(선택)</em>을 누르세요. 요약칸을 채운 소스만 요약이 사용됩니다.</p>
+<h2>{{ t(key="cp.step1", lang=lang) }}</h2>
+<p class="desc">{{ t(key="cp.step1_desc", lang=lang) }}</p>
 <div class="form-block">
   <div class="field">
-    <label>사내 글 검색 <small>공개 게시글·위키 (2글자 이상)</small></label>
+    <label>{{ t(key="cp.search_label", lang=lang) }} <small>{{ t(key="cp.search_hint", lang=lang) }}</small></label>
     <div class="src-search-row" style="display:flex;gap:8px;align-items:center">
-      <input type="text" id="src-search" placeholder="제목/내용으로 검색" style="flex:1">
-      <button type="button" class="btn" id="src-search-btn" onclick="runSearch()">검색</button>
+      <input type="text" id="src-search" placeholder="{{ t(key="cp.search_ph", lang=lang) }}" style="flex:1">
+      <button type="button" class="btn" id="src-search-btn" onclick="runSearch()">{{ t(key="common.search", lang=lang) }}</button>
     </div>
   </div>
   <div id="src-results" class="src-results"></div>
 </div>
 <div id="sources"></div>
-<p><button type="button" class="btn btn-sm" onclick="addSource()">+ 빈 소스 추가</button></p>
+<p><button type="button" class="btn btn-sm" onclick="addSource()">{{ t(key="cp.add_source", lang=lang) }}</button></p>
 
-<h2>2. 묶기</h2>
+<h2>{{ t(key="cp.step2", lang=lang) }}</h2>
 <div class="form-block">
   <div class="field">
-    <label>관점/지시 (선택) <small>예: "초보자용으로"</small></label>
-    <input type="text" id="bundle-ins" placeholder="어떻게 묶을지 지시(선택)">
+    <label>{{ t(key="cp.instruction", lang=lang) }} <small>{{ t(key="cp.instruction_hint", lang=lang) }}</small></label>
+    <input type="text" id="bundle-ins" placeholder="{{ t(key="cp.instruction_ph", lang=lang) }}">
   </div>
   <div class="field compose-presets">
-    <label>말투
+    <label>{{ t(key="cp.tone", lang=lang) }}
       <select id="bundle-tone">
-        <option value="">기본</option>
-        <option value="formal">격식(공지)</option>
-        <option value="friendly">친근</option>
-        <option value="concise">간결</option>
-        <option value="blog">블로그체</option>
+        <option value="">{{ t(key="cp.tone_default", lang=lang) }}</option>
+        <option value="formal">{{ t(key="cp.tone_formal", lang=lang) }}</option>
+        <option value="friendly">{{ t(key="cp.tone_friendly", lang=lang) }}</option>
+        <option value="concise">{{ t(key="cp.tone_concise", lang=lang) }}</option>
+        <option value="blog">{{ t(key="cp.tone_blog", lang=lang) }}</option>
       </select>
     </label>
-    <label>길이/분량 <small>프리셋 선택 또는 토큰 직접 입력</small>
+    <label>{{ t(key="cp.length", lang=lang) }} <small>{{ t(key="cp.length_hint", lang=lang) }}</small>
       <span class="len-presets" role="group" style="display:inline-flex;gap:4px">
-        <button type="button" class="btn btn-sm len-preset" data-len="short" data-tok="800">짧게</button>
-        <button type="button" class="btn btn-sm len-preset" data-len="medium" data-tok="2000">기본</button>
-        <button type="button" class="btn btn-sm len-preset" data-len="long" data-tok="4096">길게</button>
-        <button type="button" class="btn btn-sm len-preset" data-len="" data-custom="1">커스텀</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="short" data-tok="800">{{ t(key="cp.len_short", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="medium" data-tok="2000">{{ t(key="cp.len_medium", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="long" data-tok="4096">{{ t(key="cp.len_long", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm len-preset" data-len="" data-custom="1">{{ t(key="cp.len_custom", lang=lang) }}</button>
       </span>
     </label>
-    <label class="len-token">토큰
+    <label class="len-token">{{ t(key="cp.tokens", lang=lang) }}
       <input type="number" id="bundle-tokens" min="200" max="8192" step="100" value="2000" style="width:7em">
       <small id="tok-hint" class="muted"></small>
     </label>
   </div>
-  <p><button type="button" class="btn btn-primary" onclick="synthesize()">묶어서 초안 생성</button> <span id="syn-status" class="muted"></span></p>
+  <p><button type="button" class="btn btn-primary" onclick="synthesize()">{{ t(key="cp.synthesize", lang=lang) }}</button> <span id="syn-status" class="muted"></span></p>
 </div>
 
-<h2>3. 초안 검토 · 발행</h2>
+<h2>{{ t(key="cp.step3", lang=lang) }}</h2>
 <form method="post" action="/admin/compose/draft" class="form" id="draft-form">
   {% include "partials/csrf.html" %}
   <input type="hidden" name="sources" id="draft-sources">
-  <label>제목 <input type="text" name="title" id="draft-title" required></label>
-  <label>본문 <textarea name="content" id="draft-content" rows="12" required placeholder="묶기 결과가 여기에 채워집니다(편집 가능)"></textarea></label>
-  <label>대상
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="title" id="draft-title" required></label>
+  <label>{{ t(key="adm.body", lang=lang) }} <textarea name="content" id="draft-content" rows="12" required placeholder="{{ t(key="cp.draft_ph", lang=lang) }}"></textarea></label>
+  <label>{{ t(key="cp.target", lang=lang) }}
     <select name="dest" id="draft-dest" onchange="toggleDest()">
-      <option value="board">게시판</option>
-      <option value="wiki">위키</option>
+      <option value="board">{{ t(key="common.board", lang=lang) }}</option>
+      <option value="wiki">{{ t(key="wiki.title", lang=lang) }}</option>
     </select>
   </label>
-  <label id="board-field">게시판
+  <label id="board-field">{{ t(key="common.board", lang=lang) }}
     <select name="board">
       {% for b in boards %}<option value="{{ b.slug }}">{{ b.name }}</option>{% endfor %}
     </select>
   </label>
-  <label class="checkbox"><input type="checkbox" name="cite" value="1" checked> 사내 소스 출처를 본문 끝에 표기</label>
-  <button type="submit" class="btn btn-primary">임시저장 초안 만들기 →</button>
-  <p class="desc">게시판은 임시저장 초안으로, 위키는 새 문서 에디터로 이동합니다. 둘 다 검토 후 직접 발행하며 자동 게시되지 않습니다.</p>
+  <label class="checkbox"><input type="checkbox" name="cite" value="1" checked> {{ t(key="cp.cite", lang=lang) }}</label>
+  <button type="submit" class="btn btn-primary">{{ t(key="cp.make_draft", lang=lang) }}</button>
+  <p class="desc">{{ t(key="cp.footer_note", lang=lang) }}</p>
 </form>
 
 <script>
@@ -87,7 +87,7 @@ async function aiAssist(task, context, instruction, tone, length, maxTokens){
   const res = await fetch("/ai/assist", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlencoded"}, body: body});
   let data = {};
   try { data = await res.json(); } catch(e) {}
-  if(!res.ok) throw new Error(data.error || ("요청 실패(" + res.status + ")"));
+  if(!res.ok) throw new Error(data.error || ("{{ t(key=`cp.js.req_fail_prefix`, lang=lang) }}" + res.status + ")"));
   return data.text || "";
 }
 
@@ -98,7 +98,7 @@ let bundleLength = "medium";
 const tokenInput = document.getElementById("bundle-tokens");
 function tokHint(tok){
   const lo = Math.round(tok * 0.75 / 50) * 50, hi = Math.round(tok * 1.2 / 50) * 50;
-  return "≈ 약 " + lo.toLocaleString() + "~" + hi.toLocaleString() + "자";
+  return "{{ t(key=`cp.js.approx_pre`, lang=lang) }}" + lo.toLocaleString() + "{{ t(key=`cp.js.approx_join`, lang=lang) }}" + hi.toLocaleString() + "{{ t(key=`cp.js.approx_suffix`, lang=lang) }}";
 }
 function refreshTokHint(){ document.getElementById("tok-hint").textContent = tokHint(parseInt(tokenInput.value, 10) || 0); }
 function setActivePreset(btn){
@@ -127,15 +127,15 @@ function addSource(src, prepend){
   const n = srcCount;
   const div = document.createElement("div");
   div.className = "compose-src";
-  const label = (src && src.url) ? (src.title + ' ') : ('소스 ' + n);
+  const label = (src && src.url) ? (src.title + ' ') : ('{{ t(key=`cp.js.source`, lang=lang) }}' + n);
   const link = (src && src.url) ? '<a href="' + src.url + '" target="_blank" class="src-cite">↗</a>' : '';
   div.innerHTML =
     '<div class="compose-src-head"><strong>' + label + '</strong>' + link +
-    ' <button type="button" class="btn btn-sm" data-act="sum">요약(선택)</button>' +
+    ' <button type="button" class="btn btn-sm" data-act="sum">{{ t(key=`cp.js.summarize`, lang=lang) }}</button>' +
     ' <span class="muted src-status"></span>' +
-    ' <button type="button" class="btn btn-sm btn-danger" data-act="del" style="margin-left:auto">삭제</button></div>' +
-    '<textarea class="src-input" rows="4" placeholder="원문을 붙여넣으세요"></textarea>' +
-    '<textarea class="src-summary" rows="3" placeholder="요약(선택) — 비우면 위 원문이 그대로 묶입니다"></textarea>';
+    ' <button type="button" class="btn btn-sm btn-danger" data-act="del" style="margin-left:auto">{{ t(key=`common.delete`, lang=lang) }}</button></div>' +
+    '<textarea class="src-input" rows="4" placeholder="{{ t(key=`cp.js.paste_ph`, lang=lang) }}"></textarea>' +
+    '<textarea class="src-summary" rows="3" placeholder="{{ t(key=`cp.js.summary_ph`, lang=lang) }}"></textarea>';
   if(src){
     div.querySelector(".src-input").value = src.text || "";
     if(src.url){ div.dataset.title = src.title; div.dataset.url = src.url; }
@@ -149,11 +149,11 @@ function addSource(src, prepend){
   div.querySelector('[data-act=sum]').onclick = async function(){
     const input = div.querySelector(".src-input").value.trim();
     const status = div.querySelector(".src-status");
-    if(!input){ status.textContent = "원문을 입력하세요"; return; }
-    this.disabled = true; status.textContent = "요약 중…";
+    if(!input){ status.textContent = "{{ t(key=`cp.js.enter_source`, lang=lang) }}"; return; }
+    this.disabled = true; status.textContent = "{{ t(key=`cp.js.summarizing`, lang=lang) }}";
     try {
       div.querySelector(".src-summary").value = await aiAssist("summarize", input);
-      status.textContent = "완료";
+      status.textContent = "{{ t(key=`cp.js.done`, lang=lang) }}";
     } catch(e){ status.textContent = e.message; }
     this.disabled = false;
   };
@@ -164,12 +164,12 @@ const searchBox = document.getElementById("src-search");
 async function runSearch(){
   const q = searchBox.value.trim();
   const box = document.getElementById("src-results");
-  if(q.length < 2){ box.textContent = "2글자 이상 입력하세요"; return; }
-  box.textContent = "검색 중…";
+  if(q.length < 2){ box.textContent = "{{ t(key=`cp.js.min2`, lang=lang) }}"; return; }
+  box.textContent = "{{ t(key=`cp.js.searching`, lang=lang) }}";
   try {
     const res = await fetch("/admin/compose/search?q=" + encodeURIComponent(q));
     const data = await res.json();
-    if(!data.results || data.results.length === 0){ box.textContent = "결과 없음"; return; }
+    if(!data.results || data.results.length === 0){ box.textContent = "{{ t(key=`cp.js.no_results`, lang=lang) }}"; return; }
     box.innerHTML = "";
     data.results.forEach(function(r){
       const b = document.createElement("button");
@@ -178,16 +178,16 @@ async function runSearch(){
       b.onclick = function(){ loadSource(r.type, r.id); };
       box.appendChild(b);
     });
-  } catch(e){ box.textContent = "검색 실패"; }
+  } catch(e){ box.textContent = "{{ t(key=`cp.js.search_fail`, lang=lang) }}"; }
 }
 searchBox.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); runSearch(); } });
 async function loadSource(type, id){
   try {
     const res = await fetch("/admin/compose/source?type=" + type + "&id=" + encodeURIComponent(id));
     const data = await res.json();
-    if(!res.ok){ alert(data.error || "불러오기 실패"); return; }
+    if(!res.ok){ alert(data.error || "{{ t(key=`cp.js.load_fail`, lang=lang) }}"); return; }
     addSource({title: data.title, url: data.url, text: data.text}, true); // 맨 위에 추가
-  } catch(e){ alert("불러오기 실패"); }
+  } catch(e){ alert("{{ t(key=`cp.js.load_fail`, lang=lang) }}"); }
 }
 
 async function synthesize(){
@@ -198,15 +198,15 @@ async function synthesize(){
     return sum || raw;
   }).filter(Boolean);
   const status = document.getElementById("syn-status");
-  if(blocks.length === 0){ status.textContent = "먼저 소스(원문)를 입력하세요"; return; }
-  status.textContent = "묶는 중…";
+  if(blocks.length === 0){ status.textContent = "{{ t(key=`cp.js.enter_first`, lang=lang) }}"; return; }
+  status.textContent = "{{ t(key=`cp.js.bundling`, lang=lang) }}";
   try {
     const joined = blocks.map((s,i) => "[" + (i+1) + "] " + s).join("\n\n");
     const ins = document.getElementById("bundle-ins").value.trim();
     const tone = document.getElementById("bundle-tone").value;
     const maxTokens = parseInt(tokenInput.value, 10) || 0;
     document.getElementById("draft-content").value = await aiAssist("synthesize", joined, ins, tone, bundleLength, maxTokens);
-    status.textContent = "완료 — 아래에서 검토하세요";
+    status.textContent = "{{ t(key=`cp.js.done_review`, lang=lang) }}";
   } catch(e){ status.textContent = e.message; }
 }
 

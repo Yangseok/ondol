@@ -1,43 +1,43 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ project.title }} — 목차{% endblock title %}
+{% block title %}{{ project.title }} — {{ t(key="st.outline_title", lang=lang) }}{% endblock title %}
 {% block studio %}
-<h1>목차</h1>
-<p class="desc">각 절의 <b>brief <span class="studio-help" title="'브리프'는 그 절에서 무슨 일이 일어나는지 1~2문장으로 적은 메모예요. AI가 이걸 보고 본문을 씁니다. 부실하면 엉뚱한 글이 나와요.">?</span>(다룰 핵심)</b>가 부실하면 본문이 산으로 갑니다. AI로 생성한 뒤 다듬으세요.</p>
+<h1>{{ t(key="st.outline_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="st.outline_desc_pre", lang=lang) }} <span class="studio-help" title="{{ t(key="st.brief_tip", lang=lang) }}">?</span> {{ t(key="st.outline_desc_post", lang=lang) }}</p>
 
 {% if err_msg %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
   ⚠️ {{ err_msg }}
   {% if err_kind == "busy" %}
-  <a href="/studio/{{ project.id }}" class="btn btn-sm" style="margin-left:8px">📊 대시보드로 이동(종료)</a>
+  <a href="/studio/{{ project.id }}" class="btn btn-sm" style="margin-left:8px">{{ t(key="st.to_dashboard", lang=lang) }}</a>
   {% else %}
-  <a href="/admin/ai" class="btn btn-sm" style="margin-left:8px">⚙️ 모델 설정 열기</a>
+  <a href="/admin/ai" class="btn btn-sm" style="margin-left:8px">{{ t(key="st.open_model_settings", lang=lang) }}</a>
   {% endif %}
 </div>
 {% endif %}
 
 {% if started is defined and started %}
 <div class="card" id="started-banner" style="border-color:#86efac;background:#f0fdf4">
-  {% if started > 0 %}▶ <b>집필을 시작했습니다</b> — {{ started }}개 절을 큐에 적재했어요. 곧 <b>생성 중…</b>으로 바뀌며 진행 상황이 <b>실시간</b>으로 표시됩니다(새로고침 불필요).
-  {% else %}ℹ️ 새로 집필할 절이 없습니다(이미 완료됨). 다시 쓰려면 각 절의 “본문 보기 → AI 재생성”을 사용하세요.{% endif %}
+  {% if started > 0 %}{{ t(key="st.write_started_pre", lang=lang) }}{{ started }}{{ t(key="st.write_started_post", lang=lang) }}
+  {% else %}{{ t(key="st.no_new_sections", lang=lang) }}{% endif %}
 </div>
 {% endif %}
 
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/outline/generate" class="studio-form"
-        onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='생성 중… (모델·분량에 따라 수십 초~수 분)';">
+        onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='{{ t(key=`st.generating_long`, lang=lang) }}';">
     {% include "partials/csrf.html" %}
     <div class="studio-cols" style="margin-bottom:8px">
-      <div><label class="f">장 수 <small>(비우면 자동)</small></label><input type="number" name="chapters" min="1" max="100" placeholder="자동"></div>
-      <div><label class="f">장당 절 수 <small>(비우면 자동)</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="자동"></div>
-      <div><label class="f">절당 글자수</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
+      <div><label class="f">{{ t(key="st.chapters_label", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="chapters" min="1" max="100" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
+      <div><label class="f">{{ t(key="st.sections_per", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
+      <div><label class="f">{{ t(key="st.chars_per", lang=lang) }}</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
     </div>
-    <button type="submit" class="btn btn-primary">✨ AI로 목차 생성{% if nodes | length > 0 %}(다시){% endif %}</button>
-    <span class="desc" style="font-size:12px">비운 항목은 분량 기준 자동. 기존 목차는 교체됩니다. 작은 모델은 개수를 못 맞출 수 있어요(트리에서 장/절 추가·삭제로 보정).</span>
+    <button type="submit" class="btn btn-primary">{{ t(key="st.gen_outline", lang=lang) }}{% if nodes | length > 0 %}{{ t(key="st.again_paren", lang=lang) }}{% endif %}</button>
+    <span class="desc" style="font-size:12px">{{ t(key="st.gen_outline_hint", lang=lang) }}</span>
   </form>
 </div>
 
 {% if nodes | length == 0 %}
-<p class="empty">아직 목차가 없습니다. 위 버튼으로 생성하거나, 기획을 먼저 채우세요.</p>
+<p class="empty">{{ t(key="st.no_outline", lang=lang) }}</p>
 {% else %}
 <div class="card">
   {% for g in chapters %}
@@ -46,9 +46,9 @@
     <div style="margin:16px 0 4px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:6px">
       <span style="font-weight:700;font-size:15px">📖 {{ g.chapter.title }}</span>
       <span style="float:right;display:inline-flex;gap:6px;align-items:center">
-        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">▶ 이 장 집필</button></form>
+        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">{{ t(key="st.write_chapter", lang=lang) }}</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/delete" style="display:inline"
-              onsubmit="return confirm('이 장과 하위 절을 모두 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm">삭제</button></form>
+              onsubmit="return confirm('{{ t(key="st.confirm_chapter_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="common.delete", lang=lang) }}</button></form>
       </span>
     </div>
     {% endif %}
@@ -57,27 +57,27 @@
     <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}">
       <summary style="cursor:pointer;display:flex;align-items:center;gap:6px">
         📄 {{ n.title }}
-        {% if n.status == "reviewed" %}<span class="badge sec-badge">퇴고됨 ✓ {{ n.char_count }}자</span>
-        {% elif n.status == "reviewing" %}<span class="badge sec-badge">퇴고 중…</span>
-        {% elif n.status == "drafted" or n.status == "approved" %}<span class="badge sec-badge">완료 {{ n.char_count }}자</span>
-        {% elif n.status == "generating" %}<span class="badge sec-badge">생성 중…</span>
-        {% elif n.status == "needs_review" %}<span class="badge sec-badge">검토 필요</span>
-        {% elif n.status == "stale" %}<span class="badge sec-badge">재검토</span>
-        {% else %}<span class="badge sec-badge">대기</span>{% endif %}
-        <span class="desc" style="font-size:12px">목표 {{ n.target_chars }}자</span>
+        {% if n.status == "reviewed" %}<span class="badge sec-badge">{{ t(key="st.badge_reviewed", lang=lang) }}{{ n.char_count }}{{ t(key="st.chars_unit", lang=lang) }}</span>
+        {% elif n.status == "reviewing" %}<span class="badge sec-badge">{{ t(key="st.badge_reviewing", lang=lang) }}</span>
+        {% elif n.status == "drafted" or n.status == "approved" %}<span class="badge sec-badge">{{ t(key="st.badge_done", lang=lang) }}{{ n.char_count }}{{ t(key="st.chars_unit", lang=lang) }}</span>
+        {% elif n.status == "generating" %}<span class="badge sec-badge">{{ t(key="st.badge_generating", lang=lang) }}</span>
+        {% elif n.status == "needs_review" %}<span class="badge sec-badge">{{ t(key="st.badge_needs_review", lang=lang) }}</span>
+        {% elif n.status == "stale" %}<span class="badge sec-badge">{{ t(key="st.badge_stale", lang=lang) }}</span>
+        {% else %}<span class="badge sec-badge">{{ t(key="st.badge_waiting", lang=lang) }}</span>{% endif %}
+        <span class="desc" style="font-size:12px">{{ t(key="st.target_prefix", lang=lang) }}{{ n.target_chars }}{{ t(key="st.chars_unit", lang=lang) }}</span>
         <span style="margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
           {# 본문이 있으면(재생성 대기·생성 중 포함) 언제든 보기. 비어 있으면 숨김(폴링이 토글). #}
-          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">본문 보기</a>
+          <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">{{ t(key="st.view_body", lang=lang) }}</a>
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
-                onclick="event.stopPropagation()" onsubmit="return confirm('이 절을 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 삭제</button></form>
+                onclick="event.stopPropagation()" onsubmit="return confirm('{{ t(key="st.confirm_section_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 {{ t(key="common.delete", lang=lang) }}</button></form>
         </span>
       </summary>
       <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}" class="studio-form" style="margin:8px 0 8px 18px">
         {% include "partials/csrf.html" %}
-        <label class="f">절 제목</label><input type="text" name="title" value="{{ n.title }}">
-        <label class="f">brief <span class="studio-help" title="이 절에서 무슨 일이 일어나는지 1~2문장 메모. AI가 이걸 보고 본문을 씁니다.">?</span> — 이 절에서 다룰 핵심</label><textarea name="brief">{{ n.brief }}</textarea>
+        <label class="f">{{ t(key="st.section_title", lang=lang) }}</label><input type="text" name="title" value="{{ n.title }}">
+        <label class="f">brief <span class="studio-help" title="{{ t(key="st.brief_tip", lang=lang) }}">?</span>{{ t(key="st.brief_label_post", lang=lang) }}</label><textarea name="brief">{{ n.brief }}</textarea>
         <div style="margin-top:8px">
-          <button type="submit" class="btn btn-sm btn-primary">brief 저장</button>
+          <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.save_brief", lang=lang) }}</button>
         </div>
       </form>
     </details>
@@ -88,14 +88,14 @@
       <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="display:flex;gap:6px;align-items:center">
         {% include "partials/csrf.html" %}
         <input type="hidden" name="kind" value="section"><input type="hidden" name="parent_id" value="{{ g.chapter.id }}">
-        <input type="text" name="title" placeholder="이 장에 새 절 추가(제목)" style="flex:1">
-        <button class="btn btn-sm">+ 절 추가</button>
+        <input type="text" name="title" placeholder="{{ t(key="st.add_section_ph", lang=lang) }}" style="flex:1">
+        <button class="btn btn-sm">{{ t(key="st.add_section", lang=lang) }}</button>
       </form>
       <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
         {% include "partials/csrf.html" %}
         <input type="hidden" name="chapter" value="{{ g.chapter.id }}">
-        <input type="text" name="directive" placeholder="이 장 퇴고 방향(선택): 예) 더 어둡게 / 대사 줄이기" style="flex:1">
-        <button class="btn btn-sm">🔍 이 장 퇴고</button>
+        <input type="text" name="directive" placeholder="{{ t(key="st.chapter_review_ph", lang=lang) }}" style="flex:1">
+        <button class="btn btn-sm">{{ t(key="st.review_chapter", lang=lang) }}</button>
       </form>
     </div>
     {% endif %}
@@ -103,37 +103,37 @@
   <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:16px;display:flex;gap:6px;align-items:center">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="kind" value="chapter">
-    <input type="text" name="title" placeholder="새 장 제목" style="flex:1">
-    <button class="btn">+ 장 추가</button>
+    <input type="text" name="title" placeholder="{{ t(key="st.new_chapter_ph", lang=lang) }}" style="flex:1">
+    <button class="btn">{{ t(key="st.add_chapter", lang=lang) }}</button>
   </form>
   <div style="margin-top:14px;text-align:right">
     <form method="post" action="/studio/{{ project.id }}/outline/clear" style="display:inline"
-          onsubmit="return confirm('목차의 모든 장·절·본문을 삭제합니다(되돌릴 수 없음). 책 자체는 남습니다. 계속할까요?');">
-      {% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑 목차 전체 삭제</button>
+          onsubmit="return confirm('{{ t(key="st.confirm_outline_delete", lang=lang) }}');">
+      {% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">{{ t(key="st.delete_outline", lang=lang) }}</button>
     </form>
   </div>
 </div>
 
 <div class="card">
-  <h3 style="margin:0 0 8px">③ 집필</h3>
-  <p class="desc"><b>전체를 한 번에</b> 쓰거나, 각 장의 <b>“▶ 이 장 집필”</b>로 <b>한 장씩 검토하며</b> 진행할 수 있습니다. 진행률·일시정지·종료는 대시보드에서.</p>
+  <h3 style="margin:0 0 8px">{{ t(key="st.phase3", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.phase3_desc", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-primary">▶ 전체 집필 / 이어가기</button>
+    <button type="submit" class="btn btn-primary">{{ t(key="st.write_all", lang=lang) }}</button>
   </form>
-  <a href="/studio/{{ project.id }}" class="btn">대시보드에서 진행 보기</a>
+  <a href="/studio/{{ project.id }}" class="btn">{{ t(key="st.view_progress", lang=lang) }}</a>
 </div>
 
 <div class="card">
-  <h3 style="margin:0 0 8px">④ AI 퇴고</h3>
-  <p class="desc">초고가 끝난 뒤, AI가 <b>쓴 글을 다시 읽고 다듬습니다</b>(작가의 퇴고처럼). 일관성·연속성, 반복·군더더기, 캐릭터 일관성, 문체를 손봅니다. 결과는 <b>새 버전</b>으로 저장되고 <b>“무엇을 왜 고쳤는지” 메모</b>가 남으니, 각 절의 <b>“본문 보기”</b>에서 원본과 비교해 <b>채택/되돌리기</b> 하세요. (원문은 보존됩니다.)</p>
+  <h3 style="margin:0 0 8px">{{ t(key="st.phase4", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.phase4_desc", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form">
     {% include "partials/csrf.html" %}
-    <label class="f" for="review-directive">전체 퇴고 방향 <small>(선택 — 기본 관점 위에 이 방향을 최우선 반영. 장별·절별은 각자 입력칸이 따로 있음)</small></label>
-    <textarea id="review-directive" name="directive" placeholder="예: 대사를 줄이고 묘사 위주로 / 더 어둡고 긴장감 있게 / 주인공의 내면 묘사 강화 / 문장을 짧고 간결하게" style="min-height:54px"></textarea>
+    <label class="f" for="review-directive">{{ t(key="st.review_directive", lang=lang) }} <small>{{ t(key="st.review_directive_hint", lang=lang) }}</small></label>
+    <textarea id="review-directive" name="directive" placeholder="{{ t(key="st.review_directive_ph", lang=lang) }}" style="min-height:54px"></textarea>
     <div style="margin-top:8px">
-      <button type="submit" class="btn btn-primary">🔍 전체 AI 퇴고</button>
-      <span class="desc" style="font-size:12px">완료된 절만 대상입니다. 장 단위는 각 장의 “🔍 이 장 퇴고”.</span>
+      <button type="submit" class="btn btn-primary">{{ t(key="st.review_all", lang=lang) }}</button>
+      <span class="desc" style="font-size:12px">{{ t(key="st.review_all_hint", lang=lang) }}</span>
     </div>
   </form>
 </div>
@@ -145,13 +145,13 @@
 (function(){
   var pid = {{ project.id }};
   function badgeText(s, c){
-    if(s==='reviewed') return '퇴고됨 ✓ '+c+'자';
-    if(s==='reviewing') return '퇴고 중…';
-    if(s==='drafted'||s==='approved') return '완료 '+c+'자';
-    if(s==='generating') return '생성 중…';
-    if(s==='needs_review') return '검토 필요';
-    if(s==='stale') return '재검토';
-    return '대기';
+    if(s==='reviewed') return '{{ t(key=`st.badge_reviewed`, lang=lang) }}'+c+'{{ t(key=`st.chars_unit`, lang=lang) }}';
+    if(s==='reviewing') return '{{ t(key=`st.badge_reviewing`, lang=lang) }}';
+    if(s==='drafted'||s==='approved') return '{{ t(key=`st.badge_done`, lang=lang) }}'+c+'{{ t(key=`st.chars_unit`, lang=lang) }}';
+    if(s==='generating') return '{{ t(key=`st.badge_generating`, lang=lang) }}';
+    if(s==='needs_review') return '{{ t(key=`st.badge_needs_review`, lang=lang) }}';
+    if(s==='stale') return '{{ t(key=`st.badge_stale`, lang=lang) }}';
+    return '{{ t(key=`st.badge_waiting`, lang=lang) }}';
   }
   function applyOne(n){
     // 스냅샷(NodeStatus)은 id, 라이브 이벤트(ProgressEvent)는 node_id를 쓴다 — 둘 다 수용.
@@ -217,15 +217,15 @@
         var data = await r.json().catch(function(){ return {started:0}; });
         if(isReview){
           var df = f.querySelector('[name="directive"]');
-          var dirOn = (df && df.value.trim()) ? ' (작가 지시 반영)' : '';
-          if(data.started > 0) toast('🔍 AI 퇴고를 시작했습니다 — ' + data.started + '개 절' + dirOn + '. 끝나면 “본문 보기”에서 원본과 비교해 채택하세요.', true);
-          else toast('퇴고할 완료된 절이 없습니다. 집필을 먼저 마치세요.', false);
+          var dirOn = (df && df.value.trim()) ? '{{ t(key=`st.js.dir_on`, lang=lang) }}' : '';
+          if(data.started > 0) toast('{{ t(key=`st.js.review_all_started_pre`, lang=lang) }}' + data.started + '{{ t(key=`st.js.review_all_started_post`, lang=lang) }}' + dirOn + '{{ t(key=`st.js.review_all_started_end`, lang=lang) }}', true);
+          else toast('{{ t(key=`st.js.nothing_to_review`, lang=lang) }}', false);
         } else {
-          if(data.started > 0) toast('▶ 집필을 시작했습니다 — ' + data.started + '개 절. 진행이 실시간 표시됩니다(새로고침 불필요).', true);
-          else toast('새로 집필할 절이 없습니다(이미 완료). 다시 쓰려면 “본문 보기 → AI 재생성”.', false);
+          if(data.started > 0) toast('{{ t(key=`st.js.write_started_pre`, lang=lang) }}' + data.started + '{{ t(key=`st.js.write_started_post`, lang=lang) }}', true);
+          else toast('{{ t(key=`st.js.nothing_to_write`, lang=lang) }}', false);
         }
         startPolling();  // WS가 곧 갱신하지만 즉시 한 번 동기화도.
-      }catch(e){ toast('요청에 실패했습니다.', false); }
+      }catch(e){ toast('{{ t(key=`st.js.req_failed`, lang=lang) }}', false); }
       if(btn){ btn.disabled = false; }
     });
   });

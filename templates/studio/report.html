@@ -1,25 +1,25 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ project.title }} — 일관성 점검{% endblock title %}
+{% block title %}{{ project.title }} — {{ t(key="st.report", lang=lang) }}{% endblock title %}
 {% block studio %}
-<h1>일관성 점검 리포트</h1>
-<p class="desc">캐논·캐릭터·미회수 복선·장별 줄거리 요약을 AI가 통독해 <b>설정 모순·캐릭터 불일치·미회수 복선·플롯 구멍·반복</b>을 점검합니다. (요약 기반이라 절 본문이 길어도 한 번에 분석됩니다.)</p>
+<h1>{{ t(key="st.report_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="st.report_desc", lang=lang) }}</p>
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/report/run"
-        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='분석 중… (수십 초)';">
+        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='{{ t(key=`st.analyzing`, lang=lang) }}';">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-primary">🔎 일관성 분석 실행</button>
-    <span class="desc" style="font-size:12px">장별 요약이 있어야 정확합니다(집필·요약 완료 후 권장).</span>
+    <button type="submit" class="btn btn-primary">{{ t(key="st.run_report", lang=lang) }}</button>
+    <span class="desc" style="font-size:12px">{{ t(key="st.report_hint", lang=lang) }}</span>
   </form>
 </div>
 {% if report_html %}
 <div class="card">
-  <h3 style="margin:0 0 10px">점검 결과</h3>
+  <h3 style="margin:0 0 10px">{{ t(key="st.report_result", lang=lang) }}</h3>
   <div class="report-md">{{ report_html | safe }}</div>
 
   <details class="report-raw">
     <summary>
-      <span class="report-raw-toggle">📄 원문(마크다운) 펼치기</span>
-      <button type="button" class="btn btn-sm" onclick="copyReportMd(event, this)">복사</button>
+      <span class="report-raw-toggle">{{ t(key="st.raw_md", lang=lang) }}</span>
+      <button type="button" class="btn btn-sm" onclick="copyReportMd(event, this)">{{ t(key="st.copy", lang=lang) }}</button>
     </summary>
     <pre id="report-md-src">{{ report }}</pre>
   </details>
@@ -55,7 +55,7 @@
     ev.preventDefault(); ev.stopPropagation(); // 복사 버튼이 펼치기를 토글하지 않게
     var src = document.getElementById('report-md-src');
     var text = src ? src.textContent : '';
-    var done = function(){ var t = btn.textContent; btn.textContent = '복사됨 ✓'; setTimeout(function(){ btn.textContent = t; }, 1500); };
+    var done = function(){ var t = btn.textContent; btn.textContent = '{{ t(key=`st.copied`, lang=lang) }}'; setTimeout(function(){ btn.textContent = t; }, 1500); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(text, done); });
     } else { fallbackCopy(text, done); }

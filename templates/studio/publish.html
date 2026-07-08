@@ -1,50 +1,50 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ project.title }} — 발행{% endblock title %}
+{% block title %}{{ project.title }} — {{ t(key="st.publish", lang=lang) }}{% endblock title %}
 {% block studio %}
-<h1>발행</h1>
-<p class="desc">완성된 책을 여러 형식으로 내보냅니다. 현재 섹션 {{ sections }}개 · 약 {{ total_chars }}자.</p>
+<h1>{{ t(key="st.publish", lang=lang) }}</h1>
+<p class="desc">{% set sc = sections ~ "" %}{% set tc = total_chars ~ "" %}{{ t(key="st.publish_desc", lang=lang) | replace(from="{n}", to=sc) | replace(from="{c}", to=tc) }}</p>
 {% if open_threads and open_threads | length > 0 %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
-  ⚠️ <b>미회수 복선 {{ open_threads | length }}개</b>가 있습니다 — 발행 전 확인하세요:
+  ⚠️ <b>{{ t(key="st.open_threads_warn_pre", lang=lang) }}{{ open_threads | length }}{{ t(key="st.open_threads_warn_post", lang=lang) }}</b>
   <ul style="margin:6px 0 0;padding-left:18px">{% for t in open_threads %}<li>{{ t }}</li>{% endfor %}</ul>
-  <a href="/studio/{{ project.id }}/threads" class="btn btn-sm" style="margin-top:6px">🧵 복선 추적 열기</a>
+  <a href="/studio/{{ project.id }}/threads" class="btn btn-sm" style="margin-top:6px">{{ t(key="st.open_threads_btn", lang=lang) }}</a>
 </div>
 {% endif %}
 <div class="studio-cols">
   <div class="card">
-    <h3 style="margin:0 0 8px">📄 마크다운</h3>
-    <p class="desc">전문 1개 <code>.md</code>. 보존성 최고.</p>
-    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/markdown">전문 .md 내려받기</a>
+    <h3 style="margin:0 0 8px">{{ t(key="st.md_heading", lang=lang) }}</h3>
+    <p class="desc">{{ t(key="st.md_desc", lang=lang) }}</p>
+    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/markdown">{{ t(key="st.md_download", lang=lang) }}</a>
   </div>
   <div class="card">
     <h3 style="margin:0 0 8px">🖨️ PDF</h3>
-    <p class="desc">인쇄용 페이지를 열어 브라우저에서 “PDF로 저장”(한글 완벽, 의존성 0).</p>
-    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/print" target="_blank" rel="noopener">인쇄용 보기 →</a>
-    <a class="btn" href="/studio/{{ project.id }}/export/pdf" style="margin-left:6px">PDF 파일(Typst)</a>
-    <p class="desc" style="font-size:11px;margin-top:4px">Typst 미설치 시 인쇄용 보기로 자동 전환됩니다.</p>
+    <p class="desc">{{ t(key="st.print_desc", lang=lang) }}</p>
+    <a class="btn btn-primary" href="/studio/{{ project.id }}/export/print" target="_blank" rel="noopener">{{ t(key="st.print_view", lang=lang) }}</a>
+    <a class="btn" href="/studio/{{ project.id }}/export/pdf" style="margin-left:6px">{{ t(key="st.pdf_typst", lang=lang) }}</a>
+    <p class="desc" style="font-size:11px;margin-top:4px">{{ t(key="st.typst_fallback", lang=lang) }}</p>
   </div>
 </div>
 <div class="card">
-  <h3 style="margin:0 0 8px">📋 게시판 발행 — 요약본 + 전문 첨부</h3>
-  <p class="desc">게시글 본문에는 <b>표지·목차·줄거리 요약</b>을, <b>전문은 .md 첨부</b>로 올립니다(게시글에 10만 자를 직접 넣으면 무거워서). <b>초안</b>으로 생성되어 게시판에서 최종 검토 후 발행됩니다.</p>
+  <h3 style="margin:0 0 8px">{{ t(key="st.board_publish", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.board_publish_desc", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/publish/board" class="studio-form" style="max-width:420px">
     {% include "partials/csrf.html" %}
-    <label class="f">게시판</label>
+    <label class="f">{{ t(key="common.board", lang=lang) }}</label>
     <select name="board">
       {% for b in boards %}<option value="{{ b.slug }}">{{ b.name }}</option>{% endfor %}
     </select>
     <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-      <button type="submit" class="btn btn-primary">📋 요약본 1글(초안)</button>
-      <button type="submit" formaction="/studio/{{ project.id }}/publish/serial" class="btn">📚 장별 연재(장마다 초안 1글)</button>
+      <button type="submit" class="btn btn-primary">{{ t(key="st.summary_post", lang=lang) }}</button>
+      <button type="submit" formaction="/studio/{{ project.id }}/publish/serial" class="btn">{{ t(key="st.serial_post", lang=lang) }}</button>
     </div>
-    <p class="desc" style="font-size:11px;margin-top:6px">연재는 각 장을 전문 그대로 글 1개씩(초안)으로 만듭니다.</p>
+    <p class="desc" style="font-size:11px;margin-top:6px">{{ t(key="st.serial_note", lang=lang) }}</p>
   </form>
 </div>
 <div class="card">
-  <h3 style="margin:0 0 8px">📖 위키 발행</h3>
-  <p class="desc">색인 문서 1개 + 장별 문서로 위키에 올립니다(제목 충돌 시 갱신). 위키에서 검토 후 노출하세요.</p>
-  <form method="post" action="/studio/{{ project.id }}/publish/wiki" style="display:inline" onsubmit="return confirm('위키에 색인+장별 문서를 생성/갱신할까요?');">
-    {% include "partials/csrf.html" %}<button type="submit" class="btn btn-primary">위키로 발행</button>
+  <h3 style="margin:0 0 8px">{{ t(key="st.wiki_publish", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.wiki_publish_desc", lang=lang) }}</p>
+  <form method="post" action="/studio/{{ project.id }}/publish/wiki" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_wiki_publish", lang=lang) }}');">
+    {% include "partials/csrf.html" %}<button type="submit" class="btn btn-primary">{{ t(key="st.wiki_publish_btn", lang=lang) }}</button>
   </form>
 </div>
 {% endblock studio %}

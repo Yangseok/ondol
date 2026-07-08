@@ -1,64 +1,64 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ node.title }} — 섹션 검토{% endblock title %}
+{% block title %}{{ node.title }} — {{ t(key="st.section_review", lang=lang) }}{% endblock title %}
 {% block studio %}
-<p class="desc"><a href="/studio/{{ project.id }}/outline">← 목차</a></p>
+<p class="desc"><a href="/studio/{{ project.id }}/outline">← {{ t(key="st.outline_title", lang=lang) }}</a></p>
 <h1>{{ node.title }}
-  {% if node.status == "approved" %}<span class="badge">승인됨</span>
-  {% elif node.status == "drafted" %}<span class="badge">초안</span>
-  {% elif node.status == "needs_review" %}<span class="badge">검토 필요</span>
-  {% elif node.status == "stale" %}<span class="badge">재검토(앞 절 수정 영향)</span>
-  {% elif node.status == "pending" %}<span class="badge">대기/재생성 예약</span>
-  {% elif node.status == "generating" %}<span class="badge">생성 중</span>{% endif %}
+  {% if node.status == "approved" %}<span class="badge">{{ t(key="st.badge_approved", lang=lang) }}</span>
+  {% elif node.status == "drafted" %}<span class="badge">{{ t(key="st.badge_draft", lang=lang) }}</span>
+  {% elif node.status == "needs_review" %}<span class="badge">{{ t(key="st.badge_needs_review", lang=lang) }}</span>
+  {% elif node.status == "stale" %}<span class="badge">{{ t(key="st.badge_stale_long", lang=lang) }}</span>
+  {% elif node.status == "pending" %}<span class="badge">{{ t(key="st.badge_pending_regen", lang=lang) }}</span>
+  {% elif node.status == "generating" %}<span class="badge">{{ t(key="st.badge_generating2", lang=lang) }}</span>{% endif %}
 </h1>
-<p class="desc">{{ node.char_count }}자 / 목표 {{ node.target_chars }}자 · brief: {{ node.brief }}</p>
+<p class="desc">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars }}{{ t(key="st.chars_unit", lang=lang) }} · brief: {{ node.brief }}</p>
 
 {% if node.status == "stale" %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
-  ⚠️ 앞 절 수정의 영향으로 <b>재검토(stale)</b> 상태입니다. 내용은 보존돼 있으며, 필요하면 재생성하거나 그대로 두고 승인하세요.
+  ⚠️ {{ t(key="st.stale_warn", lang=lang) }}
 </div>
 {% endif %}
 
 <div class="studio-cols">
   <div style="flex:2">
     <div class="card">
-      <h3 style="margin:0 0 8px">본문 <span class="desc" style="font-size:12px">(직접 수정 가능)</span></h3>
+      <h3 style="margin:0 0 8px">{{ t(key="st.body_heading", lang=lang) }} <span class="desc" style="font-size:12px">{{ t(key="st.editable", lang=lang) }}</span></h3>
       <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" class="studio-form">
         {% include "partials/csrf.html" %}
         <textarea name="content" style="min-height:360px;line-height:1.7">{{ node.content }}</textarea>
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
-          <button type="submit" class="btn btn-primary">저장(수정)</button>
+          <button type="submit" class="btn btn-primary">{{ t(key="st.save_edit", lang=lang) }}</button>
         </div>
       </form>
       <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" style="display:inline"
-              onsubmit="return confirm('이 절을 AI로 다시 씁니다(백그라운드). 계속할까요?');">
-          {% include "partials/csrf.html" %}<button class="btn">↻ AI 재생성</button>
+              onsubmit="return confirm('{{ t(key="st.confirm_regen", lang=lang) }}');">
+          {% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.regen_btn", lang=lang) }}</button>
         </form>
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/approve" style="display:inline">
-          {% include "partials/csrf.html" %}<button class="btn btn-primary">✓ 승인</button>
+          {% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.approve_btn", lang=lang) }}</button>
         </form>
       </div>
-      {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:10px"><b>요약(롤링용):</b> {{ node.summary }}</p>{% endif %}
+      {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:10px"><b>{{ t(key="st.rolling_summary", lang=lang) }}</b> {{ node.summary }}</p>{% endif %}
     </div>
   </div>
   <div>
     <div class="card">
-      <h3 style="margin:0 0 8px">버전 기록</h3>
-      {% if revs | length == 0 %}<p class="empty">아직 버전이 없습니다.</p>{% endif %}
+      <h3 style="margin:0 0 8px">{{ t(key="st.versions", lang=lang) }}</h3>
+      {% if revs | length == 0 %}<p class="empty">{{ t(key="st.no_versions", lang=lang) }}</p>{% endif %}
       {% for r in revs %}
       <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)">
-        <span class="badge">{% if r.source == "human" %}수정{% else %}AI{% endif %}</span>
-        <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}자<br>
+        <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% else %}AI{% endif %}</span>
+        <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }}<br>
           <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
         {% if not loop.first %}
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" style="display:inline"
-              onsubmit="return confirm('이 버전으로 되돌릴까요?');">
-          {% include "partials/csrf.html" %}<button class="btn btn-sm">되돌리기</button>
+              onsubmit="return confirm('{{ t(key="st.confirm_revert", lang=lang) }}');">
+          {% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button>
         </form>
-        {% else %}<span class="desc" style="font-size:11px">현재</span>{% endif %}
+        {% else %}<span class="desc" style="font-size:11px">{{ t(key="st.current", lang=lang) }}</span>{% endif %}
       </div>
       {% endfor %}
-      <p class="desc" style="font-size:11px;margin-top:8px">이 절을 수정/재생성하면 뒤 절들이 <b>stale</b>로 표시됩니다(본문 보존).</p>
+      <p class="desc" style="font-size:11px;margin-top:8px">{{ t(key="st.stale_note", lang=lang) }}</p>
     </div>
   </div>
 </div>
