@@ -13,8 +13,8 @@
     <h1 class="error-title">{{ title }}</h1>
     <p class="error-msg">{{ message }}</p>
     <p class="error-actions">
-      <a href="/" class="btn btn-primary">홈으로</a>
-      <a href="javascript:history.back()" class="btn">이전 페이지</a>
+      <a href="/" class="btn btn-primary">{{ t(key="err.home", lang=lang) }}</a>
+      <a href="javascript:history.back()" class="btn">{{ t(key="err.back", lang=lang) }}</a>
     </p>
   </div>
 </body>

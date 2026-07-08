@@ -34,7 +34,7 @@
 <h2>{{ t(key="dev.add_webhook", lang=lang) }}</h2>
 <form method="post" action="/developer/apps/{{ app_id }}/webhooks" class="form">
   {% include "partials/csrf.html" %}
-  <label>수신 URL (https 권장) <input type="text" name="url" required placeholder="https://example.com/webhook"></label>
+  <label>{{ t(key="dev.recv_url", lang=lang) }} <input type="text" name="url" required placeholder="https://example.com/webhook"></label>
   <div class="form-checks">
     <p class="strong">{{ t(key="dev.sub_events", lang=lang) }}</p>
     <div class="cap-grid">

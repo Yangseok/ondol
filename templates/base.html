@@ -27,7 +27,11 @@
   {% if og_image %}<meta name="twitter:image" content="{{ og_image }}">{% endif %}
   <link rel="canonical" href="{{ _ogurl }}">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  {% if ai_enabled %}<script defer src="/static/ai-assist.js?v={{ asset_version }}"></script>{% endif %}
+  {% if ai_enabled %}
+  {# 정적 JS(ai-assist.js)용 번역 주입 (D-093) — 카탈로그 aj.* 키를 전역 맵으로 #}
+  <script>window.ONDOL_I18N={"req_fail":"{{ t(key=`aj.req_fail`, lang=lang) }}","p_draft":"{{ t(key=`aj.p_draft`, lang=lang) }}","p_draft_t":"{{ t(key=`aj.p_draft_t`, lang=lang) }}","p_continue":"{{ t(key=`aj.p_continue`, lang=lang) }}","p_continue_t":"{{ t(key=`aj.p_continue_t`, lang=lang) }}","p_polish":"{{ t(key=`aj.p_polish`, lang=lang) }}","p_polish_t":"{{ t(key=`aj.p_polish_t`, lang=lang) }}","p_summary":"{{ t(key=`aj.p_summary`, lang=lang) }}","p_summary_t":"{{ t(key=`aj.p_summary_t`, lang=lang) }}","p_titles":"{{ t(key=`aj.p_titles`, lang=lang) }}","p_titles_t":"{{ t(key=`aj.p_titles_t`, lang=lang) }}","modal_title":"{{ t(key=`aj.modal_title`, lang=lang) }}","close":"{{ t(key=`aj.close`, lang=lang) }}","prompt_ph":"{{ t(key=`aj.prompt_ph`, lang=lang) }}","use_ctx":"{{ t(key=`aj.use_ctx`, lang=lang) }}","generate":"{{ t(key=`aj.generate`, lang=lang) }}","result_ph":"{{ t(key=`aj.result_ph`, lang=lang) }}","insert":"{{ t(key=`aj.insert`, lang=lang) }}","replace":"{{ t(key=`aj.replace`, lang=lang) }}","to_title":"{{ t(key=`aj.to_title`, lang=lang) }}","to_summary":"{{ t(key=`aj.to_summary`, lang=lang) }}","copy":"{{ t(key=`aj.copy`, lang=lang) }}","enter_prompt":"{{ t(key=`aj.enter_prompt`, lang=lang) }}","generating":"{{ t(key=`aj.generating`, lang=lang) }}","done":"{{ t(key=`aj.done`, lang=lang) }}","no_result":"{{ t(key=`aj.no_result`, lang=lang) }}","appended":"{{ t(key=`aj.appended`, lang=lang) }}","confirm_replace":"{{ t(key=`aj.confirm_replace`, lang=lang) }}","replaced":"{{ t(key=`aj.replaced`, lang=lang) }}","title_applied":"{{ t(key=`aj.title_applied`, lang=lang) }}","summary_applied":"{{ t(key=`aj.summary_applied`, lang=lang) }}","copied":"{{ t(key=`aj.copied`, lang=lang) }}","no_clipboard":"{{ t(key=`aj.no_clipboard`, lang=lang) }}"};</script>
+  <script defer src="/static/ai-assist.js?v={{ asset_version }}"></script>
+  {% endif %}
   {% if jsonld %}<script type="application/ld+json">{{ jsonld | safe }}</script>{% endif %}
   {# 디자인 리뉴얼 (D-063): 디스플레이=Space Grotesk, 본문=Inter, 모노=Space Mono. 한글은 Pretendard/시스템 폴백 #}
   <link rel="preconnect" href="https://fonts.googleapis.com">

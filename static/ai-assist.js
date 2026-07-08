@@ -3,6 +3,10 @@
    자유 프롬프트를 입력해 /ai/assist를 호출하고, 결과를 본문/제목/한 줄 소개에 적용한다.
    페이지에 <meta name="csrf-token">가 있어야 한다. */
 (function () {
+  // i18n (D-093): 서버(base.html)가 window.ONDOL_I18N으로 번역을 주입한다. 없으면 한국어 폴백.
+  var L = window.ONDOL_I18N || {};
+  function tr(k, fb) { return L[k] || fb; }
+
   function csrf() {
     var m = document.querySelector('meta[name="csrf-token"]');
     return m ? m.content : "";
@@ -19,7 +23,7 @@
     });
     var data = {};
     try { data = await res.json(); } catch (e) {}
-    if (!res.ok) throw new Error(data.error || ("요청 실패(" + res.status + ")"));
+    if (!res.ok) throw new Error(data.error || (tr("req_fail","요청 실패(") + res.status + ")"));
     return data.text || "";
   }
 
@@ -45,11 +49,11 @@
 
   // 프롬프트 입력을 거드는 빠른 예시(클릭하면 입력란에 채워짐).
   var PRESETS = [
-    { label: "초안", text: "다음 주제로 글을 작성해줘: ", ctx: false },
-    { label: "이어쓰기", text: "현재 본문을 자연스럽게 이어서 더 써줘.", ctx: true },
-    { label: "다듬기", text: "현재 본문의 맞춤법과 어색한 문장을 자연스럽게 다듬어줘.", ctx: true },
-    { label: "요약", text: "현재 본문을 핵심만 간결하게 요약해줘.", ctx: true },
-    { label: "제목 추천", text: "현재 본문에 어울리는 제목 후보 5개를 한 줄에 하나씩 제안해줘.", ctx: true }
+    { label: tr("p_draft","초안"), text: tr("p_draft_t","다음 주제로 글을 작성해줘: "), ctx: false },
+    { label: tr("p_continue","이어쓰기"), text: tr("p_continue_t","현재 본문을 자연스럽게 이어서 더 써줘."), ctx: true },
+    { label: tr("p_polish","다듬기"), text: tr("p_polish_t","현재 본문의 맞춤법과 어색한 문장을 자연스럽게 다듬어줘."), ctx: true },
+    { label: tr("p_summary","요약"), text: tr("p_summary_t","현재 본문을 핵심만 간결하게 요약해줘."), ctx: true },
+    { label: tr("p_titles","제목 추천"), text: tr("p_titles_t","현재 본문에 어울리는 제목 후보 5개를 한 줄에 하나씩 제안해줘."), ctx: true }
   ];
 
   var modal, current; // current = { bar, acc, titleEl, summaryEl }
@@ -60,24 +64,24 @@
     modal.hidden = true;
     modal.innerHTML =
       '<div class="ai-modal-head">' +
-        '<span class="ai-modal-title">✨ AI 글쓰기</span>' +
-        '<button type="button" class="ai-modal-close" aria-label="닫기">✕</button>' +
+        '<span class="ai-modal-title">' + tr("modal_title","✨ AI 글쓰기") + '</span>' +
+        '<button type="button" class="ai-modal-close" aria-label="' + tr("close","닫기") + '">✕</button>' +
       '</div>' +
       '<div class="ai-modal-body">' +
         '<div class="ai-presets"></div>' +
-        '<textarea class="ai-prompt" rows="3" placeholder="예: 니콘 ZR 카메라 설명을 150자로 작성해줘"></textarea>' +
-        '<label class="ai-ctx"><input type="checkbox" class="ai-use-ctx"> 현재 본문 참고</label>' +
+        '<textarea class="ai-prompt" rows="3" placeholder="' + tr("prompt_ph","") + '"></textarea>' +
+        '<label class="ai-ctx"><input type="checkbox" class="ai-use-ctx"> ' + tr("use_ctx","현재 본문 참고") + '</label>' +
         '<div class="ai-gen-row">' +
-          '<button type="button" class="btn btn-primary btn-sm ai-gen">생성</button>' +
+          '<button type="button" class="btn btn-primary btn-sm ai-gen">' + tr("generate","생성") + '</button>' +
           '<span class="ai-msg"></span>' +
         '</div>' +
-        '<textarea class="ai-result" rows="6" placeholder="결과가 여기에 표시됩니다 (수정 후 적용 가능)"></textarea>' +
+        '<textarea class="ai-result" rows="6" placeholder="' + tr("result_ph","") + '"></textarea>' +
         '<div class="ai-apply" hidden>' +
-          '<button type="button" class="btn btn-sm" data-apply="append">본문에 삽입</button>' +
-          '<button type="button" class="btn btn-sm" data-apply="set">본문 바꾸기</button>' +
-          '<button type="button" class="btn btn-sm ai-apply-title" data-apply="title">제목에 넣기</button>' +
-          '<button type="button" class="btn btn-sm ai-apply-summary" data-apply="summary">한 줄 소개에</button>' +
-          '<button type="button" class="btn btn-sm" data-apply="copy">복사</button>' +
+          '<button type="button" class="btn btn-sm" data-apply="append">' + tr("insert","본문에 삽입") + '</button>' +
+          '<button type="button" class="btn btn-sm" data-apply="set">' + tr("replace","본문 바꾸기") + '</button>' +
+          '<button type="button" class="btn btn-sm ai-apply-title" data-apply="title">' + tr("to_title","제목에 넣기") + '</button>' +
+          '<button type="button" class="btn btn-sm ai-apply-summary" data-apply="summary">' + tr("to_summary","한 줄 소개에") + '</button>' +
+          '<button type="button" class="btn btn-sm" data-apply="copy">' + tr("copy","복사") + '</button>' +
         '</div>' +
       '</div>';
     document.body.appendChild(modal);
@@ -157,16 +161,16 @@
   async function generate() {
     var promptEl = modal.querySelector(".ai-prompt");
     var instruction = promptEl.value.trim();
-    if (!instruction) { msg("요청을 입력하세요"); promptEl.focus(); return; }
+    if (!instruction) { msg(tr("enter_prompt","요청을 입력하세요")); promptEl.focus(); return; }
     var context = modal.querySelector(".ai-use-ctx").checked ? (current.acc.get() || "").trim() : "";
     var btn = modal.querySelector(".ai-gen");
-    btn.disabled = true; msg("생성 중…");
+    btn.disabled = true; msg(tr("generating","생성 중…"));
     try {
       var out = await call("prompt", context, instruction);
       var rs = modal.querySelector(".ai-result");
       rs.value = out;
       modal.querySelector(".ai-apply").hidden = false;
-      msg("완료 — 결과를 확인하고 적용하세요");
+      msg(tr("done","완료 — 결과를 확인하고 적용하세요"));
     } catch (e) {
       msg(e.message);
     }
@@ -175,22 +179,22 @@
 
   function apply(kind) {
     var out = modal.querySelector(".ai-result").value.trim();
-    if (!out) { msg("적용할 결과가 없습니다"); return; }
-    if (kind === "append") { current.acc.append(out); msg("본문에 추가됨"); }
+    if (!out) { msg(tr("no_result","적용할 결과가 없습니다")); return; }
+    if (kind === "append") { current.acc.append(out); msg(tr("appended","본문에 추가됨")); }
     else if (kind === "set") {
-      if (confirm("현재 본문을 결과로 바꿀까요?")) { current.acc.set(out); msg("본문을 교체함"); }
+      if (confirm(tr("confirm_replace","현재 본문을 결과로 바꿀까요?"))) { current.acc.set(out); msg(tr("replaced","본문을 교체함")); }
     }
     else if (kind === "title" && current.titleEl) {
       current.titleEl.value = out.split("\n")[0].replace(/^[-*\d.\s]+/, "").trim();
-      msg("제목에 적용됨");
+      msg(tr("title_applied","제목에 적용됨"));
     }
     else if (kind === "summary" && current.summaryEl) {
       current.summaryEl.value = out.replace(/\s*\n\s*/g, " ").trim();
-      msg("한 줄 소개에 적용됨");
+      msg(tr("summary_applied","한 줄 소개에 적용됨"));
     }
     else if (kind === "copy") {
-      navigator.clipboard ? navigator.clipboard.writeText(out).then(function () { msg("복사됨"); })
-                          : msg("복사를 지원하지 않는 브라우저");
+      navigator.clipboard ? navigator.clipboard.writeText(out).then(function () { msg(tr("copied","복사됨")); })
+                          : msg(tr("no_clipboard","복사를 지원하지 않는 브라우저"));
     }
   }
 

@@ -307,27 +307,30 @@ pub fn skin_template(state: &AppState, skin: &str, name: &str) -> String {
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 
-/// 상태코드 → 사람이 읽기 좋은 제목.
-fn status_title(code: StatusCode) -> &'static str {
-    match code {
-        StatusCode::NOT_FOUND => "페이지를 찾을 수 없습니다",
-        StatusCode::FORBIDDEN => "접근할 수 없습니다",
-        StatusCode::UNAUTHORIZED => "로그인이 필요합니다",
-        StatusCode::BAD_REQUEST => "잘못된 요청입니다",
-        StatusCode::TOO_MANY_REQUESTS => "요청이 너무 많습니다",
-        StatusCode::SERVICE_UNAVAILABLE => "서비스를 일시적으로 사용할 수 없습니다",
-        _ if code.is_server_error() => "서버 오류가 발생했습니다",
-        _ => "오류가 발생했습니다",
-    }
+/// 상태코드 → 사람이 읽기 좋은 제목 (i18n 카탈로그 err.*, D-093).
+/// 에러 페이지는 자기완결(세션 무의존) 노선이라 **사이트 기본 언어**로 번역한다.
+fn status_title(lang: &str, code: StatusCode) -> String {
+    let key = match code {
+        StatusCode::NOT_FOUND => "err.404",
+        StatusCode::FORBIDDEN => "err.403",
+        StatusCode::UNAUTHORIZED => "err.401",
+        StatusCode::BAD_REQUEST => "err.400",
+        StatusCode::TOO_MANY_REQUESTS => "err.429",
+        StatusCode::SERVICE_UNAVAILABLE => "err.503",
+        _ if code.is_server_error() => "err.5xx",
+        _ => "err.generic",
+    };
+    crate::i18n::translate(lang, key)
 }
 
 /// 자기완결 에러 페이지 HTML — DB/세션에 의존하지 않으므로 500/503에서도 안전하게 렌더된다.
 fn error_page_html(state: &AppState, code: StatusCode, message: &str) -> Response {
-    let title = status_title(code);
-    let msg = if message.trim().is_empty() { title } else { message.trim() };
+    let title = status_title(&state.config.default_lang, code);
+    let msg = if message.trim().is_empty() { title.as_str() } else { message.trim() };
     let mut ctx = Context::new();
     ctx.insert("code", &code.as_u16());
-    ctx.insert("title", title);
+    ctx.insert("lang", &state.config.default_lang); // 자기완결 — 사이트 기본 언어로 t() 렌더 (D-093)
+    ctx.insert("title", &title);
     ctx.insert("message", msg);
     match state.tera.load().render("error.html", &ctx) {
         Ok(html) => (code, Html(html)).into_response(),
@@ -354,7 +357,11 @@ pub async fn not_found(
         )
             .into_response();
     }
-    error_page_html(&state, StatusCode::NOT_FOUND, "요청하신 페이지가 존재하지 않습니다.")
+    error_page_html(
+        &state,
+        StatusCode::NOT_FOUND,
+        &crate::i18n::translate(&state.config.default_lang, "err.404_detail"),
+    )
 }
 
 /// 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환하는 미들웨어(웹 한정).

@@ -200,7 +200,8 @@ pub async fn member_detail(
             .await?;
 
     // 등업 진행 현황 + 이력 (D-058)
-    let progress = crate::application::promote_member::member_progress(&state, id).await?;
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let progress = crate::application::promote_member::member_progress(&state, id, &ui).await?;
     #[derive(Serialize, sqlx::FromRow)]
     struct PromoHist {
         kind: String,
@@ -333,10 +334,14 @@ struct GroupView {
     caps: Vec<String>, // 권한 라벨
 }
 
-fn all_caps() -> Vec<(String, String)> {
+/// 권한 (id, 표시명) — 표시명은 카탈로그 `cap.<id>` (D-093, 도메인 label()은 ko 폴백 참고용)
+fn all_caps(lang: &str) -> Vec<(String, String)> {
     crate::domain::access::ALL
         .iter()
-        .map(|c| (c.as_str().to_string(), c.label().to_string()))
+        .map(|c| {
+            let key = format!("cap.{}", c.as_str());
+            (c.as_str().to_string(), crate::i18n::translate(lang, &key))
+        })
         .collect()
 }
 
@@ -376,8 +381,9 @@ pub async fn roles_page(State(state): State<AppState>, session: Session, Require
         })
         .collect();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     ctx.insert("groups", &groups);
-    ctx.insert("all_caps", &all_caps());
+    ctx.insert("all_caps", &all_caps(&ui));
     Ok(render(&state, "admin/roles.html", &ctx)?.into_response())
 }
 

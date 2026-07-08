@@ -338,7 +338,8 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
         .await?;
     let cu = current_user_view(&me);
     // 다음 등급까지 진행 현황 (D-058)
-    let promo_progress = crate::application::promote_member::member_progress(state, me.id).await?;
+    let ui = super::ui_lang(state, session).await;
+    let promo_progress = crate::application::promote_member::member_progress(state, me.id, &ui).await?;
     // 소셜 로그인 연결 현황 (D-087 #3): 연결 목록 + 아직 연결 안 한 활성 제공자
     #[derive(serde::Serialize, sqlx::FromRow)]
     struct IdentityRow {

@@ -8,7 +8,7 @@
   {% include "partials/csrf.html" %}
   <label>{{ t(key="adm.question", lang=lang) }} <input type="text" name="question" required></label>
   <label>{{ t(key="adm.poll_items_label", lang=lang) }}
-    <textarea name="items" rows="4" required placeholder="항목 1&#10;항목 2"></textarea>
+    <textarea name="items" rows="4" required placeholder="{{ t(key="adm.poll_items_ph", lang=lang) | replace(from="\n", to="&#10;") }}"></textarea>
   </label>
   <button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button>
 </form>

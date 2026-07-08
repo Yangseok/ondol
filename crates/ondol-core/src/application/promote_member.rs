@@ -260,7 +260,11 @@ pub struct Progress {
 }
 
 /// 현재 rank보다 높은 가장 가까운 규칙에 대한 진행 현황. 없으면 None(최고 등급).
-pub async fn member_progress(state: &AppState, user_id: i64) -> Result<Option<Progress>> {
+pub async fn member_progress(
+    state: &AppState,
+    user_id: i64,
+    lang: &str,
+) -> Result<Option<Progress>> {
     let rules = active_rules(state).await?;
     let (stats, current_rank) = collect(state, user_id).await?;
     // 현재보다 높은 규칙 중 가장 낮은 단계(=다음 목표)
@@ -283,10 +287,11 @@ pub async fn member_progress(state: &AppState, user_id: i64) -> Result<Option<Pr
             });
         }
     };
-    push("포인트", stats.points, r.min_points);
-    push("작성 글", stats.posts, r.min_posts);
-    push("작성 댓글", stats.comments, r.min_comments);
-    push("가입 경과일", stats.days, r.min_days);
+    // 조건 라벨은 렌더 시점 번역 (i18n 카탈로그 promo.*, D-093)
+    push(&crate::i18n::translate(lang, "promo.points"), stats.points, r.min_points);
+    push(&crate::i18n::translate(lang, "promo.posts"), stats.posts, r.min_posts);
+    push(&crate::i18n::translate(lang, "promo.comments"), stats.comments, r.min_comments);
+    push(&crate::i18n::translate(lang, "promo.days"), stats.days, r.min_days);
     let all_met = conditions.iter().all(|c| c.met);
     Ok(Some(Progress { target_group: next.group_name.clone(), conditions, all_met }))
 }
