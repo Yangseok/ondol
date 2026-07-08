@@ -637,3 +637,8 @@ ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix
 }
 .social-identities li form { margin-left: auto; }
 .social-identities .date { color: var(--c-muted); font-size: 13px; }
+
+/* ── 언어 전환 (D-093) — 공개/관리자 헤더 공용 ── */
+.lang-nav { display: inline-flex; gap: 6px; align-items: center; margin-left: 10px; }
+.lang-nav .lang-link { font-size: 11px; letter-spacing: .04em; opacity: .5; text-decoration: none; }
+.lang-nav .lang-link.on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }

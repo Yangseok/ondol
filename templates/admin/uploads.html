@@ -1,16 +1,14 @@
 {% extends "admin/base.html" %}
-{% block title %}업로드 파일 관리{% endblock title %}
+{% block title %}{{ t(key="adm.uploads_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>업로드 파일 관리</h1>
-<p class="desc">에디터 본문 이미지와 게시글 첨부파일을 갤러리로 확인하고 삭제합니다.
-  <strong>에디터 이미지</strong>를 삭제하면 본문에는 "삭제된 이미지입니다" 플레이스홀더가 표시되고,
-  <strong>첨부파일</strong>을 삭제하면 글의 첨부 목록에 "삭제된 파일입니다"로 남습니다(파일만 제거).</p>
+<h1>{{ t(key="adm.uploads_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.uploads_desc", lang=lang) }}</p>
 
 <div id="admin-list">
 <nav class="tabs" style="display:flex;gap:8px;margin:16px 0"
      hx-boost="true" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-  <a class="btn {% if tab == 'editor' %}btn-primary{% endif %}" href="/admin/uploads?tab=editor">에디터 이미지</a>
-  <a class="btn {% if tab == 'attach' %}btn-primary{% endif %}" href="/admin/uploads?tab=attach">첨부파일</a>
+  <a class="btn {% if tab == 'editor' %}btn-primary{% endif %}" href="/admin/uploads?tab=editor">{{ t(key="adm.tab_editor", lang=lang) }}</a>
+  <a class="btn {% if tab == 'attach' %}btn-primary{% endif %}" href="/admin/uploads?tab=attach">{{ t(key="adm.tab_attach", lang=lang) }}</a>
 </nav>
 
 <style>
@@ -28,7 +26,7 @@
 </style>
 
 {% if tab == 'attach' %}
-  {% if attachments | length == 0 %}<p class="empty">첨부파일이 없습니다.</p>{% endif %}
+  {% if attachments | length == 0 %}<p class="empty">{{ t(key="adm.no_attachments", lang=lang) }}</p>{% endif %}
   <div class="upl-grid">
     {% for a in attachments %}
     <div class="upl-card">
@@ -41,18 +39,18 @@
         <span class="fn">{{ a.filename }}</span>
         <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
         <span class="meta">
-          {% if a.post_title %}글: <a href="/post/{{ a.post_id }}" target="_blank">{{ a.post_title }}</a>{% else %}글 #{{ a.post_id }}{% endif %}
+          {% if a.post_title %}{{ t(key="adm.post_label", lang=lang) }}: <a href="/post/{{ a.post_id }}" target="_blank">{{ a.post_title }}</a>{% else %}{{ t(key="adm.post_label", lang=lang) }} #{{ a.post_id }}{% endif %}
         </span>
-        {% if a.deleted_at %}<span class="badge-del">삭제된 파일입니다</span>{% endif %}
+        {% if a.deleted_at %}<span class="badge-del">{{ t(key="adm.deleted_file_badge", lang=lang) }}</span>{% endif %}
       </div>
       <div class="upl-foot">
-        {% if a.deleted_at %}<span class="meta">파일 삭제됨</span>
+        {% if a.deleted_at %}<span class="meta">{{ t(key="adm.file_deleted", lang=lang) }}</span>
         {% else %}
-        <a class="btn btn-sm" href="/attachment/{{ a.id }}" target="_blank">검토(다운로드)</a>
+        <a class="btn btn-sm" href="/attachment/{{ a.id }}" target="_blank">{{ t(key="adm.review_download", lang=lang) }}</a>
         <form method="post" action="/admin/uploads/attachment/{{ a.id }}/delete" class="inline"
-              onsubmit="return confirm('이 첨부파일을 삭제합니다. 파일은 제거되고 글에는 \'삭제된 파일입니다\'로 표시됩니다. 계속할까요?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_attach_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm upl-del">삭제</button>
+          <button type="submit" class="btn btn-sm upl-del">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
         {% endif %}
       </div>
@@ -62,7 +60,7 @@
   {% set base_url = "/admin/uploads?tab=attach&page=" %}
   {% include "partials/pager_admin.html" %}
 {% else %}
-  {% if images | length == 0 %}<p class="empty">에디터 이미지가 없습니다.</p>{% endif %}
+  {% if images | length == 0 %}<p class="empty">{{ t(key="adm.no_editor_images", lang=lang) }}</p>{% endif %}
   <div class="upl-grid">
     {% for im in images %}
     <div class="upl-card">
@@ -70,16 +68,16 @@
       <div class="upl-body">
         <span class="meta">{{ im.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}{% if im.uploader %} · {{ im.uploader }}{% endif %}</span>
         <span class="meta">
-          {% if im.used_post_id %}사용 중: <a href="/post/{{ im.used_post_id }}" target="_blank">{{ im.used_post_title }}</a>
-          {% else %}<span class="badge-del">사용 안 함</span>{% endif %}
+          {% if im.used_post_id %}{{ t(key="adm.in_use", lang=lang) }}: <a href="/post/{{ im.used_post_id }}" target="_blank">{{ im.used_post_title }}</a>
+          {% else %}<span class="badge-del">{{ t(key="adm.unused", lang=lang) }}</span>{% endif %}
         </span>
       </div>
       <div class="upl-foot">
-        <a class="btn btn-sm" href="/uploads/{{ im.stored_name }}" target="_blank">검토</a>
+        <a class="btn btn-sm" href="/uploads/{{ im.stored_name }}" target="_blank">{{ t(key="adm.review", lang=lang) }}</a>
         <form method="post" action="/admin/uploads/editor/{{ im.id }}/delete" class="inline"
-              onsubmit="return confirm('이 이미지를 삭제합니다. 사용 중인 글이 있으면 본문에 \'삭제된 이미지입니다\' 안내가 표시됩니다. 계속할까요?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_image_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm upl-del">삭제</button>
+          <button type="submit" class="btn btn-sm upl-del">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </div>
     </div>

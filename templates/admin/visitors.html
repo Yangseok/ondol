@@ -1,24 +1,24 @@
 {% extends "admin/base.html" %}
-{% block title %}접속자 통계{% endblock title %}
+{% block title %}{{ t(key="adm.visitors_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>접속자 통계</h1>
-<p class="desc">방문자는 세션당 하루 1회 기록됩니다. IP는 신뢰 프록시(TRUSTED_PROXIES) 설정 시 X-Forwarded-For에서 복원된 실 IP입니다.</p>
+<h1>{{ t(key="adm.visitors_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.visitors_desc", lang=lang) }}</p>
 
 <p>
-  <button type="button" class="btn btn-sm chart-btn btn-primary" data-chart="total">일별 방문자 추이</button>
-  <button type="button" class="btn btn-sm chart-btn" data-chart="device">기기 분포 추이</button>
-  <button type="button" class="btn btn-sm chart-btn" data-chart="os">운영체제 분포 추이</button>
-  <button type="button" class="btn btn-sm chart-btn" data-chart="browser">브라우저 분포 추이</button>
+  <button type="button" class="btn btn-sm chart-btn btn-primary" data-chart="total">{{ t(key="adm.chart_total", lang=lang) }}</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="device">{{ t(key="adm.chart_device", lang=lang) }}</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="os">{{ t(key="adm.chart_os", lang=lang) }}</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="browser">{{ t(key="adm.chart_browser", lang=lang) }}</button>
 </p>
 <div style="position:relative; height:300px; margin-bottom:24px"><canvas id="visitor-chart"></canvas></div>
 
 <div class="profile-grid">
   <div>
-    <h2>최근 30일 일별 방문자</h2>
+    <h2>{{ t(key="adm.daily_30", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>날짜</th><th class="num">방문자</th></tr></thead>
+      <thead><tr><th>{{ t(key="adm.visit_date", lang=lang) }}</th><th class="num">{{ t(key="adm.visitors_th", lang=lang) }}</th></tr></thead>
       <tbody>
-        {% if daily | length == 0 %}<tr><td colspan="2" class="empty">기록이 없습니다.</td></tr>{% endif %}
+        {% if daily | length == 0 %}<tr><td colspan="2" class="empty">{{ t(key="wiki.no_history", lang=lang) }}</td></tr>{% endif %}
         {% for d in daily %}
         <tr><td>{{ d.day }}</td><td class="num">{{ d.cnt }}</td></tr>
         {% endfor %}
@@ -26,27 +26,27 @@
     </table>
   </div>
   <div>
-    <h2>기기 분포 (30일)</h2>
+    <h2>{{ t(key="adm.device_30", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>기기</th><th class="num">방문</th></tr></thead>
+      <thead><tr><th>{{ t(key="adm.device", lang=lang) }}</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
       <tbody>
         {% for s in device_stats %}
         <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
-    <h2>브라우저 분포 (30일)</h2>
+    <h2>{{ t(key="adm.browser_30", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>브라우저</th><th class="num">방문</th></tr></thead>
+      <thead><tr><th>{{ t(key="adm.browser", lang=lang) }}</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
       <tbody>
         {% for s in browser_stats %}
         <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
         {% endfor %}
       </tbody>
     </table>
-    <h2>운영체제 분포 (30일)</h2>
+    <h2>{{ t(key="adm.os_30", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>OS</th><th class="num">방문</th></tr></thead>
+      <thead><tr><th>OS</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
       <tbody>
         {% for s in os_stats %}
         <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
@@ -56,11 +56,11 @@
   </div>
 </div>
 
-<h2>최근 접속 100건</h2>
+<h2>{{ t(key="adm.recent_100", lang=lang) }}</h2>
 <table class="list-table">
-  <thead><tr><th>접속 시각</th><th>IP</th><th>기기</th><th>브라우저</th><th>OS</th><th>유입경로(Referer)</th></tr></thead>
+  <thead><tr><th>{{ t(key="adm.access_time", lang=lang) }}</th><th>IP</th><th>{{ t(key="adm.device", lang=lang) }}</th><th>{{ t(key="adm.browser", lang=lang) }}</th><th>OS</th><th>{{ t(key="adm.referer", lang=lang) }}</th></tr></thead>
   <tbody>
-    {% if recent | length == 0 %}<tr><td colspan="6" class="empty">기록이 없습니다.</td></tr>{% endif %}
+    {% if recent | length == 0 %}<tr><td colspan="6" class="empty">{{ t(key="wiki.no_history", lang=lang) }}</td></tr>{% endif %}
     {% for v in recent %}
     <tr>
       <td class="date">{{ v.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
@@ -68,7 +68,7 @@
       <td>{{ v.device }}</td>
       <td title="{{ v.user_agent }}">{{ v.browser }}</td>
       <td>{{ v.os }}</td>
-      <td class="date">{% if v.referer %}{{ v.referer | truncate(length=60) }}{% else %}(직접 접속){% endif %}</td>
+      <td class="date">{% if v.referer %}{{ v.referer | truncate(length=60) }}{% else %}{{ t(key="adm.direct", lang=lang) }}{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
@@ -101,7 +101,7 @@
     if (kind === 'total') {
       chart = new Chart(el, {
         type: 'line',
-        data: { labels, datasets: [{ label: '방문자', data: DATA.total, borderColor: PALETTE[0], backgroundColor: PALETTE[0] + '33', fill: true, tension: 0.3 }] },
+        data: { labels, datasets: [{ label: '{{ t(key="adm.visitors_th", lang=lang) }}', data: DATA.total, borderColor: PALETTE[0], backgroundColor: PALETTE[0] + '33', fill: true, tension: 0.3 }] },
         options: chartOptions(false)
       });
     } else {

@@ -1,41 +1,41 @@
 {% extends "base.html" %}
-{% block title %}상점{% endblock title %}
+{% block title %}{{ t(key="shop.title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>상점</h1>
+<h1>{{ t(key="shop.title", lang=lang) }}</h1>
 <p>
-  <a href="/shop/cart" class="btn">🛒 장바구니{% if cart_count > 0 %} ({{ cart_count }}){% endif %}</a>
-  {% if user %}<a href="/shop/orders" class="btn">📦 주문 내역</a>{% endif %}
+  <a href="/shop/cart" class="btn">🛒 {{ t(key="shop.cart", lang=lang) }}{% if cart_count > 0 %} ({{ cart_count }}){% endif %}</a>
+  {% if user %}<a href="/shop/orders" class="btn">📦 {{ t(key="shop.orders", lang=lang) }}</a>{% endif %}
 </p>
 
 <div id="shop-list">
 <form method="get" action="/shop" class="search-bar" style="margin-bottom:8px"
       hx-get="/shop" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
-  <input type="text" name="q" value="{{ q }}" placeholder="상품명 검색">
-  <button type="submit" class="btn btn-sm">검색</button>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="shop.search_ph", lang=lang) }}">
+  <button type="submit" class="btn btn-sm">{{ t(key="common.search", lang=lang) }}</button>
 </form>
 
 <p class="cat-tabs" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
-  <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">전체</a>
+  <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
   {% for c in categories %}
   <a href="/shop?category={{ c.0 }}" class="btn btn-sm {% if current_category == c.0 %}btn-primary{% endif %}">{{ c.1 }}</a>
   {% endfor %}
 </p>
 
 {% if products | length == 0 %}
-<p class="empty">{% if q %}"{{ q }}" 검색 결과가 없습니다.{% else %}등록된 상품이 없습니다.{% endif %}</p>
+<p class="empty">{% if q %}"{{ q }}" {{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="shop.no_products", lang=lang) }}{% endif %}</p>
 {% endif %}
 <div class="gallery">
   {% for p in products %}
   <a class="gallery-card" href="/shop/item/{{ p.id }}">
     <div class="gallery-thumb">
-      {% if p.image %}<img src="/uploads/{{ p.image }}" alt="">{% else %}<span class="no-thumb">이미지 없음</span>{% endif %}
+      {% if p.image %}<img src="/uploads/{{ p.image }}" alt="">{% else %}<span class="no-thumb">{{ t(key="shop.no_image", lang=lang) }}</span>{% endif %}
     </div>
     <div class="gallery-body">
       <div class="gallery-title">{{ p.name }}</div>
       <div class="gallery-meta">
-        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong>{{ p.price }}원</strong>
-        {% if p.effective_stock <= 0 %} · <span style="color:#e15759">품절</span>{% endif %}
+        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong>{{ p.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
+        {% if p.effective_stock <= 0 %} · <span style="color:#e15759">{{ t(key="shop.soldout", lang=lang) }}</span>{% endif %}
       </div>
       {% if p.review_count > 0 %}
       <div class="gallery-meta">★ {{ p.rating | round(precision=1) }} ({{ p.review_count }})</div>

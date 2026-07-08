@@ -1,0 +1,95 @@
+//! UI 언어 전환 (D-093) — 세션 기반 한/영/일 전환, 얼럿 번역, 오픈 리다이렉트 차단.
+//!
+//! 언어는 **세션 단위**라 전역 설정을 건드리지 않는다(직렬화 불필요).
+
+mod common;
+use common::{extract_csrf, new_client, TestApp};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lang_switch_translates_ui_and_alerts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+
+    // 기본은 ko
+    let html = c.get(format!("{}/login", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("로그인"), "기본 언어는 한국어");
+    assert!(html.contains(r#"href="/lang/en""#), "헤더에 언어 전환기 노출");
+
+    // /lang/en → 같은 세션의 페이지가 영어로
+    let res = c.get(format!("{}/lang/en", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 303);
+    let html = c.get(format!("{}/login", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("Log in"), "영어 UI: {}", &html[..200.min(html.len())]);
+    assert!(html.contains("Forgot password"), "본문 문구도 번역");
+
+    // 핸들러 얼럿도 번역된다 — 캡차 오답 가입 시도 → 영어 에러
+    let reg = c.get(format!("{}/register", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(reg.contains("Anti-bot check"), "가입 폼 영어 렌더");
+    let csrf = extract_csrf(&reg);
+    let res = c
+        .post(format!("{}/register", app.base))
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("username", "langtestuser"),
+            ("password", "secret123"),
+            ("password2", "secret123"),
+            ("nickname", "langtest"),
+            ("email", ""),
+            ("captcha", "999"), // 오답
+            ("agree_terms", "on"),
+            ("agree_privacy", "on"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    let body = res.text().await.unwrap();
+    assert!(body.contains("The anti-bot answer is incorrect."), "얼럿 메시지 번역");
+
+    // 홈 화면도 번역된다 (D-093 후속 — 홈/게시판 목록 추출)
+    let home = c.get(format!("{}/", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(home.contains("Recent posts"), "홈 최근 게시물 헤딩 번역");
+    assert!(home.contains("Boards"), "홈 게시판 헤딩 번역");
+
+    // /lang/ja → 일본어
+    c.get(format!("{}/lang/ja", app.base)).send().await.unwrap();
+    let html = c.get(format!("{}/login", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("ログイン"), "일본어 UI");
+    let home = c.get(format!("{}/", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(home.contains("最近の投稿"), "홈 일본어 번역");
+
+    // 미지원 코드는 무시(마지막 선택 유지)
+    c.get(format!("{}/lang/xx", app.base)).send().await.unwrap();
+    let html = c.get(format!("{}/login", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("ログイン"), "미지원 언어 코드는 무시");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lang_switch_blocks_open_redirect() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+
+    // 같은 사이트 Referer면 그 경로로 복귀
+    let res = c
+        .get(format!("{}/lang/en", app.base))
+        .header("referer", format!("{}/search?q=hello", app.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["location"], "/search?q=hello");
+
+    // 외부 절대 URL Referer는 경로만 취한다(호스트 무시), 프로토콜 상대는 홈으로
+    let res = c
+        .get(format!("{}/lang/en", app.base))
+        .header("referer", "https://evil.example/phish")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["location"], "/phish", "호스트는 버리고 우리 서버 경로로만");
+    let res = c
+        .get(format!("{}/lang/en", app.base))
+        .header("referer", "//evil.example/phish")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["location"], "/", "프로토콜 상대 URL은 홈으로");
+}

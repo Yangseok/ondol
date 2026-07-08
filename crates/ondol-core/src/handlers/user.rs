@@ -72,6 +72,44 @@ pub async fn register_form(State(state): State<AppState>, session: Session) -> R
     render(&state, "register.html", &ctx)
 }
 
+/// Referer에서 **같은 사이트 경로만** 추출한다 (D-093) — 절대 URL이면 경로+쿼리만 취하고,
+/// `//host` 같은 프로토콜 상대 URL은 거부해 오픈 리다이렉트를 차단한다. 실패 시 홈("/").
+fn safe_back_path(referer: Option<&str>) -> String {
+    let Some(r) = referer else { return "/".into() };
+    let path = if let Some(pos) = r.find("://") {
+        // scheme://host[/path...] → 호스트 뒤 경로부터
+        match r[pos + 3..].find('/') {
+            Some(p) => &r[pos + 3 + p..],
+            None => "/",
+        }
+    } else {
+        r
+    };
+    if path.starts_with('/') && !path.starts_with("//") {
+        path.to_string()
+    } else {
+        "/".into()
+    }
+}
+
+/// GET /lang/{code} — UI 언어 전환 (D-093). 카탈로그가 있는 언어만 세션에 저장하고
+/// 보던 페이지(Referer의 경로)로 돌아간다. 게스트 포함 세션 단위로 유지된다.
+pub async fn switch_lang(
+    session: Session,
+    axum::extract::Path(code): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Redirect> {
+    if crate::i18n::available().contains(&code) {
+        session.insert(crate::handlers::UI_LANG_KEY, &code).await?;
+    }
+    let back = safe_back_path(
+        headers
+            .get(axum::http::header::REFERER)
+            .and_then(|v| v.to_str().ok()),
+    );
+    Ok(Redirect::to(&back))
+}
+
 /// GET /captcha/image — 이미지 캡차 SVG (D-091). 세션의 코드를 렌더한다
 /// (폼 렌더 시 captcha_challenge가 저장; 직접 접근 등으로 없으면 새로 발급).
 pub async fn captcha_image(
@@ -112,19 +150,21 @@ pub async fn register(
         && state.mailer.is_enabled();
 
     // 약관 동의/캡차/이메일 필수는 컨트롤러가 거른다(도메인 외 정책). 형식/중복/생성은 유스케이스.
+    // 얼럿 문구는 카탈로그 키 → i18n::translate (D-093)
+    let lang = super::ui_lang(&state, &session).await;
     let policy_error: Option<&str> =
         if form.agree_terms.is_none() || form.agree_privacy.is_none() {
-            Some("이용약관과 개인정보 수집·이용에 동의해 주세요.")
+            Some("auth.err.agree_required")
         } else if !crate::security::captcha_verify(&state, &session, &form.captcha, &form.turnstile).await? {
-            Some("자동등록 방지 답이 올바르지 않습니다.")
+            Some("auth.err.captcha")
         } else if verify_email && form.email.trim().is_empty() {
-            Some("이메일 인증 가입이 활성화되어 있습니다. 이메일을 입력해 주세요.")
+            Some("auth.err.email_required")
         } else {
             None
         };
 
-    let outcome: std::result::Result<i64, String> = if let Some(msg) = policy_error {
-        Err(msg.to_string())
+    let outcome: std::result::Result<i64, String> = if let Some(key) = policy_error {
+        Err(crate::i18n::translate(&lang, key))
     } else {
         let service = RegisterMemberService::new(SeaOrmMemberRepository::new(state.db.clone()));
         let request = RegisterRequest {
@@ -137,7 +177,7 @@ pub async fn register(
         };
         match service.register(request).await? {
             Ok(id) => Ok(id),
-            Err(e) => Err(reg_error_message(&e).to_string()),
+            Err(e) => Err(crate::i18n::translate(&lang, reg_error_key(&e))),
         }
     };
 
@@ -176,7 +216,7 @@ pub async fn register(
         let _ = state.mailer.send(form.email.trim(), &subject, &body).await;
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
-        ctx.insert("message", "가입 인증 메일을 보냈습니다. 메일의 링크를 눌러 가입을 완료한 뒤 로그인해 주세요.");
+        ctx.insert("message", &crate::i18n::translate(&lang, "auth.msg.verify_sent"));
         return Ok(render(&state, "login.html", &ctx)?.into_response());
     }
 
@@ -186,14 +226,15 @@ pub async fn register(
 }
 
 /// 도메인 가입 오류 → 사용자 안내 문구
-pub(crate) fn reg_error_message(e: &crate::domain::member::RegError) -> &'static str {
+/// 도메인 가입 오류 → 카탈로그 키 (문구는 i18n/<lang>.json, D-093)
+pub(crate) fn reg_error_key(e: &crate::domain::member::RegError) -> &'static str {
     use crate::domain::member::RegError::*;
     match e {
-        InvalidUsername => "아이디는 3자 이상의 영문/숫자/밑줄만 가능합니다.",
-        ShortPassword => "비밀번호는 6자 이상이어야 합니다.",
-        PasswordMismatch => "비밀번호가 일치하지 않습니다.",
-        EmptyNickname => "닉네임을 입력해 주세요.",
-        Duplicate => "이미 사용 중인 아이디 또는 닉네임입니다.",
+        InvalidUsername => "auth.err.username_invalid",
+        ShortPassword => "auth.err.password_short",
+        PasswordMismatch => "auth.err.password_mismatch",
+        EmptyNickname => "auth.err.nickname_empty",
+        Duplicate => "auth.err.duplicate",
     }
 }
 
@@ -220,7 +261,10 @@ pub async fn login(
     if state.login_throttle.is_locked(&throttle_key) {
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
-        ctx.insert("error", "로그인 시도가 너무 많습니다. 잠시 후(약 15분) 다시 시도해 주세요.");
+        ctx.insert(
+            "error",
+            &crate::i18n::translate(&super::ui_lang(&state, &session).await, "auth.err.throttled"),
+        );
         return Ok(render(&state, "login.html", &ctx)?.into_response());
     }
 
@@ -247,7 +291,10 @@ pub async fn login(
             state.login_throttle.note_failure(&throttle_key);
             let user = current_user(&state.db, &session).await?;
             let mut ctx = page_context(&state, &session, &user).await?;
-            ctx.insert("error", login_error_message(&e));
+            ctx.insert(
+                "error",
+                &crate::i18n::translate(&super::ui_lang(&state, &session).await, login_error_key(&e)),
+            );
             Ok(render(&state, "login.html", &ctx)?.into_response())
         }
     }
@@ -267,13 +314,13 @@ pub(crate) async fn complete_login(state: &AppState, session: &Session, user_id:
     Ok(())
 }
 
-/// 도메인 로그인 오류 → 사용자 안내 문구
-fn login_error_message(e: &crate::domain::member::LoginError) -> &'static str {
+/// 도메인 로그인 오류 → 카탈로그 키 (문구는 i18n/<lang>.json, D-093)
+fn login_error_key(e: &crate::domain::member::LoginError) -> &'static str {
     use crate::domain::member::LoginError::*;
     match e {
-        Blocked => "차단된 계정입니다. 관리자에게 문의하세요.",
-        EmailUnverified => "이메일 인증이 완료되지 않은 계정입니다. 가입 시 받은 메일의 링크를 확인해 주세요.",
-        BadCredentials => "아이디 또는 비밀번호가 올바르지 않습니다.",
+        Blocked => "auth.err.blocked",
+        EmailUnverified => "auth.err.email_unverified",
+        BadCredentials => "auth.err.bad_credentials",
     }
 }
 
@@ -370,24 +417,21 @@ pub async fn profile_form(
         .one(&state.db)
         .await?
         .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
-    // 아바타 업로드 실패 사유 표시 (이전에는 조용히 실패해 "등록 안 됨"으로 보였음)
+    // 아바타 업로드 실패 사유 표시 — 문구는 카탈로그 키(profile.err/msg.*, D-093)
+    let ui = super::ui_lang(&state, &session).await;
     let error = match params.error.as_deref() {
-        Some("avatar_type") => "이미지 파일(jpg/jpeg/png/gif/webp)만 업로드할 수 있습니다.",
-        Some("avatar_size") => "이미지가 너무 큽니다. 8MB 이하로 올려 주세요.",
-        Some("avatar_none") => "업로드할 파일이 전달되지 않았습니다. 파일을 선택한 뒤 업로드를 눌러 주세요.",
-        Some("social_last") => "마지막 로그인 수단은 해제할 수 없습니다. 먼저 이메일을 등록하고 비밀번호를 설정해 주세요.",
-        Some("social_taken") => "이미 다른 계정에 연결된 소셜 계정입니다. 계정을 합치려면 관리자에게 병합을 요청하세요.",
-        _ => "",
+        Some(k @ ("avatar_type" | "avatar_size" | "avatar_none" | "social_last" | "social_taken")) => {
+            crate::i18n::translate(&ui, &format!("profile.err.{k}"))
+        }
+        _ => String::new(),
     };
     let message = match params.msg.as_deref() {
-        Some("avatar") => "프로필 이미지가 등록되었습니다.",
-        Some("social_linked") => "소셜 계정이 연결되었습니다. 이제 그 계정으로도 로그인할 수 있습니다.",
-        Some("social_joined") => "소셜 계정으로 가입되었습니다. 환영합니다!",
-        Some("social_unlinked") => "소셜 계정 연결이 해제되었습니다.",
-        Some("social_already") => "이미 이 계정에 연결된 소셜 계정입니다.",
-        _ => "",
+        Some(k @ ("avatar" | "social_linked" | "social_joined" | "social_unlinked" | "social_already")) => {
+            crate::i18n::translate(&ui, &format!("profile.msg.{k}"))
+        }
+        _ => String::new(),
     };
-    profile_page(&state, &session, me, error, message).await
+    profile_page(&state, &session, me, &error, &message).await
 }
 
 pub async fn profile_update(
@@ -415,21 +459,26 @@ pub async fn profile_update(
         .one(&state.db)
         .await?
         .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
+    let ui = super::ui_lang(&state, &session).await;
     match result {
-        Ok(()) => profile_page(&state, &session, me, "", "회원 정보가 수정되었습니다.").await,
-        Err(e) => profile_page(&state, &session, me, profile_error_message(&e), "").await,
+        Ok(()) => {
+            profile_page(&state, &session, me, "", &crate::i18n::translate(&ui, "profile.msg.updated")).await
+        }
+        Err(e) => {
+            profile_page(&state, &session, me, &crate::i18n::translate(&ui, profile_error_key(&e)), "").await
+        }
     }
 }
 
 /// 도메인 계정 오류 → 프로필 화면 안내 문구
-fn profile_error_message(e: &crate::domain::member::AccountError) -> &'static str {
+fn profile_error_key(e: &crate::domain::member::AccountError) -> &'static str {
     use crate::domain::member::AccountError::*;
     match e {
-        WrongPassword => "현재 비밀번호가 올바르지 않습니다.",
-        EmptyNickname => "닉네임을 입력해 주세요.",
-        DuplicateNickname => "이미 사용 중인 닉네임입니다.",
-        ShortNewPassword => "새 비밀번호는 6자 이상이어야 합니다.",
-        NewPasswordMismatch => "새 비밀번호가 일치하지 않습니다.",
+        WrongPassword => "profile.err.wrong_password",
+        EmptyNickname => "auth.err.nickname_empty",
+        DuplicateNickname => "profile.err.duplicate_nickname",
+        ShortNewPassword => "profile.err.new_password_short",
+        NewPasswordMismatch => "profile.err.new_password_mismatch",
     }
 }
 
@@ -457,7 +506,8 @@ pub async fn profile_delete(
                 .one(&state.db)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
-            profile_page(&state, &session, me, "비밀번호가 올바르지 않아 탈퇴할 수 없습니다.", "").await
+            let ui = super::ui_lang(&state, &session).await;
+            profile_page(&state, &session, me, &crate::i18n::translate(&ui, "profile.err.withdraw_password"), "").await
         }
     }
 }
@@ -499,7 +549,10 @@ pub async fn find_password(
 
     if !state.mailer.is_enabled() {
         ctx.insert("smtp_configured", &false);
-        ctx.insert("error", "메일 발송(SMTP)이 설정되지 않아 비밀번호 찾기를 사용할 수 없습니다. 관리자에게 문의하세요.");
+        ctx.insert(
+            "error",
+            &crate::i18n::translate(&super::ui_lang(&state, &session).await, "auth.err.smtp_off"),
+        );
         return Ok(render(&state, "find_password.html", &ctx)?.into_response());
     }
     ctx.insert("smtp_configured", &true);
@@ -539,7 +592,10 @@ pub async fn find_password(
             let _ = state.mailer.send(&target.email, &subject, &body).await;
         }
     }
-    ctx.insert("message", "입력하신 정보와 일치하는 계정이 있으면 재설정 링크를 메일로 보냈습니다.");
+    ctx.insert(
+        "message",
+        &crate::i18n::translate(&super::ui_lang(&state, &session).await, "auth.msg.reset_sent"),
+    );
     Ok(render(&state, "find_password.html", &ctx)?.into_response())
 }
 
@@ -566,7 +622,10 @@ pub async fn reset_password_form(
     let token = q.token.unwrap_or_default();
     match valid_reset(&state, &token).await? {
         Some(_) => ctx.insert("token", &token),
-        None => ctx.insert("error", "재설정 링크가 유효하지 않거나 만료되었습니다. 다시 요청해 주세요."),
+        None => ctx.insert(
+            "error",
+            &crate::i18n::translate(&super::ui_lang(&state, &session).await, "auth.err.reset_link"),
+        ),
     }
     Ok(render(&state, "reset_password.html", &ctx)?.into_response())
 }
@@ -579,13 +638,14 @@ pub async fn reset_password(
     let user = current_user(&state.db, &session).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
 
+    let lang = super::ui_lang(&state, &session).await;
     let Some(reset) = valid_reset(&state, &form.token).await? else {
-        ctx.insert("error", "재설정 링크가 유효하지 않거나 만료되었습니다. 다시 요청해 주세요.");
+        ctx.insert("error", &crate::i18n::translate(&lang, "auth.err.reset_link"));
         return Ok(render(&state, "reset_password.html", &ctx)?.into_response());
     };
     if form.password.len() < 6 || form.password != form.password2 {
         ctx.insert("token", &form.token);
-        ctx.insert("error", "비밀번호는 6자 이상이며 두 입력이 일치해야 합니다.");
+        ctx.insert("error", &crate::i18n::translate(&lang, "auth.err.reset_password_rule"));
         return Ok(render(&state, "reset_password.html", &ctx)?.into_response());
     }
 
@@ -688,6 +748,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
     axum::Router::new()
         .route("/register", get(register_form).post(register))
         .route("/captcha/image", get(captcha_image))
+        .route("/lang/{code}", get(switch_lang))
         .route("/login", get(login_form).post(login))
         .route("/logout", get(logout))
         .route("/profile", get(profile_form).post(profile_update))
@@ -696,4 +757,22 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/find-password", get(find_password_form).post(find_password))
         .route("/reset-password", get(reset_password_form).post(reset_password))
         .route("/verify-email", get(verify_email))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_back_path;
+
+    #[test]
+    fn back_path_takes_same_site_path_only() {
+        // 절대 URL Referer는 경로+쿼리만 취한다 (호스트가 무엇이든 우리 서버 경로로만 이동)
+        assert_eq!(safe_back_path(Some("http://localhost:3000/board/free?page=2")), "/board/free?page=2");
+        assert_eq!(safe_back_path(Some("https://example.com")), "/", "경로 없는 절대 URL은 홈");
+        // 상대 경로는 그대로
+        assert_eq!(safe_back_path(Some("/wiki/문서")), "/wiki/문서");
+        // 오픈 리다이렉트 차단: 프로토콜 상대(//host)·비경로 값·없음은 전부 홈
+        assert_eq!(safe_back_path(Some("//evil.com/phish")), "/");
+        assert_eq!(safe_back_path(Some("javascript:alert(1)")), "/");
+        assert_eq!(safe_back_path(None), "/");
+    }
 }

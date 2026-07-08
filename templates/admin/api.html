@@ -1,45 +1,45 @@
 {% extends "admin/base.html" %}
-{% block title %}API 연동 관리{% endblock title %}
+{% block title %}{{ t(key="adm.api_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>API 연동 관리</h1>
-<p class="desc">회원이 만든 외부 연동 앱을 감독합니다. 쓰기·주문 스코프는 여기서 승인해야 활성화됩니다. (D-057)</p>
+<h1>{{ t(key="adm.api_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.api_desc", lang=lang) }}</p>
 
 <div id="admin-list">
 <form method="get" action="/admin/api" class="admin-search"
       hx-get="/admin/api" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="q" value="{{ q }}" placeholder="앱 이름·client_id 검색">
-  <button type="submit" class="btn">검색</button>
-  {% if q %}<a href="/admin/api" class="btn btn-sm">초기화</a>{% endif %}
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_app_ph", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/api" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
 </form>
 
 <table class="list-table">
   <thead>
-    <tr><th>ID</th><th>앱</th><th>소유자</th><th>활성 스코프</th><th>승인 대기</th><th>상태</th><th></th></tr>
+    <tr><th>ID</th><th>{{ t(key="adm.app", lang=lang) }}</th><th>{{ t(key="adm.owner", lang=lang) }}</th><th>{{ t(key="adm.active_scopes", lang=lang) }}</th><th>{{ t(key="adm.pending_approval", lang=lang) }}</th><th>{{ t(key="shop.status", lang=lang) }}</th><th></th></tr>
   </thead>
   <tbody>
-    {% if apps | length == 0 %}<tr><td colspan="7" class="empty">{% if q %}검색 결과가 없습니다.{% else %}등록된 앱이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if apps | length == 0 %}<tr><td colspan="7" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_apps", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for a in apps %}
     <tr>
       <td>{{ a.id }}</td>
       <td>{{ a.name }}<br><code>{{ a.client_id }}</code></td>
       <td>{{ a.owner_name | default(value="—") }}</td>
-      <td>{% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">없음</span>{% endif %}</td>
+      <td>{% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">{{ t(key="common.none", lang=lang) }}</span>{% endif %}</td>
       <td>
         {% if a.pending_scopes %}
         {% for s in a.pending_scopes | split(pat=" ") %}<span class="badge" style="background:var(--c-muted)">{{ s }}</span> {% endfor %}
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
-      <td>{% if a.is_active %}<span class="badge">활성</span>{% else %}<span class="badge" style="background:var(--c-danger)">정지</span>{% endif %}</td>
+      <td>{% if a.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}<span class="badge" style="background:var(--c-danger)">{{ t(key="adm.suspended", lang=lang) }}</span>{% endif %}</td>
       <td class="actions">
         {% if a.pending_scopes %}
         <form method="post" action="/admin/api/{{ a.id }}/approve" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-primary btn-sm">스코프 승인</button>
+          <button type="submit" class="btn btn-primary btn-sm">{{ t(key="adm.approve_scopes", lang=lang) }}</button>
         </form>
         {% endif %}
         <form method="post" action="/admin/api/{{ a.id }}/toggle" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">{% if a.is_active %}정지{% else %}활성화{% endif %}</button>
+          <button type="submit" class="btn btn-sm">{% if a.is_active %}{{ t(key="adm.suspended", lang=lang) }}{% else %}{{ t(key="adm.activate", lang=lang) }}{% endif %}</button>
         </form>
       </td>
     </tr>

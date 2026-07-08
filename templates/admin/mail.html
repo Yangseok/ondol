@@ -1,26 +1,26 @@
 {% extends "admin/base.html" %}
-{% block title %}회원 메일 발송{% endblock title %}
+{% block title %}{{ t(key="adm.mail_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>회원 메일 발송 <a href="/admin/mail/templates" class="btn btn-sm">메일 템플릿 관리</a></h1>
+<h1>{{ t(key="adm.mail_title", lang=lang) }} <a href="/admin/mail/templates" class="btn btn-sm">{{ t(key="adm.mail_templates_btn", lang=lang) }}</a></h1>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="success">{{ message }}</p>{% endif %}
 
 {% if not smtp_configured %}
-<p class="error">SMTP가 설정되지 않았습니다. 서버 실행 시 SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM 환경변수를 지정하세요.</p>
+<p class="error">{{ t(key="adm.smtp_missing", lang=lang) }}</p>
 {% endif %}
 
-<p class="desc">발송 큐 현황 — 대기 <strong>{{ queue_pending }}</strong>건 · 발송 완료 {{ queue_sent }}건 · 실패(3회 재시도 후) {{ queue_failed }}건
-  <span class="date">(백그라운드에서 60초마다 20건씩 순차 발송)</span></p>
+<p class="desc">{{ t(key="adm.queue_status", lang=lang) | replace(from="{p}", to="<strong>" ~ queue_pending ~ "</strong>") | replace(from="{s}", to=queue_sent ~ "") | replace(from="{f}", to=queue_failed ~ "") | safe }}
+  <span class="date">{{ t(key="adm.queue_note", lang=lang) }}</span></p>
 
 <form method="post" action="/admin/mail" class="form">
   {% include "partials/csrf.html" %}
   <fieldset class="form-block">
-    <legend>받는 사람</legend>
-    <label class="checkbox"><input type="checkbox" name="all" value="1" id="mail-all"> <strong>전체 회원</strong> (이메일 등록자 {{ members | length }}명)에게 보내기</label>
-    <p class="desc">전체를 체크하지 않으면 아래에서 선택한 회원에게만 발송됩니다.</p>
+    <legend>{{ t(key="adm.recipients", lang=lang) }}</legend>
+    <label class="checkbox"><input type="checkbox" name="all" value="1" id="mail-all"> {% set mc = members | length %}{{ t(key="adm.all_members_label", lang=lang) | replace(from="{n}", to=mc ~ "") }}</label>
+    <p class="desc">{{ t(key="adm.all_members_note", lang=lang) }}</p>
     <div class="recipient-list" style="max-height:240px;overflow:auto;border:1px solid var(--c-border,#ddd);border-radius:8px;padding:8px">
-      {% if members | length == 0 %}<p class="empty">이메일 등록 회원이 없습니다.</p>{% endif %}
+      {% if members | length == 0 %}<p class="empty">{{ t(key="adm.no_email_members", lang=lang) }}</p>{% endif %}
       {% for m in members %}
       <label class="checkbox" style="display:block"><input type="checkbox" name="ids" value="{{ m.id }}" class="mail-id"> {{ m.nickname }} &lt;{{ m.email }}&gt;</label>
       {% endfor %}
@@ -32,13 +32,13 @@
       document.querySelectorAll('.mail-id').forEach(function (c) { c.disabled = this.checked; }, this);
     });
   </script>
-  <label>제목 <input type="text" name="subject" required></label>
-  <label>내용 <textarea name="body" rows="10" required></textarea></label>
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="subject" required></label>
+  <label>{{ t(key="post.content_label", lang=lang) }} <textarea name="body" rows="10" required></textarea></label>
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-target="textarea[name=body]" data-ai-title="input[name=subject]">
-    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
+    <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
   </div>
   {% endif %}
-  <button type="submit" class="btn btn-primary" {% if not smtp_configured %}disabled{% endif %}>발송하기</button>
+  <button type="submit" class="btn btn-primary" {% if not smtp_configured %}disabled{% endif %}>{{ t(key="adm.send", lang=lang) }}</button>
 </form>
 {% endblock content %}

@@ -67,18 +67,28 @@ mod tests {
     fn translate_falls_back_lang_then_default_then_key() {
         // ko 카탈로그에 있는 키는 그대로.
         assert_eq!(translate("ko", "footer.powered_by"), "Ondol로 제작되었습니다");
-        // en 카탈로그에 있으면 en 값.
+        // en/ja 카탈로그에 있으면 해당 언어 값.
         assert_eq!(translate("en", "footer.powered_by"), "Powered by Ondol");
-        // en에 없는 키는 ko(기본)로 폴백.
-        let ko_only = translate("en", "nav.home");
-        assert_eq!(ko_only, translate("ko", "nav.home"), "미번역 en 키는 ko로 폴백");
+        assert_eq!(translate("ja", "nav.login"), "ログイン");
+        // 카탈로그가 없는 언어는 ko(기본)로 폴백.
+        assert_eq!(translate("xx", "nav.home"), translate("ko", "nav.home"), "미지원 언어는 ko로 폴백");
         // 아무 카탈로그에도 없으면 키 원문(누락 가시화).
         assert_eq!(translate("ko", "__missing.key__"), "__missing.key__");
     }
 
     #[test]
-    fn catalogs_loaded() {
+    fn catalogs_loaded_with_key_parity() {
         let langs = available();
-        assert!(langs.contains(&"ko".to_string()), "ko 카탈로그 존재");
+        for l in ["ko", "en", "ja"] {
+            assert!(langs.contains(&l.to_string()), "{l} 카탈로그 존재");
+        }
+        // 세 카탈로그의 키 집합이 같아야 한다 — 번역 누락을 빌드 시점에 잡는다 (D-093)
+        let keys = |l: &str| {
+            let mut v: Vec<&String> = CATALOGS[l].keys().collect();
+            v.sort();
+            v
+        };
+        assert_eq!(keys("ko"), keys("en"), "ko↔en 키 불일치");
+        assert_eq!(keys("ko"), keys("ja"), "ko↔ja 키 불일치");
     }
 }

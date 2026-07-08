@@ -1,14 +1,14 @@
 {% extends "base.html" %}
-{% block title %}임시저장 글{% endblock title %}
+{% block title %}{{ t(key="drafts.title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>임시저장 글</h1>
-<p class="desc">이어서 작성하려면 글을 선택하세요. 등록하기 전까지 목록에 노출되지 않습니다.</p>
+<h1>{{ t(key="drafts.title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="drafts.desc", lang=lang) }}</p>
 <table class="list-table">
-  <thead><tr><th>게시판</th><th>제목</th><th>저장일</th><th></th></tr></thead>
+  <thead><tr><th>{{ t(key="common.board", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="drafts.saved_at", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
     {% if drafts | length == 0 %}
-    <tr><td colspan="4" class="empty">임시저장한 글이 없습니다.</td></tr>
+    <tr><td colspan="4" class="empty">{{ t(key="drafts.empty", lang=lang) }}</td></tr>
     {% endif %}
     {% for d in drafts %}
     <tr>
@@ -17,9 +17,9 @@
       <td class="date">{% if d.updated_at %}{{ d.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% else %}{{ d.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}</td>
       <td>
         <form method="post" action="/post/{{ d.id }}/delete" class="inline"
-              onsubmit="return confirm('초안을 삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="drafts.confirm_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}자주 묻는 질문{% endblock title %}
+{% block title %}{{ t(key="faq.title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>자주 묻는 질문 (FAQ)</h1>
+<h1>{{ t(key="faq.heading", lang=lang) }}</h1>
 {% if faqs | length == 0 %}
-<p class="empty">등록된 FAQ가 없습니다.</p>
+<p class="empty">{{ t(key="faq.empty", lang=lang) }}</p>
 {% endif %}
 {% for f in faqs %}
 <details class="faq-item">

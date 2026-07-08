@@ -7,66 +7,66 @@
 {% set show_ops      = su or "polls" in user.caps or "promo" in user.caps or "faqs" in user.caps or "wiki" in user.caps or "waf" in user.caps or "mail" in user.caps or "stats" in user.caps or "api" in user.caps %}
 {% set show_settings = su or "settings" in user.caps %}
 <nav class="admin-menu">
-  <span class="admin-menu-item"><a href="/admin">대시보드</a></span>
+  <span class="admin-menu-item"><a href="/admin">{{ t(key="adm.dashboard", lang=lang) }}</a></span>
   {% if show_content %}
   <span class="admin-menu-item has-drop">
-    <span class="admin-menu-label" tabindex="0">콘텐츠 <span class="caret">▾</span></span>
+    <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_content", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
-      {% if su or "boards" in user.caps %}<a href="/admin/boards">게시판</a>{% endif %}
-      {% if su or "boards" in user.caps %}<a href="/admin/groups">게시판그룹</a>{% endif %}
-      {% if su or "boards" in user.caps %}<a href="/admin/posts">글관리</a>{% endif %}
-      {% if su or "boards" in user.caps %}<a href="/admin/uploads">업로드 파일</a>{% endif %}
-      {% if su or "pages" in user.caps %}<a href="/admin/pages">페이지</a>{% endif %}
-      {% if su or "settings" in user.caps %}<a href="/admin/menus">메뉴</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/boards">{{ t(key="common.board", lang=lang) }}</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/groups">{{ t(key="adm.board_groups", lang=lang) }}</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/posts">{{ t(key="adm.posts", lang=lang) }}</a>{% endif %}
+      {% if su or "boards" in user.caps %}<a href="/admin/uploads">{{ t(key="adm.uploads", lang=lang) }}</a>{% endif %}
+      {% if su or "pages" in user.caps %}<a href="/admin/pages">{{ t(key="adm.pages", lang=lang) }}</a>{% endif %}
+      {% if su or "settings" in user.caps %}<a href="/admin/menus">{{ t(key="adm.menus", lang=lang) }}</a>{% endif %}
     </span>
   </span>
   {% endif %}
   {% if show_member %}
   <span class="admin-menu-item has-drop">
-    <span class="admin-menu-label" tabindex="0">회원 <span class="caret">▾</span></span>
+    <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_members", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
-      {% if su or "members" in user.caps %}<a href="/admin/members">회원</a>{% endif %}
-      {% if su or "roles" in user.caps %}<a href="/admin/roles">회원그룹</a>{% endif %}
-      {% if su or "members" in user.caps %}<a href="/admin/promotions">등업 규칙</a>{% endif %}
-      {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">문의</a>{% endif %}
-      {% if su or "reports" in user.caps %}<a href="/admin/reports">신고</a>{% endif %}
+      {% if su or "members" in user.caps %}<a href="/admin/members">{{ t(key="adm.members", lang=lang) }}</a>{% endif %}
+      {% if su or "roles" in user.caps %}<a href="/admin/roles">{{ t(key="adm.member_groups", lang=lang) }}</a>{% endif %}
+      {% if su or "members" in user.caps %}<a href="/admin/promotions">{{ t(key="adm.promotions", lang=lang) }}</a>{% endif %}
+      {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">{{ t(key="adm.inquiries", lang=lang) }}</a>{% endif %}
+      {% if su or "reports" in user.caps %}<a href="/admin/reports">{{ t(key="adm.reports", lang=lang) }}</a>{% endif %}
     </span>
   </span>
   {% endif %}
   {% if show_shop %}
   <span class="admin-menu-item has-drop">
-    <span class="admin-menu-label" tabindex="0">상점 <span class="caret">▾</span></span>
+    <span class="admin-menu-label" tabindex="0">{{ t(key="shop.title", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
-      <a href="/admin/shop/products">상품</a>
-      <a href="/admin/shop/orders">주문</a>
+      <a href="/admin/shop/products">{{ t(key="adm.products", lang=lang) }}</a>
+      <a href="/admin/shop/orders">{{ t(key="adm.orders", lang=lang) }}</a>
     </span>
   </span>
   {% endif %}
   {% if show_ops %}
   <span class="admin-menu-item has-drop">
-    <span class="admin-menu-label" tabindex="0">운영 <span class="caret">▾</span></span>
+    <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_ops", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
-      {% if su or "polls" in user.caps %}<a href="/admin/polls">설문</a>{% endif %}
-      {% if su or "promo" in user.caps %}<a href="/admin/promo">팝업/배너</a>{% endif %}
+      {% if su or "polls" in user.caps %}<a href="/admin/polls">{{ t(key="adm.polls", lang=lang) }}</a>{% endif %}
+      {% if su or "promo" in user.caps %}<a href="/admin/promo">{{ t(key="adm.promo", lang=lang) }}</a>{% endif %}
       {% if su or "faqs" in user.caps %}<a href="/admin/faqs">FAQ</a>{% endif %}
-      {% if su or "wiki" in user.caps %}<a href="/admin/wiki">위키</a>{% endif %}
+      {% if su or "wiki" in user.caps %}<a href="/admin/wiki">{{ t(key="wiki.title", lang=lang) }}</a>{% endif %}
       {% if su or "waf" in user.caps %}<a href="/admin/waf">WAF</a>{% endif %}
-      {% if su or "mail" in user.caps %}<a href="/admin/mail">메일</a>{% endif %}
-      {% if su or "mail" in user.caps %}<a href="/admin/mail/templates">메일 템플릿</a>{% endif %}
-      {% if su or "api" in user.caps %}<a href="/admin/api">API 연동</a>{% endif %}
-      {% if su or "stats" in user.caps %}<a href="/admin/visitors">접속자</a>{% endif %}
-      {% if ai_enabled %}<a href="/admin/compose">AI 글쓰기</a>{% endif %}
-      {% if su or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">AI 저작 스튜디오 ↗</a>{% endif %}
+      {% if su or "mail" in user.caps %}<a href="/admin/mail">{{ t(key="adm.mail", lang=lang) }}</a>{% endif %}
+      {% if su or "mail" in user.caps %}<a href="/admin/mail/templates">{{ t(key="adm.mail_templates", lang=lang) }}</a>{% endif %}
+      {% if su or "api" in user.caps %}<a href="/admin/api">{{ t(key="adm.api", lang=lang) }}</a>{% endif %}
+      {% if su or "stats" in user.caps %}<a href="/admin/visitors">{{ t(key="adm.visitors", lang=lang) }}</a>{% endif %}
+      {% if ai_enabled %}<a href="/admin/compose">{{ t(key="post.ai_button", lang=lang) }}</a>{% endif %}
+      {% if su or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">{{ t(key="nav.studio", lang=lang) }} ↗</a>{% endif %}
     </span>
   </span>
   {% endif %}
   {% if show_settings %}
   <span class="admin-menu-item has-drop">
-    <span class="admin-menu-label" tabindex="0">설정 <span class="caret">▾</span></span>
+    <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_settings", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
-      <a href="/admin/settings">설정/테마</a>
-      <a href="/admin/appearance">테마·스킨 관리</a>
-      <a href="/admin/ai">AI 모델</a>
+      <a href="/admin/settings">{{ t(key="adm.settings", lang=lang) }}</a>
+      <a href="/admin/appearance">{{ t(key="adm.appearance", lang=lang) }}</a>
+      <a href="/admin/ai">{{ t(key="adm.ai_models", lang=lang) }}</a>
     </span>
   </span>
   {% endif %}

@@ -1,28 +1,28 @@
 {% extends "admin/base.html" %}
-{% block title %}새 게시판 만들기{% endblock title %}
+{% block title %}{{ t(key="adm.new_board", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>새 게시판 만들기</h1>
-<p><a href="/admin/boards" class="btn btn-sm">← 목록으로</a></p>
+<h1>{{ t(key="adm.new_board", lang=lang) }}</h1>
+<p><a href="/admin/boards" class="btn btn-sm">← {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
 
 <form method="post" action="/admin/boards/new" class="form">
   {% include "partials/csrf.html" %}
-  <label>주소(slug) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
-  <label>이름 <input type="text" name="name" required></label>
-  <label>설명 <input type="text" name="description"></label>
-  <label>그룹
+  <label>{{ t(key="adm.slug", lang=lang) }} <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
+  <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="name" required></label>
+  <label>{{ t(key="common.description", lang=lang) }} <input type="text" name="description"></label>
+  <label>{{ t(key="common.group", lang=lang) }}
     <select name="group_id">
-      <option value="">(없음)</option>
+      <option value="">{{ t(key="adm.none_option", lang=lang) }}</option>
       {% for g in groups %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
     </select>
   </label>
-  <label>카테고리 (| 로 구분, 예: 잡담|정보|질문) <input type="text" name="categories"></label>
-  <label>스킨
+  <label>{{ t(key="adm.categories_hint", lang=lang) }} <input type="text" name="categories"></label>
+  <label>{{ t(key="adm.skin", lang=lang) }}
     <select name="skin">
-      <option value="list">일반 목록 (기본)</option>
+      <option value="list">{{ t(key="adm.skin_default", lang=lang) }}</option>
       {% for s in skins %}<option value="{{ s.0 }}">{{ s.1 }}</option>{% endfor %}
     </select>
   </label>
-  <p class="desc">권한 레벨·포인트·부관리자는 생성 후 "수정" 화면에서 설정합니다 (기본: 읽기 Lv.1 / 쓰기·댓글 Lv.2).</p>
-  <button type="submit" class="btn btn-primary">생성</button>
+  <p class="desc">{{ t(key="adm.new_board_desc", lang=lang) }}</p>
+  <button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button>
 </form>
 {% endblock content %}

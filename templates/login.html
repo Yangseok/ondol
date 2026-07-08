@@ -1,26 +1,26 @@
 {% extends "base.html" %}
-{% block title %}로그인{% endblock title %}
+{% block title %}{{ t(key="auth.login", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <div class="auth-box">
-  <h1>로그인</h1>
+  <h1>{{ t(key="auth.login", lang=lang) }}</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/login" class="form">
     {% include "partials/csrf.html" %}
-    <label>아이디 <input type="text" name="username" required autofocus></label>
-    <label>비밀번호 <input type="password" name="password" required></label>
-    <label class="checkbox"><input type="checkbox" name="remember" value="1"> 로그인 유지 (30일)</label>
-    <button type="submit" class="btn btn-primary btn-block">로그인</button>
+    <label>{{ t(key="auth.username", lang=lang) }} <input type="text" name="username" required autofocus></label>
+    <label>{{ t(key="auth.password", lang=lang) }} <input type="password" name="password" required></label>
+    <label class="checkbox"><input type="checkbox" name="remember" value="1"> {{ t(key="auth.remember", lang=lang) }}</label>
+    <button type="submit" class="btn btn-primary btn-block">{{ t(key="auth.login", lang=lang) }}</button>
   </form>
-  {# 소셜 로그인 (D-087) — .env에 키가 설정된 제공자만 노출 #}
+  {# 소셜 로그인 (D-087) — .env에 키가 설정된 제공자만 노출. 표시명은 카탈로그(social.<id>) #}
   {% if social_providers and social_providers | length > 0 %}
   <div class="social-login">
-    <p class="auth-alt">또는 소셜 계정으로</p>
+    <p class="auth-alt">{{ t(key="auth.or_social", lang=lang) }}</p>
     {% for p in social_providers %}
-    <a class="btn btn-block social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ p.1 }}로 계속하기</a>
+    <a class="btn btn-block social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ t(key="auth.continue_with", lang=lang) | replace(from="{name}", to=t(key="social." ~ p.0, lang=lang)) }}</a>
     {% endfor %}
   </div>
   {% endif %}
-  <p class="auth-alt">계정이 없으신가요? <a href="/register">회원가입</a> · <a href="/find-password">비밀번호 찾기</a></p>
+  <p class="auth-alt">{{ t(key="auth.no_account", lang=lang) }} <a href="/register">{{ t(key="nav.signup", lang=lang) }}</a> · <a href="/find-password">{{ t(key="auth.find_password", lang=lang) }}</a></p>
 </div>
 {% endblock content %}

@@ -146,7 +146,11 @@ pub async fn member_create(
     };
     match service.register(request).await? {
         Ok(_) => Ok(Redirect::to("/admin/members").into_response()),
-        Err(e) => members_page(&state, &session, user, "", 1, crate::handlers::user::reg_error_message(&e)).await,
+        Err(e) => {
+            let lang = crate::handlers::ui_lang(&state, &session).await;
+            let msg = crate::i18n::translate(&lang, crate::handlers::user::reg_error_key(&e));
+            members_page(&state, &session, user, "", 1, &msg).await
+        }
     }
 }
 

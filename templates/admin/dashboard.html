@@ -1,27 +1,27 @@
 {% extends "admin/base.html" %}
-{% block title %}관리자{% endblock title %}
+{% block title %}{{ t(key="nav.admin", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>관리자 대시보드</h1>
+<h1>{{ t(key="adm.dashboard_title", lang=lang) }}</h1>
 {% set su = user.is_admin or "superadmin" in user.caps %}
 <div class="stats">
-  {% if su or "members" in user.caps %}<div class="stat"><div class="stat-num">{{ stat_members }}</div><div class="stat-label">회원</div></div>{% endif %}
-  {% if su or "boards" in user.caps %}<div class="stat"><div class="stat-num">{{ stat_boards }}</div><div class="stat-label">게시판</div></div>
-  <div class="stat"><div class="stat-num">{{ stat_posts }}</div><div class="stat-label">게시물</div></div>
-  <div class="stat"><div class="stat-num">{{ stat_comments }}</div><div class="stat-label">댓글</div></div>{% endif %}
-  {% if su or "shop" in user.caps %}<div class="stat"><a href="/admin/shop/orders?status=pending" style="color:inherit"><div class="stat-num">{{ stat_pending_orders }}</div><div class="stat-label">입금대기 주문</div></a></div>
-  <div class="stat"><a href="/admin/shop/orders?status=paid" style="color:inherit"><div class="stat-num">{{ stat_active_orders }}</div><div class="stat-label">배송 처리중</div></a></div>{% endif %}
+  {% if su or "members" in user.caps %}<div class="stat"><div class="stat-num">{{ stat_members }}</div><div class="stat-label">{{ t(key="adm.stat_members", lang=lang) }}</div></div>{% endif %}
+  {% if su or "boards" in user.caps %}<div class="stat"><div class="stat-num">{{ stat_boards }}</div><div class="stat-label">{{ t(key="common.board", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ stat_posts }}</div><div class="stat-label">{{ t(key="adm.stat_posts", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ stat_comments }}</div><div class="stat-label">{{ t(key="adm.stat_comments", lang=lang) }}</div></div>{% endif %}
+  {% if su or "shop" in user.caps %}<div class="stat"><a href="/admin/shop/orders?status=pending" style="color:inherit"><div class="stat-num">{{ stat_pending_orders }}</div><div class="stat-label">{{ t(key="adm.pending_orders", lang=lang) }}</div></a></div>
+  <div class="stat"><a href="/admin/shop/orders?status=paid" style="color:inherit"><div class="stat-num">{{ stat_active_orders }}</div><div class="stat-label">{{ t(key="adm.shipping_orders", lang=lang) }}</div></a></div>{% endif %}
 </div>
 
 {% if su or "stats" in user.caps %}
-<h2>방문자 통계</h2>
+<h2>{{ t(key="adm.visitor_stats", lang=lang) }}</h2>
 <div class="stats">
-  <div class="stat"><div class="stat-num">{{ visitors_today }}</div><div class="stat-label">오늘</div></div>
-  <div class="stat"><div class="stat-num">{{ visitors_yesterday }}</div><div class="stat-label">어제</div></div>
-  <div class="stat"><div class="stat-num">{{ visitors_total }}</div><div class="stat-label">전체</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_today }}</div><div class="stat-label">{{ t(key="adm.today", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_yesterday }}</div><div class="stat-label">{{ t(key="adm.yesterday", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_total }}</div><div class="stat-label">{{ t(key="adm.total", lang=lang) }}</div></div>
 </div>
 {% if visitors_week | length > 0 %}
 <table class="list-table" style="max-width:360px; margin-top:12px">
-  <thead><tr><th>날짜</th><th class="num">방문자</th></tr></thead>
+  <thead><tr><th>{{ t(key="adm.visit_date", lang=lang) }}</th><th class="num">{{ t(key="adm.visitors_th", lang=lang) }}</th></tr></thead>
   <tbody>
     {% for d in visitors_week %}
     <tr><td>{{ d.day }}</td><td class="num">{{ d.cnt }}</td></tr>

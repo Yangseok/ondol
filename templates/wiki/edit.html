@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}{{ title }} 편집{% endblock title %}
+{% block title %}{{ title }}{{ t(key="wiki.edit_suffix", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>{% if is_new %}✏ 새 문서 작성{% elif exists %}{{ title }} — 편집{% else %}{{ title }} — 새 문서 작성{% endif %}</h1>
+<h1>{% if is_new %}✏ {{ t(key="wiki.new_doc", lang=lang) }}{% elif exists %}{{ title }} — {{ t(key="wiki.edit", lang=lang) }}{% else %}{{ title }} — {{ t(key="wiki.new_doc", lang=lang) }}{% endif %}</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-{% if approval %}<p class="desc">ℹ 이 편집은 <strong>관리자 승인 후</strong> 문서에 반영됩니다.</p>{% endif %}
+{% if approval %}<p class="desc">ℹ {{ t(key="wiki.approval_note", lang=lang) }}</p>{% endif %}
 
 <link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
@@ -12,23 +12,23 @@
 <form method="post" action="{% if is_new %}/wiki/new{% else %}/wiki/{{ title }}/edit{% endif %}" class="form" id="wiki-form">
   {% include "partials/csrf.html" %}
   {% if is_new %}
-  <label>문서 제목 <input type="text" name="title" value="{{ title }}" maxlength="100" required placeholder="문서 제목을 입력하세요" autofocus></label>
+  <label>{{ t(key="wiki.doc_title", lang=lang) }} <input type="text" name="title" value="{{ title }}" maxlength="100" required placeholder="{{ t(key="wiki.doc_title_ph", lang=lang) }}" autofocus></label>
   {% endif %}
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]">
-    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
+    <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
   </div>
   {% endif %}
   <input type="hidden" name="content" id="content-field">
   <textarea id="content-src" style="display:none">{{ content }}</textarea>
   <div id="editor"></div>
-  <label>편집 요약
-    <input type="text" name="comment" maxlength="200" placeholder="무엇을 바꿨는지 간단히">
+  <label>{{ t(key="wiki.summary", lang=lang) }}
+    <input type="text" name="comment" maxlength="200" placeholder="{{ t(key="wiki.summary_ph", lang=lang) }}">
   </label>
-  <p class="desc">다른 문서로 링크하려면 <code>[[문서 제목]]</code> 또는 <code>[[문서 제목|표시 텍스트]]</code> 를 입력하세요.</p>
+  <p class="desc">{{ t(key="wiki.link_help_prefix", lang=lang) }}<code>[[...]]</code> / <code>[[...|...]]</code>{{ t(key="wiki.link_help_suffix", lang=lang) }}</p>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{% if exists %}저장{% else %}문서 등록{% endif %}</button>
-    <a href="{% if is_new %}/wiki{% else %}/wiki/{{ title }}{% endif %}" class="btn">취소</a>
+    <button type="submit" class="btn btn-primary">{% if exists %}{{ t(key="wiki.save", lang=lang) }}{% else %}{{ t(key="wiki.create", lang=lang) }}{% endif %}</button>
+    <a href="{% if is_new %}/wiki{% else %}/wiki/{{ title }}{% endif %}" class="btn">{{ t(key="common.cancel", lang=lang) }}</a>
   </div>
 </form>
 
@@ -36,7 +36,7 @@
 <script>
   function base64Fallback(blob, callback) {
     const reader = new FileReader();
-    reader.onload = () => callback(reader.result, '이미지');
+    reader.onload = () => callback(reader.result, '{{ t(key="post.image_name", lang=lang) }}');
     reader.readAsDataURL(blob);
   }
   const editor = new toastui.Editor({
@@ -52,7 +52,7 @@
         fd.append('image', blob, blob.name || 'image.png');
         fetch('/upload/editor-image?csrf_token={{ csrf_token }}', { method: 'POST', body: fd })
           .then(r => r.ok ? r.json() : Promise.reject(r))
-          .then(j => callback(j.url, blob.name || '이미지'))
+          .then(j => callback(j.url, blob.name || '{{ t(key="post.image_name", lang=lang) }}'))
           .catch(() => base64Fallback(blob, callback));
       }
     }

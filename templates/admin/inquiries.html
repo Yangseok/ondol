@@ -1,40 +1,40 @@
 {% extends "admin/base.html" %}
-{% block title %}1:1 문의 관리{% endblock title %}
+{% block title %}{{ t(key="adm.inquiries_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>1:1 문의 관리</h1>
+<h1>{{ t(key="adm.inquiries_title", lang=lang) }}</h1>
 <div id="admin-list">
 
 {% if inquiries | length > 0 %}
 <form method="post" action="/admin/inquiries/bulk-delete" id="inquiry-bulk-del" style="margin:14px 0"
-      onsubmit="return confirm('선택한 문의를 삭제하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_inquiry_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
   <label class="checkbox" style="display:inline-flex;margin-right:8px">
-    <input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=inquiry-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))"> 전체 선택
+    <input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=inquiry-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))"> {{ t(key="common.select_all", lang=lang) }}
   </label>
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 {% endif %}
 
-{% if inquiries | length == 0 %}<p class="empty">문의가 없습니다.</p>{% endif %}
+{% if inquiries | length == 0 %}<p class="empty">{{ t(key="adm.no_inquiries", lang=lang) }}</p>{% endif %}
 {% for i in inquiries %}
 <details class="faq-item" {% if not i.answer %}open{% endif %}>
   <summary>
-    <input type="checkbox" name="ids" value="{{ i.id }}" form="inquiry-bulk-del" onclick="event.stopPropagation()" aria-label="선택">
+    <input type="checkbox" name="ids" value="{{ i.id }}" form="inquiry-bulk-del" onclick="event.stopPropagation()" aria-label="{{ t(key="common.select", lang=lang) }}">
     <strong>{{ i.title }}</strong>
     — {{ i.nickname }}({{ i.username }})
     <span class="date">{{ i.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
-    {% if i.answer %}<span class="badge">답변완료</span>{% else %}<span class="cat-badge">대기</span>{% endif %}
+    {% if i.answer %}<span class="badge">{{ t(key="inquiry.answered", lang=lang) }}</span>{% else %}<span class="cat-badge">{{ t(key="inquiry.pending", lang=lang) }}</span>{% endif %}
   </summary>
   <div class="comment-content" style="padding:10px 4px">{{ i.content }}</div>
   <form method="post" action="/admin/inquiries/{{ i.id }}/answer" class="form" style="margin-top:8px">
     {% include "partials/csrf.html" %}
-    <label>답변 <textarea name="answer" rows="3" required>{% if i.answer %}{{ i.answer }}{% endif %}</textarea></label>
-    <button type="submit" class="btn btn-primary btn-sm">{% if i.answer %}답변 수정{% else %}답변 등록{% endif %}</button>
+    <label>{{ t(key="adm.answer_label", lang=lang) }} <textarea name="answer" rows="3" required>{% if i.answer %}{{ i.answer }}{% endif %}</textarea></label>
+    <button type="submit" class="btn btn-primary btn-sm">{% if i.answer %}{{ t(key="adm.answer_edit", lang=lang) }}{% else %}{{ t(key="adm.answer_submit", lang=lang) }}{% endif %}</button>
   </form>
   <form method="post" action="/admin/inquiries/{{ i.id }}/delete" class="inline" style="margin-top:6px"
-        onsubmit="return confirm('이 문의를 삭제하시겠습니까?');">
+        onsubmit="return confirm('{{ t(key="adm.confirm_inquiry_delete", lang=lang) }}');">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+    <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
   </form>
 </details>
 {% endfor %}

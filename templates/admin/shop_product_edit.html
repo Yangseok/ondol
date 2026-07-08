@@ -1,42 +1,42 @@
 {% extends "admin/base.html" %}
-{% block title %}상품 수정{% endblock title %}
+{% block title %}{{ t(key="adm.product_edit_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<p class="breadcrumb"><a href="/admin/shop/products">&larr; 상품 관리</a></p>
-<h1>상품 수정 — {{ product.name }}</h1>
+<p class="breadcrumb"><a href="/admin/shop/products">&larr; {{ t(key="adm.products_title", lang=lang) }}</a></p>
+<h1>{{ t(key="adm.product_edit_title", lang=lang) }} — {{ product.name }}</h1>
 
 <form method="post" action="/admin/shop/products/{{ product.id }}/edit?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="form">
-  <label>상품명 <input type="text" name="name" required value="{{ product.name }}"></label>
-  <label>카테고리
+  <label>{{ t(key="adm.product_name", lang=lang) }} <input type="text" name="name" required value="{{ product.name }}"></label>
+  <label>{{ t(key="adm.category", lang=lang) }}
     <select name="category_id">
-      <option value="">(없음)</option>
+      <option value="">{{ t(key="adm.none_option", lang=lang) }}</option>
       {% for c in categories %}
       <option value="{{ c.0 }}" {% if product.category_id == c.0 %}selected{% endif %}>{{ c.1 }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>가격 (원) <input type="number" name="price" min="0" required value="{{ product.price }}"></label>
-  <label>재고 (개) <input type="number" name="stock" min="0" required value="{{ product.stock }}"></label>
-  <label>한 줄 소개 <input type="text" name="summary" maxlength="100" value="{{ product.summary }}"></label>
-  <label>상품 설명 (HTML 가능) <textarea name="content" rows="8">{{ product.content }}</textarea></label>
+  <label>{{ t(key="adm.price_won", lang=lang) }} <input type="number" name="price" min="0" required value="{{ product.price }}"></label>
+  <label>{{ t(key="adm.stock_ea", lang=lang) }} <input type="number" name="stock" min="0" required value="{{ product.stock }}"></label>
+  <label>{{ t(key="adm.summary_line", lang=lang) }} <input type="text" name="summary" maxlength="100" value="{{ product.summary }}"></label>
+  <label>{{ t(key="adm.product_desc_html", lang=lang) }} <textarea name="content" rows="8">{{ product.content }}</textarea></label>
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-target="textarea[name=content]" data-ai-title="input[name=name]" data-ai-summary="input[name=summary]">
-    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
+    <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
   </div>
   {% endif %}
-  <label>대표 이미지 교체 (비우면 기존 유지)
+  <label>{{ t(key="adm.replace_image", lang=lang) }}
     {% if product.image %}<img class="avatar-lg" src="/uploads/{{ product.image }}" alt="">{% endif %}
     <input type="file" name="image" accept="image/*">
   </label>
-  <label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if product.is_active %}checked{% endif %}> 판매중</label>
-  <button type="submit" class="btn btn-primary">저장</button>
+  <label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if product.is_active %}checked{% endif %}> {{ t(key="adm.selling", lang=lang) }}</label>
+  <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
 </form>
 
-<h2>옵션 관리</h2>
-<p class="desc">옵션이 1개라도 있으면 재고는 <strong>옵션 단위</strong>로 관리됩니다 (위의 상품 재고는 무시됨). 추가금은 음수(할인)도 가능합니다.</p>
+<h2>{{ t(key="adm.options_heading", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.options_desc", lang=lang) }}</p>
 <table class="list-table">
-  <thead><tr><th>옵션명</th><th class="num">추가금</th><th class="num">재고</th><th class="num">순서</th><th></th></tr></thead>
+  <thead><tr><th>{{ t(key="adm.option_name", lang=lang) }}</th><th class="num">{{ t(key="adm.extra_price", lang=lang) }}</th><th class="num">{{ t(key="adm.stock", lang=lang) }}</th><th class="num">{{ t(key="adm.order", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if options | length == 0 %}<tr><td colspan="5" class="empty">옵션이 없습니다 (상품 재고로 관리됨).</td></tr>{% endif %}
+    {% if options | length == 0 %}<tr><td colspan="5" class="empty">{{ t(key="adm.no_options", lang=lang) }}</td></tr>{% endif %}
     {% for o in options %}
     <tr>
       <td><input type="text" name="name" value="{{ o.name }}" required form="opt-{{ o.id }}"></td>
@@ -46,12 +46,12 @@
       <td>
         <form method="post" action="/admin/shop/options/{{ o.id }}/edit" id="opt-{{ o.id }}" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">저장</button>
+          <button type="submit" class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button>
         </form>
         <form method="post" action="/admin/shop/options/{{ o.id }}/delete" class="inline"
-              onsubmit="return confirm('옵션을 삭제하시겠습니까? 장바구니의 해당 옵션도 제거됩니다 (주문 이력은 보존).');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_option_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
@@ -61,11 +61,11 @@
 <form method="post" action="/admin/shop/products/{{ product.id }}/options" class="form" style="max-width:480px">
   {% include "partials/csrf.html" %}
   <div class="level-grid">
-    <label>옵션명 <input type="text" name="name" required placeholder="예: 빨강/L"></label>
-    <label>추가금(원) <input type="number" name="extra_price" value="0"></label>
-    <label>재고 <input type="number" name="stock" min="0" value="0"></label>
-    <label>순서 <input type="number" name="sort_order" value="0"></label>
+    <label>{{ t(key="adm.option_name", lang=lang) }} <input type="text" name="name" required placeholder="{{ t(key="adm.option_name_ph", lang=lang) }}"></label>
+    <label>{{ t(key="adm.extra_price_won", lang=lang) }} <input type="number" name="extra_price" value="0"></label>
+    <label>{{ t(key="adm.stock", lang=lang) }} <input type="number" name="stock" min="0" value="0"></label>
+    <label>{{ t(key="adm.order", lang=lang) }} <input type="number" name="sort_order" value="0"></label>
   </div>
-  <button type="submit" class="btn btn-primary">옵션 추가</button>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.add_option", lang=lang) }}</button>
 </form>
 {% endblock content %}

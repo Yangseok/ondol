@@ -1,14 +1,14 @@
 {% extends "admin/base.html" %}
-{% block title %}FAQ 수정{% endblock title %}
+{% block title %}{{ t(key="adm.faq_edit_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>FAQ 수정</h1>
-<p><a href="/admin/faqs" class="btn btn-sm">← 목록으로</a></p>
+<h1>{{ t(key="adm.faq_edit_title", lang=lang) }}</h1>
+<p><a href="/admin/faqs" class="btn btn-sm">← {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
 
 <form method="post" action="/admin/faqs/{{ faq.id }}/edit" class="form">
   {% include "partials/csrf.html" %}
-  <label>질문 <input type="text" name="question" required value="{{ faq.question }}"></label>
-  <label>답변 <textarea name="answer" rows="4" required>{{ faq.answer }}</textarea></label>
-  <label>표시 순서 <input type="number" name="sort_order" value="{{ faq.sort_order }}"></label>
-  <button type="submit" class="btn btn-primary">저장</button>
+  <label>{{ t(key="adm.question", lang=lang) }} <input type="text" name="question" required value="{{ faq.question }}"></label>
+  <label>{{ t(key="adm.answer_label", lang=lang) }} <textarea name="answer" rows="4" required>{{ faq.answer }}</textarea></label>
+  <label>{{ t(key="adm.sort_order", lang=lang) }} <input type="number" name="sort_order" value="{{ faq.sort_order }}"></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
 </form>
 {% endblock content %}

@@ -362,17 +362,19 @@ pub async fn confirm_page(
     let user = current_user(&state.db, &session).await?;
     let mut ctx = crate::handlers::page_context(&state, &session, &user).await?;
     ctx.insert("provider_label", m.label);
+    ctx.insert("provider", &provider); // 템플릿이 t("social." ~ provider)로 표시명을 번역 (D-093)
     ctx.insert("social_nickname", &nickname);
     ctx.insert("social_email", &email);
     ctx.insert("existing_masked", &existing_masked);
     // 연결 시도 실패 안내 (link-on-login, D-088)
-    let link_error = match params.error.as_deref() {
-        Some("cred") => "아이디 또는 비밀번호가 올바르지 않습니다.",
-        Some("locked") => "로그인 시도가 너무 많습니다. 잠시 후(약 15분) 다시 시도해 주세요.",
+    let link_error_key = match params.error.as_deref() {
+        Some("cred") => "auth.err.bad_credentials",
+        Some("locked") => "auth.err.throttled",
         _ => "",
     };
-    if !link_error.is_empty() {
-        ctx.insert("link_error", link_error);
+    if !link_error_key.is_empty() {
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        ctx.insert("link_error", &crate::i18n::translate(&ui, link_error_key));
     }
     Ok(crate::handlers::render(&state, "social_confirm.html", &ctx)?.into_response())
 }

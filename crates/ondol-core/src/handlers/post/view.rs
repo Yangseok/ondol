@@ -286,7 +286,8 @@ pub async fn view(
     if user.is_none() && board.comment_level <= 1 {
         ctx.insert("captcha", &captcha_challenge(&state, &session).await?);
     }
-    if let Some(msg) = params.cerror.as_deref().and_then(|k| form_error_message(k, state.config.max_upload_mb)) {
+    let ui = super::super::ui_lang(&state, &session).await;
+    if let Some(msg) = params.cerror.as_deref().and_then(|k| form_error_message(&ui, k, state.config.max_upload_mb)) {
         ctx.insert("comment_error", &msg);
     }
     ctx.insert("post", &post);

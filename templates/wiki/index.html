@@ -1,28 +1,28 @@
 {% extends "base.html" %}
-{% block title %}위키{% endblock title %}
+{% block title %}{{ t(key="wiki.title", lang=lang) }}{% endblock title %}
 {% block content %}
 <div class="wiki-head">
-  <h1>📚 위키</h1>
+  <h1>📚 {{ t(key="wiki.title", lang=lang) }}</h1>
   <div class="wiki-tools">
     {# 위키 전용 검색 (헤더의 통합검색과 별개 — D-056) #}
     <form class="wiki-search" method="get" action="/wiki">
-      <input type="text" name="q" value="{{ q }}" placeholder="위키 검색" aria-label="위키 검색">
-      <button type="submit" class="btn">🔍 검색</button>
+      <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="wiki.search_ph", lang=lang) }}" aria-label="{{ t(key="wiki.search_ph", lang=lang) }}">
+      <button type="submit" class="btn">🔍 {{ t(key="common.search", lang=lang) }}</button>
     </form>
     {% if can_edit %}
-    <a href="/wiki/new" class="btn btn-primary">✏ 새 문서</a>
+    <a href="/wiki/new" class="btn btn-primary">✏ {{ t(key="wiki.new_doc_btn", lang=lang) }}</a>
     {% endif %}
   </div>
 </div>
-{% if not can_edit and not user %}<p class="desc">문서를 작성하려면 <a href="/login">로그인</a>하세요.</p>{% endif %}
+{% if not can_edit and not user %}<p class="desc">{{ t(key="wiki.login_to_write", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}</p>{% endif %}
 
 {% if q %}
-<h2>"{{ q }}" 위키 검색 결과 {{ search_results | length }}건</h2>
+<h2>"{{ q }}"{{ t(key="wiki.search_results_suffix", lang=lang) }}{{ search_results | length }}{{ t(key="pager.total_suffix", lang=lang) }}</h2>
 <table class="list-table">
-  <thead><tr><th>문서</th><th>수정일</th></tr></thead>
+  <thead><tr><th>{{ t(key="search.doc", lang=lang) }}</th><th>{{ t(key="search.updated", lang=lang) }}</th></tr></thead>
   <tbody>
     {% if search_results | length == 0 %}
-    <tr><td colspan="2" class="empty">일치하는 위키 문서가 없습니다.{% if can_edit %} 위 '새 문서 제목'에 입력해 만들 수 있습니다.{% endif %}</td></tr>
+    <tr><td colspan="2" class="empty">{{ t(key="wiki.no_match", lang=lang) }}{% if can_edit %}{{ t(key="wiki.no_match_hint", lang=lang) }}{% endif %}</td></tr>
     {% endif %}
     {% for w in search_results %}
     <tr>
@@ -32,15 +32,15 @@
     {% endfor %}
   </tbody>
 </table>
-<p><a href="/wiki" class="btn btn-sm">← 위키 홈</a></p>
+<p><a href="/wiki" class="btn btn-sm">← {{ t(key="wiki.home", lang=lang) }}</a></p>
 {% else %}
 <div class="wiki-layout">
   <section class="wiki-recent">
-    <h2>최근 변경</h2>
+    <h2>{{ t(key="wiki.recent", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>문서</th><th>편집자</th><th>요약</th><th>시각</th></tr></thead>
+      <thead><tr><th>{{ t(key="search.doc", lang=lang) }}</th><th>{{ t(key="wiki.editor", lang=lang) }}</th><th>{{ t(key="wiki.summary", lang=lang) }}</th><th>{{ t(key="wiki.time", lang=lang) }}</th></tr></thead>
       <tbody>
-        {% if recent | length == 0 %}<tr><td colspan="4" class="empty">아직 편집 기록이 없습니다.</td></tr>{% endif %}
+        {% if recent | length == 0 %}<tr><td colspan="4" class="empty">{{ t(key="wiki.no_edits", lang=lang) }}</td></tr>{% endif %}
         {% for r in recent %}
         <tr>
           <td><a href="/wiki/{{ r.title }}">{{ r.title }}</a></td>
@@ -53,7 +53,7 @@
     </table>
   </section>
   <aside class="wiki-all">
-    <h2>전체 문서 ({{ titles | length }})</h2>
+    <h2>{{ t(key="wiki.all_docs", lang=lang) }} ({{ titles | length }})</h2>
     <ul class="wiki-page-list">
       {% for t in titles %}<li><a href="/wiki/{{ t }}">{{ t }}</a></li>{% endfor %}
     </ul>

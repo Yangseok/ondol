@@ -1,31 +1,31 @@
 {% extends "base.html" %}
-{% block title %}통합검색{% endblock title %}
+{% block title %}{{ t(key="search.title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>통합검색</h1>
+<h1>{{ t(key="search.title", lang=lang) }}</h1>
 <form method="get" action="/search" class="search-form" style="justify-content:flex-start">
-  <input type="text" name="q" value="{{ q }}" placeholder="전체 게시판에서 검색" style="width:320px">
-  <button type="submit" class="btn btn-primary">검색</button>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="search.ph", lang=lang) }}" style="width:320px">
+  <button type="submit" class="btn btn-primary">{{ t(key="common.search", lang=lang) }}</button>
 </form>
 
 {% if popular | length > 0 %}
-<p class="desc">인기검색어:
+<p class="desc">{{ t(key="search.popular", lang=lang) }}
   {% for k in popular %}<a href="/search?q={{ k.keyword }}" class="cat">{{ k.keyword }} ({{ k.cnt }})</a> {% endfor %}
 </p>
 {% endif %}
 
 {% if q %}
-<p class="desc">"{{ q }}" 검색 결과 — 게시판 {{ results | length }}건 · 위키 {{ wiki_results | length }}건</p>
+<p class="desc">"{{ q }}" {{ t(key="search.results", lang=lang) }} — {{ t(key="common.board", lang=lang) }} {{ results | length }}{{ t(key="pager.total_suffix", lang=lang) }} · {{ t(key="search.wiki", lang=lang) }} {{ wiki_results | length }}{{ t(key="pager.total_suffix", lang=lang) }}</p>
 
 {% if results | length == 0 and wiki_results | length == 0 %}
-<p class="empty">검색 결과가 없습니다.</p>
+<p class="empty">{{ t(key="search.no_results", lang=lang) }}</p>
 {% endif %}
 
 {% if results | length > 0 %}
-<h2>게시판</h2>
+<h2>{{ t(key="common.board", lang=lang) }}</h2>
 <table class="list-table">
   <thead>
-    <tr><th>게시판</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr>
+    <tr><th>{{ t(key="common.board", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th></tr>
   </thead>
   <tbody>
     {% for r in results %}
@@ -44,10 +44,10 @@
 {% endif %}
 
 {% if wiki_results | length > 0 %}
-<h2>📚 위키 문서</h2>
+<h2>📚 {{ t(key="search.wiki_docs", lang=lang) }}</h2>
 <table class="list-table">
   <thead>
-    <tr><th>문서</th><th>수정일</th></tr>
+    <tr><th>{{ t(key="search.doc", lang=lang) }}</th><th>{{ t(key="search.updated", lang=lang) }}</th></tr>
   </thead>
   <tbody>
     {% for w in wiki_results %}

@@ -5,17 +5,17 @@
 <div class="wiki-head">
   <h1>{{ title }} <span class="rev-badge">r{{ rev_id }}</span></h1>
   <div class="wiki-actions">
-    <a href="/wiki/{{ title }}/history" class="btn">← 역사</a>
-    <a href="/wiki/{{ title }}" class="btn">현재 문서</a>
+    <a href="/wiki/{{ title }}/history" class="btn">← {{ t(key="wiki.history_btn", lang=lang) }}</a>
+    <a href="/wiki/{{ title }}" class="btn">{{ t(key="wiki.current_doc", lang=lang) }}</a>
     {% if can_edit %}
     <form method="post" action="/wiki/{{ title }}/revert/{{ rev_id }}" class="inline"
-          onsubmit="return confirm('이 판으로 되돌리시겠습니까?');">
+          onsubmit="return confirm('{{ t(key="wiki.confirm_revert", lang=lang) }}');">
       {% include "partials/csrf.html" %}
-      <button type="submit" class="btn btn-primary">이 판으로 되돌리기</button>
+      <button type="submit" class="btn btn-primary">{{ t(key="wiki.revert_this", lang=lang) }}</button>
     </form>
     {% endif %}
   </div>
 </div>
-<p class="wiki-meta">이 판: {{ editor_name }} · {{ created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }} (과거 버전)</p>
+<p class="wiki-meta">{{ t(key="wiki.this_rev", lang=lang) }}: {{ editor_name }} · {{ created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }} {{ t(key="wiki.old_version", lang=lang) }}</p>
 <article class="wiki-content post-content">{{ content_html | safe }}</article>
 {% endblock content %}

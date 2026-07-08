@@ -1,20 +1,20 @@
 {% extends "admin/base.html" %}
-{% block title %}회원 관리{% endblock title %}
+{% block title %}{{ t(key="adm.members_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>회원 관리</h1>
+<h1>{{ t(key="adm.members_title", lang=lang) }}</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 {# 검색·페이지네이션은 htmx로 #members-region 만 부분 갱신 (D-076). 부분 응답도 이 파일을 공유 #}
 {% include "admin/_members_list.html" %}
 
-<h2>회원 등록</h2>
-<p class="desc">관리자가 직접 회원을 만듭니다. 이메일 인증 없이 즉시 활성화됩니다.</p>
+<h2>{{ t(key="adm.member_register", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.member_register_desc", lang=lang) }}</p>
 <form method="post" action="/admin/members" class="form">
   {% include "partials/csrf.html" %}
-  <label>아이디 (3자 이상 영문/숫자/_) <input type="text" name="username" required></label>
-  <label>비밀번호 (6자 이상) <input type="password" name="password" required></label>
-  <label>닉네임 <input type="text" name="nickname" required></label>
-  <label>이메일 (선택) <input type="email" name="email"></label>
-  <button type="submit" class="btn btn-primary">회원 등록</button>
+  <label>{{ t(key="adm.username_rule", lang=lang) }} <input type="text" name="username" required></label>
+  <label>{{ t(key="adm.password_rule", lang=lang) }} <input type="password" name="password" required></label>
+  <label>{{ t(key="auth.nickname", lang=lang) }} <input type="text" name="nickname" required></label>
+  <label>{{ t(key="auth.email_optional", lang=lang) }} <input type="email" name="email"></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.member_register", lang=lang) }}</button>
 </form>
 {% endblock content %}

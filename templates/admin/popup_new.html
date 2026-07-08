@@ -1,13 +1,13 @@
 {% extends "admin/base.html" %}
-{% block title %}새 팝업{% endblock title %}
+{% block title %}{{ t(key="adm.new_popup", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>새 팝업</h1>
-<p><a href="/admin/promo" class="btn btn-sm">← 목록으로</a></p>
+<h1>{{ t(key="adm.new_popup", lang=lang) }}</h1>
+<p><a href="/admin/promo" class="btn btn-sm">← {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
 
 <form method="post" action="/admin/promo/popup/new" class="form">
   {% include "partials/csrf.html" %}
-  <label>제목 <input type="text" name="title" required></label>
-  <label>내용 (HTML 가능) <textarea name="content" rows="4"></textarea></label>
-  <button type="submit" class="btn btn-primary">팝업 추가</button>
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="title" required></label>
+  <label>{{ t(key="adm.content_html", lang=lang) }} <textarea name="content" rows="4"></textarea></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.add_popup", lang=lang) }}</button>
 </form>
 {% endblock content %}

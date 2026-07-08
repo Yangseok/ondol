@@ -434,15 +434,20 @@ pub async fn shop_orders(
     struct View {
         #[serde(flatten)]
         row: Row,
-        status_label: &'static str,
+        status_label: String,
     }
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let views: Vec<View> = rows
         .drain(..)
-        .map(|r| View { status_label: crate::handlers::shop::status_label(&r.status), row: r })
+        .map(|r| View { status_label: crate::handlers::shop::status_label(&ui, &r.status), row: r })
         .collect();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("orders", &views);
-    ctx.insert("statuses", &crate::handlers::shop::STATUS_LABELS);
+    let statuses: Vec<(String, String)> = crate::handlers::shop::STATUS_IDS
+        .iter()
+        .map(|s| (s.to_string(), crate::handlers::shop::status_label(&ui, s)))
+        .collect();
+    ctx.insert("statuses", &statuses);
     ctx.insert("status_filter", &filter);
     ctx.insert("q", &q);
     ctx.insert("pager", &pager);

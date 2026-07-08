@@ -121,15 +121,13 @@ async fn save_attachments(
     Ok(())
 }
 
-pub(super) fn form_error_message(key: &str, max_upload_mb: usize) -> Option<String> {
-    match key {
-        "upload" => Some(format!("업로드에 실패했습니다. 첨부파일 총 용량이 {}MB를 넘지 않는지 확인하세요.", max_upload_mb)),
-        "captcha" => Some("자동등록 방지 답이 올바르지 않습니다. 다시 시도해 주세요.".to_string()),
-        "guest" => Some("비회원 글쓰기는 이름과 4자 이상의 비밀번호가 필요합니다.".to_string()),
-        "interval" => Some("도배 방지: 잠시 후 다시 작성해 주세요.".to_string()),
-        "banned" => Some("금지어가 포함되어 등록할 수 없습니다.".to_string()),
-        _ => None,
-    }
+/// `?error=`/`?cerror=` 키 → 사용자 안내 문구 (i18n 카탈로그 `post.err.*`, D-093)
+pub(super) fn form_error_message(lang: &str, key: &str, max_upload_mb: usize) -> Option<String> {
+    let catalog_key = match key {
+        "upload" | "captcha" | "guest" | "interval" | "banned" => format!("post.err.{key}"),
+        _ => return None,
+    };
+    Some(crate::i18n::translate(lang, &catalog_key).replace("{mb}", &max_upload_mb.to_string()))
 }
 
 pub async fn write_form(
@@ -169,7 +167,8 @@ pub async fn write_form(
             ctx.insert("reply_title", &format!("Re: {}", parent.title));
         }
     }
-    if let Some(msg) = params.error.as_deref().and_then(|k| form_error_message(k, state.config.max_upload_mb)) {
+    let ui = super::super::ui_lang(&state, &session).await;
+    if let Some(msg) = params.error.as_deref().and_then(|k| form_error_message(&ui, k, state.config.max_upload_mb)) {
         ctx.insert("error", &msg);
     }
     Ok(render(&state, "post_form.html", &ctx)?.into_response())

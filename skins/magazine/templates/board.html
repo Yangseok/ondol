@@ -21,12 +21,12 @@
     <article class="magazine-card">
       {% if p.cover_image %}<a href="/post/{{ p.id }}" class="magazine-thumb"><img src="{{ p.cover_image }}" alt=""></a>{% endif %}
       <h2><a href="/post/{{ p.id }}">{{ p.title }}</a></h2>
-      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · 조회 {{ p.hit }}</div>
+      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
     </article>
     {% endfor %}
-    {% if posts | length == 0 %}<p class="empty">글이 없습니다.</p>{% endif %}
+    {% if posts | length == 0 %}<p class="empty">{{ t(key="blog.no_posts", lang=lang) }}</p>{% endif %}
   </div>
 
-  {% if can_write %}<p><a href="/board/{{ board.slug }}/write" class="btn btn-primary">글쓰기</a></p>{% endif %}
+  {% if can_write %}<p><a href="/board/{{ board.slug }}/write" class="btn btn-primary">{{ t(key="common.write", lang=lang) }}</a></p>{% endif %}
 </section>
 {% endblock content %}

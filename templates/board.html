@@ -8,12 +8,12 @@
 
 <table class="list-table">
   <thead>
-    <tr><th class="num">번호</th><th>제목</th><th>글쓴이</th><th>작성일</th><th class="num">조회</th></tr>
+    <tr><th class="num">{{ t(key="common.no", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th><th class="num">{{ t(key="common.hits", lang=lang) }}</th></tr>
   </thead>
   <tbody>
     {% for p in notices %}
     <tr class="notice-row">
-      <td class="num"><span class="badge">공지</span></td>
+      <td class="num"><span class="badge">{{ t(key="board.notice", lang=lang) }}</span></td>
       <td>
         {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}" class="strong">{{ p.title }}</a>
         {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
@@ -24,7 +24,7 @@
     </tr>
     {% endfor %}
     {% if posts | length == 0 and notices | length == 0 %}
-    <tr><td colspan="5" class="empty">게시물이 없습니다.</td></tr>
+    <tr><td colspan="5" class="empty">{{ t(key="board.empty", lang=lang) }}</td></tr>
     {% endif %}
     {% for p in posts %}
     <tr>

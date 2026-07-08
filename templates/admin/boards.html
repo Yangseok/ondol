@@ -1,46 +1,46 @@
 {% extends "admin/base.html" %}
-{% block title %}게시판 관리{% endblock title %}
+{% block title %}{{ t(key="adm.boards_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>게시판 관리</h1>
+<h1>{{ t(key="adm.boards_title", lang=lang) }}</h1>
 
 <div id="admin-list">
 <form method="get" action="/admin/boards" class="admin-search"
       hx-get="/admin/boards" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="q" value="{{ q }}" placeholder="이름·주소(slug) 검색">
-  <button type="submit" class="btn">검색</button>
-  {% if q %}<a href="/admin/boards" class="btn btn-sm">초기화</a>{% endif %}
-  <a href="/admin/boards/new" class="btn btn-primary">+ 새 게시판 만들기</a>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_board_ph", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/boards" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/boards/new" class="btn btn-primary">+ {{ t(key="adm.new_board", lang=lang) }}</a>
 </form>
 
 <form method="post" action="/admin/boards/bulk-delete" id="board-bulk-del" style="margin:14px 0"
-      onsubmit="return confirm('선택한 게시판과 그 안의 모든 글·첨부파일·이미지가 삭제됩니다. 계속하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_bulk_board", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 
 <table class="list-table">
   <thead>
-    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=board-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>주소(slug)</th><th>이름</th><th>그룹</th><th>스킨</th><th>쓰기 레벨</th><th>부관리자</th><th class="num">글 수</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=board-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="adm.slug", lang=lang) }}</th><th>{{ t(key="common.name", lang=lang) }}</th><th>{{ t(key="common.group", lang=lang) }}</th><th>{{ t(key="adm.skin", lang=lang) }}</th><th>{{ t(key="adm.write_level", lang=lang) }}</th><th>{{ t(key="adm.sub_manager", lang=lang) }}</th><th class="num">{{ t(key="common.post_count", lang=lang) }}</th><th></th></tr>
   </thead>
   <tbody>
-    {% if boards | length == 0 %}<tr><td colspan="10" class="empty">{% if q %}검색 결과가 없습니다.{% else %}게시판이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if boards | length == 0 %}<tr><td colspan="10" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_boards", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for b in boards %}
     <tr>
-      <td><input type="checkbox" name="ids" value="{{ b.id }}" form="board-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ b.id }}" form="board-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ b.id }}</td>
       <td><a href="/board/{{ b.slug }}">{{ b.slug }}</a></td>
       <td>{{ b.name }}</td>
       <td>{% if b.group_name %}{{ b.group_name }}{% else %}-{% endif %}</td>
       <td>{{ b.skin }}</td>
       <td>{{ b.write_level | level_label }}</td>
-      <td>{% if b.manager_name %}{{ b.manager_name }}{% if b.manager_count > 1 %} 외 {{ b.manager_count - 1 }}명{% endif %}{% else %}-{% endif %}</td>
+      <td>{% if b.manager_name %}{{ b.manager_name }}{% if b.manager_count > 1 %}{{ t(key="shop.others_prefix", lang=lang) }}{{ b.manager_count - 1 }}{{ t(key="adm.people_suffix", lang=lang) }}{% endif %}{% else %}-{% endif %}</td>
       <td class="num">{{ b.post_count }}</td>
       <td class="actions">
-        <a href="/admin/boards/{{ b.id }}/edit" class="btn btn-sm">수정</a>
+        <a href="/admin/boards/{{ b.id }}/edit" class="btn btn-sm">{{ t(key="common.edit", lang=lang) }}</a>
         <form method="post" action="/admin/boards/{{ b.id }}/delete" class="inline"
-              onsubmit="return confirm('게시판과 모든 글이 삭제됩니다. 계속하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_board_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>

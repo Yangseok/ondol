@@ -160,10 +160,10 @@ pub async fn view(
     ctx.insert("site_url", &state.config.site_url);
     ctx.insert("can_lock", &can_manage_wiki(&user)); // 관리자는 잠금/해제 가능
     if params.error.as_deref() == Some("locked") {
-        ctx.insert("notice_error", "잠긴 문서는 관리자만 편집할 수 있습니다.");
+        ctx.insert("notice_error", &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.err.locked"));
     }
     if params.pending.is_some() {
-        ctx.insert("notice", "편집이 관리자 승인 대기로 접수되었습니다. 승인되면 반영됩니다.");
+        ctx.insert("notice", &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.msg.approval_queued"));
     }
 
     // SEO (D-041): OG/Twitter 공용 메타. 위키는 대표 이미지가 없어 image는 비움.
@@ -265,7 +265,7 @@ pub async fn edit_form(
     // 비관리자의 기존 문서 편집이 승인 대기로 가는 경우 안내
     ctx.insert("approval", &(exists && !can_manage_wiki(&user) && approval_required(&state).await?));
     if params.error.as_deref() == Some("banned") {
-        ctx.insert("error", "금지어가 포함되어 저장할 수 없습니다.");
+        ctx.insert("error", &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.err.banned"));
     }
     Ok(render(&state, "wiki/edit.html", &ctx)?.into_response())
 }
@@ -412,7 +412,7 @@ pub async fn create(
     let title = normalize_title(&form.title);
     // 'new'는 라우트 예약어라 문서 제목으로 쓸 수 없다
     if title.is_empty() || title.eq_ignore_ascii_case("new") {
-        return new_error(&state, &session, &user, &form, "제목을 입력해 주세요. ('new'는 사용할 수 없습니다)").await;
+        return new_error(&state, &session, &user, &form, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.err.title_reserved")).await;
     }
     // 이미 있으면 중복 생성 대신 그 문서 편집으로 안내
     let dup: Option<(i64,)> = sqlx::query_as("SELECT id FROM wiki_pages WHERE title = $1")
@@ -425,7 +425,7 @@ pub async fn create(
     let content = super::post::sanitize_html(form.content.trim());
     let banned = setting_value(&state, "banned_words", "").await?;
     if find_banned_word(&banned, &[&title, &content]).is_some() {
-        return new_error(&state, &session, &user, &form, "금지어가 포함되어 저장할 수 없습니다.").await;
+        return new_error(&state, &session, &user, &form, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.err.banned")).await;
     }
     let editor_name = user.as_ref().map(|u| u.nickname.clone()).unwrap_or_default();
     let request = SaveRequest {
@@ -438,7 +438,7 @@ pub async fn create(
     match service(&state).save(request).await? {
         Ok(_) => Ok(Redirect::to(&format!("/wiki/{}", urlencode(&title))).into_response()),
         Err(WikiError::EmptyContent) | Err(WikiError::EmptyTitle) => {
-            new_error(&state, &session, &user, &form, "제목과 내용을 입력해 주세요.").await
+            new_error(&state, &session, &user, &form, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.err.title_content")).await
         }
     }
 }

@@ -1,40 +1,40 @@
 {% extends "admin/base.html" %}
-{% block title %}FAQ 관리{% endblock title %}
+{% block title %}{{ t(key="adm.faqs_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>FAQ 관리</h1>
-<p class="desc">공개 페이지: <a href="/faq">/faq</a> — 메뉴 관리에서 연결할 수 있습니다.</p>
+<h1>{{ t(key="adm.faqs_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.faq_public", lang=lang) | replace(from="{link}", to='<a href="/faq">/faq</a>') | safe }}</p>
 
 <div id="admin-list">
 <form method="get" action="/admin/faqs" class="admin-search"
       hx-get="/admin/faqs" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
-  <button type="submit" class="btn">검색</button>
-  {% if q %}<a href="/admin/faqs" class="btn btn-sm">초기화</a>{% endif %}
-  <a href="/admin/faqs/new" class="btn btn-primary">+ 새 FAQ</a>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_question", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/faqs" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/faqs/new" class="btn btn-primary">+ {{ t(key="adm.new_faq", lang=lang) }}</a>
 </form>
 
 <form method="post" action="/admin/faqs/bulk-delete" id="faq-bulk-del" style="margin:14px 0"
-      onsubmit="return confirm('선택한 FAQ를 삭제하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_faq_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 
 <table class="list-table">
-  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=faq-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>질문</th><th class="num">순서</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=faq-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="adm.question", lang=lang) }}</th><th class="num">{{ t(key="adm.order", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if faqs | length == 0 %}<tr><td colspan="5" class="empty">{% if q %}검색 결과가 없습니다.{% else %}FAQ가 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if faqs | length == 0 %}<tr><td colspan="5" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_faqs", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for f in faqs %}
     <tr>
-      <td><input type="checkbox" name="ids" value="{{ f.id }}" form="faq-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ f.id }}" form="faq-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ f.id }}</td>
       <td>{{ f.question }}</td>
       <td class="num">{{ f.sort_order }}</td>
       <td class="actions">
-        <a href="/admin/faqs/{{ f.id }}/edit" class="btn btn-sm">수정</a>
+        <a href="/admin/faqs/{{ f.id }}/edit" class="btn btn-sm">{{ t(key="common.edit", lang=lang) }}</a>
         <form method="post" action="/admin/faqs/{{ f.id }}/delete" class="inline"
-              onsubmit="return confirm('삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>

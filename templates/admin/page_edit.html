@@ -1,21 +1,21 @@
 {% extends "admin/base.html" %}
-{% block title %}페이지 편집{% endblock title %}
+{% block title %}{{ t(key="adm.page_edit_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>페이지 편집 — /page/{{ page.slug }}</h1>
+<h1>{{ t(key="adm.page_edit_title", lang=lang) }} — /page/{{ page.slug }}</h1>
 
 <link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
 
 <form method="post" action="/admin/pages/{{ page.id }}/edit" class="form" id="page-form">
   {% include "partials/csrf.html" %}
-  <label>제목 <input type="text" name="title" required value="{{ page.title }}"></label>
-  <label>내용</label>
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="title" required value="{{ page.title }}"></label>
+  <label>{{ t(key="post.content_label", lang=lang) }}</label>
   <input type="hidden" name="content" id="content-field">
   <textarea id="content-src" style="display:none">{{ page.content }}</textarea>
   <div id="editor"></div>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">저장</button>
-    <a href="/admin/pages" class="btn">취소</a>
+    <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    <a href="/admin/pages" class="btn">{{ t(key="common.cancel", lang=lang) }}</a>
   </div>
 </form>
 

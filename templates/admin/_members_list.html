@@ -3,18 +3,18 @@
 <div id="admin-list">
   <form method="get" action="/admin/members" class="admin-search"
         hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-    <input type="text" name="q" value="{{ q }}" placeholder="아이디·닉네임·이메일 검색">
-    <button type="submit" class="btn">검색</button>
+    <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_member_ph", lang=lang) }}">
+    <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
     {% if q %}<a href="/admin/members" class="btn btn-sm"
-                 hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">초기화</a>{% endif %}
+                 hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
   </form>
 
   <table class="list-table">
     <thead>
-      <tr><th>ID</th><th>아이디</th><th>닉네임</th><th>이메일</th><th>가입일</th><th class="num">글</th><th class="num">포인트</th><th class="num">레벨</th><th>등급</th><th></th></tr>
+      <tr><th>ID</th><th>{{ t(key="auth.username", lang=lang) }}</th><th>{{ t(key="auth.nickname", lang=lang) }}</th><th>{{ t(key="common.email", lang=lang) }}</th><th>{{ t(key="adm.joined_at", lang=lang) }}</th><th class="num">{{ t(key="common.post_count", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th class="num">{{ t(key="adm.level", lang=lang) }}</th><th>{{ t(key="adm.grade", lang=lang) }}</th><th></th></tr>
     </thead>
     <tbody>
-      {% if members | length == 0 %}<tr><td colspan="10" class="empty">검색 결과가 없습니다.</td></tr>{% endif %}
+      {% if members | length == 0 %}<tr><td colspan="10" class="empty">{{ t(key="search.no_results", lang=lang) }}</td></tr>{% endif %}
       {% for m in members %}
       <tr>
         <td>{{ m.id }}</td>
@@ -24,21 +24,21 @@
         <td class="date">{{ m.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
         <td class="num">{{ m.post_count }}</td>
         <td class="num">{{ m.point }}</td>
-        <td>{% if m.is_admin %}관리자{% else %}{{ m.level | level_label }}{% endif %}</td>
-        <td>{% if m.is_admin %}<span class="badge">관리자</span>{% elif m.is_blocked %}<span class="badge" style="background:var(--c-danger)">차단</span>{% elif m.withdrawing %}<span class="badge" style="background:var(--c-muted)">탈퇴대기</span>{% elif m.is_dormant %}<span class="badge" style="background:var(--c-muted)">휴면</span>{% else %}일반{% endif %}</td>
+        <td>{% if m.is_admin %}{{ t(key="adm.badge_admin", lang=lang) }}{% else %}{{ m.level | level_label }}{% endif %}</td>
+        <td>{% if m.is_admin %}<span class="badge">{{ t(key="adm.badge_admin", lang=lang) }}</span>{% elif m.is_blocked %}<span class="badge" style="background:var(--c-danger)">{{ t(key="adm.badge_blocked", lang=lang) }}</span>{% elif m.withdrawing %}<span class="badge" style="background:var(--c-muted)">{{ t(key="adm.badge_withdrawing", lang=lang) }}</span>{% elif m.is_dormant %}<span class="badge" style="background:var(--c-muted)">{{ t(key="adm.badge_dormant", lang=lang) }}</span>{% else %}{{ t(key="adm.badge_normal", lang=lang) }}{% endif %}</td>
         <td class="actions">
-          <a href="/admin/members/{{ m.id }}" class="btn btn-sm">상세</a>
+          <a href="/admin/members/{{ m.id }}" class="btn btn-sm">{{ t(key="adm.detail", lang=lang) }}</a>
           {% if user.id != m.id %}
           <form method="post" action="/admin/members/{{ m.id }}/toggle-admin" class="inline">
             {% include "partials/csrf.html" %}
             <button type="submit" class="btn btn-sm">
-              {% if m.is_admin %}관리자 해제{% else %}관리자 지정{% endif %}
+              {% if m.is_admin %}{{ t(key="adm.unset_admin", lang=lang) }}{% else %}{{ t(key="adm.set_admin", lang=lang) }}{% endif %}
             </button>
           </form>
           <form method="post" action="/admin/members/{{ m.id }}/delete" class="inline"
-                onsubmit="return confirm('회원과 회원의 모든 글/댓글이 삭제됩니다. 계속하시겠습니까?');">
+                onsubmit="return confirm('{{ t(key="adm.force_withdraw_confirm", lang=lang) }}');">
             {% include "partials/csrf.html" %}
-            <button type="submit" class="btn btn-danger btn-sm">탈퇴</button>
+            <button type="submit" class="btn btn-danger btn-sm">{{ t(key="adm.withdraw_btn", lang=lang) }}</button>
           </form>
           {% endif %}
         </td>

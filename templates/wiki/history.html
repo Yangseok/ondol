@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}{{ title }} 역사{% endblock title %}
+{% block title %}{{ title }}{{ t(key="wiki.history_suffix", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <div class="wiki-head">
-  <h1>{{ title }} — 편집 역사</h1>
-  <div class="wiki-actions"><a href="/wiki/{{ title }}" class="btn">← 문서로</a></div>
+  <h1>{{ title }} — {{ t(key="wiki.history_heading", lang=lang) }}</h1>
+  <div class="wiki-actions"><a href="/wiki/{{ title }}" class="btn">← {{ t(key="wiki.to_doc", lang=lang) }}</a></div>
 </div>
 
 <table class="list-table">
   <thead>
-    <tr><th>판</th><th>편집자</th><th>요약</th><th>시각</th><th></th></tr>
+    <tr><th>{{ t(key="wiki.rev", lang=lang) }}</th><th>{{ t(key="wiki.editor", lang=lang) }}</th><th>{{ t(key="wiki.summary", lang=lang) }}</th><th>{{ t(key="wiki.time", lang=lang) }}</th><th></th></tr>
   </thead>
   <tbody>
-    {% if revisions | length == 0 %}<tr><td colspan="5" class="empty">기록이 없습니다.</td></tr>{% endif %}
+    {% if revisions | length == 0 %}<tr><td colspan="5" class="empty">{{ t(key="wiki.no_history", lang=lang) }}</td></tr>{% endif %}
     {% for r in revisions %}
     <tr>
       <td><a href="/wiki/{{ title }}/rev/{{ r.id }}">r{{ r.id }}</a></td>
@@ -20,12 +20,12 @@
       <td>{{ r.comment }}</td>
       <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
       <td>
-        <a href="/wiki/{{ title }}/rev/{{ r.id }}">보기</a>
+        <a href="/wiki/{{ title }}/rev/{{ r.id }}">{{ t(key="wiki.view", lang=lang) }}</a>
         {% if can_edit and not loop.first %}
         <form method="post" action="/wiki/{{ title }}/revert/{{ r.id }}" class="inline"
-              onsubmit="return confirm('이 판으로 되돌리시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="wiki.confirm_revert", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="link-btn">되돌리기</button>
+          <button type="submit" class="link-btn">{{ t(key="wiki.revert", lang=lang) }}</button>
         </form>
         {% endif %}
       </td>

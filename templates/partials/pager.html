@@ -1,11 +1,11 @@
 {# 관리자 목록 페이지네이션 (D-043/D-061). 호출 전 base_url(쿼리 끝이 'page=' 로 끝나는 문자열)을 set 한다. #}
 {% if pager.total_pages > 1 %}
 <nav class="pager">
-  {% if pager.has_prev %}<a class="btn btn-sm" href="{{ base_url }}1">« 처음</a>
-  <a class="btn btn-sm" href="{{ base_url }}{{ pager.prev }}">‹ 이전</a>{% endif %}
+  {% if pager.has_prev %}<a class="btn btn-sm" href="{{ base_url }}1">{{ t(key="pager.first", lang=lang) }}</a>
+  <a class="btn btn-sm" href="{{ base_url }}{{ pager.prev }}">{{ t(key="pager.prev", lang=lang) }}</a>{% endif %}
   {% for n in pager.pages %}{% if n == pager.page %}<span class="btn btn-sm page-num active">{{ n }}</span>{% else %}<a class="btn btn-sm page-num" href="{{ base_url }}{{ n }}">{{ n }}</a>{% endif %}{% endfor %}
-  {% if pager.has_next %}<a class="btn btn-sm" href="{{ base_url }}{{ pager.next }}">다음 ›</a>
-  <a class="btn btn-sm" href="{{ base_url }}{{ pager.total_pages }}">끝 »</a>{% endif %}
-  <span class="pager-info">{{ pager.page }} / {{ pager.total_pages }} 쪽 · 총 {{ pager.total }}건</span>
+  {% if pager.has_next %}<a class="btn btn-sm" href="{{ base_url }}{{ pager.next }}">{{ t(key="pager.next", lang=lang) }}</a>
+  <a class="btn btn-sm" href="{{ base_url }}{{ pager.total_pages }}">{{ t(key="pager.last", lang=lang) }}</a>{% endif %}
+  <span class="pager-info">{{ pager.page }} / {{ pager.total_pages }}{{ t(key="pager.pages_suffix", lang=lang) }} · {{ t(key="pager.total_prefix", lang=lang) }}{{ pager.total }}{{ t(key="pager.total_suffix", lang=lang) }}</span>
 </nav>
 {% endif %}

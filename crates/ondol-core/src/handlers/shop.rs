@@ -24,22 +24,19 @@ use crate::infrastructure::order_repository::SeaOrmOrderRepository;
 use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
 
-pub const STATUS_LABELS: [(&str, &str); 5] = [
-    ("pending", "입금대기"),
-    ("paid", "결제완료"),
-    ("shipping", "배송중"),
-    ("done", "배송완료"),
-    ("cancelled", "취소"),
-];
+/// 주문 상태 id — 표시명은 i18n 카탈로그 `shop.status.*` (D-093)
+pub const STATUS_IDS: [&str; 5] = ["pending", "paid", "shipping", "done", "cancelled"];
 
 const PER_PAGE: i64 = 20;
 
-pub fn status_label(status: &str) -> &'static str {
-    STATUS_LABELS
-        .iter()
-        .find(|(s, _)| *s == status)
-        .map(|(_, l)| *l)
-        .unwrap_or("알 수 없음")
+/// 주문 상태 표시명 (요청 언어로 번역, D-093)
+pub fn status_label(lang: &str, status: &str) -> String {
+    let key = if STATUS_IDS.contains(&status) {
+        format!("shop.status.{status}")
+    } else {
+        "shop.status.unknown".to_string()
+    };
+    crate::i18n::translate(lang, &key)
 }
 
 /// 장바구니 소유 키: 회원은 "u:{id}", 비회원은 세션 visitor_id 기반 "s:{uuid}"
@@ -296,10 +293,16 @@ pub async fn item(
     ctx.insert("can_review", &can_review);
     ctx.insert("cart_count", &cart_count(&state, &owner).await?);
     if params.error.as_deref() == Some("option") {
-        ctx.insert("error", "옵션을 선택해 주세요.");
+        ctx.insert(
+            "error",
+            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "shop.err.option"),
+        );
     }
     if params.msg.as_deref() == Some("review") {
-        ctx.insert("message", "후기가 등록되었습니다.");
+        ctx.insert(
+            "message",
+            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "shop.msg.review"),
+        );
     }
     // SEO (D-041): OG/Twitter 공용 메타 + Product/BreadcrumbList JSON-LD
     let site_url = &state.config.site_url;
@@ -475,7 +478,10 @@ pub async fn cart_page(
     ctx.insert("total", &(subtotal + ship_fee));
     ctx.insert("cart_count", &rows.iter().map(|r| r.qty).sum::<i64>());
     if params.error.as_deref() == Some("stock") {
-        ctx.insert("error", "재고가 부족한 상품이 있습니다. 수량을 조정해 주세요.");
+        ctx.insert(
+            "error",
+            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "shop.err.stock"),
+        );
     }
     Ok(render(&state, "shop/cart.html", &ctx)?.into_response())
 }
@@ -689,11 +695,12 @@ pub async fn my_orders(State(state): State<AppState>, session: Session) -> Resul
     struct OrderView {
         #[serde(flatten)]
         row: OrderRow,
-        status_label: &'static str,
+        status_label: String,
     }
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let views: Vec<OrderView> = rows
         .drain(..)
-        .map(|r| OrderView { status_label: status_label(&r.status), row: r })
+        .map(|r| OrderView { status_label: status_label(&ui, &r.status), row: r })
         .collect();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("orders", &views);
@@ -753,7 +760,7 @@ pub async fn order_view(
     .fetch_all(&state.pool)
     .await?;
     let bank = super::setting_value(&state, "shop_bank_account", "").await?;
-    let label = status_label(&order.status);
+    let label = status_label(&crate::handlers::ui_lang(&state, &session).await, &order.status);
     let can_cancel = order.status == "pending" && order.user_id == Some(user.id);
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("order", &order);

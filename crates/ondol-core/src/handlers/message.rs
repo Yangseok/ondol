@@ -86,17 +86,17 @@ pub async fn send(
 ) -> Result<Response> {
     let content = form.content.trim();
     if content.is_empty() {
-        return render_box(&state, &session, false, "내용을 입력해 주세요.", "").await;
+        return render_box(&state, &session, false, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "msg.err.empty"), "").await;
     }
     let receiver = users::Entity::find()
         .filter(users::Column::Username.eq(form.to.trim()))
         .one(&state.db)
         .await?;
     let Some(receiver) = receiver else {
-        return render_box(&state, &session, false, "받는 회원 아이디를 찾을 수 없습니다.", "").await;
+        return render_box(&state, &session, false, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "msg.err.no_user"), "").await;
     };
     if receiver.id == u.id {
-        return render_box(&state, &session, false, "자신에게는 쪽지를 보낼 수 없습니다.", "").await;
+        return render_box(&state, &session, false, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "msg.err.self"), "").await;
     }
     messages::ActiveModel {
         sender_id: Set(u.id),

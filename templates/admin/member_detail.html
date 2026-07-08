@@ -1,47 +1,47 @@
 {% extends "admin/base.html" %}
-{% block title %}회원 상세{% endblock title %}
+{% block title %}{{ t(key="adm.member_detail", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>회원 상세 — {{ member.username }}</h1>
+<h1>{{ t(key="adm.member_detail", lang=lang) }} — {{ member.username }}</h1>
   {% if message %}<p class="notice">{{ message }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <div class="profile-grid">
   <div>
-    <h2>정보 수정</h2>
+    <h2>{{ t(key="adm.edit_info", lang=lang) }}</h2>
     <form method="post" action="/admin/members/{{ member.id }}" class="form">
       {% include "partials/csrf.html" %}
-      <label>아이디 <input type="text" value="{{ member.username }}" disabled></label>
-      <label>가입일 <input type="text" value="{{ member.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}" disabled></label>
-      <label>마지막 로그인 <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}기록 없음{% endif %}" disabled></label>
-      <label>닉네임 <input type="text" name="nickname" required value="{{ member.nickname }}"></label>
-      <label>이메일 <input type="email" name="email" value="{{ member.email }}"></label>
-      <p class="desc">권한·순위(접근 등급)는 아래 <strong>그룹</strong>으로 관리합니다.</p>
+      <label>{{ t(key="auth.username", lang=lang) }} <input type="text" value="{{ member.username }}" disabled></label>
+      <label>{{ t(key="adm.joined_at", lang=lang) }} <input type="text" value="{{ member.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}" disabled></label>
+      <label>{{ t(key="adm.last_login", lang=lang) }} <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}{{ t(key="adm.no_record", lang=lang) }}{% endif %}" disabled></label>
+      <label>{{ t(key="auth.nickname", lang=lang) }} <input type="text" name="nickname" required value="{{ member.nickname }}"></label>
+      <label>{{ t(key="common.email", lang=lang) }} <input type="email" name="email" value="{{ member.email }}"></label>
+      <p class="desc">{{ t(key="adm.perm_note", lang=lang) }}</p>
       {% if user.id != member.id %}
       <label class="checkbox">
-        <input type="checkbox" name="is_admin" value="1" {% if member.is_admin %}checked{% endif %}> 관리자 권한
+        <input type="checkbox" name="is_admin" value="1" {% if member.is_admin %}checked{% endif %}> {{ t(key="adm.admin_perm", lang=lang) }}
       </label>
       <label class="checkbox">
-        <input type="checkbox" name="is_blocked" value="1" {% if member.is_blocked %}checked{% endif %}> 🚫 차단 (로그인/활동 불가)
+        <input type="checkbox" name="is_blocked" value="1" {% if member.is_blocked %}checked{% endif %}> 🚫 {{ t(key="adm.blocked", lang=lang) }}
       </label>
       {% endif %}
-      <button type="submit" class="btn btn-primary">저장</button>
+      <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
     </form>
 
-    <h2>그룹 / 권한</h2>
-    <p class="desc">그룹에 넣으면 그룹의 권한·순위가 적용됩니다(여러 그룹 가능). 권한 정의는 <a href="/admin/roles">그룹 관리</a>에서.</p>
+    <h2>{{ t(key="adm.groups_perms", lang=lang) }}</h2>
+    <p class="desc">{{ t(key="adm.groups_desc", lang=lang) | replace(from="{link}", to='<a href="/admin/roles">' ~ t(key="adm.roles_link", lang=lang) ~ '</a>') | safe }}</p>
     <form method="post" action="/admin/members/{{ member.id }}/groups" class="form">
       {% include "partials/csrf.html" %}
       <div class="cap-grid">
         {% for g in all_groups %}
-        <label class="checkbox"><input type="checkbox" name="groups" value="{{ g.id }}" {% if g.id in member_group_ids %}checked{% endif %}> {{ g.name }} <span class="date">(순위 {{ g.rank }})</span></label>
+        <label class="checkbox"><input type="checkbox" name="groups" value="{{ g.id }}" {% if g.id in member_group_ids %}checked{% endif %}> {{ g.name }} <span class="date">({{ t(key="adm.rank_prefix", lang=lang) }}{{ g.rank }})</span></label>
         {% endfor %}
       </div>
-      <button type="submit" class="btn btn-primary">그룹 저장</button>
+      <button type="submit" class="btn btn-primary">{{ t(key="adm.save_groups", lang=lang) }}</button>
     </form>
 
-    <h2>등업</h2>
+    <h2>{{ t(key="adm.promotion", lang=lang) }}</h2>
     {% if promo_progress %}
-    <p class="desc">다음 등급 <strong>{{ promo_progress.target_group }}</strong>까지</p>
+    <p class="desc">{{ t(key="adm.next_rank_to", lang=lang) | replace(from="{group}", to='<strong>' ~ promo_progress.target_group ~ '</strong>') | safe }}</p>
     <ul class="promo-progress">
       {% for c in promo_progress.conditions %}
       <li class="{% if c.met %}met{% endif %}">
@@ -51,36 +51,36 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="desc">적용할 상위 등업 규칙이 없습니다(최고 등급이거나 규칙 미설정).</p>
+    <p class="desc">{{ t(key="adm.no_promo_rule", lang=lang) }}</p>
     {% endif %}
     <form method="post" action="/admin/members/{{ member.id }}/promote" class="form inline-rule">
       {% include "partials/csrf.html" %}
       <select name="group_id" required>
         {% for g in all_groups %}{% if g.id not in member_group_ids %}
-        <option value="{{ g.id }}">{{ g.name }} (순위 {{ g.rank }})</option>
+        <option value="{{ g.id }}">{{ g.name }} ({{ t(key="adm.rank_prefix", lang=lang) }}{{ g.rank }})</option>
         {% endif %}{% endfor %}
       </select>
-      <button type="submit" class="btn btn-primary btn-sm">수동 등업</button>
+      <button type="submit" class="btn btn-primary btn-sm">{{ t(key="adm.manual_promote", lang=lang) }}</button>
     </form>
     {% if member_group_ids | length > 0 %}
     <form method="post" action="/admin/members/{{ member.id }}/demote" class="form inline-rule">
       {% include "partials/csrf.html" %}
       <select name="group_id" required>
         {% for g in all_groups %}{% if g.id in member_group_ids %}
-        <option value="{{ g.id }}">{{ g.name }} (순위 {{ g.rank }})</option>
+        <option value="{{ g.id }}">{{ g.name }} ({{ t(key="adm.rank_prefix", lang=lang) }}{{ g.rank }})</option>
         {% endif %}{% endfor %}
       </select>
-      <button type="submit" class="btn btn-danger btn-sm">등급 제거</button>
+      <button type="submit" class="btn btn-danger btn-sm">{{ t(key="adm.demote", lang=lang) }}</button>
     </form>
     {% endif %}
     {% if promo_history | length > 0 %}
     <table class="list-table" style="margin-top:12px">
-      <thead><tr><th>등업 이력</th><th>구분</th><th>일시</th></tr></thead>
+      <thead><tr><th>{{ t(key="adm.promo_history", lang=lang) }}</th><th>{{ t(key="adm.kind", lang=lang) }}</th><th>{{ t(key="profile.datetime", lang=lang) }}</th></tr></thead>
       <tbody>
         {% for h in promo_history %}
         <tr>
           <td>{{ h.note }} <span class="date">({{ h.group_name }})</span></td>
-          <td>{% if h.kind == "auto" %}자동{% elif h.kind == "manual" %}수동{% else %}강등{% endif %}</td>
+          <td>{% if h.kind == "auto" %}{{ t(key="adm.kind_auto", lang=lang) }}{% elif h.kind == "manual" %}{{ t(key="adm.kind_manual", lang=lang) }}{% else %}{{ t(key="adm.kind_demote", lang=lang) }}{% endif %}</td>
           <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
         </tr>
         {% endfor %}
@@ -88,44 +88,43 @@
     </table>
     {% endif %}
 
-    <h2>활동</h2>
-    <p>게시글 {{ member_posts }}개 · 댓글 {{ member_comments }}개</p>
+    <h2>{{ t(key="adm.activity", lang=lang) }}</h2>
+    <p>{{ t(key="adm.activity_line", lang=lang) | replace(from="{p}", to=member_posts ~ "") | replace(from="{c}", to=member_comments ~ "") }}</p>
 
     {% if user.id != member.id %}
-  <h2>계정 병합</h2>
-  <p class="muted">이 회원의 글·댓글·포인트·소셜 연결을 다른 계정으로 이관하고 <strong>이 계정은 삭제</strong>합니다.
-  소셜 로그인으로 중복 계정이 생긴 경우에 사용하세요. 되돌릴 수 없습니다.</p>
+  <h2>{{ t(key="adm.merge", lang=lang) }}</h2>
+  <p class="muted">{{ t(key="adm.merge_desc", lang=lang) }}</p>
   <form method="post" action="/admin/members/{{ member.id }}/merge" class="form"
-        onsubmit="return confirm('{{ member.username }} 계정을 입력한 계정으로 병합하고 삭제합니다. 되돌릴 수 없습니다. 계속할까요?')">
+        onsubmit="return confirm('{{ t(key=`adm.merge_confirm`, lang=lang) | replace(from=`{user}`, to=member.username) }}')">
     {% include "partials/csrf.html" %}
-    <label>존속(흡수) 계정 아이디 <input type="text" name="target" required placeholder="글·포인트를 받을 계정"></label>
-    <button type="submit" class="btn btn-danger">병합 실행</button>
+    <label>{{ t(key="adm.merge_target", lang=lang) }} <input type="text" name="target" required placeholder="{{ t(key="adm.merge_target_ph", lang=lang) }}"></label>
+    <button type="submit" class="btn btn-danger">{{ t(key="adm.merge_submit", lang=lang) }}</button>
   </form>
 
-    <h2>강제 탈퇴</h2>
+    <h2>{{ t(key="adm.force_withdraw", lang=lang) }}</h2>
     <form method="post" action="/admin/members/{{ member.id }}/delete"
-          onsubmit="return confirm('회원과 회원의 모든 글/댓글이 삭제됩니다. 계속하시겠습니까?');">
+          onsubmit="return confirm('{{ t(key="adm.force_withdraw_confirm", lang=lang) }}');">
       {% include "partials/csrf.html" %}
-      <button type="submit" class="btn btn-danger">강제 탈퇴 처리</button>
+      <button type="submit" class="btn btn-danger">{{ t(key="adm.force_withdraw_submit", lang=lang) }}</button>
     </form>
     {% endif %}
   </div>
 
   <div>
-    <h2>포인트: {{ member.point }}점</h2>
+    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ member.point }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
     <form method="post" action="/admin/members/{{ member.id }}/point" class="form">
       {% include "partials/csrf.html" %}
-      <label>지급/차감 (음수면 차감) <input type="number" name="amount" required value="0"></label>
-      <label>사유 <input type="text" name="reason" placeholder="예: 이벤트 보상"></label>
-      <button type="submit" class="btn btn-primary">적용</button>
+      <label>{{ t(key="adm.point_adjust", lang=lang) }} <input type="number" name="amount" required value="0"></label>
+      <label>{{ t(key="adm.reason", lang=lang) }} <input type="text" name="reason" placeholder="{{ t(key="adm.reason_ph", lang=lang) }}"></label>
+      <button type="submit" class="btn btn-primary">{{ t(key="adm.apply", lang=lang) }}</button>
     </form>
 
-    <h3>포인트 내역 (최근 30건)</h3>
+    <h3>{{ t(key="adm.point_history_30", lang=lang) }}</h3>
     <table class="list-table">
-      <thead><tr><th>내역</th><th class="num">포인트</th><th>일시</th></tr></thead>
+      <thead><tr><th>{{ t(key="profile.history", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th>{{ t(key="profile.datetime", lang=lang) }}</th></tr></thead>
       <tbody>
         {% if point_history | length == 0 %}
-        <tr><td colspan="3" class="empty">내역이 없습니다.</td></tr>
+        <tr><td colspan="3" class="empty">{{ t(key="adm.no_entries", lang=lang) }}</td></tr>
         {% endif %}
         {% for h in point_history %}
         <tr>

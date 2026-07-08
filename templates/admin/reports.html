@@ -1,48 +1,48 @@
 {% extends "admin/base.html" %}
-{% block title %}신고 관리{% endblock title %}
+{% block title %}{{ t(key="adm.reports_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>신고 관리</h1>
+<h1>{{ t(key="adm.reports_title", lang=lang) }}</h1>
 <div id="admin-list">
 
 <form method="post" action="/admin/reports/bulk-delete" id="report-bulk-del" style="margin:14px 0"
-      onsubmit="return confirm('선택한 신고 기록을 삭제하시겠습니까? (대상 글/댓글은 보존됩니다)');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_report_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 
 <table class="list-table">
   <thead>
-    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=report-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>유형</th><th>대상</th><th>사유</th><th>신고자</th><th>일시</th><th>상태</th><th></th></tr>
+    <tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=report-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="adm.type", lang=lang) }}</th><th>{{ t(key="adm.target", lang=lang) }}</th><th>{{ t(key="adm.reason", lang=lang) }}</th><th>{{ t(key="adm.reporter", lang=lang) }}</th><th>{{ t(key="profile.datetime", lang=lang) }}</th><th>{{ t(key="shop.status", lang=lang) }}</th><th></th></tr>
   </thead>
   <tbody>
     {% if reports | length == 0 %}
-    <tr><td colspan="9" class="empty">신고가 없습니다.</td></tr>
+    <tr><td colspan="9" class="empty">{{ t(key="adm.no_reports", lang=lang) }}</td></tr>
     {% endif %}
     {% for r in reports %}
     <tr {% if r.resolved %}style="opacity:.55"{% endif %}>
-      <td><input type="checkbox" name="ids" value="{{ r.id }}" form="report-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ r.id }}" form="report-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ r.id }}</td>
-      <td>{% if r.post_id %}게시글{% else %}댓글{% endif %}</td>
+      <td>{% if r.post_id %}{{ t(key="adm.type_post", lang=lang) }}{% else %}{{ t(key="adm.type_comment", lang=lang) }}{% endif %}</td>
       <td>
         {% if r.target_post_id %}
         <a href="/post/{{ r.target_post_id }}{% if r.comment_id %}#comment-{{ r.comment_id }}{% endif %}">{{ r.summary }}</a>
-        {% else %}(삭제됨){% endif %}
+        {% else %}{{ t(key="adm.deleted_paren", lang=lang) }}{% endif %}
       </td>
       <td>{{ r.reason }}</td>
       <td>{{ r.reporter }}</td>
       <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
-      <td>{% if r.resolved %}처리됨{% else %}<span class="badge">대기</span>{% endif %}</td>
+      <td>{% if r.resolved %}{{ t(key="adm.resolved", lang=lang) }}{% else %}<span class="badge">{{ t(key="adm.pending_badge", lang=lang) }}</span>{% endif %}</td>
       <td class="actions">
         {% if not r.resolved %}
         <form method="post" action="/admin/reports/{{ r.id }}/resolve" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">처리 완료</button>
+          <button type="submit" class="btn btn-sm">{{ t(key="adm.resolve", lang=lang) }}</button>
         </form>
         {% endif %}
         <form method="post" action="/admin/reports/{{ r.id }}/delete" class="inline"
-              onsubmit="return confirm('이 신고 기록을 삭제하시겠습니까? (대상 글/댓글은 보존됩니다)');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_report_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
@@ -52,5 +52,5 @@
 {% set base_url = "/admin/reports?page=" %}
 {% include "partials/pager_admin.html" %}
 </div>
-<p class="desc">대상 글/댓글의 삭제는 해당 글에서 직접 처리하세요. "처리 완료"는 신고 건을 닫기만 합니다.</p>
+<p class="desc">{{ t(key="adm.reports_note", lang=lang) }}</p>
 {% endblock content %}

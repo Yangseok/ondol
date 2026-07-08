@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}{% endblock title %}
+{% block title %}{% if mode == "edit" %}{{ t(key="post.form_edit", lang=lang) }}{% else %}{{ t(key="common.write", lang=lang) }}{% endif %}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>{{ board.name }} - {% if mode == "edit" %}글 수정{% else %}글쓰기{% endif %}</h1>
+<h1>{{ board.name }} - {% if mode == "edit" %}{{ t(key="post.form_edit", lang=lang) }}{% else %}{{ t(key="common.write", lang=lang) }}{% endif %}</h1>
 
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
@@ -15,9 +15,9 @@
       class="form" id="post-form">
   {% if categories | length > 0 %}
   <label>
-    카테고리
+    {{ t(key="post.category", lang=lang) }}
     <select name="category">
-      <option value="">선택 안함</option>
+      <option value="">{{ t(key="post.category_none", lang=lang) }}</option>
       {% for c in categories %}
       <option value="{{ c }}" {% if post and post.category == c %}selected{% endif %}>{{ c }}</option>
       {% endfor %}
@@ -25,77 +25,77 @@
   </label>
   {% endif %}
   {% if board.skin == "blog" %}
-  <label>요약 (비우면 본문에서 자동 발췌)
+  <label>{{ t(key="post.summary_label", lang=lang) }}
     <textarea name="summary" rows="2" maxlength="300">{% if post %}{{ post.summary }}{% endif %}</textarea>
   </label>
-  <label>대표 이미지 URL (비우면 본문 첫 이미지 사용)
+  <label>{{ t(key="post.cover_label", lang=lang) }}
     <input type="text" name="cover_image" value="{% if post %}{{ post.cover_image }}{% endif %}" placeholder="/uploads/editor/...">
   </label>
-  <label>태그 (쉼표로 구분, 최대 10개)
-    <input type="text" name="tags" value="{{ tags_str | default(value='') }}" placeholder="rust, 웹, 백엔드">
+  <label>{{ t(key="post.tags_label", lang=lang) }}
+    <input type="text" name="tags" value="{{ tags_str | default(value='') }}" placeholder="{{ t(key="post.tags_ph", lang=lang) }}">
   </label>
   {% endif %}
   {% if not user %}
   <div class="level-grid">
-    <label>이름 <input type="text" name="guest_name" required maxlength="20"></label>
-    <label>비밀번호 (글 삭제용, 4자 이상) <input type="password" name="guest_password" required minlength="4"></label>
+    <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="guest_name" required maxlength="20"></label>
+    <label>{{ t(key="post.guest_pw_label", lang=lang) }} <input type="password" name="guest_password" required minlength="4"></label>
     {% include "partials/captcha.html" %}
   </div>
   {% endif %}
   {% if reply_to %}
   <input type="hidden" name="reply_to" value="{{ reply_to }}">
-  <p class="desc">↳ 답변글을 작성합니다.</p>
+  <p class="desc">↳ {{ t(key="post.reply_note", lang=lang) }}</p>
   {% endif %}
   <label>
-    제목
+    {{ t(key="common.title", lang=lang) }}
     <input type="text" name="title" required maxlength="200"
            value="{% if post %}{{ post.title }}{% elif reply_title %}{{ reply_title }}{% endif %}">
   </label>
-  <label>내용</label>
+  <label>{{ t(key="post.content_label", lang=lang) }}</label>
   {% if ai_enabled %}
   <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]">
-    <button type="button" class="btn btn-sm ai-open">✨ AI 글쓰기</button>
+    <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
   </div>
   {% endif %}
   <input type="hidden" name="content" id="content-field">
   <textarea id="content-src" style="display:none">{% if post %}{{ post.content }}{% endif %}</textarea>
   <div id="editor"></div>
   <label class="file-label">
-    첨부파일 (여러 개 선택 가능)
+    {{ t(key="post.attach_label", lang=lang) }}
     <input type="file" name="files" multiple>
   </label>
   <div class="form-checks">
     <label class="checkbox">
       <input type="checkbox" name="is_secret" value="1" {% if post and post.is_secret %}checked{% endif %}>
-      🔒 비밀글 (작성자와 관리자만 열람)
+      🔒 {{ t(key="post.secret_label", lang=lang) }}
     </label>
     {% if can_notice %}
     <label class="checkbox">
       <input type="checkbox" name="is_notice" value="1" {% if post and post.is_notice %}checked{% endif %}>
-      📌 공지로 고정 (목록 상단)
+      📌 {{ t(key="post.notice_label", lang=lang) }}
     </label>
     {% endif %}
   </div>
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">{% if mode == "edit" and post and not post.is_draft %}수정하기{% else %}등록하기{% endif %}</button>
+    <button type="submit" class="btn btn-primary">{% if mode == "edit" and post and not post.is_draft %}{{ t(key="post.submit_edit", lang=lang) }}{% else %}{{ t(key="post.submit", lang=lang) }}{% endif %}</button>
     {% if user %}
-    <button type="submit" name="save_draft" value="1" class="btn">임시저장</button>
+    <button type="submit" name="save_draft" value="1" class="btn">{{ t(key="post.save_draft", lang=lang) }}</button>
     {% endif %}
-    <a href="{% if mode == 'edit' %}/post/{{ post.id }}{% else %}/board/{{ board.slug }}{% endif %}" class="btn">취소</a>
+    <a href="{% if mode == 'edit' %}/post/{{ post.id }}{% else %}/board/{{ board.slug }}{% endif %}" class="btn">{{ t(key="common.cancel", lang=lang) }}</a>
   </div>
 </form>
 
 {% if mode == "edit" and attachments | length > 0 %}
 <div class="attachments">
-  <strong>기존 첨부파일</strong>
+  <strong>{{ t(key="post.existing_attachments", lang=lang) }}</strong>
   <ul>
     {% for a in attachments %}
     <li>
       <a href="/attachment/{{ a.id }}">{{ a.filename }}</a>
       <form method="post" action="/attachment/{{ a.id }}/delete" class="inline"
-            onsubmit="return confirm('첨부파일을 삭제하시겠습니까?');">
+            onsubmit="return confirm('{{ t(key="post.confirm_delete_attachment", lang=lang) }}');">
         {% include "partials/csrf.html" %}
-        <button type="submit" class="link-btn">삭제</button>
+        <button type="submit" class="link-btn">{{ t(key="common.delete", lang=lang) }}</button>
       </form>
     </li>
     {% endfor %}
@@ -109,7 +109,7 @@
   // 실패하거나 비회원이면 기존 base64 방식으로 폴백한다
   function base64Fallback(blob, callback) {
     const reader = new FileReader();
-    reader.onload = () => callback(reader.result, '이미지');
+    reader.onload = () => callback(reader.result, '{{ t(key="post.image_name", lang=lang) }}');
     reader.readAsDataURL(blob);
   }
   const editor = new toastui.Editor({
@@ -126,7 +126,7 @@
         fd.append('image', blob, blob.name || 'image.png');
         fetch('/upload/editor-image?csrf_token={{ csrf_token }}&board={{ board.slug }}', { method: 'POST', body: fd })
           .then(r => r.ok ? r.json() : Promise.reject(r))
-          .then(j => callback(j.url, blob.name || '이미지'))
+          .then(j => callback(j.url, blob.name || '{{ t(key="post.image_name", lang=lang) }}'))
           .catch(() => base64Fallback(blob, callback));
         {% else %}
         base64Fallback(blob, callback);

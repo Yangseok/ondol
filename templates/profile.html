@@ -1,73 +1,73 @@
 {% extends "base.html" %}
-{% block title %}내 정보{% endblock title %}
+{% block title %}{{ t(key="nav.mypage", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>내 정보</h1>
+<h1>{{ t(key="nav.mypage", lang=lang) }}</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="success">{{ message }}</p>{% endif %}
 
 <div class="profile-grid">
   <div>
-    <h2>프로필 이미지</h2>
+    <h2>{{ t(key="profile.avatar", lang=lang) }}</h2>
     <div class="avatar-row">
-      {% if me.avatar %}<img class="avatar-lg" src="/uploads/{{ me.avatar }}" alt="">{% else %}<span class="no-thumb">없음</span>{% endif %}
+      {% if me.avatar %}<img class="avatar-lg" src="/uploads/{{ me.avatar }}" alt="">{% else %}<span class="no-thumb">{{ t(key="common.none", lang=lang) }}</span>{% endif %}
       <form method="post" action="/profile/avatar?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="inline">
         {# 파일 선택 즉시 업로드 — 아래 "수정하기"와는 별개 폼이므로 선택만 하고 두면 반영되지 않는 혼동 방지 #}
         <input type="file" name="avatar" accept="image/*" required onchange="this.form.submit()">
-        <button type="submit" class="btn btn-sm">업로드</button>
-        <p class="desc" style="margin:4px 0 0">이미지를 선택하면 바로 업로드됩니다 (8MB 이하)</p>
+        <button type="submit" class="btn btn-sm">{{ t(key="common.upload", lang=lang) }}</button>
+        <p class="desc" style="margin:4px 0 0">{{ t(key="profile.avatar_desc", lang=lang) }}</p>
       </form>
     </div>
 
-    <h2>회원 정보 수정</h2>
+    <h2>{{ t(key="profile.edit_info", lang=lang) }}</h2>
     <form method="post" action="/profile" class="form">
       {% include "partials/csrf.html" %}
-      <label>아이디 <input type="text" value="{{ me.username }}" disabled></label>
-      <label>닉네임 <input type="text" name="nickname" required value="{{ me.nickname }}"></label>
-      <label>이메일 <input type="email" name="email" value="{{ me.email }}"></label>
-      <label>새 비밀번호 (변경 시에만 입력) <input type="password" name="new_password"></label>
-      <label>새 비밀번호 확인 <input type="password" name="new_password2"></label>
-      <label>현재 비밀번호 (필수) <input type="password" name="current_password" required></label>
-      <button type="submit" class="btn btn-primary">수정하기</button>
+      <label>{{ t(key="auth.username", lang=lang) }} <input type="text" value="{{ me.username }}" disabled></label>
+      <label>{{ t(key="auth.nickname", lang=lang) }} <input type="text" name="nickname" required value="{{ me.nickname }}"></label>
+      <label>{{ t(key="common.email", lang=lang) }} <input type="email" name="email" value="{{ me.email }}"></label>
+      <label>{{ t(key="profile.new_pw", lang=lang) }} <input type="password" name="new_password"></label>
+      <label>{{ t(key="profile.new_pw2", lang=lang) }} <input type="password" name="new_password2"></label>
+      <label>{{ t(key="profile.current_pw", lang=lang) }} <input type="password" name="current_password" required></label>
+      <button type="submit" class="btn btn-primary">{{ t(key="post.submit_edit", lang=lang) }}</button>
     </form>
 
-    <h2>소셜 로그인 연결</h2>
+    <h2>{{ t(key="profile.social", lang=lang) }}</h2>
     {# D-087 #3: 연결된 소셜 계정 목록 + 해제, 설정된 제공자 중 미연결은 연결 버튼 #}
     {% if social_identities | length > 0 %}
     <ul class="social-identities">
       {% for i in social_identities %}
       <li>
-        <strong>{{ i.label }}</strong>
+        <strong>{{ t(key="social." ~ i.provider, lang=lang) }}</strong>
         {% if i.email %}<span class="date">{{ i.email }}</span>{% endif %}
-        <span class="date">{{ i.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} 연결</span>
+        <span class="date">{{ i.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}{{ t(key="profile.linked_at_suffix", lang=lang) }}</span>
         <form method="post" action="/auth/{{ i.provider }}/unlink" class="inline"
-              onsubmit="return confirm('{{ i.label }} 연결을 해제할까요? 해제 후에는 이 소셜 계정으로 로그인할 수 없습니다.')">
+              onsubmit="return confirm('{{ t(key=`profile.confirm_unlink`, lang=lang) | replace(from=`{label}`, to=t(key=`social.` ~ i.provider, lang=lang)) }}')">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">해제</button>
+          <button type="submit" class="btn btn-sm">{{ t(key="profile.unlink", lang=lang) }}</button>
         </form>
       </li>
       {% endfor %}
     </ul>
     {% else %}
-    <p class="muted">연결된 소셜 계정이 없습니다.</p>
+    <p class="muted">{{ t(key="profile.no_social", lang=lang) }}</p>
     {% endif %}
     {% for p in social_linkable %}
-    <a class="btn social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ p.1 }} 연결하기</a>
+    <a class="btn social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ t(key="profile.link_social", lang=lang) | replace(from="{name}", to=t(key="social." ~ p.0, lang=lang)) }}</a>
     {% endfor %}
 
-    <h2>회원 탈퇴</h2>
+    <h2>{{ t(key="profile.withdraw", lang=lang) }}</h2>
     <form method="post" action="/profile/delete" class="form"
-          onsubmit="return confirm('탈퇴하면 작성한 글/댓글이 모두 삭제되며 되돌릴 수 없습니다. 계속하시겠습니까?');">
+          onsubmit="return confirm('{{ t(key="profile.confirm_withdraw", lang=lang) }}');">
       {% include "partials/csrf.html" %}
-      <label>비밀번호 확인 <input type="password" name="password" required></label>
-      <button type="submit" class="btn btn-danger">탈퇴하기</button>
+      <label>{{ t(key="auth.password_confirm", lang=lang) }} <input type="password" name="password" required></label>
+      <button type="submit" class="btn btn-danger">{{ t(key="profile.withdraw_submit", lang=lang) }}</button>
     </form>
   </div>
 
   <div>
-    <p><a href="/scraps" class="btn">★ 내 스크랩 보기</a> <a href="/messages" class="btn">✉ 쪽지함</a> <a href="/drafts" class="btn">📝 임시저장 글</a> <a href="/inquiry" class="btn">💬 1:1 문의</a> <a href="/developer/apps" class="btn">🔑 API 앱(개발자)</a></p>
+    <p><a href="/scraps" class="btn">★ {{ t(key="profile.my_scraps", lang=lang) }}</a> <a href="/messages" class="btn">✉ {{ t(key="msg.box", lang=lang) }}</a> <a href="/drafts" class="btn">📝 {{ t(key="drafts.title", lang=lang) }}</a> <a href="/inquiry" class="btn">💬 1:1 문의</a> <a href="/developer/apps" class="btn">🔑 {{ t(key="profile.api_apps", lang=lang) }}</a></p>
     {% if promo_progress %}
-    <h2>다음 등급까지 — {{ promo_progress.target_group }}</h2>
+    <h2>{{ t(key="profile.promo_next", lang=lang) }} — {{ promo_progress.target_group }}</h2>
     <ul class="promo-progress">
       {% for c in promo_progress.conditions %}
       <li class="{% if c.met %}met{% endif %}">
@@ -76,16 +76,16 @@
       {% endfor %}
     </ul>
     {% if promo_progress.all_met %}
-    <p class="desc">모든 조건을 충족했습니다. 곧 등업되거나 관리자 승인을 기다리는 중입니다.</p>
+    <p class="desc">{{ t(key="profile.promo_all_met", lang=lang) }}</p>
     {% endif %}
     {% endif %}
 
-    <h2>포인트: {{ me.point }}점</h2>
+    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ me.point }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
     <table class="list-table">
-      <thead><tr><th>내역</th><th class="num">포인트</th><th>일시</th></tr></thead>
+      <thead><tr><th>{{ t(key="profile.history", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th>{{ t(key="profile.datetime", lang=lang) }}</th></tr></thead>
       <tbody>
         {% if point_history | length == 0 %}
-        <tr><td colspan="3" class="empty">포인트 내역이 없습니다.</td></tr>
+        <tr><td colspan="3" class="empty">{{ t(key="profile.no_history", lang=lang) }}</td></tr>
         {% endif %}
         {% for h in point_history %}
         <tr>

@@ -1,45 +1,45 @@
 {% extends "admin/base.html" %}
-{% block title %}설문조사 관리{% endblock title %}
+{% block title %}{{ t(key="adm.polls_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>설문조사 관리</h1>
-<p class="desc">활성 설문 중 가장 최근 것이 홈에 표시됩니다.</p>
+<h1>{{ t(key="adm.polls_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.polls_desc", lang=lang) }}</p>
 
 <div id="admin-list">
 <form method="get" action="/admin/polls" class="admin-search"
       hx-get="/admin/polls" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="q" value="{{ q }}" placeholder="질문 검색">
-  <button type="submit" class="btn">검색</button>
-  {% if q %}<a href="/admin/polls" class="btn btn-sm">초기화</a>{% endif %}
-  <a href="/admin/polls/new" class="btn btn-primary">+ 새 설문 만들기</a>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_question", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/polls" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/polls/new" class="btn btn-primary">+ {{ t(key="adm.new_poll", lang=lang) }}</a>
 </form>
 
 <form method="post" action="/admin/polls/bulk-delete" id="poll-bulk-del" style="margin:14px 0"
-      onsubmit="return confirm('선택한 설문과 투표 기록이 삭제됩니다. 계속하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_poll_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 
 <table class="list-table">
-  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=poll-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>질문</th><th class="num">총 투표</th><th>상태</th><th>생성일</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=poll-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="adm.question", lang=lang) }}</th><th class="num">{{ t(key="adm.total_votes", lang=lang) }}</th><th>{{ t(key="shop.status", lang=lang) }}</th><th>{{ t(key="adm.created_at", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if polls | length == 0 %}<tr><td colspan="7" class="empty">{% if q %}검색 결과가 없습니다.{% else %}설문이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if polls | length == 0 %}<tr><td colspan="7" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_polls", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for p in polls %}
     <tr>
-      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="poll-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="poll-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ p.id }}</td>
       <td>{{ p.question }}</td>
       <td class="num">{{ p.total_votes }}</td>
-      <td>{% if p.is_active %}<span class="badge">활성</span>{% else %}중지{% endif %}</td>
+      <td>{% if p.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}</td>
       <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
       <td class="actions">
         <form method="post" action="/admin/polls/{{ p.id }}/toggle" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">{% if p.is_active %}중지{% else %}활성화{% endif %}</button>
+          <button type="submit" class="btn btn-sm">{% if p.is_active %}{{ t(key="adm.inactive", lang=lang) }}{% else %}{{ t(key="adm.activate", lang=lang) }}{% endif %}</button>
         </form>
         <form method="post" action="/admin/polls/{{ p.id }}/delete" class="inline"
-              onsubmit="return confirm('설문과 투표 기록이 삭제됩니다.');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_poll_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>

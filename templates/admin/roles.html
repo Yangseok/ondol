@@ -1,12 +1,10 @@
 {% extends "admin/base.html" %}
-{% block title %}그룹/권한 관리{% endblock title %}
+{% block title %}{{ t(key="adm.roles_title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>그룹 / 권한 관리</h1>
+<h1>{{ t(key="adm.roles_heading", lang=lang) }}</h1>
 <p class="desc">
-  회원은 <strong>그룹</strong>에 속하고, 권한은 그룹에 줍니다. 권한은 서로 배타적이라
-  "상점만 관리"처럼 직무별로 정확히 임명할 수 있습니다(침범 없음). 콘텐츠 접근은 <strong>순위</strong>로
-  계단식("회원 이상")이 적용됩니다. 회원을 그룹에 넣는 것은 회원 상세 화면에서 합니다.
+  {{ t(key="adm.roles_desc", lang=lang) }}
 </p>
 
 {% for g in groups %}
@@ -14,8 +12,8 @@
   {% include "partials/csrf.html" %}
   <div class="role-head">
     <input type="text" name="name" value="{{ g.name }}" {% if g.is_system %}readonly{% endif %}>
-    <label>순위 <input type="number" name="rank" min="1" max="10" value="{{ g.rank }}" style="width:70px"></label>
-    <span class="date">회원 {{ g.member_count }}명{% if g.is_system %} · 시스템 그룹{% endif %}</span>
+    <label>{{ t(key="adm.rank_prefix", lang=lang) }}<input type="number" name="rank" min="1" max="10" value="{{ g.rank }}" style="width:70px"></label>
+    <span class="date">{{ t(key="adm.members_count", lang=lang) | replace(from="{n}", to=g.member_count ~ "") }}{% if g.is_system %} · {{ t(key="adm.system_group", lang=lang) }}{% endif %}</span>
   </div>
   <div class="cap-grid">
     {% for c in all_caps %}
@@ -23,27 +21,27 @@
     {% endfor %}
   </div>
   <div class="role-actions">
-    <button type="submit" class="btn btn-primary btn-sm">저장</button>
+    <button type="submit" class="btn btn-primary btn-sm">{{ t(key="common.save", lang=lang) }}</button>
     {% if not g.is_system %}
     <button type="submit" formaction="/admin/roles/{{ g.id }}/delete" class="btn btn-danger btn-sm"
-            formnovalidate onclick="return confirm('그룹을 삭제할까요? 소속 회원의 배정도 해제됩니다.');">삭제</button>
+            formnovalidate onclick="return confirm('{{ t(key="adm.confirm_role_delete", lang=lang) }}');">{{ t(key="common.delete", lang=lang) }}</button>
     {% endif %}
   </div>
 </form>
 {% endfor %}
 
-<h2 style="margin-top:24px">새 그룹 만들기</h2>
+<h2 style="margin-top:24px">{{ t(key="adm.new_group", lang=lang) }}</h2>
 <form method="post" action="/admin/roles" class="role-card">
   {% include "partials/csrf.html" %}
   <div class="role-head">
-    <input type="text" name="name" placeholder="그룹 이름 (예: 상점팀)" required>
-    <label>순위 <input type="number" name="rank" min="1" max="10" value="2" style="width:70px"></label>
+    <input type="text" name="name" placeholder="{{ t(key="adm.group_name_ph", lang=lang) }}" required>
+    <label>{{ t(key="adm.rank_prefix", lang=lang) }}<input type="number" name="rank" min="1" max="10" value="2" style="width:70px"></label>
   </div>
   <div class="cap-grid">
     {% for c in all_caps %}
     <label class="checkbox"><input type="checkbox" name="caps" value="{{ c.0 }}"> {{ c.1 }}</label>
     {% endfor %}
   </div>
-  <button type="submit" class="btn btn-primary">그룹 생성</button>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.create_group", lang=lang) }}</button>
 </form>
 {% endblock content %}

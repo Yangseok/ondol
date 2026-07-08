@@ -4,11 +4,15 @@
 {% block header %}
 <header class="admin-header">
   <div class="container admin-header-inner">
-    <a href="/admin" class="admin-brand">{{ site.name }} <span>관리자</span></a>
+    <a href="/admin" class="admin-brand">{{ site.name }} <span>{{ t(key="nav.admin", lang=lang) }}</span></a>
     {% include "admin/_nav.html" %}
     <nav class="admin-top">
-      <a href="/" class="admin-back">← 사이트로</a>
-      {% if user %}<span class="admin-who">{{ user.nickname }}님</span><a href="/logout">로그아웃</a>{% endif %}
+      {# 언어 전환 (D-093) — 공개 헤더와 동일한 세션 언어를 공유 #}
+      <span class="lang-nav">
+        {% for l in langs %}<a href="/lang/{{ l }}" class="lang-link{% if l == lang %} on{% endif %}" rel="nofollow">{{ l | upper }}</a>{% endfor %}
+      </span>
+      <a href="/" class="admin-back">{{ t(key="admin.back_to_site", lang=lang) }}</a>
+      {% if user %}<span class="admin-who">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</span><a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>{% endif %}
     </nav>
   </div>
 </header>

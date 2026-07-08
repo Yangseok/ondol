@@ -1,41 +1,41 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock title %}
-{% block meta_description %}위키 문서: {{ title }}{% endblock meta_description %}
+{% block meta_description %}{{ t(key="wiki.doc_meta_prefix", lang=lang) }}{{ title }}{% endblock meta_description %}
 {% block robots %}{% if exists %}index,follow{% else %}noindex,follow{% endif %}{% endblock robots %}
 {% block content %}
 <div class="wiki-head">
   <h1 class="wiki-title">{% if is_locked %}🔒 {% endif %}{{ title }}</h1>
   <div class="wiki-actions">
-    <a href="/wiki" class="btn">📚 위키 홈</a>
-    {% if exists %}<a href="/wiki/{{ title }}/history" class="btn">📜 역사</a>{% endif %}
-    {% if can_edit %}<a href="/wiki/{{ title }}/edit" class="btn btn-primary">{% if exists %}편집{% else %}새로 만들기{% endif %}</a>{% endif %}
+    <a href="/wiki" class="btn">📚 {{ t(key="wiki.home", lang=lang) }}</a>
+    {% if exists %}<a href="/wiki/{{ title }}/history" class="btn">📜 {{ t(key="wiki.history_btn", lang=lang) }}</a>{% endif %}
+    {% if can_edit %}<a href="/wiki/{{ title }}/edit" class="btn btn-primary">{% if exists %}{{ t(key="wiki.edit", lang=lang) }}{% else %}{{ t(key="wiki.create_new", lang=lang) }}{% endif %}</a>{% endif %}
     {% if can_lock and exists %}
     <form method="post" action="/wiki/{{ title }}/lock" class="inline">
       {% include "partials/csrf.html" %}
-      <button type="submit" class="btn btn-sm">{% if is_locked %}🔓 잠금 해제{% else %}🔒 문서 잠금{% endif %}</button>
+      <button type="submit" class="btn btn-sm">{% if is_locked %}🔓 {{ t(key="wiki.unlock", lang=lang) }}{% else %}🔒 {{ t(key="wiki.lock", lang=lang) }}{% endif %}</button>
     </form>
     {% endif %}
   </div>
 </div>
 {% if notice %}<p class="success">{{ notice }}</p>{% endif %}
 {% if notice_error %}<p class="error">{{ notice_error }}</p>{% endif %}
-{% if is_locked %}<p class="desc">🔒 보호된 문서입니다 — 관리자만 편집할 수 있습니다.</p>{% endif %}
+{% if is_locked %}<p class="desc">🔒 {{ t(key="wiki.locked_note", lang=lang) }}</p>{% endif %}
 
 {% if exists %}
 <article class="wiki-content post-content">{{ content_html | safe }}</article>
-<div class="wiki-meta">마지막 수정: {{ page.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</div>
+<div class="wiki-meta">{{ t(key="wiki.last_edited", lang=lang) }}: {{ page.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</div>
 {% if backlinks | length > 0 %}
 <section class="wiki-backlinks">
-  <h3>이 문서를 가리키는 문서</h3>
+  <h3>{{ t(key="wiki.backlinks", lang=lang) }}</h3>
   <ul>
     {% for b in backlinks %}<li><a href="/wiki/{{ b }}">{{ b }}</a></li>{% endfor %}
   </ul>
 </section>
 {% endif %}
 {% else %}
-<p class="empty">아직 작성되지 않은 문서입니다.
-  {% if can_edit %}<a href="/wiki/{{ title }}/edit">지금 만들기 →</a>
-  {% elif not user %}편집하려면 <a href="/login">로그인</a>하세요.{% endif %}
+<p class="empty">{{ t(key="wiki.not_created", lang=lang) }}
+  {% if can_edit %}<a href="/wiki/{{ title }}/edit">{{ t(key="wiki.create_now", lang=lang) }}</a>
+  {% elif not user %}{{ t(key="wiki.login_to_edit", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}{% endif %}
 </p>
 {% endif %}
 {% endblock content %}

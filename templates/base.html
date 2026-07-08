@@ -40,8 +40,8 @@
 <body>
 {% if site.announce %}
 <div class="announce" id="announce-bar" data-msg="{{ site.announce }}">
-  <span>{{ site.announce }}{% if site.announce_link %} <a href="{{ site.announce_link }}">자세히 →</a>{% endif %}</span>
-  <button type="button" class="announce-close" onclick="dismissAnnounce()" aria-label="공지 닫기">×</button>
+  <span>{{ site.announce }}{% if site.announce_link %} <a href="{{ site.announce_link }}">{{ t(key="common.more", lang=lang) }}</a>{% endif %}</span>
+  <button type="button" class="announce-close" onclick="dismissAnnounce()" aria-label="{{ t(key="common.announce_close", lang=lang) }}">×</button>
 </div>
 <script>
 (function(){var b=document.getElementById('announce-bar');if(b&&localStorage.getItem('announce_dismissed')===b.dataset.msg)b.style.display='none';})();

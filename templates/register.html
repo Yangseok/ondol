@@ -1,38 +1,39 @@
 {% extends "base.html" %}
-{% block title %}회원가입{% endblock title %}
+{% block title %}{{ t(key="nav.signup", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <div class="auth-box">
-  <h1>회원가입</h1>
+  <h1>{{ t(key="nav.signup", lang=lang) }}</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/register" class="form">
     {% include "partials/csrf.html" %}
-    <label>아이디 (영문/숫자/밑줄, 3자 이상)
+    <label>{{ t(key="auth.username_rule", lang=lang) }}
       <input type="text" name="username" required value="{% if form %}{{ form.username }}{% endif %}">
     </label>
-    <label>비밀번호 (6자 이상)
+    <label>{{ t(key="auth.password_rule", lang=lang) }}
       <input type="password" name="password" required>
     </label>
-    <label>비밀번호 확인
+    <label>{{ t(key="auth.password_confirm", lang=lang) }}
       <input type="password" name="password2" required>
     </label>
-    <label>닉네임
+    <label>{{ t(key="auth.nickname", lang=lang) }}
       <input type="text" name="nickname" required value="{% if form %}{{ form.nickname }}{% endif %}">
     </label>
-    <label>이메일 (선택)
+    <label>{{ t(key="auth.email_optional", lang=lang) }}
       <input type="email" name="email" value="{% if form %}{{ form.email }}{% endif %}">
     </label>
     {% include "partials/captcha.html" %}
+    {# 어순이 언어마다 달라 {terms} 자리표시자를 링크로 치환한다 — 카탈로그는 저장소 파일(신뢰)이라 safe 허용 #}
     <label class="checkbox">
       <input type="checkbox" name="agree_terms" value="1" required>
-      <a href="/page/terms" target="_blank">이용약관</a>에 동의합니다 (필수)
+      {{ t(key="auth.agree_terms", lang=lang) | replace(from="{terms}", to='<a href="/page/terms" target="_blank">' ~ t(key="auth.terms", lang=lang) ~ '</a>') | safe }}
     </label>
     <label class="checkbox">
       <input type="checkbox" name="agree_privacy" value="1" required>
-      <a href="/page/privacy" target="_blank">개인정보 수집·이용</a>에 동의합니다 (필수)
+      {{ t(key="auth.agree_privacy", lang=lang) | replace(from="{privacy}", to='<a href="/page/privacy" target="_blank">' ~ t(key="auth.privacy", lang=lang) ~ '</a>') | safe }}
     </label>
-    <button type="submit" class="btn btn-primary btn-block">가입하기</button>
+    <button type="submit" class="btn btn-primary btn-block">{{ t(key="auth.signup_submit", lang=lang) }}</button>
   </form>
-  <p class="auth-alt">이미 계정이 있으신가요? <a href="/login">로그인</a></p>
+  <p class="auth-alt">{{ t(key="auth.have_account", lang=lang) }} <a href="/login">{{ t(key="auth.login", lang=lang) }}</a></p>
 </div>
 {% endblock content %}

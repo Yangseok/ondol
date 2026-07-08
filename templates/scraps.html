@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}내 스크랩{% endblock title %}
+{% block title %}{{ t(key="scraps.title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>내 스크랩</h1>
+<h1>{{ t(key="scraps.title", lang=lang) }}</h1>
 <table class="list-table">
   <thead>
-    <tr><th>게시판</th><th>제목</th><th>글쓴이</th><th>스크랩한 날짜</th></tr>
+    <tr><th>{{ t(key="common.board", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="scraps.date", lang=lang) }}</th></tr>
   </thead>
   <tbody>
     {% if scraps | length == 0 %}
-    <tr><td colspan="4" class="empty">스크랩한 글이 없습니다.</td></tr>
+    <tr><td colspan="4" class="empty">{{ t(key="scraps.empty", lang=lang) }}</td></tr>
     {% endif %}
     {% for s in scraps %}
     <tr>

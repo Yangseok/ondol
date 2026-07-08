@@ -163,6 +163,21 @@ pub fn build_menu_tree(items: &[menus::Model]) -> Vec<MenuNode> {
     tops
 }
 
+/// 세션에 저장하는 UI 언어 키 (D-093). 전환은 `GET /lang/{code}`(handlers/user.rs).
+pub const UI_LANG_KEY: &str = "ui_lang";
+
+/// 현재 요청의 UI 언어 (D-093) — 세션 선택 > 사이트 기본(DEFAULT_LANG). 카탈로그가 있는
+/// 언어만 유효. 핸들러가 얼럿 문구를 만들 때 `i18n::translate(&ui_lang(..), key)`로 쓴다.
+pub async fn ui_lang(state: &AppState, session: &Session) -> String {
+    session
+        .get::<String>(UI_LANG_KEY)
+        .await
+        .ok()
+        .flatten()
+        .filter(|l| crate::i18n::available().contains(l))
+        .unwrap_or_else(|| state.config.default_lang.clone())
+}
+
 pub async fn page_context(
     state: &AppState,
     session: &Session,
@@ -236,9 +251,10 @@ pub async fn page_context(
     // 전역 site_url (D-041) — OG/canonical/JSON-LD에서 절대 URL 구성에 사용
     ctx.insert("site_url", &state.config.site_url);
     ctx.insert("asset_version", asset_version()); // CSS 캐시 버스팅 (D-051)
-    // 현재 UI 언어 (D-075) — 템플릿에서 {{ t(key=..., lang=lang) }} 로 번역 조회.
-    // 현재는 사이트 기본 언어(DEFAULT_LANG). 회원별/Accept-Language 결정은 후속.
-    ctx.insert("lang", &state.config.default_lang);
+    // 현재 UI 언어 (D-075/D-093) — 템플릿에서 {{ t(key=..., lang=lang) }} 로 번역 조회.
+    // 세션 선택(GET /lang/{code}) > 사이트 기본 언어. langs는 헤더 전환기 렌더용.
+    ctx.insert("lang", &ui_lang(state, session).await);
+    ctx.insert("langs", &crate::i18n::available());
 
     let (unread, unread_msg) = match user {
         Some(u) => (

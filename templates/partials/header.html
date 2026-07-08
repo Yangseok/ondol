@@ -1,11 +1,12 @@
 {# 사이트 헤더 (D-066 P1) — 테마가 이 파일을 오버라이드해 크롬 레이아웃을 교체할 수 있다.
-   기본(코어) 헤더: 로고 + 메뉴 + 검색 + 계정. base.html의 {% block header %}에서 include. #}
+   기본(코어) 헤더: 로고 + 메뉴 + 검색 + 계정 + 언어 전환(D-093). base.html의 {% block header %}에서 include.
+   UI 문구는 i18n 카탈로그(t) — 메뉴명 등 DB 콘텐츠는 운영자 입력이라 번역 대상이 아니다. #}
 <header class="site-header">
   <div class="container header-inner">
     <a href="/" class="logo">{{ site.name }}</a>
     {# 모바일 햄버거 토글 (CSS만, JS 없음 — D-054). 데스크톱에선 숨김 #}
     <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">
-    <label for="nav-toggle" class="nav-burger" aria-label="메뉴 열기"><span></span><span></span><span></span></label>
+    <label for="nav-toggle" class="nav-burger" aria-label="{{ t(key="header.menu_open", lang=lang) }}"><span></span><span></span><span></span></label>
     <nav class="nav main-menu">
       {% for m in menus %}
         {% if m.children | length > 0 %}
@@ -21,20 +22,24 @@
       {% endfor %}
     </nav>
     <form method="get" action="/search" class="nav-search">
-      <input type="text" name="q" placeholder="검색" aria-label="통합검색">
+      <input type="text" name="q" placeholder="{{ t(key="nav.search", lang=lang) }}" aria-label="{{ t(key="nav.search", lang=lang) }}">
     </form>
     <nav class="nav account-nav">
       {% if user %}
-        <a href="/notifications" class="notif-link">알림{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
-        <a href="/messages">쪽지{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
-        <a href="/profile" class="nick">{{ user.nickname }}님</a>
-        {% if user.is_admin or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">📚 저작 스튜디오</a>{% endif %}
-        {% if user.is_admin %}<a href="/admin">관리자</a>{% endif %}
-        <a href="/logout">로그아웃</a>
+        <a href="/notifications" class="notif-link">{{ t(key="nav.notifications", lang=lang) }}{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
+        <a href="/messages">{{ t(key="nav.messages", lang=lang) }}{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
+        <a href="/profile" class="nick">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</a>
+        {% if user.is_admin or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">📚 {{ t(key="nav.studio", lang=lang) }}</a>{% endif %}
+        {% if user.is_admin %}<a href="/admin">{{ t(key="nav.admin", lang=lang) }}</a>{% endif %}
+        <a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>
       {% else %}
-        <a href="/login">로그인</a>
-        <a href="/register">회원가입</a>
+        <a href="/login">{{ t(key="nav.login", lang=lang) }}</a>
+        <a href="/register">{{ t(key="nav.signup", lang=lang) }}</a>
       {% endif %}
+      {# 언어 전환 (D-093) — 카탈로그가 있는 언어(i18n/*.json)가 자동 노출 #}
+      <span class="lang-nav">
+        {% for l in langs %}<a href="/lang/{{ l }}" class="lang-link{% if l == lang %} on{% endif %}" rel="nofollow">{{ l | upper }}</a>{% endfor %}
+      </span>
     </nav>
   </div>
 </header>

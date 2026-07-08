@@ -1070,6 +1070,27 @@
 - **결정**: 설계 문서 [docs/PAYMENTS.md](PAYMENTS.md) 확정 — `PaymentGateway` PSA 트레이트(init→PendingDeposit|RedirectToGateway / confirm=서명 검증+금액 대조), `shop_orders.payment_method` 스냅샷 + `shop_payments`(tx_id UNIQUE=멱등) 스키마, paid 전환을 `mark_paid` 유스케이스로 추출해 관리자 입금확인·PG 웹훅이 단일 경로 공유, 보안 5원칙(클라이언트 금액 불신·서명 검증·멱등·공유 http·키는 env/활성화는 관리자).
 - **지금 코드로 만들지 않는 이유(중요)**: 구현체가 무통장 하나뿐인 포트는 간접화만 남는다(YAGNI, D-026). 두 번째 구현체(실 PG)가 생기는 시점에 문서 순서대로 추출 — 호출부가 이미 checkout·관리자 입금확인 두 곳뿐이라 추출 비용이 낮음을 확인했다.
 
+## D-093: UI 언어 전환 (한/영/일) — i18n 실전화 (D-075 골격 → 전환 기능 + 추출 규약)
+
+- **날짜**: 2026-07-08
+- **배경**: 사용자 요청 — "사이트와 관리자에 한영 전환, 영어·일본어 지원, 얼럿 포함 모든 문구를 한 파일에서 컨트롤(CodeIgniter language 파일처럼)". D-075가 만든 골격(i18n/<lang>.json 임베드 + Tera `t()`)은 있었으나 전환 수단·카탈로그·핸들러 경로가 없었다.
+- **결정**:
+  - **문구 단일 출처 = `crates/ondol-core/i18n/<lang>.json`** (ko/en/ja, 58키로 시작) — CodeIgniter language 파일 상당. 파일 추가만으로 언어 확장(전환기·검증 자동 반영).
+  - **언어 결정 = 세션 단위**: `ui_lang` 세션 키 → 사이트 기본(DEFAULT_LANG). 전환은 `GET /lang/{code}` — 카탈로그 있는 언어만 수락, **Referer의 경로만 취해 복귀**(`safe_back_path` — 절대 URL은 경로 추출, `//host`·스킴 값은 홈으로 → 오픈 리다이렉트 차단, 단위 테스트). Accept-Language 자동 감지는 후속 옵션(page_context 시그니처 불변 우선).
+  - **전환기 UI**: 공개 헤더·관리자 헤더에 `KO EN JA` 링크(`langs`=카탈로그 목록을 page_context가 주입, 현재 언어 강조).
+  - **핸들러 얼럿 경로**: `handlers::ui_lang(state, session)` 헬퍼 + `i18n::translate(&lang, key)` — 도메인 오류 매핑 함수(reg_error_message→**reg_error_key** 등)를 문구가 아닌 **키 반환**으로 전환.
+  - **번역 누락 방지 게이트**: 단위 테스트가 세 카탈로그의 **키 집합 동등성**을 검사 — 한 언어에만 키를 넣으면 빌드가 깨진다.
+  - **어순 대응**: `{name}`/`{terms}` 자리표시자 + Tera `replace`(치환값에 링크 등 HTML이면 `| safe` — 카탈로그는 저장소 파일이라 신뢰).
+  - **점진 추출**(D-075 방침 유지): 이번에 공통 셸(헤더/푸터/캡차 파셜)·인증 흐름(로그인/가입 템플릿 + user.rs 얼럿 15키) 완료. **나머지 영역은 [I18N.md](I18N.md) 체크리스트**로 관리 — 미추출 문구는 한국어 원문 그대로(회귀 없음). DB 콘텐츠(메뉴명/글)는 번역 대상 아님을 명문화.
+- **검증**: 단위(폴백 체인·키 동등성·safe_back_path 오픈 리다이렉트) + 통합 2(en/ja 전환 → UI·얼럿 번역·미지원 코드 무시 / Referer 경로 복귀·차단) — 전체 419 그린. 기존 테스트는 ko 기본이라 무수정 통과.
+- **후속 (같은 날)**: 사용자 피드백("홈 커버리지 낮음")으로 **홈(index.html) 전체 + 게시판 목록(board.html/툴바/페이저) + base 공지 바** 추출 — 카탈로그 58→94키. 숫자 결합 문구("N표", "총 N건")는 Tera 숫자 연결의 타입 위험을 피해 **prefix/suffix 분절 키**로 처리(poll.votes_suffix 등). 통합 테스트에 홈 en/ja 검증 추가.
+- **후속 (2026-07-08, 전면 추출 캠페인)**: 사용자 지시("모든 기능과 모든 얼럿") — 점진 방침을 **전면 추출**로 전환, 배치 7개로 태스크 관리.
+  - **완료 (카탈로그 94→797키 ×3, 테스트 419 그린 유지)**: 공개 사이트 전체(글/댓글/회원 페이지/상점/위키/블로그·갤러리·매거진 스킨/FAQ/문의 — 확인 대화상자·hx-confirm 포함) + **핸들러 얼럿 전환**(user/social/message/post/comment/shop/wiki — 도메인 오류 매핑 함수를 키 반환으로: reg_error_key/login_error_key/profile_error_key/form_error_message(lang)/status_label(lang) 등) + 관리자 25개 화면(네비/대시보드/구조/회원/콘텐츠/메일/WAF/API/접속통계/상점 관리).
+  - **기술 규약 추가**: HTML 속성 안 Tera 문자열은 **백틱 리터럴**(이스케이프 `\"` 는 파스 오류), 필터 표현식은 kwarg 안 불가(`{% set %}`로 선행 계산), 치환값 숫자는 `~ ""` 연결로 문자열화.
+  - **정책 명문화 (I18N.md)**: 저장 시점 데이터(포인트 사유·알림 메시지 — DB에 발생 시점 문자열로 기록)는 표시 시점 번역 불가 → 키 저장 방식 별도 설계 과제. 메일 템플릿(D-068)의 언어별 시나리오도 별도 설계.
+  - **잔여 (태스크 #5~#7)**: 관리자 settings/ai_models/promo/appearance 4화면 + 관리자 핸들러 얼럿, 스튜디오/개발자 콘솔/compose, JS 문자열 + 전 핸들러 잔여 스윕·검증 게이트.
+- **대안**: 쿠키 저장 — 세션이 이미 PostgreSQL 영속(D-017)이라 불필요. fluent/gettext 크레이트 — 복수형·포맷은 현 요구에 과함, 플랫 JSON+폴백으로 충분(필요 시 후속). users 테이블 lang 컬럼 — 세션 30일 유지로 충분해 보류.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

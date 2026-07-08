@@ -1,7 +1,7 @@
 {% extends "admin/base.html" %}
-{% block title %}글 일괄 관리{% endblock title %}
+{% block title %}{{ t(key="adm.posts_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>글 일괄 관리</h1>
+<h1>{{ t(key="adm.posts_title", lang=lang) }}</h1>
 
 <div id="admin-list">
 <form method="get" action="/admin/posts" class="admin-search"
@@ -11,26 +11,26 @@
     <option value="{{ b.id }}" {% if b.id == sel_board %}selected{% endif %}>{{ b.name }}</option>
     {% endfor %}
   </select>
-  <input type="text" name="q" value="{{ q }}" placeholder="제목·글쓴이 검색">
-  <button type="submit" class="btn">검색</button>
-  {% if q %}<a href="/admin/posts?board_id={{ sel_board }}" class="btn btn-sm">초기화</a>{% endif %}
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_title_author", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/posts?board_id={{ sel_board }}" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
 </form>
 
 <form method="post" action="/admin/posts"
-      onsubmit="return confirm('선택한 글이 댓글/첨부와 함께 삭제됩니다. 계속하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_posts_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
   <input type="hidden" name="board_id" value="{{ sel_board }}">
   <table class="list-table">
-    <thead><tr><th class="num"><input type="checkbox" onclick="document.querySelectorAll('.row-chk').forEach(c=>c.checked=this.checked)"></th><th>번호</th><th>제목</th><th>글쓴이</th><th>작성일</th></tr></thead>
+    <thead><tr><th class="num"><input type="checkbox" onclick="document.querySelectorAll('.row-chk').forEach(c=>c.checked=this.checked)"></th><th>{{ t(key="common.no", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th></tr></thead>
     <tbody>
-      {% if posts | length == 0 %}<tr><td colspan="5" class="empty">글이 없습니다.</td></tr>{% endif %}
+      {% if posts | length == 0 %}<tr><td colspan="5" class="empty">{{ t(key="adm.no_posts_admin", lang=lang) }}</td></tr>{% endif %}
       {% for p in posts %}
       <tr>
         <td class="num"><input type="checkbox" class="row-chk" name="ids" value="{{ p.id }}"></td>
         <td class="num">{{ p.id }}</td>
         <td>
           <a href="/post/{{ p.id }}">{{ p.title }}</a>
-          {% if p.is_draft %}<span class="cat-badge">임시저장</span>{% endif %}
+          {% if p.is_draft %}<span class="cat-badge">{{ t(key="adm.draft_badge", lang=lang) }}</span>{% endif %}
           {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
         </td>
         <td>{{ p.nickname }}</td>
@@ -39,7 +39,7 @@
       {% endfor %}
     </tbody>
   </table>
-  <button type="submit" class="btn btn-danger" style="margin-top:10px">선택 삭제</button>
+  <button type="submit" class="btn btn-danger" style="margin-top:10px">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/posts?board_id=" ~ sel_board ~ "&q=" ~ q_enc ~ "&page=" %}

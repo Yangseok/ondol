@@ -9,18 +9,18 @@
 {% block content %}
 <p class="breadcrumb"><a href="/board/{{ board.slug }}">&larr; {{ board.name }}</a></p>
 
-{% if post.is_draft %}<p class="error">📝 임시저장 상태의 글입니다. 수정 화면에서 "등록하기"를 눌러야 공개됩니다.</p>{% endif %}
+{% if post.is_draft %}<p class="error">{{ t(key="post.draft_note", lang=lang) }}</p>{% endif %}
 <article class="post">
   <h1>
-    {% if post.is_notice %}<span class="badge">공지</span>{% endif %}
+    {% if post.is_notice %}<span class="badge">{{ t(key="board.notice", lang=lang) }}</span>{% endif %}
     {% if post.category %}<span class="cat-badge">{{ post.category }}</span>{% endif %}
     {% if post.is_secret %}🔒 {% endif %}{{ post.title }}
   </h1>
   <div class="post-meta">
     <span>{% if post.avatar %}<img class="avatar" src="/uploads/{{ post.avatar }}" alt="">{% endif %}{{ post.nickname }}</span>
     <span>{{ post.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
-    {% if post.updated_at %}<span>(수정: {{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}
-    <span>조회 {{ post.hit }}</span>
+    {% if post.updated_at %}<span>({{ t(key="post.edited_prefix", lang=lang) }}{{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}
+    <span>{{ t(key="common.hits", lang=lang) }} {{ post.hit }}</span>
   </div>
   <div class="post-content">{{ post.content | safe }}</div>
 
@@ -32,13 +32,13 @@
 
   {% if attachments | length > 0 %}
   <div class="attachments">
-    <strong>첨부파일</strong>
-    {% if not can_download %}<span class="date">(다운로드는 레벨 {{ board.download_level }} 이상)</span>{% endif %}
-    {% if board.point_download > 0 %}<span class="date">(다운로드당 {{ board.point_download }}포인트 차감)</span>{% endif %}
+    <strong>{{ t(key="post.attachments", lang=lang) }}</strong>
+    {% if not can_download %}<span class="date">({{ t(key="post.dl_level_prefix", lang=lang) }}{{ board.download_level }}{{ t(key="post.dl_level_suffix", lang=lang) }})</span>{% endif %}
+    {% if board.point_download > 0 %}<span class="date">({{ t(key="post.dl_point_prefix", lang=lang) }}{{ board.point_download }}{{ t(key="post.dl_point_suffix", lang=lang) }})</span>{% endif %}
     <ul>
       {% for a in attachments %}
       {% if a.deleted_at %}
-      <li><span class="muted" style="text-decoration:line-through">{{ a.filename }}</span> <span class="date">(삭제된 파일입니다)</span></li>
+      <li><span class="muted" style="text-decoration:line-through">{{ a.filename }}</span> <span class="date">{{ t(key="post.deleted_file", lang=lang) }}</span></li>
       {% else %}
       <li><a href="/attachment/{{ a.id }}">{{ a.filename }}</a> <span class="date">({{ a.size }} bytes)</span></li>
       {% endif %}
@@ -57,7 +57,7 @@
 
 {% if related and related | length > 0 %}
 <section class="related">
-  <h3>관련 글</h3>
+  <h3>{{ t(key="post.related", lang=lang) }}</h3>
   <div class="related-grid">
     {% for r in related %}
     <a href="/post/{{ r.id }}" class="related-card">
@@ -76,14 +76,14 @@
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="1">
     <button type="submit" class="btn {% if my_vote and my_vote == 1 %}btn-primary{% endif %}"
-            title="{% if my_vote and my_vote == 1 %}다시 누르면 추천 취소{% elif my_vote %}비추천에서 추천으로 변경{% else %}추천{% endif %}">👍 추천 {{ post.likes }}</button>
+            title="{% if my_vote and my_vote == 1 %}{{ t(key="post.vote_cancel_up", lang=lang) }}{% elif my_vote %}{{ t(key="post.vote_switch_up", lang=lang) }}{% else %}{{ t(key="post.vote_up", lang=lang) }}{% endif %}">👍 {{ t(key="post.vote_up", lang=lang) }} {{ post.likes }}</button>
   </form>
   <form method="post" action="/post/{{ post.id }}/vote" class="inline"
         hx-post="/post/{{ post.id }}/vote" hx-target="#vote-bar" hx-select="#vote-bar" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="value" value="-1">
     <button type="submit" class="btn {% if my_vote and my_vote == -1 %}btn-danger{% endif %}"
-            title="{% if my_vote and my_vote == -1 %}다시 누르면 비추천 취소{% elif my_vote %}추천에서 비추천으로 변경{% else %}비추천{% endif %}">👎 비추천 {{ post.dislikes }}</button>
+            title="{% if my_vote and my_vote == -1 %}{{ t(key="post.vote_cancel_down", lang=lang) }}{% elif my_vote %}{{ t(key="post.vote_switch_down", lang=lang) }}{% else %}{{ t(key="post.vote_down", lang=lang) }}{% endif %}">👎 {{ t(key="post.vote_down", lang=lang) }} {{ post.dislikes }}</button>
   </form>
   {% else %}
   <span class="btn" style="cursor:default">👍 {{ post.likes }} · 👎 {{ post.dislikes }}</span>
@@ -92,14 +92,14 @@
   <form method="post" action="/post/{{ post.id }}/scrap" class="inline"
         hx-post="/post/{{ post.id }}/scrap" hx-target="#vote-bar" hx-select="#vote-bar" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn {% if scrapped %}btn-primary{% endif %}">{% if scrapped %}★ 스크랩됨{% else %}☆ 스크랩{% endif %}</button>
+    <button type="submit" class="btn {% if scrapped %}btn-primary{% endif %}">{% if scrapped %}★ {{ t(key="post.scrapped", lang=lang) }}{% else %}☆ {{ t(key="post.scrap", lang=lang) }}{% endif %}</button>
   </form>
   <details class="report-box">
-    <summary class="btn">🚨 신고</summary>
+    <summary class="btn">🚨 {{ t(key="common.report", lang=lang) }}</summary>
     <form method="post" action="/post/{{ post.id }}/report" class="form report-form">
       {% include "partials/csrf.html" %}
-      <input type="text" name="reason" required placeholder="신고 사유를 입력하세요">
-      <button type="submit" class="btn btn-danger btn-sm">신고하기</button>
+      <input type="text" name="reason" required placeholder="{{ t(key="post.report_reason_ph", lang=lang) }}">
+      <button type="submit" class="btn btn-danger btn-sm">{{ t(key="post.report_submit", lang=lang) }}</button>
     </form>
   </details>
   {% endif %}
@@ -107,7 +107,7 @@
 
 <div class="post-actions">
   {% if user and user.level >= board.write_level %}
-  <a href="/board/{{ board.slug }}/write?reply_to={{ post.id }}" class="btn">↳ 답변글</a>
+  <a href="/board/{{ board.slug }}/write?reply_to={{ post.id }}" class="btn">↳ {{ t(key="post.reply_post", lang=lang) }}</a>
   {% endif %}
   {% if move_boards | length > 0 %}
   <form method="post" action="/post/{{ post.id }}/move" class="inline move-form">
@@ -117,43 +117,43 @@
       <option value="{{ b.id }}" {% if b.id == board.id %}selected{% endif %}>{{ b.name }}</option>
       {% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm">이동</button>
-    <button type="submit" formaction="/post/{{ post.id }}/copy" class="btn btn-sm">복사</button>
+    <button type="submit" class="btn btn-sm">{{ t(key="common.move", lang=lang) }}</button>
+    <button type="submit" formaction="/post/{{ post.id }}/copy" class="btn btn-sm">{{ t(key="common.copy", lang=lang) }}</button>
   </form>
   {% endif %}
 </div>
 
 {% if can_edit %}
 <div class="post-actions">
-  <a href="/post/{{ post.id }}/edit" class="btn">수정</a>
-  <form method="post" action="/post/{{ post.id }}/delete" onsubmit="return confirm('정말 삭제하시겠습니까?');">
+  <a href="/post/{{ post.id }}/edit" class="btn">{{ t(key="common.edit", lang=lang) }}</a>
+  <form method="post" action="/post/{{ post.id }}/delete" onsubmit="return confirm('{{ t(key="post.confirm_delete", lang=lang) }}');">
     {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-danger">삭제</button>
+    <button type="submit" class="btn btn-danger">{{ t(key="common.delete", lang=lang) }}</button>
   </form>
 </div>
 {% endif %}
 
 {% if not post.user_id %}
 <details class="report-box">
-  <summary class="btn">비회원 글 삭제 (비밀번호)</summary>
+  <summary class="btn">{{ t(key="post.guest_delete", lang=lang) }}</summary>
   <form method="post" action="/post/{{ post.id }}/guest-delete" class="form report-form"
-        onsubmit="return confirm('글을 삭제하시겠습니까?');">
+        onsubmit="return confirm('{{ t(key="post.confirm_delete", lang=lang) }}');">
     {% include "partials/csrf.html" %}
-    <input type="password" name="password" required placeholder="작성 시 입력한 비밀번호">
-    <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+    <input type="password" name="password" required placeholder="{{ t(key="post.guest_pw_ph", lang=lang) }}">
+    <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
   </form>
 </details>
 {% endif %}
 
 <section class="comments" id="comments">
-  <h2>댓글 {{ comments | length }}개</h2>
+  <h2>{{ t(key="comment.heading_prefix", lang=lang) }}{{ comments | length }}{{ t(key="comment.heading_suffix", lang=lang) }}</h2>
   {% if comment_error %}<p class="error">{{ comment_error }}</p>{% endif %}
   {% for c in comments %}
   <div class="comment" style="margin-left: {{ c.depth * 28 }}px" id="comment-{{ c.id }}">
     {% if c.depth > 0 %}<span class="reply-arrow">↳</span>{% endif %}
     <div class="comment-meta">
       <span class="strong">{% if c.avatar %}<img class="avatar" src="/uploads/{{ c.avatar }}" alt="">{% endif %}{{ c.nickname }}</span>
-      {% if c.is_secret %}<span title="비밀댓글">🔒</span>{% endif %}
+      {% if c.is_secret %}<span title="{{ t(key="comment.secret_title", lang=lang) }}">🔒</span>{% endif %}
       <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
       {% if user and (not c.user_id or user.id != c.user_id) %}
       <form method="post" action="/comment/{{ c.id }}/like" class="inline"
@@ -166,23 +166,23 @@
       {% endif %}
       {% if can_comment %}
       <a class="reply-link" href="/post/{{ post.id }}?reply={{ c.id }}#comment-form"
-         hx-get="/post/{{ post.id }}?reply={{ c.id }}" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">답글</a>
+         hx-get="/post/{{ post.id }}?reply={{ c.id }}" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">{{ t(key="comment.reply", lang=lang) }}</a>
       {% endif %}
       {% if user and (user.is_admin or (c.user_id and user.id == c.user_id)) %}
       <form method="post" action="/comment/{{ c.id }}/delete" class="inline"
             hx-post="/comment/{{ c.id }}/delete" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML"
-            hx-confirm="댓글을 삭제하시겠습니까? 하위 답글도 함께 삭제됩니다.">
+            hx-confirm="{{ t(key="comment.confirm_delete", lang=lang) }}">
         {% include "partials/csrf.html" %}
-        <button type="submit" class="link-btn">삭제</button>
+        <button type="submit" class="link-btn">{{ t(key="common.delete", lang=lang) }}</button>
       </form>
       {% endif %}
       {% if user and (not c.user_id or user.id != c.user_id) %}
       <details class="report-box-sm">
-        <summary>신고</summary>
+        <summary>{{ t(key="common.report", lang=lang) }}</summary>
         <form method="post" action="/comment/{{ c.id }}/report" class="inline report-form">
           {% include "partials/csrf.html" %}
-          <input type="text" name="reason" required placeholder="사유">
-          <button type="submit" class="link-btn">접수</button>
+          <input type="text" name="reason" required placeholder="{{ t(key="comment.report_reason_ph", lang=lang) }}">
+          <button type="submit" class="link-btn">{{ t(key="comment.report_submit", lang=lang) }}</button>
         </form>
       </details>
       {% endif %}
@@ -196,27 +196,27 @@
         hx-post="/post/{{ post.id }}/comment" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">
     {% include "partials/csrf.html" %}
     {% if reply_id %}
-    <p class="replying">↳ <strong>{{ reply_nick }}</strong>님의 댓글에 답글 작성 중
-      <a href="/post/{{ post.id }}#comment-form">(취소)</a></p>
+    <p class="replying">↳ <strong>{{ reply_nick }}</strong>{{ t(key="comment.replying_suffix", lang=lang) }}
+      <a href="/post/{{ post.id }}#comment-form">{{ t(key="comment.cancel", lang=lang) }}</a></p>
     <input type="hidden" name="parent_id" value="{{ reply_id }}">
     {% endif %}
     {% if not user %}
     <div class="level-grid">
-      <label>이름 <input type="text" name="guest_name" required maxlength="20"></label>
-      <label>비밀번호 <input type="password" name="guest_password" required minlength="4"></label>
+      <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="guest_name" required maxlength="20"></label>
+      <label>{{ t(key="auth.password", lang=lang) }} <input type="password" name="guest_password" required minlength="4"></label>
     {% include "partials/captcha.html" %}
     </div>
     {% endif %}
-    <textarea name="content" rows="3" required placeholder="댓글을 입력하세요"></textarea>
+    <textarea name="content" rows="3" required placeholder="{{ t(key="comment.placeholder", lang=lang) }}"></textarea>
     <label class="checkbox" style="font-size:13px">
-      <input type="checkbox" name="is_secret" value="1"> 🔒 비밀댓글 (글 작성자와 관리자만 열람)
+      <input type="checkbox" name="is_secret" value="1"> 🔒 {{ t(key="comment.secret_label", lang=lang) }}
     </label>
-    <button type="submit" class="btn btn-primary">{% if reply_id %}답글 등록{% else %}댓글 등록{% endif %}</button>
+    <button type="submit" class="btn btn-primary">{% if reply_id %}{{ t(key="comment.submit_reply", lang=lang) }}{% else %}{{ t(key="comment.submit", lang=lang) }}{% endif %}</button>
   </form>
   {% elif user %}
-  <p class="empty">댓글을 쓰려면 레벨 {{ board.comment_level }} 이상이 필요합니다.</p>
+  <p class="empty">{{ t(key="comment.level_prefix", lang=lang) }}{{ board.comment_level }}{{ t(key="comment.level_suffix", lang=lang) }}</p>
   {% else %}
-  <p class="empty"><a href="/login">로그인</a> 후 댓글을 쓸 수 있습니다.</p>
+  <p class="empty">{{ t(key="comment.login_to_comment", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}</p>
   {% endif %}
 </section>
 {% endblock content %}

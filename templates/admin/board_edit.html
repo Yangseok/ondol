@@ -1,77 +1,77 @@
 {% extends "admin/base.html" %}
-{% block title %}게시판 수정{% endblock title %}
+{% block title %}{{ t(key="adm.board_edit_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>게시판 수정 — {{ board.name }}</h1>
+<h1>{{ t(key="adm.board_edit_title", lang=lang) }} — {{ board.name }}</h1>
 
 <form method="post" action="/admin/boards/{{ board.id }}/edit" class="form">
   {% include "partials/csrf.html" %}
-  <label>주소(slug) <input type="text" value="{{ board.slug }}" disabled></label>
-  <label>이름 <input type="text" name="name" required value="{{ board.name }}"></label>
-  <label>설명 <input type="text" name="description" value="{{ board.description }}"></label>
-  <label>그룹
+  <label>{{ t(key="adm.slug", lang=lang) }} <input type="text" value="{{ board.slug }}" disabled></label>
+  <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="name" required value="{{ board.name }}"></label>
+  <label>{{ t(key="common.description", lang=lang) }} <input type="text" name="description" value="{{ board.description }}"></label>
+  <label>{{ t(key="common.group", lang=lang) }}
     <select name="group_id">
-      <option value="">(없음)</option>
+      <option value="">{{ t(key="adm.none_option", lang=lang) }}</option>
       {% for g in groups %}
       <option value="{{ g.id }}" {% if board.group_id == g.id %}selected{% endif %}>{{ g.name }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>카테고리 (| 로 구분) <input type="text" name="categories" value="{{ board.categories }}"></label>
-  <label>스킨
+  <label>{{ t(key="adm.categories_label", lang=lang) }} <input type="text" name="categories" value="{{ board.categories }}"></label>
+  <label>{{ t(key="adm.skin", lang=lang) }}
     <select name="skin">
-      <option value="list" {% if board.skin == "list" %}selected{% endif %}>일반 목록 (기본)</option>
+      <option value="list" {% if board.skin == "list" %}selected{% endif %}>{{ t(key="adm.skin_default", lang=lang) }}</option>
       {% for s in skins %}<option value="{{ s.0 }}" {% if board.skin == s.0 %}selected{% endif %}>{{ s.1 }}</option>{% endfor %}
     </select>
   </label>
-  <h2>접근 권한 (그룹 — 선택한 그룹 이상이 가능)</h2>
+  <h2>{{ t(key="adm.access_heading", lang=lang) }}</h2>
   <div class="level-grid">
-    <label>목록 보기
+    <label>{{ t(key="adm.list_view", lang=lang) }}
       <select name="list_level">
         {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.list_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
-        {% if board.list_level not in perm_ranks %}<option value="{{ board.list_level }}" selected>{{ board.list_level | level_label }} (사용자 지정)</option>{% endif %}
+        {% if board.list_level not in perm_ranks %}<option value="{{ board.list_level }}" selected>{{ board.list_level | level_label }} {{ t(key="adm.custom_level", lang=lang) }}</option>{% endif %}
       </select>
     </label>
-    <label>글 읽기
+    <label>{{ t(key="adm.perm_read", lang=lang) }}
       <select name="read_level">
         {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.read_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
-        {% if board.read_level not in perm_ranks %}<option value="{{ board.read_level }}" selected>{{ board.read_level | level_label }} (사용자 지정)</option>{% endif %}
+        {% if board.read_level not in perm_ranks %}<option value="{{ board.read_level }}" selected>{{ board.read_level | level_label }} {{ t(key="adm.custom_level", lang=lang) }}</option>{% endif %}
       </select>
     </label>
-    <label>글 쓰기
+    <label>{{ t(key="adm.perm_write", lang=lang) }}
       <select name="write_level">
         {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.write_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
-        {% if board.write_level not in perm_ranks %}<option value="{{ board.write_level }}" selected>{{ board.write_level | level_label }} (사용자 지정)</option>{% endif %}
+        {% if board.write_level not in perm_ranks %}<option value="{{ board.write_level }}" selected>{{ board.write_level | level_label }} {{ t(key="adm.custom_level", lang=lang) }}</option>{% endif %}
       </select>
     </label>
-    <label>댓글 쓰기
+    <label>{{ t(key="adm.perm_comment", lang=lang) }}
       <select name="comment_level">
         {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.comment_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
-        {% if board.comment_level not in perm_ranks %}<option value="{{ board.comment_level }}" selected>{{ board.comment_level | level_label }} (사용자 지정)</option>{% endif %}
+        {% if board.comment_level not in perm_ranks %}<option value="{{ board.comment_level }}" selected>{{ board.comment_level | level_label }} {{ t(key="adm.custom_level", lang=lang) }}</option>{% endif %}
       </select>
     </label>
-    <label>다운로드
+    <label>{{ t(key="adm.perm_download", lang=lang) }}
       <select name="download_level">
         {% for g in perm_groups %}<option value="{{ g.rank }}" {% if board.download_level == g.rank %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
-        {% if board.download_level not in perm_ranks %}<option value="{{ board.download_level }}" selected>{{ board.download_level | level_label }} (사용자 지정)</option>{% endif %}
+        {% if board.download_level not in perm_ranks %}<option value="{{ board.download_level }}" selected>{{ board.download_level | level_label }} {{ t(key="adm.custom_level", lang=lang) }}</option>{% endif %}
       </select>
     </label>
   </div>
 
-  <h2>포인트</h2>
+  <h2>{{ t(key="profile.points_th", lang=lang) }}</h2>
   <div class="level-grid">
-    <label>글 작성 적립 <input type="number" name="point_write" value="{{ board.point_write }}"></label>
-    <label>댓글 작성 적립 <input type="number" name="point_comment" value="{{ board.point_comment }}"></label>
-    <label>다운로드 차감 (0=무료) <input type="number" name="point_download" min="0" value="{{ board.point_download }}"></label>
+    <label>{{ t(key="adm.point_write", lang=lang) }} <input type="number" name="point_write" value="{{ board.point_write }}"></label>
+    <label>{{ t(key="adm.point_comment", lang=lang) }} <input type="number" name="point_comment" value="{{ board.point_comment }}"></label>
+    <label>{{ t(key="adm.point_download", lang=lang) }} <input type="number" name="point_download" min="0" value="{{ board.point_download }}"></label>
   </div>
 
-  <h2>게시판 관리자</h2>
-  <label>회원 아이디(username) — 쉼표/공백으로 여러 명, 빈 값이면 해제. 이 게시판의 글/댓글 관리 권한을 가집니다
+  <h2>{{ t(key="adm.board_managers", lang=lang) }}</h2>
+  <label>{{ t(key="adm.managers_label", lang=lang) }}
     <input type="text" name="manager" value="{{ managers }}" placeholder="예: hong, kim, lee">
   </label>
 
   <div class="form-actions">
-    <button type="submit" class="btn btn-primary">저장</button>
-    <a href="/admin/boards" class="btn">취소</a>
+    <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    <a href="/admin/boards" class="btn">{{ t(key="common.cancel", lang=lang) }}</a>
   </div>
 </form>
 {% endblock content %}

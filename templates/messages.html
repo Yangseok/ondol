@@ -1,35 +1,35 @@
 {% extends "base.html" %}
-{% block title %}쪽지함{% endblock title %}
+{% block title %}{{ t(key="msg.box", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>쪽지함</h1>
+<h1>{{ t(key="msg.box", lang=lang) }}</h1>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 {% if message %}<p class="success">{{ message }}</p>{% endif %}
 
 <nav class="admin-nav">
-  <a href="/messages" class="btn {% if box_type == 'inbox' %}btn-primary{% endif %}">받은 쪽지</a>
-  <a href="/messages/sent" class="btn {% if box_type == 'sent' %}btn-primary{% endif %}">보낸 쪽지</a>
+  <a href="/messages" class="btn {% if box_type == 'inbox' %}btn-primary{% endif %}">{{ t(key="msg.inbox", lang=lang) }}</a>
+  <a href="/messages/sent" class="btn {% if box_type == 'sent' %}btn-primary{% endif %}">{{ t(key="msg.sent", lang=lang) }}</a>
 </nav>
 
 <div class="notif-list">
   {% if messages | length == 0 %}
-  <p class="empty">쪽지가 없습니다.</p>
+  <p class="empty">{{ t(key="msg.empty", lang=lang) }}</p>
   {% endif %}
   {% for m in messages %}
   <div class="message-item {% if box_type == 'inbox' and not m.is_read %}unread{% endif %}">
     <div class="message-meta">
-      <span class="strong">{% if box_type == 'inbox' %}{{ m.other_nickname }}님으로부터{% else %}{{ m.other_nickname }}님에게{% endif %}</span>
+      <span class="strong">{% if box_type == 'inbox' %}{{ t(key="msg.from", lang=lang) | replace(from="{nick}", to=m.other_nickname) }}{% else %}{{ t(key="msg.to", lang=lang) | replace(from="{nick}", to=m.other_nickname) }}{% endif %}</span>
       <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
       {% if box_type == 'inbox' and not m.is_read %}
       <form method="post" action="/messages/{{ m.id }}/read" class="inline">
         {% include "partials/csrf.html" %}
-        <button type="submit" class="link-btn" style="color: var(--c-primary)">읽음</button>
+        <button type="submit" class="link-btn" style="color: var(--c-primary)">{{ t(key="msg.mark_read", lang=lang) }}</button>
       </form>
       {% endif %}
       <form method="post" action="/messages/{{ m.id }}/delete" class="inline"
-            onsubmit="return confirm('쪽지를 삭제하시겠습니까?');">
+            onsubmit="return confirm('{{ t(key="msg.confirm_delete", lang=lang) }}');">
         {% include "partials/csrf.html" %}
-        <button type="submit" class="link-btn">삭제</button>
+        <button type="submit" class="link-btn">{{ t(key="common.delete", lang=lang) }}</button>
       </form>
     </div>
     <div class="comment-content">{{ m.content }}</div>
@@ -37,11 +37,11 @@
   {% endfor %}
 </div>
 
-<h2>쪽지 보내기</h2>
+<h2>{{ t(key="msg.send", lang=lang) }}</h2>
 <form method="post" action="/messages" class="form">
   {% include "partials/csrf.html" %}
-  <label>받는 사람 아이디(username) <input type="text" name="to" required></label>
-  <label>내용 <textarea name="content" rows="4" required></textarea></label>
-  <button type="submit" class="btn btn-primary">보내기</button>
+  <label>{{ t(key="msg.to_label", lang=lang) }} <input type="text" name="to" required></label>
+  <label>{{ t(key="post.content_label", lang=lang) }} <textarea name="content" rows="4" required></textarea></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="msg.send_submit", lang=lang) }}</button>
 </form>
 {% endblock content %}

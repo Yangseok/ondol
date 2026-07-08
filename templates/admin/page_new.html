@@ -1,13 +1,13 @@
 {% extends "admin/base.html" %}
-{% block title %}새 페이지 만들기{% endblock title %}
+{% block title %}{{ t(key="adm.new_page", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>새 페이지 만들기</h1>
-<p><a href="/admin/pages" class="btn btn-sm">← 목록으로</a></p>
+<h1>{{ t(key="adm.new_page", lang=lang) }}</h1>
+<p><a href="/admin/pages" class="btn btn-sm">← {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
 
 <form method="post" action="/admin/pages/new" class="form">
   {% include "partials/csrf.html" %}
-  <label>주소(slug, 영문/숫자) <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
-  <label>제목 <input type="text" name="title" required></label>
-  <button type="submit" class="btn btn-primary">생성 후 내용 편집</button>
+  <label>{{ t(key="adm.slug_rule", lang=lang) }} <input type="text" name="slug" required pattern="[a-zA-Z0-9_-]+"></label>
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="title" required></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.create_then_edit", lang=lang) }}</button>
 </form>
 {% endblock content %}

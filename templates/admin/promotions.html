@@ -1,29 +1,26 @@
 {% extends "admin/base.html" %}
-{% block title %}등업 규칙{% endblock title %}
+{% block title %}{{ t(key="adm.promotions_title", lang=lang) }}{% endblock title %}
 {% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
-<h1>자동 등업 규칙</h1>
+<h1>{{ t(key="adm.promotions_heading", lang=lang) }}</h1>
 <p class="desc">
-  조건(누적 포인트·작성 글·작성 댓글·가입 경과일)을 <strong>모두</strong> 충족한 회원에게
-  해당 <strong>그룹</strong>을 자동 부여합니다. 등업의 실체는 그룹 배정이라 게시판/위키 접근 등급이
-  함께 올라갑니다. 0은 "조건 없음", <strong>자동</strong> 해제 시 관리자가 아래 승인 큐에서 직접 승급합니다.
-  강등 동작과 축하 포인트는 <a href="/admin/settings">설정</a>에서 켭니다.
+  {{ t(key="adm.promotions_desc", lang=lang) | replace(from="{link}", to='<a href="/admin/settings">' ~ t(key="adm.settings_link", lang=lang) ~ '</a>') | safe }}
 </p>
 
 <form method="post" action="/admin/promotions/reevaluate" style="margin:12px 0"
-      onsubmit="return confirm('전체 회원을 지금 재평가할까요? 규칙 변경분이 소급 적용됩니다.');">
+      onsubmit="return confirm('{{ t(key="adm.reevaluate_confirm", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-sm">전체 회원 재평가</button>
+  <button type="submit" class="btn btn-sm">{{ t(key="adm.reevaluate", lang=lang) }}</button>
 </form>
 
 <table class="list-table">
   <thead>
-    <tr><th>대상 그룹</th><th class="num">포인트</th><th class="num">글</th><th class="num">댓글</th>
-        <th class="num">가입일수</th><th>방식</th><th>사용</th><th></th></tr>
+    <tr><th>{{ t(key="adm.target_group", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th class="num">{{ t(key="common.post_count", lang=lang) }}</th><th class="num">{{ t(key="adm.min_comments", lang=lang) }}</th>
+        <th class="num">{{ t(key="adm.days_since", lang=lang) }}</th><th>{{ t(key="adm.method", lang=lang) }}</th><th>{{ t(key="adm.enabled", lang=lang) }}</th><th></th></tr>
   </thead>
   <tbody>
     {% if rules | length == 0 %}
-    <tr><td colspan="8" class="empty">등록된 규칙이 없습니다. 아래에서 추가하세요.</td></tr>
+    <tr><td colspan="8" class="empty">{{ t(key="adm.no_rules", lang=lang) }}</td></tr>
     {% endif %}
     {% for r in rules %}
     <tr>
@@ -31,21 +28,21 @@
         <form method="post" action="/admin/promotions" class="inline-rule">
           {% include "partials/csrf.html" %}
           <input type="hidden" name="target_group_id" value="{{ r.target_group_id }}">
-          <strong>{{ r.group_name }}</strong> <span class="date">(순위 {{ r.target_rank }})</span>
+          <strong>{{ r.group_name }}</strong> <span class="date">({{ t(key="adm.rank_prefix", lang=lang) }}{{ r.target_rank }})</span>
       </td>
       <td class="num"><input type="number" name="min_points" min="0" value="{{ r.min_points }}" style="width:90px"></td>
       <td class="num"><input type="number" name="min_posts" min="0" value="{{ r.min_posts }}" style="width:70px"></td>
       <td class="num"><input type="number" name="min_comments" min="0" value="{{ r.min_comments }}" style="width:70px"></td>
       <td class="num"><input type="number" name="min_days" min="0" value="{{ r.min_days }}" style="width:70px"></td>
-      <td><label class="checkbox"><input type="checkbox" name="auto" value="1" {% if r.auto %}checked{% endif %}> 자동</label></td>
-      <td><label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if r.is_active %}checked{% endif %}> 사용</label></td>
+      <td><label class="checkbox"><input type="checkbox" name="auto" value="1" {% if r.auto %}checked{% endif %}> {{ t(key="adm.auto", lang=lang) }}</label></td>
+      <td><label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if r.is_active %}checked{% endif %}> {{ t(key="adm.enabled", lang=lang) }}</label></td>
       <td>
-          <button type="submit" class="btn btn-primary btn-sm">저장</button>
+          <button type="submit" class="btn btn-primary btn-sm">{{ t(key="common.save", lang=lang) }}</button>
         </form>
         <form method="post" action="/admin/promotions/{{ r.id }}/delete" class="inline-rule"
-              onsubmit="return confirm('이 규칙을 삭제할까요?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_rule_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
@@ -54,35 +51,35 @@
 </table>
 
 {% if group_opts | length > 0 %}
-<h2 style="margin-top:24px">새 규칙 추가</h2>
+<h2 style="margin-top:24px">{{ t(key="adm.new_rule", lang=lang) }}</h2>
 <form method="post" action="/admin/promotions" class="form">
   {% include "partials/csrf.html" %}
-  <label>대상 그룹
+  <label>{{ t(key="adm.target_group", lang=lang) }}
     <select name="target_group_id" required>
       {% for g in group_opts %}
-      <option value="{{ g.id }}">{{ g.name }} (순위 {{ g.rank }})</option>
+      <option value="{{ g.id }}">{{ g.name }} ({{ t(key="adm.rank_prefix", lang=lang) }}{{ g.rank }})</option>
       {% endfor %}
     </select>
   </label>
-  <label>최소 포인트 <input type="number" name="min_points" min="0" value="0"></label>
-  <label>최소 작성 글 <input type="number" name="min_posts" min="0" value="0"></label>
-  <label>최소 작성 댓글 <input type="number" name="min_comments" min="0" value="0"></label>
-  <label>최소 가입 경과일 <input type="number" name="min_days" min="0" value="0"></label>
-  <label class="checkbox"><input type="checkbox" name="auto" value="1" checked> 자동 부여(해제 시 승인 큐)</label>
-  <label class="checkbox"><input type="checkbox" name="is_active" value="1" checked> 사용</label>
-  <button type="submit" class="btn btn-primary">규칙 추가</button>
+  <label>{{ t(key="adm.min_points", lang=lang) }} <input type="number" name="min_points" min="0" value="0"></label>
+  <label>{{ t(key="adm.min_posts", lang=lang) }} <input type="number" name="min_posts" min="0" value="0"></label>
+  <label>{{ t(key="adm.min_comments", lang=lang) }} <input type="number" name="min_comments" min="0" value="0"></label>
+  <label>{{ t(key="adm.min_days", lang=lang) }} <input type="number" name="min_days" min="0" value="0"></label>
+  <label class="checkbox"><input type="checkbox" name="auto" value="1" checked> {{ t(key="adm.auto_grant", lang=lang) }}</label>
+  <label class="checkbox"><input type="checkbox" name="is_active" value="1" checked> {{ t(key="adm.enabled", lang=lang) }}</label>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.add_rule", lang=lang) }}</button>
 </form>
 {% else %}
-<p class="desc" style="margin-top:16px">모든 그룹에 규칙이 있습니다. 새 대상이 필요하면 <a href="/admin/roles">회원그룹</a>에서 그룹을 먼저 만드세요.</p>
+<p class="desc" style="margin-top:16px">{{ t(key="adm.all_groups_have_rules", lang=lang) | replace(from="{link}", to='<a href="/admin/roles">' ~ t(key="adm.member_groups", lang=lang) ~ '</a>') | safe }}</p>
 {% endif %}
 
-<h2 style="margin-top:28px">승인 대기 (수동 등업)</h2>
-<p class="desc">자동 해제(수동) 규칙의 조건을 충족했지만 아직 승급되지 않은 회원입니다.</p>
+<h2 style="margin-top:28px">{{ t(key="adm.approval_queue", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.approval_desc", lang=lang) }}</p>
 <table class="list-table">
-  <thead><tr><th>회원</th><th>대상 등급</th><th></th></tr></thead>
+  <thead><tr><th>{{ t(key="adm.member", lang=lang) }}</th><th>{{ t(key="adm.target_rank", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
     {% if pending | length == 0 %}
-    <tr><td colspan="3" class="empty">대기 중인 승급이 없습니다.</td></tr>
+    <tr><td colspan="3" class="empty">{{ t(key="adm.no_pending", lang=lang) }}</td></tr>
     {% endif %}
     {% for p in pending %}
     <tr>
@@ -92,7 +89,7 @@
         <form method="post" action="/admin/promotions/approve/{{ p.user_id }}" class="inline-rule">
           {% include "partials/csrf.html" %}
           <input type="hidden" name="group_id" value="{{ p.group_id }}">
-          <button type="submit" class="btn btn-primary btn-sm">승인</button>
+          <button type="submit" class="btn btn-primary btn-sm">{{ t(key="adm.approve", lang=lang) }}</button>
         </form>
       </td>
     </tr>
