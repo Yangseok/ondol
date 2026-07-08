@@ -1,29 +1,29 @@
 {# AI 프리셋 입력 필드 (추가/수정 공용). 수정이면 p=프리셋, 추가면 p=false. D-071 #}
 <div class="ai-grid">
-  <label class="f">이름</label>
-  <input type="text" name="name" value="{% if p %}{{ p.name }}{% endif %}" placeholder="예: 로컬 gemma4:12b" required>
+  <label class="f">{{ t(key="common.name", lang=lang) }}</label>
+  <input type="text" name="name" value="{% if p %}{{ p.name }}{% endif %}" placeholder="{{ t(key="aim.f_name_ph", lang=lang) }}" required>
 
-  <label class="f">제공자 <span class="ai-help" tabindex="0" data-tip="OpenAI 호환 = 로컬(Ollama)·OpenAI·게이트웨이. Anthropic = Claude.">?</span></label>
+  <label class="f">{{ t(key="aim.f_provider", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_provider_tip", lang=lang) }}">?</span></label>
   <select name="provider">
-    <option value="openai_compat"{% if p and p.provider == "openai_compat" %} selected{% endif %}>OpenAI 호환(로컬·OpenAI·게이트웨이)</option>
+    <option value="openai_compat"{% if p and p.provider == "openai_compat" %} selected{% endif %}>{{ t(key="aim.f_openai_compat", lang=lang) }}</option>
     <option value="anthropic"{% if p and p.provider == "anthropic" %} selected{% endif %}>Anthropic(Claude)</option>
   </select>
 
-  <label class="f">모델명</label>
-  <input type="text" name="model" value="{% if p %}{{ p.model }}{% endif %}" placeholder="예: gemma4:12b, gpt-4o-mini, claude-sonnet-4-6">
+  <label class="f">{{ t(key="aim.f_model", lang=lang) }}</label>
+  <input type="text" name="model" value="{% if p %}{{ p.model }}{% endif %}" placeholder="{{ t(key="aim.f_model_ph", lang=lang) }}">
 
-  <label class="f">엔드포인트 URL <span class="ai-help" tabindex="0" data-tip="AI 요청을 보낼 주소. 로컬 Ollama는 보통 http://localhost:11434/v1. 비우면 제공자 기본값.">?</span></label>
-  <input type="text" name="base_url" value="{% if p %}{{ p.base_url }}{% endif %}" placeholder="로컬: http://localhost:11434/v1 (비우면 기본값)">
+  <label class="f">{{ t(key="aim.f_endpoint", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_endpoint_tip", lang=lang) }}">?</span></label>
+  <input type="text" name="base_url" value="{% if p %}{{ p.base_url }}{% endif %}" placeholder="{{ t(key="aim.f_endpoint_ph", lang=lang) }}">
 
-  <label class="f">API 키 <span class="ai-help" tabindex="0" data-tip="유료 API에 필요한 비밀 키. 암호화되어 저장됩니다. 로컬 모델(Ollama)은 비워 두세요.">?</span></label>
-  <input type="password" name="key" autocomplete="new-password" placeholder="{% if p and p.has_key %}(설정됨 — 바꿀 때만 입력){% else %}로컬은 비움 / 유료는 키 입력{% endif %}">
+  <label class="f">{{ t(key="aim.f_key", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_key_tip", lang=lang) }}">?</span></label>
+  <input type="password" name="key" autocomplete="new-password" placeholder="{% if p and p.has_key %}{{ t(key="aim.f_key_set_ph", lang=lang) }}{% else %}{{ t(key="aim.f_key_empty_ph", lang=lang) }}{% endif %}">
 
-  <label class="f">컨텍스트(토큰) <span class="ai-help" tabindex="0" data-tip="모델이 한 번에 읽는 최대 길이. 로컬(Ollama)이면 이 값이 num_ctx로 전달됩니다.">?</span></label>
+  <label class="f">{{ t(key="aim.f_ctx", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_ctx_tip", lang=lang) }}">?</span></label>
   <input type="number" name="context_window" value="{% if p %}{{ p.context_window }}{% else %}32000{% endif %}" min="1" step="1">
 
-  <label class="f">출력 길이 제한 <span class="ai-help" tabindex="0" data-tip="켜면 만들 글 길이에 상한을 둡니다(유료 AI는 비용 보호로 권장). 끄면 로컬 AI가 컨텍스트 한도까지 알아서 씁니다.">?</span></label>
+  <label class="f">{{ t(key="aim.f_limit", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_limit_tip", lang=lang) }}">?</span></label>
   <div>
-    <label style="font-weight:400;font-size:13px"><input type="checkbox" name="limit_output" value="on" class="ai-limit-cb"{% if p and p.limit_output %} checked{% endif %}> 출력 토큰 상한 사용(유료 권장 · 로컬은 끄기)</label>
+    <label style="font-weight:400;font-size:13px"><input type="checkbox" name="limit_output" value="on" class="ai-limit-cb"{% if p and p.limit_output %} checked{% endif %}> {{ t(key="aim.f_limit_label", lang=lang) }}</label>
     <input type="number" name="output_tokens" class="ai-limit-num" value="{% if p %}{{ p.output_tokens }}{% else %}4000{% endif %}" min="1" step="1" style="margin-top:4px;display:block"{% if not p or not p.limit_output %} disabled{% endif %}>
   </div>
 </div>

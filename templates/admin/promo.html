@@ -1,46 +1,46 @@
 {% extends "admin/base.html" %}
-{% block title %}팝업/배너 관리{% endblock title %}
+{% block title %}{{ t(key="adm.promo_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>팝업/배너 관리</h1>
+<h1>{{ t(key="adm.promo_title", lang=lang) }}</h1>
 
 {% set pq_enc = pq | urlencode %}
 {% set bq_enc = bq | urlencode %}
 
-<h2>레이어 팝업 (홈에 표시, "오늘 하루 보지 않기" 지원)</h2>
+<h2>{{ t(key="adm.popups_heading", lang=lang) }}</h2>
 <div id="admin-list-popup">
 <form method="get" action="/admin/promo" class="admin-search"
       hx-get="/admin/promo" hx-target="#admin-list-popup" hx-select="#admin-list-popup" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="pq" value="{{ pq }}" placeholder="팝업 제목 검색">
+  <input type="text" name="pq" value="{{ pq }}" placeholder="{{ t(key="adm.search_popup_ph", lang=lang) }}">
   <input type="hidden" name="bq" value="{{ bq }}">
   <input type="hidden" name="bp" value="{{ bp }}">
-  <button type="submit" class="btn">검색</button>
-  {% if pq %}<a href="/admin/promo?bq={{ bq_enc }}&bp={{ bp }}" class="btn btn-sm">초기화</a>{% endif %}
-  <a href="/admin/promo/popup/new" class="btn btn-primary">+ 새 팝업</a>
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if pq %}<a href="/admin/promo?bq={{ bq_enc }}&bp={{ bp }}" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/promo/popup/new" class="btn btn-primary">+ {{ t(key="adm.new_popup_btn", lang=lang) }}</a>
 </form>
 <form method="post" action="/admin/promo/popup/bulk-delete" id="popup-bulk-del" style="margin:10px 0"
-      onsubmit="return confirm('선택한 팝업을 삭제하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_popup_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 <table class="list-table">
-  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=popup-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>상태</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=popup-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="shop.status", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if popup_list | length == 0 %}<tr><td colspan="5" class="empty">{% if pq %}검색 결과가 없습니다.{% else %}팝업이 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if popup_list | length == 0 %}<tr><td colspan="5" class="empty">{% if pq %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_popups", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for p in popup_list %}
     <tr>
-      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="popup-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ p.id }}" form="popup-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ p.id }}</td>
       <td>{{ p.title }}</td>
-      <td>{% if p.is_active %}<span class="badge">활성</span>{% else %}중지{% endif %}</td>
+      <td>{% if p.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}</td>
       <td class="actions">
         <form method="post" action="/admin/promo/popup/{{ p.id }}/toggle" class="inline">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-sm">{% if p.is_active %}중지{% else %}활성화{% endif %}</button>
+          <button type="submit" class="btn btn-sm">{% if p.is_active %}{{ t(key="adm.inactive", lang=lang) }}{% else %}{{ t(key="adm.activate", lang=lang) }}{% endif %}</button>
         </form>
         <form method="post" action="/admin/promo/popup/{{ p.id }}/delete" class="inline"
-              onsubmit="return confirm('삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
@@ -52,29 +52,29 @@
 <div hx-boost="true" hx-target="#admin-list-popup" hx-select="#admin-list-popup" hx-swap="outerHTML" hx-push-url="true">{% include "partials/pager.html" %}</div>
 </div>
 
-<h2>배너 (홈 상단)</h2>
+<h2>{{ t(key="adm.banners_heading", lang=lang) }}</h2>
 <div id="admin-list-banner">
 <form method="get" action="/admin/promo" class="admin-search"
       hx-get="/admin/promo" hx-target="#admin-list-banner" hx-select="#admin-list-banner" hx-swap="outerHTML" hx-push-url="true">
-  <input type="text" name="bq" value="{{ bq }}" placeholder="배너 제목 검색">
+  <input type="text" name="bq" value="{{ bq }}" placeholder="{{ t(key="adm.search_banner_ph", lang=lang) }}">
   <input type="hidden" name="pq" value="{{ pq }}">
   <input type="hidden" name="pp" value="{{ pp }}">
-  <button type="submit" class="btn">검색</button>
-  {% if bq %}<a href="/admin/promo?pq={{ pq_enc }}&pp={{ pp }}" class="btn btn-sm">초기화</a>{% endif %}
-  <a href="/admin/promo/banner/new" class="btn btn-primary">+ 새 배너</a>
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if bq %}<a href="/admin/promo?pq={{ pq_enc }}&pp={{ pp }}" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/promo/banner/new" class="btn btn-primary">+ {{ t(key="adm.new_banner_btn", lang=lang) }}</a>
 </form>
 <form method="post" action="/admin/promo/banner/bulk-delete" id="banner-bulk-del" style="margin:10px 0"
-      onsubmit="return confirm('선택한 배너를 삭제하시겠습니까?');">
+      onsubmit="return confirm('{{ t(key="adm.confirm_banner_bulk", lang=lang) }}');">
   {% include "partials/csrf.html" %}
-  <button type="submit" class="btn btn-danger btn-sm">선택 삭제</button>
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.bulk_delete", lang=lang) }}</button>
 </form>
 <table class="list-table">
-  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=banner-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="전체 선택"></th><th>ID</th><th>제목</th><th>이미지</th><th>링크</th><th class="num">순서</th><th></th></tr></thead>
+  <thead><tr><th style="width:32px"><input type="checkbox" onclick="document.querySelectorAll('input[name=ids][form=banner-bulk-del]').forEach(function(c){c.checked=this.checked}.bind(this))" aria-label="{{ t(key="common.select_all", lang=lang) }}"></th><th>ID</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="adm.image", lang=lang) }}</th><th>{{ t(key="adm.link", lang=lang) }}</th><th class="num">{{ t(key="adm.order", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if banner_list | length == 0 %}<tr><td colspan="7" class="empty">{% if bq %}검색 결과가 없습니다.{% else %}배너가 없습니다.{% endif %}</td></tr>{% endif %}
+    {% if banner_list | length == 0 %}<tr><td colspan="7" class="empty">{% if bq %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_banners", lang=lang) }}{% endif %}</td></tr>{% endif %}
     {% for b in banner_list %}
     <tr>
-      <td><input type="checkbox" name="ids" value="{{ b.id }}" form="banner-bulk-del" aria-label="선택"></td>
+      <td><input type="checkbox" name="ids" value="{{ b.id }}" form="banner-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ b.id }}</td>
       <td>{{ b.title }}</td>
       <td><img src="{{ b.image_url }}" alt="" style="height:32px"></td>
@@ -82,9 +82,9 @@
       <td class="num">{{ b.sort_order }}</td>
       <td>
         <form method="post" action="/admin/promo/banner/{{ b.id }}/delete" class="inline"
-              onsubmit="return confirm('삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>

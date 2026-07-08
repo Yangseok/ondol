@@ -227,22 +227,22 @@ pub async fn member_detail(
     ctx.insert("promo_progress", &progress);
     ctx.insert("promo_history", &promo_history);
     // 병합 결과 안내 (D-088)
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let message = match params.msg.as_deref() {
-        Some("merged") => "계정 병합이 완료되었습니다. 글·댓글·포인트가 이 계정으로 이관되었습니다.",
-        _ => "",
+        Some("merged") => crate::i18n::translate(&ui, "adm.msg.merged"),
+        _ => String::new(),
     };
     let error = match params.error.as_deref() {
-        Some("merge_self") => "자기 자신을 병합 대상으로 지정할 수 없습니다.",
-        Some("merge_target") => "존속 계정 아이디를 찾을 수 없습니다.",
-        Some("merge_same") => "같은 계정끼리는 병합할 수 없습니다.",
-        Some("merge_staff") => "관리자/관리 권한 계정은 병합(삭제) 대상이 될 수 없습니다.",
-        _ => "",
+        Some(k @ ("merge_self" | "merge_target" | "merge_same" | "merge_staff")) => {
+            crate::i18n::translate(&ui, &format!("adm.err.{k}"))
+        }
+        _ => String::new(),
     };
     if !message.is_empty() {
-        ctx.insert("message", message);
+        ctx.insert("message", &message);
     }
     if !error.is_empty() {
-        ctx.insert("error", error);
+        ctx.insert("error", &error);
     }
     Ok(render(&state, "admin/member_detail.html", &ctx)?.into_response())
 }

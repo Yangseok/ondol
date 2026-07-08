@@ -69,34 +69,34 @@
 <div class="studio-wrap">
 <div class="studio-app">
   <aside class="studio-side">
-    <div class="studio-brand">📚 AI 저작 스튜디오</div>
+    <div class="studio-brand">📚 {{ t(key="st.brand", lang=lang) }}</div>
     {% if project %}
-    <div class="studio-proj">현재 열린 책<br><b>{{ project.title }}</b><br>
-      <span class="studio-pill">{% if project.kind == "fiction" %}픽션{% else %}논픽션{% endif %} · {{ project.status }}</span></div>
+    <div class="studio-proj">{{ t(key="st.current_book", lang=lang) }}<br><b>{{ project.title }}</b><br>
+      <span class="studio-pill">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %} · {{ project.status }}</span></div>
     <nav class="studio-nav">
-      <a href="/studio">📚 내 책 목록</a>
-      <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 대시보드</a>
-      <div class="ph">① 기획</div>
-      <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 작품 기획</a>
-      <a href="/studio/{{ project.id }}/bible" class="{% if studio_screen == 'bible' %}active{% endif %}">📖 작품 바이블</a>
-      <a href="/studio/{{ project.id }}/threads" class="{% if studio_screen == 'threads' %}active{% endif %}">🧵 복선 추적</a>
-      <div class="ph">② 목차 · ③ 집필</div>
-      <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 목차 · 본문</a>
-      <div class="ph">④ 점검 · 발행</div>
-      <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 일관성 점검</a>
-      <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 발행</a>
-      <div class="ph">설정</div>
-      <a href="/admin/ai" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ 모델·컨텍스트</a>
+      <a href="/studio">📚 {{ t(key="st.my_books", lang=lang) }}</a>
+      <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 {{ t(key="st.dashboard", lang=lang) }}</a>
+      <div class="ph">{{ t(key="st.phase_plan", lang=lang) }}</div>
+      <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 {{ t(key="st.plan", lang=lang) }}</a>
+      <a href="/studio/{{ project.id }}/bible" class="{% if studio_screen == 'bible' %}active{% endif %}">📖 {{ t(key="st.bible", lang=lang) }}</a>
+      <a href="/studio/{{ project.id }}/threads" class="{% if studio_screen == 'threads' %}active{% endif %}">🧵 {{ t(key="st.threads", lang=lang) }}</a>
+      <div class="ph">{{ t(key="st.phase_write", lang=lang) }}</div>
+      <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 {{ t(key="st.outline", lang=lang) }}</a>
+      <div class="ph">{{ t(key="st.phase_publish", lang=lang) }}</div>
+      <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 {{ t(key="st.report", lang=lang) }}</a>
+      <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 {{ t(key="st.publish", lang=lang) }}</a>
+      <div class="ph">{{ t(key="adm.cat_settings", lang=lang) }}</div>
+      <a href="/admin/ai" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ {{ t(key="st.model_ctx", lang=lang) }}</a>
     </nav>
     {% else %}
     <nav class="studio-nav">
-      <a href="/studio" class="{% if studio_screen == 'home' %}active{% endif %}">📚 내 책 목록</a>
-      <a href="/studio/new" class="{% if studio_screen == 'new' %}active{% endif %}">＋ 새 책 만들기</a>
+      <a href="/studio" class="{% if studio_screen == 'home' %}active{% endif %}">📚 {{ t(key="st.my_books", lang=lang) }}</a>
+      <a href="/studio/new" class="{% if studio_screen == 'new' %}active{% endif %}">＋ {{ t(key="st.new_book", lang=lang) }}</a>
     </nav>
     {% endif %}
   </aside>
   <main class="studio-main">
-    <label for="studio-nav-cb" class="studio-burger">☰ 메뉴</label>
+    <label for="studio-nav-cb" class="studio-burger">☰ {{ t(key="st.menu", lang=lang) }}</label>
     {% block studio %}{% endblock studio %}
   </main>
 </div>
@@ -165,7 +165,7 @@
       box.style.left=''; box.style.top=''; box.style.transform='';
       await refresh();
       modal.classList.add('open');
-    }catch(e){ alert('본문을 불러오지 못했습니다.'); }
+    }catch(e){ alert('{{ t(key=`st.js.load_fail`, lang=lang) }}'); }
   }
   function bindForms(){
     content.querySelectorAll('form').forEach(function(f){
@@ -181,11 +181,11 @@
           await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'});
           dirty = true;
           // 백그라운드 잡(퇴고·재생성)은 즉시 변화가 안 보이므로 진행 중임을 알린다.
-          if(action.indexOf('/review')>=0) nodeToast('🔍 이 절 퇴고를 시작했습니다 — 백그라운드 처리 중. 완료되면 배지가 ‘퇴고됨 ✓’으로 바뀌고, 이 창의 버전 기록에서 비교할 수 있어요.');
-          else if(action.indexOf('/regenerate')>=0) nodeToast('↻ 이 절을 다시 집필 중입니다 — 백그라운드 처리 중. 완료되면 배지가 갱신됩니다.');
-          else if(action.indexOf('/revert')>=0) nodeToast('이전 버전으로 되돌렸습니다.');
-          else if(action.indexOf('/approve')>=0) nodeToast('승인했습니다.');
-        }catch(e){ nodeToast('요청을 처리하지 못했습니다. 다시 시도해 주세요.', true); }
+          if(action.indexOf('/review')>=0) nodeToast('{{ t(key=`st.js.review_started`, lang=lang) }}');
+          else if(action.indexOf('/regenerate')>=0) nodeToast('{{ t(key=`st.js.regen_started`, lang=lang) }}');
+          else if(action.indexOf('/revert')>=0) nodeToast('{{ t(key=`st.js.reverted`, lang=lang) }}');
+          else if(action.indexOf('/approve')>=0) nodeToast('{{ t(key=`st.js.approved`, lang=lang) }}');
+        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); }
         await refresh();
       });
     });
@@ -197,13 +197,13 @@
         var rev = b.getAttribute('data-rev');
         var pre = content.querySelector('#rev-body-'+rev);
         if(!pre) return;
-        if(!pre.hasAttribute('hidden')){ pre.setAttribute('hidden',''); b.textContent='보기'; return; }
+        if(!pre.hasAttribute('hidden')){ pre.setAttribute('hidden',''); b.textContent='{{ t(key=`st.js.view`, lang=lang) }}'; return; }
         if(!pre.dataset.loaded){
           b.textContent='…';
           try{ pre.textContent = await fetch(nodePath+'/revision/'+rev, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();}); pre.dataset.loaded='1'; }
-          catch(e){ pre.textContent='(불러오기 실패)'; }
+          catch(e){ pre.textContent='{{ t(key=`st.js.fetch_fail`, lang=lang) }}'; }
         }
-        pre.removeAttribute('hidden'); b.textContent='접기';
+        pre.removeAttribute('hidden'); b.textContent='{{ t(key=`st.js.collapse`, lang=lang) }}';
       });
     });
   }
@@ -261,13 +261,13 @@
   modal.className = 'studio-modal'; modal.id = 'suggest-modal';
   modal.innerHTML =
     '<div class="studio-modal-box" style="width:min(680px,94vw)">'
-    + '<div class="np-head" style="cursor:default"><b id="sg-title">✨ AI 제안</b>'
+    + '<div class="np-head" style="cursor:default"><b id="sg-title">{{ t(key=`st.js.ai_suggest`, lang=lang) }}</b>'
     +   '<button type="button" class="np-close" id="sg-close">×</button></div>'
     + '<div class="np-body" id="sg-body"></div>'
     + '<div style="flex:0 0 auto;padding:10px 14px;border-top:1px solid var(--c-border,#eee);display:flex;gap:8px;align-items:center">'
-    +   '<button type="button" class="btn btn-primary btn-sm" id="sg-add" style="display:none">선택 항목 추가</button>'
-    +   '<button type="button" class="btn btn-sm" id="sg-regen" style="display:none">↻ 다시 생성</button>'
-    +   '<button type="button" class="btn btn-sm" id="sg-cancel">닫기</button>'
+    +   '<button type="button" class="btn btn-primary btn-sm" id="sg-add" style="display:none">{{ t(key=`st.js.add_selected`, lang=lang) }}</button>'
+    +   '<button type="button" class="btn btn-sm" id="sg-regen" style="display:none">{{ t(key=`st.js.regen`, lang=lang) }}</button>'
+    +   '<button type="button" class="btn btn-sm" id="sg-cancel">{{ t(key=`st.js.close`, lang=lang) }}</button>'
     +   '<span id="sg-msg" class="desc" style="font-size:12px"></span></div>'
     + '</div>';
   document.body.appendChild(modal);
@@ -285,10 +285,10 @@
     regenBtn.style.display = (stage==='results') ? '' : 'none';
   }
   function errMsg(code){
-    if(code==='ai') return 'AI 모델이 설정되지 않았습니다. <a href="'+curSettings+'">⚙️ 모델 설정</a>';
-    if(code==='fail') return 'AI 호출에 실패했습니다. 모델 주소·상태를 확인하세요.';
-    if(code==='parse') return 'AI 응답을 이해하지 못했습니다. 다시 시도해 보세요.';
-    return '요청을 처리할 수 없습니다.';
+    if(code==='ai') return '{{ t(key=`st.js.err_ai`, lang=lang) }} <a href="'+curSettings+'">{{ t(key=`st.js.err_ai_link`, lang=lang) }}</a>';
+    if(code==='fail') return '{{ t(key=`st.js.err_fail`, lang=lang) }}';
+    if(code==='parse') return '{{ t(key=`st.js.err_parse`, lang=lang) }}';
+    return '{{ t(key=`st.js.err_generic`, lang=lang) }}';
   }
 
   // ① 인트로: 방향 지시(선택) + 생성 버튼. 여기선 AI 호출이 일어나지 않는다.
@@ -296,11 +296,11 @@
     footer('intro'); msg.textContent='';
     body.innerHTML=
       '<div class="sg-intro">'
-      + '<p class="desc" style="margin:0 0 10px">작품 설정을 바탕으로 <b>'+esc(curLabel)+'</b> 후보를 제안합니다. 원하면 방향을 지시하세요.</p>'
-      + '<label>방향 지시 <span style="font-weight:400">(선택)</span></label>'
-      + '<textarea id="sg-directive" placeholder="예: 적대자 위주로 / 더 어둡게 / 동양풍 세계관"></textarea>'
-      + '<div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sg-gen">✨ 생성</button>'
-      + '<span class="desc" style="font-size:12px;margin-left:8px">버튼을 눌러야 AI가 후보를 만듭니다.</span></div>'
+      + '<p class="desc" style="margin:0 0 10px">{{ t(key=`st.js.intro`, lang=lang) | replace(from=`{label}`, to=`<b>'+esc(curLabel)+'</b>`) | safe }}</p>'
+      + '<label>{{ t(key=`st.js.directive`, lang=lang) }} <span style="font-weight:400">{{ t(key=`st.js.optional`, lang=lang) }}</span></label>'
+      + '<textarea id="sg-directive" placeholder="{{ t(key=`st.js.directive_ph`, lang=lang) }}"></textarea>'
+      + '<div style="margin-top:12px"><button type="button" class="btn btn-primary" id="sg-gen">{{ t(key=`st.js.generate`, lang=lang) }}</button>'
+      + '<span class="desc" style="font-size:12px;margin-left:8px">{{ t(key=`st.js.gen_hint`, lang=lang) }}</span></div>'
       + '</div>';
     body.querySelector('#sg-gen').onclick=generate;
     var d=body.querySelector('#sg-directive'); if(d) d.focus();
@@ -311,15 +311,15 @@
     var directive = (body.querySelector('#sg-directive')||{}).value || curDirective;
     curDirective = directive;
     footer('loading');
-    body.innerHTML='<div class="sg-load"><div class="sg-spin"></div><div><b>생성 중…</b></div>'
-      + '<div class="desc" style="font-size:12px;margin-top:4px">로컬 AI는 수십 초 걸릴 수 있어요. 잠시만요.</div></div>';
+    body.innerHTML='<div class="sg-load"><div class="sg-spin"></div><div><b>{{ t(key=`st.js.generating`, lang=lang) }}</b></div>'
+      + '<div class="desc" style="font-size:12px;margin-top:4px">{{ t(key=`st.js.local_slow`, lang=lang) }}</div></div>';
     var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
     var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget); p.set('directive',directive||'');
     fetch(curSuggest,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
       .then(function(r){return r.json();}).then(function(d){
-        if(d.error){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; msg.textContent='다시 생성으로 재시도할 수 있어요.'; return; }
+        if(d.error){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; msg.textContent='{{ t(key=`st.js.retry_hint`, lang=lang) }}'; return; }
         render(curTarget, d.items||[]);
-      }).catch(function(){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">네트워크 오류로 제안을 받지 못했습니다.</p>'; });
+      }).catch(function(){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">{{ t(key=`st.js.network_fail`, lang=lang) }}</p>'; });
   }
   var curDirective='';
   regenBtn.onclick=generate;
@@ -335,8 +335,8 @@
   function render(target, items){
     footer('results'); addBtn.style.display=''; addBtn.disabled=false;
     body.innerHTML='';
-    if(!items || !items.length){ body.innerHTML='<p class="desc">제안된 항목이 없습니다. 다시 생성해 보세요.</p>'; addBtn.style.display='none'; return; }
-    msg.style.color=''; msg.textContent='원하는 항목만 체크해 추가하세요.';
+    if(!items || !items.length){ body.innerHTML='<p class="desc">{{ t(key=`st.js.no_items`, lang=lang) }}</p>'; addBtn.style.display='none'; return; }
+    msg.style.color=''; msg.textContent='{{ t(key=`st.js.check_to_add`, lang=lang) }}';
     items.forEach(function(it){
       var r;
       if(target==='canon'){ var s=(typeof it==='string')?it:(it.statement||it.value||''); r=row(inp('statement',s,'style="width:100%"'),{statement:s}); }
@@ -348,8 +348,8 @@
       }
       else if(target==='character'){
         var fields={}; ['name','role','personality','voice','motivation','flaw','arc','relationships','appearance'].forEach(function(k){fields[k]=it[k]||'';});
-        var det=[]; [['성격','personality'],['말투','voice'],['동기','motivation'],['결점','flaw'],['아크','arc'],['관계','relationships'],['외형','appearance']].forEach(function(p){ if(fields[p[1]]) det.push('<b>'+p[0]+'</b> '+esc(fields[p[1]])); });
-        r=row('<div style="display:flex;gap:6px;align-items:center">'+inp('name',fields.name,'style="flex:1;font-weight:600"')+inp('role',fields.role,'style="flex:1" placeholder="역할"')+'</div>'
+        var det=[]; [['{{ t(key=`st.char_personality`, lang=lang) }}','personality'],['{{ t(key=`st.char_voice`, lang=lang) }}','voice'],['{{ t(key=`st.char_motivation`, lang=lang) }}','motivation'],['{{ t(key=`st.char_flaw`, lang=lang) }}','flaw'],['{{ t(key=`st.char_arc`, lang=lang) }}','arc'],['{{ t(key=`st.char_relationships`, lang=lang) }}','relationships'],['{{ t(key=`st.char_appearance`, lang=lang) }}','appearance']].forEach(function(p){ if(fields[p[1]]) det.push('<b>'+p[0]+'</b> '+esc(fields[p[1]])); });
+        r=row('<div style="display:flex;gap:6px;align-items:center">'+inp('name',fields.name,'style="flex:1;font-weight:600"')+inp('role',fields.role,'style="flex:1" placeholder="{{ t(key=`st.js.role_ph`, lang=lang) }}"')+'</div>'
               +'<div class="desc" style="font-size:12px;margin-top:6px;line-height:1.75">'+det.join('<br>')+'</div>', fields);
       }
       if(r) body.appendChild(r);
@@ -361,13 +361,13 @@
     curTarget=b.getAttribute('data-target'); curAdd=b.getAttribute('data-add');
     curSuggest=b.getAttribute('data-suggest'); curSettings='/admin/ai';
     curLabel=b.getAttribute('data-label')||''; curDirective='';
-    modal.querySelector('#sg-title').textContent='✨ AI 제안 — '+curLabel;
+    modal.querySelector('#sg-title').textContent='{{ t(key=`st.js.ai_suggest`, lang=lang) }} — '+curLabel;
     open(); showIntro();
   });
   addBtn.onclick=function(){
     var rows=[].slice.call(body.querySelectorAll('.sg-row')).filter(function(r){return r._cb.checked;});
-    if(!rows.length){ msg.style.color='#c92a2a'; msg.textContent='선택된 항목이 없습니다.'; return; }
-    addBtn.disabled=true; regenBtn.disabled=true; msg.style.color=''; msg.textContent='추가 중…';
+    if(!rows.length){ msg.style.color='#c92a2a'; msg.textContent='{{ t(key=`st.js.none_selected`, lang=lang) }}'; return; }
+    addBtn.disabled=true; regenBtn.disabled=true; msg.style.color=''; msg.textContent='{{ t(key=`st.js.adding`, lang=lang) }}';
     var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
     var seq=Promise.resolve(), ok=0;
     rows.forEach(function(r){
@@ -382,7 +382,7 @@
         return fetch(curAdd,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()}).then(function(){ok++;});
       });
     });
-    seq.then(function(){ msg.style.color='#2b8a3e'; msg.textContent=ok+'개 추가됨 — 새로고침합니다…'; setTimeout(function(){location.reload();},500); });
+    seq.then(function(){ msg.style.color='#2b8a3e'; msg.textContent=ok+'{{ t(key=`st.js.added_reload`, lang=lang) }}'; setTimeout(function(){location.reload();},500); });
   };
 })();
 </script>

@@ -1,40 +1,40 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ project.title }} — 대시보드{% endblock title %}
+{% block title %}{{ project.title }} — {{ t(key="st.dashboard", lang=lang) }}{% endblock title %}
 {% block studio %}
 <h1>{{ project.title }}</h1>
-<p class="desc">{% if project.kind == "fiction" %}픽션{% else %}논픽션{% endif %}{% if project.genre %} · {{ project.genre }}{% endif %} · 목표 {{ project.target_chars }}자</p>
+<p class="desc">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %}{% if project.genre %} · {{ project.genre }}{% endif %} · {{ t(key="st.target_prefix", lang=lang) }}{{ project.target_chars }}{{ t(key="st.target_suffix", lang=lang) }}</p>
 
 <div class="card">
-  <h3 style="margin:0 0 8px">집필 진행 — {{ counts.done }} / {{ counts.total }}절 ({{ pct }}%)</h3>
+  <h3 style="margin:0 0 8px">{{ t(key="st.progress", lang=lang) }} — {{ counts.done }} / {{ counts.total }}{{ t(key="st.sections_suffix", lang=lang) }} ({{ pct }}%)</h3>
   <div class="studio-pgr"><i style="width:{{ pct }}%"></i></div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
-    <span class="badge">완료 {{ counts.done }}</span>
-    <span class="badge">검토 필요 {{ counts.review }}</span>
-    <span class="badge">재검토(stale) {{ counts.stale }}</span>
-    <span class="badge">미회수 복선 {{ counts.open_threads }}</span>
+    <span class="badge">{{ t(key="st.done", lang=lang) }} {{ counts.done }}</span>
+    <span class="badge">{{ t(key="st.review_needed", lang=lang) }} {{ counts.review }}</span>
+    <span class="badge">{{ t(key="st.stale", lang=lang) }} {{ counts.stale }}</span>
+    <span class="badge">{{ t(key="st.open_threads", lang=lang) }} {{ counts.open_threads }}</span>
   </div>
 </div>
 
 <div class="card">
-  <h3 style="margin:0 0 8px">다음 단계</h3>
+  <h3 style="margin:0 0 8px">{{ t(key="st.next_step", lang=lang) }}</h3>
   {% if project.status == "planning" %}
-  <p class="desc">아직 기획 단계입니다. 작품 기획을 채우고 목차를 만드세요.</p>
-  <a href="/studio/{{ project.id }}/plan" class="btn btn-primary">① 작품 기획으로 →</a>
+  <p class="desc">{{ t(key="st.still_planning", lang=lang) }}</p>
+  <a href="/studio/{{ project.id }}/plan" class="btn btn-primary">{{ t(key="st.to_plan", lang=lang) }}</a>
   {% elif counts.total == 0 %}
-  <p class="desc">목차가 비어 있습니다. 목차를 생성하면 집필을 시작할 수 있습니다.</p>
-  <a href="/studio/{{ project.id }}/plan" class="btn">기획 보기</a>
+  <p class="desc">{{ t(key="st.outline_empty", lang=lang) }}</p>
+  <a href="/studio/{{ project.id }}/plan" class="btn">{{ t(key="st.view_plan", lang=lang) }}</a>
   {% else %}
-  {% if project.paused %}<p class="desc" style="color:#c92a2a">⏸ <b>일시정지 상태</b>입니다(직접 정지 또는 섹션 생성 연속 실패 시 자동 정지). 모델 설정을 확인하고 ▶ 재개하세요.</p>{% endif %}
-  <p class="desc">집필이 진행 중입니다. 백그라운드 워커가 절을 차례로 채웁니다(이 페이지를 새로고침해 진행률을 확인하세요).</p>
-  <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">▶ 이어가기</button></form>
+  {% if project.paused %}<p class="desc" style="color:#c92a2a">⏸ {{ t(key="st.paused_note", lang=lang) }}</p>{% endif %}
+  <p class="desc">{{ t(key="st.writing_note", lang=lang) }}</p>
+  <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.continue", lang=lang) }}</button></form>
   {% if project.paused %}
-  <form method="post" action="/studio/{{ project.id }}/write/resume" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">▶ 재개</button></form>
+  <form method="post" action="/studio/{{ project.id }}/write/resume" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.resume", lang=lang) }}</button></form>
   {% else %}
-  <form method="post" action="/studio/{{ project.id }}/write/pause" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">⏸ 일시정지</button></form>
+  <form method="post" action="/studio/{{ project.id }}/write/pause" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.pause", lang=lang) }}</button></form>
   {% endif %}
   <form method="post" action="/studio/{{ project.id }}/write/stop" style="display:inline"
-        onsubmit="return confirm('집필을 종료합니다. 진행·대기 중인 절 생성이 모두 취소되고 정지됩니다(작성된 본문은 보존). 종료 후에는 목차·프로젝트 삭제가 가능합니다. 계속할까요?');">{% include "partials/csrf.html" %}<button class="btn">⏹ 종료</button></form>
-  <a href="/studio/{{ project.id }}/outline" class="btn">목차·본문 보기</a>
+        onsubmit="return confirm('{{ t(key="st.confirm_stop", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.stop", lang=lang) }}</button></form>
+  <a href="/studio/{{ project.id }}/outline" class="btn">{{ t(key="st.view_outline", lang=lang) }}</a>
   {% endif %}
 </div>
 {% endblock studio %}

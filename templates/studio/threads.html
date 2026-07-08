@@ -1,37 +1,37 @@
 {% extends "studio/base.html" %}
-{% block title %}{{ project.title }} — 복선{% endblock title %}
+{% block title %}{{ project.title }} — {{ t(key="st.threads_title", lang=lang) }}{% endblock title %}
 {% block studio %}
-<h1>복선(떡밥) 추적 <span class="studio-help" title="'복선(떡밥)'은 나중에 밝혀질 일을 미리 살짝 깔아두는 거예요. 예: 1장에서 보여준 낡은 편지가 10장에서 비밀로 밝혀짐. 깔아놓고 잊으면 안 되니 여기서 추적해요.">?</span></h1>
-<p class="desc">회수 <span class="studio-help" title="'회수'는 깔아둔 복선을 이야기에서 풀어내는 거예요(비밀을 밝히거나 떡밥을 거둠).">?</span>해야 할 <b>복선</b>을 등록해 두면 ① 집필할 때 AI에게 <b>“아직 회수 안 된 복선”</b>으로 매 절 알려주고, ② <b>발행 전</b> 미회수 복선이 있으면 경고합니다. 회수하면 더는 주입되지 않습니다.</p>
+<h1>{{ t(key="st.threads_heading", lang=lang) }} <span class="studio-help" title="{{ t(key="st.threads_tip", lang=lang) }}">?</span></h1>
+<p class="desc"><span class="studio-help" title="{{ t(key="st.resolve_tip", lang=lang) }}">?</span> {{ t(key="st.threads_desc", lang=lang) }}</p>
 
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/threads/add" class="studio-form">
     {% include "partials/csrf.html" %}
-    <label class="f">새 복선 — 무엇을 심었나(회수할 떡밥)</label>
-    <input type="text" name="label" placeholder="예: 서랍 속 낡은 편지의 정체 / 노아의 흉터 / 깨진 회중시계" required>
-    <label class="f">심은 절 <span class="studio-help" title="이 복선을 처음 깔아둔 절(장면)이에요. 어디에 심었는지 표시용. 안 골라도 돼요.">?</span> <small>(선택)</small></label>
+    <label class="f">{{ t(key="st.new_thread", lang=lang) }}</label>
+    <input type="text" name="label" placeholder="{{ t(key="st.thread_ph", lang=lang) }}" required>
+    <label class="f">{{ t(key="st.planted_at", lang=lang) }} <span class="studio-help" title="{{ t(key="st.planted_tip", lang=lang) }}">?</span> <small>{{ t(key="st.optional_paren", lang=lang) }}</small></label>
     <select name="planted_node">
-      <option value="">— 선택 안 함 —</option>
+      <option value="">{{ t(key="st.no_choice", lang=lang) }}</option>
       {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
     </select>
-    <div style="margin-top:8px"><button type="submit" class="btn btn-primary">+ 복선 등록</button>
-      <button type="button" class="btn ai-suggest" data-target="thread" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/threads/add" data-label="복선(떡밥)">✨ AI 제안</button></div>
+    <div style="margin-top:8px"><button type="submit" class="btn btn-primary">{{ t(key="st.add_thread", lang=lang) }}</button>
+      <button type="button" class="btn ai-suggest" data-target="thread" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/threads/add" data-label="{{ t(key="st.thread_label", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button></div>
   </form>
 </div>
 
 {% if threads | length == 0 %}
-<p class="empty">아직 등록된 복선이 없습니다. 위에서 추가하세요.</p>
+<p class="empty">{{ t(key="st.no_threads", lang=lang) }}</p>
 {% else %}
 <div class="card">
   {% for t in threads %}
   <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--c-border,#eee)">
     <span class="badge" style="{% if t.status == 'resolved' %}background:#dcfce7{% else %}background:#fee2e2{% endif %}">
-      {% if t.status == "resolved" %}회수됨 ✓{% else %}미회수{% endif %}</span>
+      {% if t.status == "resolved" %}{{ t(key="st.resolved", lang=lang) }}{% else %}{{ t(key="st.unresolved", lang=lang) }}{% endif %}</span>
     <div style="flex:1">
       <div style="font-weight:600">{{ t.label }}</div>
       <div class="desc" style="font-size:12px">
-        {% if t.planted_title %}심음: {{ t.planted_title }}{% else %}심은 절: 미지정{% endif %}
-        {% if t.status == "resolved" and t.resolved_title %} · 회수: {{ t.resolved_title }}{% endif %}
+        {% if t.planted_title %}{{ t(key="st.planted_prefix", lang=lang) }}{{ t.planted_title }}{% else %}{{ t(key="st.planted_none", lang=lang) }}{% endif %}
+        {% if t.status == "resolved" and t.resolved_title %} · {{ t(key="st.resolved_prefix", lang=lang) }}{{ t.resolved_title }}{% endif %}
       </div>
     </div>
     <div style="display:flex;gap:6px;align-items:center">
@@ -39,16 +39,16 @@
       <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/resolve" class="studio-form" style="display:flex;gap:6px;align-items:center;margin:0">
         {% include "partials/csrf.html" %}
         <select name="resolved_node" style="font-size:12px;padding:4px 8px">
-          <option value="">회수한 절(선택)</option>
+          <option value="">{{ t(key="st.resolved_at_ph", lang=lang) }}</option>
           {% for s in sections %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}
         </select>
-        <button type="submit" class="btn btn-sm btn-primary">회수 처리</button>
+        <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.resolve", lang=lang) }}</button>
       </form>
       {% else %}
-      <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/reopen" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-sm">미회수로</button></form>
+      <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/reopen" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.reopen", lang=lang) }}</button></form>
       {% endif %}
       <form method="post" action="/studio/{{ project.id }}/threads/{{ t.id }}/delete" style="display:inline"
-            onsubmit="return confirm('이 복선을 삭제할까요?');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+            onsubmit="return confirm('{{ t(key="st.confirm_thread_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
     </div>
   </div>
   {% endfor %}

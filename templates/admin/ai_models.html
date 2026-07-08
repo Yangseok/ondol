@@ -1,120 +1,119 @@
 {% extends "admin/base.html" %}
-{% block title %}AI 모델 관리{% endblock title %}
+{% block title %}{{ t(key="aim.title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>AI 모델 관리</h1>
+<h1>{{ t(key="aim.title", lang=lang) }}</h1>
 {% if message %}<p class="success">{{ message }}</p>{% endif %}
 
 <p class="desc">
-  AI 모델을 <b>프리셋</b>으로 등록하고, 각 <b>용도</b>에 배정합니다. 저작 스튜디오와 관리자 글쓰기 보조가
-  각각 배정된 모델로 동작합니다. API 키는 <b>암호화되어 저장</b>됩니다(.env의 <code>APP_SECRET</code>로 복호화).
+  {{ t(key="aim.desc", lang=lang) }}
 </p>
 {% if not has_app_secret %}
-<p class="error">⚠️ <code>APP_SECRET</code>이 설정되지 않았습니다. 유료 API 키를 저장하려면 <code>.env</code>에 <code>APP_SECRET</code>을 넣으세요(로컬 모델은 키가 없어 무관).</p>
+<p class="error">⚠️ {{ t(key="aim.no_secret", lang=lang) }}</p>
 {% endif %}
 
 <section class="form-block" style="margin-bottom:24px">
-  <h2>용도 배정</h2>
-  <p class="desc" style="font-size:13px">아래 프리셋 중에서 각 용도에 쓸 모델을 고르세요.</p>
+  <h2>{{ t(key="aim.assign_heading", lang=lang) }}</h2>
+  <p class="desc" style="font-size:13px">{{ t(key="aim.assign_desc", lang=lang) }}</p>
 
   <form method="post" action="/admin/ai/assign" class="ai-assign-row">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="studio">
-    <div class="ai-assign-label"><b>AI 저작 스튜디오 · 기본</b><br><span class="desc" style="font-size:12px">아래 세부 역할을 비우면 이 모델을 사용</span></div>
+    <div class="ai-assign-label"><b>{{ t(key="aim.studio_default", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.studio_default_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_studio %} selected{% endif %}>— 미배정 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_studio %} selected{% endif %}>{{ t(key="aim.unassigned", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+    <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
 
   {# 저작 스튜디오 세부 역할 오버라이드(비우면 기본 사용) — D-072 #}
   <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="studio_planner">
-    <div class="ai-assign-label">└ <b>목차·기획</b><br><span class="desc" style="font-size:12px">목차 생성·기획 초안·AI 제안·일관성 리포트</span></div>
+    <div class="ai-assign-label">└ <b>{{ t(key="aim.planner", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.planner_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_studio_planner %} selected{% endif %}>— 기본 사용 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_planner == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_studio_planner %} selected{% endif %}>{{ t(key="aim.use_default", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_planner == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm">배정</button>
+    <button type="submit" class="btn btn-sm">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
   <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="studio_writer">
-    <div class="ai-assign-label">└ <b>본문 집필·퇴고</b><br><span class="desc" style="font-size:12px">섹션 본문 생성 및 AI 퇴고</span></div>
+    <div class="ai-assign-label">└ <b>{{ t(key="aim.writer", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.writer_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_studio_writer %} selected{% endif %}>— 기본 사용 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_writer == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_studio_writer %} selected{% endif %}>{{ t(key="aim.use_default", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_writer == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm">배정</button>
+    <button type="submit" class="btn btn-sm">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
   <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="studio_summarizer">
-    <div class="ai-assign-label">└ <b>요약·후처리</b><br><span class="desc" style="font-size:12px">롤링 요약·캐논 승격·복선 회수(작은 모델로 충분)</span></div>
+    <div class="ai-assign-label">└ <b>{{ t(key="aim.summarizer", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.summarizer_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_studio_summarizer %} selected{% endif %}>— 기본 사용 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_summarizer == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_studio_summarizer %} selected{% endif %}>{{ t(key="aim.use_default", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_summarizer == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm">배정</button>
+    <button type="submit" class="btn btn-sm">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
 
   <form method="post" action="/admin/ai/assign" class="ai-assign-row" style="margin-top:8px">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="admin_assist">
-    <div class="ai-assign-label"><b>관리자 글쓰기 보조</b><br><span class="desc" style="font-size:12px">게시판 AI 글쓰기(요약·확장 등)</span></div>
+    <div class="ai-assign-label"><b>{{ t(key="aim.admin_assist", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.admin_assist_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_admin_assist %} selected{% endif %}>— 미배정 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_admin_assist == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_admin_assist %} selected{% endif %}>{{ t(key="aim.unassigned", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_admin_assist == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+    <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
 
   <form method="post" action="/admin/ai/assign" class="ai-assign-row">
     {% include "partials/csrf.html" %}
     <input type="hidden" name="purpose" value="embedder">
-    <div class="ai-assign-label"><b>임베딩(벡터 RAG)</b><br><span class="desc" style="font-size:12px">선택 — pgvector 설치 시 유사 절 검색용 임베딩 모델</span></div>
+    <div class="ai-assign-label"><b>{{ t(key="aim.embedder", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.embedder_desc", lang=lang) }}</span></div>
     <select name="preset_id">
-      <option value="0"{% if not assign_embedder %} selected{% endif %}>— 미배정 —</option>
-      {% for p in presets %}<option value="{{ p.id }}"{% if assign_embedder == p.id %} selected{% endif %}>{{ p.name }} ({{ p.model or "모델 미지정" }})</option>{% endfor %}
+      <option value="0"{% if not assign_embedder %} selected{% endif %}>{{ t(key="aim.unassigned", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_embedder == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm btn-primary">배정</button>
+    <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
 </section>
 
 <section class="form-block">
-  <h2>프리셋</h2>
+  <h2>{{ t(key="aim.presets", lang=lang) }}</h2>
   {% if presets %}
   {% for p in presets %}
     <details class="ai-preset">
       <summary>
         <b>{{ p.name }}</b>
-        <span class="desc" style="font-size:12px">{% if p.provider == "anthropic" %}Anthropic{% else %}OpenAI호환{% endif %} · <code>{{ p.model or "(모델 미지정)" }}</code>
-          · ctx {{ p.context_window }} · 출력제한 {% if p.limit_output %}켜짐({{ p.output_tokens }}){% else %}꺼짐{% endif %}
-          · 키 {% if p.has_key %}설정됨{% else %}없음{% endif %}</span>
-        <span class="desc" style="font-size:12px;margin-left:auto">✎ 펼쳐 수정</span>
+        <span class="desc" style="font-size:12px">{% if p.provider == "anthropic" %}Anthropic{% else %}{{ t(key="aim.openai_compat_short", lang=lang) }}{% endif %} · <code>{% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model_paren", lang=lang) }}{% endif %}</code>
+          · ctx {{ p.context_window }} · {{ t(key="aim.output_limit", lang=lang) }} {% if p.limit_output %}{{ t(key="aim.on", lang=lang) }}({{ p.output_tokens }}){% else %}{{ t(key="aim.off", lang=lang) }}{% endif %}
+          · {{ t(key="aim.key", lang=lang) }} {% if p.has_key %}{{ t(key="aim.key_set", lang=lang) }}{% else %}{{ t(key="common.none", lang=lang) }}{% endif %}</span>
+        <span class="desc" style="font-size:12px;margin-left:auto">✎ {{ t(key="aim.expand_edit", lang=lang) }}</span>
       </summary>
       <form method="post" action="/admin/ai/preset/{{ p.id }}" class="ai-form">
         {% include "partials/csrf.html" %}
         {% include "admin/_ai_preset_fields.html" %}
-        <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">변경 저장</button></div>
+        <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.save_changes", lang=lang) }}</button></div>
       </form>
-      <form method="post" action="/admin/ai/preset/{{ p.id }}/delete" onsubmit="return confirm('프리셋 “{{ p.name }}”을(를) 삭제할까요? 배정은 자동 해제됩니다.')" style="margin:0 12px 12px">
-        {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">이 프리셋 삭제</button>
+      <form method="post" action="/admin/ai/preset/{{ p.id }}/delete" onsubmit="return confirm('{{ t(key=`aim.confirm_preset_delete`, lang=lang) | replace(from=`{name}`, to=p.name) }}')" style="margin:0 12px 12px">
+        {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="aim.delete_preset", lang=lang) }}</button>
       </form>
     </details>
   {% endfor %}
   {% else %}
-  <p class="desc">아직 프리셋이 없습니다. 아래에서 추가하세요.</p>
+  <p class="desc">{{ t(key="aim.no_presets", lang=lang) }}</p>
   {% endif %}
 
   <details class="ai-preset" style="margin-top:10px">
-    <summary><b>➕ 새 프리셋 추가</b></summary>
+    <summary><b>➕ {{ t(key="aim.add_preset_summary", lang=lang) }}</b></summary>
     <form method="post" action="/admin/ai/preset" class="ai-form">
       {% include "partials/csrf.html" %}
       {% set p = false %}
       {% include "admin/_ai_preset_fields.html" %}
-      <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">프리셋 추가</button></div>
+      <div class="ai-actions"><button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.add_preset", lang=lang) }}</button></div>
     </form>
   </details>
 </section>

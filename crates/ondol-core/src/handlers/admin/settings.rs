@@ -141,10 +141,10 @@ pub async fn mail_send(
     axum_extra::extract::Form(form): axum_extra::extract::Form<MailForm>,
 ) -> Result<Response> {
     if !state.mailer.is_enabled() {
-        return mail_page(&state, &session, user, "SMTP가 설정되지 않았습니다. SMTP_HOST/SMTP_USER/SMTP_PASS 환경변수를 설정하세요.", "").await;
+        return mail_page(&state, &session, user, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.err.mail_smtp"), "").await;
     }
     if form.subject.trim().is_empty() || form.body.trim().is_empty() {
-        return mail_page(&state, &session, user, "제목과 내용을 입력해 주세요.", "").await;
+        return mail_page(&state, &session, user, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.err.mail_empty"), "").await;
     }
 
     // 전체 발송이거나(all=1), 선택한 회원(ids)에게. 이메일 미등록자는 제외.
@@ -163,7 +163,7 @@ pub async fn mail_send(
         vec![]
     };
     if recipients.is_empty() {
-        return mail_page(&state, &session, user, "받는 사람을 선택해 주세요(전체 또는 회원 선택).", "").await;
+        return mail_page(&state, &session, user, &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.err.mail_recipients"), "").await;
     }
 
     // 동기 발송 대신 큐 적재 (D-027): 백그라운드 워커가 60초 주기로 배치 발송한다
@@ -175,7 +175,8 @@ pub async fn mail_send(
             .execute(&state.pool)
             .await?;
     }
-    let msg = format!("{}건을 발송 큐에 등록했습니다. 잠시 후 순차 발송됩니다.", recipients.len());
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let msg = crate::i18n::translate(&ui, "adm.msg.mail_queued").replace("{n}", &recipients.len().to_string());
     mail_page(&state, &session, user, "", &msg).await
 }
 
@@ -199,9 +200,11 @@ pub async fn mail_templates_page(State(state): State<AppState>, session: Session
                 .fetch_optional(&state.pool)
                 .await?;
         let (subject, body) = row.unwrap_or_default();
+        let _ = label; // 표시명은 카탈로그(D-093) — 상수 라벨은 폴백 참고용
+        let ui = crate::handlers::ui_lang(&state, &session).await;
         templates.push(MailTemplateView {
             scenario: scenario.to_string(),
-            label: label.to_string(),
+            label: crate::i18n::translate(&ui, &format!("mail.scenario.{scenario}")),
             subject,
             body,
         });
@@ -240,7 +243,7 @@ pub async fn mail_template_save(
         .bind(&form.body)
         .execute(&state.pool)
         .await?;
-        session.insert("tpl_saved", "템플릿을 저장했습니다.").await?;
+        session.insert("tpl_saved", crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.msg.tpl_saved")).await?;
     }
     Ok(Redirect::to("/admin/mail/templates"))
 }

@@ -1,117 +1,117 @@
 {% extends "admin/base.html" %}
-{% block title %}설정/테마{% endblock title %}
+{% block title %}{{ t(key="adm.settings_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>사이트 설정</h1>
+<h1>{{ t(key="adm.site_settings", lang=lang) }}</h1>
 
 <form method="post" action="/admin/settings" class="form">
   {% include "partials/csrf.html" %}
-  <label>사이트 이름 <input type="text" name="site_name" required value="{{ site.name }}"></label>
-  <label>사이트 설명 (메타 태그) <input type="text" name="site_description" value="{{ site.description }}"></label>
-  <label>푸터 문구 <input type="text" name="footer_text" value="{{ site.footer }}"></label>
-  <label>상단 공지 바 문구 (비우면 숨김) <input type="text" name="announce_text" value="{{ op_announce_text }}" placeholder="예: 새 위키 기능이 추가되었습니다"></label>
-  <label>공지 바 링크 (선택) <input type="text" name="announce_link" value="{{ op_announce_link }}" placeholder="예: /wiki"></label>
-  <label>테마
+  <label>{{ t(key="adm.site_name", lang=lang) }} <input type="text" name="site_name" required value="{{ site.name }}"></label>
+  <label>{{ t(key="adm.site_desc", lang=lang) }} <input type="text" name="site_description" value="{{ site.description }}"></label>
+  <label>{{ t(key="adm.footer_text", lang=lang) }} <input type="text" name="footer_text" value="{{ site.footer }}"></label>
+  <label>{{ t(key="adm.announce_text", lang=lang) }} <input type="text" name="announce_text" value="{{ op_announce_text }}" placeholder="{{ t(key="adm.announce_text_ph", lang=lang) }}"></label>
+  <label>{{ t(key="adm.announce_link", lang=lang) }} <input type="text" name="announce_link" value="{{ op_announce_link }}" placeholder="/wiki"></label>
+  <label>{{ t(key="adm.theme", lang=lang) }}
     <select name="theme">
       {% for t in themes %}
       <option value="{{ t.0 }}" {% if theme == t.0 %}selected{% endif %}>{{ t.1 }}</option>
       {% endfor %}
     </select>
   </label>
-  <label>렌더 모드 (D-066)
+  <label>{{ t(key="adm.render_mode", lang=lang) }} (D-066)
     <select name="render_mode">
-      <option value="classic" {% if render_mode == "classic" %}selected{% endif %}>classic — 서버 렌더(테마/스킨 적용)</option>
-      <option value="headless" {% if render_mode == "headless" %}selected{% endif %}>headless — 외부 Next/Vue가 /api/site로 렌더</option>
+      <option value="classic" {% if render_mode == "classic" %}selected{% endif %}>{{ t(key="adm.render_classic", lang=lang) }}</option>
+      <option value="headless" {% if render_mode == "headless" %}selected{% endif %}>{{ t(key="adm.render_headless", lang=lang) }}</option>
     </select>
   </label>
 
-  <h2>위키 권한</h2>
-  <label>새 문서 작성 권한
+  <h2>{{ t(key="adm.wiki_perms", lang=lang) }}</h2>
+  <label>{{ t(key="adm.wiki_create_perm", lang=lang) }}
     <select name="wiki_create_level">
       {% for t in tiers %}<option value="{{ t.0 }}" {% if t.0 == op_wiki_create_level %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
     </select>
   </label>
-  <label>기존 문서 편집 권한
+  <label>{{ t(key="adm.wiki_edit_perm", lang=lang) }}
     <select name="wiki_edit_level">
       {% for t in tiers %}<option value="{{ t.0 }}" {% if t.0 == op_wiki_edit_level %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
     </select>
   </label>
   <label class="checkbox">
     <input type="checkbox" name="wiki_require_approval" value="1" {% if op_wiki_approval %}checked{% endif %}>
-    비관리자의 기존 문서 편집을 <strong>관리자 승인 후</strong> 반영 (승인 큐: 관리자 → 위키)
+    {{ t(key="adm.wiki_approval_label", lang=lang) }}
   </label>
 
-  <h2>자동 등업</h2>
-  <p class="desc">등업 단계·조건은 <a href="/admin/promotions">등업 규칙</a>에서 관리합니다.</p>
+  <h2>{{ t(key="adm.auto_promo", lang=lang) }}</h2>
+  <p class="desc">{{ t(key="adm.promo_managed_at", lang=lang) | replace(from="{link}", to='<a href="/admin/promotions">' ~ t(key="adm.promotions", lang=lang) ~ '</a>') | safe }}</p>
   <label class="checkbox">
     <input type="checkbox" name="promotion_allow_demote" value="1" {% if op_promo_demote %}checked{% endif %}>
-    조건 미달 시 <strong>자동 강등</strong> (자동 부여된 등급만 회수, 수동 임명은 보호)
+    {{ t(key="adm.demote_label", lang=lang) }}
   </label>
-  <label>등업 축하 포인트 (0=지급 안 함)
+  <label>{{ t(key="adm.promo_points", lang=lang) }}
     <input type="number" name="promotion_bonus_point" min="0" value="{{ op_promo_bonus }}">
   </label>
 
-  <h2>SEO / 검색엔진</h2>
-  <label>Google 사이트 인증 코드 (Search Console — <code>google-site-verification</code> 값만)
-    <input type="text" name="google_site_verification" value="{{ op_google_verify }}" placeholder="예: abcd1234... (메타태그의 content 값)">
+  <h2>{{ t(key="adm.seo", lang=lang) }}</h2>
+  <label>{{ t(key="adm.google_verify", lang=lang) }}
+    <input type="text" name="google_site_verification" value="{{ op_google_verify }}" placeholder="{{ t(key="adm.verify_ph", lang=lang) }}">
   </label>
-  <label>네이버 사이트 인증 코드 (서치어드바이저 — <code>naver-site-verification</code> 값만)
+  <label>{{ t(key="adm.naver_verify", lang=lang) }}
     <input type="text" name="naver_site_verification" value="{{ op_naver_verify }}">
   </label>
 
-  <h2>운영 / 스팸 방어</h2>
-  <label>자동등록 방지 (가입·비회원 작성 캡차)
+  <h2>{{ t(key="adm.ops_spam", lang=lang) }}</h2>
+  <label>{{ t(key="adm.captcha_label", lang=lang) }}
     <select name="captcha_provider">
-      <option value="arithmetic" {% if op_captcha_provider == "arithmetic" %}selected{% endif %}>산술 문제 (기본)</option>
-      <option value="image" {% if op_captcha_provider == "image" %}selected{% endif %}>이미지 문자</option>
+      <option value="arithmetic" {% if op_captcha_provider == "arithmetic" %}selected{% endif %}>{{ t(key="adm.captcha_arithmetic", lang=lang) }}</option>
+      <option value="image" {% if op_captcha_provider == "image" %}selected{% endif %}>{{ t(key="adm.captcha_image", lang=lang) }}</option>
       {% if turnstile_available %}
       <option value="turnstile" {% if op_captcha_provider == "turnstile" %}selected{% endif %}>Cloudflare Turnstile</option>
       {% endif %}
     </select>
   </label>
   {% if not turnstile_available %}
-  <p class="desc">Turnstile을 쓰려면 .env에 TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY를 설정하세요.</p>
+  <p class="desc">{{ t(key="adm.turnstile_hint", lang=lang) }}</p>
   {% endif %}
-  <label>글/댓글 작성 간격 제한 (초, 0=제한 없음 — 도배 방지)
+  <label>{{ t(key="adm.write_interval", lang=lang) }}
     <input type="number" name="write_interval_sec" min="0" value="{{ op_interval }}">
   </label>
-  <label>금지어 (쉼표로 구분 — 글/댓글에 포함되면 등록 거부)
-    <input type="text" name="banned_words" value="{{ op_banned_words }}" placeholder="예: 도박,홍보,대출">
+  <label>{{ t(key="adm.banned_words", lang=lang) }}
+    <input type="text" name="banned_words" value="{{ op_banned_words }}" placeholder="{{ t(key="adm.banned_words_ph", lang=lang) }}">
   </label>
-  <label>차단 IP (쉼표로 구분 — 사이트 전체 접근 차단)
-    <input type="text" name="banned_ips" value="{{ op_banned_ips }}" placeholder="예: 1.2.3.4, 5.6.7.8">
+  <label>{{ t(key="adm.banned_ips", lang=lang) }}
+    <input type="text" name="banned_ips" value="{{ op_banned_ips }}" placeholder="1.2.3.4, 5.6.7.8">
   </label>
-  <label>관리자 허용 IP (쉼표로 구분, 빈 값=제한 없음 — /admin 접근 제한. 본인 IP를 빼면 잠깁니다!)
+  <label>{{ t(key="adm.admin_ips", lang=lang) }}
     <input type="text" name="admin_ips" value="{{ op_admin_ips }}">
   </label>
   <label class="checkbox">
     <input type="checkbox" name="require_email_verification" value="1" {% if op_email_verify %}checked{% endif %}>
-    ✉ 이메일 인증 가입 (SMTP 설정 필요 — 가입 시 인증 메일의 링크를 눌러야 로그인 가능)
+    ✉ {{ t(key="adm.email_verify_label", lang=lang) }}
   </label>
 
-  <h2>회원 수명주기</h2>
-  <label>휴면 전환 기준 (일, 0=비활성 — 마지막 로그인 후 경과 시 휴면 표시, 재로그인하면 자동 해제)
+  <h2>{{ t(key="adm.lifecycle", lang=lang) }}</h2>
+  <label>{{ t(key="adm.dormant_days", lang=lang) }}
     <input type="number" name="dormant_days" min="0" value="{{ op_dormant_days }}">
   </label>
-  <label>탈퇴 유예 기간 (일, 0=즉시 영구삭제 — 유예 중 로그인하면 탈퇴 철회, 만료 시 글/댓글 포함 영구 삭제)
+  <label>{{ t(key="adm.grace_days", lang=lang) }}
     <input type="number" name="withdraw_grace_days" min="0" value="{{ op_grace_days }}">
   </label>
 
-  <h2>상점</h2>
-  <label>무통장 입금 계좌 안내 (주문서/주문 상세에 표시 — 예: 국민은행 000-00-000000 홍길동)
+  <h2>{{ t(key="adm.shop_heading", lang=lang) }}</h2>
+  <label>{{ t(key="adm.bank_account", lang=lang) }}
     <input type="text" name="shop_bank_account" value="{{ op_shop_bank }}">
   </label>
-  <label>구매 포인트 적립률 (%, 0~100 — 입금 확인 시 상품 금액(배송비 제외) 기준 적립)
+  <label>{{ t(key="adm.point_rate", lang=lang) }}
     <input type="number" name="shop_point_rate" min="0" max="100" value="{{ op_shop_point_rate }}">
   </label>
-  <label>기본 배송비 (원, 0=무료배송)
+  <label>{{ t(key="adm.ship_fee_label", lang=lang) }}
     <input type="number" name="shop_ship_fee" min="0" value="{{ op_shop_ship_fee }}">
   </label>
-  <label>무료배송 기준 금액 (원, 0=비활성 — 상품 금액이 이 값 이상이면 배송비 무료)
+  <label>{{ t(key="adm.free_ship_label", lang=lang) }}
     <input type="number" name="shop_free_ship_threshold" min="0" value="{{ op_shop_free_ship }}">
   </label>
-  <button type="submit" class="btn btn-primary">저장</button>
+  <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
 </form>
 
-<h2>게시판 스킨</h2>
-<p class="desc">게시판별 스킨(일반 목록/갤러리)은 <a href="/admin/boards">게시판 관리</a>에서 게시판마다 설정합니다.</p>
+<h2>{{ t(key="adm.board_skins", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.board_skins_desc", lang=lang) | replace(from="{link}", to='<a href="/admin/boards">' ~ t(key="adm.boards_title", lang=lang) ~ '</a>') | safe }}</p>
 {% endblock content %}

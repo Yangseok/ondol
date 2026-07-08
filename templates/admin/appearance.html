@@ -1,78 +1,77 @@
 {% extends "admin/base.html" %}
-{% block title %}테마 · 스킨 관리{% endblock title %}
+{% block title %}{{ t(key="adm.appearance_title", lang=lang) }}{% endblock title %}
 {% block content %}
-<h1>테마 · 스킨 관리</h1>
-<p class="desc">테마는 사이트 전체 레이아웃·디자인(헤더/푸터/사이드바), 스킨은 게시판별 레이아웃·디자인입니다.
-  설치/활성/삭제는 <strong>재시작 없이 즉시 적용</strong>됩니다 (D-066).</p>
+<h1>{{ t(key="adm.appearance_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.appearance_desc", lang=lang) }}</p>
 
 {% if request_ok %}{% endif %}
 
-<h2>패키지 설치</h2>
+<h2>{{ t(key="adm.install_pkg", lang=lang) }}</h2>
 <form method="post" action="/admin/appearance/install?csrf_token={{ csrf_token }}" enctype="multipart/form-data" class="form" style="max-width:520px">
   {# multipart 폼은 CSRF 미들웨어가 쿼리스트링의 csrf_token만 검사한다(본문 미버퍼링) — D-016/D-066 #}
-  <label>패키지 zip <input type="file" name="package" accept=".zip" required></label>
-  <p class="desc">zip 루트(또는 단일 상위 폴더)에 <code>theme.toml</code> 또는 <code>skin.toml</code> + <code>templates/</code>·<code>assets/</code>가 있어야 합니다.</p>
-  <button type="submit" class="btn btn-primary">설치</button>
+  <label>{{ t(key="adm.pkg_zip", lang=lang) }} <input type="file" name="package" accept=".zip" required></label>
+  <p class="desc">{{ t(key="adm.pkg_zip_desc", lang=lang) | replace(from="{files}", to="<code>theme.toml</code>/<code>skin.toml</code> + <code>templates/</code>, <code>assets/</code>") | safe }}</p>
+  <button type="submit" class="btn btn-primary">{{ t(key="adm.install", lang=lang) }}</button>
 </form>
 
 <form method="post" action="/admin/appearance/install-url" class="form" style="max-width:520px;margin-top:10px">
   {% include "partials/csrf.html" %}
-  <label>URL로 설치 (원격 공유) <input type="url" name="url" placeholder="https://example.com/theme.zip" required></label>
-  <p class="desc">공개 URL의 패키지 zip을 받아 설치합니다(내부망 주소는 차단). 원격 레지스트리/공유 링크에 사용.</p>
-  <button type="submit" class="btn">URL에서 설치</button>
+  <label>{{ t(key="adm.install_url", lang=lang) }} <input type="url" name="url" placeholder="https://example.com/theme.zip" required></label>
+  <p class="desc">{{ t(key="adm.install_url_desc", lang=lang) }}</p>
+  <button type="submit" class="btn">{{ t(key="adm.install_from_url", lang=lang) }}</button>
 </form>
 
-<h2>테마 (사이트 전역)</h2>
+<h2>{{ t(key="adm.themes_heading", lang=lang) }}</h2>
 <table class="list-table">
-  <thead><tr><th>ID</th><th>이름</th><th>상태</th><th></th></tr></thead>
+  <thead><tr><th>ID</th><th>{{ t(key="common.name", lang=lang) }}</th><th>{{ t(key="shop.status", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if themes | length == 0 %}<tr><td colspan="4" class="empty">설치된 테마 패키지가 없습니다 (내장 색상 테마는 설정 화면에서 선택).</td></tr>{% endif %}
+    {% if themes | length == 0 %}<tr><td colspan="4" class="empty">{{ t(key="adm.no_theme_pkgs", lang=lang) }}</td></tr>{% endif %}
     {% for t in themes %}
     <tr>
       <td>{{ t.id }}</td>
       <td>{{ t.name }}</td>
-      <td>{% if t.active %}<span class="badge">활성</span>{% else %}-{% endif %}</td>
+      <td>{% if t.active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}-{% endif %}</td>
       <td class="actions">
         {% if not t.active %}
         <form method="post" action="/admin/appearance/activate" class="inline">
           {% include "partials/csrf.html" %}
           <input type="hidden" name="id" value="{{ t.id }}">
-          <button type="submit" class="btn btn-sm">활성화</button>
+          <button type="submit" class="btn btn-sm">{{ t(key="adm.activate", lang=lang) }}</button>
         </form>
         {% endif %}
-        <a href="/admin/appearance/theme/{{ t.id }}/export" class="btn btn-sm">내보내기</a>
+        <a href="/admin/appearance/theme/{{ t.id }}/export" class="btn btn-sm">{{ t(key="adm.export", lang=lang) }}</a>
         <form method="post" action="/admin/appearance/theme/{{ t.id }}/delete" class="inline"
-              onsubmit="return confirm('테마 패키지를 삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_theme_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
-<p class="desc">현재 활성 테마: <strong>{{ active_theme }}</strong> · 내장 색상 테마(default/dark/forest) 선택은 <a href="/admin/settings">설정/테마</a>.</p>
+<p class="desc">{{ t(key="adm.active_theme_line", lang=lang) | replace(from="{theme}", to="<strong>" ~ active_theme ~ "</strong>") | replace(from="{link}", to='<a href="/admin/settings">' ~ t(key="adm.settings", lang=lang) ~ '</a>') | safe }}</p>
 
-<h2>스킨 (게시판별)</h2>
+<h2>{{ t(key="adm.skins_heading", lang=lang) }}</h2>
 <table class="list-table">
-  <thead><tr><th>ID</th><th>이름</th><th></th></tr></thead>
+  <thead><tr><th>ID</th><th>{{ t(key="common.name", lang=lang) }}</th><th></th></tr></thead>
   <tbody>
-    {% if skins | length == 0 %}<tr><td colspan="3" class="empty">설치된 스킨 패키지가 없습니다.</td></tr>{% endif %}
+    {% if skins | length == 0 %}<tr><td colspan="3" class="empty">{{ t(key="adm.no_skin_pkgs", lang=lang) }}</td></tr>{% endif %}
     {% for s in skins %}
     <tr>
       <td>{{ s.id }}</td>
       <td>{{ s.name }}</td>
       <td class="actions">
-        <a href="/admin/appearance/skin/{{ s.id }}/export" class="btn btn-sm">내보내기</a>
+        <a href="/admin/appearance/skin/{{ s.id }}/export" class="btn btn-sm">{{ t(key="adm.export", lang=lang) }}</a>
         <form method="post" action="/admin/appearance/skin/{{ s.id }}/delete" class="inline"
-              onsubmit="return confirm('스킨 패키지를 삭제하시겠습니까?');">
+              onsubmit="return confirm('{{ t(key="adm.confirm_skin_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}
-          <button type="submit" class="btn btn-danger btn-sm">삭제</button>
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
         </form>
       </td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
-<p class="desc">스킨은 게시판 <a href="/admin/boards">수정</a> 화면의 "스킨" 드롭다운에서 게시판별로 선택합니다.</p>
+<p class="desc">{{ t(key="adm.skins_note", lang=lang) | replace(from="{link}", to='<a href="/admin/boards">' ~ t(key="common.edit", lang=lang) ~ '</a>') | safe }}</p>
 {% endblock content %}
