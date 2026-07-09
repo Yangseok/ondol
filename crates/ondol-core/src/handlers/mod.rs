@@ -55,6 +55,68 @@ pub async fn visitor_track(
     next.run(request).await
 }
 
+/// Accept-Language 자동 감지 (D-096) — 세션에 언어 선택이 없는 **첫 방문**에만, 브라우저
+/// 선호 언어가 지원 언어(사이트 기본과 다른)면 세션에 고정한다. 이후 요청은 세션이 언어를
+/// 몰기 때문에 캐시 안전(쿠키로 구분)하고, 수동 전환(`/lang/{code}`)이 항상 우선한다.
+/// 정적/헬스/전환 경로는 건너뛴다(불필요한 세션 생성 방지). 세션 레이어 안쪽에 배치.
+pub async fn detect_lang(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    session: Session,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path();
+    let skip = ["/static", "/uploads", "/health", "/favicon", "/lang/", "/api/"]
+        .iter()
+        .any(|p| path.starts_with(p));
+    if !skip
+        && session.get::<String>(UI_LANG_KEY).await.ok().flatten().is_none()
+    {
+        if let Some(al) = request
+            .headers()
+            .get(axum::http::header::ACCEPT_LANGUAGE)
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(lang) = pick_accept_language(al, &state.config.default_lang) {
+                let _ = session.insert(UI_LANG_KEY, &lang).await;
+            }
+        }
+    }
+    next.run(request).await
+}
+
+/// Accept-Language 헤더에서 **지원하며 사이트 기본과 다른** 최우선 언어를 고른다 (D-096).
+/// 기본과 같거나 지원 밖이면 None(세션 쓰기 불필요 — `ui_lang`이 기본으로 폴백). q 가중치 내림차순,
+/// 동률은 헤더 표기 순서. `en-US` 같은 지역 태그는 기본 서브태그(`en`)로 매칭.
+pub fn pick_accept_language(header: &str, default: &str) -> Option<String> {
+    let avail = crate::i18n::available();
+    let mut items: Vec<(f32, usize, String)> = header
+        .split(',')
+        .enumerate()
+        .filter_map(|(i, part)| {
+            let mut it = part.split(';');
+            let tag = it.next()?.trim().to_lowercase();
+            if tag.is_empty() || tag == "*" {
+                return None;
+            }
+            let base = tag.split('-').next().unwrap_or(&tag).to_string();
+            let q = it
+                .find_map(|p| p.trim().strip_prefix("q=").and_then(|v| v.parse::<f32>().ok()))
+                .unwrap_or(1.0);
+            Some((q, i, base))
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.cmp(&b.1))
+    });
+    items
+        .into_iter()
+        .map(|(_, _, base)| base)
+        .find(|base| base != default && avail.contains(base))
+}
+
 async fn record_visit(
     state: &AppState,
     session: &Session,
@@ -534,7 +596,26 @@ pub async fn mark_write(session: &Session) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::find_banned_word;
+    use super::{find_banned_word, pick_accept_language};
+
+    #[test]
+    fn accept_language_picks_supported_non_default() {
+        // 기본 en일 때: 브라우저가 ja 최우선 → ja 선택.
+        assert_eq!(pick_accept_language("ja,en-US;q=0.9,en;q=0.8", "en"), Some("ja".into()));
+        // 지역 태그(ko-KR)도 기본 서브태그(ko)로 매칭.
+        assert_eq!(pick_accept_language("ko-KR,ko;q=0.9", "en"), Some("ko".into()));
+        // 최우선이 미지원(fr)이면 다음 지원 언어(ja)로.
+        assert_eq!(pick_accept_language("fr,ja;q=0.7", "en"), Some("ja".into()));
+        // q 가중치 내림차순: en이 q=1이라도 기본과 같으면 건너뛰고 ja 선택.
+        assert_eq!(pick_accept_language("en;q=1.0,ja;q=0.5", "en"), Some("ja".into()));
+        // 선호가 기본과 같으면 None(세션 쓰기 불필요, ui_lang이 기본으로 폴백).
+        assert_eq!(pick_accept_language("en-US,en;q=0.9", "en"), None);
+        // 지원 언어 없음 → None.
+        assert_eq!(pick_accept_language("fr,de;q=0.8", "en"), None);
+        // 빈/와일드카드 → None.
+        assert_eq!(pick_accept_language("*", "en"), None);
+        assert_eq!(pick_accept_language("", "en"), None);
+    }
 
     #[test]
     fn detects_banned_word_case_insensitive() {

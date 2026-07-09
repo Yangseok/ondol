@@ -1137,6 +1137,18 @@
 - **주입 지점**: `build_section_prompt`/`build_review_prompt`(+minimal)/`build_postprocess_prompt`/`build_plan_prompt`/`build_suggest_prompt`/`build_report_prompt` + 목차 생성 — 모두 `lang` 인자를 받아 시스템 프롬프트 말미에 언어 지시 추가. worker·studio 핸들러가 `project.writing_lang`을 전달.
 - **후처리 JSON 예외**: `build_postprocess_prompt`처럼 JSON 스키마만 뽑는 프롬프트는 값(요약·상태)이 본문 언어를 따르도록 지시하되 키는 고정.
 
+## D-096: Accept-Language 자동 감지 — 첫 방문 언어 결정 (구현)
+
+- **날짜**: 2026-07-09
+- **배경**: D-093/D-095에서 방문자는 처음엔 `.env` 기본 언어(en)를 보고 수동 전환해야 했다. 브라우저 선호 언어로 첫 화면을 자동 결정해 UX·전환율을 높인다(D-093이 후속 옵션으로 남긴 항목).
+- **결정**: **세션 레이어 안쪽 미들웨어**(`handlers::detect_lang`)가 세션에 언어 선택이 없는 **첫 방문에만** `Accept-Language`를 파싱해 지원 언어(사이트 기본과 다른)면 **세션에 고정**한다.
+  - 우선순위: **세션 선택(`/lang/{code}` 수동)** > **Accept-Language(첫 방문)** > **`.env DEFAULT_LANG`**. `ui_lang` 헬퍼는 세션만 읽으므로 시그니처·호출부 전부 무변경.
+  - **캐시 안전**: 감지 결과를 세션에 쓰므로 이후 요청은 세션 쿠키로 구분된다 → nginx/CDN이 언어별 응답을 잘못 공유하지 않음. nginx는 표준 `proxy_pass`가 `Accept-Language`를 그대로 전달하므로 **설정 변경 불필요**(HTML 캐싱을 붙일 때만 `Vary: Accept-Language` 필요 — 현재 미캐싱).
+  - **세션 부담 최소화**: 선호 언어가 기본과 **같으면 세션을 쓰지 않는다**(`pick_accept_language`가 None). 정적/헬스/`/lang/`/`/api/` 경로는 건너뜀. 봇은 WAF(D-040)가 대부분 선차단.
+  - `en-US` 등 지역 태그는 기본 서브태그(`en`)로 매칭, q 가중치 내림차순.
+- **검증**: 단위(`pick_accept_language` 파싱·우선순위·미지원 폴백) + 통합(첫 방문 ja→일본어 / ko→기본 / 수동 en > Accept-Language ja).
+- **대안**: 쿠키에 직접 언어 저장 — 세션이 이미 있어 불필요. 매 요청 헤더 재파싱(세션 미기록) — 캐시 키가 흔들려 지양.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

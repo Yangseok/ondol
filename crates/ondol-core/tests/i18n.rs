@@ -93,3 +93,53 @@ async fn lang_switch_blocks_open_redirect() {
         .unwrap();
     assert_eq!(res.headers()["location"], "/", "프로토콜 상대 URL은 홈으로");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accept_language_sets_initial_language_on_first_visit() {
+    // 첫 방문 Accept-Language 자동 감지 (D-096) — 세션 없으면 브라우저 선호 언어로.
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // 기본(ko)과 다른 지원 언어(ja) 선호 → 첫 화면 일본어
+    let c = new_client();
+    let html = c
+        .get(format!("{}/login", app.base))
+        .header("accept-language", "ja,en-US;q=0.9,en;q=0.8")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("ログイン"), "Accept-Language ja → 일본어 첫 화면");
+
+    // 기본과 같은 언어(ko) 선호 → 기본 한국어 유지
+    let c2 = new_client();
+    let html = c2
+        .get(format!("{}/login", app.base))
+        .header("accept-language", "ko-KR,ko;q=0.9")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("로그인"), "Accept-Language ko → 기본 한국어");
+
+    // 수동 전환(/lang/en)이 Accept-Language(ja)보다 우선 — 세션 선택 고정
+    let c3 = new_client();
+    c3.get(format!("{}/lang/en", app.base))
+        .header("accept-language", "ja")
+        .send()
+        .await
+        .unwrap();
+    let html = c3
+        .get(format!("{}/login", app.base))
+        .header("accept-language", "ja")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("Log in"), "수동 선택(en)이 Accept-Language(ja)보다 우선");
+}

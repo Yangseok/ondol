@@ -543,9 +543,11 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
             let slow_ms = state.config.slow_request_ms;
             move |req, next| request_timing(slow_ms, req, next)
         }))
-        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
+        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 언어감지 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
+        // 첫 방문 Accept-Language 감지 → 세션에 언어 고정 (D-096). 세션 바로 안쪽(세션 필요).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::detect_lang))
         .layer(session_layer)
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
