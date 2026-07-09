@@ -49,7 +49,8 @@ pub struct Config {
     /// 소셜 로그인 제공자 설정 (D-087) — OAUTH_{KAKAO|NAVER|GOOGLE}_CLIENT_ID/SECRET가
     /// 둘 다 있으면 활성. 미설정 제공자는 로그인 화면에 노출되지 않는다(뼈대 이식성, D-026).
     pub oauth: Vec<OauthProviderCfg>,
-    /// 기본 UI 언어 (.env DEFAULT_LANG, 기본 "ko") — i18n 카탈로그 조회 언어 (D-075).
+    /// 기본 UI 언어 (.env DEFAULT_LANG, **미설정 시 "en"**) — 세션 미선택 방문자가 처음 보는 언어 (D-075/D-095).
+    /// 파생 사이트가 국내향이면 `.env`에 `DEFAULT_LANG=ko`로 덮어쓴다. i18n/<lang>.json 카탈로그 존재 언어만 유효.
     pub default_lang: String,
     /// AI 보조 사용자별 일일 호출 한도 (AI_DAILY_LIMIT, 기본 50) — D-064/D-090.
     pub ai_daily_limit: u32,
@@ -111,7 +112,7 @@ impl Config {
                     })
                 })
                 .collect(),
-            default_lang: env_or("DEFAULT_LANG", "ko"),
+            default_lang: env_or("DEFAULT_LANG", "en"),
             ai_daily_limit: env_or("AI_DAILY_LIMIT", "50").parse().unwrap_or(50),
             ai_timeout_secs: env_or("AI_TIMEOUT_SECS", "300")
                 .parse()

@@ -44,6 +44,11 @@
 - DB는 PostgreSQL만 사용. SQLite 문법(`?`, AUTOINCREMENT 등) 금지 — D-002
 - 시간은 TIMESTAMPTZ(UTC) 저장, 템플릿에서 `timezone="Asia/Seoul"` 표시 — D-006
 - 삭제 정합성은 FK ON DELETE CASCADE에 의존 — D-005
+- **모든 사용자 노출 문구는 i18n 카탈로그 키로** — 한국어 하드코딩 금지 (D-093). 상세는 `docs/I18N.md`:
+  - 템플릿: `{{ t(key="ns.key", lang=lang) }}` / 핸들러: `i18n::translate(&ui_lang(&state,&session).await, key)` (얼럿·플래시·에러 응답 포함)
+  - 신규 문구는 `i18n/{ko,en,ja}.json` **세 파일 모두**에 추가(파리티 테스트가 강제). 보간은 `{name}` + `replace`
+  - 저장 데이터(사유·알림)는 `key\u{1f}params`로 저장 → 표시 시점 `humanize`. API(api/*) 메시지는 영어 고정
+  - CI 게이트 2종이 templates/·skins/·src/handlers/의 한국어 재유입을 차단 — 우회 금지, 처음부터 키로 작성
 
 ## 실행
 

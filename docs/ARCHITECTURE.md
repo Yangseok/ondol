@@ -241,7 +241,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 업로드 파일 I/O는 반드시 주입된 `state.files`(save/read/delete/copy, PSA D-082) 사용 — `tokio::fs` + `config.upload_dir` 직접 조작 금지 (경로는 DB `stored_name`과 같은 상대 경로). 테마/스킨 설치 등 업로드가 아닌 서버 파일은 예외
 - 아웃바운드 HTTP는 반드시 공유 `state.http` 사용 — 호출 지점에서 `reqwest::Client` 새로 만들지 말 것(커넥션 재사용, D-090). 타임아웃은 요청별 `.timeout()`. 공유 클라이언트는 리다이렉트 추종 금지가 기본(SSRF 방어) — 추종이 꼭 필요한 새 용도만 별도 클라이언트
 - 환경변수(`std::env::var`)는 `config.rs`와 기동 1회 조립 코드(컴포지션 루트)에서만 — 요청 처리 경로에서 직접 읽기 금지 (IoC, D-090 / DESIGN-PRINCIPLES §2.1)
-- **새 UI 문구는 하드코딩 대신 i18n 카탈로그 키로** (D-093) — 템플릿은 `{{ t(key=..., lang=lang) }}`, 핸들러 얼럿은 `i18n::translate(&ui_lang(..), "키")`. 키는 ko/en/ja 세 카탈로그에 함께 추가(동등성 테스트가 강제). 규약·커버리지는 [I18N.md](I18N.md)
+- **모든 사용자 노출 문구는 하드코딩 대신 i18n 카탈로그 키로** (D-093) — 템플릿은 `{{ t(key=..., lang=lang) }}`, 핸들러의 얼럿·플래시·에러 응답 본문은 `i18n::translate(&ui_lang(&state,&session).await, "키")`. 저장 데이터(포인트 사유·알림)는 `key\u{1f}params`로 저장 후 표시 시점 `humanize`(Tera `humanize(raw, lang)`). 공개 API(api/*) 메시지는 영어 고정(관례). 키는 ko/en/ja 세 카탈로그에 함께 추가(동등성 테스트가 강제). CI 게이트 2종(`templates_have_no_hardcoded_korean`, `handler_response_sinks_have_no_hardcoded_korean`)이 한국어 재유입을 차단. 규약·커버리지는 [I18N.md](I18N.md). 방문자 기본 언어는 `.env DEFAULT_LANG`(미설정 시 en, D-095)
 - 의도된 클라이언트 오류는 `AppError::{forbidden,not_found,bad_request,unauthorized}(..)`로 명시(예외 변환, D-034). 내부 오류는 `?`로 전파(자동 500). 서버 오류 상세는 응답에 노출하지 말 것(로그로만)
 - 날짜는 템플릿에서 `| date(format=..., timezone="Asia/Seoul")` (D-006)
 - 글쓰기/수정 폼은 multipart — curl 테스트 시 `<`로 시작하는 값은 `--form-string` 사용
