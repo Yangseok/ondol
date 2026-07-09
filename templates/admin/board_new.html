@@ -22,6 +22,10 @@
       {% for s in skins %}<option value="{{ s.0 }}">{{ s.1 }}</option>{% endfor %}
     </select>
   </label>
+  <label>{{ t(key="adm.skin_opts", lang=lang) }}
+    <input type="text" name="skin_opts" placeholder="dark">
+    <small class="desc">{{ t(key="adm.skin_opts_hint", lang=lang) }}</small>
+  </label>
   <p class="desc">{{ t(key="adm.new_board_desc", lang=lang) }}</p>
   <button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button>
 </form>

@@ -1636,5 +1636,8 @@
   "st.writing_lang_save": "変更",
   "st.lang_name.ko": "한국어",
   "st.lang_name.en": "English",
-  "st.lang_name.ja": "日本語"
+  "st.lang_name.ja": "日本語",
+  "adm.skin_opts": "スキンオプション",
+  "adm.skin_opts_hint": "スキンが解釈する値(空欄はスキン既定)。例: photoスキンに dark = ギャラリーを強制ダークルームに。",
+  "photo.n_photos": "{n}枚"
 }

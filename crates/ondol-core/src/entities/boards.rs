@@ -14,6 +14,10 @@ pub struct Model {
     pub categories: String,
     /// 게시판 스킨: "list"(일반 목록) 또는 "gallery"(썸네일 카드)
     pub skin: String,
+    /// 스킨 옵션 (D-097): 스킨이 해석하는 불투명 문자열. 코어는 저장·전달만.
+    /// 예) photo 스킨의 "dark" = 갤러리를 강제 다크룸으로. 비우면 스킨 기본(테마 연동).
+    #[sea_orm(default_value = "")]
+    pub skin_opts: String,
     /// 권한 레벨 (D-019): 1=비회원 포함 누구나, 2=일반회원, 10=관리자
     pub list_level: i64,
     pub read_level: i64,

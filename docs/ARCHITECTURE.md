@@ -141,7 +141,10 @@ uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별
                      에디터=파일+행 삭제(본문은 플레이스홀더), 첨부=소프트삭제(deleted_at) (D-069)
 docker-compose.yml 개발용 PostgreSQL 16
 themes/<id>/       테마 패키지 (theme.toml + templates/ + assets/) — default/dark/forest (D-066)
-skins/<id>/        게시판 스킨 패키지 (skin.toml + templates/) — blog/gallery/magazine (D-066)
+skins/<id>/        게시판 스킨 패키지 (skin.toml + templates/) — blog/gallery/magazine/photo (D-066/D-097)
+                   스킨은 목록(board.html)·상세(post_view.html) 등 여러 화면을 한 패키지로 커버.
+                   skin.toml의 features=[...]로 코어 데이터 필요를 선언(코어는 skin_has()로 분기, 개방-폐쇄).
+                   게시판별 boards.skin_opts(불투명 문자열)로 스킨 옵션 전달(예: photo의 "dark"=다크룸). D-097
 examples/next-starter/  공식 헤드리스 Next 스타터 (/api/site 소비 + ISR revalidate, D-066 P3)
 e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-067) — README.md 참고
 ```

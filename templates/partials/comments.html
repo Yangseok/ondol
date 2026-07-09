@@ -1,0 +1,74 @@
+<section class="comments" id="comments">
+  <h2>{{ t(key="comment.heading_prefix", lang=lang) }}{{ comments | length }}{{ t(key="comment.heading_suffix", lang=lang) }}</h2>
+  {% if comment_error %}<p class="error">{{ comment_error }}</p>{% endif %}
+  {% for c in comments %}
+  <div class="comment" style="margin-left: {{ c.depth * 28 }}px" id="comment-{{ c.id }}">
+    {% if c.depth > 0 %}<span class="reply-arrow">↳</span>{% endif %}
+    <div class="comment-meta">
+      <span class="strong">{% if c.avatar %}<img class="avatar" src="/uploads/{{ c.avatar }}" alt="">{% endif %}{{ c.nickname }}</span>
+      {% if c.is_secret %}<span title="{{ t(key="comment.secret_title", lang=lang) }}">🔒</span>{% endif %}
+      <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+      {% if user and (not c.user_id or user.id != c.user_id) %}
+      <form method="post" action="/comment/{{ c.id }}/like" class="inline"
+            hx-post="/comment/{{ c.id }}/like" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn" style="color:var(--c-primary)">👍{% if c.likes > 0 %} {{ c.likes }}{% endif %}</button>
+      </form>
+      {% elif c.likes > 0 %}
+      <span class="date">👍 {{ c.likes }}</span>
+      {% endif %}
+      {% if can_comment %}
+      <a class="reply-link" href="/post/{{ post.id }}?reply={{ c.id }}#comment-form"
+         hx-get="/post/{{ post.id }}?reply={{ c.id }}" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">{{ t(key="comment.reply", lang=lang) }}</a>
+      {% endif %}
+      {% if user and (user.is_admin or (c.user_id and user.id == c.user_id)) %}
+      <form method="post" action="/comment/{{ c.id }}/delete" class="inline"
+            hx-post="/comment/{{ c.id }}/delete" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML"
+            hx-confirm="{{ t(key="comment.confirm_delete", lang=lang) }}">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">{{ t(key="common.delete", lang=lang) }}</button>
+      </form>
+      {% endif %}
+      {% if user and (not c.user_id or user.id != c.user_id) %}
+      <details class="report-box-sm">
+        <summary>{{ t(key="common.report", lang=lang) }}</summary>
+        <form method="post" action="/comment/{{ c.id }}/report" class="inline report-form">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="reason" required placeholder="{{ t(key="comment.report_reason_ph", lang=lang) }}">
+          <button type="submit" class="link-btn">{{ t(key="comment.report_submit", lang=lang) }}</button>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+    <div class="comment-content">{{ c.content }}</div>
+  </div>
+  {% endfor %}
+
+  {% if can_comment or (not user and board.comment_level <= 1) %}
+  <form method="post" action="/post/{{ post.id }}/comment" class="comment-form" id="comment-form"
+        hx-post="/post/{{ post.id }}/comment" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">
+    {% include "partials/csrf.html" %}
+    {% if reply_id %}
+    <p class="replying">↳ <strong>{{ reply_nick }}</strong>{{ t(key="comment.replying_suffix", lang=lang) }}
+      <a href="/post/{{ post.id }}#comment-form">{{ t(key="comment.cancel", lang=lang) }}</a></p>
+    <input type="hidden" name="parent_id" value="{{ reply_id }}">
+    {% endif %}
+    {% if not user %}
+    <div class="level-grid">
+      <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="guest_name" required maxlength="20"></label>
+      <label>{{ t(key="auth.password", lang=lang) }} <input type="password" name="guest_password" required minlength="4"></label>
+    {% include "partials/captcha.html" %}
+    </div>
+    {% endif %}
+    <textarea name="content" rows="3" required placeholder="{{ t(key="comment.placeholder", lang=lang) }}"></textarea>
+    <label class="checkbox" style="font-size:13px">
+      <input type="checkbox" name="is_secret" value="1"> 🔒 {{ t(key="comment.secret_label", lang=lang) }}
+    </label>
+    <button type="submit" class="btn btn-primary">{% if reply_id %}{{ t(key="comment.submit_reply", lang=lang) }}{% else %}{{ t(key="comment.submit", lang=lang) }}{% endif %}</button>
+  </form>
+  {% elif user %}
+  <p class="empty">{{ t(key="comment.level_prefix", lang=lang) }}{{ board.comment_level }}{{ t(key="comment.level_suffix", lang=lang) }}</p>
+  {% else %}
+  <p class="empty">{{ t(key="comment.login_to_comment", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}</p>
+  {% endif %}
+</section>

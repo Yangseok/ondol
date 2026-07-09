@@ -1,0 +1,97 @@
+{# photo 스킨 (D-097) — 폴라로이드 메이슨리 벽 + 무한스크롤. board.skin=="photo". #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+{% if board.skin_opts == "dark" %}
+{# B: 다크 전시 모드 — 사이트 테마와 무관하게 이 페이지의 토큰을 다크로 재정의(크롬 포함) #}
+<style>
+  :root{
+    --c-bg:#14110e; --c-surface:#1c1813; --c-surface-2:#241f18;
+    --c-text:#ece6da; --c-muted:#8f857a; --c-ink:#f2ede1;
+    --c-border:#332e26; --c-border-light:#2a251e;
+    --c-primary:#e8dccb; --c-primary-dark:#f2ede1; --c-primary-soft:#241f18;
+    --c-thead:#241f18; --c-btn:#241f18;
+  }
+</style>
+{% endif %}
+
+<style>
+  .plw-paper{ --paper:#f4f0e6; --paper-edge:#ded7c6; --paper-ink:#413a30; }
+  #board-list{ position:relative; }
+  .plw-wall{ columns:4 230px; column-gap:26px; margin-top:14px; }
+  @media (max-width:720px){ .plw-wall{ columns:2 46vw; column-gap:16px; } }
+  .plw-card{
+    break-inside:avoid; margin:0 0 30px; display:block; background:var(--paper);
+    padding:11px 11px 40px; border:1px solid var(--paper-edge); border-radius:2px;
+    box-shadow:0 16px 30px rgba(0,0,0,.34), 0 3px 8px rgba(0,0,0,.26);
+    transition:transform .28s cubic-bezier(.2,.7,.2,1), box-shadow .28s ease;
+    color:var(--paper-ink); text-decoration:none;
+  }
+  .plw-card:nth-child(3n+1){ transform:rotate(-2deg); }
+  .plw-card:nth-child(3n+2){ transform:rotate(1.4deg); }
+  .plw-card:nth-child(3n+3){ transform:rotate(-0.8deg); }
+  .plw-card:nth-child(5n+4){ transform:rotate(2.1deg); }
+  .plw-card:hover,.plw-card:focus-visible{
+    transform:rotate(0deg) translateY(-6px) scale(1.015); outline:none;
+    box-shadow:0 30px 56px rgba(0,0,0,.42), 0 6px 14px rgba(0,0,0,.34); z-index:2; position:relative;
+  }
+  .plw-card img{ display:block; width:100%; height:auto; background:#cfc9bd; }
+  .plw-noimg{ display:flex; align-items:center; justify-content:center; aspect-ratio:4/5;
+    background:#e7e1d4; color:#a99f8c; font-size:12px; letter-spacing:.05em; }
+  .plw-cap{ display:block; text-align:center; padding:13px 6px 0; font-size:15px; line-height:1.3;
+    font-family:Georgia,"Times New Roman",serif; font-style:italic; }
+  .plw-more{ height:40px; display:flex; align-items:center; justify-content:center; margin:6px 0 20px; }
+  .plw-spin{ width:20px; height:20px; border:2px solid var(--c-border); border-top-color:var(--c-ink);
+    border-radius:50%; animation:plw-rot .7s linear infinite; opacity:0; transition:opacity .2s; }
+  .plw-more.loading .plw-spin{ opacity:1; }
+  @keyframes plw-rot{ to{ transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce){ .plw-card{ transform:none !important; } .plw-spin{ animation:none; } }
+</style>
+
+<div id="board-list" class="plw-paper">
+  {% include "partials/board_toolbar.html" %}
+
+  <div class="plw-wall" id="plw-wall"
+       data-board="{{ board.slug }}" data-page="{{ page }}" data-total="{{ total_pages }}">
+    {% if posts | length == 0 %}<p class="empty">{{ t(key="board.empty", lang=lang) }}</p>{% endif %}
+    {% for p in posts %}
+    <a class="plw-card" href="/post/{{ p.id }}">
+      {% if p.thumb %}<img loading="lazy" src="/uploads/{{ p.thumb }}" alt="{{ p.title }}">{% else %}<span class="plw-noimg">No Image</span>{% endif %}
+      <span class="plw-cap">{{ p.title }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  <div class="plw-more" id="plw-more"><span class="plw-spin"></span></div>
+</div>
+
+<script>
+(function(){
+  var wall = document.getElementById("plw-wall");
+  var more = document.getElementById("plw-more");
+  if(!wall || !more) return;
+  var page = parseInt(wall.dataset.page, 10) || 1;
+  var total = parseInt(wall.dataset.total, 10) || 1;
+  var slug = wall.dataset.board;
+  var loading = false;
+
+  function next(){
+    if(loading || page >= total) return;
+    loading = true; more.classList.add("loading");
+    fetch("/board/" + encodeURIComponent(slug) + "?page=" + (page + 1), { headers:{ "X-Requested-With":"fetch" } })
+      .then(function(r){ return r.text(); })
+      .then(function(html){
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var cards = doc.querySelectorAll("#plw-wall .plw-card");
+        cards.forEach(function(c){ wall.appendChild(c); });
+        page += 1;
+        loading = false; more.classList.remove("loading");
+        if(page >= total){ io.disconnect(); more.remove(); }
+      })
+      .catch(function(){ loading = false; more.classList.remove("loading"); });
+  }
+
+  var io = new IntersectionObserver(function(ents){ if(ents[0].isIntersecting) next(); }, { rootMargin:"700px" });
+  if(page >= total){ more.remove(); } else { io.observe(more); }
+})();
+</script>
+{% endblock content %}

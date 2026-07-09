@@ -1,0 +1,7 @@
+id = "photo"
+name = "사진 갤러리 (폴라로이드)"
+version = "1.0.0"
+author = "Ondol"
+templates = ["board", "post_view"]
+# 코어 데이터 요청 없음 — 앨범 이미지는 attachments로 항상 제공됨 (D-097)
+features = []

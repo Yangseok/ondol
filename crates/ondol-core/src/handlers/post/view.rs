@@ -313,10 +313,13 @@ pub async fn view(
         .await?;
     ctx.insert("tags", &tags);
     ctx.insert("site_url", &state.config.site_url);
-    if board.skin == "blog" {
+    // 스킨이 post_nav 기능을 선언하면 이전/다음·관련 글 주입 (D-097 — 스킨 이름 하드코딩 제거)
+    if super::super::skin_has(&state, &board.skin, "post_nav") {
         insert_blog_nav(&state, &mut ctx, board.id, id).await?;
     }
 
     insert_seo(&mut ctx, &state.config.site_url, &post, &board);
-    Ok(render(&state, "post_view.html", &ctx)?.into_response())
+    // 상세도 스킨 오버라이드 허용 (D-097): skins/<skin>/post_view.html 있으면 사용, 없으면 코어
+    let tmpl = super::super::skin_template(&state, &board.skin, "post_view.html");
+    Ok(render(&state, &tmpl, &ctx)?.into_response())
 }

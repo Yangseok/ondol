@@ -113,8 +113,8 @@ pub async fn list(
     ctx.insert("cat", &cat);
     ctx.insert("can_write", &can_write);
     ctx.insert("notices", &notices);
-    // 블로그 스킨 (D-037): 사이드바 인기 태그 클라우드
-    if board.skin == "blog" {
+    // 스킨이 tag_cloud 기능을 선언하면 사이드바 인기 태그 클라우드 주입 (D-097 — 스킨 이름 하드코딩 제거)
+    if super::super::skin_has(&state, &board.skin, "tag_cloud") {
         #[derive(Serialize, sqlx::FromRow)]
         struct TagCount {
             tag: String,

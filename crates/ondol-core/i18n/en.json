@@ -1636,5 +1636,8 @@
   "st.writing_lang_save": "Change",
   "st.lang_name.ko": "한국어",
   "st.lang_name.en": "English",
-  "st.lang_name.ja": "日本語"
+  "st.lang_name.ja": "日本語",
+  "adm.skin_opts": "Skin options",
+  "adm.skin_opts_hint": "A value the skin interprets (empty = skin default). e.g. photo skin: dark = force a dark gallery room.",
+  "photo.n_photos": "{n} photos"
 }

@@ -1636,5 +1636,8 @@
   "st.writing_lang_save": "변경",
   "st.lang_name.ko": "한국어",
   "st.lang_name.en": "English",
-  "st.lang_name.ja": "日本語"
+  "st.lang_name.ja": "日本語",
+  "adm.skin_opts": "스킨 옵션",
+  "adm.skin_opts_hint": "스킨이 해석하는 값(비우면 스킨 기본). 예: photo 스킨에 dark = 갤러리를 강제 다크룸으로.",
+  "photo.n_photos": "{n}장"
 }

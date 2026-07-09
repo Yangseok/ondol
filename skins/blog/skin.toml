@@ -3,4 +3,4 @@ name = "블로그"
 version = "1.0.0"
 author = "Yangseok"
 templates = ["board"]
-features = ["blog"]
+features = ["tag_cloud", "post_nav"]

@@ -365,6 +365,49 @@ pub fn skin_template(state: &AppState, skin: &str, name: &str) -> String {
     }
 }
 
+/// 스킨이 필요로 하는 코어 데이터/동작을 매니페스트(`skin.toml`의 `features = [...]`)로 선언한다 (D-097).
+/// 코어는 스킨 **이름**이 아니라 이 플래그로 분기해 개방-폐쇄를 지킨다 — 새 스킨이 코어 수정 없이
+/// 기능을 요청. 라인 파싱(installed_packages와 동일 방식) + 경로별 프로세스 캐시(런타임 재설치 시 재기동 필요).
+pub fn skin_features(state: &AppState, skin: &str) -> Vec<String> {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, RwLock};
+    static CACHE: LazyLock<RwLock<HashMap<String, Vec<String>>>> =
+        LazyLock::new(|| RwLock::new(HashMap::new()));
+    let path = format!("{}/{}/skin.toml", state.config.skins_dir, skin);
+    if let Some(v) = CACHE.read().ok().and_then(|m| m.get(&path).cloned()) {
+        return v;
+    }
+    let feats = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .map(str::trim)
+                .find(|l| l.starts_with("features") && l.contains('='))
+                .map(|l| {
+                    l.split_once('=')
+                        .map(|(_, v)| v)
+                        .unwrap_or("")
+                        .trim()
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .split(',')
+                        .map(|s| s.trim().trim_matches('"').to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                })
+        })
+        .unwrap_or_default();
+    if let Ok(mut m) = CACHE.write() {
+        m.insert(path, feats.clone());
+    }
+    feats
+}
+
+/// 스킨이 특정 기능을 선언했는지 (D-097).
+pub fn skin_has(state: &AppState, skin: &str, feature: &str) -> bool {
+    skin_features(state, skin).iter().any(|f| f == feature)
+}
+
 // ── 에러 페이지 / 예외 처리 ──────────────────────────────
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};

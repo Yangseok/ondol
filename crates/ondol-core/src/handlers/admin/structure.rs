@@ -30,6 +30,7 @@ struct BoardRow {
     manager_name: Option<String>,
     manager_count: i64,
     skin: String,
+    skin_opts: String,
     post_count: i64,
 }
 
@@ -46,6 +47,9 @@ pub struct BoardForm {
     pub categories: String,
     #[serde(default)]
     pub skin: String,
+    /// 스킨 옵션 (D-097) — 스킨이 해석하는 불투명 문자열(예: photo의 "dark").
+    #[serde(default)]
+    pub skin_opts: String,
     // 권한 레벨/포인트 (D-019) — 생성 폼은 보내지 않으므로 기본값 사용
     pub list_level: Option<i64>,
     pub read_level: Option<i64>,
@@ -96,7 +100,7 @@ pub async fn boards(
     .await?;
     let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     let board_list = sqlx::query_as::<_, BoardRow>(
-        r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin,
+        r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin, b.skin_opts,
                   g.name AS group_name, m.username AS manager_name,
                   (SELECT COUNT(*) FROM board_managers bm WHERE bm.board_id = b.id) AS manager_count,
                   (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id) AS post_count
@@ -224,6 +228,7 @@ pub async fn board_create(
                 group_id: Set(parse_group_id(&form.group_id)),
                 categories: Set(form.categories.trim().to_string()),
                 skin: Set(normalize_skin(&state, &form.skin).await),
+                skin_opts: Set(form.skin_opts.trim().to_string()),
                 list_level: Set(clamp_level(form.list_level, 1)),
                 read_level: Set(clamp_level(form.read_level, 1)),
                 write_level: Set(clamp_level(form.write_level, 2)),
@@ -304,6 +309,7 @@ pub async fn board_edit(
         am.group_id = Set(parse_group_id(&form.group_id));
         am.categories = Set(form.categories.trim().to_string());
         am.skin = Set(normalize_skin(&state, &form.skin).await);
+        am.skin_opts = Set(form.skin_opts.trim().to_string());
         am.list_level = Set(clamp_level(form.list_level, 1));
         am.read_level = Set(clamp_level(form.read_level, 1));
         am.write_level = Set(clamp_level(form.write_level, 2));

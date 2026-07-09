@@ -23,6 +23,10 @@
       {% for s in skins %}<option value="{{ s.0 }}" {% if board.skin == s.0 %}selected{% endif %}>{{ s.1 }}</option>{% endfor %}
     </select>
   </label>
+  <label>{{ t(key="adm.skin_opts", lang=lang) }}
+    <input type="text" name="skin_opts" value="{{ board.skin_opts }}" placeholder="dark">
+    <small class="desc">{{ t(key="adm.skin_opts_hint", lang=lang) }}</small>
+  </label>
   <h2>{{ t(key="adm.access_heading", lang=lang) }}</h2>
   <div class="level-grid">
     <label>{{ t(key="adm.list_view", lang=lang) }}
