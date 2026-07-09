@@ -549,7 +549,11 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // 첫 방문 Accept-Language 감지 → 세션에 언어 고정 (D-096). 세션 바로 안쪽(세션 필요).
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::detect_lang))
         .layer(session_layer)
-        .layer(DefaultBodyLimit::max(state.config.max_body_bytes()))
+        // 업로드 총 용량 초과를 우아하게(남은 본문 드레인 후 친절한 413) — 연결 리셋 방지 (D-098).
+        // DefaultBodyLimit 바로 안쪽에 두어, 한도의 2배까지 삼킬 수 있게 한다(swallow 창).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::upload_limit_guard))
+        // 하드 상한 = 허용 한도의 2배(드레인 창). 실제 허용치는 여전히 MAX_UPLOAD_MB(가드가 그 이상 거부).
+        .layer(DefaultBodyLimit::max(state.config.max_body_bytes() * 2))
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
         // 최외곽: 봇/스캐너 차단 (D-040, 모델 B) — nginx 뒤, 모든 요청의 첫 관문
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::waf_guard))

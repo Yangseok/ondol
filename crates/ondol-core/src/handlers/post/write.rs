@@ -196,6 +196,10 @@ pub async fn write(
     let Ok(input) = parse_post_multipart(multipart).await else {
         return Ok(back("upload"));
     };
+    // 백스톱(D-098): Content-Length 없는 요청 등 전역 가드를 우회한 초과분을 그레이스풀 처리.
+    if input.files.iter().map(|(_, d)| d.len()).sum::<usize>() > state.config.max_body_bytes() {
+        return Ok(back("upload"));
+    }
 
     // 비회원: 캡차 + 이름/비밀번호 필수 (D-021)
     if user.is_none() {
@@ -331,6 +335,9 @@ pub async fn edit(
     let Ok(input) = parse_post_multipart(multipart).await else {
         return Ok(Redirect::to(&format!("/post/{}/edit?error=upload", id)));
     };
+    if input.files.iter().map(|(_, d)| d.len()).sum::<usize>() > state.config.max_body_bytes() {
+        return Ok(Redirect::to(&format!("/post/{}/edit?error=upload", id)));
+    }
     let content = sanitize_html(input.content.trim());
     let user = current_user(&state.db, &session).await?;
 

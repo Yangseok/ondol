@@ -41,3 +41,30 @@ async fn multi_attachment_within_limit_succeeds_and_guard_wired() {
     assert!(html.contains("data-upload-max=\"20\""), ".env 한도(MAX_UPLOAD_MB) 전역 노출");
     assert!(html.contains("upload-guard-msg"), "전역 가드 스크립트");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversize_upload_gets_graceful_413_not_connection_reset() {
+    // 서버측 전역 가드(D-098) — 한도 초과 업로드를 삼켜(drain) 연결 리셋 대신 친절한 413을 준다.
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let slug = app.create_board().await;
+    let csrf = app.csrf(&author.client, &format!("/board/{slug}/write")).await;
+
+    // 25MB — 한도(테스트 20MB) 초과, 드레인 창(2배=40MB) 이내 → 서버가 삼키고 413 안내.
+    let blob = vec![0u8; 25 * 1024 * 1024];
+    let form = Form::new()
+        .text("title", "x")
+        .text("content", "<p>x</p>")
+        .text("category", "")
+        .part("files", Part::bytes(blob).file_name("big.jpg").mime_str("image/jpeg").unwrap());
+    let res = author
+        .client
+        .post(format!("{}/board/{slug}/write?csrf_token={csrf}", app.base))
+        .multipart(form)
+        .send()
+        .await
+        .expect("연결 리셋(Err)이 아니라 응답을 받아야 한다");
+    assert_eq!(res.status(), 413, "초과 업로드는 리셋 대신 친절한 413");
+    let body = res.text().await.unwrap();
+    assert!(body.contains("20"), "한도(20MB) 안내가 담긴 에러 페이지");
+}

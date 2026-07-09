@@ -512,6 +512,45 @@ pub async fn error_page(
     error_page_html(&state, parts.status, &msg)
 }
 
+/// 업로드 총 용량 초과를 **전역에서 우아하게** 처리 (D-098) — 톰캣 maxSwallowSize + @ControllerAdvice 대응.
+/// Content-Length가 한도를 넘으면 남은 본문을 **한도의 2배까지 삼켜(drain)** 연결을 정상 종료한 뒤
+/// 친절한 413 안내를 준다(연결 리셋 방지). 그 이상은 부분 소비 후 응답(abuse — 리셋 감수).
+/// 실제 허용 한도는 여전히 `MAX_UPLOAD_MB` — 2배는 "우아하게 거부하려 읽는" 창(swallow)일 뿐 허용치가 아니다.
+/// 브라우저 실사용은 base.html 전역 클라이언트 가드가 먼저 막고, 이건 JS 미동작·API 클라이언트용 backstop.
+pub async fn upload_limit_guard(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let limit = state.config.max_body_bytes();
+    let over = request
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok())
+        .map(|cl| cl > limit)
+        .unwrap_or(false);
+    if !over {
+        return next.run(request).await;
+    }
+    let is_api = request.uri().path().starts_with("/api/");
+    // 남은 본문을 한도의 2배까지 삼켜 연결을 정상 종료 → 클라이언트가 리셋 대신 응답을 받는다.
+    let _ = axum::body::to_bytes(request.into_body(), limit.saturating_mul(2)).await;
+    let mb = state.config.max_upload_mb;
+    if is_api {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            axum::Json(serde_json::json!({
+                "error": { "code": "payload_too_large", "message": format!("Upload too large — up to {mb} MB.") }
+            })),
+        )
+            .into_response();
+    }
+    let msg = crate::i18n::translate(&state.config.default_lang, "post.total_too_big")
+        .replace("{mb}", &mb.to_string());
+    error_page_html(&state, StatusCode::PAYLOAD_TOO_LARGE, &msg)
+}
+
 // ----- 관리자 목록 공통 페이지네이션 (D-043) -----
 
 /// 관리자 목록 1쪽당 항목 수

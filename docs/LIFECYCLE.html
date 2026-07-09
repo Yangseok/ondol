@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>Ondol 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-09(detect_lang 미들웨어 추가 — 첫 방문 Accept-Language 감지, D-096) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-10(upload_limit_guard 추가 — 업로드 초과를 드레인 후 413, D-098) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -111,7 +111,8 @@
         <div class="nest l1" style="margin-top:8px">
         <div class="layer sec"><span class="lt">ip_guard</span><span class="ld">IP/CIDR 차단 · <code>/admin</code> IP 제한 · <code>/health</code> 통과 · XFF 위조 방지 (D-021/D-025)</span></div>
         <div class="nest l2" style="margin-top:8px">
-          <div class="layer"><span class="lt">DefaultBodyLimit</span><span class="ld">업로드 본문 크기 제한</span></div>
+          <div class="layer"><span class="lt">DefaultBodyLimit</span><span class="ld">업로드 본문 크기 제한(허용 한도의 2배 = 드레인 창)</span></div>
+          <div class="layer"><span class="lt">upload_limit_guard</span><span class="ld">Content-Length가 한도 초과면 본문을 삼켜(drain) 연결 리셋 대신 친절한 413 (톰캣 maxSwallowSize 대응) (D-098)</span></div>
           <div class="nest l3" style="margin-top:8px">
             <div class="layer"><span class="lt">session_layer</span><span class="ld">PostgreSQL 세션 저장/복원 (D-017)</span></div>
             <div class="layer"><span class="lt">detect_lang</span><span class="ld">첫 방문 <code>Accept-Language</code> 감지 → 세션에 언어 고정 (세션 의존 → 안쪽) (D-096)</span></div>
@@ -180,6 +181,7 @@
         <tr><td><b>waf_guard</b></td><td>최외곽</td><td>모든 요청의 첫 관문(모델 B) · 허니팟 경로(403)·악성 UA(403)·IP당 분당 레이트리밋(429) · 차단을 <code>waf_events</code>에 기록 · 규칙은 <code>site_settings</code>(<code>/admin/waf</code>)에서 편집, 재시작 불필요 · 규칙 없으면/조회 실패 시 통과(fail-open) · <code>/static·/uploads·/health</code> 면제</td><td>D-040</td></tr>
         <tr><td><b>ip_guard</b></td><td>WAF 안쪽</td><td><code>/health</code> 무조건 통과 → 실제 클라 IP 결정(신뢰 프록시만 XFF 신뢰, 위조 차단) → <code>banned_ips</code> 차단(403) → <code>/admin</code>은 <code>admin_ips</code> 화이트리스트(403)</td><td>D-021/D-025/D-027</td></tr>
         <tr><td><b>detect_lang</b></td><td>세션 안쪽</td><td>세션에 언어 선택이 없는 첫 방문만 <code>Accept-Language</code>를 파싱해 지원 언어(사이트 기본과 다른)면 세션 <code>ui_lang</code>에 고정 → 이후 요청은 쿠키로 구분(캐시 안전). <code>/static·/uploads·/health·/lang/·/api/</code> 스킵 · 수동 전환(<code>/lang/{code}</code>)이 우선</td><td>D-096</td></tr>
+        <tr><td><b>upload_limit_guard</b></td><td>본문제한 안쪽</td><td>업로드 <code>Content-Length</code>가 허용 한도(<code>MAX_UPLOAD_MB</code>) 초과면 남은 본문을 한도의 2배까지 삼켜(drain) 연결을 정상 종료 후 <b>친절한 413</b>(웹) / JSON(<code>/api</code>) — 연결 리셋 방지. 2배 초과(abuse)만 리셋. 브라우저는 base.html 전역 클라 가드가 1차 차단.</td><td>D-098</td></tr>
         <tr><td><b>csrf_protect</b></td><td>최내곽<br>(세션 안쪽)</td><td>POST만 검사 · 토큰 미발급 세션 거부 · 일반 폼은 본문 버퍼링 검사 후 복원, 멀티파트는 쿼리스트링 토큰 검사 · <code>/api/*</code>는 토큰 인증이라 면제</td><td>D-016</td></tr>
         <tr><td><b>require_api</b></td><td><code>/api/v1/*</code><br>(<code>route_layer</code>)</td><td>외부 연동 API 전용 — 세션 웹 인증과 분리. <b>매칭된 라우트에만</b> 적용(<code>route_layer</code>)이라 없는 경로는 통과해 공통 404로 감 (D-060). <code>Authorization: Bearer</code> 토큰을 <code>api_tokens</code>(sha256)에서 검증(만료·폐기 확인) → 스코프 주입 → 키별 레이트리밋(429, <code>X-RateLimit-*</code>) → <code>api_request_log</code> 감사 + <code>X-Request-Id</code>. <code>/api/oauth/token</code>은 client_id/secret로 토큰 발급(이 계층 밖)</td><td>D-057</td></tr>
         <tr><td><b>error_page</b> / <b>not_found</b></td><td>라우터 최내곽 + fallback</td><td>매칭 라우트 없으면 404 (웹=HTML <code>error.html</code> / API=JSON) · 4xx/5xx 응답을 웹 한정 친절한 HTML 에러 페이지로 변환(<code>/api·/static·/uploads</code>·비-HTML 클라이언트는 스킵) · 에러 템플릿은 자기완결(DB/세션 무의존 — 장애 시에도 렌더)</td><td>D-060</td></tr>
