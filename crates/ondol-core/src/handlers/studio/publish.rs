@@ -304,11 +304,13 @@ pub async fn publish_serial(
         sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
     else { return Ok(Redirect::to(&format!("/studio/{id}/publish"))); };
 
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
     let mut n = 0i64;
     for (i, (chap_title, html)) in chapters.iter().enumerate() {
         if html.trim().is_empty() { continue; }
-        let title = format!("{book_title} ({}화) {chap_title}", i + 1);
+        let ep = crate::i18n::translate(&ui, "st.pub_episode").replace("{n}", &(i + 1).to_string());
+        let title = format!("{book_title} ({ep}) {chap_title}");
         let content = crate::handlers::post::sanitize_html(html);
         let post_id: i64 = sqlx::query_scalar(
             "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1,$2,$3,$4,true) RETURNING id",
@@ -332,9 +334,11 @@ pub async fn publish_wiki(
     let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
     if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
 
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let toc = crate::i18n::translate(&ui, "st.pub_toc");
     let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
     // 색인 페이지: 장 제목을 [[위키링크]]로
-    let mut index = format!("<p>{}</p>\n<h3>목차</h3>\n<ul>\n", crate::handlers::post::sanitize_html(&project.synopsis));
+    let mut index = format!("<p>{}</p>\n<h3>{toc}</h3>\n<ul>\n", crate::handlers::post::sanitize_html(&project.synopsis));
     for (chap_title, _) in &chapters {
         let page = format!("{book_title}: {chap_title}");
         index.push_str(&format!("<li>[[{}]]</li>\n", page));

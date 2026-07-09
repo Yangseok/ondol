@@ -72,10 +72,12 @@ pub async fn list(
     let total_pages = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
     let page = page.min(total_pages);
 
+    // 게스트 접미 "(손님)"도 표시 언어로 (D-093 후속).
+    let gs = crate::i18n::translate(&super::super::ui_lang(&state, &session).await, "common.guest_suffix");
     // 공지 고정글: 페이지와 무관하게 목록 상단에 항상 표시
     let notices = sqlx::query_as::<_, PostRow>(&format!(
         "{LIST_SELECT} WHERE p.board_id = $1 AND p.is_notice AND NOT p.is_draft ORDER BY p.id DESC"
-    ))
+    ).replace(" (손님)", &gs))
     .bind(board.id)
     .fetch_all(&state.pool)
     .await?;
@@ -87,7 +89,7 @@ pub async fn list(
              AND NOT p.is_notice AND NOT p.is_draft
              AND (NOT $6 OR $7 OR NOT p.is_secret)
            ORDER BY COALESCE(p.reply_root, p.id) DESC, p.id ASC LIMIT $4 OFFSET $5"#
-    ))
+    ).replace(" (손님)", &gs))
     .bind(board.id)
     .bind(&like)
     .bind(&cat)
@@ -130,8 +132,15 @@ pub async fn list(
         ctx.insert("tag_cloud", &cloud);
     }
     match params.error.as_deref() {
-        Some("read") => ctx.insert("error_msg", &format!("이 게시판의 글을 읽으려면 레벨 {} 이상이 필요합니다.", board.read_level)),
-        Some("secret") => ctx.insert("error_msg", "비밀글은 작성자와 관리자만 열람할 수 있습니다."),
+        Some("read") => {
+            let ui = super::super::ui_lang(&state, &session).await;
+            let msg = crate::i18n::translate(&ui, "post.err.read_level").replace("{level}", &board.read_level.to_string());
+            ctx.insert("error_msg", &msg);
+        }
+        Some("secret") => {
+            let ui = super::super::ui_lang(&state, &session).await;
+            ctx.insert("error_msg", &crate::i18n::translate(&ui, "post.err.secret"));
+        }
         _ => {}
     }
     // SEO (D-042): 목록은 검색/페이지/카테고리 필터와 무관하게 정리된 URL로 canonical → 중복 색인 방지
@@ -159,6 +168,7 @@ pub async fn tag_list(
         return Ok(Redirect::to("/").into_response());
     }
     let privileged = is_board_admin(&user, &board);
+    let gs = crate::i18n::translate(&super::super::ui_lang(&state, &session).await, "common.guest_suffix");
     let posts = sqlx::query_as::<_, PostRow>(&format!(
         r#"{LIST_SELECT}
            JOIN post_tags pt ON pt.post_id = p.id
@@ -166,7 +176,7 @@ pub async fn tag_list(
              AND NOT p.is_notice AND NOT p.is_draft
              AND (NOT $3 OR NOT p.is_secret)
            ORDER BY p.id DESC LIMIT 100"#
-    ))
+    ).replace(" (손님)", &gs))
     .bind(board.id)
     .bind(&tag)
     .bind(!privileged)
@@ -208,14 +218,16 @@ pub async fn scraps_page(State(state): State<AppState>, session: Session) -> Res
     let Some(u) = &user else {
         return Ok(Redirect::to("/login").into_response());
     };
+    let gs = crate::i18n::translate(&super::super::ui_lang(&state, &session).await, "common.guest_suffix");
     let rows = sqlx::query_as::<_, ScrapRow>(
-        r#"SELECT s.id AS scrap_id, p.id AS post_id, p.title, b.name AS board_name,
+        &r#"SELECT s.id AS scrap_id, p.id AS post_id, p.title, b.name AS board_name,
                   COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname, s.created_at
            FROM scraps s
            JOIN posts p ON p.id = s.post_id
            JOIN boards b ON b.id = p.board_id
            LEFT JOIN users u ON u.id = p.user_id
-           WHERE s.user_id = $1 ORDER BY s.id DESC LIMIT 100"#,
+           WHERE s.user_id = $1 ORDER BY s.id DESC LIMIT 100"#
+            .replace(" (손님)", &gs),
     )
     .bind(u.id)
     .fetch_all(&state.pool)

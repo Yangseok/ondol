@@ -106,7 +106,9 @@ pub async fn send(
     }
     .insert(&state.db)
     .await?;
-    render_box(&state, &session, false, "", &format!("{}님에게 쪽지를 보냈습니다.", receiver.nickname)).await
+    let ui = super::ui_lang(&state, &session).await;
+    let sent = crate::i18n::translate(&ui, "msg.sent_to").replace("{name}", &receiver.nickname);
+    render_box(&state, &session, false, "", &sent).await
 }
 
 /// 받은 쪽지 열람: 읽음 처리 (목록에서 내용을 펼쳐 보여주므로 읽음 처리만 하고 돌아간다)

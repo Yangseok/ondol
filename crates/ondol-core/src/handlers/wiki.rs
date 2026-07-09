@@ -139,8 +139,8 @@ pub async fn index(
     ctx.insert("q", &q);
     ctx.insert("search_results", &search_results);
     ctx.insert("can_edit", &can_create(&state, &user).await?);
-    // SEO (D-042): 위키 인덱스 canonical
-    ctx.insert("og_title", "위키");
+    // SEO (D-042): 위키 인덱스 canonical — og 제목도 UI 언어 (D-093 후속)
+    ctx.insert("og_title", &crate::i18n::translate(&super::ui_lang(&state, &session).await, "wiki.title"));
     ctx.insert("og_url", &format!("{}/wiki", state.config.site_url));
     Ok(render(&state, "wiki/index.html", &ctx)?.into_response())
 }
@@ -169,7 +169,10 @@ pub async fn view(
     // SEO (D-041): OG/Twitter 공용 메타. 위키는 대표 이미지가 없어 image는 비움.
     let canonical = format!("{}/wiki/{}", state.config.site_url, title);
     ctx.insert("og_title", &title);
-    ctx.insert("og_desc", &format!("위키 문서: {title}"));
+    ctx.insert(
+        "og_desc",
+        &format!("{}{title}", crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.doc_meta_prefix")),
+    );
     ctx.insert("og_type", "article");
     ctx.insert("og_url", &canonical);
     ctx.insert("og_image", "");
@@ -199,7 +202,7 @@ pub async fn view(
                     {
                         "@type": "BreadcrumbList",
                         "itemListElement": [
-                            { "@type": "ListItem", "position": 1, "name": "위키", "item": format!("{}/wiki", state.config.site_url) },
+                            { "@type": "ListItem", "position": 1, "name": crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "wiki.title"), "item": format!("{}/wiki", state.config.site_url) },
                             { "@type": "ListItem", "position": 2, "name": title, "item": canonical },
                         ],
                     },

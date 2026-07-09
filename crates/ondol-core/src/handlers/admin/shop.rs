@@ -590,20 +590,20 @@ mod tests {
         let (browser, os, device) = parse_user_agent(ua);
         assert_eq!(browser, "Chrome");
         assert_eq!(os, "Windows");
-        assert_eq!(device, "데스크탑");
+        assert_eq!(device, "ua.desktop");
     }
 
     #[test]
     fn classifies_bot() {
         let (browser, _, device) = parse_user_agent("Googlebot/2.1 (+http://www.google.com/bot.html)");
-        assert_eq!(browser, "봇");
-        assert_eq!(device, "봇");
+        assert_eq!(browser, "ua.bot");
+        assert_eq!(device, "ua.bot");
     }
 
     #[test]
     fn empty_ua_has_no_browser() {
         let (browser, os, _) = parse_user_agent("");
-        assert_eq!(browser, "(없음)");
-        assert_eq!(os, "기타");
+        assert_eq!(browser, "ua.none");
+        assert_eq!(os, "ua.other");
     }
 }

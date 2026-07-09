@@ -72,7 +72,7 @@ impl CommentRepository for SeaOrmCommentRepository {
 
         // 회원 작성이면 게시판별 댓글 포인트 적립 (D-012/D-019)
         if let Some(uid) = new.author.member_id() {
-            crate::points::give(&self.db, uid, point_comment, "댓글 작성")
+            crate::points::give(&self.db, uid, point_comment, "pt.comment_write")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
         }

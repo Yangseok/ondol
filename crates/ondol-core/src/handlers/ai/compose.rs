@@ -85,7 +85,7 @@ fn to_paragraphs(text: &str) -> String {
 /// POST /admin/compose/draft — 합성 결과를 임시저장 초안으로 만들고 편집 페이지로.
 pub async fn compose_draft(
     State(state): State<AppState>,
-    _session: Session,
+    session: Session,
     guard::Member(user): guard::Member,
     Form(form): Form<ComposeDraftForm>,
 ) -> Result<Redirect> {
@@ -96,6 +96,9 @@ pub async fn compose_draft(
     if title.is_empty() || form.content.trim().is_empty() {
         return Ok(Redirect::to("/admin/compose"));
     }
+    // 생성 콘텐츠의 "출처" 헤딩도 현재 UI 언어로 (D-093 후속).
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let sources_heading = crate::i18n::translate(&ui, "cp.sources");
     let cite = form.cite.is_some();
     let sources = if cite { parse_sources(&form.sources) } else { Vec::new() };
 
@@ -103,7 +106,7 @@ pub async fn compose_draft(
     if form.dest.trim() == "wiki" {
         let mut text = form.content.trim().to_string();
         if !sources.is_empty() {
-            text.push_str("\n\n== 출처 ==\n");
+            text.push_str(&format!("\n\n== {sources_heading} ==\n"));
             for (t, u) in &sources {
                 text.push_str(&format!("* {t} ({}{u})\n", state.config.site_url));
             }
@@ -134,7 +137,7 @@ pub async fn compose_draft(
     }
     let mut body_html = to_paragraphs(&form.content);
     if !sources.is_empty() {
-        body_html.push_str("<p><strong>출처</strong></p><ul>");
+        body_html.push_str(&format!("<p><strong>{sources_heading}</strong></p><ul>"));
         for (t, u) in &sources {
             body_html.push_str(&format!("<li><a href=\"{}\">{}</a></li>", esc(u), esc(t)));
         }
@@ -191,9 +194,10 @@ pub async fn compose_search(
     session: Session,
     axum::extract::Query(q): axum::extract::Query<ComposeSearchQuery>,
 ) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     match current_user(&state.db, &session).await? {
-        None => return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다.")),
-        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, "관리자만 사용할 수 있습니다.")),
+        None => return Ok(err(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required"))),
+        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only"))),
         _ => {}
     }
     let kw = q.q.trim();
@@ -244,15 +248,16 @@ pub async fn compose_source(
     session: Session,
     axum::extract::Query(s): axum::extract::Query<ComposeSourceQuery>,
 ) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     match current_user(&state.db, &session).await? {
-        None => return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다.")),
-        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, "관리자만 사용할 수 있습니다.")),
+        None => return Ok(err(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required"))),
+        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only"))),
         _ => {}
     }
     match s.kind.as_str() {
         "post" => {
             let Some(id) = s.id.parse::<i64>().ok() else {
-                return Ok(err(StatusCode::BAD_REQUEST, "잘못된 요청"));
+                return Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "cp.err.bad_request")));
             };
             let row: Option<(String, String)> = sqlx::query_as(
                 "SELECT p.title, p.content FROM posts p JOIN boards b ON b.id = p.board_id
@@ -266,7 +271,7 @@ pub async fn compose_source(
                     "title": title, "text": strip_html(&content), "url": format!("/post/{id}")
                 }))
                 .into_response()),
-                None => Ok(err(StatusCode::NOT_FOUND, "공개 글이 아니거나 없습니다.")),
+                None => Ok(err(StatusCode::NOT_FOUND, &crate::i18n::translate(&ui, "cp.err.not_public"))),
             }
         }
         "wiki" => {
@@ -281,10 +286,10 @@ pub async fn compose_source(
                     "url": format!("/wiki/{title}")
                 }))
                 .into_response()),
-                None => Ok(err(StatusCode::NOT_FOUND, "문서가 없습니다.")),
+                None => Ok(err(StatusCode::NOT_FOUND, &crate::i18n::translate(&ui, "cp.err.no_doc"))),
             }
         }
-        _ => Ok(err(StatusCode::BAD_REQUEST, "알 수 없는 소스 유형")),
+        _ => Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "cp.err.unknown_source"))),
     }
 }
 

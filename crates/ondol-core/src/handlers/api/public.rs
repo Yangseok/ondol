@@ -153,7 +153,7 @@ pub async fn board_posts(
     .await
     .unwrap_or((0,));
     let rows = sqlx::query_as::<_, Row>(
-        "SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (손님)') AS author, p.created_at,
+        "SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.created_at,
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
          WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
@@ -192,7 +192,7 @@ pub async fn post(
     }
     let p = sqlx::query_as::<_, Post>(
         "SELECT p.id, b.slug AS board_slug, p.title, p.content,
-                COALESCE(u.nickname, p.guest_name || ' (손님)') AS author, p.hit, p.created_at
+                COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.hit, p.created_at
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
          WHERE p.id=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft",
     )
@@ -203,12 +203,12 @@ pub async fn post(
     .ok()
     .flatten();
     let Some(p) = p else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "글을 찾을 수 없습니다.");
+        return err_json(StatusCode::NOT_FOUND, "not_found", "Post not found.");
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Comment { id: i64, author: String, content: String, created_at: DateTime<Utc> }
     let comments = sqlx::query_as::<_, Comment>(
-        "SELECT c.id, COALESCE(u.nickname, '손님') AS author, c.content, c.created_at
+        "SELECT c.id, COALESCE(u.nickname, 'Guest') AS author, c.content, c.created_at
          FROM comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.post_id=$1 ORDER BY c.id",
     )
     .bind(id)
@@ -263,7 +263,7 @@ pub async fn wiki_page(
         .flatten();
     match row {
         Some(w) => Json(json!({ "data": w })).into_response(),
-        None => err_json(StatusCode::NOT_FOUND, "not_found", "문서를 찾을 수 없습니다."),
+        None => err_json(StatusCode::NOT_FOUND, "not_found", "Page not found."),
     }
 }
 
@@ -325,7 +325,7 @@ pub async fn product(
     .flatten();
     match row {
         Some(p) => Json(json!({ "data": p })).into_response(),
-        None => err_json(StatusCode::NOT_FOUND, "not_found", "상품을 찾을 수 없습니다."),
+        None => err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."),
     }
 }
 
@@ -393,7 +393,7 @@ pub async fn create_post(
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "작성자를 확인할 수 없습니다(앱 모드는 서비스 회원 설정 필요).");
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author (app mode requires a service member).");
     };
     let board: Option<(i64, i64)> = sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
         .bind(&slug)
@@ -402,7 +402,7 @@ pub async fn create_post(
         .ok()
         .flatten();
     let Some((board_id, write_level)) = board else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "게시판을 찾을 수 없습니다.");
+        return err_json(StatusCode::NOT_FOUND, "not_found", "Board not found.");
     };
     let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
         .bind(actor)
@@ -410,11 +410,11 @@ pub async fn create_post(
         .await
         .unwrap_or((1,));
     if actor_level < write_level {
-        return err_json(StatusCode::FORBIDDEN, "forbidden", "이 게시판에 쓸 권한이 없습니다.");
+        return err_json(StatusCode::FORBIDDEN, "forbidden", "You don't have permission to post on this board.");
     }
     let title = body.title.trim();
     if title.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "제목이 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "A title is required.");
     }
     let content = crate::handlers::post::sanitize_html(&body.content);
     let pid: Option<(i64,)> = sqlx::query_as(
@@ -429,7 +429,7 @@ pub async fn create_post(
     .ok()
     .flatten();
     let Some((pid,)) = pid else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to create.");
     };
     emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
     let payload = json!({ "data": { "id": pid } }).to_string();
@@ -463,11 +463,11 @@ pub async fn create_comment(
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "작성자를 확인할 수 없습니다.");
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author.");
     };
     let content = body.content.trim();
     if content.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "내용이 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required.");
     }
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM posts WHERE id = $1 AND NOT is_draft")
         .bind(post_id)
@@ -476,7 +476,7 @@ pub async fn create_comment(
         .ok()
         .flatten();
     if exists.is_none() {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "글을 찾을 수 없습니다.");
+        return err_json(StatusCode::NOT_FOUND, "not_found", "Post not found.");
     }
     let cid: Option<(i64,)> = sqlx::query_as(
         "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3) RETURNING id",
@@ -489,7 +489,7 @@ pub async fn create_comment(
     .ok()
     .flatten();
     let Some((cid,)) = cid else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "작성에 실패했습니다.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to create.");
     };
     emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
     let payload = json!({ "data": { "id": cid } }).to_string();
@@ -536,13 +536,13 @@ pub async fn create_order(
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "주문자를 확인할 수 없습니다(앱 모드는 서비스 회원 필요).");
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the orderer (app mode requires a service member).");
     };
     if body.items.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "주문 품목이 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required.");
     }
     if body.orderer_name.trim().is_empty() || body.phone.trim().is_empty() || body.address.trim().is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "받는사람/연락처/주소가 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required.");
     }
 
     // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
@@ -550,7 +550,7 @@ pub async fn create_order(
     let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
     for it in &body.items {
         let Ok(qty) = Quantity::new(it.qty) else {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "수량은 1 이상이어야 합니다.");
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1.");
         };
         let prod: Option<(String, i64, bool)> =
             sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
@@ -560,10 +560,10 @@ pub async fn create_order(
                 .ok()
                 .flatten();
         let Some((name, price, active)) = prod else {
-            return err_json(StatusCode::NOT_FOUND, "not_found", "상품을 찾을 수 없습니다.");
+            return err_json(StatusCode::NOT_FOUND, "not_found", "Product not found.");
         };
         if !active {
-            return err_json(StatusCode::BAD_REQUEST, "unavailable", "판매 중이 아닌 상품입니다.");
+            return err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale.");
         }
         let (has_opt,): (bool,) =
             sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1)")
@@ -572,10 +572,10 @@ pub async fn create_order(
                 .await
                 .unwrap_or((false,));
         if has_opt {
-            return err_json(StatusCode::BAD_REQUEST, "options_unsupported", "옵션 상품은 아직 API 주문을 지원하지 않습니다.");
+            return err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet.");
         }
         let Ok(unit_price) = Money::new(price) else {
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "상품 가격 오류.");
+            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Product price error.");
         };
         lines.push(CartLine {
             product_id: it.product_id,
@@ -593,22 +593,22 @@ pub async fn create_order(
         &body.memo,
         &body.depositor_name,
     ) else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "받는사람/연락처/주소가 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required.");
     };
     let Ok(shipping) = crate::handlers::shop::shipping_policy(&state).await else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "배송 정책 조회 실패.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the shipping policy.");
     };
     let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
     let order_id = match service.place_lines(actor, lines, orderer).await {
         Ok(Ok(id)) => id,
         Ok(Err(PlaceFailure::OutOfStock)) => {
-            return err_json(StatusCode::CONFLICT, "out_of_stock", "재고가 부족합니다.");
+            return err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock.");
         }
         Ok(Err(PlaceFailure::EmptyCart)) => {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "주문 품목이 필요합니다.");
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required.");
         }
         Err(_) => {
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 처리 실패.");
+            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to process the order.");
         }
     };
     // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다)
@@ -620,7 +620,7 @@ pub async fn create_order(
     .await
     .ok()
     .flatten() else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "주문 조회 실패.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the order.");
     };
     emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
 
@@ -641,7 +641,7 @@ pub async fn order_view(
         return r;
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "주문 조회 주체를 확인할 수 없습니다.");
+        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the order requester.");
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Order {
@@ -662,7 +662,7 @@ pub async fn order_view(
     .ok()
     .flatten();
     let Some(order) = order else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "주문을 찾을 수 없습니다.");
+        return err_json(StatusCode::NOT_FOUND, "not_found", "Order not found.");
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Item {
@@ -688,31 +688,31 @@ pub async fn order_view(
 pub async fn openapi(State(state): State<AppState>) -> Response {
     let site = &state.config.site_url;
     let scopes = json!({
-        "board:read": "게시판/글/댓글 조회",
-        "wiki:read": "위키 문서/검색",
-        "shop:read": "상품/카테고리 조회",
-        "search:read": "통합검색",
-        "board:write": "글·댓글 작성(승인 필요)",
-        "shop:order": "주문 생성/조회(승인 필요)"
+        "board:read": "Read boards/posts/comments",
+        "wiki:read": "Wiki pages/search",
+        "shop:read": "Products/categories",
+        "search:read": "Unified search",
+        "board:write": "Create posts/comments (approval required)",
+        "shop:order": "Create/read orders (approval required)"
     });
 
     // 파라미터/응답/본문 헬퍼 — 반복 줄이기
     let p = |name: &str, loc: &str, typ: &str, req: bool, d: &str| {
         json!({ "name": name, "in": loc, "required": req, "description": d, "schema": { "type": typ } })
     };
-    let idem = p("Idempotency-Key", "header", "string", false, "재시도 중복 방지 키(임의 문자열). 같은 키 재요청은 첫 응답을 그대로 반환");
-    let page = p("page", "query", "integer", false, "페이지 (기본 1)");
-    let per_page = p("per_page", "query", "integer", false, "페이지당 개수 (기본 20, 최대 100)");
+    let idem = p("Idempotency-Key", "header", "string", false, "Idempotency key (arbitrary string). Repeating a request with the same key returns the original response.");
+    let page = p("page", "query", "integer", false, "Page (default 1)");
+    let per_page = p("per_page", "query", "integer", false, "Items per page (default 20, max 100)");
     let r_get = json!({
-        "200": { "description": "성공" }, "401": { "description": "토큰 무효/누락" },
-        "403": { "description": "스코프 부족" }, "404": { "description": "대상 없음" },
-        "429": { "description": "레이트리밋 초과" }
+        "200": { "description": "Success" }, "401": { "description": "Invalid/missing token" },
+        "403": { "description": "Insufficient scope" }, "404": { "description": "Not found" },
+        "429": { "description": "Rate limit exceeded" }
     });
     let r_post = json!({
-        "201": { "description": "생성됨" }, "400": { "description": "잘못된 요청" },
-        "401": { "description": "토큰 무효/누락" }, "403": { "description": "스코프 부족" },
-        "404": { "description": "대상 없음" }, "409": { "description": "멱등 충돌/재고 부족" },
-        "429": { "description": "레이트리밋 초과" }
+        "201": { "description": "Created" }, "400": { "description": "Bad request" },
+        "401": { "description": "Invalid/missing token" }, "403": { "description": "Insufficient scope" },
+        "404": { "description": "Not found" }, "409": { "description": "Idempotency conflict / insufficient stock" },
+        "429": { "description": "Rate limit exceeded" }
     });
     let body = |required: serde_json::Value, props: serde_json::Value| {
         json!({ "required": true, "content": { "application/json": {
@@ -743,9 +743,9 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         "info": { "title": "Ondol API", "version": "1.0.0", "description": description },
         "servers": [{ "url": format!("{site}/api/v1") }],
         "tags": [
-            { "name": "읽기", "description": "공개 콘텐츠 조회" },
-            { "name": "쓰기·주문", "description": "JSON 본문 · Idempotency-Key 권장" },
-            { "name": "인증", "description": "OAuth2 토큰 발급/관리" }
+            { "name": "Read", "description": "Read public content" },
+            { "name": "Write/order", "description": "JSON body · Idempotency-Key recommended" },
+            { "name": "Auth", "description": "OAuth2 token issuance/management" }
         ],
         "components": {
             "securitySchemes": {
@@ -760,81 +760,81 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         "security": [{ "oauth2": [] }],
         "paths": {
             "/boards": { "get": {
-                "tags": ["읽기"], "summary": "게시판 목록", "description": "공개(목록 레벨 1) 게시판 목록.",
+                "tags": ["Read"], "summary": "Board list", "description": "List of public (list level 1) boards.",
                 "security": [{ "oauth2": ["board:read"] }], "responses": r_get
             }},
             "/boards/{slug}/posts": {
                 "get": {
-                    "tags": ["읽기"], "summary": "게시판 글 목록",
+                    "tags": ["Read"], "summary": "Board post list",
                     "security": [{ "oauth2": ["board:read"] }],
-                    "parameters": [ p("slug","path","string",true,"게시판 슬러그"), page.clone(), per_page.clone(), p("q","query","string",false,"제목 검색어") ],
+                    "parameters": [ p("slug","path","string",true,"Board slug"), page.clone(), per_page.clone(), p("q","query","string",false,"Title search query") ],
                     "responses": r_get
                 },
                 "post": {
-                    "tags": ["쓰기·주문"], "summary": "글 작성", "description": "작성자는 토큰 주체(사용자/서비스 회원).",
+                    "tags": ["Write/order"], "summary": "Create post", "description": "The author is the token subject (user/service member).",
                     "security": [{ "oauth2": ["board:write"] }],
-                    "parameters": [ p("slug","path","string",true,"게시판 슬러그"), idem.clone() ],
-                    "requestBody": body(json!(["title","content"]), json!({ "title": {"type":"string"}, "content": {"type":"string","description":"HTML(서버 정화)"} })),
+                    "parameters": [ p("slug","path","string",true,"Board slug"), idem.clone() ],
+                    "requestBody": body(json!(["title","content"]), json!({ "title": {"type":"string"}, "content": {"type":"string","description":"HTML (sanitized server-side)"} })),
                     "responses": r_post
                 }
             },
             "/posts/{id}": { "get": {
-                "tags": ["읽기"], "summary": "글 상세 (+댓글)",
+                "tags": ["Read"], "summary": "Post detail (+comments)",
                 "security": [{ "oauth2": ["board:read"] }],
-                "parameters": [ p("id","path","integer",true,"글 번호") ], "responses": r_get
+                "parameters": [ p("id","path","integer",true,"Post ID") ], "responses": r_get
             }},
             "/posts/{id}/comments": { "post": {
-                "tags": ["쓰기·주문"], "summary": "댓글 작성",
+                "tags": ["Write/order"], "summary": "Create comment",
                 "security": [{ "oauth2": ["board:write"] }],
-                "parameters": [ p("id","path","integer",true,"글 번호"), idem.clone() ],
+                "parameters": [ p("id","path","integer",true,"Post ID"), idem.clone() ],
                 "requestBody": body(json!(["content"]), json!({ "content": {"type":"string"} })),
                 "responses": r_post
             }},
             "/wiki/pages": { "get": {
-                "tags": ["읽기"], "summary": "위키 문서 목록/검색",
+                "tags": ["Read"], "summary": "Wiki page list/search",
                 "security": [{ "oauth2": ["wiki:read"] }],
-                "parameters": [ p("q","query","string",false,"제목·본문 검색어"), page.clone(), per_page.clone() ], "responses": r_get
+                "parameters": [ p("q","query","string",false,"Title/body search query"), page.clone(), per_page.clone() ], "responses": r_get
             }},
             "/wiki/pages/{title}": { "get": {
-                "tags": ["읽기"], "summary": "위키 문서",
+                "tags": ["Read"], "summary": "Wiki page",
                 "security": [{ "oauth2": ["wiki:read"] }],
-                "parameters": [ p("title","path","string",true,"문서 제목") ], "responses": r_get
+                "parameters": [ p("title","path","string",true,"Page title") ], "responses": r_get
             }},
             "/shop/products": { "get": {
-                "tags": ["읽기"], "summary": "상품 목록",
+                "tags": ["Read"], "summary": "Product list",
                 "security": [{ "oauth2": ["shop:read"] }],
-                "parameters": [ p("q","query","string",false,"상품명 검색"), p("category","query","integer",false,"카테고리 ID"), page.clone(), per_page.clone() ], "responses": r_get
+                "parameters": [ p("q","query","string",false,"Product name search"), p("category","query","integer",false,"Category ID"), page.clone(), per_page.clone() ], "responses": r_get
             }},
             "/shop/products/{id}": { "get": {
-                "tags": ["읽기"], "summary": "상품 상세",
+                "tags": ["Read"], "summary": "Product detail",
                 "security": [{ "oauth2": ["shop:read"] }],
-                "parameters": [ p("id","path","integer",true,"상품 ID") ], "responses": r_get
+                "parameters": [ p("id","path","integer",true,"Product ID") ], "responses": r_get
             }},
             "/shop/orders": { "post": {
-                "tags": ["쓰기·주문"], "summary": "주문 생성", "description": "옵션 없는 상품. 재고는 트랜잭션으로 차감.",
+                "tags": ["Write/order"], "summary": "Create order", "description": "Products without options. Stock is deducted in a transaction.",
                 "security": [{ "oauth2": ["shop:order"] }],
                 "parameters": [ idem.clone() ],
                 "requestBody": body(
                     json!(["items","orderer_name","phone","address"]),
                     json!({
-                        "items": { "type":"array", "description":"주문 품목", "items": { "type":"object", "required":["product_id","qty"], "properties": { "product_id": {"type":"integer"}, "qty": {"type":"integer","description":"1 이상"} } } },
-                        "orderer_name": {"type":"string","description":"받는 사람"},
+                        "items": { "type":"array", "description":"Order items", "items": { "type":"object", "required":["product_id","qty"], "properties": { "product_id": {"type":"integer"}, "qty": {"type":"integer","description":"1 or more"} } } },
+                        "orderer_name": {"type":"string","description":"Recipient"},
                         "phone": {"type":"string"}, "address": {"type":"string"},
-                        "memo": {"type":"string","description":"배송 요청사항(선택)"},
-                        "depositor_name": {"type":"string","description":"입금자명(비우면 받는사람)"}
+                        "memo": {"type":"string","description":"Delivery request (optional)"},
+                        "depositor_name": {"type":"string","description":"Depositor name (defaults to recipient)"}
                     })
                 ),
                 "responses": r_post
             }},
             "/shop/orders/{id}": { "get": {
-                "tags": ["읽기"], "summary": "주문 조회 (본인)",
+                "tags": ["Read"], "summary": "Read order (own)",
                 "security": [{ "oauth2": ["shop:order"] }],
-                "parameters": [ p("id","path","integer",true,"주문 ID") ], "responses": r_get
+                "parameters": [ p("id","path","integer",true,"Order ID") ], "responses": r_get
             }},
             "/search": { "get": {
-                "tags": ["읽기"], "summary": "통합검색", "description": "응답은 { posts, wiki }.",
+                "tags": ["Read"], "summary": "Unified search", "description": "Response is { posts, wiki }.",
                 "security": [{ "oauth2": ["search:read"] }],
-                "parameters": [ p("q","query","string",true,"검색어") ], "responses": r_get
+                "parameters": [ p("q","query","string",true,"Search query") ], "responses": r_get
             }}
         }
     });

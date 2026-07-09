@@ -54,7 +54,7 @@ impl MemberRepository for SeaOrmMemberRepository {
         .await?;
 
         // 가입 축하 포인트 (D-012)
-        crate::points::give(&self.db, created.id, crate::points::SIGNUP, "회원가입 축하 포인트")
+        crate::points::give(&self.db, created.id, crate::points::SIGNUP, "pt.signup")
             .await
             .map_err(|e| anyhow::anyhow!("가입 포인트 적립 실패: {}", e.message))?;
 

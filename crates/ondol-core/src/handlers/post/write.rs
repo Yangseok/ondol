@@ -231,7 +231,7 @@ pub async fn write(
                 name: input.guest_name.trim().to_string(),
                 password_hash: crate::pwhash::hash(&input.guest_password).await?,
             },
-            format!("{} (손님)", input.guest_name.trim()),
+            format!("{}{}", input.guest_name.trim(), crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "common.guest_suffix")),
         ),
     };
 
@@ -312,7 +312,9 @@ pub async fn edit_form(
         .await?;
     ctx.insert("tags_str", &tags.join(", "));
     if params.error.as_deref() == Some("upload") {
-        ctx.insert("error", &format!("업로드에 실패했습니다. 첨부파일 총 용량이 {}MB를 넘지 않는지 확인하세요.", state.config.max_upload_mb));
+        let ui = super::super::ui_lang(&state, &session).await;
+        let msg = crate::i18n::translate(&ui, "post.err.upload").replace("{mb}", &state.config.max_upload_mb.to_string());
+        ctx.insert("error", &msg);
     }
     Ok(render(&state, "post_form.html", &ctx)?.into_response())
 }

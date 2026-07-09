@@ -659,7 +659,7 @@ pub async fn reset_password(
     rm.used = Set(true);
     rm.update(&state.db).await?;
 
-    ctx.insert("message", "비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.");
+    ctx.insert("message", &crate::i18n::translate(&lang, "auth.msg.reset_done"));
     Ok(render(&state, "reset_password.html", &ctx)?.into_response())
 }
 
@@ -717,6 +717,7 @@ pub async fn verify_email(
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
+    let lang = super::ui_lang(&state, &session).await;
     let token = q.token.unwrap_or_default();
 
     let row = crate::entities::email_tokens::Entity::find_by_id(crate::handlers::api::sha256_hex(&token))
@@ -734,10 +735,10 @@ pub async fn verify_email(
             let mut tm: crate::entities::email_tokens::ActiveModel = t.into();
             tm.used = Set(true);
             tm.update(&state.db).await?;
-            ctx.insert("message", "이메일 인증이 완료되었습니다. 이제 로그인할 수 있습니다.");
+            ctx.insert("message", &crate::i18n::translate(&lang, "auth.msg.verify_done"));
         }
         None => {
-            ctx.insert("error", "인증 링크가 유효하지 않거나 만료되었습니다. 다시 가입을 진행해 주세요.");
+            ctx.insert("error", &crate::i18n::translate(&lang, "auth.err.verify_link"));
         }
     }
     Ok(render(&state, "login.html", &ctx)?.into_response())

@@ -97,21 +97,21 @@ pub async fn developer_create(
     };
     let name = form.name.trim();
     if name.is_empty() {
-        return developer_render(&state, &session, &user, Some("앱 이름을 입력해 주세요."), None).await;
+        return developer_render(&state, &session, &user, Some("Please enter an app name."), None).await;
     }
     let (cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM api_clients WHERE owner_user_id = $1")
         .bind(u.id)
         .fetch_one(&state.pool)
         .await?;
     if cnt >= MAX_APPS_PER_USER {
-        return developer_render(&state, &session, &user, Some("앱 개수 한도를 초과했습니다."), None).await;
+        return developer_render(&state, &session, &user, Some("App count limit exceeded."), None).await;
     }
     let granted: Vec<&str> = form.scopes.iter().map(String::as_str).filter(|s| READ_SCOPES.contains(s)).collect();
     let pending: Vec<&str> = form.scopes.iter().map(String::as_str).filter(|s| WRITE_SCOPES.contains(s)).collect();
     let client_id = rand_token("rbc");
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return developer_render(&state, &session, &user, Some("앱 생성 중 오류가 발생했습니다."), None).await;
+        return developer_render(&state, &session, &user, Some("An error occurred while creating the app."), None).await;
     };
     sqlx::query(
         "INSERT INTO api_clients(client_id, secret_hash, owner_user_id, name, description, scopes, pending_scopes)
@@ -169,7 +169,7 @@ pub async fn developer_rotate(
     };
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return developer_render(&state, &session, &user, Some("재발급 중 오류가 발생했습니다."), None).await;
+        return developer_render(&state, &session, &user, Some("An error occurred during reissue."), None).await;
     };
     sqlx::query("UPDATE api_clients SET secret_hash = $1, secret_hash_prev = $2 WHERE id = $3")
         .bind(&hash)

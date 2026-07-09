@@ -78,13 +78,17 @@ async fn load_comments(
     post: &PostDetail,
     viewer_id: Option<i64>,
     admin_view: bool,
+    lang: &str,
 ) -> Result<Vec<CommentRow>> {
+    // 게스트 접미 "(손님)"도 표시 언어로 — SQL 리터럴을 신뢰 카탈로그 값으로 치환 (D-093 후속).
+    let gs = crate::i18n::translate(lang, "common.guest_suffix");
     let rows = sqlx::query_as::<_, CommentRow>(
-        r#"SELECT c.id, c.user_id, c.parent_id, c.depth, c.content, c.likes, c.is_secret, c.created_at,
+        &r#"SELECT c.id, c.user_id, c.parent_id, c.depth, c.content, c.likes, c.is_secret, c.created_at,
                   COALESCE(u.nickname, c.guest_name || ' (손님)') AS nickname,
                   COALESCE(u.avatar, '') AS avatar
            FROM comments c LEFT JOIN users u ON u.id = c.user_id
-           WHERE c.post_id = $1 ORDER BY c.id"#,
+           WHERE c.post_id = $1 ORDER BY c.id"#
+            .replace(" (손님)", &gs),
     )
     .bind(post.id)
     .fetch_all(&state.pool)
@@ -94,7 +98,7 @@ async fn load_comments(
     for c in comments.iter_mut() {
         let comment_author_view = c.user_id.is_some() && viewer_id == c.user_id;
         if c.is_secret && !admin_view && !post_author_view && !comment_author_view {
-            c.content = "🔒 비밀댓글입니다.".to_string();
+            c.content = crate::i18n::translate(lang, "comment.secret_hidden");
         }
     }
     Ok(comments)
@@ -223,8 +227,9 @@ pub async fn view(
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     bump_hit(&state, &session, id).await?;
+    let ui = super::super::ui_lang(&state, &session).await;
 
-    let Some(post) = fetch_detail(&state, id).await? else {
+    let Some(post) = fetch_detail(&state, id, &ui).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let board = boards::Entity::find_by_id(post.board_id)
@@ -246,7 +251,7 @@ pub async fn view(
     }
 
     let viewer_id = user.as_ref().map(|u| u.id);
-    let comments = load_comments(&state, &post, viewer_id, admin_view).await?;
+    let comments = load_comments(&state, &post, viewer_id, admin_view, &ui).await?;
 
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(id))
@@ -286,7 +291,6 @@ pub async fn view(
     if user.is_none() && board.comment_level <= 1 {
         ctx.insert("captcha", &captcha_challenge(&state, &session).await?);
     }
-    let ui = super::super::ui_lang(&state, &session).await;
     if let Some(msg) = params.cerror.as_deref().and_then(|k| form_error_message(&ui, k, state.config.max_upload_mb)) {
         ctx.insert("comment_error", &msg);
     }

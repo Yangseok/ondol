@@ -311,16 +311,16 @@ pub async fn webhook_create(
     }
     let url = form.url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return webhooks_render(&state, &session, &user, app_id, Some("http(s) URL을 입력하세요."), None).await;
+        return webhooks_render(&state, &session, &user, app_id, Some("Enter an http(s) URL."), None).await;
     }
     // SSRF 방어: 사내망/루프백/메타데이터 주소로의 웹훅 등록 거부
     if !webhook_url_is_safe(url).await {
         return webhooks_render(&state, &session, &user, app_id,
-            Some("공인 주소만 허용됩니다(사설/루프백/내부 IP 불가)."), None).await;
+            Some("Only public addresses are allowed (private/loopback/internal IPs are not)."), None).await;
     }
     let events: Vec<&str> = form.events.iter().map(String::as_str).filter(|e| WEBHOOK_EVENTS.contains(e)).collect();
     if events.is_empty() {
-        return webhooks_render(&state, &session, &user, app_id, Some("이벤트를 하나 이상 선택하세요."), None).await;
+        return webhooks_render(&state, &session, &user, app_id, Some("Select at least one event."), None).await;
     }
     let secret = rand_token("whsec");
     let _ = sqlx::query("INSERT INTO api_webhooks(client_id, url, secret, events) VALUES($1,$2,$3,$4)")

@@ -167,7 +167,7 @@ pub fn reply_notification(
     let short: String = parent.parent_title.chars().take(30).collect();
     Some(ReplyNotify {
         recipient,
-        message: format!("{}님이 '{}' 글에 답변글을 작성했습니다.", writer_display, short),
+        message: format!("nt.post_reply\u{1f}{}\u{1f}{}", writer_display, short),
         post_id: new_post_id,
     })
 }
@@ -347,7 +347,7 @@ mod tests {
         let n = reply_notification(&parent, &member(), "길동", 50).unwrap();
         assert_eq!(n.recipient, 2);
         assert_eq!(n.post_id, 50);
-        assert!(n.message.contains("답변글"));
+        assert!(n.message.starts_with("nt.post_reply\u{1f}"));
         // 원글 작성자 본인이 답변 → 알림 없음
         let self_reply = PostAuthor::Member { id: 2 };
         assert!(reply_notification(&parent, &self_reply, "본인", 50).is_none());

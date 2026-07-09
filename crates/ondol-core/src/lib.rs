@@ -151,6 +151,12 @@ pub fn register_template_filters(tera: &mut Tera) {
         let lang = args.get("lang").and_then(|v| v.as_str()).unwrap_or(i18n::DEFAULT_LANG);
         Ok(tera::Value::String(i18n::translate(lang, key)))
     });
+    // 저장된 사유·알림(key\u{1f}params 인코딩)을 표시 언어로 변환 (D-093 후속).
+    tera.register_function("humanize", |args: &std::collections::HashMap<String, tera::Value>| {
+        let raw = args.get("raw").and_then(|v| v.as_str()).unwrap_or("");
+        let lang = args.get("lang").and_then(|v| v.as_str()).unwrap_or(i18n::DEFAULT_LANG);
+        Ok(tera::Value::String(i18n::humanize(lang, raw)))
+    });
 }
 
 /// 템플릿 해석 체인 조립 (D-031/D-066). 나중에 등록된 템플릿이 같은 이름을 이긴다:

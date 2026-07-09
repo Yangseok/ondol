@@ -61,7 +61,7 @@ pub(super) fn require_scope(auth: &ApiAuth, scope: &str) -> std::result::Result<
         Err(err_json(
             StatusCode::FORBIDDEN,
             "forbidden_scope",
-            &format!("{scope} 권한이 없습니다."),
+            &format!("Missing scope: {scope}."),
         ))
     }
 }
@@ -88,7 +88,7 @@ pub async fn require_api(State(state): State<AppState>, mut request: Request, ne
 
     let Some(token) = token.filter(|t| !t.is_empty()) else {
         return finish(&state, None, None, &method, &path, &ip, &request_id,
-            err_json(StatusCode::UNAUTHORIZED, "invalid_token", "액세스 토큰이 필요합니다 (Authorization: Bearer).")).await;
+            err_json(StatusCode::UNAUTHORIZED, "invalid_token", "Access token required (Authorization: Bearer).")).await;
     };
 
     let row: Option<(i64, Option<i64>, String, i32, bool)> = sqlx::query_as(
@@ -104,18 +104,18 @@ pub async fn require_api(State(state): State<AppState>, mut request: Request, ne
 
     let Some((cdb, uid, scopes, rate, active)) = row else {
         return finish(&state, None, None, &method, &path, &ip, &request_id,
-            err_json(StatusCode::UNAUTHORIZED, "invalid_token", "유효하지 않거나 만료된 토큰입니다.")).await;
+            err_json(StatusCode::UNAUTHORIZED, "invalid_token", "Invalid or expired token.")).await;
     };
     if !active {
         return finish(&state, Some(cdb), uid, &method, &path, &ip, &request_id,
-            err_json(StatusCode::FORBIDDEN, "client_disabled", "정지된 앱입니다.")).await;
+            err_json(StatusCode::FORBIDDEN, "client_disabled", "This app is suspended.")).await;
     }
 
     // 레이트리밋(키별) — WAF 카운터를 "api:{id}" 네임스페이스로 재사용 (D-040)
     let count = state.waf_rate.hit(&format!("api:{cdb}")) as i32;
     let remaining = (rate - count).max(0);
     if rate > 0 && count > rate {
-        let mut resp = err_json(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "요청 한도를 초과했습니다.");
+        let mut resp = err_json(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Rate limit exceeded.");
         resp.headers_mut().insert("Retry-After", HeaderValue::from_static("60"));
         return finish(&state, Some(cdb), uid, &method, &path, &ip, &request_id, resp).await;
     }

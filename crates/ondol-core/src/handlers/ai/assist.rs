@@ -109,11 +109,12 @@ pub async fn assist(
     session: Session,
     Form(form): Form<AssistForm>,
 ) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(err(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
+        return Ok(err(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required")));
     };
     if !user.is_admin {
-        return Ok(err(StatusCode::FORBIDDEN, "AI 보조는 관리자만 사용할 수 있습니다."));
+        return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "aj.err.admin_only")));
     }
     // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용 — 배정 없으면 비활성(.env 폴백은 폐지됨).
     let writer = crate::ai::resolve_writer(
@@ -129,14 +130,14 @@ pub async fn assist(
     let Some(writer) = writer.filter(|w| w.is_enabled()) else {
         return Ok(err(
             StatusCode::SERVICE_UNAVAILABLE,
-            "AI 보조가 설정되지 않았습니다. 관리자 ▸ AI 모델 관리에서 배정하세요.",
+            &crate::i18n::translate(&ui, "aj.err.no_model"),
         ));
     };
     if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
-        return Ok(err(StatusCode::BAD_REQUEST, "내용 또는 지시를 입력하세요."));
+        return Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "aj.err.empty_input")));
     }
     if !state.ai_quota.check_and_count(user.id, state.config.ai_daily_limit) {
-        return Ok(err(StatusCode::TOO_MANY_REQUESTS, "오늘 AI 사용 한도를 초과했습니다."));
+        return Ok(err(StatusCode::TOO_MANY_REQUESTS, &crate::i18n::translate(&ui, "aj.err.quota")));
     }
     // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
     let result = if form.task == "synthesize" && form.context.chars().count() > 6000 {
@@ -149,7 +150,7 @@ pub async fn assist(
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
         Err(e) => {
             tracing::warn!("[ai] 생성 실패(user {}): {e}", user.id);
-            Ok(err(StatusCode::BAD_GATEWAY, "AI 생성에 실패했습니다. 잠시 후 다시 시도하세요."))
+            Ok(err(StatusCode::BAD_GATEWAY, &crate::i18n::translate(&ui, "aj.err.gen_fail")))
         }
     }
 }

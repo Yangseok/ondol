@@ -282,10 +282,11 @@ pub async fn member_point(
     Form(form): Form<PointForm>,
 ) -> Result<Redirect> {
     if users::Entity::find_by_id(id).one(&state.db).await?.is_some() {
+        // 포인트 사유는 표시 시점 번역 인코딩(D-093): 자유 입력은 pt.admin_adjust의 파라미터로.
         let reason = if form.reason.trim().is_empty() {
-            "관리자 지급/차감".to_string()
+            "pt.admin_grant".to_string()
         } else {
-            format!("관리자: {}", form.reason.trim())
+            format!("pt.admin_adjust\u{1f}{}", form.reason.trim())
         };
         points::give(&state.db, id, form.amount, &reason).await?;
     }

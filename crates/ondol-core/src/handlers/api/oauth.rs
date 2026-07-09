@@ -64,14 +64,14 @@ pub async fn oauth_token(State(state): State<AppState>, Form(form): Form<TokenFo
         "client_credentials" => token_client_credentials(&state, &form).await,
         "authorization_code" => token_auth_code(&state, &form).await,
         "refresh_token" => token_refresh(&state, &form).await,
-        _ => err_json(StatusCode::BAD_REQUEST, "unsupported_grant_type", "지원하지 않는 grant_type."),
+        _ => err_json(StatusCode::BAD_REQUEST, "unsupported_grant_type", "Unsupported grant_type."),
     }
 }
 
 /// 앱 토큰(client_credentials): 읽기 스코프만. 쓰기·주문은 인증 모드에 따라 app일 때만 추후 허용(Phase 2b).
 async fn token_client_credentials(state: &AppState, form: &TokenForm) -> Response {
     let (Some(cid), Some(secret)) = (form.client_id.as_deref(), form.client_secret.as_deref()) else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_id와 client_secret이 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_id and client_secret are required.");
     };
     let row: Option<(i64, String, Option<String>, String, String, bool)> = sqlx::query_as(
         "SELECT id, secret_hash, secret_hash_prev, scopes, write_mode, is_active FROM api_clients WHERE client_id = $1",
@@ -82,13 +82,13 @@ async fn token_client_credentials(state: &AppState, form: &TokenForm) -> Respons
     .ok()
     .flatten();
     let Some((cdb, secret_hash, secret_prev, granted, write_mode, active)) = row else {
-        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트 인증에 실패했습니다.");
+        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed.");
     };
     if !active {
-        return err_json(StatusCode::FORBIDDEN, "client_disabled", "정지된 앱입니다.");
+        return err_json(StatusCode::FORBIDDEN, "client_disabled", "This app is suspended.");
     }
     if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
-        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트 인증에 실패했습니다.");
+        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed.");
     }
     // app 모드면 쓰기·주문 스코프도 앱 토큰으로 가능, 아니면 읽기 스코프만.
     let granted: Vec<&str> = granted.split_whitespace().collect();
@@ -114,7 +114,7 @@ async fn token_client_credentials(state: &AppState, form: &TokenForm) -> Respons
         .await
         .is_err()
     {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "토큰 발급 실패.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to issue token.");
     }
     Json(json!({ "access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": scope_str })).into_response()
 }
@@ -134,7 +134,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
     let (Some(code), Some(cid), Some(redirect)) =
         (form.code.as_deref(), form.client_id.as_deref(), form.redirect_uri.as_deref())
     else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "code, client_id, redirect_uri가 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "code, client_id, and redirect_uri are required.");
     };
     let acode: Option<(i64, i64, i64, String, String, String)> = sqlx::query_as(
         "SELECT id, client_id, user_id, scopes, redirect_uri, code_challenge
@@ -146,7 +146,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
     .ok()
     .flatten();
     let Some((acid, client_db, user_id, scopes, stored_redirect, challenge)) = acode else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "유효하지 않거나 만료된 코드입니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid or expired code.");
     };
     let client: Option<(String, String, String, Option<String>, bool)> = sqlx::query_as(
         "SELECT client_id, client_type, secret_hash, secret_hash_prev, is_active FROM api_clients WHERE id = $1",
@@ -157,28 +157,28 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
     .ok()
     .flatten();
     let Some((cid_text, ctype, secret_hash, secret_prev, active)) = client else {
-        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트를 찾을 수 없습니다.");
+        return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client not found.");
     };
     if !active {
-        return err_json(StatusCode::FORBIDDEN, "client_disabled", "정지된 앱입니다.");
+        return err_json(StatusCode::FORBIDDEN, "client_disabled", "This app is suspended.");
     }
     if cid_text != cid || stored_redirect != redirect {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "클라이언트/redirect_uri 불일치.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Client/redirect_uri mismatch.");
     }
     // 인증: PKCE(공개 클라이언트 또는 challenge 존재) 우선, 아니면 client_secret
     if ctype == "public" || !challenge.is_empty() {
         let Some(verifier) = form.code_verifier.as_deref() else {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "code_verifier가 필요합니다(PKCE).");
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "code_verifier is required (PKCE).");
         };
         if pkce_s256(verifier) != challenge {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE 검증에 실패했습니다.");
+            return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed.");
         }
     } else {
         let Some(secret) = form.client_secret.as_deref() else {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_secret이 필요합니다.");
+            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_secret is required.");
         };
         if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
-            return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "클라이언트 인증에 실패했습니다.");
+            return err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed.");
         }
     }
     let _ = sqlx::query("UPDATE api_auth_codes SET used = true WHERE id = $1")
@@ -204,7 +204,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
     .await
     .is_err()
     {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "토큰 발급 실패.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to issue token.");
     }
     Json(json!({
         "access_token": access, "token_type": "Bearer", "expires_in": 3600,
@@ -216,7 +216,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> Response {
 /// refresh_token → 새 access 토큰(refresh 유지).
 async fn token_refresh(state: &AppState, form: &TokenForm) -> Response {
     let (Some(rt), Some(cid)) = (form.refresh_token.as_deref(), form.client_id.as_deref()) else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "refresh_token, client_id가 필요합니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "refresh_token and client_id are required.");
     };
     let row: Option<(i64, Option<i64>, String, String)> = sqlx::query_as(
         "SELECT t.client_id, t.user_id, t.scopes, c.client_id
@@ -229,10 +229,10 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> Response {
     .ok()
     .flatten();
     let Some((client_db, user_id, scopes, cid_text)) = row else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "유효하지 않은 refresh_token입니다.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid refresh_token.");
     };
     if cid_text != cid {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "클라이언트 불일치.");
+        return err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Client mismatch.");
     }
     let access = rand_token("rbt");
     if sqlx::query("INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at) VALUES($1,$2,$3,$4,$5)")
@@ -245,7 +245,7 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> Response {
         .await
         .is_err()
     {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "토큰 발급 실패.");
+        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to issue token.");
     }
     Json(json!({ "access_token": access, "token_type": "Bearer", "expires_in": 3600, "scope": scopes })).into_response()
 }
@@ -315,13 +315,13 @@ async fn load_authz_client(
     .ok()
     .flatten();
     let Some((id, name, scopes, redirects, active)) = row else {
-        return Err((StatusCode::BAD_REQUEST, "알 수 없는 클라이언트입니다.").into_response());
+        return Err((StatusCode::BAD_REQUEST, "Unknown client.").into_response());
     };
     if !active {
-        return Err((StatusCode::FORBIDDEN, "정지된 앱입니다.").into_response());
+        return Err((StatusCode::FORBIDDEN, "This app is suspended.").into_response());
     }
     if !redirects.split_whitespace().any(|r| r == redirect_uri) {
-        return Err((StatusCode::BAD_REQUEST, "허용되지 않은 redirect_uri입니다.").into_response());
+        return Err((StatusCode::BAD_REQUEST, "redirect_uri not allowed.").into_response());
     }
     Ok((id, name, scopes))
 }

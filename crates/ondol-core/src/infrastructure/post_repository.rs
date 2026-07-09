@@ -91,7 +91,7 @@ impl PostRepository for SeaOrmPostRepository {
 
         if new.awards_points() {
             if let Some(uid) = new.author.member_id() {
-                crate::points::give(&self.db, uid, point_write, "게시글 작성")
+                crate::points::give(&self.db, uid, point_write, "pt.post_write")
                     .await
                     .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
             }
@@ -145,7 +145,7 @@ impl PostEditRepository for SeaOrmPostRepository {
 
         // 발행 전환이면 원작성자에게 글 포인트 적립 (D-023)
         if let Some(uid) = award_to {
-            crate::points::give(&self.db, uid, point_write, "게시글 작성")
+            crate::points::give(&self.db, uid, point_write, "pt.post_write")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
         }
@@ -161,7 +161,7 @@ impl PostEditRepository for SeaOrmPostRepository {
         // 첨부/댓글 등은 FK ON DELETE CASCADE로 함께 삭제 (D-005)
         posts::Entity::delete_by_id(post_id).exec(&self.db).await?;
         if let Some(uid) = refund_to {
-            crate::points::give(&self.db, uid, -point_write, "게시글 삭제 회수")
+            crate::points::give(&self.db, uid, -point_write, "pt.post_delete")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 회수 실패: {}", e.message))?;
         }

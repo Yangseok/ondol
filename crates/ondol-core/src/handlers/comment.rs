@@ -94,7 +94,7 @@ pub async fn create(
                 name: form.guest_name.trim().to_string(),
                 password_hash: crate::pwhash::hash(&form.guest_password).await?,
             },
-            format!("{} (손님)", form.guest_name.trim()),
+            format!("{}{}", form.guest_name.trim(), crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "common.guest_suffix")),
         ),
     };
 
@@ -148,7 +148,7 @@ pub async fn delete(
         // 하위 답글은 FK ON DELETE CASCADE로 함께 삭제된다
         comments::Entity::delete_by_id(id).exec(&state.db).await?;
         if let Some(author_id) = comment.user_id {
-            points::give(&state.db, author_id, -board.point_comment, "댓글 삭제 회수").await?;
+            points::give(&state.db, author_id, -board.point_comment, "pt.comment_delete").await?;
         }
     }
     Ok(Redirect::to(&format!("/post/{}#comments", comment.post_id)))

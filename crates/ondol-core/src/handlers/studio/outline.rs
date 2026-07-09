@@ -56,14 +56,16 @@ pub async fn outline(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio").into_response());
     }
-    // 목차 생성 실패 사유를 사람이 읽을 수 있는 안내로.
-    let err_msg = match q.err.as_deref() {
-        Some("ai") => Some("AI 모델이 설정되지 않았습니다. ⚙️ 모델·컨텍스트 설정에서 모델을 지정하세요."),
-        Some("gen") => Some("AI 모델 호출에 실패했습니다(서버 연결/모델명 확인). ⚙️ 모델·컨텍스트 설정에서 제공자·모델·주소를 점검하세요. 로컬 모델이면 해당 서버(예: Ollama)가 실행 중인지 확인하세요."),
-        Some("parse") => Some("AI가 올바른 형식의 목차를 내놓지 못했습니다. 다시 시도하거나 더 큰 모델을 사용하세요."),
-        Some("busy") => Some("집필 또는 퇴고가 진행 중입니다. 대시보드에서 ‘종료’ 후 삭제하세요(진행 중 삭제는 안전을 위해 막혀 있습니다)."),
+    // 목차 생성 실패 사유를 사람이 읽을 수 있는 안내로 (카탈로그 키 → 현재 UI 언어; D-093 후속).
+    let err_key = q.err.as_deref().and_then(|e| match e {
+        "ai" => Some("st.banner.err_ai"),
+        "gen" => Some("st.banner.err_gen"),
+        "parse" => Some("st.banner.err_parse"),
+        "busy" => Some("st.banner.err_busy"),
         _ => None,
-    };
+    });
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let err_msg = err_key.map(|k| crate::i18n::translate(&ui, k));
     let nodes = sqlx::query_as::<_, NodeRow>(
         "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars
          FROM book_nodes WHERE project_id=$1 ORDER BY order_index",

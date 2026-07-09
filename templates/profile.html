@@ -89,7 +89,7 @@
         {% endif %}
         {% for h in point_history %}
         <tr>
-          <td>{{ h.reason }}</td>
+          <td>{{ humanize(raw=h.reason, lang=lang) }}</td>
           <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
           <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
         </tr>

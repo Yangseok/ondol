@@ -145,7 +145,7 @@ mod tests {
         // 글작성자10 + 관리자1,2, 작성자7 제외 → {1,2,10}
         assert_eq!(saved.0, vec![1, 2, 10]);
         assert_eq!(saved.2, 5, "게시판 댓글 포인트 전달");
-        assert!(saved.1.contains("글에 댓글"));
+        assert!(saved.1.starts_with("nt.comment_new\u{1f}"));
     }
 
     #[tokio::test]
@@ -166,6 +166,6 @@ mod tests {
         let saved = svc.repo.saved.lock().unwrap().clone().unwrap();
         // 글작성자10 + 부모작성자20, 작성자7 제외
         assert_eq!(saved.0, vec![10, 20]);
-        assert!(saved.1.contains("답글"));
+        assert!(saved.1.starts_with("nt.comment_reply\u{1f}"));
     }
 }

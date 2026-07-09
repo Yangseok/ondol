@@ -110,9 +110,9 @@ pub fn notification_recipients(
 pub fn notification_message(writer_display: &str, post_title: &str, is_reply: bool) -> String {
     let short: String = post_title.chars().take(30).collect();
     if is_reply {
-        format!("{}님이 '{}' 글의 회원님 댓글에 답글을 남겼습니다.", writer_display, short)
+        format!("nt.comment_reply\u{1f}{}\u{1f}{}", writer_display, short)
     } else {
-        format!("{}님이 '{}' 글에 댓글을 남겼습니다.", writer_display, short)
+        format!("nt.comment_new\u{1f}{}\u{1f}{}", writer_display, short)
     }
 }
 
@@ -167,7 +167,8 @@ mod tests {
 
     #[test]
     fn message_distinguishes_reply() {
-        assert!(notification_message("길동", "제목", false).contains("글에 댓글"));
-        assert!(notification_message("길동", "제목", true).contains("답글"));
+        // 메시지는 표시 시점 번역 인코딩(key\u{1f}params) — 키로 구분되는지 확인 (D-093 후속).
+        assert!(notification_message("길동", "제목", false).starts_with("nt.comment_new\u{1f}"));
+        assert!(notification_message("길동", "제목", true).starts_with("nt.comment_reply\u{1f}"));
     }
 }

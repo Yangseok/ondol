@@ -48,8 +48,10 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
     ctx.insert("assign_admin_assist", &pick("admin_assist"));
     ctx.insert("assign_embedder", &pick("embedder"));
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
+    // 플래시는 카탈로그 키로 저장 → 현재 UI 언어로 번역해 표시 (D-093 후속)
     if let Some(m) = session.remove::<String>("ai_msg").await? {
-        ctx.insert("message", &m);
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        ctx.insert("message", &crate::i18n::translate(&ui, &m));
     }
     Ok(render(&state, "admin/ai_models.html", &ctx)?.into_response())
 }
@@ -89,13 +91,13 @@ pub async fn ai_preset_create(
 ) -> Result<Redirect> {
     let name = form.name.trim();
     if name.is_empty() {
-        session.insert("ai_msg", "프리셋 이름을 입력하세요.").await?;
+        session.insert("ai_msg", "aim.msg.name_required").await?;
         return Ok(Redirect::to("/admin/ai"));
     }
     let key_enc = match crate::crypto::encrypt(&state.config.app_secret, form.key.trim()) {
         Ok(v) => v,
         Err(_) => {
-            session.insert("ai_msg", "API 키 암호화 실패 — .env에 APP_SECRET을 설정하세요.").await?;
+            session.insert("ai_msg", "aim.msg.enc_fail_create").await?;
             return Ok(Redirect::to("/admin/ai"));
         }
     };
@@ -117,8 +119,8 @@ pub async fn ai_preset_create(
     .execute(&state.pool)
     .await;
     match res {
-        Ok(_) => session.insert("ai_msg", "프리셋을 추가했습니다.").await?,
-        Err(_) => session.insert("ai_msg", "같은 이름의 프리셋이 이미 있습니다.").await?,
+        Ok(_) => session.insert("ai_msg", "aim.msg.preset_added").await?,
+        Err(_) => session.insert("ai_msg", "aim.msg.name_dup").await?,
     }
     Ok(Redirect::to("/admin/ai"))
 }
@@ -133,7 +135,7 @@ pub async fn ai_preset_update(
 ) -> Result<Redirect> {
     let name = form.name.trim();
     if name.is_empty() {
-        session.insert("ai_msg", "프리셋 이름을 입력하세요.").await?;
+        session.insert("ai_msg", "aim.msg.name_required").await?;
         return Ok(Redirect::to("/admin/ai"));
     }
     let cw = form.context_window.unwrap_or(32000).clamp(1, 1_000_000);
@@ -156,7 +158,7 @@ pub async fn ai_preset_update(
     .await
     .is_err()
     {
-        session.insert("ai_msg", "이름 충돌 등으로 저장하지 못했습니다.").await?;
+        session.insert("ai_msg", "aim.msg.save_fail").await?;
         return Ok(Redirect::to("/admin/ai"));
     }
     // 키는 새로 입력했을 때만 갱신(비우면 기존 유지).
@@ -170,12 +172,12 @@ pub async fn ai_preset_update(
                     .await?;
             }
             Err(_) => {
-                session.insert("ai_msg", "키 암호화 실패 — .env APP_SECRET 확인. 다른 항목은 저장됨.").await?;
+                session.insert("ai_msg", "aim.msg.enc_fail_update").await?;
                 return Ok(Redirect::to("/admin/ai"));
             }
         }
     }
-    session.insert("ai_msg", "프리셋을 저장했습니다.").await?;
+    session.insert("ai_msg", "aim.msg.preset_saved").await?;
     Ok(Redirect::to("/admin/ai"))
 }
 
@@ -187,7 +189,7 @@ pub async fn ai_preset_delete(
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     sqlx::query("DELETE FROM ai_presets WHERE id=$1").bind(id).execute(&state.pool).await?;
-    session.insert("ai_msg", "프리셋을 삭제했습니다.").await?;
+    session.insert("ai_msg", "aim.msg.preset_deleted").await?;
     Ok(Redirect::to("/admin/ai"))
 }
 
@@ -222,6 +224,6 @@ pub async fn ai_assign(
     .bind(pid)
     .execute(&state.pool)
     .await?;
-    session.insert("ai_msg", "배정을 저장했습니다.").await?;
+    session.insert("ai_msg", "aim.msg.assign_saved").await?;
     Ok(Redirect::to("/admin/ai"))
 }

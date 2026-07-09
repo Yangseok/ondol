@@ -136,7 +136,7 @@ pub async fn grant_manual(
     let Some(name) = name else {
         return Ok(None);
     };
-    apply_grant(state, user_id, group_id, "manual", note, &format!("'{}' 등급으로 등업되었습니다.", name))
+    apply_grant(state, user_id, group_id, "manual", note, &format!("nt.promotion_grant\u{1f}{}", name))
         .await?;
     Ok(Some(name))
 }
@@ -180,7 +180,7 @@ pub async fn evaluate(state: &AppState, user_id: i64) -> Result<Option<String>> 
             best.target_group_id,
             "auto",
             &format!("자동 등업: {}", name),
-            &format!("축하합니다! '{}' 등급으로 등업되었습니다.", name),
+            &format!("nt.promotion_auto\u{1f}{}", name),
         )
         .await?;
         let bonus = crate::handlers::setting_value(state, "promotion_bonus_point", "0")
@@ -188,7 +188,7 @@ pub async fn evaluate(state: &AppState, user_id: i64) -> Result<Option<String>> 
             .parse::<i64>()
             .unwrap_or(0);
         if bonus > 0 {
-            crate::points::give(&state.db, user_id, bonus, &format!("등업 축하({})", name)).await?;
+            crate::points::give(&state.db, user_id, bonus, &format!("pt.promotion\u{1f}{}", name)).await?;
         }
         Some(name)
     } else {
@@ -236,7 +236,7 @@ async fn demote_if_needed(state: &AppState, user_id: i64, rules: &[RuleRow], sta
             .bind(format!("자동 강등: {}", row.group_name))
             .execute(&state.pool)
             .await?;
-            notify(state, user_id, &format!("'{}' 등급 조건 미달로 등급이 조정되었습니다.", row.group_name))
+            notify(state, user_id, &format!("nt.promotion_demote\u{1f}{}", row.group_name))
                 .await?;
         }
     }

@@ -95,14 +95,15 @@ pub async fn node_panel(
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
 ) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let Some(user) = gate(&state, &session).await? else {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "권한이 없습니다.").into_response());
+        return Ok((axum::http::StatusCode::FORBIDDEN, crate::i18n::translate(&ui, "st.err.forbidden")).into_response());
     };
     let Some(project) = load_project(&state, id).await? else {
-        return Ok((axum::http::StatusCode::NOT_FOUND, "프로젝트 없음").into_response());
+        return Ok((axum::http::StatusCode::NOT_FOUND, crate::i18n::translate(&ui, "st.err.no_project")).into_response());
     };
     if !can_access(project.created_by, &user) {
-        return Ok((axum::http::StatusCode::FORBIDDEN, "권한이 없습니다.").into_response());
+        return Ok((axum::http::StatusCode::FORBIDDEN, crate::i18n::translate(&ui, "st.err.forbidden")).into_response());
     }
     let node = sqlx::query_as::<_, NodeView>(
         "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index
@@ -113,7 +114,7 @@ pub async fn node_panel(
     .fetch_optional(&state.pool)
     .await?;
     let Some(node) = node else {
-        return Ok((axum::http::StatusCode::NOT_FOUND, "절 없음").into_response());
+        return Ok((axum::http::StatusCode::NOT_FOUND, crate::i18n::translate(&ui, "st.err.no_section")).into_response());
     };
     let revs = sqlx::query_as::<_, RevRow>(
         "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
@@ -471,6 +472,8 @@ pub async fn node_add(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 빈 제목의 기본값도 생성 시점 UI 언어로 (D-093 후속).
+                let ui = crate::handlers::ui_lang(&state, &session).await;
                 if form.kind == "section" {
                     // 소속 장이 이 프로젝트의 chapter인지 확인
                     if let Some(chap) = form.parent_id {
@@ -492,7 +495,7 @@ pub async fn node_add(
                             .await?;
                             sqlx::query("UPDATE book_nodes SET order_index = order_index + 1 WHERE project_id=$1 AND order_index >= $2")
                                 .bind(id).bind(pos).execute(&state.pool).await?;
-                            let t = if form.title.trim().is_empty() { "새 절" } else { form.title.trim() };
+                            let t = if form.title.trim().is_empty() { crate::i18n::translate(&ui, "st.new_section") } else { form.title.trim().to_string() };
                             sqlx::query(
                                 "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, target_chars, status)
                                  VALUES ($1,$2,$3,1,'section',$4,2000,'pending')",
@@ -509,7 +512,7 @@ pub async fn node_add(
                     .bind(id)
                     .fetch_one(&state.pool)
                     .await?;
-                    let t = if form.title.trim().is_empty() { "새 장" } else { form.title.trim() };
+                    let t = if form.title.trim().is_empty() { crate::i18n::translate(&ui, "st.new_chapter") } else { form.title.trim().to_string() };
                     sqlx::query(
                         "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title) VALUES ($1, NULL, $2, 0, 'chapter', $3)",
                     )

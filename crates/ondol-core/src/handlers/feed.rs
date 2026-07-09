@@ -31,7 +31,9 @@ pub async fn rss(State(state): State<AppState>, Path(slug): Path<String>) -> Res
     .fetch_optional(&state.pool)
     .await?;
     let Some((board_id, name, description)) = board else {
-        return Ok((axum::http::StatusCode::NOT_FOUND, "게시판이 없습니다").into_response());
+        // RSS는 비인증 — 세션이 없어 사이트 기본 언어로 안내 (D-093 후속)
+        let msg = crate::i18n::translate(&state.config.default_lang, "feed.err.no_board");
+        return Ok((axum::http::StatusCode::NOT_FOUND, msg).into_response());
     };
 
     let rows = sqlx::query_as::<_, FeedRow>(

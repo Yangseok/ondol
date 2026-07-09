@@ -146,7 +146,7 @@ pub async fn merge(
         sqlx::query("INSERT INTO point_history (user_id, amount, reason) VALUES ($1, $2, $3)")
             .bind(target_id)
             .bind(source_point)
-            .bind(format!("계정 병합({source_username})으로 합산"))
+            .bind(format!("pt.merge\u{1f}{source_username}"))
             .execute(&mut *tx)
             .await?;
     }

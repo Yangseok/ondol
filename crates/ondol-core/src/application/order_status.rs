@@ -113,7 +113,7 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
                 let reason = if effect.points_delta >= 0 {
                     format!("상품 구매 적립 ({})", snap.order_no)
                 } else {
-                    format!("주문 취소 적립 회수 ({})", snap.order_no)
+                    format!("pt.order_cancel_reclaim\u{1f}{}", snap.order_no)
                 };
                 self.repo.give_points(uid, effect.points_delta, &reason).await?;
             }
@@ -121,7 +121,7 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
         self.repo
             .notify(
                 snap.user_id,
-                &format!("주문 {}이(가) '{}' 상태가 되었습니다.", snap.order_no, new.label()),
+                &format!("nt.order_status\u{1f}{}\u{1f}@shop.status.{}", snap.order_no, new.as_str()),
             )
             .await?;
         Ok(())

@@ -73,8 +73,9 @@ pub async fn search(
             .execute(&state.pool)
             .await?;
         let like = format!("%{}%", q);
+        let gs = crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "common.guest_suffix");
         results = sqlx::query_as::<_, SearchRow>(
-            r#"SELECT p.id, p.title,
+            &r#"SELECT p.id, p.title,
                       COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                       b.name AS board_name, b.slug AS board_slug, p.created_at,
                       (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
@@ -85,7 +86,8 @@ pub async fn search(
                  AND (p.title ILIKE $2 OR p.content ILIKE $2)
                  AND (NOT p.is_secret OR (p.user_id IS NOT NULL AND p.user_id = $3))
                  AND NOT p.is_draft
-               ORDER BY p.id DESC LIMIT 50"#,
+               ORDER BY p.id DESC LIMIT 50"#
+                .replace(" (손님)", &gs),
         )
         .bind(level_of(&user))
         .bind(&like)

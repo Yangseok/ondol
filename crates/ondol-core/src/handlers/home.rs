@@ -41,15 +41,20 @@ struct RecentPost {
 
 pub async fn index(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
     let user = current_user(&state.db, &session).await?;
+    // SQL에 박힌 표시 라벨(미분류 그룹 "기타", 게스트 접미 "(손님)")도 표시 언어로 (D-093 후속).
+    let lang = crate::handlers::ui_lang(&state, &session).await;
+    let etc = crate::i18n::translate(&lang, "common.etc");
+    let gs = crate::i18n::translate(&lang, "common.guest_suffix");
 
     // 목록 레벨이 안 되는 게시판은 홈에서 숨긴다 (D-019)
     let boards = sqlx::query_as::<_, BoardRow>(
-        r#"SELECT b.id, b.slug, b.name, b.description,
+        &r#"SELECT b.id, b.slug, b.name, b.description,
                   COALESCE(g.name, '기타') AS group_name,
                   (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id AND NOT p.is_draft) AS post_count
            FROM boards b LEFT JOIN board_groups g ON g.id = b.group_id
            WHERE b.list_level <= $1
-           ORDER BY COALESCE(g.sort_order, 999999), b.id"#,
+           ORDER BY COALESCE(g.sort_order, 999999), b.id"#
+            .replace("'기타'", &format!("'{etc}'")),
     )
     .bind(level_of(&user))
     .fetch_all(&state.pool)
@@ -66,14 +71,15 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
 
     // 최근 글도 목록 권한이 없는 게시판의 글은 숨긴다 (D-019)
     let recent = sqlx::query_as::<_, RecentPost>(
-        r#"SELECT p.id, p.title, p.created_at,
+        &r#"SELECT p.id, p.title, p.created_at,
                   COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                   b.name AS board_name, b.slug AS board_slug
            FROM posts p
            LEFT JOIN users u ON u.id = p.user_id
            JOIN boards b ON b.id = p.board_id
            WHERE b.list_level <= $1 AND NOT p.is_draft
-           ORDER BY p.id DESC LIMIT 10"#,
+           ORDER BY p.id DESC LIMIT 10"#
+            .replace(" (손님)", &gs),
     )
     .bind(level_of(&user))
     .fetch_all(&state.pool)

@@ -52,6 +52,30 @@ pub fn translate(lang: &str, key: &str) -> String {
     key.to_string()
 }
 
+/// 저장 시점 문자열(포인트 사유·알림 메시지)을 **표시 언어로 변환** (D-093 후속).
+///
+/// DB에 발생 시점 언어로 굳는 걸 막기 위해, 생성 측은 렌더된 문장 대신
+/// `"key\u{1f}param0\u{1f}param1…"` 형태(단위구분자 US=0x1F)로 저장한다.
+/// - `key`(pt./nt. 네임스페이스)와 `@`로 시작하는 param은 카탈로그로 번역한다(중첩: 상태 라벨 등).
+/// - 그 외 param은 데이터(닉네임·제목 등)이므로 그대로 치환한다.
+/// - 알려진 네임스페이스가 아니면 **레거시 원문** 그대로 반환(과거 한국어 행 호환).
+pub fn humanize(lang: &str, raw: &str) -> String {
+    let mut parts = raw.split('\u{1f}');
+    let key = parts.next().unwrap_or("");
+    if !(key.starts_with("pt.") || key.starts_with("nt.")) {
+        return raw.to_string();
+    }
+    let mut s = translate(lang, key);
+    for (i, p) in parts.enumerate() {
+        let val = match p.strip_prefix('@') {
+            Some(k) => translate(lang, k),
+            None => p.to_string(),
+        };
+        s = s.replace(&format!("{{{i}}}"), &val);
+    }
+    s
+}
+
 /// 카탈로그가 존재하는 지원 언어 목록(정렬).
 pub fn available() -> Vec<String> {
     let mut v: Vec<String> = CATALOGS.keys().cloned().collect();
@@ -74,6 +98,19 @@ mod tests {
         assert_eq!(translate("xx", "nav.home"), translate("ko", "nav.home"), "미지원 언어는 ko로 폴백");
         // 아무 카탈로그에도 없으면 키 원문(누락 가시화).
         assert_eq!(translate("ko", "__missing.key__"), "__missing.key__");
+    }
+
+    #[test]
+    fn humanize_decodes_key_and_params() {
+        // 파라미터 치환 + 언어별.
+        assert_eq!(humanize("ko", "pt.signup"), "회원가입 축하 포인트");
+        assert_eq!(humanize("en", "pt.signup"), "Sign-up bonus points");
+        assert_eq!(humanize("ko", "pt.attach_download\u{1f}photo.png"), "첨부 다운로드: photo.png");
+        assert_eq!(humanize("en", "nt.comment_new\u{1f}길동\u{1f}제목"), "길동 commented on your post '제목'.");
+        // 중첩 번역: @접두 파라미터는 카탈로그로 번역(주문 상태).
+        assert_eq!(humanize("en", "nt.order_status\u{1f}A-1\u{1f}@shop.status.paid"), "Order A-1 is now 'Paid'.");
+        // 레거시(알 수 없는 네임스페이스)는 원문 그대로.
+        assert_eq!(humanize("en", "예전에 저장된 한국어 사유"), "예전에 저장된 한국어 사유");
     }
 
     /// 템플릿 한글 재유입 게이트 (D-093) — UI 문구는 카탈로그 키로만 쓴다.
@@ -149,6 +186,68 @@ mod tests {
                 if let Some(p) = l.find("//").filter(|p| *p == 0 || !l[..*p].ends_with(':')) {
                     l = l[..p].to_string();
                 }
+                if l.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)) {
+                    out.push(format!("{}:{}: {}", path.display(), i + 1, l.trim()));
+                }
+            }
+        }
+    }
+
+    /// 핸들러 한글 재유입 게이트 (D-093 후속) — 사용자 응답/플래시 싱크에 한글 리터럴이 남으면 실패.
+    /// UI 문구는 카탈로그 키(`i18n::translate`)로만 낸다. 싱크 토큰(`.insert(`·`render_box`·
+    /// `json_error`·`err(`·`StatusCode::`)이 있는 줄에 한글이 있으면 사용자에게 그대로 노출된다.
+    /// DB 쓰기(`Set(`/`points::give`/SQL)·AI 프롬프트·tracing·anyhow·API(영어화)는 이 토큰과
+    /// 겹치지 않아 자연히 제외된다. 멀티라인 호출은 못 잡는 휴리스틱임 — 새 코드는 단일 줄로 쓸 것 (I18N.md).
+    #[test]
+    fn handler_response_sinks_have_no_hardcoded_korean() {
+        let root = format!("{}/src/handlers", env!("CARGO_MANIFEST_DIR"));
+        let mut offenders: Vec<String> = Vec::new();
+        scan_rs_sinks(&root, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "핸들러 응답/플래시 싱크에 하드코딩 한글 {}건 — i18n 카탈로그 키로 추출하세요 (docs/I18N.md):\n{}",
+            offenders.len(),
+            offenders.join("\n")
+        );
+    }
+
+    fn scan_rs_sinks(dir: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                scan_rs_sinks(path.to_str().unwrap_or(""), out);
+                continue;
+            }
+            if path.extension().and_then(|x| x.to_str()) != Some("rs") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            for (i, line) in text.lines().enumerate() {
+                // 테스트 모듈 진입 후로는 검사 중단(테스트 픽스처의 한글은 허용).
+                if line.contains("#[cfg(test)]") || line.trim_start().starts_with("mod tests") {
+                    break;
+                }
+                // 줄 주석(// — URL의 :// 제외) 제거.
+                let mut l = line;
+                if let Some(p) = l.find("//") {
+                    if p == 0 || !l[..p].ends_with(':') {
+                        l = &l[..p];
+                    }
+                }
+                // `err(`는 헬퍼 호출만 — `map_err(` 같은 접미 매칭 방지(앞이 식별자 문자면 제외).
+                let err_call = l.match_indices("err(").any(|(p, _)| {
+                    p == 0 || !matches!(l.as_bytes()[p - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_')
+                });
+                let is_sink = l.contains(".insert(")
+                    || l.contains("render_box")
+                    || l.contains("json_error")
+                    || err_call
+                    || l.contains("StatusCode::");
+                if !is_sink {
+                    continue;
+                }
+                // 싱크 줄의 식별자는 ASCII뿐이므로, 남은 한글은 문자열 리터럴이다.
                 if l.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)) {
                     out.push(format!("{}:{}: {}", path.display(), i + 1, l.trim()));
                 }

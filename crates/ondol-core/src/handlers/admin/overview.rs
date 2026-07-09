@@ -80,8 +80,10 @@ pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(us
 pub(super) fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'static str) {
     let lower = ua.to_lowercase();
     let is_bot = lower.contains("bot") || lower.contains("crawl") || lower.contains("spider");
+    // 번역 필요한 라벨은 카탈로그 키(ua.*)로 반환 — 표시 시점에 t()로 번역 (D-093 후속).
+    // 고유명(Chrome/Windows 등)은 그대로; translate 폴백이 키 원문(=고유명)을 돌려주므로 템플릿은 전부 t()로 감싼다.
     let browser = if is_bot {
-        "봇"
+        "ua.bot"
     } else if ua.contains("Edg/") {
         "Edge"
     } else if ua.contains("OPR/") || ua.contains("Opera") {
@@ -99,9 +101,9 @@ pub(super) fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'stati
     } else if ua.contains("MSIE") || ua.contains("Trident") {
         "IE"
     } else if ua.is_empty() {
-        "(없음)"
+        "ua.none"
     } else {
-        "기타"
+        "ua.other"
     };
     let os = if ua.contains("Windows") {
         "Windows"
@@ -114,21 +116,21 @@ pub(super) fn parse_user_agent(ua: &str) -> (&'static str, &'static str, &'stati
     } else if ua.contains("Linux") {
         "Linux"
     } else {
-        "기타"
+        "ua.other"
     };
     // 기기: iPad/안드로이드 태블릿(Android인데 Mobile 표기 없음)은 태블릿,
     // Mobile 표기가 있으면 모바일, 그 외는 데스크탑.
     // 한계: iPadOS 13+의 Safari는 데스크탑(Macintosh) UA를 보내므로 데스크탑으로 집계됨
     let device = if is_bot {
-        "봇"
+        "ua.bot"
     } else if ua.contains("iPad") || ua.contains("Tablet") || (ua.contains("Android") && !ua.contains("Mobile")) {
-        "태블릿"
+        "ua.tablet"
     } else if ua.contains("Mobile") || ua.contains("iPhone") {
-        "모바일"
+        "ua.mobile"
     } else if ua.is_empty() {
-        "기타"
+        "ua.other"
     } else {
-        "데스크탑"
+        "ua.desktop"
     };
     (browser, os, device)
 }
@@ -222,9 +224,14 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
         by_os.entry(o).or_insert_with(|| vec![0; len])[i] += 1;
         by_browser.entry(b).or_insert_with(|| vec![0; len])[i] += 1;
     }
+    // 차트 라벨(ua.* 키/고유명)을 현재 UI 언어로 번역해 내려준다 — JS는 라벨을 그대로 그린다 (D-093 후속).
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let tr_keys = |m: std::collections::HashMap<&'static str, Vec<i64>>| -> std::collections::HashMap<String, Vec<i64>> {
+        m.into_iter().map(|(k, v)| (crate::i18n::translate(&ui, k), v)).collect()
+    };
     let chart_data = serde_json::json!({
         "days": days, "total": total,
-        "device": by_device, "os": by_os, "browser": by_browser,
+        "device": tr_keys(by_device), "os": tr_keys(by_os), "browser": tr_keys(by_browser),
     });
 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;

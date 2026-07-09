@@ -20,8 +20,8 @@ pub async fn list(State(state): State<AppState>, session: Session) -> Result<Res
         .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("faqs", &items);
-    // SEO (D-042)
-    ctx.insert("og_title", "자주 묻는 질문");
+    // SEO (D-042) — og 제목도 UI 언어를 따른다 (D-093 후속)
+    ctx.insert("og_title", &crate::i18n::translate(&super::ui_lang(&state, &session).await, "faq.title"));
     ctx.insert("og_url", &format!("{}/faq", state.config.site_url));
     Ok(render(&state, "faq.html", &ctx)?.into_response())
 }

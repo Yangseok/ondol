@@ -352,7 +352,7 @@ pub async fn not_found(
         return (
             StatusCode::NOT_FOUND,
             axum::Json(serde_json::json!({
-                "error": { "code": "not_found", "message": "존재하지 않는 엔드포인트입니다." }
+                "error": { "code": "not_found", "message": "Endpoint not found." }
             })),
         )
             .into_response();

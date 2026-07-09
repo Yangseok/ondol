@@ -108,14 +108,16 @@ pub async fn find_board(state: &AppState, slug: &str) -> Result<Option<boards::M
         .await?)
 }
 
-pub async fn fetch_detail(state: &AppState, id: i64) -> Result<Option<PostDetail>> {
+pub async fn fetch_detail(state: &AppState, id: i64, lang: &str) -> Result<Option<PostDetail>> {
+    let gs = crate::i18n::translate(lang, "common.guest_suffix");
     Ok(sqlx::query_as::<_, PostDetail>(
-        r#"SELECT p.id, p.board_id, p.user_id, p.title, p.content, p.hit, p.category,
+        &r#"SELECT p.id, p.board_id, p.user_id, p.title, p.content, p.hit, p.category,
                   p.is_notice, p.is_secret, p.likes, p.dislikes, p.is_draft,
                   p.created_at, p.updated_at, p.summary, p.cover_image,
                   COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                   COALESCE(u.avatar, '') AS avatar
-           FROM posts p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1"#,
+           FROM posts p LEFT JOIN users u ON u.id = p.user_id WHERE p.id = $1"#
+            .replace(" (손님)", &gs),
     )
     .bind(id)
     .fetch_optional(&state.pool)
@@ -129,7 +131,8 @@ async fn owned_post(
 ) -> Result<Option<(PostDetail, boards::Model)>> {
     let user = current_user(&state.db, session).await?;
     let Some(u) = &user else { return Ok(None) };
-    let Some(post) = fetch_detail(state, id).await? else {
+    let lang = crate::handlers::ui_lang(state, session).await;
+    let Some(post) = fetch_detail(state, id, &lang).await? else {
         return Ok(None);
     };
     let Some(board) = boards::Entity::find_by_id(post.board_id).one(&state.db).await? else {

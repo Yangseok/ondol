@@ -157,7 +157,10 @@ pub async fn plan(
         return Ok(Redirect::to("/studio").into_response());
     }
     let err_msg = match q.err.as_deref() {
-        Some("ai") => Some("AI 모델이 설정되지 않았습니다. 모델·컨텍스트 설정에서 지정하세요."),
+        Some("ai") => {
+            let ui = crate::handlers::ui_lang(&state, &session).await;
+            Some(crate::i18n::translate(&ui, "st.banner.no_model_plan"))
+        }
         _ => None,
     };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;

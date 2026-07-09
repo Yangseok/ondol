@@ -224,8 +224,9 @@ pub async fn report_run(
     let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
     if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
 
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let report: String = match studio_preset_opt(&state, "planner").await {
-        None => "⚠️ AI 모델이 배정되지 않았습니다. 관리자 ▸ AI 모델 관리에서 배정하세요.".to_string(),
+        None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
         Some(preset) => {
             let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
             let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
@@ -250,7 +251,7 @@ pub async fn report_run(
             // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
             match writer.generate(&system, &prompt, preset.max_tokens()).await {
                 Ok(t) => t.trim().to_string(),
-                Err(e) => format!("분석 실패(모델 호출 오류): {e}"),
+                Err(e) => crate::i18n::translate(&ui, "st.banner.report_fail").replace("{err}", &e.to_string()),
             }
         }
     };

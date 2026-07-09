@@ -10,12 +10,13 @@ pub async fn attachment_download(
     let Some(att) = attachments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/").into_response());
     };
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     // 소프트 삭제된 첨부(D-069): 물리 파일이 없으므로 410으로 안내(500 방지).
     if att.deleted_at.is_some() {
-        return Ok((axum::http::StatusCode::GONE, "삭제된 파일입니다.").into_response());
+        return Ok((axum::http::StatusCode::GONE, crate::i18n::translate(&ui, "attach.err.deleted")).into_response());
     }
     let user = current_user(&state.db, &session).await?;
-    let Some(post) = fetch_detail(&state, att.post_id).await? else {
+    let Some(post) = fetch_detail(&state, att.post_id, &ui).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     let board = boards::Entity::find_by_id(post.board_id)
@@ -30,7 +31,7 @@ pub async fn attachment_download(
     if !privileged && level_of(&user) < board.download_level {
         return Ok((
             axum::http::StatusCode::FORBIDDEN,
-            format!("다운로드하려면 레벨 {} 이상이 필요합니다.", board.download_level),
+            crate::i18n::translate(&ui, "attach.err.level").replace("{level}", &board.download_level.to_string()),
         )
             .into_response());
     }
@@ -49,14 +50,13 @@ pub async fn attachment_download(
             if me.point < board.point_download {
                 return Ok((
                     axum::http::StatusCode::FORBIDDEN,
-                    format!(
-                        "포인트가 부족합니다. 다운로드에 {}포인트가 필요합니다 (보유: {}).",
-                        board.point_download, me.point
-                    ),
+                    crate::i18n::translate(&ui, "attach.err.points")
+                        .replace("{need}", &board.point_download.to_string())
+                        .replace("{have}", &me.point.to_string()),
                 )
                     .into_response());
             }
-            points::give(&state.db, u.id, -board.point_download, &format!("첨부 다운로드: {}", att.filename)).await?;
+            points::give(&state.db, u.id, -board.point_download, &format!("pt.attach_download\u{1f}{}", att.filename)).await?;
             downloaded.push(att.id);
             if downloaded.len() > 500 {
                 downloaded.remove(0);

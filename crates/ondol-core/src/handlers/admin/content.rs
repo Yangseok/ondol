@@ -418,7 +418,7 @@ pub async fn inquiry_answer(
             // 답변 알림 (알림함에서 확인)
             crate::entities::notifications::ActiveModel {
                 user_id: Set(user_id),
-                message: Set(format!("1:1 문의 '{}'에 답변이 등록되었습니다. [내 문의]에서 확인하세요.", title_short)),
+                message: Set(format!("nt.inquiry_answer\u{1f}{}", title_short)),
                 post_id: Set(None),
                 ..Default::default()
             }
@@ -800,14 +800,16 @@ pub async fn posts_manage(
     .fetch_one(&state.pool)
     .await?;
     let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
+    let gs = crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "common.guest_suffix");
     let rows = sqlx::query_as::<_, ManageRow>(
-        r#"SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
+        &r#"SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
                   p.is_draft, p.created_at,
                   (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
            FROM posts p LEFT JOIN users u ON u.id = p.user_id
            WHERE p.board_id = $1
              AND ($2 = '' OR p.title ILIKE $3 OR u.nickname ILIKE $3 OR p.guest_name ILIKE $3)
-           ORDER BY p.id DESC LIMIT $4 OFFSET $5"#,
+           ORDER BY p.id DESC LIMIT $4 OFFSET $5"#
+            .replace(" (손님)", &gs),
     )
     .bind(board_id)
     .bind(&q)

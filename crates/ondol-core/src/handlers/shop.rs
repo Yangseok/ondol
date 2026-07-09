@@ -175,8 +175,8 @@ pub async fn list(
     ctx.insert("page", &page);
     ctx.insert("total_pages", &((total_count + PER_PAGE - 1) / PER_PAGE).max(1));
     ctx.insert("cart_count", &cart_count(&state, &owner).await?);
-    // SEO (D-042): 상점 목록 canonical(필터/페이지 무관 정리 URL)
-    ctx.insert("og_title", "상점");
+    // SEO (D-042): 상점 목록 canonical(필터/페이지 무관 정리 URL) — og 제목도 UI 언어 (D-093 후속)
+    ctx.insert("og_title", &crate::i18n::translate(&super::ui_lang(&state, &session).await, "shop.title"));
     ctx.insert("og_url", &format!("{}/shop", state.config.site_url));
     Ok(render(&state, "shop/list.html", &ctx)?.into_response())
 }
@@ -348,7 +348,7 @@ pub async fn item(
     let breadcrumb = serde_json::json!({
         "@type": "BreadcrumbList",
         "itemListElement": [
-            { "@type": "ListItem", "position": 1, "name": "상점", "item": format!("{site_url}/shop") },
+            { "@type": "ListItem", "position": 1, "name": crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "shop.title"), "item": format!("{site_url}/shop") },
             { "@type": "ListItem", "position": 2, "name": product.name, "item": canonical },
         ],
     });

@@ -34,8 +34,9 @@ pub async fn editor_image(
     Query(q): Query<EditorImageQuery>,
     mut multipart: Multipart,
 ) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(json_error(StatusCode::UNAUTHORIZED, "로그인이 필요합니다."));
+        return Ok(json_error(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required")));
     };
 
     let mut data: Option<(String, axum::body::Bytes)> = None;
@@ -50,14 +51,14 @@ pub async fn editor_image(
         }
     }
     let Some((filename, bytes)) = data else {
-        return Ok(json_error(StatusCode::BAD_REQUEST, "이미지가 없습니다."));
+        return Ok(json_error(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "upload.err.no_image")));
     };
     let ext = filename.rsplit('.').next().unwrap_or("").to_lowercase();
     if !IMAGE_EXTS.contains(&ext.as_str()) {
-        return Ok(json_error(StatusCode::BAD_REQUEST, "지원하지 않는 이미지 형식입니다."));
+        return Ok(json_error(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "upload.err.bad_type")));
     }
     if bytes.len() > EDITOR_IMAGE_MAX {
-        return Ok(json_error(StatusCode::PAYLOAD_TOO_LARGE, "이미지는 8MB 이하만 가능합니다."));
+        return Ok(json_error(StatusCode::PAYLOAD_TOO_LARGE, &crate::i18n::translate(&ui, "upload.err.too_large")));
     }
 
     // 게시판 slug가 유효하면 uploads/<slug>/editor/, 아니면(위키 등) uploads/editor/ (D-065).
