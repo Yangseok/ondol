@@ -15,8 +15,8 @@ mod worker;
 pub use compile::{compile_board_html, compile_chapters, compile_markdown};
 pub use prompts::{
     build_plan_prompt, build_postprocess_prompt, build_report_prompt, build_review_prompt,
-    build_review_prompt_minimal, build_section_prompt, build_suggest_prompt, parse_postprocess,
-    render_report_html, PostProcess, ReviewInput, SectionInput, SuggestCtx,
+    build_review_prompt_minimal, build_section_prompt, build_suggest_prompt, lang_directive,
+    parse_postprocess, render_report_html, with_lang, PostProcess, ReviewInput, SectionInput, SuggestCtx,
 };
 pub use worker::process_queue;
 

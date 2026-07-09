@@ -19,7 +19,16 @@
       <label class="f">{{ t(key="st.genre", lang=lang) }}</label>
       <input type="text" name="genre" placeholder="{{ t(key="st.genre_ph", lang=lang) }}">
     </div>
+    <div>
+      <label class="f">{{ t(key="st.writing_lang", lang=lang) }}</label>
+      <select name="writing_lang">
+        <option value="ko"{% if lang == "ko" %} selected{% endif %}>{{ t(key="st.lang_name.ko", lang=lang) }}</option>
+        <option value="en"{% if lang == "en" %} selected{% endif %}>{{ t(key="st.lang_name.en", lang=lang) }}</option>
+        <option value="ja"{% if lang == "ja" %} selected{% endif %}>{{ t(key="st.lang_name.ja", lang=lang) }}</option>
+      </select>
+    </div>
   </div>
+  <p class="desc" style="font-size:12px;margin-top:4px">{{ t(key="st.writing_lang_desc", lang=lang) }}</p>
   <label class="f">{{ t(key="st.topic", lang=lang) }} <span class="studio-help" title="{{ t(key="st.topic_tip", lang=lang) }}">?</span></label>
   <textarea name="topic" placeholder="{{ t(key="st.topic_ph", lang=lang) }}"></textarea>
   <p class="desc" style="font-size:12px;margin-top:8px">{{ t(key="st.model_note", lang=lang) | replace(from="{link}", to='<a href="/admin/ai">' ~ t(key="st.model_link", lang=lang) ~ '</a>') | safe }}</p>

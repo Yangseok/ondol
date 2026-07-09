@@ -182,6 +182,7 @@ pub async fn bible_suggest(
         directive: form.directive.trim(),
     };
     let (system, prompt) = crate::book::build_suggest_prompt(target, &ctx);
+    let system = crate::book::with_lang(system, &project.writing_lang); // D-094
     match writer.generate(&system, &prompt, preset.max_tokens()).await {
         Ok(text) => {
             // 모델이 {"items":[...]} 또는 배열만 줄 수 있어 둘 다 수용.
@@ -248,6 +249,7 @@ pub async fn report_run(
                 }
             }
             let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
+            let system = crate::book::with_lang(system, &project.writing_lang); // D-094
             // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
             match writer.generate(&system, &prompt, preset.max_tokens()).await {
                 Ok(t) => t.trim().to_string(),
@@ -293,6 +295,7 @@ pub async fn plan_draft(
     let seed = if form.seed.trim().is_empty() { form.synopsis.trim() } else { form.seed.trim() };
     let (system, prompt) =
         crate::book::build_plan_prompt(kind, form.title.trim(), form.genre.trim(), seed);
+    let system = crate::book::with_lang(system, &project.writing_lang); // D-094
     match writer.generate(&system, &prompt, preset.max_tokens()).await {
         Ok(text) => {
             #[derive(Deserialize, Default, Serialize)]

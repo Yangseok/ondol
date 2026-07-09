@@ -377,6 +377,7 @@ pub async fn outline_generate(
                   지정된 장·절 개수는 반드시 정확히 지켜야 하는 절대 조건입니다(더도 덜도 안 됨 — \
                   배열 길이를 지정된 수와 정확히 일치시키세요). 반드시 JSON만 출력하세요(설명·코드펜스 금지)."
         .to_string();
+    let system = crate::book::with_lang(system, &project.writing_lang); // D-094: 목차도 산출물 언어로
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 작품 바이블의 플롯 비트를 구조 가이드로 주입(§1).
     let beats: Vec<(String, String)> = sqlx::query_as(

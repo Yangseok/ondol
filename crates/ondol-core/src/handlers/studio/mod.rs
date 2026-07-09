@@ -40,6 +40,8 @@ pub struct ProjectFull {
     pub status: String,
     pub paused: bool,
     pub created_by: Option<i64>,
+    /// AI 집필 언어 (D-094) — 산출물 언어. UI 언어와 독립. ko|en|ja.
+    pub writing_lang: String,
 }
 
 pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
@@ -49,7 +51,7 @@ pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
 pub(super) async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
     Ok(sqlx::query_as::<_, ProjectFull>(
         "SELECT id, title, kind, genre, seed, logline, synopsis, tone, audience, pov,
-                target_chars, status, paused, created_by
+                target_chars, status, paused, created_by, writing_lang
          FROM book_projects WHERE id = $1",
     )
     .bind(id)
@@ -119,6 +121,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}", get(dashboard))
         .route("/studio/{id}/plan", get(plan).post(plan_save))
         .route("/studio/{id}/plan/draft", post(plan_draft))
+        .route("/studio/{id}/writing-lang", post(writing_lang_set))
         .route("/studio/{id}/report", get(report_page))
         .route("/studio/{id}/report/run", post(report_run))
         .route("/studio/{id}/bible", get(bible_page))

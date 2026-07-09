@@ -212,13 +212,13 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .fetch_one(&state.pool)
     .await?;
     let (title, brief, target_chars, order_index) = node;
-    let project: (String, String, String, String, String) = sqlx::query_as(
-        "SELECT kind, tone, pov, synopsis, title FROM book_projects WHERE id=$1",
+    let project: (String, String, String, String, String, String) = sqlx::query_as(
+        "SELECT kind, tone, pov, synopsis, title, writing_lang FROM book_projects WHERE id=$1",
     )
     .bind(project_id)
     .fetch_one(&state.pool)
     .await?;
-    let (kind, tone, pov, synopsis, _ptitle) = project;
+    let (kind, tone, pov, synopsis, _ptitle, wlang) = project;
 
     // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
     let preset = studio_preset(state, "writer").await?;
@@ -290,6 +290,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         canon_cap: budget.canon_cap,
     };
     let (system, user) = build_section_prompt(&input);
+    let system = super::prompts::with_lang(system, &wlang); // D-094: 산출물 언어
     // D-071: 캡 제거 — 유저가 설정한 출력 토큰을 그대로(limit_output 꺼졌으면 writer가 생략).
     let out_tokens = preset.max_tokens();
     let mut content = writer.generate(&system, &user, out_tokens).await?.trim().to_string();
@@ -359,6 +360,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     let summarizer = crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout());
     let pp = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
+        let psys = super::prompts::with_lang(psys, &wlang); // D-094
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
         let pp_tokens = sum_preset.max_tokens().max(1000);
         // 구조화 출력으로 스키마(요약+캐논+회수+모순, 문자열 배열)를 강제 → 추론형 모델이
@@ -490,8 +492,8 @@ async fn process_review(
     if content.trim().is_empty() {
         anyhow::bail!("퇴고할 본문이 비어 있음");
     }
-    let (pkind, tone, pov, synopsis): (String, String, String, String) =
-        sqlx::query_as("SELECT kind, tone, pov, synopsis FROM book_projects WHERE id=$1")
+    let (pkind, tone, pov, synopsis, wlang): (String, String, String, String, String) =
+        sqlx::query_as("SELECT kind, tone, pov, synopsis, writing_lang FROM book_projects WHERE id=$1")
             .bind(project_id)
             .fetch_one(&state.pool)
             .await?;
@@ -545,6 +547,7 @@ async fn process_review(
         target_chars,
     };
     let (system, user) = build_review_prompt(&input);
+    let system = super::prompts::with_lang(system, &wlang); // D-094
     // 구조화 출력으로 {revised, note}를 강제 → 추론형 모델이 머리말·여러 버전·제목을 본문에
     // 쏟아내 발행본을 망가뜨리던 문제 차단. 미지원 백엔드는 일반 호출 폴백.
     let schema = serde_json::json!({
@@ -576,6 +579,7 @@ async fn process_review(
     //    (작은 프롬프트에선 같은 모델도 스키마를 잘 지킨다는 점을 이용.)
     if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
         let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, target_chars);
+        let msys = super::prompts::with_lang(msys, &wlang); // D-094
         if let Ok((r2, n2)) = run(msys, muser).await {
             tracing::debug!("퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
                 revised.chars().count(),

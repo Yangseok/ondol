@@ -4,6 +4,27 @@
 
 use super::canon_capped;
 
+/// 출력 언어 지시 (D-094) — 프롬프트 지시문(메타언어)은 한국어로 두고, 산출물 언어만 바꾼다.
+/// ko는 기본이라 빈 문자열. 지시는 대상 언어로 적어 모델에 더 강하게 각인시킨다.
+/// 새 언어 지원은 이 매치에 한 줄만 추가하면 된다(프롬프트 전체 번역 불필요).
+pub fn lang_directive(lang: &str) -> &'static str {
+    match lang {
+        "en" => "\n\n[Output language] Write ALL output — titles, prose, summaries, and JSON string values — in natural English only. Do not use Korean.",
+        "ja" => "\n\n[出力言語] タイトル・本文・要約・JSON文字列の値など、すべての出力を自然な日本語で書いてください。韓国語は使わないでください。",
+        _ => "",
+    }
+}
+
+/// `system` 프롬프트 말미에 출력 언어 지시를 덧붙인다(생성 호출 직전에 적용).
+pub fn with_lang(system: String, lang: &str) -> String {
+    let d = lang_directive(lang);
+    if d.is_empty() {
+        system
+    } else {
+        format!("{system}{d}")
+    }
+}
+
 /// 전체 일관성 점검 리포트 프롬프트(§10). 캐논·캐릭터·미회수 복선·장별 요약으로 모순을 찾는다.
 pub fn build_report_prompt(
     canon: &[String],

@@ -1630,5 +1630,11 @@
   "nt.promotion_auto": "Congratulations! You've been promoted to '{0}'.",
   "common.guest_suffix": " (guest)",
   "common.guest": "Guest",
-  "common.etc": "Other"
+  "common.etc": "Other",
+  "st.writing_lang": "Writing language",
+  "st.writing_lang_desc": "The AI writes the outline, prose, and summaries in this language. Independent of the UI language.",
+  "st.writing_lang_save": "Change",
+  "st.lang_name.ko": "한국어",
+  "st.lang_name.en": "English",
+  "st.lang_name.ja": "日本語"
 }

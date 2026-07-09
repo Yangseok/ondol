@@ -1630,5 +1630,11 @@
   "nt.promotion_auto": "축하합니다! '{0}' 등급으로 등업되었습니다.",
   "common.guest_suffix": " (손님)",
   "common.guest": "손님",
-  "common.etc": "기타"
+  "common.etc": "기타",
+  "st.writing_lang": "집필 언어",
+  "st.writing_lang_desc": "AI가 이 언어로 목차·본문·요약을 씁니다. 화면 언어와 별개입니다.",
+  "st.writing_lang_save": "변경",
+  "st.lang_name.ko": "한국어",
+  "st.lang_name.en": "English",
+  "st.lang_name.ja": "日本語"
 }

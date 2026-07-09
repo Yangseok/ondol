@@ -63,6 +63,19 @@ pub struct NewProject {
     pub genre: String,
     #[serde(default)]
     pub topic: String,
+    /// AI 집필 언어 (D-094) — 비우면 사이트 기본(config.default_lang).
+    #[serde(default)]
+    pub writing_lang: String,
+}
+
+/// 지원 집필 언어로 정규화 — 미지원/빈값이면 사이트 기본 언어 (D-094).
+fn norm_writing_lang(state: &AppState, v: &str) -> String {
+    let v = v.trim();
+    if crate::i18n::available().iter().any(|l| l == v) {
+        v.to_string()
+    } else {
+        state.config.default_lang.clone()
+    }
 }
 
 pub async fn create(
@@ -80,20 +93,50 @@ pub async fn create(
     let kind = if form.kind == "nonfiction" { "nonfiction" } else { "fiction" };
     // 입력한 한 줄 아이디어는 seed(씨앗)로 보관 — 기획 페이지의 '아이디어 시드'에 자동 입력되고
     // AI 초안의 입력으로 쓰인다. synopsis는 비워 두어 AI가 채우게 한다.
+    let wlang = norm_writing_lang(&state, &form.writing_lang);
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO book_projects (title, kind, genre, seed, created_by)
-         VALUES ($1,$2,$3,$4,$5) RETURNING id",
+        "INSERT INTO book_projects (title, kind, genre, seed, created_by, writing_lang)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
     )
     .bind(title)
     .bind(kind)
     .bind(form.genre.trim())
     .bind(form.topic.trim())
     .bind(user.id)
+    .bind(&wlang)
     .fetch_one(&state.pool)
     .await?;
 
     // D-071: 모델 설정은 프로젝트별이 아니라 관리자(▸ AI 모델 관리)의 studio 배정을 공용으로 사용.
     // (프로젝트 생성 시 별도 모델 시드 없음 — model_preset 폼값은 하위호환으로 무시.)
+    Ok(Redirect::to(&format!("/studio/{id}/plan")))
+}
+
+#[derive(Deserialize)]
+pub struct WritingLangForm {
+    #[serde(default)]
+    pub writing_lang: String,
+}
+
+/// POST /studio/{id}/writing-lang — 프로젝트 집필 언어 변경 (D-094).
+pub async fn writing_lang_set(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<WritingLangForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                let wlang = norm_writing_lang(&state, &form.writing_lang);
+                sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1")
+                    .bind(id)
+                    .bind(&wlang)
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
     Ok(Redirect::to(&format!("/studio/{id}/plan")))
 }
 

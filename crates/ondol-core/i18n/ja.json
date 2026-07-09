@@ -1630,5 +1630,11 @@
   "nt.promotion_auto": "おめでとうございます!「{0}」ランクに昇格しました。",
   "common.guest_suffix": " (ゲスト)",
   "common.guest": "ゲスト",
-  "common.etc": "その他"
+  "common.etc": "その他",
+  "st.writing_lang": "執筆言語",
+  "st.writing_lang_desc": "AIがこの言語で目次・本文・要約を書きます。画面の言語とは別です。",
+  "st.writing_lang_save": "変更",
+  "st.lang_name.ko": "한국어",
+  "st.lang_name.en": "English",
+  "st.lang_name.ja": "日本語"
 }
