@@ -258,6 +258,8 @@ pub async fn page_context(
         }
     };
     ctx.insert("csrf_token", &csrf);
+    // 업로드 총 용량 상한 — 전역 업로드 가드(base.html)가 어떤 폼이든 제출 전 검사에 쓴다 (D-098)
+    ctx.insert("max_upload_mb", &state.config.max_upload_mb);
 
     let menu_list = menus::Entity::find()
         .order_by_asc(menus::Column::SortOrder)

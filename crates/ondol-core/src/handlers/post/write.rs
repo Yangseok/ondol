@@ -192,7 +192,7 @@ pub async fn write(
     }
     let back = |key: &str| Redirect::to(&format!("/board/{}/write?error={}", slug, key));
 
-    // 파싱 실패(업로드 용량 초과 등)는 500 대신 작성 폼으로 되돌린다
+    // 파싱 실패(업로드 총 용량 초과 등)는 500 대신 작성 폼으로 되돌린다
     let Ok(input) = parse_post_multipart(multipart).await else {
         return Ok(back("upload"));
     };

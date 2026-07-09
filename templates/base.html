@@ -41,7 +41,7 @@
   <link rel="stylesheet" href="{{ theme_css | safe }}?v={{ asset_version }}">
   {% block head %}{% endblock head %}
 </head>
-<body>
+<body data-upload-max="{{ max_upload_mb | default(value=0) }}" data-upload-msg="{{ t(key='post.total_too_big', lang=lang) }}">
 {% if site.announce %}
 <div class="announce" id="announce-bar" data-msg="{{ site.announce }}">
   <span>{{ site.announce }}{% if site.announce_link %} <a href="{{ site.announce_link }}">{{ t(key="common.more", lang=lang) }}</a>{% endif %}</span>
@@ -62,5 +62,31 @@ function dismissAnnounce(){var b=document.getElementById('announce-bar');try{loc
 {% block footer %}{% include "partials/footer.html" %}{% endblock footer %}
 {# 아일랜드 상호작용(D-076): 로컬 vendor htmx — 목록 검색·페이지네이션 부분 갱신 등 #}
 <script defer src="/static/vendor/htmx.min.js?v={{ asset_version }}"></script>
+<script>
+  // 전역 업로드 가드 (D-098) — 파일 입력이 있는 어떤 폼이든 제출 전 총 용량을 검사해,
+  // 서버로 큰 본문을 보내다 연결이 리셋되기 전에 폼 상단에 안내를 띄운다. base.html에 두어
+  // 글쓰기·아바타·테마/스킨 zip 등 모든 업로드 폼에 공통 적용된다.
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var files = form.querySelectorAll('input[type="file"]');
+    if (!files.length) return;
+    var maxMb = parseFloat(document.body.dataset.uploadMax) || 0;
+    if (!maxMb) return;
+    var total = 0;
+    files.forEach(function (inp) { if (inp.files) for (var i = 0; i < inp.files.length; i++) total += inp.files[i].size; });
+    if (total > maxMb * 1024 * 1024) {
+      e.preventDefault();
+      var box = form.querySelector('.upload-guard-msg');
+      if (!box) {
+        box = document.createElement('p');
+        box.className = 'error upload-guard-msg';
+        form.insertBefore(box, form.firstChild);
+      }
+      box.textContent = (document.body.dataset.uploadMsg || '').replace('{mb}', maxMb);
+      box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, true);
+</script>
 </body>
 </html>

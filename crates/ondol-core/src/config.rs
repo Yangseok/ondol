@@ -20,7 +20,7 @@ pub struct Config {
     pub database_url: String,
     /// 서버 바인드 주소 (예: 127.0.0.1:3000, 0.0.0.0:8080)
     pub bind_addr: String,
-    /// 요청 본문 최대 크기(MB) — 파일 첨부 총 용량의 상한
+    /// 요청 본문 최대 크기(MB) — 글 본문 + 첨부파일 **총 용량**의 상한(.env MAX_UPLOAD_MB).
     pub max_upload_mb: usize,
     /// 첨부파일 저장 디렉터리
     pub upload_dir: String,

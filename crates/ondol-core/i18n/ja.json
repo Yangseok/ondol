@@ -1639,5 +1639,6 @@
   "st.lang_name.ja": "日本語",
   "adm.skin_opts": "スキンオプション",
   "adm.skin_opts_hint": "スキンが解釈する値(空欄はスキン既定)。例: photoスキンに dark = ギャラリーを強制ダークルームに。",
-  "photo.n_photos": "{n}枚"
+  "photo.n_photos": "{n}枚",
+  "post.total_too_big": "添付の合計が大きすぎます — 合計最大 {mb}MB までです。枚数を減らして分けてアップロードしてください。"
 }

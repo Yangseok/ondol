@@ -1639,5 +1639,6 @@
   "st.lang_name.ja": "日本語",
   "adm.skin_opts": "Skin options",
   "adm.skin_opts_hint": "A value the skin interprets (empty = skin default). e.g. photo skin: dark = force a dark gallery room.",
-  "photo.n_photos": "{n} photos"
+  "photo.n_photos": "{n} photos",
+  "post.total_too_big": "The attachments are too large in total — up to {mb} MB combined. Please upload fewer at a time."
 }
