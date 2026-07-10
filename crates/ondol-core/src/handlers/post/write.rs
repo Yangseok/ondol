@@ -93,26 +93,47 @@ async fn save_attachments(
     // stored_name에 상대경로로 저장되므로 과거 루트/attach/에 저장된 파일도 그대로 호환된다.
     let dir = format!("{board_slug}/attach");
     for (filename, data) in files {
-        let ext: String = filename
-            .rsplit('.')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .take(8)
-            .collect::<String>()
-            .to_lowercase();
+        // 서버측 이미지 정규화 백스톱 (D-099): 큰 래스터 이미지는 긴 변 2048px로 축소 + JPEG 재인코딩.
+        // 클라이언트(Canvas)가 대개 먼저 줄이지만 JS 미동작·원본 첨부를 위한 안전망. CPU 바운드라 blocking 풀.
+        let normalized: Option<Vec<u8>> = if crate::media::is_raster(filename) {
+            let raw = data.clone();
+            tokio::task::spawn_blocking(move || crate::media::shrink_to_jpeg(&raw))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        // 재인코딩됐으면 JPEG이므로 확장자·표시명을 .jpg로 맞춘다.
+        let (store_bytes, ext, display_name): (&[u8], String, String) = match &normalized {
+            Some(jpeg) => {
+                let stem = filename.rsplit_once('.').map(|(s, _)| s).unwrap_or(filename);
+                (jpeg.as_slice(), "jpg".to_string(), format!("{stem}.jpg"))
+            }
+            None => {
+                let ext: String = filename
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .take(8)
+                    .collect::<String>()
+                    .to_lowercase();
+                (data.as_ref(), ext, filename.clone())
+            }
+        };
         let stored = if ext.is_empty() {
             format!("{dir}/{}", Uuid::new_v4())
         } else {
             format!("{dir}/{}.{}", Uuid::new_v4(), ext)
         };
-        state.files.save(&stored, data).await?;
+        state.files.save(&stored, store_bytes).await?;
         attachments::ActiveModel {
             post_id: Set(post_id),
-            filename: Set(filename.clone()),
+            filename: Set(display_name),
             stored_name: Set(stored),
-            size: Set(data.len() as i64),
+            size: Set(store_bytes.len() as i64),
             ..Default::default()
         }
         .insert(&state.db)

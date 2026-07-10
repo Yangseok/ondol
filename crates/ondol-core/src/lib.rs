@@ -30,6 +30,7 @@ pub mod handlers;
 pub mod i18n;
 pub mod infrastructure;
 pub mod mail;
+pub mod media;
 pub mod book;
 pub mod file_jobs;
 pub mod maintenance;

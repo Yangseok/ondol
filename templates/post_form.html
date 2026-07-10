@@ -122,12 +122,15 @@
     hooks: {
       addImageBlobHook: function (blob, callback) {
         {% if user %}
-        const fd = new FormData();
-        fd.append('image', blob, blob.name || 'image.png');
-        fetch('/upload/editor-image?csrf_token={{ csrf_token }}&board={{ board.slug }}', { method: 'POST', body: fd })
-          .then(r => r.ok ? r.json() : Promise.reject(r))
-          .then(j => callback(j.url, blob.name || '{{ t(key="post.image_name", lang=lang) }}'))
-          .catch(() => base64Fallback(blob, callback));
+        // 업로드 전 클라이언트 축소 (D-099) — window.OndolImage 미로드 시 원본으로 폴백.
+        (window.OndolImage ? window.OndolImage.downscale(blob) : Promise.resolve(blob)).then(function (b) {
+          const fd = new FormData();
+          fd.append('image', b, b.name || 'image.jpg');
+          fetch('/upload/editor-image?csrf_token={{ csrf_token }}&board={{ board.slug }}', { method: 'POST', body: fd })
+            .then(r => r.ok ? r.json() : Promise.reject(r))
+            .then(j => callback(j.url, blob.name || '{{ t(key="post.image_name", lang=lang) }}'))
+            .catch(() => base64Fallback(blob, callback));
+        });
         {% else %}
         base64Fallback(blob, callback);
         {% endif %}

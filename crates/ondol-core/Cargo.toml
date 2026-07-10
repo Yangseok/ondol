@@ -40,6 +40,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 # 파일 로깅 + 로테이션(일/시간) + 보관 개수 제한 + 논블로킹 쓰기 (winston-daily-rotate 대응)
 tracing-appender = "0.2"
+# 업로드 이미지 서버측 정규화(축소+재인코딩) 백스톱 (D-099). 순수 Rust 디코더/인코더.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 include_dir = "0.7"                 # migrations/*.sql 를 바이너리에 임베드 (D-073)
@@ -55,3 +57,5 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 serial_test = "3"
 # 폼(urlencoded) 역직렬화 회귀 테스트용 (axum Form 내부와 동일 — 이미 lock에 있음)
 serde_urlencoded = "0.7"
+# 업로드 이미지 정규화 통합 테스트용 — 유효한 큰 이미지 생성/검증 (D-099)
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

@@ -80,6 +80,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
   pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
+  media.rs         업로드 이미지 서버측 정규화 백스톱 (D-099) — shrink_to_jpeg(긴 변 2048·JPEG q82,
+                   EXIF 방향 보정). write.rs·upload.rs 두 저장 지점이 spawn_blocking으로 호출.
+                   클라 1차 축소는 static/upload-optim.js(Canvas, 전송량↓)
   security/        보안 (D-085 분해) — csrf(D-016)·captcha(D-021→D-091 프로바이더 3종:
                    산술/이미지 SVG(/captcha/image)/Turnstile, 선택은 관리자·키는 .env)·ip(XFF 복원+차단)·
                    throttle(레이트리밋 D-040+로그인 잠금 D-059)·rules(**규칙 캐시 D-085** —

@@ -1175,6 +1175,17 @@
 - **한계**: 리셋은 클라이언트가 본문을 스트리밍 중이라 발생하는 HTTP 고유 현상 — 2배(드레인 창)를 넘는 극단은 서버도 온전히 응답 못 주고 리셋(톰캣도 동일). 그래서 클라이언트 가드가 1차, 서버 가드가 backstop.
 - **대안**: (기각) 한도를 100MB로 상향 — 임의 상향은 부적절, .env 값을 지켜야 함. (후속 여지) 스트리밍 디스크 직행 업로드 — 큰 개편.
 
+## D-099: 업로드 이미지 정규화 — 클라 축소 + 서버 백스톱 (하이브리드)
+
+- **날짜**: 2026-07-10
+- **배경**: photo 갤러리에 폰 사진을 올리니 **원본(4000px+, 3~8MB)이 그대로 저장**됐다. 서버가 이미지를 전혀 손대지 않아 용량이 안 줄고, 픽셀이 커서 상세 페이지 렌더링도 무거웠다. 또 photo 스킨 상세 본문(`.pd-note`)에 이미지 폭 제약이 없어 에디터로 넣은 이미지가 **가로를 넘쳤다**(기본 게시판 `.post-content img`엔 이미 `max-width:100%`가 있었음).
+- **결정**: 축소를 **클라이언트+서버 두 계층**으로(하이브리드). 규칙 통일 = **긴 변 2048px, JPEG q82**. 두 업로드 경로(게시글 첨부, 에디터 이미지) 모두 적용.
+  1. **클라이언트 1차 축소 (전송량↓)** — `static/upload-optim.js`의 `window.OndolImage.downscale(blobOrFile)`가 브라우저 **Canvas**로 축소·재인코딩(`createImageBitmap({imageOrientation:'from-image'})`로 EXIF 방향 보정). `base.html`에 전역 로드해 ① **모든 `input[type=file]`을 자동 배선**(선택 즉시 교체, `DataTransfer`) ② **에디터 훅**(`post_form.html`·`wiki/edit.html`의 `addImageBlobHook`)이 업로드 전 blob 축소. 전송 바이트 자체가 줄어 **업로드 한도(D-098) 초과도 완화**. GIF·비이미지·`createImageBitmap` 미지원 시 원본 폴백.
+  2. **서버 백스톱 (신뢰 경계)** — `crate::media::shrink_to_jpeg`(`image` 크레이트, 순수 Rust)가 디코드→EXIF 방향→긴 변 2048 리사이즈(Lanczos3)→JPEG 재인코딩. 두 저장 지점(`post/write.rs::save_attachments`, `handlers/upload.rs::editor_image`)이 **`spawn_blocking`으로 격리**해 호출(CPU 바운드 — bcrypt D-062 동형). 이미 작으면(≤2048) 또는 디코딩 실패면 `None`→원본 그대로. 재인코딩 시 저장 확장자·표시 파일명을 `.jpg`로 통일. JS 미동작 브라우저·API·붙여넣기 등 클라 축소를 우회한 경로를 보장.
+  3. **본문 이미지 오버플로 수정** — photo 스킨 `post_view.html` `.pd-note img{max-width:100%;height:auto}` 추가.
+- **검증**: 단위(`media` — 초과→2048/JPEG 축소·용량↓, 작은 이미지 무시, 손상 바이트 None, `is_raster` GIF 제외) + 통합(`upload_size` — 4000×2500 PNG 첨부가 `.jpg`로 축소 저장·용량↓) + 전체 그린 + clippy.
+- **한계·대안**: (기각) 서버만 — 전송량이 안 줄어 D-098 리셋 완화 못 함. (기각) 클라만 — JS 미동작/API 경로 미보장. (후속 여지) list/masonry 전용 **썸네일 별도 생성**(현재는 축소된 원본을 그대로 사용) — 갤러리 목록 추가 최적화 시. 서버 백스톱 경로의 EXIF는 `image` 디코더 방향 적용(클라는 Canvas 보정).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**

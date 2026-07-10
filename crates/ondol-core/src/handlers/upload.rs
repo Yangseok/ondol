@@ -75,8 +75,23 @@ pub async fn editor_image(
     } else {
         "editor".to_string()
     };
+    // 서버측 이미지 정규화 백스톱 (D-099): 붙여넣기 등 클라이언트 축소를 우회한 큰 이미지를
+    // 긴 변 2048px로 축소 + JPEG 재인코딩. CPU 바운드라 blocking 풀(D-062 동형).
+    let normalized: Option<Vec<u8>> = if crate::media::is_raster(&filename) {
+        let raw = bytes.clone();
+        tokio::task::spawn_blocking(move || crate::media::shrink_to_jpeg(&raw))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let (store_bytes, ext): (&[u8], String) = match &normalized {
+        Some(jpeg) => (jpeg.as_slice(), "jpg".to_string()),
+        None => (bytes.as_ref(), ext),
+    };
     let stored = format!("{folder}/{}.{}", uuid::Uuid::new_v4(), ext);
-    state.files.save(&stored, &bytes).await?;
+    state.files.save(&stored, store_bytes).await?;
 
     // 고아 파일 정리용 추적 (D-028): 본문 어디에서도 참조되지 않으면
     // 24시간 후 maintenance 스케줄러가 파일과 함께 삭제한다

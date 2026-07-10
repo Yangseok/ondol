@@ -22,6 +22,8 @@
   .pd-head h1{ font-family:Georgia,"Times New Roman",serif; font-weight:500; font-size:32px; margin:8px 0 12px; text-wrap:balance; }
   .pd-note{ color:var(--c-muted); line-height:1.65; max-width:64ch; }
   .pd-note :is(p,ul,ol){ margin:.4em 0; }
+  /* 본문에 에디터로 넣은 이미지가 가로를 넘지 않게 (D-099) */
+  .pd-note img{ max-width:100%; height:auto; border-radius:3px; }
   .pd-meta{ margin-top:14px; font-size:13px; color:var(--c-muted); display:flex; gap:16px; flex-wrap:wrap;
     font-variant-numeric:tabular-nums; }
   .pd-grid{ columns:3 260px; column-gap:16px; }
