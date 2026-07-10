@@ -280,14 +280,24 @@ pub async fn publish_board(
         .execute(&state.pool)
         .await?;
     }
-    let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'board',$2)")
-        .bind(id)
-        .bind(post_id.to_string())
-        .execute(&state.pool)
-        .await;
+    record_export(&state, id, "board", &post_id.to_string()).await;
     sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
     // 임시저장 초안으로 — 게시판 편집에서 최종 검토·발행(자동 게시 X).
     Ok(Redirect::to(&format!("/post/{post_id}/edit")))
+}
+
+/// 내보내기 이력(book_exports) 기록 — 실패해도 발행을 막지 않는다(best-effort, 이력일 뿐).
+/// 단 침묵하지 않고 로그로 드러낸다 (D-101 원칙).
+async fn record_export(state: &crate::AppState, project_id: i64, format: &str, r: &str) {
+    if let Err(e) = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,$2,$3)")
+        .bind(project_id)
+        .bind(format)
+        .bind(r)
+        .execute(&state.pool)
+        .await
+    {
+        tracing::error!("[studio] 내보내기 이력 기록 실패(project {project_id}, {format}): {e}");
+    }
 }
 
 /// POST .../publish/serial — 장별 연재: 각 장을 게시판 **초안 글 1개씩**으로(전문 포함). 자동 게시 X.
@@ -315,8 +325,7 @@ pub async fn publish_serial(
         let post_id: i64 = sqlx::query_scalar(
             "INSERT INTO posts (board_id, user_id, title, content, is_draft) VALUES ($1,$2,$3,$4,true) RETURNING id",
         ).bind(board_id).bind(user.id).bind(&title).bind(&content).fetch_one(&state.pool).await?;
-        let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'serial',$2)")
-            .bind(id).bind(post_id.to_string()).execute(&state.pool).await;
+        record_export(&state, id, "serial", &post_id.to_string()).await;
         n += 1;
     }
     sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
@@ -347,19 +356,19 @@ pub async fn publish_wiki(
     let upsert = |title: String, content: String| {
         let pool = state.pool.clone();
         async move {
-            let _ = sqlx::query(
+            sqlx::query(
                 "INSERT INTO wiki_pages (title, content, updated_at) VALUES ($1,$2,now())
                  ON CONFLICT (title) DO UPDATE SET content=EXCLUDED.content, updated_at=now()",
-            ).bind(title).bind(content).execute(&pool).await;
+            ).bind(title).bind(content).execute(&pool).await
         }
     };
-    upsert(book_title.clone(), crate::handlers::post::sanitize_html(&index)).await;
+    // 발행 본문 저장은 이력과 달리 실패를 삼키면 챕터가 조용히 누락된 채 published가 된다 → 전파(500)
+    upsert(book_title.clone(), crate::handlers::post::sanitize_html(&index)).await?;
     for (chap_title, html) in &chapters {
         let page = format!("{book_title}: {chap_title}");
-        upsert(page, crate::handlers::post::sanitize_html(html)).await;
+        upsert(page, crate::handlers::post::sanitize_html(html)).await?;
     }
-    let _ = sqlx::query("INSERT INTO book_exports (project_id, format, ref) VALUES ($1,'wiki',$2)")
-        .bind(id).bind(&book_title).execute(&state.pool).await;
+    record_export(&state, id, "wiki", &book_title).await;
     sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
     // 위키 색인 문서로 이동(검토).
     let enc = percent_encoding::utf8_percent_encode(&book_title, percent_encoding::NON_ALPHANUMERIC).to_string();

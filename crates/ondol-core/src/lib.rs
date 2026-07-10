@@ -174,7 +174,7 @@ pub fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow
         collect_templates(base, base, &mut files)?;
         let count = files.len();
         tera.add_template_files(files)?;
-        println!("사이트 템플릿 오버레이: {site_dir} ({count}개)");
+        tracing::info!("사이트 템플릿 오버레이: {site_dir} ({count}개)");
     }
     // 활성 테마 크롬 오버라이드 (D-066): themes/<id>/templates/* 가 코어 이름(base.html, partials/*)을 덮어씀
     if let Some(theme) = active_theme.filter(|t| !t.is_empty()) {
@@ -185,7 +185,7 @@ pub fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow
             let count = files.len();
             if count > 0 {
                 tera.add_template_files(files)?;
-                println!("테마 '{theme}' 템플릿 오버라이드: {count}개");
+                tracing::info!("테마 '{theme}' 템플릿 오버라이드: {count}개");
             }
         }
     }

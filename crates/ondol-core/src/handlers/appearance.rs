@@ -129,13 +129,22 @@ pub async fn install(
     let Some(bytes) = bytes.filter(|b| !b.is_empty()) else {
         return Ok(Redirect::to("/admin/appearance?err=empty"));
     };
-    match unpack_package(&state, &bytes) {
+    match unpack_blocking(&state, bytes).await {
         Ok(()) => {
             crate::reload_tera(&state).await?;
             Ok(Redirect::to("/admin/appearance?ok=1"))
         }
         Err(_) => Ok(Redirect::to("/admin/appearance?err=invalid")),
     }
+}
+
+/// zip 해제(동기 zip 크레이트 + 디스크 쓰기)를 blocking 풀로 격리해 실행 (D-062 동형).
+/// 관리자 저빈도 경로지만 async 워커 스레드를 막지 않는다.
+async fn unpack_blocking(state: &AppState, bytes: Vec<u8>) -> anyhow::Result<()> {
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || unpack_package(&st, &bytes))
+        .await
+        .map_err(|e| anyhow::anyhow!("blocking join 실패: {e}"))?
 }
 
 /// POST /admin/appearance/install-url — 원격 URL의 zip을 받아 설치 (D-066 P4, 원격 공유/레지스트리).
@@ -163,7 +172,7 @@ pub async fn install_url(
     let Some(bytes) = bytes.filter(|b| !b.is_empty()) else {
         return Ok(Redirect::to("/admin/appearance?err=fetch"));
     };
-    match unpack_package(&state, &bytes) {
+    match unpack_blocking(&state, bytes.to_vec()).await {
         Ok(()) => {
             crate::reload_tera(&state).await?;
             Ok(Redirect::to("/admin/appearance?ok=1"))
@@ -245,9 +254,11 @@ pub async fn export(
     if !dir.is_dir() {
         return Ok(Redirect::to("/admin/appearance").into_response());
     }
-    let buf = match zip_dir(&dir) {
-        Ok(b) => b,
-        Err(_) => return Ok(Redirect::to("/admin/appearance?err=export").into_response()),
+    // zip 압축(동기 크레이트 + 디스크 읽기)은 blocking 풀에서 (D-062 동형)
+    let dir2 = dir.clone();
+    let buf = match tokio::task::spawn_blocking(move || zip_dir(&dir2)).await {
+        Ok(Ok(b)) => b,
+        _ => return Ok(Redirect::to("/admin/appearance?err=export").into_response()),
     };
     let headers = [
         (axum::http::header::CONTENT_TYPE, "application/zip".to_string()),
@@ -300,7 +311,12 @@ pub async fn delete(
     }
     if let Some(root) = kind_dir(&state, &kind) {
         if !id.is_empty() {
-            let _ = std::fs::remove_dir_all(Path::new(root).join(&id));
+            // 없으면(NotFound) 이미 삭제된 것 — 그 외 실패는 로그로 드러낸다 (D-101 원칙)
+            if let Err(e) = tokio::fs::remove_dir_all(Path::new(root).join(&id)).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::error!("[appearance] 패키지 삭제 실패({kind}/{id}): {e}");
+                }
+            }
             // 활성 테마를 지웠다면 기본으로 되돌림
             if kind == "theme" && setting_value(&state, "theme", "default").await? == id {
                 sqlx::query("UPDATE site_settings SET value = 'default' WHERE key = 'theme'")

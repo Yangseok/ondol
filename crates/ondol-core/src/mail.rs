@@ -149,7 +149,7 @@ impl Mailer for LogMailer {
 
     fn send<'a>(&'a self, to: &'a str, subject: &'a str, _body: &'a str) -> MailFuture<'a> {
         Box::pin(async move {
-            println!("[mail:비활성] SMTP 미설정 — 발송 생략: to={to} subject={subject}");
+            tracing::warn!("[mail:비활성] SMTP 미설정 — 발송 생략: to={to} subject={subject}");
             Ok(())
         })
     }

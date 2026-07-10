@@ -82,7 +82,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .await?;
     }
     if !expired.is_empty() {
-        println!("[maintenance] 탈퇴 유예 만료 회원 {}명 영구 삭제", expired.len());
+        tracing::info!("[maintenance] 탈퇴 유예 만료 회원 {}명 영구 삭제", expired.len());
     }
 
     // 3. 만료 토큰 정리
@@ -118,7 +118,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .await?;
     }
     if !orphans.is_empty() {
-        println!("[maintenance] 에디터 고아 이미지 {}건 정리", orphans.len());
+        tracing::info!("[maintenance] 에디터 고아 이미지 {}건 정리", orphans.len());
     }
     Ok(())
 }

@@ -122,7 +122,7 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .await?;
     }
     if removed > 0 {
-        println!("[file-jobs] 파일 {removed}건 삭제");
+        tracing::info!("[file-jobs] 파일 {removed}건 삭제");
     }
     Ok(())
 }

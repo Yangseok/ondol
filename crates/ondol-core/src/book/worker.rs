@@ -429,11 +429,15 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         if f.is_empty() || canon.iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
             continue;
         }
-        let _ = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked) VALUES ($1,$2,'writing',false)")
+        // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
+        if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked) VALUES ($1,$2,'writing',false)")
             .bind(project_id)
             .bind(f)
             .execute(&state.pool)
-            .await;
+            .await
+        {
+            tracing::error!("[book] 캐논 승격 기록 실패(project {project_id}): {e}");
+        }
     }
     // B-2 복선 자동 회수: 모델이 회수됐다고 한 라벨을 미회수 복선과 강일치(라벨 상호 포함)로 매칭해 닫는다.
     if !pp.resolved.is_empty() {
@@ -445,11 +449,14 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         for (tid, label) in open {
             let l = label.trim();
             if l.len() >= 2 && pp.resolved.iter().any(|r| { let r = r.trim(); r == l || r.contains(l) || l.contains(r) }) {
-                let _ = sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$2 WHERE id=$1")
+                if let Err(e) = sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$2 WHERE id=$1")
                     .bind(tid)
                     .bind(node_id)
                     .execute(&state.pool)
-                    .await;
+                    .await
+                {
+                    tracing::error!("[book] 복선 회수 기록 실패(thread {tid}): {e}");
+                }
             }
         }
     }
@@ -474,13 +481,17 @@ async fn store_embedding(state: &AppState, _project_id: i64, node_id: i64, summa
     let text = if summary.trim().is_empty() { content } else { summary };
     if let Some(v) = crate::ai::embed(&state.http, state.config.ai_timeout(), &ep.base_url, &ep.model, &ep.api_key, text).await {
         let lit = format!("[{}]", v.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(","));
-        let _ = sqlx::query(&format!(
+        // 임베딩은 RAG 부가 기능(best-effort — §6 2차)이지만 실패는 로그로 드러낸다
+        if let Err(e) = sqlx::query(&format!(
             "INSERT INTO book_embeddings (node_id, embedding) VALUES ($1, '{lit}'::vector)
              ON CONFLICT (node_id) DO UPDATE SET embedding=EXCLUDED.embedding"
         ))
         .bind(node_id)
         .execute(&state.pool)
-        .await;
+        .await
+        {
+            tracing::error!("[book] 임베딩 저장 실패(node {node_id}): {e}");
+        }
     }
 }
 

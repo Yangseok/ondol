@@ -7,7 +7,8 @@ use crate::domain::waf;
 
 async fn log_waf_event(state: &AppState, ip: &str, ua: &str, path: &str, block: waf::Block) {
     let ua: String = ua.chars().take(300).collect();
-    let _ = sqlx::query(
+    // 기록 실패해도 차단은 이미 동작 — best-effort. 단 통계 유실을 침묵하지 않는다 (D-101 원칙)
+    if let Err(e) = sqlx::query(
         "INSERT INTO waf_events (ip, user_agent, path, rule, action) VALUES ($1, $2, $3, $4, 'block')",
     )
     .bind(ip)
@@ -15,7 +16,10 @@ async fn log_waf_event(state: &AppState, ip: &str, ua: &str, path: &str, block: 
     .bind(path)
     .bind(block.rule())
     .execute(&state.pool)
-    .await;
+    .await
+    {
+        tracing::error!("[waf] 이벤트 기록 실패: {e}");
+    }
 }
 
 /// 최외곽 보안 미들웨어(D-040): nginx 뒤에서 봇/스캐너를 앱 단에서 차단한다.
