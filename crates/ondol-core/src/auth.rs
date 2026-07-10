@@ -40,7 +40,9 @@ pub async fn current_user(db: &DatabaseConnection, session: &Session) -> Result<
         return Ok(None);
     };
 
-    // 그룹 권한·순위 적재 (D-048) — 동일 풀에서 sqlx로 조회
+    // 그룹 권한·순위 적재 (D-048) — 동일 풀에서 sqlx로 조회.
+    // 조회 실패는 전파(500)한다 — 빈 값/0으로 뭉개면 DB 장애가 "권한 없음"으로 위장되어
+    // 관리자가 조용히 일반 회원 취급된다 (D-101).
     let pool = db.get_postgres_connection_pool();
     let caps: Vec<String> = sqlx::query_scalar(
         r#"SELECT DISTINCT c.capability
@@ -49,21 +51,18 @@ pub async fn current_user(db: &DatabaseConnection, session: &Session) -> Result<
     )
     .bind(u.id)
     .fetch_all(pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let group_rank: i64 = sqlx::query_scalar(
         "SELECT COALESCE(MAX(g.rank), 0) FROM user_groups ug JOIN member_groups g ON g.id = ug.group_id WHERE ug.user_id = $1",
     )
     .bind(u.id)
     .fetch_one(pool)
-    .await
-    .unwrap_or(0);
+    .await?;
     let managed_boards: Vec<i64> =
         sqlx::query_scalar("SELECT board_id FROM board_managers WHERE user_id = $1")
             .bind(u.id)
             .fetch_all(pool)
-            .await
-            .unwrap_or_default();
+            .await?;
 
     let level = if u.is_admin { 10 } else { u.level.clamp(1, 10).max(group_rank) };
     Ok(Some(CurrentUser {

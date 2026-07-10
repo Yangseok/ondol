@@ -54,9 +54,13 @@ pub mod caps {
 }
 
 /// 세션에서 로그인 회원을 복원한다(없으면 None). 가드 추출기 공용.
-async fn load_user(parts: &mut Parts, state: &AppState) -> Option<CurrentUser> {
-    let session = Session::from_request_parts(parts, state).await.ok()?;
-    current_user(&state.db, &session).await.ok().flatten()
+/// 인프라 오류(DB 장애 등)는 "비로그인"으로 위장하지 않고 500 응답으로 구분한다 (D-101) —
+/// 뭉개면 장애가 홈/로그인 리다이렉트로 보여 진단이 어렵고, 권한 판정도 오염된다.
+async fn load_user(parts: &mut Parts, state: &AppState) -> Result<Option<CurrentUser>, Response> {
+    let session = Session::from_request_parts(parts, state)
+        .await
+        .map_err(|e| e.into_response())?;
+    current_user(&state.db, &session).await.map_err(|e| e.into_response())
 }
 
 /// 특정 관리 권한(`C::CAP`) 보유자만 통과. 부족하면 홈으로 리다이렉트(본문 미실행).
@@ -72,7 +76,7 @@ impl<C: CapMarker> FromRequestParts<AppState> for RequireCap<C> {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match load_user(parts, state).await {
+        match load_user(parts, state).await? {
             Some(u) if u.has(C::CAP) => Ok(RequireCap {
                 user: u,
                 _cap: PhantomData,
@@ -92,7 +96,7 @@ impl FromRequestParts<AppState> for Member {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match load_user(parts, state).await {
+        match load_user(parts, state).await? {
             Some(u) => Ok(Member(u)),
             None => Err(Redirect::to("/login").into_response()),
         }
@@ -108,7 +112,7 @@ impl FromRequestParts<AppState> for Staff {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        match load_user(parts, state).await {
+        match load_user(parts, state).await? {
             Some(u) if u.access().is_staff() => Ok(Staff(u)),
             _ => Err(Redirect::to("/").into_response()),
         }

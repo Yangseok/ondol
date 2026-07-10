@@ -65,16 +65,17 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     .fetch_all(&state.pool)
     .await?;
     for (uid,) in &expired {
-        let files: Vec<(String,)> = sqlx::query_as(
-            r#"SELECT a.stored_name FROM attachments a
+        // 첨부파일은 직접 지우지 않고 파일 삭제 잡큐(D-065)에 적재 — 실패 시 재시도가 보장되는
+        // 단일 삭제 경로를 재사용한다(직접 삭제 + 무시는 일시 오류 때 영구 고아를 남김, D-101).
+        // 회원 삭제(CASCADE)로 행이 사라지기 전에 적재해야 한다.
+        sqlx::query(
+            r#"INSERT INTO file_delete_jobs (stored_name, kind)
+               SELECT a.stored_name, 'attachment' FROM attachments a
                JOIN posts p ON p.id = a.post_id WHERE p.user_id = $1"#,
         )
         .bind(uid)
-        .fetch_all(&state.pool)
+        .execute(&state.pool)
         .await?;
-        for (stored,) in &files {
-            let _ = state.files.delete(stored).await;
-        }
         sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(uid)
             .execute(&state.pool)
@@ -106,7 +107,11 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     .fetch_all(&state.pool)
     .await?;
     for (id, stored) in &orphans {
-        let _ = state.files.delete(stored).await;
+        // 삭제 실패 시 추적 행을 남겨 다음 주기(1시간)에 재시도 — 행까지 지우면 영구 고아 (D-101)
+        if let Err(e) = state.files.delete(stored).await {
+            tracing::error!("[maintenance] 고아 이미지 삭제 실패({stored}) — 다음 주기 재시도: {e}");
+            continue;
+        }
         sqlx::query("DELETE FROM editor_images WHERE id = $1")
             .bind(id)
             .execute(&state.pool)

@@ -95,7 +95,12 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .fetch_one(&state.pool)
             .await?;
             if !referenced {
-                let _ = state.files.delete(stored).await;
+                // 삭제 실패(FileStore는 NotFound를 성공 처리 — Err는 진짜 실패, D-082) 시
+                // 잡을 남겨 다음 주기에 재시도한다. 지우고 잊으면 파일이 영구 고아가 된다 (D-101).
+                if let Err(e) = state.files.delete(stored).await {
+                    tracing::error!("[file-jobs] 파일 삭제 실패({stored}) — 잡 유지, 다음 주기 재시도: {e}");
+                    continue;
+                }
                 // 추적 행도 정리(고아 정리 스케줄러와 중복 삭제돼도 무해).
                 sqlx::query("DELETE FROM editor_images WHERE stored_name = $1")
                     .bind(stored)
@@ -104,8 +109,11 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
                 removed += 1;
             }
         } else {
-            // 첨부파일: 무조건 삭제(이미 없으면 무시).
-            let _ = state.files.delete(stored).await;
+            // 첨부파일: 무조건 삭제(이미 없으면 성공 — NotFound는 스토어가 흡수).
+            if let Err(e) = state.files.delete(stored).await {
+                tracing::error!("[file-jobs] 파일 삭제 실패({stored}) — 잡 유지, 다음 주기 재시도: {e}");
+                continue;
+            }
             removed += 1;
         }
         sqlx::query("DELETE FROM file_delete_jobs WHERE id = $1")

@@ -358,7 +358,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     // D-072: 요약은 studio_summarizer(없으면 studio) 프리셋으로. 미배정이면 집필 프리셋 재사용.
     let sum_preset = studio_preset(state, "summarizer").await.unwrap_or_else(|_| preset.clone());
     let summarizer = crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout());
-    let pp = if summarizer.is_enabled() {
+    let (pp, pp_failed) = if summarizer.is_enabled() {
         let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
         let psys = super::prompts::with_lang(psys, &wlang); // D-094
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
@@ -375,15 +375,25 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
             },
             "required": ["summary"]
         });
-        let raw = summarizer.generate_json(&psys, &puser, pp_tokens, pp_schema).await.unwrap_or_default();
-        parse_postprocess(&raw)
+        match summarizer.generate_json(&psys, &puser, pp_tokens, pp_schema).await {
+            Ok(raw) => (parse_postprocess(&raw), false),
+            // 호출 실패를 빈 결과로 뭉개면 요약·캐논 승격·모순 검사가 전부 생략된 채
+            // drafted가 된다(요약은 후속 절의 연속성 컨텍스트) → needs_review로 강등 (D-101)
+            Err(e) => {
+                tracing::warn!("후처리 호출 실패(node {node_id}) — needs_review로 강등: {e}");
+                (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, true)
+            }
+        }
     } else {
-        PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }
+        // 요약기 미배정은 후처리 없이 운용하는 의도된 모드 — 강등하지 않는다
+        (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, false)
     };
     let summary = pp.summary.clone();
 
-    // 최종 상태: 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순. 실패 시 needs_review.
-    let status = if !pp.contradictions.is_empty() {
+    // 최종 상태: 후처리 호출 실패 → 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순.
+    let status = if pp_failed {
+        "needs_review"
+    } else if !pp.contradictions.is_empty() {
         tracing::info!("연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
         "needs_review"
     } else if let Some(reason) = issue_of(&content) {
