@@ -123,12 +123,20 @@ pub async fn webhook_url_is_safe(url: &str) -> bool {
     !addrs.is_empty() && addrs.iter().all(is_global_ip)
 }
 
-/// 이벤트 발생 → 구독 중인 활성 웹훅마다 전송 대기(delivery) 적재. 실패해도 본 요청은 막지 않는다.
+/// 이벤트 발생 → 구독 중인 활성 웹훅마다 전송 대기(delivery) 적재.
+/// **의도된 best-effort**: 적재 실패가 본 요청(글 작성 등)을 막으면 안 되므로 오류는
+/// 전파하지 않는다 — 단 은닉하지 않고 로그로 드러낸다 (D-100 후속).
 pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json::Value) {
-    let hooks: Vec<(i64, String)> = sqlx::query_as("SELECT id, events FROM api_webhooks WHERE is_active")
+    let hooks: Vec<(i64, String)> = match sqlx::query_as("SELECT id, events FROM api_webhooks WHERE is_active")
         .fetch_all(&state.pool)
         .await
-        .unwrap_or_default();
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!("[webhooks] 구독 조회 실패 — {event_type} 이벤트 유실: {e}");
+            return;
+        }
+    };
     if hooks.is_empty() {
         return;
     }
@@ -136,7 +144,7 @@ pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json:
     for (id, events) in hooks {
         if events.split_whitespace().any(|e| e == event_type) {
             let event_id = uuid::Uuid::new_v4().simple().to_string();
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 "INSERT INTO api_webhook_deliveries(webhook_id, event_type, event_id, payload) VALUES($1,$2,$3,$4)",
             )
             .bind(id)
@@ -144,13 +152,18 @@ pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json:
             .bind(&event_id)
             .bind(&body)
             .execute(&state.pool)
-            .await;
+            .await
+            {
+                tracing::error!("[webhooks] 전송 적재 실패 (webhook {id}, {event_type}): {e}");
+            }
         }
     }
 }
 
 /// 대기 중인 웹훅 전송을 처리(백그라운드 워커가 주기 호출). HMAC 서명 + 지수 백오프 재시도.
-pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client) {
+/// 대기 목록 조회 실패는 Err로 전파 — spawn_periodic이 로그를 남기고 다음 틱에 재시도한다.
+/// 개별 전송의 상태 갱신 실패는 배치를 멈추지 않되 로그로 드러낸다 (D-100 후속).
+pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client) -> anyhow::Result<()> {
     let rows: Vec<(i64, String, String, String, i32, String, String)> = sqlx::query_as(
         r#"SELECT d.id, d.event_type, d.event_id, d.payload, d.attempts, w.url, w.secret
            FROM api_webhook_deliveries d JOIN api_webhooks w ON w.id = d.webhook_id
@@ -158,18 +171,20 @@ pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client
            ORDER BY d.id LIMIT 20"#,
     )
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
 
     for (id, etype, eid, payload, attempts, url, secret) in rows {
         // 전송 직전 재검증 (등록 후 DNS 리바인딩/레코드 변경 대비) — 안전하지 않으면 폐기
         if !webhook_url_is_safe(&url).await {
-            let _ = sqlx::query(
+            if let Err(e) = sqlx::query(
                 "UPDATE api_webhook_deliveries SET status='failed', last_code=-1 WHERE id=$1",
             )
             .bind(id)
             .execute(&state.pool)
-            .await;
+            .await
+            {
+                tracing::error!("[webhooks] 상태 갱신 실패 (delivery {id}): {e}");
+            }
             continue;
         }
         let sig = hmac_sha256_hex(secret.as_bytes(), payload.as_bytes());
@@ -185,28 +200,24 @@ pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client
             .await;
         let code: Option<i32> = resp.as_ref().ok().map(|r| r.status().as_u16() as i32);
         let ok = code.map(|c| (200..300).contains(&c)).unwrap_or(false);
-        if ok {
-            let _ = sqlx::query(
+        let update = if ok {
+            sqlx::query(
                 "UPDATE api_webhook_deliveries SET status='delivered', attempts=attempts+1, last_code=$2 WHERE id=$1",
             )
             .bind(id)
             .bind(code)
-            .execute(&state.pool)
-            .await;
         } else {
             let next = attempts + 1;
             if next >= 6 {
-                let _ = sqlx::query(
+                sqlx::query(
                     "UPDATE api_webhook_deliveries SET status='failed', attempts=$2, last_code=$3 WHERE id=$1",
                 )
                 .bind(id)
                 .bind(next)
                 .bind(code)
-                .execute(&state.pool)
-                .await;
             } else {
                 let backoff = 60i32 * (1 << (next - 1)); // 60s,120s,240s,...
-                let _ = sqlx::query(
+                sqlx::query(
                     "UPDATE api_webhook_deliveries
                      SET attempts=$2, last_code=$3, next_attempt_at = now() + make_interval(secs => $4)
                      WHERE id=$1",
@@ -215,11 +226,13 @@ pub async fn deliver_pending_webhooks(state: &AppState, client: &reqwest::Client
                 .bind(next)
                 .bind(code)
                 .bind(backoff)
-                .execute(&state.pool)
-                .await;
             }
+        };
+        if let Err(e) = update.execute(&state.pool).await {
+            tracing::error!("[webhooks] 상태 갱신 실패 (delivery {id}): {e}");
         }
     }
+    Ok(())
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -245,9 +258,7 @@ async fn webhooks_render(
             .bind(app_id)
             .bind(uid)
             .fetch_optional(&state.pool)
-            .await
-            .ok()
-            .flatten();
+            .await?;
     let Some((app_name,)) = app else {
         return Ok(Redirect::to("/developer/apps").into_response());
     };
@@ -256,8 +267,7 @@ async fn webhooks_render(
     )
     .bind(app_id)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let mut ctx = page_context(state, session, user).await?;
     ctx.insert("app_id", &app_id);
     ctx.insert("app_name", &app_name);
@@ -303,9 +313,7 @@ pub async fn webhook_create(
         .bind(app_id)
         .bind(u.id)
         .fetch_optional(&state.pool)
-        .await
-        .ok()
-        .flatten();
+        .await?;
     if owns.is_none() {
         return Ok(Redirect::to("/developer/apps").into_response());
     }
@@ -323,13 +331,14 @@ pub async fn webhook_create(
         return webhooks_render(&state, &session, &user, app_id, Some("Select at least one event."), None).await;
     }
     let secret = rand_token("whsec");
-    let _ = sqlx::query("INSERT INTO api_webhooks(client_id, url, secret, events) VALUES($1,$2,$3,$4)")
+    // 저장 실패를 무시하면 존재하지 않는 웹훅의 시크릿을 성공 화면으로 보여주게 된다 → 전파(500)
+    sqlx::query("INSERT INTO api_webhooks(client_id, url, secret, events) VALUES($1,$2,$3,$4)")
         .bind(app_id)
         .bind(url)
         .bind(&secret)
         .bind(events.join(" "))
         .execute(&state.pool)
-        .await;
+        .await?;
     webhooks_render(&state, &session, &user, app_id, None, Some(&secret)).await
 }
 
@@ -345,13 +354,12 @@ pub async fn webhook_delete(State(state): State<AppState>, session: Session, Pat
     .bind(id)
     .bind(u.id)
     .fetch_optional(&state.pool)
-    .await
-    .ok()
-    .flatten();
+    .await?;
     let Some((client_id,)) = app else {
         return Ok(Redirect::to("/developer/apps"));
     };
-    let _ = sqlx::query("DELETE FROM api_webhooks WHERE id=$1").bind(id).execute(&state.pool).await;
+    // 삭제 실패를 무시하면 사용자는 지워졌다고 믿는데 웹훅이 계속 발사된다 → 전파(500)
+    sqlx::query("DELETE FROM api_webhooks WHERE id=$1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/developer/apps/{client_id}/webhooks")))
 }
 

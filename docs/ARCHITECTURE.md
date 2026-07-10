@@ -58,8 +58,9 @@ Cargo.toml         워크스페이스 (default-member = sites/main → 루트 ca
 sites/main/        레퍼런스 사이트 (bin "ondol") — SiteHooks 확장 예시 주석 포함
 crates/ondol-core/  뼈대 라이브러리 (아래 src/ = crates/ondol-core/src/)
 src/
-  lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립 —
-                   run()과 통합 테스트가 공유, D-034), core_router()(각 핸들러 모듈의
+  lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립만 —
+                   워커 spawn 없음·백그라운드 워커는 전부 run() 소유, D-034/D-100.
+                   run()과 통합 테스트가 공유), core_router()(각 핸들러 모듈의
                    routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
                    AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트**/
                    **ai_quota** 주입 — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 기본,

@@ -1186,7 +1186,20 @@
 - **검증**: 단위(`media` — 초과→2048/JPEG 축소·용량↓, 작은 이미지 무시, 손상 바이트 None, `is_raster` GIF 제외) + 통합(`upload_size` — 4000×2500 PNG 첨부가 `.jpg`로 축소 저장·용량↓) + 전체 그린 + clippy.
 - **한계·대안**: (기각) 서버만 — 전송량이 안 줄어 D-098 리셋 완화 못 함. (기각) 클라만 — JS 미동작/API 경로 미보장. (후속 여지) list/masonry 전용 **썸네일 별도 생성**(현재는 축소된 원본을 그대로 사용) — 갤러리 목록 추가 최적화 시. 서버 백스톱 경로의 EXIF는 `image` 디코더 방향 적용(클라는 Canvas 보정).
 
+## D-100: 공개 API DB 오류 은닉 제거 + build_app 워커 소유를 run()으로 일원화
+
+- **날짜**: 2026-07-10
+- **배경**: 외부 리뷰(다른 모델의 리팩토링 후보 제안)를 검증한 결과 4건 중 2건이 타당해 반영. ① `handlers/api/public.rs`가 DB 오류를 `unwrap_or_default()`(→200+빈 목록)·`.ok().flatten()`(→404)으로 삼켜, **클라이언트가 장애와 "데이터 없음"을 구분할 수 없었다**(D-086 "삼켜지던 실패 정리" 캠페인의 누락분). ② `build_app()`이 인프라 워커 3개(만료 세션 정리·WAF 카운터 청소·웹훅 전송)를 수명 관리 없이 spawn해, `build_app`을 매번 호출하는 통합 테스트(30개 파일)에서 워커가 테스트 프로세스에 누적됐다.
+- **결정**:
+  1. **공개 API 오류 일관화** — `api/mod.rs`에 `ApiResult`(= `Result<Response, Response>`, Err에도 완성된 err_json 응답) + `db_500(e)`(로그 + 일관된 500 JSON `{"error":{"code":"server_error",..}}`) 공통 변환을 두고, public.rs 전 핸들러를 전환. 조회 실패는 500으로 드러내고(빈 목록/404 위장 금지), `fetch_optional`의 Ok(None)만 404. `require_scope(..)?`로 조기 반환도 단순화. **`error_page` 미들웨어는 `/api/*`를 통과시키므로 API 오류 형식은 이 계층이 책임**(AppError `?` 전파는 평문·한국어 500이 나가 부적합).
+  2. **워커 소유 일원화** — `build_app()`은 라우터+계층 조립만(세션 테이블 migrate는 세션 레이어 조립에 필요해 유지). 세션 정리(1h)·WAF 청소(60s, `spawn_periodic`)·웹훅 전송(20s, `spawn_periodic`)을 전부 `run()`으로 이동. 테스트는 워커 없는 앱을 받고, 필요 시 큐 처리 함수를 직접 호출(기존 방식 그대로 — 워커 루프에 의존하는 테스트 없음 확인). 취소 토큰 기반 정교한 수명 관리는 단일 서버 전제(운영 = 프로세스 수명)에서 과설계라 채택하지 않음.
+- **검증**: `cargo test -p ondol-core` 전체 그린(31 바이너리, api/headless 포함) + clippy 클린. LIFECYCLE.html(기동 시퀀스·워커 표)·ARCHITECTURE.md 동기 갱신.
+- **한계·후속**: 같은 스왈로 패턴이 `api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`에도 남아 있음 — oauth는 인증 플로 특성상(오류를 invalid_grant 등으로 뭉개는 게 의도일 수 있음) 케이스별 판단이 필요해 이번 범위에서 제외, 아래 미해결 과제로 등록. 리뷰 4건 중 나머지 2건은 기각: page_context 캐시(D-083 "측정 후 캐시" 결정 유지 — SLOW 로그로 병목 확인 시 재론. **같은 날 로그 실측으로 재확인**: SLOW는 7/4 검색 부하측정분과 photo 업로드뿐, 일반 SSR 없음), 대형 파일 분리(D-080~086 캠페인 통과분, 이득 대비 churn).
+- **후속 완료 (같은 날)**: 잔여 3파일 정리. 분류 기준 = ① 진짜 은닉 → `db_500`/`?` 전파: oauth 토큰 3종 grant·revoke·introspect(RFC 6749/7009/7662상 **무효 토큰의 200/invalid_grant/active:false는 정상 응답이지만 DB 장애까지 그걸로 위장하면** 클라이언트가 재인증 루프·유효 토큰 폐기로 오판 → 500으로 구분), 웹훅 등록/삭제 화면(저장 실패인데 시크릿을 성공 화면으로 노출하던 실버그 수정), developer 목록 2곳. ② 보안 관련: auth code `used=true` 마킹 실패 시 토큰 발급 중단(코드 재사용 창구 차단). ③ **의도된 best-effort는 유지 + 로그**: `emit_event`(웹훅 적재가 본 요청을 막으면 안 됨), 전송 워커의 개별 상태 갱신(배치 계속). 워커 `deliver_pending_webhooks`는 `anyhow::Result` 반환으로 바꿔 spawn_periodic 로깅에 합류. 전체 테스트 그린 + clippy 클린. 복원 절차·보관 주기·SLOW 점검 루틴은 OPERATIONS.md에 추가.
+
 ## 미해결 과제 (결정 대기)
+
+- ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
 
 - ~~X-Forwarded-For 처리, 스케줄러 advisory lock~~ → ~~ROADMAP Phase 6으로 이동 (D-024)~~ → **D-025에서 구현 완료**
 - ~~TRUSTED_PROXIES의 CIDR 표기 지원~~ → **D-027에서 구현 완료** (단일 IP/CIDR 혼용)

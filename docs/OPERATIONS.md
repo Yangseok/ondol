@@ -100,6 +100,33 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
 ```
 - `uploads/`(설정한 위치)도 함께 백업(rsync/스냅샷).
 - cron으로 하루 1회 권장.
+- **보관 주기**: 일간 7개 + 주간 4개 정도를 남기고 정리(`find /work/backups -name '*.sql.gz' -mtime +7 -delete` 변형). 디스크가 허락하면 더 길게.
+- **오프사이트 사본**: 서버 디스크 장애가 백업까지 지우는 걸 막으려면 다른 호스트/오브젝트 스토리지로 1벌 복사(rclone/rsync cron).
+
+## 복원 (백업은 복원해 봐야 백업이다)
+
+```bash
+# 1) 앱 정지 (쓰기 유입 차단)
+docker compose -f docker-compose.prod.yml stop app
+# 2) DB를 비우고 덤프 주입 (기존 DB를 지우므로 대상 확인!)
+docker compose -f docker-compose.prod.yml exec -T postgres psql -U ondol -c \
+  "DROP DATABASE IF EXISTS ondol_restore; CREATE DATABASE ondol_restore;" postgres
+gunzip -c /work/backups/ondol-<날짜>.sql.gz | \
+  docker compose -f docker-compose.prod.yml exec -T postgres psql -U ondol ondol_restore
+# 3) 검증 후 교체: ondol_restore에 접속해 핵심 테이블(users/posts) 건수 확인 → 문제없으면
+#    DATABASE_URL을 잠시 ondol_restore로 바꿔 기동하거나, 기존 DB를 rename 후 교체
+# 4) uploads/ 복원 (rsync 역방향) → 앱 기동
+docker compose -f docker-compose.prod.yml start app
+```
+- **복원 리허설을 분기 1회** — 빈 DB에 최신 덤프를 실제로 복원해 기동까지 확인한다. 복원이 안 되는 백업은 없는 것과 같다.
+- 마이그레이션 러너(D-073)가 기동 시 스키마 차이를 전진 적용하므로, 구버전 덤프를 신버전 앱에 물려도 된다(역방향은 불가 — 롤백 절 참고).
+
+## 성능 점검 루틴 (주 1회 권장)
+
+```bash
+grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c | sort -rn | head
+```
+- 요청 지연 계측(D-074)이 `SLOW_REQUEST_MS`(기본 500ms) 초과 요청을 WARN으로 남긴다. 특정 경로가 반복해서 잡히면 그때 인덱스/캐시를 검토한다(D-083 — 측정 우선, 캐시는 증거 있을 때).
 
 ## 자주 겪는 것
 

@@ -9,7 +9,6 @@ use serde_json::json;
 
 use crate::application::place_order::{PlaceFailure, PlaceOrderService};
 use crate::domain::shop::{CartLine, Money, OrdererInfo, Quantity};
-use crate::error::Result;
 use crate::infrastructure::shop_repository::SqlxShopRepository;
 use crate::AppState;
 use super::*;
@@ -45,10 +44,11 @@ async fn theme_tokens(state: &AppState, theme: &str) -> serde_json::Map<String, 
 
 /// GET /api/site (공개, 토큰 불필요) — 헤드리스 프론트(Next/Vue)가 사이트 크롬을 그리는 데 필요한
 /// 사이트 메타 + 네비게이션(메뉴 트리) + 디자인 토큰 + 렌더 모드를 한 번에 제공한다 (D-066 P3).
-pub async fn site(State(state): State<AppState>) -> Result<Response> {
+pub async fn site(State(state): State<AppState>) -> ApiResult {
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM site_settings")
         .fetch_all(&state.pool)
-        .await?;
+        .await
+        .map_err(db_500)?;
     let map: std::collections::HashMap<String, String> = rows.into_iter().collect();
     let get = |k: &str, d: &str| map.get(k).cloned().unwrap_or_else(|| d.to_string());
 
@@ -56,7 +56,8 @@ pub async fn site(State(state): State<AppState>) -> Result<Response> {
         .order_by_asc(crate::entities::menus::Column::SortOrder)
         .order_by_asc(crate::entities::menus::Column::Id)
         .all(&state.db)
-        .await?;
+        .await
+        .map_err(db_500)?;
     let menus = crate::handlers::build_menu_tree(&menu_list);
     // 활성 테마 패키지가 없으면 default로 정규화(유령 테마/빈 토큰 방지).
     let theme = {
@@ -105,10 +106,8 @@ fn paging(q: &PageQuery) -> (i64, i64, i64) {
     (page, per, (page - 1) * per)
 }
 
-pub async fn boards(State(state): State<AppState>, Extension(auth): Extension<ApiAuth>) -> Response {
-    if let Err(r) = require_scope(&auth, "board:read") {
-        return r;
-    }
+pub async fn boards(State(state): State<AppState>, Extension(auth): Extension<ApiAuth>) -> ApiResult {
+    require_scope(&auth, "board:read")?;
     #[derive(Serialize, sqlx::FromRow)]
     struct Board { id: i64, slug: String, name: String, description: String }
     let rows = sqlx::query_as::<_, Board>(
@@ -117,8 +116,8 @@ pub async fn boards(State(state): State<AppState>, Extension(auth): Extension<Ap
     .bind(PUBLIC_LEVEL)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": rows })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows })).into_response())
 }
 
 pub async fn board_posts(
@@ -126,10 +125,8 @@ pub async fn board_posts(
     Extension(auth): Extension<ApiAuth>,
     Path(slug): Path<String>,
     Query(q): Query<PageQuery>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "board:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "board:read")?;
     let (page, per, offset) = paging(&q);
     let like = format!("%{}%", q.q);
     #[derive(Serialize, sqlx::FromRow)]
@@ -151,7 +148,7 @@ pub async fn board_posts(
     .bind(&like)
     .fetch_one(&state.pool)
     .await
-    .unwrap_or((0,));
+    .map_err(db_500)?;
     let rows = sqlx::query_as::<_, Row>(
         "SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.created_at,
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count
@@ -168,18 +165,16 @@ pub async fn board_posts(
     .bind(offset)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": rows, "page": { "page": page, "per_page": per, "total": total } })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows, "page": { "page": page, "per_page": per, "total": total } })).into_response())
 }
 
 pub async fn post(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "board:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "board:read")?;
     #[derive(Serialize, sqlx::FromRow)]
     struct Post {
         id: i64,
@@ -200,10 +195,9 @@ pub async fn post(
     .bind(PUBLIC_LEVEL)
     .fetch_optional(&state.pool)
     .await
-    .ok()
-    .flatten();
+    .map_err(db_500)?;
     let Some(p) = p else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "Post not found.");
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Comment { id: i64, author: String, content: String, created_at: DateTime<Utc> }
@@ -214,18 +208,16 @@ pub async fn post(
     .bind(id)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": p, "comments": comments })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": p, "comments": comments })).into_response())
 }
 
 pub async fn wiki_pages(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Query(q): Query<PageQuery>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "wiki:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "wiki:read")?;
     let (page, per, offset) = paging(&q);
     let like = format!("%{}%", q.q);
     #[derive(Serialize, sqlx::FromRow)]
@@ -241,29 +233,26 @@ pub async fn wiki_pages(
     .bind(offset)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": rows, "page": { "page": page, "per_page": per } })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows, "page": { "page": page, "per_page": per } })).into_response())
 }
 
 pub async fn wiki_page(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(title): Path<String>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "wiki:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "wiki:read")?;
     #[derive(Serialize, sqlx::FromRow)]
     struct W { title: String, content: String, updated_at: DateTime<Utc> }
     let row = sqlx::query_as::<_, W>("SELECT title, content, updated_at FROM wiki_pages WHERE title=$1")
         .bind(&title)
         .fetch_optional(&state.pool)
         .await
-        .ok()
-        .flatten();
+        .map_err(db_500)?;
     match row {
-        Some(w) => Json(json!({ "data": w })).into_response(),
-        None => err_json(StatusCode::NOT_FOUND, "not_found", "Page not found."),
+        Some(w) => Ok(Json(json!({ "data": w })).into_response()),
+        None => Err(err_json(StatusCode::NOT_FOUND, "not_found", "Page not found.")),
     }
 }
 
@@ -271,10 +260,8 @@ pub async fn products(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Query(q): Query<PageQuery>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "shop:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "shop:read")?;
     let (page, per, offset) = paging(&q);
     let like = format!("%{}%", q.q);
     #[derive(Serialize, sqlx::FromRow)]
@@ -288,7 +275,7 @@ pub async fn products(
     .bind(&like)
     .fetch_one(&state.pool)
     .await
-    .unwrap_or((0,));
+    .map_err(db_500)?;
     let rows = sqlx::query_as::<_, P>(
         "SELECT id, name, price, stock, summary, image, category_id FROM shop_products
          WHERE is_active AND ($1=0 OR category_id=$1) AND ($2='' OR name ILIKE $3)
@@ -301,18 +288,16 @@ pub async fn products(
     .bind(offset)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": rows, "page": { "page": page, "per_page": per, "total": total } })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows, "page": { "page": page, "per_page": per, "total": total } })).into_response())
 }
 
 pub async fn product(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "shop:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "shop:read")?;
     #[derive(Serialize, sqlx::FromRow)]
     struct P { id: i64, name: String, price: i64, stock: i64, summary: String, content: String, image: String }
     let row = sqlx::query_as::<_, P>(
@@ -321,11 +306,10 @@ pub async fn product(
     .bind(id)
     .fetch_optional(&state.pool)
     .await
-    .ok()
-    .flatten();
+    .map_err(db_500)?;
     match row {
-        Some(p) => Json(json!({ "data": p })).into_response(),
-        None => err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."),
+        Some(p) => Ok(Json(json!({ "data": p })).into_response()),
+        None => Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found.")),
     }
 }
 
@@ -333,12 +317,10 @@ pub async fn search(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Query(q): Query<PageQuery>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "search:read") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "search:read")?;
     if q.q.trim().is_empty() {
-        return Json(json!({ "data": { "posts": [], "wiki": [] } })).into_response();
+        return Ok(Json(json!({ "data": { "posts": [], "wiki": [] } })).into_response());
     }
     let like = format!("%{}%", q.q.trim());
     #[derive(Serialize, sqlx::FromRow)]
@@ -353,7 +335,7 @@ pub async fn search(
     .bind(&like)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
+    .map_err(db_500)?;
     #[derive(Serialize, sqlx::FromRow)]
     struct WHit { title: String }
     let wiki = sqlx::query_as::<_, WHit>(
@@ -362,8 +344,8 @@ pub async fn search(
     .bind(&like)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": { "posts": posts, "wiki": wiki } })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": { "posts": posts, "wiki": wiki } })).into_response())
 }
 
 // ───────────────────── 개발자 셀프서비스 + 관리자 오버사이트 (HTML, Phase 1b) ─────────────────────
@@ -381,62 +363,55 @@ pub async fn create_post(
     headers: axum::http::HeaderMap,
     Path(slug): Path<String>,
     Json(body): Json<CreatePost>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "board:write") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "board:write")?;
     let endpoint = format!("POST /api/v1/boards/{slug}/posts");
     let key = idem_key(&headers);
     if let Some(k) = &key {
         if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
-            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author (app mode requires a service member).");
+        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author (app mode requires a service member)."));
     };
     let board: Option<(i64, i64)> = sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
         .bind(&slug)
         .fetch_optional(&state.pool)
         .await
-        .ok()
-        .flatten();
+        .map_err(db_500)?;
     let Some((board_id, write_level)) = board else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "Board not found.");
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Board not found."));
     };
     let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
         .bind(actor)
         .fetch_one(&state.pool)
         .await
-        .unwrap_or((1,));
+        .map_err(db_500)?;
     if actor_level < write_level {
-        return err_json(StatusCode::FORBIDDEN, "forbidden", "You don't have permission to post on this board.");
+        return Err(err_json(StatusCode::FORBIDDEN, "forbidden", "You don't have permission to post on this board."));
     }
     let title = body.title.trim();
     if title.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "A title is required.");
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "A title is required."));
     }
     let content = crate::handlers::post::sanitize_html(&body.content);
-    let pid: Option<(i64,)> = sqlx::query_as(
+    let (pid,): (i64,) = sqlx::query_as(
         "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,$3,$4) RETURNING id",
     )
     .bind(board_id)
     .bind(actor)
     .bind(title)
     .bind(&content)
-    .fetch_optional(&state.pool)
+    .fetch_one(&state.pool)
     .await
-    .ok()
-    .flatten();
-    let Some((pid,)) = pid else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to create.");
-    };
+    .map_err(db_500)?;
     emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
     let payload = json!({ "data": { "id": pid } }).to_string();
     if let Some(k) = &key {
         idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
     }
-    json_response(StatusCode::CREATED, payload)
+    Ok(json_response(StatusCode::CREATED, payload))
 }
 
 #[derive(Deserialize)]
@@ -451,52 +426,45 @@ pub async fn create_comment(
     headers: axum::http::HeaderMap,
     Path(post_id): Path<i64>,
     Json(body): Json<CreateComment>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "board:write") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "board:write")?;
     let endpoint = format!("POST /api/v1/posts/{post_id}/comments");
     let key = idem_key(&headers);
     if let Some(k) = &key {
         if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
-            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author.");
+        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author."));
     };
     let content = body.content.trim();
     if content.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required.");
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required."));
     }
     let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM posts WHERE id = $1 AND NOT is_draft")
         .bind(post_id)
         .fetch_optional(&state.pool)
         .await
-        .ok()
-        .flatten();
+        .map_err(db_500)?;
     if exists.is_none() {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "Post not found.");
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
     }
-    let cid: Option<(i64,)> = sqlx::query_as(
+    let (cid,): (i64,) = sqlx::query_as(
         "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3) RETURNING id",
     )
     .bind(post_id)
     .bind(actor)
     .bind(content)
-    .fetch_optional(&state.pool)
+    .fetch_one(&state.pool)
     .await
-    .ok()
-    .flatten();
-    let Some((cid,)) = cid else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to create.");
-    };
+    .map_err(db_500)?;
     emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
     let payload = json!({ "data": { "id": cid } }).to_string();
     if let Some(k) = &key {
         idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
     }
-    json_response(StatusCode::CREATED, payload)
+    Ok(json_response(StatusCode::CREATED, payload))
 }
 
 // ───────────────────── 상점 주문 (Phase 2c, shop:order) ─────────────────────
@@ -524,25 +492,23 @@ pub async fn create_order(
     Extension(auth): Extension<ApiAuth>,
     headers: axum::http::HeaderMap,
     Json(body): Json<CreateOrder>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "shop:order") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "shop:order")?;
     let endpoint = "POST /api/v1/shop/orders";
     let key = idem_key(&headers);
     if let Some(k) = &key {
         if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, endpoint, k).await {
-            return json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b);
+            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
         }
     }
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the orderer (app mode requires a service member).");
+        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the orderer (app mode requires a service member)."));
     };
     if body.items.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required.");
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
     }
     if body.orderer_name.trim().is_empty() || body.phone.trim().is_empty() || body.address.trim().is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required.");
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
     }
 
     // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
@@ -550,32 +516,31 @@ pub async fn create_order(
     let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
     for it in &body.items {
         let Ok(qty) = Quantity::new(it.qty) else {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1.");
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1."));
         };
         let prod: Option<(String, i64, bool)> =
             sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
                 .bind(it.product_id)
                 .fetch_optional(&state.pool)
                 .await
-                .ok()
-                .flatten();
+                .map_err(db_500)?;
         let Some((name, price, active)) = prod else {
-            return err_json(StatusCode::NOT_FOUND, "not_found", "Product not found.");
+            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."));
         };
         if !active {
-            return err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale.");
+            return Err(err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale."));
         }
         let (has_opt,): (bool,) =
             sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1)")
                 .bind(it.product_id)
                 .fetch_one(&state.pool)
                 .await
-                .unwrap_or((false,));
+                .map_err(db_500)?;
         if has_opt {
-            return err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet.");
+            return Err(err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet."));
         }
         let Ok(unit_price) = Money::new(price) else {
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Product price error.");
+            return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Product price error."));
         };
         lines.push(CartLine {
             product_id: it.product_id,
@@ -593,42 +558,37 @@ pub async fn create_order(
         &body.memo,
         &body.depositor_name,
     ) else {
-        return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required.");
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
     };
     let Ok(shipping) = crate::handlers::shop::shipping_policy(&state).await else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the shipping policy.");
+        return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the shipping policy."));
     };
     let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
     let order_id = match service.place_lines(actor, lines, orderer).await {
         Ok(Ok(id)) => id,
         Ok(Err(PlaceFailure::OutOfStock)) => {
-            return err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock.");
+            return Err(err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock."));
         }
         Ok(Err(PlaceFailure::EmptyCart)) => {
-            return err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required.");
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
         }
-        Err(_) => {
-            return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to process the order.");
-        }
+        Err(e) => return Err(db_500(e)),
     };
-    // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다)
-    let Some((order_no, total)) = sqlx::query_as::<_, (String, i64)>(
+    // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다 — 방금 생성했으니 반드시 존재)
+    let (order_no, total): (String, i64) = sqlx::query_as(
         "SELECT order_no, total FROM shop_orders WHERE id = $1",
     )
     .bind(order_id)
-    .fetch_optional(&state.pool)
+    .fetch_one(&state.pool)
     .await
-    .ok()
-    .flatten() else {
-        return err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the order.");
-    };
+    .map_err(db_500)?;
     emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
 
     let payload = json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string();
     if let Some(k) = &key {
         idem_store(&state, auth.client_db_id, endpoint, k, 201, &payload).await;
     }
-    json_response(StatusCode::CREATED, payload)
+    Ok(json_response(StatusCode::CREATED, payload))
 }
 
 /// GET /api/v1/shop/orders/{id} (shop:order) — 본인(주문 귀속 회원) 주문만.
@@ -636,12 +596,10 @@ pub async fn order_view(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
-) -> Response {
-    if let Err(r) = require_scope(&auth, "shop:order") {
-        return r;
-    }
+) -> ApiResult {
+    require_scope(&auth, "shop:order")?;
     let Some(actor) = actor_user_id(&state, &auth).await else {
-        return err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the order requester.");
+        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the order requester."));
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Order {
@@ -659,10 +617,9 @@ pub async fn order_view(
     .bind(actor)
     .fetch_optional(&state.pool)
     .await
-    .ok()
-    .flatten();
+    .map_err(db_500)?;
     let Some(order) = order else {
-        return err_json(StatusCode::NOT_FOUND, "not_found", "Order not found.");
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Order not found."));
     };
     #[derive(Serialize, sqlx::FromRow)]
     struct Item {
@@ -678,8 +635,8 @@ pub async fn order_view(
     .bind(id)
     .fetch_all(&state.pool)
     .await
-    .unwrap_or_default();
-    Json(json!({ "data": order, "items": items })).into_response()
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": order, "items": items })).into_response())
 }
 
 // ───────────────────── 개발자 경험: OpenAPI + 문서 (Phase 3b) ─────────────────────

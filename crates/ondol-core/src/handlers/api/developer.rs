@@ -51,8 +51,7 @@ async fn developer_render(
     )
     .bind(uid)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let mut ctx = page_context(state, session, user).await?;
     ctx.insert("apps", &apps);
     ctx.insert("read_scopes", &READ_SCOPES);
@@ -216,8 +215,7 @@ pub async fn admin_api(
     .bind(pager.per_page)
     .bind(pager.offset)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("apps", &apps);
     ctx.insert("pager", &pager);

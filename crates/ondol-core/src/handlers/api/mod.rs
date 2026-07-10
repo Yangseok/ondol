@@ -37,6 +37,19 @@ pub(super) fn err_json(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": msg } }))).into_response()
 }
 
+/// API 핸들러 반환 타입 — Err에도 완성된 JSON 오류 응답(err_json)을 담아 `?`로 조기 반환한다.
+/// `error_page` 미들웨어가 `/api/*`를 통과시키므로 오류 형식({"error":{..}})은 이 계층이 책임진다.
+#[allow(clippy::result_large_err)]
+pub(super) type ApiResult = std::result::Result<Response, Response>;
+
+/// DB 오류를 로그로 남기고 일관된 500 JSON으로 변환한다 (D-100).
+/// 조회 실패를 빈 목록(200)이나 404로 위장하면 클라이언트가 장애와 "데이터 없음"을
+/// 구분할 수 없으므로, 실패는 실패대로 드러낸다 (D-086과 같은 원칙).
+pub(super) fn db_500(e: impl std::fmt::Display) -> Response {
+    tracing::error!("[api] DB 오류: {e}");
+    err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Internal server error.")
+}
+
 /// 미들웨어가 요청 확장에 넣는 인증 주체.
 #[derive(Clone)]
 pub struct ApiAuth {

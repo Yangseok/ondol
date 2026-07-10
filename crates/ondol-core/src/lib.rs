@@ -407,6 +407,28 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         async move { maintenance::run_locked(&s, site.as_ref()).await }
     });
 
+    // 인프라 워커도 run()이 소유한다 (D-100) — build_app은 라우터 조립만 하므로
+    // 테스트가 build_app을 반복 호출해도 워커가 프로세스에 누적되지 않는다.
+    // 만료 세션 정리 (D-017): 저장소 자체가 1시간 주기 루프를 돈다
+    let session_cleanup_store = PostgresStore::new(pool.clone());
+    tokio::spawn(async move {
+        let _ = session_cleanup_store
+            .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
+            .await;
+    });
+    // WAF 레이트리밋/로그인 스로틀 카운터 만료 청소 (D-040): 인메모리 누수 방지
+    spawn_periodic("waf-cleanup", 60, state.clone(), |s| async move {
+        s.waf_rate.cleanup();
+        s.login_throttle.cleanup();
+        Ok(())
+    });
+    // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기 처리(HMAC·재시도).
+    // 공유 클라이언트(state.http)가 리다이렉트 추종 금지라 SSRF 302 우회도 막힌다 (D-090).
+    spawn_periodic("webhooks", 20, state.clone(), |s| async move {
+        let client = s.http.clone();
+        handlers::api::deliver_pending_webhooks(&s, &client).await
+    });
+
     // HTTP 앱(라우터+계층) 조립은 run()과 테스트가 공유한다 (build_app, D-034)
     let app = build_app(state, site.routes()).await?;
 
@@ -472,46 +494,16 @@ async fn request_timing(
 }
 
 /// HTTP 앱(라우터 + 미들웨어 계층)을 조립한다 — `run()`과 통합 테스트가 공유한다 (DRY, D-034).
-/// 세션 저장소 마이그레이션과 만료 세션 정리 태스크는 포함하되, 메일 큐/유지보수 같은
-/// 도메인 백그라운드 워커는 포함하지 않는다(그건 `run()`의 책임).
+/// **라우터 조립만** 담당하고 백그라운드 워커는 일절 spawn하지 않는다 (D-100) —
+/// 테스트가 매번 호출해도 부작용이 없다. 워커(세션 정리/WAF 청소/웹훅 포함)는 전부 `run()`의 책임.
+/// 세션 테이블 마이그레이션만 예외적으로 수행한다(세션 레이어 조립에 필요).
 pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow::Result<Router> {
     // 세션을 PostgreSQL에 저장 (D-017): 서버를 재시작해도 로그인이 유지된다
     let session_store = PostgresStore::new(state.pool.clone());
     session_store.migrate().await?;
-    let deletion_store = session_store.clone();
-    tokio::task::spawn(async move {
-        let _ = deletion_store
-            .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
-            .await;
-    });
     // SESSION_SECURE=1 (프록시 HTTPS 종단) 시 쿠키에 Secure 속성 부여 (D-025)
     let session_layer =
         SessionManagerLayer::new(session_store).with_secure(state.config.session_secure);
-
-    // WAF 레이트리밋 카운터 만료 청소 (D-040): 인메모리 누수 방지. WAF 계층이 여기서
-    // 조립되므로 세션 정리와 함께 build_app이 책임진다(도메인 워커는 run()).
-    let limiter = state.waf_rate.clone();
-    let throttle = state.login_throttle.clone();
-    tokio::task::spawn(async move {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
-        loop {
-            interval.tick().await;
-            limiter.cleanup();
-            throttle.cleanup();
-        }
-    });
-
-    // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기적으로 처리(HMAC·재시도).
-    // 공유 클라이언트(state.http)가 리다이렉트 추종 금지라 SSRF 302 우회도 막힌다 (D-090).
-    let webhook_state = state.clone();
-    tokio::task::spawn(async move {
-        let client = webhook_state.http.clone();
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(20));
-        loop {
-            interval.tick().await;
-            handlers::api::deliver_pending_webhooks(&webhook_state, &client).await;
-        }
-    });
 
     // 외부 연동 API 라우트(D-057/D-066 P3)는 handlers/api/mod.rs에 정의돼 있다 (라우트 분산).
     let app = core_router()
