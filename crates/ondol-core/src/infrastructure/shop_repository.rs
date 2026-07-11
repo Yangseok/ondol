@@ -112,7 +112,7 @@ impl SqlxShopRepository {
         let order_no = format!(
             "{}-{}",
             chrono::Utc::now().format("%Y%m%d"),
-            &uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase()
+            uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase()
         );
         let (order_id,): (i64,) = sqlx::query_as(
             r#"INSERT INTO shop_orders

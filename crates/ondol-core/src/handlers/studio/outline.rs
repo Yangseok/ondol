@@ -254,10 +254,9 @@ fn parse_outline(text: &str) -> Option<OutlineJson> {
     // 최상위 장 배열: 객체면 후보 키, 배열이면 그대로.
     let top: Vec<serde_json::Value> = if let Some(arr) = v.as_array() {
         arr.clone()
-    } else if let Some(o) = v.as_object() {
-        json_arr(o, &["chapters", "structure", "parts", "outline", "toc", "목차"])?.clone()
     } else {
-        return None;
+        // 객체가 아니면(스칼라) None — v.as_object()?가 그 역할까지 겸한다
+        json_arr(v.as_object()?, &["chapters", "structure", "parts", "outline", "toc", "목차"])?.clone()
     };
     let sec_keys = ["sections", "chapters", "subsections", "items", "절"];
     let title_keys = ["title", "name", "heading", "제목"];
