@@ -16,7 +16,9 @@ export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0]?.use?.baseURL as string ?? 'http://127.0.0.1:3000';
 
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ baseURL });
+  // locale ko-KR: 첫 방문 언어 자동감지(D-096)가 관리자 세션을 ko로 고정하게 한다 —
+  // 테스트들의 use.locale(ko-KR)과 일치. 미지정이면 en-US라 한국어 단언이 환경 따라 흔들린다.
+  const ctx = await browser.newContext({ baseURL, locale: 'ko-KR' });
   const page = await ctx.newPage();
   await login(page, ADMIN_USER, ADMIN_PW);
 

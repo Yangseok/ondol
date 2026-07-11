@@ -108,6 +108,57 @@ export async function writePost(page: Page, boardSlug: string, title: string, bo
   return page.url();
 }
 
+/**
+ * 게시판이 없으면 관리자 UI로 만든다(스킨 지정 가능) — 있으면 그대로 통과.
+ * CI의 신선한 DB에는 시드 3종(notice/free/qna)만 있어, blog/picture처럼 dev DB에만
+ * 있던 보드를 쓰는 테스트는 이 함수로 자기 상태를 스스로 준비한다. 관리자 세션 필요.
+ */
+export async function ensureBoard(page: Page, slug: string, name: string, skin?: string) {
+  // 없는 보드는 404가 아니라 홈으로 302라, 리다이렉트를 따라가지 않고 상태를 본다
+  const res = await page.request.get(`/board/${slug}`, { maxRedirects: 0 });
+  if (res.status() === 200) return;
+  await page.goto('/admin/boards/new', { waitUntil: 'networkidle' });
+  await page.fill('input[name="slug"]', slug);
+  await page.fill('input[name="name"]', name);
+  if (skin) await page.selectOption('select[name="skin"]', skin);
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    page.locator('button.btn-primary[type="submit"]').click(),
+  ]);
+}
+
+/**
+ * AI 관리자 보조(admin_assist) 배정이 없으면 더미 프리셋을 만들어 배정한다 — 있으면 통과.
+ * ai_enabled(폼의 ✨ 버튼)는 admin_assist 배정 존재만 보므로(D-071) 실제 키/호출은 불필요.
+ * 관리자 세션 필요.
+ */
+export async function ensureAdminAssist(page: Page) {
+  await page.goto('/admin/ai', { waitUntil: 'networkidle' });
+  const assign = page.locator('form.ai-assign-row:has(input[name="purpose"][value="admin_assist"])');
+  const current = await assign.locator('select[name="preset_id"]').inputValue();
+  if (current !== '0') return; // 이미 배정됨
+  // 프리셋이 하나도 없으면 생성 (생성 폼은 details 안에 접혀 있음 → 먼저 연다)
+  const presetForm = page.locator('form[action="/admin/ai/preset"]');
+  if ((await assign.locator('select[name="preset_id"] option').count()) <= 1) {
+    await page
+      .locator('details.ai-preset:has(form[action="/admin/ai/preset"]) > summary')
+      .click();
+    await presetForm.locator('input[name="name"]').fill('e2e-dummy');
+    await presetForm.locator('input[name="model"]').fill('e2e-model');
+    await presetForm.locator('input[name="base_url"]').fill('http://127.0.0.1:9/v1');
+    await Promise.all([
+      page.waitForLoadState('networkidle'),
+      presetForm.locator('button[type="submit"]').click(),
+    ]);
+  }
+  const row = page.locator('form.ai-assign-row:has(input[name="purpose"][value="admin_assist"])');
+  await row.locator('select[name="preset_id"]').selectOption({ index: 1 });
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    row.locator('button[type="submit"]').click(),
+  ]);
+}
+
 /** 관리자 CSRF 토큰(쿠키 세션 기준) — 폼 클릭으로 제출하면 보통 불필요하나 직접 POST 시 사용. */
 export async function csrfToken(page: Page, url: string): Promise<string> {
   await page.goto(url, { waitUntil: 'networkidle' });

@@ -45,6 +45,9 @@ export default defineConfig({
     // dotenvy는 기존 env를 덮지 않으므로 이 값이 .env의 실제 SMTP보다 우선 → E2E가 실 메일 발송 안 함.
     env: {
       ...process.env,
+      // 이 스위트는 한국어 문구를 단언하므로 서버 기본 언어를 ko로 고정한다 (D-095는 기본 en).
+      // dev 머신은 .env DEFAULT_LANG=ko라 티가 안 났지만 CI 신선 환경은 미설정 → en이 됐었다.
+      DEFAULT_LANG: process.env.DEFAULT_LANG ?? 'ko',
       SMTP_HOST: process.env.SMTP_HOST ?? '127.0.0.1',
       SMTP_PORT: process.env.SMTP_PORT ?? '2525',
       SMTP_USER: process.env.SMTP_USER ?? 'e2e',

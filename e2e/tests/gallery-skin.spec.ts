@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
-import { writePost, uniq } from '../helpers';
+import { ensureBoard, writePost, uniq } from '../helpers';
 
 // 게시판 스킨 (D-066): 갤러리 스킨 보드(picture)는 갤러리 레이아웃으로 렌더된다.
 test.use({ storageState: ADMIN_STATE });
@@ -10,6 +10,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('갤러리 스킨 보드는 .gallery 레이아웃으로 렌더', async ({ page }) => {
+  await ensureBoard(page, 'picture', '사진첩', 'gallery'); // CI 신선 DB엔 없음
   const title = `E2E갤러리 ${uniq()}`;
   const url = await writePost(page, 'picture', title, '갤러리 본문');
   await page.goto('/board/picture', { waitUntil: 'networkidle' });

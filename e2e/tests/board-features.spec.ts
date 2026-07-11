@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
-import { fillEditor, uniq } from '../helpers';
+import { ensureBoard, fillEditor, uniq } from '../helpers';
 
 // 공지 고정 / 카테고리 / 태그.
 test.use({ storageState: ADMIN_STATE });
@@ -53,7 +53,8 @@ test('카테고리 필터 — cat 파라미터로 해당 카테고리 글만', a
 });
 
 test('태그 — 태그 페이지에 해당 글 노출 (블로그 스킨)', async ({ page }) => {
-  // 태그 입력란은 블로그 스킨 글쓰기에서만 노출됨 → 'blog' 보드 사용
+  // 태그 입력란은 블로그 스킨 글쓰기에서만 노출됨 → 'blog' 보드 사용 (CI 신선 DB엔 없어 생성)
+  await ensureBoard(page, 'blog', '블로그', 'blog');
   const tag = 'e2etag' + uniq().toLowerCase().replace(/[^a-z0-9]/g, '');
   const title = `E2E태그 ${uniq()}`;
   await page.goto('/board/blog/write', { waitUntil: 'networkidle' });

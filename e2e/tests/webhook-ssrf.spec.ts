@@ -42,7 +42,8 @@ test('웹훅 등록 — 내부 IP는 SSRF 차단, 공인 IP는 등록 (D-059)', 
       page.waitForLoadState('networkidle'),
       page.locator('form[action$="/webhooks"] button[type="submit"]').click(),
     ]);
-  const blocked = /공인 주소만 허용|사설|루프백|내부 IP/;
+  // 개발자/API 페이지 메시지는 영어 고정(D-093) — UI 언어와 무관하게 이 문구가 뜬다
+  const blocked = /Only public addresses are allowed/;
 
   // 1) 클라우드 메타데이터 주소 → 차단
   await urlField().fill('http://169.254.169.254/latest/meta-data/');

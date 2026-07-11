@@ -1,12 +1,14 @@
 import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
-import { registerUser } from '../helpers';
+import { ensureAdminAssist, registerUser } from '../helpers';
 
 // 관리자: AI 글쓰기 버튼 + 이동가능 모달 동작
 test.describe('관리자 AI 글쓰기', () => {
   test.use({ storageState: ADMIN_STATE });
 
   test('글쓰기 폼에 AI 버튼 + 모달 열기/닫기', async ({ page }) => {
+    // ✨ 버튼은 admin_assist 배정이 있어야 노출(D-071) — CI 신선 DB엔 없어 준비한다
+    await ensureAdminAssist(page);
     await page.goto('/board/free/write', { waitUntil: 'networkidle' });
     const aiBtn = page.locator('.ai-open');
     await expect(aiBtn).toBeVisible();
