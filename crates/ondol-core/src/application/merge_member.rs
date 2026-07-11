@@ -27,6 +27,37 @@ pub struct MergeSummary {
     pub source_username: String,
 }
 
+/// 사전 판정에 필요한 source 계정 정보(조회 결과의 순수 표현).
+#[derive(Debug, Clone, Copy)]
+pub struct SourceAccount {
+    pub is_admin: bool,
+    /// 관리 권한(capability)을 가진 그룹 소속 여부
+    pub has_admin_caps: bool,
+}
+
+/// 병합 안전 규칙(D-088) 판정 — 순수 함수(DB 무의존, 단위 테스트 대상).
+/// ①source=target 금지 ②양쪽 존재 ③source 스태프 거부 (target 스태프는 허용).
+pub fn check_preconditions(
+    source_id: i64,
+    target_id: i64,
+    source: Option<SourceAccount>,
+    target_exists: bool,
+) -> std::result::Result<(), MergeError> {
+    if source_id == target_id {
+        return Err(MergeError::SameAccount);
+    }
+    let Some(src) = source else {
+        return Err(MergeError::NotFound);
+    };
+    if !target_exists {
+        return Err(MergeError::NotFound);
+    }
+    if src.is_admin || src.has_admin_caps {
+        return Err(MergeError::SourceIsStaff);
+    }
+    Ok(())
+}
+
 /// source의 모든 소유물을 target으로 이관하고 source를 삭제한다.
 /// 인프라 오류는 `Err`(→500), 도메인 거부는 `Ok(Err(MergeError))`.
 pub async fn merge(
@@ -34,24 +65,15 @@ pub async fn merge(
     source_id: i64,
     target_id: i64,
 ) -> Result<std::result::Result<MergeSummary, MergeError>> {
-    if source_id == target_id {
-        return Ok(Err(MergeError::SameAccount));
-    }
     let src: Option<(String, i64, bool)> =
         sqlx::query_as("SELECT username, point, is_admin FROM users WHERE id = $1")
             .bind(source_id)
             .fetch_optional(&state.pool)
             .await?;
-    let Some((source_username, source_point, src_is_admin)) = src else {
-        return Ok(Err(MergeError::NotFound));
-    };
     let target_exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM users WHERE id = $1")
         .bind(target_id)
         .fetch_optional(&state.pool)
         .await?;
-    if target_exists.is_none() {
-        return Ok(Err(MergeError::NotFound));
-    }
     // 스태프 판정: 슈퍼관리자 플래그 또는 관리 권한(capability)을 하나라도 가진 그룹 소속
     let (src_has_caps,): (bool,) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1 FROM user_groups ug JOIN member_group_caps c ON c.group_id = ug.group_id
@@ -60,9 +82,13 @@ pub async fn merge(
     .bind(source_id)
     .fetch_one(&state.pool)
     .await?;
-    if src_is_admin || src_has_caps {
-        return Ok(Err(MergeError::SourceIsStaff));
+    let account = src
+        .as_ref()
+        .map(|&(_, _, is_admin)| SourceAccount { is_admin, has_admin_caps: src_has_caps });
+    if let Err(e) = check_preconditions(source_id, target_id, account, target_exists.is_some()) {
+        return Ok(Err(e));
     }
+    let (source_username, source_point, _) = src.expect("check_preconditions가 존재를 보장");
 
     let mut tx = state.pool.begin().await?;
 
@@ -161,4 +187,47 @@ pub async fn merge(
         points: source_point,
         source_username,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member() -> SourceAccount {
+        SourceAccount { is_admin: false, has_admin_caps: false }
+    }
+
+    #[test]
+    fn rejects_merging_account_into_itself() {
+        assert_eq!(
+            check_preconditions(7, 7, Some(member()), true),
+            Err(MergeError::SameAccount)
+        );
+    }
+
+    #[test]
+    fn rejects_when_source_or_target_missing() {
+        assert_eq!(check_preconditions(1, 2, None, true), Err(MergeError::NotFound));
+        assert_eq!(check_preconditions(1, 2, Some(member()), false), Err(MergeError::NotFound));
+    }
+
+    #[test]
+    fn rejects_staff_source_by_admin_flag_or_caps() {
+        let admin = SourceAccount { is_admin: true, has_admin_caps: false };
+        let capped = SourceAccount { is_admin: false, has_admin_caps: true };
+        assert_eq!(check_preconditions(1, 2, Some(admin), true), Err(MergeError::SourceIsStaff));
+        assert_eq!(check_preconditions(1, 2, Some(capped), true), Err(MergeError::SourceIsStaff));
+    }
+
+    #[test]
+    fn allows_plain_member_into_any_target() {
+        // target이 스태프여도 허용(관리자 본인 계정으로 흡수) — target 정보는 아예 안 본다
+        assert_eq!(check_preconditions(1, 2, Some(member()), true), Ok(()));
+    }
+
+    #[test]
+    fn same_account_takes_precedence_over_staff() {
+        let admin = SourceAccount { is_admin: true, has_admin_caps: true };
+        assert_eq!(check_preconditions(3, 3, Some(admin), true), Err(MergeError::SameAccount));
+    }
 }

@@ -1,4 +1,9 @@
 //! 발행용 컴파일 (D-070 §8) — 완성 원고를 마크다운·게시판 요약 HTML·장별 HTML로 변환.
+//!
+//! DB 조회(async)와 순수 렌더(render_*)를 분리 — 렌더 규칙은 DB 없이 단위 테스트한다 (D-103).
+
+/// DB에서 읽은 노드 한 행: (kind, title, content|summary).
+type Node = (String, String, String);
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
@@ -14,24 +19,30 @@ pub async fn compile_markdown(
             .bind(project_id)
             .fetch_one(pool)
             .await?;
-    let nodes: Vec<(String, String, String)> = sqlx::query_as(
+    let nodes: Vec<Node> = sqlx::query_as(
         "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(pool)
     .await?;
+    let md = render_markdown(&title, &logline, &nodes);
+    Ok((title, md))
+}
+
+/// 순수 렌더: 제목·로그라인·노드 목록 → 마크다운 전문.
+fn render_markdown(title: &str, logline: &str, nodes: &[Node]) -> String {
     let mut md = format!("# {}\n\n", title.trim());
     if !logline.trim().is_empty() {
         md.push_str(&format!("> {}\n\n", logline.trim()));
     }
-    for (kind, t, content) in &nodes {
+    for (kind, t, content) in nodes {
         if kind == "chapter" {
             md.push_str(&format!("\n## {}\n\n", t.trim()));
         } else {
             md.push_str(&format!("### {}\n\n{}\n\n", t.trim(), content.trim()));
         }
     }
-    Ok((title, md))
+    md
 }
 
 /// 게시판 발행용 **요약본 HTML** → (제목, HTML). 본문 전체 대신 표지·목차·장별 요약(가벼움).
@@ -45,12 +56,18 @@ pub async fn compile_board_html(
             .bind(project_id)
             .fetch_one(pool)
             .await?;
-    let nodes: Vec<(String, String, String)> = sqlx::query_as(
+    let nodes: Vec<Node> = sqlx::query_as(
         "SELECT kind, title, summary FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(pool)
     .await?;
+    let h = render_board_html(&logline, &synopsis, &nodes);
+    Ok((title, h))
+}
+
+/// 순수 렌더: 로그라인·시놉시스·노드(요약) 목록 → 게시판 요약본 HTML. 사용자 입력은 전부 esc.
+fn render_board_html(logline: &str, synopsis: &str, nodes: &[Node]) -> String {
     let mut h = String::new();
     if !logline.trim().is_empty() {
         h.push_str(&format!("<p><em>{}</em></p>\n", esc(logline.trim())));
@@ -59,7 +76,7 @@ pub async fn compile_board_html(
         h.push_str(&format!("<h2>시놉시스</h2>\n<p>{}</p>\n", esc(synopsis.trim()).replace('\n', "<br>")));
     }
     h.push_str("<h2>목차</h2>\n<ul>\n");
-    for (kind, t, _) in &nodes {
+    for (kind, t, _) in nodes {
         if kind == "chapter" {
             h.push_str(&format!("<li><strong>{}</strong></li>\n", esc(t.trim())));
         } else {
@@ -67,7 +84,7 @@ pub async fn compile_board_html(
         }
     }
     h.push_str("</ul>\n<h2>줄거리 요약</h2>\n");
-    for (kind, t, summary) in &nodes {
+    for (kind, t, summary) in nodes {
         if kind == "chapter" {
             h.push_str(&format!("<h3>{}</h3>\n", esc(t.trim())));
         } else if !summary.trim().is_empty() {
@@ -75,7 +92,7 @@ pub async fn compile_board_html(
         }
     }
     h.push_str("<p><em>※ 전문은 첨부 파일을 내려받으세요.</em></p>\n");
-    Ok((title, h))
+    h
 }
 
 /// 책을 (책제목, [(장 제목, 장 본문 HTML)]) 로 컴파일 — 장별 연재 발행·위키 발행 공용.
@@ -87,15 +104,20 @@ pub async fn compile_chapters(
         .bind(project_id)
         .fetch_one(pool)
         .await?;
-    let nodes: Vec<(String, String, String)> = sqlx::query_as(
+    let nodes: Vec<Node> = sqlx::query_as(
         "SELECT kind, title, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(pool)
     .await?;
+    Ok((title, render_chapters(&nodes)))
+}
+
+/// 순수 렌더: 노드 목록을 장(chapter) 단위로 묶는다. 첫 장 이전의 씬은 소속이 없어 버려진다.
+fn render_chapters(nodes: &[Node]) -> Vec<(String, String)> {
     let mut chapters: Vec<(String, String)> = Vec::new();
     let mut cur: Option<(String, String)> = None;
-    for (kind, t, content) in &nodes {
+    for (kind, t, content) in nodes {
         if kind == "chapter" {
             if let Some(c) = cur.take() {
                 chapters.push(c);
@@ -114,6 +136,68 @@ pub async fn compile_chapters(
     if let Some(c) = cur.take() {
         chapters.push(c);
     }
-    Ok((title, chapters))
+    chapters
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(kind: &str, title: &str, content: &str) -> Node {
+        (kind.to_string(), title.to_string(), content.to_string())
+    }
+
+    #[test]
+    fn markdown_has_title_logline_and_chapter_hierarchy() {
+        let nodes = vec![
+            node("chapter", "1장", ""),
+            node("scene", "씬1", "본문입니다."),
+        ];
+        let md = render_markdown(" 책제목 ", "한 줄 소개", &nodes);
+        assert!(md.starts_with("# 책제목\n\n> 한 줄 소개\n\n"));
+        assert!(md.contains("\n## 1장\n"));
+        assert!(md.contains("### 씬1\n\n본문입니다.\n"));
+        // 로그라인이 비면 인용 블록 자체가 없다
+        assert!(!render_markdown("t", "  ", &[]).contains('>'));
+    }
+
+    #[test]
+    fn board_html_escapes_user_input() {
+        let nodes = vec![node("scene", "<script>", "x")];
+        let h = render_board_html("a<b", "s&t", &nodes);
+        assert!(h.contains("a&lt;b"));
+        assert!(h.contains("s&amp;t"));
+        assert!(h.contains("&lt;script&gt;"));
+        assert!(!h.contains("<script>"), "이스케이프 없이 노출되면 XSS");
+    }
+
+    #[test]
+    fn board_html_summary_section_skips_empty_summaries() {
+        let nodes = vec![
+            node("chapter", "1장", ""),
+            node("scene", "씬1", "요약 있음"),
+            node("scene", "씬2", "  "),
+        ];
+        let h = render_board_html("", "", &nodes);
+        assert!(h.contains("<strong>씬1</strong> — 요약 있음"));
+        assert!(!h.contains("씬2</strong> —"), "빈 요약 씬은 요약 섹션에서 제외");
+    }
+
+    #[test]
+    fn chapters_group_scenes_and_split_paragraphs() {
+        let nodes = vec![
+            node("scene", "떠돌이 씬", "장 없는 씬은 버려진다"),
+            node("chapter", "1장", ""),
+            node("scene", "씬1", "첫 문단\n둘째 줄\n\n둘째 문단"),
+            node("chapter", "2장", ""),
+        ];
+        let ch = render_chapters(&nodes);
+        assert_eq!(ch.len(), 2);
+        assert_eq!(ch[0].0, "1장");
+        assert!(ch[0].1.contains("<h3>씬1</h3>"));
+        assert!(ch[0].1.contains("<p>첫 문단<br>둘째 줄</p>"));
+        assert!(ch[0].1.contains("<p>둘째 문단</p>"));
+        assert_eq!(ch[1].1, "", "빈 장은 빈 본문");
+        assert!(!ch.iter().any(|(_, html)| html.contains("떠돌이")), "첫 장 이전 씬은 미포함");
+    }
+}

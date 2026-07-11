@@ -1,7 +1,9 @@
 #!/bin/bash
-# Stop 훅 (D-034 / ROADMAP Phase 8 자동 테스트):
+# Stop 훅 (D-034 / ROADMAP Phase 8 자동 테스트, D-103 감지 확대):
 # 작업을 마칠 때 cargo test 를 자동 실행한다. 실패하면 결과를 보여주고 작업을 막아
-# 수동 클릭 테스트를 대체한다. Rust 소스 변경이 없으면 건너뛴다(불필요한 빌드 방지).
+# 수동 클릭 테스트를 대체한다. 감시 대상 파일 변경이 없으면 건너뛴다(불필요한 빌드 방지).
+# .rs 외에 템플릿/스킨/정적 자산/i18n JSON/마이그레이션 SQL도 감지한다 — i18n 파리티
+# 테스트나 템플릿 렌더 테스트가 .rs 변경 없이도 돌아야 하기 때문(D-103).
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
 input=$(cat)
@@ -11,9 +13,12 @@ if [ "$(echo "$input" | jq -r '.stop_hook_active // false')" = "true" ]; then
 fi
 
 marker=".claude/.last-test-ok"
-# 마지막 성공 이후 .rs 변경이 없으면 재실행하지 않는다
+# 마지막 성공 이후 감시 대상 변경이 없으면 재실행하지 않는다
 if [ -f "$marker" ]; then
-  changed=$(find crates sites -name '*.rs' -newer "$marker" 2>/dev/null | head -1)
+  changed=$(find crates sites templates skins static \
+    \( -name '*.rs' -o -name '*.json' -o -name '*.html' -o -name '*.js' \
+       -o -name '*.css' -o -name '*.sql' \) \
+    -newer "$marker" 2>/dev/null | head -1)
   [ -z "$changed" ] && exit 0
 fi
 

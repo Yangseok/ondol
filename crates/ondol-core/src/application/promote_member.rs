@@ -6,7 +6,9 @@
 
 use serde::Serialize;
 
-use crate::domain::promotion::{best_promotion, should_demote, Rule, Stats};
+use crate::domain::promotion::{
+    best_promotion, next_target, progress_conditions, should_demote, ConditionKind, Rule, Stats,
+};
 use crate::error::Result;
 use crate::AppState;
 
@@ -267,31 +269,34 @@ pub async fn member_progress(
 ) -> Result<Option<Progress>> {
     let rules = active_rules(state).await?;
     let (stats, current_rank) = collect(state, user_id).await?;
-    // 현재보다 높은 규칙 중 가장 낮은 단계(=다음 목표)
-    let Some(next) = rules
-        .iter()
-        .filter(|r| r.rule.target_rank > current_rank)
-        .min_by_key(|r| r.rule.target_rank)
-    else {
+    // 다음 목표 규칙 선택·조건 판정은 순수 도메인(domain/promotion)에서
+    let rule_list: Vec<Rule> = rules.iter().map(|r| r.rule).collect();
+    let Some(next_rule) = next_target(&rule_list, current_rank) else {
         return Ok(None);
     };
-    let r = &next.rule;
-    let mut conditions = Vec::new();
-    let mut push = |label: &str, current: i64, target: i64| {
-        if target > 0 {
-            conditions.push(ConditionProgress {
-                label: label.to_string(),
-                current,
-                target,
-                met: current >= target,
-            });
-        }
-    };
+    let target_group = rules
+        .iter()
+        .find(|r| r.rule.target_group_id == next_rule.target_group_id)
+        .map(|r| r.group_name.clone())
+        .unwrap_or_default();
     // 조건 라벨은 렌더 시점 번역 (i18n 카탈로그 promo.*, D-093)
-    push(&crate::i18n::translate(lang, "promo.points"), stats.points, r.min_points);
-    push(&crate::i18n::translate(lang, "promo.posts"), stats.posts, r.min_posts);
-    push(&crate::i18n::translate(lang, "promo.comments"), stats.comments, r.min_comments);
-    push(&crate::i18n::translate(lang, "promo.days"), stats.days, r.min_days);
+    let conditions: Vec<ConditionProgress> = progress_conditions(&next_rule, &stats)
+        .into_iter()
+        .map(|c| {
+            let key = match c.kind {
+                ConditionKind::Points => "promo.points",
+                ConditionKind::Posts => "promo.posts",
+                ConditionKind::Comments => "promo.comments",
+                ConditionKind::Days => "promo.days",
+            };
+            ConditionProgress {
+                label: crate::i18n::translate(lang, key),
+                current: c.current,
+                target: c.target,
+                met: c.met,
+            }
+        })
+        .collect();
     let all_met = conditions.iter().all(|c| c.met);
-    Ok(Some(Progress { target_group: next.group_name.clone(), conditions, all_met }))
+    Ok(Some(Progress { target_group, conditions, all_met }))
 }

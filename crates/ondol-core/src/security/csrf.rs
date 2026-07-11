@@ -63,3 +63,30 @@ pub async fn csrf_protect(session: Session, request: Request, next: Next) -> Res
 
 // ----- 산술 캡차 (D-021): 회원가입/비회원 글·댓글에 사용 -----
 // 단순 봇 차단용. 정교한 봇 대응이 필요하면 이미지 캡차/Turnstile로 교체 (ROADMAP 참고)
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_token_among_urlencoded_fields() {
+        assert!(contains_token(b"title=hi&csrf_token=abc123&body=x", "abc123"));
+        // 멀티파트 경로가 검사하는 쿼리 스트링 형태도 동일 파서
+        assert!(contains_token(b"csrf_token=abc123", "abc123"));
+    }
+
+    #[test]
+    fn rejects_missing_or_mismatched_token() {
+        assert!(!contains_token(b"title=hi", "abc123"));
+        assert!(!contains_token(b"csrf_token=wrong", "abc123"));
+        assert!(!contains_token(b"", "abc123"));
+    }
+
+    #[test]
+    fn decodes_percent_encoding_and_requires_exact_key() {
+        // 값은 퍼센트 인코딩을 해제해 비교한다 (%2B → '+')
+        assert!(contains_token(b"csrf_token=a%2Bb", "a+b"));
+        // 키 이름이 다르면(부분 포함이어도) 인정하지 않는다
+        assert!(!contains_token(b"x_csrf_token=abc", "abc"));
+    }
+}

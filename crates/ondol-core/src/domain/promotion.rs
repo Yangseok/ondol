@@ -54,6 +54,48 @@ pub fn should_demote(rule: &Rule, s: &Stats) -> bool {
     !rule.qualifies(s)
 }
 
+/// 다음 목표 규칙 — 현재 rank보다 높은 규칙 중 가장 낮은 단계. 없으면 최고 등급 도달.
+pub fn next_target(rules: &[Rule], current_rank: i64) -> Option<Rule> {
+    rules
+        .iter()
+        .filter(|r| r.target_rank > current_rank)
+        .min_by_key(|r| r.target_rank)
+        .copied()
+}
+
+/// 진행 표시용 조건 종류. 라벨(번역)은 표현 계층의 책임(i18n promo.*, D-093).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionKind {
+    Points,
+    Posts,
+    Comments,
+    Days,
+}
+
+/// 규칙의 한 조건에 대한 진행 현황.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConditionCheck {
+    pub kind: ConditionKind,
+    pub current: i64,
+    pub target: i64,
+    pub met: bool,
+}
+
+/// 규칙 대비 진행 현황 — 0인 조건(미사용)은 빼고, 충족 여부는 "이상"으로 판정.
+pub fn progress_conditions(rule: &Rule, s: &Stats) -> Vec<ConditionCheck> {
+    let mut out = Vec::new();
+    let mut push = |kind: ConditionKind, current: i64, target: i64| {
+        if target > 0 {
+            out.push(ConditionCheck { kind, current, target, met: current >= target });
+        }
+    };
+    push(ConditionKind::Points, s.points, rule.min_points);
+    push(ConditionKind::Posts, s.posts, rule.min_posts);
+    push(ConditionKind::Comments, s.comments, rule.min_comments);
+    push(ConditionKind::Days, s.days, rule.min_days);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +160,31 @@ mod tests {
         let r = rule(5, 1000, 10, 0, 0);
         assert!(should_demote(&r, &Stats { points: 500, posts: 5, comments: 0, days: 0 }));
         assert!(!should_demote(&r, &Stats { points: 1000, posts: 10, comments: 0, days: 0 }));
+    }
+
+    #[test]
+    fn next_target_picks_nearest_higher_rank() {
+        let rules = vec![rule(3, 0, 0, 0, 0), rule(5, 0, 0, 0, 0), rule(8, 0, 0, 0, 0)];
+        assert_eq!(next_target(&rules, 1).map(|r| r.target_rank), Some(3));
+        assert_eq!(next_target(&rules, 3).map(|r| r.target_rank), Some(5));
+        assert_eq!(next_target(&rules, 7).map(|r| r.target_rank), Some(8));
+    }
+
+    #[test]
+    fn next_target_none_when_already_at_top() {
+        let rules = vec![rule(3, 0, 0, 0, 0), rule(5, 0, 0, 0, 0)];
+        assert!(next_target(&rules, 5).is_none());
+        assert!(next_target(&[], 1).is_none());
+    }
+
+    #[test]
+    fn progress_conditions_skip_unused_and_mark_met_at_boundary() {
+        // comments/days 조건이 0(미사용)이면 목록에서 빠진다
+        let r = rule(5, 1000, 10, 0, 0);
+        let s = Stats { points: 1000, posts: 9, comments: 0, days: 0 };
+        let cs = progress_conditions(&r, &s);
+        assert_eq!(cs.len(), 2);
+        assert_eq!(cs[0], ConditionCheck { kind: ConditionKind::Points, current: 1000, target: 1000, met: true });
+        assert_eq!(cs[1], ConditionCheck { kind: ConditionKind::Posts, current: 9, target: 10, met: false });
     }
 }

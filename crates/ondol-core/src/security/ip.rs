@@ -24,6 +24,12 @@ pub fn client_ip(config: &crate::config::Config, peer: IpAddr, headers: &axum::h
     peer
 }
 
+/// CSV 차단/허용 목록(콤마 구분, 공백 허용)에 IP가 **정확히 일치**하는 항목이 있는가.
+/// 부분 일치를 허용하면 "1.2.3.4"가 "1.2.3.45"까지 잡으므로 완전 일치만 인정한다.
+fn ip_in_csv(csv: &str, ip: &str) -> bool {
+    csv.split(',').map(str::trim).filter(|s| !s.is_empty()).any(|entry| entry == ip)
+}
+
 pub async fn ip_guard(
     State(state): State<AppState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -36,12 +42,7 @@ pub async fn ip_guard(
     }
     let ip = client_ip(&state.config, addr.ip(), request.headers()).to_string();
     let snap = state.rules_cache.get(&state.pool).await;
-    let in_list = |csv: &str| {
-        csv.split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .any(|entry| entry == ip)
-    };
+    let in_list = |csv: &str| ip_in_csv(csv, &ip);
 
     if in_list(&snap.1.banned_ips) {
         return (StatusCode::FORBIDDEN, "접근이 차단된 IP입니다.").into_response();
@@ -56,3 +57,22 @@ pub async fn ip_guard(
 }
 
 // ----- 경량 인프로세스 WAF (D-040, 모델 B) -----
+
+#[cfg(test)]
+mod tests {
+    use super::ip_in_csv;
+
+    #[test]
+    fn matches_exact_entry_with_whitespace_tolerance() {
+        assert!(ip_in_csv("1.2.3.4", "1.2.3.4"));
+        assert!(ip_in_csv(" 5.6.7.8 , 1.2.3.4 ", "1.2.3.4"));
+    }
+
+    #[test]
+    fn rejects_partial_match_and_empty_list() {
+        assert!(!ip_in_csv("1.2.3.45", "1.2.3.4"), "부분 일치 금지");
+        assert!(!ip_in_csv("1.2.3.4", "1.2.3.45"));
+        assert!(!ip_in_csv("", "1.2.3.4"));
+        assert!(!ip_in_csv(" , ,", "1.2.3.4"), "빈 항목만 있는 목록은 아무도 차단하지 않는다");
+    }
+}

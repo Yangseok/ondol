@@ -40,6 +40,10 @@
 
 ## 핵심 규칙 (요약 — 상세는 docs/ 참고)
 
+- **TDD (D-035/D-036/D-103)**: 도메인 규칙(불변식·분기·계산)이 2개 이상인 기능은
+  `domain/`·`application/`에 **테스트를 먼저 작성**(가짜 리포지토리, DB 무의존) 후 구현한다.
+  핸들러 직결·미들웨어·워커의 로직도 순수 함수로 분리 가능하면 분리해 단위 테스트를 붙인다.
+  진행 현황과 경계 기준은 `docs/DDD-MIGRATION.md` 참고
 - 단순 CRUD는 SeaORM(`state.db`), 조인/집계/검색은 sqlx(`state.pool`, `$n` 바인딩) — D-003
 - DB는 PostgreSQL만 사용. SQLite 문법(`?`, AUTOINCREMENT 등) 금지 — D-002
 - 시간은 TIMESTAMPTZ(UTC) 저장, 템플릿에서 `timezone="Asia/Seoul"` 표시 — D-006

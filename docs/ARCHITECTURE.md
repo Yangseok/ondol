@@ -266,14 +266,23 @@ cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번�
 자동 테스트 (D-034): `cargo test` — 단위(순수 함수, 코어 모듈 내 `#[cfg(test)]`)와 기능(통합)이 함께 돈다.
 기능 테스트는 **Spring식 구조**다: 공유 컨텍스트 `tests/common/mod.rs`(TestApp 하네스 + 픽스처,
 `@SpringBootTest`+`TestRestTemplate` 격)와 기능별 슬라이스(`tests/auth.rs`·`posts.rs`·`comments.rs`·
-`permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`). 실제 PostgreSQL+HTTP
+`permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`·`workers.rs`). 실제 PostgreSQL+HTTP
 서버를 띄워 전 기능을 end-to-end로 검증한다(DB 없으면 자동 skip). 스키마 부트스트랩은 프로세스당 1회
 (OnceCell, 데드락 방지), 전역 설정을 바꾸는 슬라이스는 바이너리 내 Mutex로 직렬화. 작업을 마칠 때마다
-Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다. **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
+Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
+자산/i18n JSON/마이그레이션 SQL까지다(D-103). **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
+
+테스트 규율 (D-035/D-036/D-103): 도메인 규칙(불변식·분기·계산)이 2개 이상인 기능은 domain/application에
+**테스트 먼저**(가짜 리포지토리, DB 무의존). 미들웨어·워커·서비스의 판단 로직도 순수 함수로 분리 가능하면
+분리해 단위 테스트한다(예: `merge_member::check_preconditions`, `promotion::next_target`,
+`csrf::contains_token`, `book/compile::render_*`). 판단이 SQL에 있는 워커(maintenance/file_jobs)는
+통합 슬라이스(`tests/workers.rs`)가 커버한다. CI는 clippy·전체 테스트에 더해 **라인 커버리지 하한**
+(`cargo llvm-cov --fail-under-lines`, 래칫 방식)과 E2E 잡을 게이트로 둔다.
 
 브라우저 관점 E2E (D-067): `e2e/`의 **Playwright** 스위트가 실제 렌더 화면 + 폼 제출 + JS(에디터·AI 모달)까지 포함해
-사용자 액션(등록·작성·수정·삭제)을 끝까지 검증한다(59 테스트). cargo 통합 테스트와 상보적이며, 멀티파트 CSRF 같은
+사용자 액션(등록·작성·수정·삭제)을 끝까지 검증한다(126 테스트). cargo 통합 테스트와 상보적이며, 멀티파트 CSRF 같은
 렌더/실폼 경로 버그를 잡는다. 실행은 `cd e2e && npm test`(서버 자동 기동) — 자세한 건 `e2e/README.md`.
+CI에서도 매 push/PR마다 돈다(D-103) — IMAP 의존 테스트는 IMAP_* 미설정 시 자체 skip.
 
 수동 스모크 테스트는 curl로도 가능: 로그인(쿠키 jar) → 멀티파트 글쓰기(`--form-string` + `-F files=@`) →
 대댓글(parent_id) → 알림 배지/이동 → 포인트 → 관리자 페이지들 → 권한 차단 순.
