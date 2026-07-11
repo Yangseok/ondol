@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="rsv.wait_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<div style="max-width:520px;margin:40px auto;text-align:center">
+  <h1 style="font-size:20px">{{ t(key="rsv.wait_title", lang=lang) }}</h1>
+  <p class="muted">{{ slot.title }}</p>
+
+  <div style="font-size:48px;font-weight:800;margin:10px 0" id="rsv-ahead">{% if pos %}{{ pos.ahead }}{% else %}0{% endif %}</div>
+  <p class="muted">
+    {{ t(key="rsv.wait_ahead", lang=lang) }} ·
+    {{ t(key="rsv.wait_total", lang=lang) }} <b id="rsv-total">{% if pos %}{{ pos.total }}{% else %}0{% endif %}</b>
+  </p>
+  <p class="muted" id="rsv-eta"></p>
+  <p class="empty" style="margin-top:18px">{{ t(key="rsv.wait_note", lang=lang) }}</p>
+</div>
+
+<script>
+(function () {
+  // 대기 현황 폴링 — 입장되면 본 화면으로 (ZRANK/ZCARD → JSON)
+  async function poll() {
+    try {
+      const r = await fetch('/reserve/{{ slot.id }}/queue', { headers: { 'Accept': 'application/json' } });
+      if (!r.ok) return;
+      const s = await r.json();
+      if (s.admitted) { location.href = '/reserve/{{ slot.id }}'; return; }
+      document.getElementById('rsv-ahead').textContent = s.ahead.toLocaleString();
+      document.getElementById('rsv-total').textContent = s.total.toLocaleString();
+      if (s.eta_secs !== null && s.eta_secs !== undefined) {
+        const m = Math.floor(s.eta_secs / 60), sec = s.eta_secs % 60;
+        document.getElementById('rsv-eta').textContent =
+          '{{ t(key="rsv.wait_eta", lang=lang) }} ' + (m > 0 ? m + ':' + String(sec).padStart(2, '0') : sec + 's');
+      }
+    } catch (_) { /* 네트워크 일시 오류는 다음 폴링이 흡수 */ }
+  }
+  poll();
+  setInterval(poll, 3000);
+})();
+</script>
+{% endblock content %}

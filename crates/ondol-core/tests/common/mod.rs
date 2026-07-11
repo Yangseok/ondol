@@ -167,6 +167,13 @@ impl TestApp {
             slow_request_ms: 500,
             turnstile_site_key: String::new(),
             turnstile_secret_key: String::new(),
+            // 통합 테스트는 InMemory 예약 스토어 — Redis 스토어는 tests/reservations.rs가
+            // TEST_REDIS_URL 설정 시에만 별도로 검증한다 (DB skip 관례와 동일)
+            redis_url: String::new(),
+            reserve_hold_ttl_secs: 120,
+            reserve_admit_per_sec: 50,
+            reserve_admission_ttl_secs: 600,
+            reserve_max_holds_per_user: 4,
         };
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");
@@ -185,6 +192,7 @@ impl TestApp {
             http: ondol_core::shared_http_client(),
             ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
+            reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
         };
 
         // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.

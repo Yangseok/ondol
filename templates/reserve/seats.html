@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ slot.title }} — {{ t(key="rsv.seats_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ slot.title }}</h1>
+<p class="muted">
+  {% if slot.starts_at %}{{ slot.starts_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}
+  {% if slot.venue %} · {{ slot.venue }}{% endif %}
+  {% if slot.price > 0 %} · {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
+</p>
+<p class="empty" id="rsv-msg" style="display:none"></p>
+
+<div style="display:flex;gap:20px;flex-wrap:wrap">
+  <div style="flex:2;min-width:300px">
+    <div style="background:#222;color:#ddd;text-align:center;border-radius:6px;padding:6px;letter-spacing:.3em;font-size:12px;margin-bottom:12px">{{ t(key="rsv.stage", lang=lang) }}</div>
+    <div id="rsv-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(34px,1fr));gap:6px;max-width:560px"></div>
+    <p class="muted" style="font-size:12px;margin-top:10px">
+      <span class="rsv-lg" data-c="#e8f0fe"></span> {{ t(key="rsv.legend_free", lang=lang) }}
+      <span class="rsv-lg" data-c="#4f46e5"></span> {{ t(key="rsv.legend_mine", lang=lang) }}
+      <span class="rsv-lg" data-c="#fde68a"></span> {{ t(key="rsv.legend_held", lang=lang) }}
+      <span class="rsv-lg" data-c="#e5e7eb"></span> {{ t(key="rsv.legend_booked", lang=lang) }}
+    </p>
+  </div>
+  <div style="flex:1;min-width:240px">
+    <div style="border:1.5px solid #fcd34d;background:#fffbeb;border-radius:8px;padding:12px;text-align:center">
+      <div style="font-size:12px">{{ t(key="rsv.hold_ttl_label", lang=lang) }}</div>
+      <div id="rsv-timer" style="font-size:24px;font-weight:800;font-variant-numeric:tabular-nums">--:--</div>
+      <div style="font-size:11px" class="muted">{{ t(key="rsv.hold_ttl_note", lang=lang) }}</div>
+    </div>
+    <h3 style="margin-top:14px">{{ t(key="rsv.selected", lang=lang) }} <span class="muted" style="font-size:12px">({{ t(key="rsv.max_holds", lang=lang) }} {{ max_holds }})</span></h3>
+    <ul id="rsv-picked" style="list-style:none;margin:0;padding:0"></ul>
+    <form method="post" action="/reserve/{{ slot.id }}/checkout" id="rsv-checkout">
+      {% include "partials/csrf.html" %}
+      <div id="rsv-hidden"></div>
+      <button type="submit" class="btn btn-primary btn-block" style="margin-top:10px" disabled id="rsv-go">
+        {{ t(key="rsv.checkout_btn", lang=lang) }}
+      </button>
+    </form>
+  </div>
+</div>
+
+<style>
+  .rsv-lg{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #ccc;margin:0 3px 0 10px;vertical-align:-2px}
+  .rsv-seat{aspect-ratio:1;border-radius:6px;border:1px solid #93b4f5;background:#e8f0fe;cursor:pointer;font-size:9px;color:#456;display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .rsv-seat.held{background:#fde68a;border-color:#f59e0b;cursor:not-allowed;color:#92400e}
+  .rsv-seat.booked{background:#e5e7eb;border-color:#d1d5db;cursor:not-allowed;color:#9ca3af}
+  .rsv-seat.mine{background:#4f46e5;border-color:#4f46e5;color:#fff;font-weight:700}
+</style>
+
+<script>
+(function () {
+  // 좌석맵 (D-104): 클릭 = 서버 SET NX 승부. 성공한 1명만 mine이 된다.
+  const csrf = document.querySelector('#rsv-checkout input[name="csrf_token"]').value;
+  const grid = document.getElementById('rsv-grid');
+  const seats = {{ seats | json_encode() | safe }};   // [(seat_no, "free|mine|held|booked")]
+  const holdTtl = {{ hold_ttl }};
+  let deadline = null;
+
+  function fmt(s) { return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); }
+  setInterval(() => {
+    const el = document.getElementById('rsv-timer');
+    if (!deadline) { el.textContent = '--:--'; return; }
+    const left = Math.max(0, Math.floor((deadline - Date.now()) / 1000));
+    el.textContent = fmt(left);
+    if (left === 0) { deadline = null; refresh(); }
+  }, 1000);
+
+  function renderPicked() {
+    const mine = [...grid.querySelectorAll('.rsv-seat.mine')].map(e => e.dataset.seat);
+    document.getElementById('rsv-picked').innerHTML =
+      mine.map(s => `<li style="padding:4px 0;border-bottom:1px dashed #ddd">${s}</li>`).join('');
+    document.getElementById('rsv-hidden').innerHTML =
+      mine.map(s => `<input type="hidden" name="seats" value="${s}">`).join('');
+    document.getElementById('rsv-go').disabled = mine.length === 0;
+    if (mine.length === 0) deadline = null;
+  }
+
+  function paint(list) {
+    grid.innerHTML = '';
+    for (const [no, view] of list) {
+      const d = document.createElement('div');
+      d.className = 'rsv-seat' + (view === 'free' ? '' : ' ' + view);
+      d.dataset.seat = no;
+      d.textContent = no.split('-').pop();
+      d.title = no;
+      d.addEventListener('click', () => onClick(d, no));
+      grid.appendChild(d);
+    }
+    renderPicked();
+  }
+
+  function toast(msg) {
+    const el = document.getElementById('rsv-msg');
+    el.textContent = msg;
+    el.style.display = 'block';
+    setTimeout(() => { el.style.display = 'none'; }, 4000);
+  }
+
+  async function post(url, seat) {
+    const body = new URLSearchParams({ seat, csrf_token: csrf });
+    const r = await fetch(url, { method: 'POST', body });
+    return r.ok ? r.json() : { ok: false };
+  }
+
+  async function onClick(el, no) {
+    if (el.classList.contains('booked') || el.classList.contains('held')) return;
+    if (el.classList.contains('mine')) {
+      const res = await post('/reserve/{{ slot.id }}/release', no);
+      if (res.ok) { el.classList.remove('mine'); renderPicked(); }
+      return;
+    }
+    const res = await post('/reserve/{{ slot.id }}/hold', no);
+    if (res.ok) {
+      el.classList.add('mine');
+      deadline = Date.now() + holdTtl * 1000;   // 새 선점 기준으로 타이머 갱신
+      renderPicked();
+    } else {
+      if (res.message) toast(res.message);
+      refresh();
+    }
+  }
+
+  async function refresh() {
+    try {
+      const r = await fetch('/reserve/{{ slot.id }}/seats');
+      if (r.ok) paint(await r.json());
+    } catch (_) { /* 다음 주기 */ }
+  }
+
+  paint(seats);
+  setInterval(refresh, 5000);   // 타인 선점/판매 반영
+})();
+</script>
+{% endblock content %}

@@ -1,0 +1,443 @@
+//! 유스케이스: 예약·예매 (D-104) — 대기열 게이트·선점·확정·취소 오케스트레이션.
+//!
+//! 원자적 승부(선점/재고)는 `state.reserve`(ReservationStore 포트)가, 순수 판정(판매 창·
+//! 상한·좌석 표시)은 `domain::reservation`이 담당한다. 여기는 그 둘과 PG 원장(bookings)을
+//! 잇는 조율만 한다 — merge/promote와 같은 AppState 직결 서비스(경계 확정 문서 참고).
+//! 인프라 오류는 `Err`(→500), 도메인 거부는 `Ok(Err(..))`.
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use crate::domain::reservation as dom;
+use crate::error::Result;
+use crate::reserve::{HoldOutcome, QueuePos, StockOutcome};
+use crate::AppState;
+
+/// 회차(판매 단위) 스냅샷.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Slot {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub venue: String,
+    pub starts_at: Option<DateTime<Utc>>,
+    pub open_at: DateTime<Utc>,
+    pub close_at: Option<DateTime<Utc>>,
+    pub capacity: Option<i64>,
+    pub price: i64,
+    pub queue_enabled: bool,
+    pub is_active: bool,
+}
+
+impl Slot {
+    pub fn is_seated(&self) -> bool {
+        self.capacity.is_none()
+    }
+    pub fn status(&self, now: DateTime<Utc>) -> dom::SaleStatus {
+        dom::sale_status(now, self.open_at, self.close_at, self.is_active)
+    }
+}
+
+/// 목록 표시용 — 잔여/판매 집계를 곁들인 회차.
+#[derive(Debug, Serialize)]
+pub struct SlotCard {
+    #[serde(flatten)]
+    pub slot: Slot,
+    /// 정원형: 잔여 수량 / 지정석형: 남은 좌석 수
+    pub remaining: i64,
+    pub total: i64,
+    /// "open" | "upcoming" | "closed" | "soldout" — 템플릿 배지 분기용
+    pub state: &'static str,
+}
+
+pub async fn slot(state: &AppState, id: i64) -> Result<Option<Slot>> {
+    Ok(sqlx::query_as("SELECT * FROM reservation_slots WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?)
+}
+
+/// 공개 목록 — 활성 회차 전부(마감 포함: 매진/마감 표시도 정보다).
+pub async fn list_slots(state: &AppState) -> Result<Vec<SlotCard>> {
+    let slots: Vec<Slot> = sqlx::query_as(
+        "SELECT * FROM reservation_slots WHERE is_active ORDER BY open_at DESC, id DESC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let now = Utc::now();
+    let mut cards = Vec::with_capacity(slots.len());
+    for s in slots {
+        let (remaining, total) = availability(state, &s).await?;
+        let st = match s.status(now) {
+            dom::SaleStatus::Upcoming => "upcoming",
+            dom::SaleStatus::Closed => "closed",
+            dom::SaleStatus::Open if remaining <= 0 => "soldout",
+            dom::SaleStatus::Open => "open",
+        };
+        cards.push(SlotCard { slot: s, remaining, total, state: st });
+    }
+    Ok(cards)
+}
+
+/// (잔여, 총량) — 지정석형은 좌석 수 대비 확정 예매 수, 정원형은 capacity 대비 확정 수량 합.
+pub async fn availability(state: &AppState, slot: &Slot) -> Result<(i64, i64)> {
+    if let Some(cap) = slot.capacity {
+        let (sold,): (i64,) = sqlx::query_as(
+            "SELECT COALESCE(SUM(qty), 0)::BIGINT FROM bookings
+             WHERE slot_id = $1 AND status = 'confirmed'",
+        )
+        .bind(slot.id)
+        .fetch_one(&state.pool)
+        .await?;
+        Ok(((cap - sold).max(0), cap))
+    } else {
+        let (total,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM reservation_seats WHERE slot_id = $1")
+                .bind(slot.id)
+                .fetch_one(&state.pool)
+                .await?;
+        let (sold,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM bookings WHERE slot_id = $1 AND status = 'confirmed'",
+        )
+        .bind(slot.id)
+        .fetch_one(&state.pool)
+        .await?;
+        Ok(((total - sold).max(0), total))
+    }
+}
+
+/// 대기열/입장권의 사용자 키 — 1인 1자리(재진입 순번 유지)가 되도록 user id 그대로 쓴다.
+pub fn user_key(user_id: i64) -> String {
+    user_id.to_string()
+}
+
+/// 예매 진입 게이트 판정 결과.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Gate {
+    /// 입장 — 좌석/수량 화면으로
+    Enter,
+    /// 대기열로 — 방금 진입했거나 이미 대기 중
+    Wait,
+}
+
+/// 진입 게이트: 대기열 미운영 슬롯은 바로 입장, 운영 슬롯은 입장권이 있어야 입장.
+/// 입장권이 없으면 대기열에 넣는다(이미 있으면 NX라 순번 유지) — 멱등이라 GET에서 호출해도 안전.
+pub async fn gate(state: &AppState, slot: &Slot, user_id: i64) -> Result<Gate> {
+    if !slot.queue_enabled {
+        return Ok(Gate::Enter);
+    }
+    let key = user_key(user_id);
+    if state.reserve.is_admitted(slot.id, &key).await? {
+        return Ok(Gate::Enter);
+    }
+    state.reserve.enter_queue(slot.id, &key).await?;
+    Ok(Gate::Wait)
+}
+
+/// 대기 현황 — 입장됐으면 Ok(None) (프런트는 새로고침해 입장).
+pub async fn queue_status(state: &AppState, slot: &Slot, user_id: i64) -> Result<Option<QueuePos>> {
+    let key = user_key(user_id);
+    if state.reserve.is_admitted(slot.id, &key).await? {
+        return Ok(None);
+    }
+    // 대기열에 없으면(이탈/유실) 다시 세운다 — 폴링이 곧 heartbeat
+    match state.reserve.queue_position(slot.id, &key).await? {
+        Some(p) => Ok(Some(p)),
+        None => {
+            state.reserve.enter_queue(slot.id, &key).await?;
+            Ok(state.reserve.queue_position(slot.id, &key).await?)
+        }
+    }
+}
+
+/// 선점 거부 사유 — 표현 층이 i18n 키로 변환한다.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HoldError {
+    Closed,
+    NotAdmitted,
+    UnknownSeat,
+    AlreadyBooked,
+    Taken,
+    CapExceeded,
+}
+
+/// 좌석 선점 시도 — 판매 창·입장권·좌석 실재·기판매를 거른 뒤 스토어의 원자 승부로.
+pub async fn try_hold(
+    state: &AppState,
+    slot: &Slot,
+    seat: &str,
+    user_id: i64,
+) -> Result<std::result::Result<(), HoldError>> {
+    if slot.status(Utc::now()) != dom::SaleStatus::Open {
+        return Ok(Err(HoldError::Closed));
+    }
+    let key = user_key(user_id);
+    if slot.queue_enabled && !state.reserve.is_admitted(slot.id, &key).await? {
+        return Ok(Err(HoldError::NotAdmitted));
+    }
+    let exists: Option<(String,)> = sqlx::query_as(
+        "SELECT seat_no FROM reservation_seats WHERE slot_id = $1 AND seat_no = $2",
+    )
+    .bind(slot.id)
+    .bind(seat)
+    .fetch_optional(&state.pool)
+    .await?;
+    if exists.is_none() {
+        return Ok(Err(HoldError::UnknownSeat));
+    }
+    let booked: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM bookings WHERE slot_id = $1 AND seat_no = $2 AND status = 'confirmed'",
+    )
+    .bind(slot.id)
+    .bind(seat)
+    .fetch_optional(&state.pool)
+    .await?;
+    if booked.is_some() {
+        return Ok(Err(HoldError::AlreadyBooked));
+    }
+    let out = state
+        .reserve
+        .hold_seat(
+            slot.id,
+            seat,
+            &key,
+            state.config.reserve_hold_ttl_secs,
+            state.config.reserve_max_holds_per_user,
+        )
+        .await?;
+    Ok(match out {
+        HoldOutcome::Acquired => Ok(()),
+        HoldOutcome::Taken => Err(HoldError::Taken),
+        HoldOutcome::CapExceeded => Err(HoldError::CapExceeded),
+    })
+}
+
+/// 선점 해제 (본인 것만) — 좌석 선택 취소 버튼.
+pub async fn release(state: &AppState, slot_id: i64, seat: &str, user_id: i64) -> Result<bool> {
+    Ok(state.reserve.release_hold(slot_id, seat, &user_key(user_id)).await?)
+}
+
+/// 좌석맵 렌더 데이터 — (seat_no, 상태). 좌석은 행 정렬로 반환.
+pub async fn seat_map(
+    state: &AppState,
+    slot: &Slot,
+    user_id: i64,
+) -> Result<Vec<(String, dom::SeatView)>> {
+    let seats: Vec<(String,)> = sqlx::query_as(
+        "SELECT seat_no FROM reservation_seats WHERE slot_id = $1 ORDER BY seat_no",
+    )
+    .bind(slot.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let booked: Vec<(String,)> = sqlx::query_as(
+        "SELECT seat_no FROM bookings WHERE slot_id = $1 AND seat_no IS NOT NULL AND status = 'confirmed'",
+    )
+    .bind(slot.id)
+    .fetch_all(&state.pool)
+    .await?;
+    let booked: std::collections::HashSet<String> = booked.into_iter().map(|(s,)| s).collect();
+    let held: std::collections::HashMap<String, String> =
+        state.reserve.held_seats(slot.id).await?.into_iter().collect();
+    let me = user_key(user_id);
+    Ok(seats
+        .into_iter()
+        .map(|(no,)| {
+            let view = dom::seat_view(booked.contains(&no), held.get(&no).map(String::as_str), &me);
+            (no, view)
+        })
+        .collect())
+}
+
+/// 확정 거부 사유.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfirmError {
+    Closed,
+    Empty,
+    /// 선점이 만료됐거나 내 것이 아님 — 해당 좌석부터 다시
+    HoldExpired(String),
+    /// PG UNIQUE 최종 방어에 걸림(비정상 경로) — 해당 좌석 재선택 안내
+    Conflict(String),
+}
+
+/// 지정석 확정 — hold_confirm(Lua/InMemory)으로 소유·유효를 원자 검증한 뒤 원장에 기록.
+/// 전 좌석이 한 트랜잭션: 하나라도 실패하면 아무것도 예매되지 않는다.
+/// 결제(D-092 PaymentGateway) 연동 시 이 함수 앞에 결제 승인 단계가 끼어든다 — 현재는 즉시 확정.
+pub async fn confirm_seats(
+    state: &AppState,
+    slot: &Slot,
+    seats: &[String],
+    user_id: i64,
+) -> Result<std::result::Result<Vec<String>, ConfirmError>> {
+    if slot.status(Utc::now()) != dom::SaleStatus::Open {
+        return Ok(Err(ConfirmError::Closed));
+    }
+    let mut uniq: Vec<String> = seats.to_vec();
+    uniq.sort();
+    uniq.dedup();
+    if uniq.is_empty() {
+        return Ok(Err(ConfirmError::Empty));
+    }
+    let key = user_key(user_id);
+    // 1) 전 좌석 소유·유효 검증 + PG 기록 동안 만료되지 않게 유예 연장
+    for seat in &uniq {
+        if !state.reserve.confirm_hold(slot.id, seat, &key, 60).await? {
+            return Ok(Err(ConfirmError::HoldExpired(seat.clone())));
+        }
+    }
+    // 2) 원장 기록 — UNIQUE (slot,seat) WHERE confirmed 가 최종 방어선
+    let mut tx = state.pool.begin().await?;
+    let mut nos = Vec::with_capacity(uniq.len());
+    for seat in &uniq {
+        let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
+        let inserted = sqlx::query(
+            "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no) VALUES ($1, $2, 1, $3, $4)",
+        )
+        .bind(slot.id)
+        .bind(seat)
+        .bind(user_id)
+        .bind(&no)
+        .execute(&mut *tx)
+        .await;
+        match inserted {
+            Ok(_) => nos.push(no),
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+                tx.rollback().await?;
+                return Ok(Err(ConfirmError::Conflict(seat.clone())));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    tx.commit().await?;
+    // 3) 선점 정리 + 알림 — 확정 뒤의 best-effort (실패해도 예매는 성립, 로그만 D-101)
+    for seat in &uniq {
+        if let Err(e) = state.reserve.release_hold(slot.id, seat, &key).await {
+            tracing::warn!("[reserve] 확정 후 선점 해제 실패({seat}) — TTL이 정리: {e}");
+        }
+    }
+    notify(state, user_id, &format!("nt.rsv_confirmed\u{1f}{}", slot.title)).await;
+    Ok(Ok(nos))
+}
+
+/// 정원형 신청 거부 사유.
+#[derive(Debug, PartialEq, Eq)]
+pub enum QtyError {
+    Closed,
+    BadQty,
+    SoldOut,
+}
+
+/// 정원형(수량) 예매 — stock_decr(원자)로 정원을 지키고 원장에 기록.
+pub async fn book_qty(
+    state: &AppState,
+    slot: &Slot,
+    qty: i64,
+    user_id: i64,
+) -> Result<std::result::Result<String, QtyError>> {
+    let Some(capacity) = slot.capacity else {
+        return Ok(Err(QtyError::BadQty)); // 지정석 슬롯에 수량 신청
+    };
+    if slot.status(Utc::now()) != dom::SaleStatus::Open {
+        return Ok(Err(QtyError::Closed));
+    }
+    if qty < 1 || qty > state.config.reserve_max_holds_per_user as i64 {
+        return Ok(Err(QtyError::BadQty));
+    }
+    // 재고 카운터 시드(최초 1회) — 확정 판매분을 뺀 잔여로. 이후는 카운터가 진실을 앞서간다.
+    let (remaining, _) = availability(state, slot).await?;
+    state.reserve.ensure_stock(slot.id, remaining).await?;
+    match state.reserve.decr_stock(slot.id, qty).await? {
+        StockOutcome::SoldOut => return Ok(Err(QtyError::SoldOut)),
+        StockOutcome::Decremented(_) => {}
+    }
+    let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
+    let inserted = sqlx::query(
+        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no) VALUES ($1, NULL, $2, $3, $4)",
+    )
+    .bind(slot.id)
+    .bind(qty)
+    .bind(user_id)
+    .bind(&no)
+    .execute(&state.pool)
+    .await;
+    if let Err(e) = inserted {
+        // 원장 기록 실패 → 차감분 복원(보상) 후 오류 전파 — 재고가 증발하면 안 된다
+        if let Err(re) = state.reserve.restore_stock(slot.id, qty, capacity).await {
+            tracing::error!("[reserve] 기록 실패 후 재고 복원도 실패(slot {}): {re} — 대사 워커가 보정", slot.id);
+        }
+        return Err(e.into());
+    }
+    notify(state, user_id, &format!("nt.rsv_confirmed\u{1f}{}", slot.title)).await;
+    Ok(Ok(no))
+}
+
+/// 내 예매 목록 행.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct MyBooking {
+    pub id: i64,
+    pub booking_no: String,
+    pub slot_id: i64,
+    pub title: String,
+    pub starts_at: Option<DateTime<Utc>>,
+    pub seat_no: Option<String>,
+    pub qty: i64,
+    pub price: i64,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn my_bookings(state: &AppState, user_id: i64) -> Result<Vec<MyBooking>> {
+    Ok(sqlx::query_as(
+        "SELECT b.id, b.booking_no, b.slot_id, s.title, s.starts_at, b.seat_no, b.qty,
+                s.price, b.status, b.created_at
+         FROM bookings b JOIN reservation_slots s ON s.id = b.slot_id
+         WHERE b.user_id = $1 ORDER BY b.id DESC",
+    )
+    .bind(user_id)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
+/// 예매 취소 (본인 것, confirmed만) — 정원형은 재고 복원. 좌석형은 부분 유니크가
+/// canceled를 제외하므로 취소 즉시 그 좌석이 재판매 가능해진다.
+pub async fn cancel(state: &AppState, booking_id: i64, user_id: i64) -> Result<bool> {
+    let row: Option<(i64, Option<String>, i64)> = sqlx::query_as(
+        "UPDATE bookings SET status = 'canceled', canceled_at = now()
+         WHERE id = $1 AND user_id = $2 AND status = 'confirmed'
+         RETURNING slot_id, seat_no, qty",
+    )
+    .bind(booking_id)
+    .bind(user_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((slot_id, seat_no, qty)) = row else {
+        return Ok(false);
+    };
+    if seat_no.is_none() {
+        // 정원형: 카운터가 시드돼 있으면 복원 (시드 전이면 availability가 이미 반영)
+        let cap: Option<(Option<i64>,)> =
+            sqlx::query_as("SELECT capacity FROM reservation_slots WHERE id = $1")
+                .bind(slot_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if let Some((Some(capacity),)) = cap {
+            if state.reserve.remaining(slot_id).await?.is_some() {
+                state.reserve.restore_stock(slot_id, qty, capacity).await?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// 알림 발행 — best-effort (실패는 로그만, 예매 성립과 무관. D-101)
+async fn notify(state: &AppState, user_id: i64, message: &str) {
+    if let Err(e) = sqlx::query(
+        "INSERT INTO notifications (user_id, message, post_id, is_read) VALUES ($1, $2, NULL, false)",
+    )
+    .bind(user_id)
+    .bind(message)
+    .execute(&state.pool)
+    .await
+    {
+        tracing::warn!("[reserve] 예매 확정 알림 기록 실패: {e}");
+    }
+}

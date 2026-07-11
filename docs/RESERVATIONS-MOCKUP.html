@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>예약·예매 시스템 — UI 목업 (D-104)</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --surface:#fff; --ink:#1f2430; --muted:#6b7280; --line:#e5e7eb;
+    --accent:#4f46e5; --accent-soft:#eef2ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+    --seat-free:#e8f0fe; --seat-free-bd:#93b4f5; --seat-held:#fde68a; --seat-mine:#4f46e5;
+    --seat-booked:#e5e7eb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+       background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55}
+  .app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+  .side{background:#0f172a;color:#cbd5e1;padding:18px 14px;position:sticky;top:0;height:100vh;overflow:auto}
+  .brand{color:#fff;font-weight:700;font-size:15px}
+  .brand small{display:block;color:#94a3b8;font-weight:400;font-size:11px;margin-top:3px}
+  .nav{list-style:none;margin:14px 0 0;padding:0}
+  .nav li{padding:8px 10px;border-radius:7px;cursor:pointer;display:flex;gap:8px;align-items:center;font-size:13px}
+  .nav li:hover{background:#1e293b}
+  .nav li.active{background:var(--accent);color:#fff}
+  .nav .ph{font-size:10px;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin:14px 0 4px 8px}
+  .flow{background:#1e293b;border-radius:8px;padding:10px;margin-top:16px;font-size:11px;color:#94a3b8;line-height:1.8}
+  .flow b{color:#e2e8f0}
+  .main{padding:24px 30px;max-width:1040px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 18px;font-size:13px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .card h3{margin:0 0 10px;font-size:14px}
+  .row{display:flex;gap:14px;flex-wrap:wrap}
+  .col{flex:1;min-width:230px}
+  .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:8px;
+       padding:8px 14px;font:inherit;cursor:pointer;font-size:13px}
+  .btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .btn.big{padding:11px 22px;font-size:15px;font-weight:600}
+  .btn.sm{padding:4px 9px;font-size:12px}
+  .btn[disabled]{opacity:.45;cursor:not-allowed}
+  .badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}
+  .b-open{background:#dcfce7;color:#166534}.b-soon{background:#dbeafe;color:#1e40af}
+  .b-sold{background:#f1f5f9;color:#64748b}.b-queue{background:#fef3c7;color:#92400e}
+  .screen{display:none}.screen.active{display:block}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600;font-size:12px}
+  .muted{color:var(--muted)}
+  .note{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;font-size:12px;color:#92400e}
+  .mock-tag{position:fixed;right:10px;bottom:10px;background:#111827;color:#fff;font-size:11px;padding:5px 10px;border-radius:6px;opacity:.85}
+  input.t,select.t{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+
+  /* ── 회차 카드 ── */
+  .slotcard{border:1px solid var(--line);border-radius:10px;padding:14px;flex:1;min-width:260px;background:#fff}
+  .slotcard h4{margin:0 0 4px;font-size:15px}
+  .slotcard .when{font-size:12px;color:var(--muted);margin-bottom:8px}
+  .slotcard .foot{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+
+  /* ── 대기실 ── */
+  .waiting{max-width:520px;margin:40px auto;text-align:center}
+  .waiting .big-num{font-size:52px;font-weight:800;color:var(--accent);letter-spacing:-1px;margin:6px 0 0}
+  .waiting .of{font-size:13px;color:var(--muted);margin-bottom:18px}
+  .pgr{height:10px;background:#eef2ff;border-radius:99px;overflow:hidden;margin:14px 0}
+  .pgr > i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#818cf8)}
+  .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;
+         animation:pu 1.4s infinite}
+  @keyframes pu{0%,100%{opacity:1}50%{opacity:.3}}
+
+  /* ── 좌석맵 ── */
+  .stage{background:#0f172a;color:#cbd5e1;text-align:center;border-radius:8px;padding:7px;font-size:12px;
+         letter-spacing:.3em;margin-bottom:16px}
+  .seatgrid{display:grid;grid-template-columns:26px repeat(12,1fr);gap:6px;max-width:560px;margin:0 auto}
+  .seatgrid .rowl{font-size:11px;color:var(--muted);display:flex;align-items:center;justify-content:center}
+  .seat{aspect-ratio:1;border-radius:6px;background:var(--seat-free);border:1px solid var(--seat-free-bd);
+        cursor:pointer;font-size:0;position:relative}
+  .seat:hover{transform:scale(1.15);z-index:1}
+  .seat.held{background:var(--seat-held);border-color:#f59e0b;cursor:not-allowed}
+  .seat.booked{background:var(--seat-booked);border-color:#d1d5db;cursor:not-allowed}
+  .seat.mine{background:var(--seat-mine);border-color:var(--seat-mine);box-shadow:0 0 0 3px var(--accent-soft)}
+  .legend{display:flex;gap:16px;justify-content:center;margin:14px 0 0;font-size:12px;color:var(--muted)}
+  .legend i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:5px;vertical-align:-2px;border:1px solid var(--line)}
+  .timer{font-variant-numeric:tabular-nums;font-weight:800;font-size:26px;color:var(--warn)}
+  .holdbox{border:1.5px solid #fcd34d;background:#fffbeb;border-radius:10px;padding:14px;text-align:center}
+
+  /* ── 수량형 ── */
+  .stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .stepper button{border:0;background:#f8fafc;width:36px;height:36px;font-size:17px;cursor:pointer}
+  .stepper span{width:52px;text-align:center;font-weight:700;font-size:15px}
+  .stockbar{height:8px;background:#f1f5f9;border-radius:99px;overflow:hidden;margin-top:6px}
+  .stockbar > i{display:block;height:100%;background:var(--ok)}
+
+  /* ── 관리자 지표 ── */
+  .kpi{flex:1;min-width:150px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .kpi .v{font-size:22px;font-weight:800;margin-top:2px}
+  .kpi .d{font-size:11px;color:var(--muted)}
+  .kpi.hot .v{color:var(--accent)}
+  .spark{height:26px;display:flex;align-items:flex-end;gap:2px;margin-top:6px}
+  .spark i{flex:1;background:#c7d2fe;border-radius:2px 2px 0 0}
+  .toggle{position:relative;width:34px;height:19px;background:#cbd5e1;border-radius:99px;display:inline-block;vertical-align:middle;cursor:pointer}
+  .toggle.on{background:var(--ok)}
+  .toggle::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:.15s}
+  .toggle.on::after{left:17px}
+  .ok-ic{color:var(--ok)} .warn-ic{color:var(--warn)}
+  .done-check{width:64px;height:64px;border-radius:50%;background:#dcfce7;color:var(--ok);font-size:32px;
+              display:flex;align-items:center;justify-content:center;margin:0 auto 14px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">Ondol 예약·예매<small>UI 목업 — D-104 · 파생 사이트는 이 화면의 디자인만 교체</small></div>
+    <ul class="nav" id="nav">
+      <li class="ph">사용자 화면</li>
+      <li data-s="s-list" class="active">🎫 회차 목록</li>
+      <li data-s="s-queue">⏳ 대기실 (R3)</li>
+      <li data-s="s-seats">💺 좌석 선택 (지정석)</li>
+      <li data-s="s-qty">🎟️ 수량 선택 (정원형)</li>
+      <li data-s="s-done">✅ 결제·완료</li>
+      <li class="ph">관리자</li>
+      <li data-s="s-admin">📊 회차 관리 + 실시간 지표</li>
+    </ul>
+    <div class="flow">
+      <b>흐름</b><br>
+      목록 → (대기실) → 좌석/수량 선택<br>
+      → <b>선점 2분</b> → 결제(D-092) → 확정<br><br>
+      선점은 Redis SET NX·TTL,<br>대기 순번은 ZRANK가 담당
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <!-- ═══ 1. 회차 목록 ═══ -->
+    <section class="screen active" id="s-list">
+      <h1>공연·행사 예매</h1>
+      <p class="sub">reservation_slots 목록 — 판매 상태별 진입 동작이 다르다. (파생 예: 수강신청이면 "강좌 목록")</p>
+      <div class="row">
+        <div class="slotcard">
+          <h4>온돌 콘서트 — 1회차</h4>
+          <div class="when">2026-08-01 (토) 19:00 · 올림픽홀</div>
+          <span class="badge b-open">판매중</span> <span class="badge b-queue">대기열 운영</span>
+          <div class="foot">
+            <span class="muted" style="font-size:12px">잔여 214 / 1,200석</span>
+            <button class="btn primary" onclick="go('s-queue')">예매하기</button>
+          </div>
+        </div>
+        <div class="slotcard">
+          <h4>온돌 콘서트 — 2회차</h4>
+          <div class="when">2026-08-02 (일) 17:00 · 올림픽홀</div>
+          <span class="badge b-soon">오픈 예정</span>
+          <div class="foot">
+            <span class="muted" style="font-size:12px">7/20 (월) 20:00 오픈</span>
+            <button class="btn" disabled>오픈 알림 받기</button>
+          </div>
+        </div>
+        <div class="slotcard">
+          <h4>여름 특강 — Rust 백엔드 입문</h4>
+          <div class="when">2026-08-10 ~ 08-28 · 정원 40명</div>
+          <span class="badge b-open">접수중</span>
+          <div class="foot">
+            <span class="muted" style="font-size:12px">잔여 7 / 40</span>
+            <button class="btn primary" onclick="go('s-qty')">신청하기</button>
+          </div>
+        </div>
+        <div class="slotcard">
+          <h4>온돌 팬미팅</h4>
+          <div class="when">2026-07-19 (일) 14:00</div>
+          <span class="badge b-sold">매진</span>
+          <div class="foot"><span class="muted" style="font-size:12px">취소표 알림 신청 가능</span>
+            <button class="btn" disabled>매진</button></div>
+        </div>
+      </div>
+      <p class="note">대기열 운영(queue_enabled) 슬롯은 "예매하기" 클릭 시 대기실을 거치고, 아니면 바로 좌석 선택으로 진입한다.</p>
+    </section>
+
+    <!-- ═══ 2. 대기실 ═══ -->
+    <section class="screen" id="s-queue">
+      <h1>접속 대기실</h1>
+      <p class="sub">R3 — ZADD NX로 진입, 순번은 ZRANK, 전체 대기는 ZCARD. 수 초 간격 폴링(또는 SSE)으로 갱신.</p>
+      <div class="card waiting">
+        <div><span class="pulse"></span><b>온돌 콘서트 — 1회차</b> 예매 대기 중</div>
+        <div class="big-num" id="qnum">1,284</div>
+        <div class="of">내 앞 대기 인원 · 전체 대기 <b>8,932</b>명</div>
+        <div class="pgr"><i id="qbar" style="width:14%"></i></div>
+        <div class="muted" style="font-size:12px">예상 대기 시간 약 <b>2분 30초</b> — 초당 50명씩 입장하고 있어요</div>
+        <div class="note" style="margin-top:16px;text-align:left">
+          ⚠️ 새로고침해도 순번은 유지됩니다(ZADD NX — 재진입해도 점수 불변). 창을 닫으면
+          순번이 사라질 수 있어요. 입장 후 <b>10분</b> 안에 좌석을 선택하세요(입장권 TTL).
+        </div>
+        <div style="margin-top:14px"><button class="btn primary big" onclick="go('s-seats')">▶ (목업) 입장됨 — 좌석 선택으로</button></div>
+      </div>
+    </section>
+
+    <!-- ═══ 3. 좌석 선택 ═══ -->
+    <section class="screen" id="s-seats">
+      <h1>좌석 선택 — 온돌 콘서트 1회차</h1>
+      <p class="sub">좌석 클릭 = <code>SET rsv:hold:{slot}:{seat} NX EX 120</code>. 성공한 1명만 노란 → 보라(내 선점)로 바뀐다.</p>
+      <div class="row">
+        <div class="col" style="flex:2.2">
+          <div class="card">
+            <div class="stage">S T A G E</div>
+            <div class="seatgrid" id="grid"></div>
+            <div class="legend">
+              <span><i style="background:var(--seat-free);border-color:var(--seat-free-bd)"></i>선택 가능</span>
+              <span><i style="background:var(--seat-mine);border-color:var(--seat-mine)"></i>내 선점</span>
+              <span><i style="background:var(--seat-held);border-color:#f59e0b"></i>다른 사람 선점 중</span>
+              <span><i style="background:var(--seat-booked)"></i>판매 완료</span>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="holdbox">
+            <div style="font-size:12px;color:#92400e">선점 유지 시간 (TTL)</div>
+            <div class="timer" id="timer">01:47</div>
+            <div style="font-size:11px;color:#b45309">시간 내 결제하지 않으면 좌석이 자동으로 풀립니다</div>
+          </div>
+          <div class="card" style="margin-top:12px">
+            <h3>선택한 좌석 <span class="muted">(1인 최대 4석)</span></h3>
+            <table>
+              <tr><td>R석 <b>D-07</b></td><td style="text-align:right">99,000원</td><td style="text-align:right"><button class="btn sm">✕</button></td></tr>
+              <tr><td>R석 <b>D-08</b></td><td style="text-align:right">99,000원</td><td style="text-align:right"><button class="btn sm">✕</button></td></tr>
+              <tr><th>합계</th><th style="text-align:right" colspan="2">198,000원</th></tr>
+            </table>
+            <button class="btn primary big" style="width:100%;margin-top:10px" onclick="go('s-done')">결제하기</button>
+            <div class="muted" style="font-size:11px;margin-top:8px">
+              결제 완료 시 <code>hold_confirm</code>(Lua) 검증 → PG 원장 기록.
+              이미 선점된 좌석을 누르면 "방금 다른 분이 선점했어요" 안내.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 4. 수량형 ═══ -->
+    <section class="screen" id="s-qty">
+      <h1>수강 신청 — Rust 백엔드 입문</h1>
+      <p class="sub">비지정·정원형 — 재고는 <code>stock_decr</code>(Lua)가 조회·판단·차감을 원자로 처리.</p>
+      <div class="card" style="max-width:520px">
+        <h3>잔여 정원</h3>
+        <div style="font-size:24px;font-weight:800">7 <span class="muted" style="font-size:14px;font-weight:400">/ 40</span></div>
+        <div class="stockbar"><i style="width:17.5%"></i></div>
+        <div style="margin:18px 0 6px;font-size:13px;color:var(--muted)">신청 수량</div>
+        <div class="stepper">
+          <button>−</button><span>1</span><button>+</button>
+        </div>
+        <span class="muted" style="font-size:12px;margin-left:10px">(동반 신청 최대 2)</span>
+        <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+        <button class="btn primary big" style="width:100%" onclick="go('s-done')">신청하고 결제하기</button>
+        <div class="note" style="margin-top:10px">
+          잔여가 0이 되는 순간 이후의 클릭은 Lua가 <b>-1(매진)</b>을 반환 — "아쉽지만 마감되었습니다"
+          화면으로. 결제 실패·취소 시 <code>INCRBY</code>로 복원.
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 5. 결제·완료 ═══ -->
+    <section class="screen" id="s-done">
+      <h1>결제 · 예매 완료</h1>
+      <p class="sub">결제는 PaymentGateway 포트(D-092) — 무통장/PG 선택. 승인 후 hold_confirm → bookings INSERT(UNIQUE 최종 방어).</p>
+      <div class="row">
+        <div class="col">
+          <div class="card">
+            <h3>결제 수단</h3>
+            <label style="display:block;padding:9px 0"><input type="radio" name="pay" checked> 카드 결제 (PG)</label>
+            <label style="display:block;padding:9px 0"><input type="radio" name="pay"> 무통장 입금</label>
+            <table style="margin-top:8px">
+              <tr><td>R석 D-07, D-08</td><td style="text-align:right">198,000원</td></tr>
+              <tr><td>예매 수수료</td><td style="text-align:right">2,000원</td></tr>
+              <tr><th>총 결제 금액</th><th style="text-align:right">200,000원</th></tr>
+            </table>
+            <div class="holdbox" style="margin-top:10px;padding:8px">
+              <span style="font-size:12px;color:#92400e">선점 유지</span> <b class="timer" style="font-size:16px">01:12</b>
+            </div>
+          </div>
+        </div>
+        <div class="col">
+          <div class="card" style="text-align:center;padding:34px 18px">
+            <div class="done-check">✓</div>
+            <h3 style="font-size:17px">예매가 완료되었습니다</h3>
+            <p class="muted" style="font-size:13px">예매번호 <b>RSV-20260801-04X7</b><br>온돌 콘서트 1회차 · R석 D-07, D-08</p>
+            <button class="btn">예매 내역 보기</button> <button class="btn">티켓 저장</button>
+            <div class="muted" style="font-size:11px;margin-top:14px">
+              알림(D-011)·메일(D-068 템플릿)으로 확정 안내 발송
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ 6. 관리자 ═══ -->
+    <section class="screen" id="s-admin">
+      <h1>회차 관리 <span class="muted" style="font-size:13px;font-weight:400">/admin/reservations</span></h1>
+      <p class="sub">관리자 레이아웃(D-052)에 얹는 화면 — 실시간 지표는 ZCARD·선점/확정 카운터를 주기 조회.</p>
+      <div class="row" style="margin-bottom:14px">
+        <div class="kpi hot"><div class="d">현재 대기 (ZCARD)</div><div class="v">8,932</div>
+          <div class="spark"><i style="height:20%"></i><i style="height:35%"></i><i style="height:55%"></i><i style="height:90%"></i><i style="height:100%"></i><i style="height:80%"></i><i style="height:72%"></i></div></div>
+        <div class="kpi"><div class="d">입장 처리율</div><div class="v">50<span style="font-size:12px">/초</span></div><div class="d">RESERVE_ADMIT_PER_SEC</div></div>
+        <div class="kpi"><div class="d">선점 성공률</div><div class="v ok-ic">38%</div><div class="d">SET NX 성공/시도</div></div>
+        <div class="kpi"><div class="d">확정 거부(TTL 만료)</div><div class="v warn-ic">1.2%</div><div class="d">hold_confirm=0 비율</div></div>
+        <div class="kpi"><div class="d">잔여/판매</div><div class="v">214<span style="font-size:12px">/1,200</span></div><div class="d">대사 워커 5분 주기 검증</div></div>
+      </div>
+      <div class="card">
+        <h3>회차 목록</h3>
+        <table>
+          <tr><th>회차</th><th>일시</th><th>정원/좌석</th><th>상태</th><th>대기열</th><th></th></tr>
+          <tr><td><b>온돌 콘서트 1회차</b></td><td>08-01 19:00</td><td>지정석 1,200</td>
+              <td><span class="badge b-open">판매중</span></td>
+              <td><span class="toggle on"></span> <span class="muted" style="font-size:11px">R3 활성</span></td>
+              <td><button class="btn sm">좌석 현황</button> <button class="btn sm">수정</button></td></tr>
+          <tr><td><b>온돌 콘서트 2회차</b></td><td>08-02 17:00</td><td>지정석 1,200</td>
+              <td><span class="badge b-soon">오픈 예정</span></td>
+              <td><span class="toggle on"></span></td>
+              <td><button class="btn sm">좌석 현황</button> <button class="btn sm">수정</button></td></tr>
+          <tr><td><b>Rust 백엔드 입문</b></td><td>08-10~28</td><td>정원 40</td>
+              <td><span class="badge b-open">접수중</span></td>
+              <td><span class="toggle"></span> <span class="muted" style="font-size:11px">직행</span></td>
+              <td><button class="btn sm">신청자</button> <button class="btn sm">수정</button></td></tr>
+        </table>
+        <div style="margin-top:12px"><button class="btn primary">＋ 새 회차</button></div>
+      </div>
+      <div class="card">
+        <h3>새 회차 (요약 폼)</h3>
+        <div class="row">
+          <div class="col"><label class="muted" style="font-size:12px">회차명</label><br><input class="t" style="width:100%" value="온돌 콘서트 — 3회차"></div>
+          <div class="col"><label class="muted" style="font-size:12px">판매 개시</label><br><input class="t" style="width:100%" value="2026-07-25 20:00"></div>
+          <div class="col"><label class="muted" style="font-size:12px">유형</label><br>
+            <select class="t" style="width:100%"><option>지정석 (좌석맵)</option><option>정원형 (수량)</option></select></div>
+        </div>
+        <label style="display:inline-flex;align-items:center;gap:8px;margin-top:12px;font-size:13px">
+          <span class="toggle on"></span> 대기열 운영 (오픈런 예상 시)
+        </label>
+      </div>
+    </section>
+
+  </main>
+</div>
+<div class="mock-tag">MOCKUP — 실제 구현 화면 아님 (D-104)</div>
+
+<script>
+  // 화면 전환
+  const nav = document.getElementById('nav');
+  function go(id){
+    document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+    nav.querySelectorAll('li[data-s]').forEach(li => li.classList.toggle('active', li.dataset.s === id));
+    window.scrollTo(0, 0);
+  }
+  nav.addEventListener('click', e => { const li = e.target.closest('li[data-s]'); if (li) go(li.dataset.s); });
+
+  // 좌석맵 생성 (10행 × 12열) — 상태 분포는 데모용 고정 시드
+  const grid = document.getElementById('grid');
+  const rows = 'ABCDEFGHIJ';
+  let seed = 7;
+  const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (const r of rows) {
+    const l = document.createElement('div'); l.className = 'rowl'; l.textContent = r; grid.appendChild(l);
+    for (let c = 1; c <= 12; c++) {
+      const s = document.createElement('div'); s.className = 'seat'; s.title = `${r}-${String(c).padStart(2,'0')}`;
+      const x = rnd();
+      if (r === 'D' && (c === 7 || c === 8)) s.classList.add('mine');
+      else if (x < 0.45) s.classList.add('booked');
+      else if (x < 0.55) s.classList.add('held');
+      s.addEventListener('click', () => {
+        if (s.classList.contains('booked')) return;
+        if (s.classList.contains('held')) { alert('방금 다른 분이 선점한 좌석이에요. (SET NX 실패 데모)'); return; }
+        s.classList.toggle('mine');
+      });
+      grid.appendChild(s);
+    }
+  }
+
+  // 선점 타이머 데모 (01:47 → 카운트다운)
+  let t = 107;
+  setInterval(() => {
+    t = t > 0 ? t - 1 : 107;
+    const el = document.getElementById('timer');
+    if (el) el.textContent = `${String(Math.floor(t/60)).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`;
+  }, 1000);
+
+  // 대기실 순번 데모 (감소)
+  let q = 1284;
+  setInterval(() => {
+    q = Math.max(0, q - Math.floor(40 + Math.random()*20));
+    if (q === 0) q = 1284;
+    document.getElementById('qnum').textContent = q.toLocaleString();
+    document.getElementById('qbar').style.width = `${Math.min(100, 100 - q/1284*86)}%`;
+  }, 2000);
+</script>
+</body>
+</html>

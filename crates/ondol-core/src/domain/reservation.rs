@@ -1,0 +1,197 @@
+//! 예약·예매 도메인 (D-104) — 순수 판정 로직(DB/Redis/HTTP 무의존, TDD).
+//!
+//! "누가 선점에 성공하는가"의 원자적 승부는 스토어(ReservationStore — SET NX/Lua 또는
+//! 인메모리)가 담당하고, 여기서는 그 전후의 **규칙**만 계산한다: 판매 창 판정, 1인 선점
+//! 상한, 재고 차감 산술(InMemory 스토어와 Lua가 같은 의미를 갖도록 단일 정의), 좌석 표시
+//! 상태, 대기 순번 표현.
+
+use chrono::{DateTime, Utc};
+
+/// 판매 창 상태 — 목록 배지·진입 가능 판정의 단일 기준.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaleStatus {
+    /// 오픈 전 (open_at 미도래)
+    Upcoming,
+    /// 판매 중
+    Open,
+    /// 마감 (close_at 경과 또는 비활성)
+    Closed,
+}
+
+/// 판매 창 판정. `close_at`이 없으면 매진 전까지 상시 판매.
+pub fn sale_status(
+    now: DateTime<Utc>,
+    open_at: DateTime<Utc>,
+    close_at: Option<DateTime<Utc>>,
+    is_active: bool,
+) -> SaleStatus {
+    if !is_active {
+        return SaleStatus::Closed;
+    }
+    if now < open_at {
+        return SaleStatus::Upcoming;
+    }
+    match close_at {
+        Some(c) if now >= c => SaleStatus::Closed,
+        _ => SaleStatus::Open,
+    }
+}
+
+/// 1인 선점 상한 — 이미 active_holds개를 쥔 사용자가 더 선점할 수 있는가.
+pub fn can_add_hold(active_holds: u32, max_per_user: u32) -> bool {
+    active_holds < max_per_user
+}
+
+/// 수량형 재고 차감 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockOutcome {
+    /// 차감 성공 — 차감 후 잔여
+    Decremented(i64),
+    /// 잔여 부족 — 아무것도 바꾸지 않음
+    SoldOut,
+}
+
+/// 재고 차감 산술 — Lua `stock_decr`와 **같은 의미**의 단일 정의.
+/// InMemory 스토어가 이 함수를 쓰고, Redis 스토어의 Lua는 이 규칙의 이식이다.
+/// qty가 0 이하이면 무의미한 요청이라 SoldOut으로 거부한다(음수 차감=몰래 복원 차단).
+pub fn decr_stock(remain: i64, qty: i64) -> StockOutcome {
+    if qty > 0 && remain >= qty {
+        StockOutcome::Decremented(remain - qty)
+    } else {
+        StockOutcome::SoldOut
+    }
+}
+
+/// 재고 복원 산술 — 총 정원을 넘겨 복원되지 않게 상한을 자른다(취소 중복 처리 방어).
+pub fn restore_stock(remain: i64, qty: i64, capacity: i64) -> i64 {
+    (remain + qty.max(0)).min(capacity)
+}
+
+/// 선점 유효 판정 — TTL 만료 전인가.
+pub fn hold_is_active(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    now < expires_at
+}
+
+/// 좌석맵 표시 상태 — 우선순위: 판매완료 > 내 선점 > 타인 선점 > 빈 좌석.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatView {
+    Free,
+    Mine,
+    Held,
+    Booked,
+}
+
+pub fn seat_view(booked: bool, held_by: Option<&str>, my_token: &str) -> SeatView {
+    if booked {
+        SeatView::Booked
+    } else {
+        match held_by {
+            Some(h) if h == my_token => SeatView::Mine,
+            Some(_) => SeatView::Held,
+            None => SeatView::Free,
+        }
+    }
+}
+
+/// 대기 순번 표현 — ZRANK(0-기반)·ZCARD를 사용자 안내 문구용 수치로.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct QueuePos {
+    /// 내 앞 대기 인원 (= ZRANK)
+    pub ahead: u64,
+    /// 전체 대기 인원 (= ZCARD)
+    pub total: u64,
+}
+
+impl QueuePos {
+    /// 초당 admit_rate명 입장 기준 예상 대기 초 (0이면 산정 불가 → None).
+    pub fn eta_secs(&self, admit_per_sec: u32) -> Option<u64> {
+        (admit_per_sec > 0).then(|| self.ahead.div_ceil(admit_per_sec as u64))
+    }
+}
+
+/// 예매번호 생성 규칙 — RSV-YYYYMMDD-{6자리 대문자}. 유일성은 DB UNIQUE가 보증하고
+/// 여기선 형식만 책임진다(주문번호 D-035와 동형).
+pub fn booking_no(now: DateTime<Utc>, entropy: &str) -> String {
+    let tail: String = entropy.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
+    format!("RSV-{}-{}", now.format("%Y%m%d"), tail.to_uppercase())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn t(h: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 8, 1, h, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn sale_window_transitions() {
+        // 오픈 전 → 판매 중 → 마감, 경계는 "이상/미만"
+        assert_eq!(sale_status(t(9), t(10), Some(t(20)), true), SaleStatus::Upcoming);
+        assert_eq!(sale_status(t(10), t(10), Some(t(20)), true), SaleStatus::Open, "open_at 정각은 판매");
+        assert_eq!(sale_status(t(19), t(10), Some(t(20)), true), SaleStatus::Open);
+        assert_eq!(sale_status(t(20), t(10), Some(t(20)), true), SaleStatus::Closed, "close_at 정각은 마감");
+        // close_at 없음 = 상시, 비활성은 항상 마감
+        assert_eq!(sale_status(t(23), t(10), None, true), SaleStatus::Open);
+        assert_eq!(sale_status(t(15), t(10), Some(t(20)), false), SaleStatus::Closed);
+    }
+
+    #[test]
+    fn hold_cap_is_strict_upper_bound() {
+        assert!(can_add_hold(0, 4));
+        assert!(can_add_hold(3, 4));
+        assert!(!can_add_hold(4, 4), "상한 도달 시 추가 선점 불가");
+        assert!(!can_add_hold(0, 0), "상한 0 = 선점 금지 설정");
+    }
+
+    #[test]
+    fn stock_decrement_is_all_or_nothing() {
+        assert_eq!(decr_stock(10, 2), StockOutcome::Decremented(8));
+        assert_eq!(decr_stock(2, 2), StockOutcome::Decremented(0), "정확히 소진 가능");
+        assert_eq!(decr_stock(1, 2), StockOutcome::SoldOut, "부족하면 부분 차감 없이 거부");
+        assert_eq!(decr_stock(0, 1), StockOutcome::SoldOut);
+        // 0/음수 수량은 거부 — 음수 차감으로 재고를 몰래 불리는 경로 차단
+        assert_eq!(decr_stock(10, 0), StockOutcome::SoldOut);
+        assert_eq!(decr_stock(10, -3), StockOutcome::SoldOut);
+    }
+
+    #[test]
+    fn stock_restore_never_exceeds_capacity() {
+        assert_eq!(restore_stock(8, 2, 10), 10);
+        assert_eq!(restore_stock(9, 5, 10), 10, "중복 취소 처리에도 정원 초과 없음");
+        assert_eq!(restore_stock(5, -3, 10), 5, "음수 복원 무시");
+    }
+
+    #[test]
+    fn hold_expiry_boundary() {
+        assert!(hold_is_active(t(12), t(11)));
+        assert!(!hold_is_active(t(12), t(12)), "만료 시각 정각부터 무효");
+        assert!(!hold_is_active(t(12), t(13)));
+    }
+
+    #[test]
+    fn seat_view_priority() {
+        // 판매완료가 최우선 — held 정보가 남아 있어도 booked로 보인다
+        assert_eq!(seat_view(true, Some("me"), "me"), SeatView::Booked);
+        assert_eq!(seat_view(false, Some("me"), "me"), SeatView::Mine);
+        assert_eq!(seat_view(false, Some("other"), "me"), SeatView::Held);
+        assert_eq!(seat_view(false, None, "me"), SeatView::Free);
+    }
+
+    #[test]
+    fn queue_eta_rounds_up() {
+        let p = QueuePos { ahead: 101, total: 500 };
+        assert_eq!(p.eta_secs(50), Some(3), "101명/50명·초 = 3초(올림)");
+        assert_eq!(QueuePos { ahead: 0, total: 1 }.eta_secs(50), Some(0), "다음 입장");
+        assert_eq!(p.eta_secs(0), None, "입장률 0이면 산정 불가");
+    }
+
+    #[test]
+    fn booking_no_format() {
+        let no = booking_no(t(12), "a1b2-c3d4e5");
+        assert_eq!(no, "RSV-20260801-A1B2C3");
+        assert!(booking_no(t(12), "xy").ends_with("-XY"), "엔트로피가 짧아도 형식 유지");
+    }
+}

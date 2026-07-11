@@ -1,0 +1,85 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="rsv.adm_title", lang=lang) }}{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<h1>{{ t(key="rsv.adm_heading", lang=lang) }}</h1>
+<p class="desc">{{ t(key="rsv.adm_desc", lang=lang) }} · {{ t(key="rsv.adm_admit_rate", lang=lang) }}: {{ admit_per_sec }}/s · TTL {{ hold_ttl }}s</p>
+
+<table class="list-table">
+  <thead>
+    <tr>
+      <th>{{ t(key="rsv.col_slot", lang=lang) }}</th>
+      <th>{{ t(key="rsv.adm_col_open", lang=lang) }}</th>
+      <th class="num">{{ t(key="rsv.remaining_label", lang=lang) }}</th>
+      <th class="num">{{ t(key="rsv.adm_col_queue", lang=lang) }}</th>
+      <th>{{ t(key="rsv.adm_col_state", lang=lang) }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for r in rows %}
+    <tr>
+      <td><b>{{ r.title }}</b>{% if r.venue %} <span class="desc">{{ r.venue }}</span>{% endif %}
+          <span class="desc">{% if r.capacity %}({{ t(key="rsv.adm_kind_capacity", lang=lang) }}){% else %}({{ t(key="rsv.adm_kind_seated", lang=lang) }}){% endif %}</span></td>
+      <td class="date">{{ r.open_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="num">{{ r.remaining }}/{{ r.total }}</td>
+      <td class="num">{% if r.queue_enabled %}{{ r.queue_len }}{% else %}–{% endif %}</td>
+      <td>
+        {% if r.is_active %}<span class="badge">{{ t(key="adm.enabled", lang=lang) }}</span>{% else %}<span class="badge" style="opacity:.55">{{ t(key="adm.disabled", lang=lang) }}</span>{% endif %}
+        {% if r.queue_enabled %}<span class="badge">{{ t(key="rsv.badge_queue", lang=lang) }}</span>{% endif %}
+      </td>
+      <td>
+        <form method="post" action="/admin/reservations/{{ r.id }}/toggle" style="display:inline">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="field" value="active">
+          <button type="submit" class="btn btn-sm">{{ t(key="rsv.adm_toggle_active", lang=lang) }}</button>
+        </form>
+        <form method="post" action="/admin/reservations/{{ r.id }}/toggle" style="display:inline">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="field" value="queue">
+          <button type="submit" class="btn btn-sm">{{ t(key="rsv.adm_toggle_queue", lang=lang) }}</button>
+        </form>
+        <a class="btn btn-sm" href="/reserve/{{ r.id }}" target="_blank">{{ t(key="rsv.adm_view", lang=lang) }}</a>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<h2 style="margin-top:22px">{{ t(key="rsv.adm_new", lang=lang) }}</h2>
+<form method="post" action="/admin/reservations" class="admin-form" style="max-width:640px">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="common.title", lang=lang) }} <input type="text" name="title" required></label>
+  <label>{{ t(key="rsv.adm_venue", lang=lang) }} <input type="text" name="venue"></label>
+  <label>{{ t(key="rsv.adm_starts", lang=lang) }} <input type="datetime-local" name="starts_at"></label>
+  <label>{{ t(key="rsv.adm_open", lang=lang) }} <input type="datetime-local" name="open_at" required></label>
+  <label>{{ t(key="rsv.adm_close", lang=lang) }} <input type="datetime-local" name="close_at"></label>
+  <label>{{ t(key="rsv.adm_price", lang=lang) }} <input type="number" name="price" value="0" min="0"></label>
+  <label>{{ t(key="rsv.adm_kind", lang=lang) }}
+    <select name="kind" id="rsv-kind">
+      <option value="seated">{{ t(key="rsv.adm_kind_seated", lang=lang) }}</option>
+      <option value="capacity">{{ t(key="rsv.adm_kind_capacity", lang=lang) }}</option>
+    </select>
+  </label>
+  <div id="rsv-seated">
+    <label>{{ t(key="rsv.adm_seat_rows", lang=lang) }} <input type="text" name="seat_rows" value="A,B,C,D,E" placeholder="A,B,C"></label>
+    <label>{{ t(key="rsv.adm_seat_cols", lang=lang) }} <input type="number" name="seat_cols" value="12" min="1" max="200"></label>
+  </div>
+  <div id="rsv-capacity" style="display:none">
+    <label>{{ t(key="rsv.adm_capacity", lang=lang) }} <input type="number" name="capacity" min="1"></label>
+  </div>
+  <label style="display:flex;align-items:center;gap:8px">
+    <input type="checkbox" name="queue_enabled" value="on"> {{ t(key="rsv.adm_queue_toggle", lang=lang) }}
+  </label>
+  <p><button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button></p>
+</form>
+
+<script>
+  // 유형에 따라 좌석/정원 입력 전환
+  document.getElementById('rsv-kind').addEventListener('change', function () {
+    const seated = this.value === 'seated';
+    document.getElementById('rsv-seated').style.display = seated ? '' : 'none';
+    document.getElementById('rsv-capacity').style.display = seated ? 'none' : '';
+  });
+</script>
+{% endblock content %}

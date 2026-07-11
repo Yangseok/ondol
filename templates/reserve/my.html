@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="rsv.my_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="rsv.my_title", lang=lang) }}</h1>
+{% if done %}
+<p class="empty" style="border-color:#86efac;background:#f0fdf4">✅ {{ t(key="rsv.done", lang=lang) }}</p>
+{% endif %}
+
+{% if bookings | length == 0 %}
+<p class="empty">{{ t(key="rsv.no_bookings", lang=lang) }}</p>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th>{{ t(key="rsv.col_no", lang=lang) }}</th>
+      <th>{{ t(key="rsv.col_slot", lang=lang) }}</th>
+      <th>{{ t(key="rsv.col_seat", lang=lang) }}</th>
+      <th>{{ t(key="rsv.col_status", lang=lang) }}</th>
+      <th>{{ t(key="rsv.col_date", lang=lang) }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for b in bookings %}
+    <tr>
+      <td><code>{{ b.booking_no }}</code></td>
+      <td>{{ b.title }}{% if b.starts_at %} <span class="muted">({{ b.starts_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}</td>
+      <td>{% if b.seat_no %}{{ b.seat_no }}{% else %}{{ b.qty }}{{ t(key="rsv.qty_suffix", lang=lang) }}{% endif %}</td>
+      <td>
+        {% if b.status == "confirmed" %}<span class="badge">{{ t(key="rsv.status_confirmed", lang=lang) }}</span>
+        {% else %}<span class="badge" style="opacity:.6">{{ t(key="rsv.status_canceled", lang=lang) }}</span>{% endif %}
+      </td>
+      <td class="date">{{ b.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td>
+        {% if b.status == "confirmed" %}
+        <form method="post" action="/reserve/booking/{{ b.id }}/cancel" style="display:inline"
+              onsubmit="return confirm('{{ t(key="rsv.cancel_confirm", lang=lang) }}')">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{{ t(key="rsv.cancel_btn", lang=lang) }}</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+<p style="margin-top:14px"><a href="/reserve" class="btn">← {{ t(key="rsv.title", lang=lang) }}</a></p>
+{% endblock content %}

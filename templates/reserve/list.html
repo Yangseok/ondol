@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="rsv.title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="rsv.title", lang=lang) }}</h1>
+{% if user %}<p><a href="/reserve/my" class="btn">🎫 {{ t(key="rsv.my_title", lang=lang) }}</a></p>{% endif %}
+
+{% if slots | length == 0 %}
+<p class="empty">{{ t(key="rsv.no_slots", lang=lang) }}</p>
+{% endif %}
+
+<div class="gallery">
+  {% for s in slots %}
+  <div class="gallery-card">
+    <div class="gallery-body">
+      <div class="gallery-title">{{ s.title }}</div>
+      <div class="gallery-meta">
+        {% if s.starts_at %}{{ s.starts_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}
+        {% if s.venue %} · {{ s.venue }}{% endif %}
+      </div>
+      <div class="gallery-meta" style="margin-top:6px">
+        {% if s.state == "open" %}
+          <span class="badge">{{ t(key="rsv.badge_open", lang=lang) }}</span>
+          {% if s.queue_enabled %}<span class="badge">{{ t(key="rsv.badge_queue", lang=lang) }}</span>{% endif %}
+          · {{ t(key="rsv.remaining_label", lang=lang) }} {{ s.remaining }}/{{ s.total }}
+        {% elif s.state == "upcoming" %}
+          <span class="badge">{{ t(key="rsv.badge_upcoming", lang=lang) }}</span>
+          · {{ s.open_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}
+        {% elif s.state == "soldout" %}
+          <span class="badge">{{ t(key="rsv.badge_soldout", lang=lang) }}</span>
+        {% else %}
+          <span class="badge">{{ t(key="rsv.badge_closed", lang=lang) }}</span>
+        {% endif %}
+      </div>
+      <div style="margin-top:10px">
+        {% if s.state == "open" %}
+          {% if user %}
+          <a href="/reserve/{{ s.id }}" class="btn btn-primary">{{ t(key="rsv.book_btn", lang=lang) }}</a>
+          {% else %}
+          <a href="/login" class="btn">{{ t(key="rsv.login_to_book", lang=lang) }}</a>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock content %}

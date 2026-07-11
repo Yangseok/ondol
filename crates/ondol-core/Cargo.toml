@@ -5,6 +5,12 @@ edition = "2021"
 license = "MIT"
 description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 뼈대 (D-026/D-031)"
 
+[features]
+# redis 기본 포함 — 뼈대는 "미리 만들어 두고 파생은 디자인만 교체" 방침(D-104).
+# 정말 가볍게 가고 싶은 파생 사이트는 default-features = false로 빼면 된다(InMemory로 동작).
+default = ["redis"]
+redis = ["dep:redis"]
+
 [dependencies]
 axum = { version = "0.8", features = ["multipart", "ws"] }
 axum-extra = { version = "0.10", features = ["form"] }
@@ -44,6 +50,9 @@ tracing-appender = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
+# 예약·예매 경합 중재 (D-104) — 대기열 ZSet/좌석 SET NX/Lua. feature "redis"로 온오프,
+# REDIS_URL 미설정 시 InMemory 스토어라 이 의존을 빼고 빌드해도 예약 기능은 동작한다.
+redis = { version = "0.27", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 include_dir = "0.7"                 # migrations/*.sql 를 바이너리에 임베드 (D-073)
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 # 웹훅 아웃바운드 전송용 HTTP 클라이언트 (D-057 Phase 3a)

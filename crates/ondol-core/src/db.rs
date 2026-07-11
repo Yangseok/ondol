@@ -189,6 +189,7 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
             ("공지사항", "/board/notice", 2),
             ("자유게시판", "/board/free", 3),
             ("상점", "/shop", 4),
+            ("예매", "/reserve", 5),
         ] {
             menus::ActiveModel {
                 title: Set(title.to_string()),

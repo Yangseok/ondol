@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>Ondol 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-10(워커 run() 일원화 D-100 + 파일 삭제 재시도·권한 조회 오류 구분 D-101) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-11(예매 대기열 입장 워커 추가 D-104) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -91,7 +91,7 @@
       <div class="flow">
         <div class="step"><div><b>AppState 조립</b><small>db · pool · tera · config · mailer · files · 공유 http · ai_quota (D-090)</small></div></div>
         <div class="arrow">→</div>
-        <div class="step"><div><b>백그라운드 워커 spawn</b><small>메일 큐 / 파일삭제 / 집필(스튜디오) / 유지보수 / 세션 정리 / WAF 청소 / 웹훅 — 전부 run() 소유 (3번 참고, D-100)</small></div></div>
+        <div class="step"><div><b>백그라운드 워커 spawn</b><small>메일 큐 / 파일삭제 / 집필(스튜디오) / 예매 입장 / 유지보수 / 세션 정리 / WAF 청소 / 웹훅 — 전부 run() 소유 (3번 참고, D-100)</small></div></div>
         <div class="arrow">→</div>
         <div class="step"><div><b>build_app()</b><small>라우터 + 미들웨어 조립만 — 워커 spawn 없음 (2번, D-100)</small></div></div>
         <div class="arrow">→</div>
@@ -156,6 +156,7 @@
       <div class="worker"><div class="wt">🛡 WAF 레이트 카운터 청소</div><div class="wd">60초 주기 — 인메모리 IP 카운터 + 로그인 실패 잠금(<code>LoginThrottle</code>) 만료 항목 제거 (D-040/D-059). <code>run()</code>에서 spawn (D-100).</div></div>
       <div class="worker"><div class="wt">🔔 웹훅 전송 워커</div><div class="wd">20초 주기 — 대기 중인 웹훅(<code>api_webhook_deliveries</code>)을 HMAC 서명해 외부 URL로 POST, 실패 시 지수 백오프 재시도 (D-057). <code>run()</code>에서 spawn (D-100) — 공유 http 클라이언트(<code>state.http</code>, 리다이렉트 추종 금지) 사용 (D-090).</div></div>
       <div class="worker"><div class="wt">🗂 파일 삭제 잡큐 워커</div><div class="wd">30초 주기 — 게시판 삭제·회원 영구삭제가 남긴 첨부·에디터 이미지 파일(<code>file_delete_jobs</code>)을 비동기 물리 삭제. 에디터 이미지는 미참조 시에만(D-065). 삭제 실패 시 잡을 남겨 다음 주기 재시도(D-101). advisory lock으로 1개 인스턴스만 (D-025). <code>run()</code>에서 spawn.</div></div>
+      <div class="worker"><div class="wt">🎫 예매 대기열 입장 워커</div><div class="wd">1초 주기 — 대기열 운영(<code>queue_enabled</code>) 중인 판매중 슬롯마다 초당 k명(<code>RESERVE_ADMIT_PER_SEC</code>)을 ZPOPMIN으로 입장시키고 입장권(SET EX)을 발급 (D-104 R3). 대상 슬롯이 없으면 SELECT 1회로 즉시 반환. advisory lock으로 1개 인스턴스만 (D-025). <code>run()</code>에서 spawn.</div></div>
       <div class="worker"><div class="wt">📚 저작 스튜디오 집필·퇴고 워커</div><div class="wd">10초 주기 — 대기 중인 잡(<code>book_jobs</code>)을 LLM으로 순차 처리. <b>집필</b>(kind=section): 컨텍스트(캐논+캐릭터·세계관+미회수 복선+롤링요약+관련절 RAG+직전꼬리+brief)로 생성, 품질 게이트(길이·주제이탈·중복)→과소 시 needs_review, pgvector 있으면 임베딩 적재, 시작 시 <code>generating</code>. <b>퇴고</b>(kind=review): 기존 본문을 입력으로 일관성·반복·캐릭터·문체를 다듬어 새 버전(<code>ai_review</code>)으로 저장, 시작 시 <code>reviewing</code>→<code>reviewed</code>. 상태 변화를 <code>state.book_progress</code> 브로드캐스트로 발신 → outline 화면의 WebSocket(<code>/studio/{id}/outline/ws</code>)이 받아 실시간 표시(끊기면 폴링 폴백). paused 프로젝트는 건너뜀, 한 틱 최대 3건 (D-070). advisory lock으로 1개 인스턴스만(=유일 처리자) → 진입 시 남은 <code>running</code> 잡·<code>generating</code>/<code>reviewing</code> 노드는 중단된 이전 프로세스의 고아로 보고 즉시 회수, 서버 재시작 시 다음 틱(~10초)에 자동 재개. <code>run()</code>에서 spawn.</div></div>
     </div>
   </section>

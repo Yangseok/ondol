@@ -1236,6 +1236,24 @@
 - **이유**: "테스트 먼저"라는 순서 자체는 훅으로 강제 불가(훅은 결과물만 관찰) — 규약(1)이 방향을, 게이트(2·5)가 하한을 잡는 이중 구조. 판단 로직 순수화(3)는 D-035 패턴의 자연 확장이고, 워커(4)는 판단이 SQL WHERE에 있어 순수 추출이 인위적이라 통합 슬라이스가 정직한 커버리지다.
 - **대안**: merge/promote 전면 포트화(가짜 리포지토리) — 포트 표면만 커지는 보일러플레이트라 기각(D-036 과설계 방지). PR diff 커버리지(diff-cover) — main 직푸시 워크플로라 부적합, 전체 하한 채택. E2E를 Stop 훅에 — 세션마다 브라우저 스위트는 과중, CI 전용.
 
+## D-104: 대규모 예약·예매 시스템 — Redis 경합 중재 선행 설계
+
+- **날짜**: 2026-07-11
+- **배경**: 사용자 요청 — 파생 서비스가 대규모 예약(공연 예매·수강신청 등)을 붙일 수 있도록 Redis(ZSet/ZRANK/ZCARD/ZPOPMIN/ZREM, SET NX, Lua EVAL) 기반 확장 기획. 상세 설계는 [RESERVATIONS.md](RESERVATIONS.md).
+- **결정 (요지)**:
+  - **역할 분담**: Redis는 경합 중재자(대기열 순번·좌석 선점·재고 원자 차감), PG는 원장 — `bookings UNIQUE(slot_id, seat_no)`가 이중 예매의 최종 방어선(다층 방어). write-behind 금지, 확정은 PG 동기 기록
+  - **명령 매핑**: 대기열=ZSet(진입 ZADD NX/순번 ZRANK/인원 ZCARD/입장 ZPOPMIN/이탈 ZREM), 지정석 선점=`SET NX EX`(TTL=자동 좌석 복귀, 청소 워커 불요), 수량 재고·소유 검증 해제/확정=Lua EVALSHA(check-and-del 등 4종 카탈로그)
+  - **PSA 포트** `ReservationStore` (Mailer/FileStore/PaymentGateway 동형): InMemory(기본, 의존 0) ↔ Redis(`REDIS_URL` 설정 시, optional feature) — 뼈대 이식성(D-026) 유지
+  - **단계 도입**: R1 PG-only(동접 수백, 기본) → R2 Redis 선점/재고(수천~수만) → R3 대기열+admission 워커(오픈런). 핸들러·도메인 불변, 포트/설정만 교체. 전환 판단은 실측(D-074)
+  - **기존 패턴 준수**: DDD 4계층+TDD(D-036/D-103), 워커 advisory lock(D-025)·tracing(D-072)·대사 편차 무침묵(D-101), 결제 연동은 PaymentGateway(D-092), 봇 방어는 캡차(D-091)+WAF(D-040)
+- **이유**: 오픈런 경합을 PG 행 잠금으로 받으면 커넥션 풀 고갈로 사이트 전체가 죽는다. Redis가 핫 경로의 원자적 선착순 판정을 흡수하되, 정합성의 최종 책임은 원장에 남겨 Redis 장애가 "이중 예매"가 아니라 "일시 판매 중지"로 격리되게 한다.
+- **대안**: PG 잠금 단독(풀 고갈, R1 한정 채택) / Kafka·Redis Streams 대기열(순번 조회 ZRANK가 1급 요구라 부적합) / Redlock(단일 Redis+PG 방어로 충분, 과설계) — 상세는 RESERVATIONS.md §13
+- **상태**: ~~설계만 확정, 미구현 (D-092와 같은 포지션)~~ → **번복 (2026-07-11, 사용자 결정)**: 뼈대 프로젝트 성격상 **미리 구현해 두고 파생 사이트는 디자인(템플릿)만 교체해 쓴다**. UI 목업: [RESERVATIONS-MOCKUP.html](RESERVATIONS-MOCKUP.html)
+- **구현 (2026-07-11 완료, R1~R3 전 단계)**:
+  - `migrations/0004_reservations.sql`(slots/seats/bookings + 부분 UNIQUE), `domain/reservation.rs`(판매창·상한·재고 산술·좌석 표시 — 단위 8, 테스트 먼저), `reserve.rs`(ReservationStore 포트 + InMemory 7테스트 + Redis Lua 4종 + admission_tick 워커), `application/reserve_booking.rs`(게이트·선점·확정·취소 오케스트레이션), `handlers/reserve.rs`(공개 5화면 + 관리자 + JSON 폴링), 템플릿 5+1종, i18n 76키(ko/en/ja), `Capability::Reservations`(RBAC 스코프), 메뉴 시드 "예매"
+  - Redis는 optional feature(기본 on) — docker-compose `redis:7-alpine`(AOF) + `.env REDIS_URL`. 미설정 시 InMemory로 동작(이식성). REDIS_URL 설정+접속 실패는 기동 실패(조용한 강등 금지, D-101)
+  - 검증: 통합 4(선점 1승자·기판매/취소 재판매·정원 소진 정확·대기열 우회 차단→admission 후 입장) + **Redis 계약 테스트**(TEST_REDIS_URL, CI에 redis 서비스 추가) + Redis 모드 실부팅 스모크. e2e smoke에 /reserve 경로 추가
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

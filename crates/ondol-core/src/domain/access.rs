@@ -30,6 +30,8 @@ pub enum Capability {
     Api,
     /// AI 장편 저작 스튜디오 (D-070). 관리자 자동 보유, RBAC로 '작가 그룹' 부여 확장.
     Studio,
+    /// 예약·예매 관리 (D-104) — 회차/좌석/대기열 운영.
+    Reservations,
 }
 
 impl Capability {
@@ -54,6 +56,7 @@ impl Capability {
             Capability::Roles => "roles",
             Capability::Api => "api",
             Capability::Studio => "studio",
+            Capability::Reservations => "reservations",
         }
     }
 
@@ -79,12 +82,13 @@ impl Capability {
             Capability::Roles => "그룹/권한 관리",
             Capability::Api => "API 연동 관리",
             Capability::Studio => "AI 저작 스튜디오",
+            Capability::Reservations => "예약/예매 관리",
         }
     }
 }
 
 /// 전체 권한 목록 (UI 체크박스·파싱에 사용)
-pub const ALL: [Capability; 18] = [
+pub const ALL: [Capability; 19] = [
     Capability::SuperAdmin,
     Capability::Members,
     Capability::Boards,
@@ -103,6 +107,7 @@ pub const ALL: [Capability; 18] = [
     Capability::Roles,
     Capability::Api,
     Capability::Studio,
+    Capability::Reservations,
 ];
 
 /// 회원의 실효 권한 — 그룹들의 합집합으로 만든 값 객체.

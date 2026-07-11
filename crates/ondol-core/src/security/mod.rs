@@ -94,6 +94,11 @@ mod tests {
             slow_request_ms: 500,
             turnstile_site_key: String::new(),
             turnstile_secret_key: String::new(),
+            redis_url: String::new(),
+            reserve_hold_ttl_secs: 120,
+            reserve_admit_per_sec: 50,
+            reserve_admission_ttl_secs: 600,
+            reserve_max_holds_per_user: 4,
         }
     }
 

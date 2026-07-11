@@ -16,5 +16,24 @@ services:
       # 전용 테스트 DB(ondol_test) 자동 생성 — 볼륨 최초 초기화 시 1회 (D-044)
       - ./scripts/init-test-db.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
 
+  redis:
+    # 예약·예매 경합 중재자 (D-104) — 대기열 ZSet / 좌석 선점 SET NX / 재고 Lua.
+    # .env REDIS_URL 미설정 시 앱은 InMemory 스토어로 동작하므로 이 서비스는 선택 사항.
+    # AOF(appendonly)로 재시작 시에도 대기열·선점 상태를 최대한 보존한다 — 유실돼도
+    # 이중 예매는 PG UNIQUE가 최종 차단하므로(다층 방어) 성능 계층 손실에 그친다.
+    image: redis:7-alpine
+    container_name: ondol-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - ondol-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
 volumes:
   ondol-pgdata:
+  ondol-redisdata:

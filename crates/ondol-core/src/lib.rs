@@ -37,6 +37,7 @@ pub mod maintenance;
 pub mod permissions;
 pub mod points;
 pub mod pwhash;
+pub mod reserve;
 pub mod security;
 pub mod seo;
 pub mod storage;
@@ -89,6 +90,9 @@ pub struct AppState {
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
     pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
+    /// 예약·예매 경합 중재 스토어 (PSA, D-104) — REDIS_URL 설정 시 Redis, 아니면 InMemory.
+    /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
+    pub reserve: Arc<dyn reserve::ReservationStore>,
 }
 
 /// 공유 아웃바운드 HTTP 클라이언트 조립 (D-090) — `AppState.http`용. 테스트 하네스도 동일 조립.
@@ -373,6 +377,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     )?));
     // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
     let mailer = mail::from_env();
+    // 예약 스토어 주입 (PSA, D-104): REDIS_URL 유무에 따라 Redis/InMemory 선택
+    let reserve = reserve::from_config(&config).await?;
     let state = AppState {
         db,
         pool: pool.clone(),
@@ -386,6 +392,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         http: shared_http_client(),
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,
+        reserve,
     };
     let site = Arc::new(site);
 
@@ -400,6 +407,11 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     });
     spawn_periodic("book", 10, state.clone(), |s| async move {
         book::process_queue(&s).await
+    });
+    // 예매 대기열 입장 (D-104, R3) — 1초마다 queue_enabled 슬롯에 초당 k명 입장.
+    // 대기열 운영 슬롯이 없으면 SELECT 1회로 끝나 평상시 비용은 무시할 수준.
+    spawn_periodic("reserve-admit", 1, state.clone(), |s| async move {
+        reserve::admission_tick(&s).await
     });
     let sched_site = site.clone();
     spawn_periodic("maintenance", 3600, state.clone(), move |s| {
@@ -600,6 +612,7 @@ fn core_router() -> Router<AppState> {
         .merge(handlers::inquiry::routes())
         .merge(handlers::feed::routes())
         .merge(handlers::poll::routes())
+        .merge(handlers::reserve::routes())
         .merge(handlers::upload::routes())
         .merge(handlers::notification::routes())
         .merge(handlers::shop::routes())

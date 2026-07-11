@@ -124,6 +124,10 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     inquiry.rs     1:1 문의 (/inquiry)
     poll.rs        설문 투표 (/poll/{id}/vote)
     shop.rs        상점 (D-032): 상품 목록/상세, 장바구니(비회원 가능), 무통장 주문
+    reserve.rs     예약·예매 (D-104): 회차 목록/대기실/좌석맵/수량 신청/내 예매 + 관리자 회차 관리
+  reserve.rs       ReservationStore PSA (D-104) — InMemory(기본)/Redis(REDIS_URL) 경합 중재:
+                   대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.
+                   admission_tick(1초 워커) 포함. 원장은 PG bookings(부분 UNIQUE가 이중예매 최종 방어)
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
     admin/         관리자 — overview(대시보드/접속통계)·structure(게시판/그룹/메뉴)·
                    members(회원/RBAC/등업)·content(페이지/FAQ/설문/팝업·배너/신고/문의/글관리)·
