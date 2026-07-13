@@ -114,6 +114,47 @@ pub async fn beat_add(State(state): State<AppState>, session: Session, Path(id):
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
+// ── 바이블 항목 수정 (D-107 후속) — add와 같은 폼 구조, 행별 펼침 편집에서 제출 ──
+
+/// POST /studio/{id}/bible/canon/{item} — 캐논 문장 수정(source·locked는 불변).
+pub async fn canon_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.statement.trim().is_empty() {
+        sqlx::query("UPDATE book_canon SET statement=$3 WHERE id=$2 AND project_id=$1")
+            .bind(id).bind(item).bind(f.statement.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+/// POST /studio/{id}/bible/character/{item} — 캐릭터 전 필드 수정.
+pub async fn character_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.name.trim().is_empty() {
+        sqlx::query("UPDATE book_characters SET name=$3, role=$4, appearance=$5, personality=$6, motivation=$7, flaw=$8, arc=$9, voice=$10, relationships=$11 WHERE id=$2 AND project_id=$1")
+            .bind(id).bind(item).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
+            .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
+            .execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+/// POST /studio/{id}/bible/lore/{item} — 세계관 항목 수정.
+pub async fn lore_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.key.trim().is_empty() {
+        let kind = if f.kind.trim().is_empty() { "setting" } else { f.kind.trim() };
+        sqlx::query(r#"UPDATE book_lore SET kind=$3, "key"=$4, value=$5 WHERE id=$2 AND project_id=$1"#)
+            .bind(id).bind(item).bind(kind).bind(f.key.trim()).bind(f.value.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+/// POST /studio/{id}/bible/beat/{item} — 플롯 비트 수정(순서는 불변).
+pub async fn beat_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? && !f.label.trim().is_empty() {
+        sqlx::query("UPDATE book_plot_beats SET label=$3, description=$4 WHERE id=$2 AND project_id=$1")
+            .bind(id).bind(item).bind(f.label.trim()).bind(f.description.trim()).execute(&state.pool).await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
 /// 바이블 항목 삭제 — 종류(table)를 경로로 받아 공통 처리.
 pub async fn bible_delete(State(state): State<AppState>, session: Session, Path((id, kind, item)): Path<(i64, String, i64)>) -> Result<Redirect> {
     if bible_guard(&state, &session, id).await? {
@@ -139,6 +180,9 @@ pub struct SuggestForm {
     pub target: String,
     #[serde(default)]
     pub directive: String,
+    /// "from_canon"이면 창작이 아니라 캐논에 등장한 인물의 구조화 추출(D-107 후속, character 전용).
+    #[serde(default)]
+    pub mode: String,
 }
 pub async fn bible_suggest(
     State(state): State<AppState>,
@@ -170,6 +214,16 @@ pub async fn bible_suggest(
     };
     let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
+    // 캐논은 항상 컨텍스트로 — 제안이 확정 설정과 모순되지 않게, 추출 모드에선 원재료(D-107 후속).
+    // (target이 canon일 땐 existing이 이미 캐논이라 중복 주입하지 않는다.)
+    let canon: Vec<String> = if target == "canon" {
+        Vec::new()
+    } else {
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+            .bind(id)
+            .fetch_all(&state.pool)
+            .await?
+    };
     let ctx = crate::book::SuggestCtx {
         kind_label,
         title: &project.title,
@@ -178,8 +232,10 @@ pub async fn bible_suggest(
         synopsis: &project.synopsis,
         tone: &project.tone,
         seed: &project.seed,
+        canon: &canon,
         existing: &existing,
         directive: form.directive.trim(),
+        from_canon: form.mode.trim() == "from_canon" && target == "character",
     };
     let (system, prompt) = crate::book::build_suggest_prompt(target, &ctx);
     let system = crate::book::with_lang(system, &project.writing_lang); // D-094

@@ -314,7 +314,7 @@
     body.innerHTML='<div class="sg-load"><div class="sg-spin"></div><div><b>{{ t(key=`st.js.generating`, lang=lang) }}</b></div>'
       + '<div class="desc" style="font-size:12px;margin-top:4px">{{ t(key=`st.js.local_slow`, lang=lang) }}</div></div>';
     var csrf=(document.querySelector('input[name=csrf_token]')||{}).value||'';
-    var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget); p.set('directive',directive||'');
+    var p=new URLSearchParams(); p.set('csrf_token',csrf); p.set('target',curTarget); p.set('directive',directive||''); p.set('mode',curMode||'');
     fetch(curSuggest,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
       .then(function(r){return r.json();}).then(function(d){
         if(d.error){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">'+errMsg(d.error)+'</p>'; msg.textContent='{{ t(key=`st.js.retry_hint`, lang=lang) }}'; return; }
@@ -322,6 +322,7 @@
       }).catch(function(){ footer('results'); addBtn.style.display='none'; body.innerHTML='<p class="desc" style="color:#c92a2a">{{ t(key=`st.js.network_fail`, lang=lang) }}</p>'; });
   }
   var curDirective='';
+  var curMode='';  // 제안 모드 — ''=창작 제안, 'from_canon'=캐논에서 인물 추출(D-107 후속)
   regenBtn.onclick=generate;
 
   function row(html, fields){
@@ -361,6 +362,7 @@
     curTarget=b.getAttribute('data-target'); curAdd=b.getAttribute('data-add');
     curSuggest=b.getAttribute('data-suggest'); curSettings='/admin/ai';
     curLabel=b.getAttribute('data-label')||''; curDirective='';
+    curMode=b.getAttribute('data-mode')||'';
     modal.querySelector('#sg-title').textContent='{{ t(key=`st.js.ai_suggest`, lang=lang) }} — '+curLabel;
     open(); showIntro();
   });

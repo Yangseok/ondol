@@ -145,8 +145,12 @@ pub struct SuggestCtx<'a> {
     pub synopsis: &'a str,
     pub tone: &'a str,
     pub seed: &'a str,
+    /// 확정 설정(캐논) — 제안이 기존 설정과 모순되지 않게, 그리고 "캐논에서 인물 추출"의 원재료.
+    pub canon: &'a [String],
     pub existing: &'a [String], // 이미 등록된 항목(한 줄 요약)
     pub directive: &'a str,     // 작가의 방향 지시(선택)
+    /// true면 창작이 아니라 **캐논에 이미 등장한 항목의 구조화 추출**(현재 character만, D-107 후속).
+    pub from_canon: bool,
 }
 
 /// 바이블/복선 후보를 JSON 배열로 제안하는 프롬프트.
@@ -163,25 +167,42 @@ pub fn build_suggest_prompt(target: &str, c: &SuggestCtx) -> (String, String) {
         // canon (기본)
         _ => "{\"items\":[\"절대 안 바뀌는 핵심 사실 한 줄\"]}",
     };
-    let what = match target {
-        "character" => "이 작품에 어울리는 새 등장인물",
-        "lore" => "세계관·설정 항목(용어/규칙/배경 사실)",
-        "beat" => "이야기의 플롯 구조 단계(비트)",
-        "thread" => "회수할 복선(떡밥) — 나중에 밝혀질 미끼",
-        _ => "절대 불변의 핵심 설정(캐논)",
+    let extract = c.from_canon && target == "character";
+    let system = if extract {
+        // 캐논에서 인물 추출(D-107 후속): 창작 금지 — 이미 등장한 인물의 구조화만.
+        format!(
+            "당신은 출판 기획자입니다. 아래 캐논(확정 설정) 문장들에 **이미 등장하지만 캐릭터 목록에는 없는 인물**을 \
+             추출해 캐릭터 시트로 정리합니다. 반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): {schema} \
+             **새 인물을 창작하지 마세요.** 캐논에 적힌 사실만 근거로 필드를 채우고, 같은 인물의 정보가 여러 문장에 \
+             흩어져 있으면 하나로 합치세요. 캐논에 근거가 없는 필드는 빈 문자열로 두세요. \
+             '이미 있는 항목'의 인물은 제외하고, 대상이 없으면 빈 배열을 출력하세요."
+        )
+    } else {
+        let what = match target {
+            "character" => "이 작품에 어울리는 새 등장인물",
+            "lore" => "세계관·설정 항목(용어/규칙/배경 사실)",
+            "beat" => "이야기의 플롯 구조 단계(비트)",
+            "thread" => "회수할 복선(떡밥) — 나중에 밝혀질 미끼",
+            _ => "절대 불변의 핵심 설정(캐논)",
+        };
+        format!(
+            "당신은 출판 기획자입니다. 주어진 작품 정보를 바탕으로 {what} 후보를 제안합니다. \
+             반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): {schema} \
+             3~5개를 제안하되, '이미 있는 항목'과 중복되지 않게 새로운 것만 제안하세요. \
+             기존 캐논(확정 설정)과 모순되는 제안은 금지합니다. \
+             각 항목은 작품의 톤·장르에 일관되게, 한국어로 간결하게 작성하세요."
+        )
     };
-    let system = format!(
-        "당신은 출판 기획자입니다. 주어진 작품 정보를 바탕으로 {what} 후보를 제안합니다. \
-         반드시 아래 JSON만 출력하세요(설명·코드펜스 금지): {schema} \
-         3~5개를 제안하되, '이미 있는 항목'과 중복되지 않게 새로운 것만 제안하세요. \
-         각 항목은 작품의 톤·장르에 일관되게, 한국어로 간결하게 작성하세요."
-    );
     let mut u = format!("[종류] {}\n[제목] {}\n", c.kind_label, c.title);
     if !c.genre.trim().is_empty() { u.push_str(&format!("[장르] {}\n", c.genre.trim())); }
     if !c.tone.trim().is_empty() { u.push_str(&format!("[톤] {}\n", c.tone.trim())); }
     if !c.logline.trim().is_empty() { u.push_str(&format!("[로그라인] {}\n", c.logline.trim())); }
     if !c.seed.trim().is_empty() { u.push_str(&format!("[아이디어] {}\n", c.seed.trim())); }
     if !c.synopsis.trim().is_empty() { u.push_str(&format!("[시놉시스]\n{}\n", c.synopsis.trim())); }
+    if !c.canon.is_empty() {
+        u.push_str("[캐논(확정 설정 — 모순 금지)]\n");
+        for s in c.canon { u.push_str(&format!("- {}\n", s.trim())); }
+    }
     if !c.existing.is_empty() {
         u.push_str("[이미 있는 항목(중복 금지)]\n");
         for e in c.existing { u.push_str(&format!("- {}\n", e.trim())); }
@@ -189,7 +210,11 @@ pub fn build_suggest_prompt(target: &str, c: &SuggestCtx) -> (String, String) {
     if !c.directive.trim().is_empty() {
         u.push_str(&format!("\n[작가 지시(최우선 반영)]\n{}\n", c.directive.trim()));
     }
-    u.push_str("\n위 작품에 어울리는 새 후보를 JSON으로 제안해 주세요.");
+    if extract {
+        u.push_str("\n위 캐논에 등장하지만 캐릭터 목록에 없는 인물을 JSON으로 추출해 주세요.");
+    } else {
+        u.push_str("\n위 작품에 어울리는 새 후보를 JSON으로 제안해 주세요.");
+    }
     (system, u)
 }
 
@@ -846,22 +871,34 @@ mod tests {
 
     #[test]
     fn suggest_prompt_schema_and_context() {
+        let canon = ["리나는 엘프 궁수다".to_string()];
         let ctx = SuggestCtx {
             kind_label: "소설", title: "등대", genre: "스릴러", logline: "등대지기의 비밀",
             synopsis: "외딴 섬에서 벌어지는 일", tone: "쓸쓸한", seed: "기억상실",
+            canon: &canon,
             existing: &["서린(주인공)".to_string()], directive: "적대자 위주로",
+            from_canon: false,
         };
-        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어·작가 지시가 유저 프롬프트에 포함
+        // 캐릭터: 객체 스키마 + 기존 항목(중복 금지)·아이디어·작가 지시·캐논이 유저 프롬프트에 포함
         let (sys, u) = build_suggest_prompt("character", &ctx);
         assert!(sys.contains("\"name\"") && sys.contains("\"voice\"") && sys.contains("중복"));
         assert!(u.contains("서린(주인공)") && u.contains("기억상실") && u.contains("쓸쓸한"));
         assert!(u.contains("적대자 위주로") && u.contains("작가 지시"));
+        assert!(u.contains("리나는 엘프 궁수다") && u.contains("모순 금지"), "캐논이 컨텍스트에 포함");
         // 캐논: 문자열 배열 스키마
         let (csys, _) = build_suggest_prompt("canon", &ctx);
         assert!(csys.contains("items") && !csys.contains("\"name\""));
         // 복선: label 스키마
         let (tsys, _) = build_suggest_prompt("thread", &ctx);
         assert!(tsys.contains("복선") && tsys.contains("label"));
+        // 캐논에서 인물 추출(D-107 후속): 창작 금지 지시 + 같은 스키마(기존 add 흐름 재사용).
+        let ectx = SuggestCtx { from_canon: true, ..ctx };
+        let (esys, eu) = build_suggest_prompt("character", &ectx);
+        assert!(esys.contains("창작하지 마세요") && esys.contains("\"name\""), "추출 모드 지시: {esys}");
+        assert!(eu.contains("리나는 엘프 궁수다") && eu.contains("캐릭터 목록에 없는 인물"));
+        // 추출 모드는 character에만 — 다른 target은 일반 제안 유지.
+        let (lsys, _) = build_suggest_prompt("lore", &ectx);
+        assert!(!lsys.contains("창작하지 마세요"));
     }
 
     #[test]

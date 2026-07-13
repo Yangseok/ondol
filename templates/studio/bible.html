@@ -14,11 +14,21 @@
     <button class="btn btn-sm btn-primary">{{ t(key="st.add", lang=lang) }}</button>
     <button type="button" class="btn btn-sm ai-suggest" data-target="canon" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/canon/add" data-label="{{ t(key="st.canon", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
   </form>
+  {# 행을 펼치면 수정 폼(D-107 후속) — 삭제만 있고 수정이 없던 공백 해소. #}
   {% for c in canon %}
-  <div class="bible-row">
-    <span style="flex:1">{{ c.statement }}</span>
-    <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
-  </div>
+  <details class="bible-row" style="display:block">
+    <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
+      <span style="flex:1">{{ c.statement }}</span>
+      <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
+        <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+      </span>
+    </summary>
+    <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}" class="studio-form" style="display:flex;gap:6px;align-items:center;margin:8px 0 4px">
+      {% include "partials/csrf.html" %}
+      <input type="text" name="statement" value="{{ c.statement }}" style="flex:1" required>
+      <button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </details>
   {% endfor %}
 </div>
 
@@ -44,7 +54,12 @@
     <input type="text" name="arc" placeholder="{{ t(key="st.arc_ph", lang=lang) }}"><input type="text" name="relationships" placeholder="{{ t(key="st.rel_ph", lang=lang) }}" style="margin-top:4px">
     <label class="f">{{ t(key="st.char_appearance", lang=lang) }} <span class="studio-help" title="{{ t(key="st.appearance_tip", lang=lang) }}">?</span></label><input type="text" name="appearance" placeholder="{{ t(key="st.appearance_ph", lang=lang) }}">
     <div style="margin-top:10px"><button class="btn btn-sm btn-primary">{{ t(key="st.add_character", lang=lang) }}</button>
-      <button type="button" class="btn btn-sm ai-suggest" data-target="character" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/character/add" data-label="{{ t(key="st.character", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button></div>
+      <button type="button" class="btn btn-sm ai-suggest" data-target="character" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/character/add" data-label="{{ t(key="st.character", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
+      {# 캐논에서 인물 추출(D-107 후속): 집필 중 캐논에 등장했지만 캐릭터 목록에 없는 인물을
+         구조화 추출 — 캐릭터에 없으면 인물 일관성 주입에서 빠지는 공백을 메운다. #}
+      {% if canon | length > 0 %}
+      <button type="button" class="btn btn-sm ai-suggest" data-target="character" data-mode="from_canon" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/character/add" data-label="{{ t(key="st.char_from_canon", lang=lang) }}">📌→👤 {{ t(key="st.char_from_canon", lang=lang) }}</button>
+      {% endif %}</div>
   </form>
   {% for c in characters %}
   <details class="bible-row" style="display:block">
@@ -54,15 +69,26 @@
         <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
     </summary>
-    <div class="desc" style="font-size:13px;margin:8px 0 2px 6px;line-height:1.8">
-      {% if c.personality %}<div>{{ t(key="st.char_personality", lang=lang) }}: {{ c.personality }}</div>{% endif %}
-      {% if c.voice %}<div>{{ t(key="st.char_voice", lang=lang) }}: {{ c.voice }}</div>{% endif %}
-      {% if c.motivation %}<div>{{ t(key="st.char_motivation", lang=lang) }}: {{ c.motivation }}</div>{% endif %}
-      {% if c.flaw %}<div>{{ t(key="st.char_flaw", lang=lang) }}: {{ c.flaw }}</div>{% endif %}
-      {% if c.arc %}<div>{{ t(key="st.char_arc", lang=lang) }}: {{ c.arc }}</div>{% endif %}
-      {% if c.appearance %}<div>{{ t(key="st.char_appearance", lang=lang) }}: {{ c.appearance }}</div>{% endif %}
-      {% if c.relationships %}<div>{{ t(key="st.char_relationships", lang=lang) }}: {{ c.relationships }}</div>{% endif %}
-    </div>
+    {# 펼침 = 수정 폼(D-107 후속) — 값이 입력칸에 채워져 그대로 고쳐 저장. #}
+    <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}" class="studio-form" style="margin:8px 0 4px 6px">
+      {% include "partials/csrf.html" %}
+      <div class="studio-cols">
+        <div><label class="f">{{ t(key="common.name", lang=lang) }} *</label><input type="text" name="name" value="{{ c.name }}" required></div>
+        <div><label class="f">{{ t(key="st.role", lang=lang) }}</label><input type="text" name="role" value="{{ c.role }}"></div>
+      </div>
+      <div class="studio-cols">
+        <div><label class="f">{{ t(key="st.char_personality", lang=lang) }}</label><input type="text" name="personality" value="{{ c.personality }}"></div>
+        <div><label class="f">{{ t(key="st.voice_label", lang=lang) }}</label><input type="text" name="voice" value="{{ c.voice }}"></div>
+      </div>
+      <div class="studio-cols">
+        <div><label class="f">{{ t(key="st.char_motivation", lang=lang) }}</label><input type="text" name="motivation" value="{{ c.motivation }}"></div>
+        <div><label class="f">{{ t(key="st.flaw_label", lang=lang) }}</label><input type="text" name="flaw" value="{{ c.flaw }}"></div>
+      </div>
+      <label class="f">{{ t(key="st.arc_label", lang=lang) }}</label><input type="text" name="arc" value="{{ c.arc }}">
+      <label class="f">{{ t(key="st.char_relationships", lang=lang) }}</label><input type="text" name="relationships" value="{{ c.relationships }}">
+      <label class="f">{{ t(key="st.char_appearance", lang=lang) }}</label><input type="text" name="appearance" value="{{ c.appearance }}">
+      <div style="margin-top:8px"><button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button></div>
+    </form>
   </details>
   {% endfor %}
 </div>
@@ -82,10 +108,28 @@
     <button type="button" class="btn btn-sm ai-suggest" data-target="lore" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/lore/add" data-label="{{ t(key="st.lore_label", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
   </form>
   {% for l in lore %}
-  <div class="bible-row">
-    <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span style="flex:1" class="desc">{{ l.value }}</span>
-    <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
-  </div>
+  <details class="bible-row" style="display:block">
+    <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
+      <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span style="flex:1" class="desc">{{ l.value }}</span>
+      <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
+        <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+      </span>
+    </summary>
+    <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin:8px 0 4px;flex-wrap:wrap">
+      {% include "partials/csrf.html" %}
+      <div><label class="f">{{ t(key="st.lore_kind", lang=lang) }}</label>
+        <select name="kind">
+          <option value="setting"{% if l.kind == "setting" %} selected{% endif %}>{{ t(key="st.kind_setting", lang=lang) }}</option>
+          <option value="rule"{% if l.kind == "rule" %} selected{% endif %}>{{ t(key="st.kind_rule", lang=lang) }}</option>
+          <option value="term"{% if l.kind == "term" %} selected{% endif %}>{{ t(key="st.kind_term", lang=lang) }}</option>
+          <option value="fact"{% if l.kind == "fact" %} selected{% endif %}>{{ t(key="st.kind_fact", lang=lang) }}</option>
+        </select>
+      </div>
+      <div style="flex:1;min-width:120px"><label class="f">{{ t(key="st.lore_key", lang=lang) }} *</label><input type="text" name="key" value="{{ l.key }}" required></div>
+      <div style="flex:2;min-width:160px"><label class="f">{{ t(key="st.lore_value", lang=lang) }}</label><input type="text" name="value" value="{{ l.value }}"></div>
+      <button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </details>
   {% endfor %}
 </div>
 
@@ -101,10 +145,20 @@
     <button type="button" class="btn btn-sm ai-suggest" data-target="beat" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/beat/add" data-label="{{ t(key="st.beat_label2", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
   </form>
   {% for b in beats %}
-  <div class="bible-row">
-    <b>{{ b.label }}</b><span style="flex:1" class="desc">{{ b.description }}</span>
-    <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
-  </div>
+  <details class="bible-row" style="display:block">
+    <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
+      <b>{{ b.label }}</b><span style="flex:1" class="desc">{{ b.description }}</span>
+      <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
+        <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+      </span>
+    </summary>
+    <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}" class="studio-form" style="display:flex;gap:6px;align-items:flex-end;margin:8px 0 4px;flex-wrap:wrap">
+      {% include "partials/csrf.html" %}
+      <div style="min-width:120px"><label class="f">{{ t(key="st.beat_label", lang=lang) }} *</label><input type="text" name="label" value="{{ b.label }}" required></div>
+      <div style="flex:1;min-width:180px"><label class="f">{{ t(key="common.description", lang=lang) }}</label><input type="text" name="description" value="{{ b.description }}"></div>
+      <button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </details>
   {% endfor %}
 </div>
 {% endblock studio %}

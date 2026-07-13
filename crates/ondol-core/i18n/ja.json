@@ -1230,6 +1230,7 @@
   "st.target_label": "目標文字数",
   "st.export_chapter_md": "この章をMarkdown(.md)でダウンロード — 外部レビュー・バックアップ用",
   "st.critique_btn": "この章を批評",
+  "st.char_from_canon": "カノンから人物を抽出",
   "st.critique_running": "批評中…（数十秒かかる場合があります）",
   "st.critique_heading": "AI批評",
   "st.critique_overall": "章全体の所見",

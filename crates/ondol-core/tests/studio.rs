@@ -1693,3 +1693,71 @@ async fn target_chars_edit_and_chapter_markdown_export() {
     let res = app.cget(&admin.client, &format!("/studio/{pid}/export/markdown?chapter=999999")).await;
     assert_eq!(res.status(), 303);
 }
+
+/// 바이블 수정(D-107 후속): 캐논·캐릭터·세계관·플롯비트 — 삭제만 있고 수정이 없던 공백.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn bible_items_can_be_updated() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "바이블수정QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let bible = format!("/studio/{pid}/bible");
+
+    let canon: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_canon (project_id, statement, source) VALUES ($1,'옛 문장','plan') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let ch: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_characters (project_id, name, role) VALUES ($1,'서린','주인공') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let lore: i64 = ondol_core::sqlx::query_scalar(
+        r#"INSERT INTO book_lore (project_id, kind, "key", value) VALUES ($1,'setting','등대','낡음') RETURNING id"#,
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let beat: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_plot_beats (project_id, label, description, order_index) VALUES ($1,'발단','시작',0) RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+
+    // 캐논
+    app.post_form(&admin.client, &format!("{bible}/canon/{canon}"), &bible, &[("statement", "새 문장")]).await;
+    let (s,): (String,) = ondol_core::sqlx::query_as("SELECT statement FROM book_canon WHERE id=$1")
+        .bind(canon).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(s, "새 문장");
+    // 캐릭터(전 필드)
+    app.post_form(&admin.client, &format!("{bible}/character/{ch}"), &bible,
+        &[("name", "서린2"), ("role", "조연"), ("personality", "냉정"), ("voice", "존댓말"),
+          ("motivation", ""), ("flaw", ""), ("arc", ""), ("relationships", ""), ("appearance", "")]).await;
+    let (n, r, p): (String, String, String) = ondol_core::sqlx::query_as(
+        "SELECT name, role, personality FROM book_characters WHERE id=$1",
+    ).bind(ch).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((n.as_str(), r.as_str(), p.as_str()), ("서린2", "조연", "냉정"));
+    // 세계관(종류 변경 포함)
+    app.post_form(&admin.client, &format!("{bible}/lore/{lore}"), &bible,
+        &[("kind", "rule"), ("key", "등대의 규칙"), ("value", "밤에만 켠다")]).await;
+    let (k, key, v): (String, String, String) = ondol_core::sqlx::query_as(
+        r#"SELECT kind, "key", value FROM book_lore WHERE id=$1"#,
+    ).bind(lore).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((k.as_str(), key.as_str(), v.as_str()), ("rule", "등대의 규칙", "밤에만 켠다"));
+    // 플롯 비트
+    app.post_form(&admin.client, &format!("{bible}/beat/{beat}"), &bible,
+        &[("label", "전개"), ("description", "갈등 심화")]).await;
+    let (l2, d2): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT label, description FROM book_plot_beats WHERE id=$1",
+    ).bind(beat).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((l2.as_str(), d2.as_str()), ("전개", "갈등 심화"));
+
+    // 프로젝트 격리: 다른 프로젝트 경로로는 수정 불가(WHERE project_id 바인딩)
+    let res2 = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "남의책"), ("model_preset", "local")])
+        .await;
+    let pid2: i64 = location(&res2).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid2}/bible/canon/{canon}"), &format!("/studio/{pid2}/bible"),
+        &[("statement", "탈취 시도")]).await;
+    let (s,): (String,) = ondol_core::sqlx::query_as("SELECT statement FROM book_canon WHERE id=$1")
+        .bind(canon).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(s, "새 문장", "다른 프로젝트 경로로는 수정 불가");
+    // 화면에 수정 폼(update 엔드포인트) 렌더
+    let html = app.cget_text(&admin.client, &bible).await;
+    assert!(html.contains(&format!("bible/canon/{canon}\"")) || html.contains(&format!("bible/canon/{canon}")), "행 수정 폼 렌더");
+}

@@ -1230,6 +1230,7 @@
   "st.target_label": "Target length (chars)",
   "st.export_chapter_md": "Download this chapter as Markdown (.md) — for external review/backup",
   "st.critique_btn": "Critique this chapter",
+  "st.char_from_canon": "Extract characters from canon",
   "st.critique_running": "Critiquing… (may take tens of seconds)",
   "st.critique_heading": "AI critique",
   "st.critique_overall": "Chapter-wide notes",
