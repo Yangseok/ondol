@@ -21,6 +21,8 @@ struct NodeView {
     char_count: i64,
     target_chars: i64,
     order_index: i64,
+    /// needs_review 사유 (D-105) — key␟params 원문. 표시는 humanize를 거친 별도 컨텍스트로.
+    review_reason: String,
 }
 #[derive(Serialize, sqlx::FromRow)]
 struct RevRow {
@@ -48,6 +50,18 @@ async fn mark_downstream_stale(
     Ok(())
 }
 
+/// 버전 사유를 표시 언어 문장으로(st.rev.* 키 → humanize, 레거시 원문은 그대로. D-093/D-105).
+fn humanize_revs(ui: &str, revs: &mut [RevRow]) {
+    for r in revs.iter_mut() {
+        r.reason = crate::i18n::humanize(ui, &r.reason);
+    }
+}
+
+/// needs_review 사유(key␟params)를 표시 언어 문장으로. 해당 없으면 None.
+fn humanized_reason(ui: &str, status: &str, raw: &str) -> Option<String> {
+    (status == "needs_review" && !raw.is_empty()).then(|| crate::i18n::humanize(ui, raw))
+}
+
 pub async fn node_view(
     State(state): State<AppState>,
     session: Session,
@@ -63,7 +77,7 @@ pub async fn node_view(
         return Ok(Redirect::to("/studio").into_response());
     }
     let node = sqlx::query_as::<_, NodeView>(
-        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index
+        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index, review_reason
          FROM book_nodes WHERE id=$1 AND project_id=$2",
     )
     .bind(nid)
@@ -73,17 +87,21 @@ pub async fn node_view(
     let Some(node) = node else {
         return Ok(Redirect::to(&format!("/studio/{id}/outline")).into_response());
     };
-    let revs = sqlx::query_as::<_, RevRow>(
+    let mut revs = sqlx::query_as::<_, RevRow>(
         "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
          FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC",
     )
     .bind(nid)
     .fetch_all(&state.pool)
     .await?;
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    humanize_revs(&ui, &mut revs);
+    let reason_h = humanized_reason(&ui, &node.status, &node.review_reason);
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("node", &node);
     ctx.insert("revs", &revs);
+    ctx.insert("review_reason_h", &reason_h);
     ctx.insert("studio_screen", "node");
     Ok(render(&state, "studio/node.html", &ctx)?.into_response())
 }
@@ -106,7 +124,7 @@ pub async fn node_panel(
         return Ok((axum::http::StatusCode::FORBIDDEN, crate::i18n::translate(&ui, "st.err.forbidden")).into_response());
     }
     let node = sqlx::query_as::<_, NodeView>(
-        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index
+        "SELECT id, title, brief, content, summary, status, char_count, target_chars, order_index, review_reason
          FROM book_nodes WHERE id=$1 AND project_id=$2",
     )
     .bind(nid)
@@ -116,13 +134,15 @@ pub async fn node_panel(
     let Some(node) = node else {
         return Ok((axum::http::StatusCode::NOT_FOUND, crate::i18n::translate(&ui, "st.err.no_section")).into_response());
     };
-    let revs = sqlx::query_as::<_, RevRow>(
+    let mut revs = sqlx::query_as::<_, RevRow>(
         "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
          FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC",
     )
     .bind(nid)
     .fetch_all(&state.pool)
     .await?;
+    humanize_revs(&ui, &mut revs);
+    let reason_h = humanized_reason(&ui, &node.status, &node.review_reason);
     // 가장 최근 퇴고 잡이 실패(failed)로 끝났으면 모달에 사유 노출 → 백그라운드 실패가 묻히지
     // 않게. (이후 성공한 퇴고가 있으면 최신 잡이 done이라 표시 안 됨 = 잔상 방지.)
     let review_error: Option<String> = sqlx::query_as::<_, (String, Option<String>)>(
@@ -140,6 +160,7 @@ pub async fn node_panel(
     ctx.insert("node", &node);
     ctx.insert("revs", &revs);
     ctx.insert("review_error", &review_error);
+    ctx.insert("review_reason_h", &reason_h);
     Ok(render(&state, "studio/node_panel.html", &ctx)?.into_response())
 }
 
@@ -171,10 +192,11 @@ pub async fn node_edit(
                 if let Some(oi) = node_order(&state, id, nid).await? {
                     let content = form.content.trim();
                     let cc = content.chars().count() as i64;
-                    sqlx::query("UPDATE book_nodes SET content=$3, char_count=$4, status='drafted', updated_at=now() WHERE id=$2 AND project_id=$1")
+                    // 사람이 수정하면 검토 필요 사유는 해소된 것으로 본다(review_reason 비움).
+                    sqlx::query("UPDATE book_nodes SET content=$3, char_count=$4, status='drafted', review_reason='', updated_at=now() WHERE id=$2 AND project_id=$1")
                         .bind(id).bind(nid).bind(content).bind(cc)
                         .execute(&state.pool).await?;
-                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, source, reason) VALUES ($1,$2,'human','직접 수정')")
+                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, source, reason) VALUES ($1,$2,'human','st.rev.edited')")
                         .bind(nid).bind(content)
                         .execute(&state.pool).await?;
                     mark_downstream_stale(&state.pool, id, oi).await?;
@@ -185,17 +207,26 @@ pub async fn node_edit(
     Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
 }
 
-/// POST .../regenerate — 이 절만 다시 집필(잡 적재). 하류 stale.
+#[derive(Deserialize)]
+pub struct RegenForm {
+    /// "outline"이면 목차로 복귀(목차의 절별 "집필" 버튼, D-105). 기본은 절 화면.
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// POST .../regenerate — 이 절만 (다시) 집필(잡 적재). 하류 stale.
+/// 목차의 절별 "▶ 집필" 버튼도 이 핸들러를 쓴다(본문 유무 무관 — pending/실패 절 포함).
 pub async fn node_regenerate(
     State(state): State<AppState>,
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<RegenForm>,
 ) -> Result<Redirect> {
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
                 if let Some(oi) = node_order(&state, id, nid).await? {
-                    sqlx::query("UPDATE book_nodes SET status='pending' WHERE id=$1 AND project_id=$2")
+                    sqlx::query("UPDATE book_nodes SET status='pending', review_reason='' WHERE id=$1 AND project_id=$2")
                         .bind(nid).bind(id).execute(&state.pool).await?;
                     // 중복 잡 방지
                     sqlx::query(
@@ -204,12 +235,61 @@ pub async fn node_regenerate(
                          (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))",
                     )
                     .bind(id).bind(nid).execute(&state.pool).await?;
+                    // 절 집필 지시는 재개 의사 — 검토 정지(pause_on_review) 상태에서도 바로 처리되게.
+                    sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")
+                        .bind(id).execute(&state.pool).await?;
                     mark_downstream_stale(&state.pool, id, oi).await?;
                 }
             }
         }
     }
-    Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+    if form.from.as_deref() == Some("outline") {
+        Ok(Redirect::to(&format!("/studio/{id}/outline")))
+    } else {
+        Ok(Redirect::to(&format!("/studio/{id}/node/{nid}")))
+    }
+}
+
+/// POST .../clear — 본문 비우기(D-105). 삭제가 아니라 "리비전 보관 → 비움 → pending".
+/// AI 호출 없이 절만 비워 두는 용도. 목차 구조(제목·brief)는 유지되고 하류는 stale.
+pub async fn node_clear(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                // 워커가 이 절을 쓰는 중일 수 있으므로 진행 중엔 거부(삭제와 동일한 보호).
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
+                let row: Option<(String, String, i64)> = sqlx::query_as(
+                    "SELECT content, summary, order_index FROM book_nodes
+                     WHERE id=$1 AND project_id=$2 AND kind='section'",
+                )
+                .bind(nid).bind(id).fetch_optional(&state.pool).await?;
+                if let Some((content, summary, oi)) = row {
+                    if !content.is_empty() {
+                        sqlx::query("INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'human','st.rev.cleared')")
+                            .bind(nid).bind(&content).bind(&summary)
+                            .execute(&state.pool).await?;
+                        sqlx::query("UPDATE book_nodes SET content='', summary='', char_count=0, status='pending', review_reason='', updated_at=now() WHERE id=$1 AND project_id=$2")
+                            .bind(nid).bind(id).execute(&state.pool).await?;
+                        // 임베딩도 함께 정리 — 남으면 RAG가 지워진 본문을 계속 참조한다(D-106).
+                        // pgvector 미설치 환경엔 테이블이 없으므로 best-effort + 로그(D-101).
+                        if let Err(e) = sqlx::query("DELETE FROM book_embeddings WHERE node_id=$1")
+                            .bind(nid).execute(&state.pool).await
+                        {
+                            tracing::warn!("[book] 본문 비우기 임베딩 정리 실패(node {nid}): {e}");
+                        }
+                        mark_downstream_stale(&state.pool, id, oi).await?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
 #[derive(Deserialize)]
@@ -246,7 +326,8 @@ pub async fn node_approve(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                sqlx::query("UPDATE book_nodes SET status='approved' WHERE id=$1 AND project_id=$2 AND content<>''")
+                // 검토 필요 절도 사람이 확인 후 승인 가능 — 사유는 해소로 본다.
+                sqlx::query("UPDATE book_nodes SET status='approved', review_reason='' WHERE id=$1 AND project_id=$2 AND content<>''")
                     .bind(nid).bind(id).execute(&state.pool).await?;
             }
         }
@@ -300,10 +381,10 @@ pub async fn node_revert(
                 .await?;
                 if let Some((content, summary)) = old {
                     let cc = content.chars().count() as i64;
-                    sqlx::query("UPDATE book_nodes SET content=$3, summary=$4, char_count=$5, status='drafted', updated_at=now() WHERE id=$2 AND project_id=$1")
+                    sqlx::query("UPDATE book_nodes SET content=$3, summary=$4, char_count=$5, status='drafted', review_reason='', updated_at=now() WHERE id=$2 AND project_id=$1")
                         .bind(id).bind(nid).bind(&content).bind(&summary).bind(cc)
                         .execute(&state.pool).await?;
-                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'human','되돌리기')")
+                    sqlx::query("INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'human','st.rev.reverted')")
                         .bind(nid).bind(&content).bind(&summary)
                         .execute(&state.pool).await?;
                     // 복원이므로 하류를 stale로 만들지 않고, 앞선 변경으로 생긴 하류 stale을 해제(→drafted).
@@ -458,11 +539,15 @@ pub struct NodeAddForm {
     /// section이면 소속 장 id
     #[serde(default)]
     pub parent_id: Option<i64>,
+    /// 이 절 **바로 뒤에** 삽입(D-105 중간 삽입). parent는 그 절을 따른다(고아 절 포함).
+    #[serde(default)]
+    pub after: Option<i64>,
     #[serde(default)]
     pub title: String,
 }
 
 /// POST /studio/{id}/outline/add — 장 또는 절을 수동 추가(장별 절 수 개별 조절).
+/// `after`가 있으면 그 절 바로 뒤에 삽입(중간 삽입 + 장 없는 고아 절 그룹 지원, D-105).
 pub async fn node_add(
     State(state): State<AppState>,
     session: Session,
@@ -474,7 +559,29 @@ pub async fn node_add(
             if can_access(project.created_by, &user) {
                 // 빈 제목의 기본값도 생성 시점 UI 언어로 (D-093 후속).
                 let ui = crate::handlers::ui_lang(&state, &session).await;
-                if form.kind == "section" {
+                if form.kind == "section" && form.after.is_some() {
+                    // 기준 절 바로 뒤 삽입 — parent(장/고아)를 기준 절에서 물려받는다.
+                    let anchor: Option<(i64, Option<i64>)> = sqlx::query_as(
+                        "SELECT order_index, parent_id FROM book_nodes
+                         WHERE id=$1 AND project_id=$2 AND kind='section'",
+                    )
+                    .bind(form.after)
+                    .bind(id)
+                    .fetch_optional(&state.pool)
+                    .await?;
+                    if let Some((aoi, aparent)) = anchor {
+                        let pos = aoi + 1;
+                        sqlx::query("UPDATE book_nodes SET order_index = order_index + 1 WHERE project_id=$1 AND order_index >= $2")
+                            .bind(id).bind(pos).execute(&state.pool).await?;
+                        let t = if form.title.trim().is_empty() { crate::i18n::translate(&ui, "st.new_section") } else { form.title.trim().to_string() };
+                        sqlx::query(
+                            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, target_chars, status)
+                             VALUES ($1,$2,$3,1,'section',$4,2000,'pending')",
+                        )
+                        .bind(id).bind(aparent).bind(pos).bind(t)
+                        .execute(&state.pool).await?;
+                    }
+                } else if form.kind == "section" {
                     // 소속 장이 이 프로젝트의 chapter인지 확인
                     if let Some(chap) = form.parent_id {
                         let chap_oi: Option<i64> = sqlx::query_scalar(
@@ -526,6 +633,8 @@ pub async fn node_add(
 }
 
 /// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).
+/// 중간 절/장을 지우면 그 뒤 완료 절들은 삭제된 맥락 위에 쓰인 글이 되므로 stale 표시(D-105
+/// — 수정·재생성과 동일한 파급 규칙. 삭제만 표시가 없던 비일관 해소).
 pub async fn node_delete(
     State(state): State<AppState>,
     session: Session,
@@ -538,11 +647,81 @@ pub async fn node_delete(
                 if project_busy(&state, id).await? {
                     return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
                 }
+                // 삭제 전에 서브트리(장이면 하위 절 포함)의 마지막 order를 잡아 파급 기준으로.
+                let max_oi: Option<i64> = sqlx::query_scalar(
+                    "SELECT MAX(order_index) FROM book_nodes WHERE project_id=$1 AND (id=$2 OR parent_id=$2)",
+                )
+                .bind(id)
+                .bind(nid)
+                .fetch_one(&state.pool)
+                .await?;
                 sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
                     .bind(id)
                     .bind(nid)
                     .execute(&state.pool)
                     .await?;
+                if let Some(oi) = max_oi {
+                    mark_downstream_stale(&state.pool, id, oi).await?;
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+}
+
+#[derive(Deserialize)]
+pub struct MoveForm {
+    /// "up" | "down"
+    #[serde(default)]
+    pub dir: String,
+}
+
+/// POST /studio/{id}/outline/node/{nid}/move — 절/장 순서 이동(D-105).
+/// 규칙 계산은 순수 함수([`crate::book::plan_move`])가, 반영은 트랜잭션 renumber가 담당.
+/// 이동 지점 이후 완료 절은 stale(순서가 바뀌면 이어쓰기 맥락도 달라지므로).
+pub async fn node_move(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<MoveForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                // 워커가 order_index 기반으로 컨텍스트를 조립하므로 진행 중 이동은 거부.
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
+                let rows: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
+                    "SELECT id, kind, parent_id FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+                )
+                .bind(id)
+                .fetch_all(&state.pool)
+                .await?;
+                let items: Vec<crate::book::OutlineItem> = rows
+                    .into_iter()
+                    .map(|(nid, kind, parent_id)| crate::book::OutlineItem {
+                        id: nid,
+                        is_chapter: kind == "chapter",
+                        parent_id,
+                    })
+                    .collect();
+                if let Some(new_ids) = crate::book::plan_move(&items, nid, form.dir == "up") {
+                    if let Some(first) = crate::book::first_changed_pos(&items, &new_ids) {
+                        let mut tx = state.pool.begin().await?;
+                        for (pos, node_id) in new_ids.iter().enumerate() {
+                            sqlx::query("UPDATE book_nodes SET order_index=$3 WHERE id=$2 AND project_id=$1")
+                                .bind(id)
+                                .bind(node_id)
+                                .bind(pos as i64)
+                                .execute(&mut *tx)
+                                .await?;
+                        }
+                        tx.commit().await?;
+                        // 이동 지점부터(이동된 절 자신 포함) 완료 절을 stale로.
+                        mark_downstream_stale(&state.pool, id, first as i64 - 1).await?;
+                    }
+                }
             }
         }
     }

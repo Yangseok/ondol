@@ -39,6 +39,8 @@ pub struct ProjectFull {
     pub target_chars: i64,
     pub status: String,
     pub paused: bool,
+    /// 검토 필요 절 발생 시 후속 집필 자동 일시정지 (D-105, 기본 켬).
+    pub pause_on_review: bool,
     pub created_by: Option<i64>,
     /// AI 집필 언어 (D-094) — 산출물 언어. UI 언어와 독립. ko|en|ja.
     pub writing_lang: String,
@@ -51,7 +53,7 @@ pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
 pub(super) async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
     Ok(sqlx::query_as::<_, ProjectFull>(
         "SELECT id, title, kind, genre, seed, logline, synopsis, tone, audience, pov,
-                target_chars, status, paused, created_by, writing_lang
+                target_chars, status, paused, pause_on_review, created_by, writing_lang
          FROM book_projects WHERE id = $1",
     )
     .bind(id)
@@ -105,11 +107,13 @@ mod outline;
 mod bible;
 mod publish;
 mod nodes;
+mod critique;
 pub use projects::*;
 pub use outline::*;
 pub use bible::*;
 pub use publish::*;
 pub use nodes::*;
+pub use critique::*;
 
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
@@ -143,14 +147,20 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/outline/add", post(node_add))
         .route("/studio/{id}/outline/clear", post(outline_clear))
         .route("/studio/{id}/delete", post(project_delete))
+        .route("/studio/{id}/review-gate", post(review_gate))
+        .route("/studio/{id}/reset", post(project_reset))
         .route("/studio/{id}/outline/node/{nid}", post(node_update))
         .route("/studio/{id}/outline/node/{nid}/delete", post(node_delete))
+        .route("/studio/{id}/outline/node/{nid}/move", post(node_move))
         .route("/studio/{id}/write/start", post(write_start))
         .route("/studio/{id}/review/start", post(review_start))
+        .route("/studio/{id}/critique", post(critique_run))
+        .route("/studio/{id}/critique/{cid}/apply", post(critique_apply))
         .route("/studio/{id}/write/{action}", post(write_pause))
         .route("/studio/{id}/node/{nid}", get(node_view))
         .route("/studio/{id}/node/{nid}/panel", get(node_panel))
         .route("/studio/{id}/node/{nid}/edit", post(node_edit))
+        .route("/studio/{id}/node/{nid}/clear", post(node_clear))
         .route("/studio/{id}/node/{nid}/regenerate", post(node_regenerate))
         .route("/studio/{id}/node/{nid}/review", post(node_review))
         .route("/studio/{id}/node/{nid}/approve", post(node_approve))

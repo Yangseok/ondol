@@ -17,6 +17,10 @@
   {% if node.status == "stale" %}
   <div class="np-warn">⚠️ {{ t(key="st.stale_warn", lang=lang) }}</div>
   {% endif %}
+  {% if node.status == "needs_review" %}
+  <div class="np-warn">⚠️ <b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}
+    {% if review_reason_h %}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}</span>{% endif %}</div>
+  {% endif %}
   {% if review_error %}
   <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}</span><br><span class="desc" style="font-size:12px">{{ t(key="st.review_rejected_hint", lang=lang) }}</span></div>
   {% endif %}
@@ -38,6 +42,13 @@
           data-confirm="{{ t(key="st.confirm_regen_brief", lang=lang) }}" style="display:inline">
       {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.regen_rewrite", lang=lang) }}</button>
     </form>
+    {% if node.content %}
+    {# 본문 비우기(D-105): 삭제가 아니라 "버전 보관 → 비움 → 재집필 대기". 목차 구조는 유지. #}
+    <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/clear" class="np-form"
+          data-confirm="{{ t(key="st.confirm_clear_body", lang=lang) }}" style="display:inline">
+      {% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.clear_body", lang=lang) }}</button>
+    </form>
+    {% endif %}
   </div>
   <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" class="studio-form np-form"
         data-confirm="{{ t(key="st.confirm_review_section", lang=lang) }}" style="margin-top:8px;display:flex;gap:6px;align-items:center">

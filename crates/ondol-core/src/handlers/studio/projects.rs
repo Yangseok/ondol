@@ -175,12 +175,158 @@ pub async fn dashboard(
     .fetch_one(&state.pool)
     .await?;
     let pct = if c.total > 0 { (c.done * 100 / c.total).min(100) } else { 0 };
+    // 진행 가시성(D-106): 지금 쓰는/퇴고 중인 절 + 큐 대기 수.
+    #[derive(Serialize, sqlx::FromRow)]
+    struct CurrentNode {
+        id: i64,
+        title: String,
+        status: String,
+    }
+    let current: Option<CurrentNode> = sqlx::query_as(
+        "SELECT id, title, status FROM book_nodes
+         WHERE project_id=$1 AND status IN ('generating','reviewing') ORDER BY order_index LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running')",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    // 완료 보존 초기화(D-106) 카드 — 계획 수치와 confirm 문구를 서버에서 조립(표시 언어 반영).
+    let plan = reset_plan_for(&state, id).await?;
+    let reset_confirm = if plan.reset.is_empty() {
+        None
+    } else {
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        let mut msg = crate::i18n::translate(&ui, "st.reset_confirm")
+            .replace("{keep}", &plan.keep.len().to_string())
+            .replace("{reset}", &plan.reset.len().to_string());
+        if !plan.islands.is_empty() {
+            msg.push(' ');
+            msg.push_str(
+                &crate::i18n::translate(&ui, "st.reset_confirm_islands")
+                    .replace("{n}", &plan.islands.len().to_string()),
+            );
+        }
+        Some(msg)
+    };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("counts", &c);
     ctx.insert("pct", &pct);
+    ctx.insert("current", &current);
+    ctx.insert("queued", &queued);
+    ctx.insert("reset_confirm", &reset_confirm);
     ctx.insert("studio_screen", "dashboard");
     Ok(render(&state, "studio/dashboard.html", &ctx)?.into_response())
+}
+
+/// 서사 순서 절 목록에서 "완료 보존 초기화" 계획을 계산(완료 = 완료 상태 + 본문 있음).
+async fn reset_plan_for(state: &AppState, project_id: i64) -> Result<crate::book::ResetPlan> {
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT id, status, content <> '' FROM book_nodes
+         WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let sections: Vec<(i64, bool)> = rows
+        .into_iter()
+        .map(|(nid, st, has_body)| {
+            (nid, has_body && matches!(st.as_str(), "drafted" | "approved" | "reviewed"))
+        })
+        .collect();
+    Ok(crate::book::reset_plan(&sections))
+}
+
+/// POST /studio/{id}/reset — 완료 보존 초기화(D-106).
+/// 앞의 연속 완료 구간만 보존하고 나머지 절의 본문·이력·파생 상태(임베딩·자동 캐논·복선
+/// 회수)를 원점으로 되돌린다. 중간에 떨어진 완료 절(섬)은 마지막 본문을 이력 1건으로
+/// 보관 후 비운다 — 앞이 새로 쓰이면 어차피 문맥이 안 맞아 보존이 무의미하기 때문.
+pub async fn project_reset(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                // 워커가 어떤 절을 쓰는 중이면 거부(삭제·이동과 동일 보호) — 정지 후 실행.
+                if project_busy(&state, id).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+                }
+                let plan = reset_plan_for(&state, id).await?;
+                if plan.reset.is_empty() {
+                    return Ok(Redirect::to(&format!("/studio/{id}")));
+                }
+                let mut tx = state.pool.begin().await?;
+                // 리셋 절의 수정 이력 삭제 → 섬(중간 완료)만 현재 본문을 스냅숏 1건으로 보관.
+                sqlx::query("DELETE FROM book_node_revisions WHERE node_id = ANY($1)")
+                    .bind(&plan.reset)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "INSERT INTO book_node_revisions (node_id, content, summary, source, reason)
+                     SELECT id, content, summary, 'human', 'st.rev.reset_kept'
+                     FROM book_nodes WHERE id = ANY($1) AND content <> ''",
+                )
+                .bind(&plan.islands)
+                .execute(&mut *tx)
+                .await?;
+                // 지워질 본문에서 자동 승격된 캐논 제거(출처 미상 포함) — 유령 설정 방지.
+                // 사용자가 직접 넣은 캐논(source≠'writing')과 보존 구간 출처는 남긴다.
+                sqlx::query(
+                    "DELETE FROM book_canon WHERE project_id=$1 AND source='writing'
+                     AND (node_id IS NULL OR node_id = ANY($2))",
+                )
+                .bind(id)
+                .bind(&plan.reset)
+                .execute(&mut *tx)
+                .await?;
+                // 리셋 절이 회수했던 복선은 다시 연다(회수 근거 텍스트가 사라지므로).
+                sqlx::query(
+                    "UPDATE book_threads SET status='open', resolved_node=NULL
+                     WHERE project_id=$1 AND status='resolved' AND resolved_node = ANY($2)",
+                )
+                .bind(id)
+                .bind(&plan.reset)
+                .execute(&mut *tx)
+                .await?;
+                // 잡 큐 전량 비움(집필·퇴고) — 재시작은 이어가기/전체 집필이 새로 적재.
+                sqlx::query("DELETE FROM book_jobs WHERE project_id=$1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(
+                    "UPDATE book_nodes SET content='', summary='', char_count=0,
+                            status='pending', review_reason='', updated_at=now()
+                     WHERE id = ANY($1)",
+                )
+                .bind(&plan.reset)
+                .execute(&mut *tx)
+                .await?;
+                sqlx::query("UPDATE book_projects SET status=$2, paused=false WHERE id=$1")
+                    .bind(id)
+                    .bind(if plan.keep.is_empty() { "outlined" } else { "writing" })
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                // 임베딩은 트랜잭션 밖 best-effort — pgvector 미설치 환경엔 테이블 자체가 없다.
+                // 남으면 RAG가 지워진 본문을 계속 참조하므로 실패는 로그로 드러낸다(D-101).
+                if let Err(e) = sqlx::query("DELETE FROM book_embeddings WHERE node_id = ANY($1)")
+                    .bind(&plan.reset)
+                    .execute(&state.pool)
+                    .await
+                {
+                    tracing::warn!("[book] 초기화 임베딩 정리 실패(project {id}): {e}");
+                }
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}")))
 }
 
 // ── /studio/{id}/plan — 기획 ──────────────────────────────────────
@@ -271,6 +417,35 @@ pub async fn plan_save(
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to(&format!("/studio/{id}/plan")))
+}
+
+#[derive(Deserialize)]
+pub struct ReviewGateForm {
+    /// "1"이면 켬, 그 외 끔.
+    #[serde(default)]
+    pub on: String,
+}
+
+/// POST /studio/{id}/review-gate — 검토 필요 절 발생 시 자동 일시정지 토글(D-105).
+/// 끄면 예전처럼 끝까지 진행(문제 절의 꼬리를 이어받는 연쇄 오염 위험은 사용자가 감수).
+pub async fn review_gate(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<ReviewGateForm>,
+) -> Result<Redirect> {
+    if let Some(user) = gate(&state, &session).await? {
+        if let Some(project) = load_project(&state, id).await? {
+            if can_access(project.created_by, &user) {
+                sqlx::query("UPDATE book_projects SET pause_on_review=$2 WHERE id=$1")
+                    .bind(id)
+                    .bind(form.on == "1")
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+    Ok(Redirect::to(&format!("/studio/{id}")))
 }
 
 /// POST /studio/{id}/delete — 프로젝트(책) 통째 삭제(목차·본문·설정 CASCADE).

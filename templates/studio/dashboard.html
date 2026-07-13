@@ -12,7 +12,15 @@
     <span class="badge">{{ t(key="st.review_needed", lang=lang) }} {{ counts.review }}</span>
     <span class="badge">{{ t(key="st.stale", lang=lang) }} {{ counts.stale }}</span>
     <span class="badge">{{ t(key="st.open_threads", lang=lang) }} {{ counts.open_threads }}</span>
+    <span class="badge">{{ t(key="st.queue_waiting", lang=lang) }} {{ queued }}</span>
   </div>
+  {# 진행 가시성(D-106): 지금 어떤 절을 쓰고/퇴고하고 있는지. #}
+  {% if current %}
+  <p class="desc" style="margin:10px 0 0">
+    {% if current.status == "reviewing" %}{{ t(key="st.now_reviewing", lang=lang) }}{% else %}{{ t(key="st.now_writing", lang=lang) }}{% endif %}
+    <a href="/studio/{{ project.id }}/node/{{ current.id }}">「{{ current.title }}」</a>
+  </p>
+  {% endif %}
 </div>
 
 <div class="card">
@@ -25,6 +33,10 @@
   <a href="/studio/{{ project.id }}/plan" class="btn">{{ t(key="st.view_plan", lang=lang) }}</a>
   {% else %}
   {% if project.paused %}<p class="desc" style="color:#c92a2a">⏸ {{ t(key="st.paused_note", lang=lang) }}</p>{% endif %}
+  {% if project.paused and counts.review > 0 %}
+  {# 검토 필요로 자동 정지(D-105) — 목차에서 절을 확인·승인/재생성 후 이어가기. #}
+  <p class="desc" style="color:#c92a2a">⚠️ {{ t(key="st.auto_paused_review", lang=lang) }}</p>
+  {% endif %}
   <p class="desc">{{ t(key="st.writing_note", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.continue", lang=lang) }}</button></form>
   {% if project.paused %}
@@ -35,6 +47,26 @@
   <form method="post" action="/studio/{{ project.id }}/write/stop" style="display:inline"
         onsubmit="return confirm('{{ t(key="st.confirm_stop", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.stop", lang=lang) }}</button></form>
   <a href="/studio/{{ project.id }}/outline" class="btn">{{ t(key="st.view_outline", lang=lang) }}</a>
+  {# 검토 게이트(D-105): 검토 필요 절이 나오면 후속 집필 자동 일시정지. 기본 켬. #}
+  <form method="post" action="/studio/{{ project.id }}/review-gate" style="margin-top:10px">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="on" value="{% if project.pause_on_review %}0{% else %}1{% endif %}">
+    <button class="btn btn-sm">{% if project.pause_on_review %}🛑 {{ t(key="st.review_gate_on", lang=lang) }}{% else %}▶ {{ t(key="st.review_gate_off", lang=lang) }}{% endif %}</button>
+    <span class="desc" style="font-size:12px">{{ t(key="st.review_gate_hint", lang=lang) }}</span>
+  </form>
   {% endif %}
 </div>
+
+{# 완료 보존 초기화(D-106): 앞의 연속 완료 구간만 남기고 본문·이력·파생 상태를 원점으로. #}
+{% if reset_confirm %}
+<div class="card" style="border-color:#fca5a5">
+  <h3 style="margin:0 0 8px">{{ t(key="st.reset_card_title", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.reset_desc", lang=lang) }}</p>
+  <form method="post" action="/studio/{{ project.id }}/reset" data-msg="{{ reset_confirm }}"
+        onsubmit="return confirm(this.dataset.msg);">
+    {% include "partials/csrf.html" %}
+    <button class="btn" style="color:#c92a2a">{{ t(key="st.reset_btn", lang=lang) }}</button>
+  </form>
+</div>
+{% endif %}
 {% endblock studio %}

@@ -22,6 +22,8 @@ struct NodeRow {
     status: String,
     char_count: i64,
     target_chars: i64,
+    /// needs_review 사유(D-105) — DB의 key␟params를 핸들러에서 표시 언어로 humanize해 담는다.
+    review_reason: String,
 }
 
 /// 목차를 "장 + 그 장의 절들"로 묶어 템플릿이 장→절목록→장푸터 순으로 그리게 한다.
@@ -62,17 +64,26 @@ pub async fn outline(
         "gen" => Some("st.banner.err_gen"),
         "parse" => Some("st.banner.err_parse"),
         "busy" => Some("st.banner.err_busy"),
+        "crit_empty" => Some("st.banner.crit_empty"),
         _ => None,
     });
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let err_msg = err_key.map(|k| crate::i18n::translate(&ui, k));
-    let nodes = sqlx::query_as::<_, NodeRow>(
-        "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars
+    let mut nodes = sqlx::query_as::<_, NodeRow>(
+        "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars, review_reason
          FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+    // needs_review 사유를 표시 언어로(D-105). 다른 상태의 잔여 사유는 노출하지 않는다.
+    for n in &mut nodes {
+        if n.status == "needs_review" && !n.review_reason.is_empty() {
+            n.review_reason = crate::i18n::humanize(&ui, &n.review_reason);
+        } else {
+            n.review_reason.clear();
+        }
+    }
     // 장별 묶음(장 + 그 장의 절들). order_index 순서를 그대로 유지하며 그룹핑.
     let mut chapters: Vec<ChapterGroup> = Vec::new();
     for n in &nodes {
@@ -85,10 +96,27 @@ pub async fn outline(
             chapters.push(ChapterGroup { chapter: None, sections: vec![n.clone()] });
         }
     }
+    // 진행 스트립 초기값(D-106) — 이후 갱신은 WS/폴링이 담당.
+    let strip_total = nodes.iter().filter(|n| n.kind == "section").count() as i64;
+    let strip_done = nodes
+        .iter()
+        .filter(|n| {
+            n.kind == "section" && matches!(n.status.as_str(), "drafted" | "approved" | "reviewed")
+        })
+        .count() as i64;
+    let strip_current = nodes
+        .iter()
+        .find(|n| n.kind == "section" && (n.status == "generating" || n.status == "reviewing"))
+        .cloned();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
     ctx.insert("chapters", &chapters);
+    ctx.insert("strip_total", &strip_total);
+    ctx.insert("strip_done", &strip_done);
+    ctx.insert("strip_current", &strip_current);
+    // 장별 최신 비평(D-107) — 장 푸터에 표시, "지적된 절만 퇴고" 버튼의 근거.
+    ctx.insert("critiques", &super::latest_critiques(&state, id).await?);
     ctx.insert("err_msg", &err_msg);
     ctx.insert("err_kind", &q.err);
     ctx.insert("started", &q.started);
@@ -101,9 +129,12 @@ struct NodeStatus {
     id: i64,
     status: String,
     char_count: i64,
+    /// needs_review 사유(D-105, humanize 완료). WS 스냅샷 경로는 요청 언어를 모르므로 None
+    /// — 프런트가 needs_review를 보면 폴링(요청 언어 적용)으로 사유를 채운다.
+    review_reason: Option<String>,
 }
 
-/// GET .../outline/status — 절별 status/char_count만 가볍게 JSON으로.
+/// GET .../outline/status — 절별 status/char_count(+검토 사유)를 가볍게 JSON으로.
 /// outline 화면이 폴링해 집필 진행(대기→생성 중→완료)을 새로고침 없이 반영한다.
 pub async fn outline_status(
     State(state): State<AppState>,
@@ -119,23 +150,35 @@ pub async fn outline_status(
     if !can_access(project.created_by, &user) {
         return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
     }
-    let rows = sqlx::query_as::<_, NodeStatus>(
-        "SELECT id, status, char_count FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
+        "SELECT id, status, char_count, review_reason FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
     )
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+    let rows: Vec<NodeStatus> = rows
+        .into_iter()
+        .map(|(nid, status, char_count, reason)| {
+            let review_reason = (status == "needs_review" && !reason.is_empty())
+                .then(|| crate::i18n::humanize(&ui, &reason));
+            NodeStatus { id: nid, status, char_count, review_reason }
+        })
+        .collect();
     Ok(axum::Json(rows).into_response())
 }
 
 async fn node_status_snapshot(state: &AppState, id: i64) -> Vec<NodeStatus> {
-    sqlx::query_as::<_, NodeStatus>(
+    sqlx::query_as::<_, (i64, String, i64)>(
         "SELECT id, status, char_count FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
     )
     .bind(id)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default()
+    .into_iter()
+    .map(|(nid, status, char_count)| NodeStatus { id: nid, status, char_count, review_reason: None })
+    .collect()
 }
 
 /// GET .../outline/ws — 집필 진행 실시간 푸시(WebSocket, D-070).
@@ -481,9 +524,12 @@ pub struct NodeEdit {
     pub title: String,
     #[serde(default)]
     pub brief: String,
+    /// 목표 글자수(선택) — 비우면 유지. + 삽입 절의 기본 2000자를 조정할 수 있게(D-107).
+    #[serde(default)]
+    pub target_chars: Option<i64>,
 }
 
-/// POST /studio/{id}/outline/node/{nid} — 절/장 제목·brief 수정.
+/// POST /studio/{id}/outline/node/{nid} — 절/장 제목·brief·목표 글자수 수정.
 pub async fn node_update(
     State(state): State<AppState>,
     session: Session,
@@ -493,13 +539,19 @@ pub async fn node_update(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
-                sqlx::query("UPDATE book_nodes SET title=$3, brief=$4 WHERE id=$2 AND project_id=$1")
-                    .bind(id)
-                    .bind(nid)
-                    .bind(form.title.trim())
-                    .bind(form.brief.trim())
-                    .execute(&state.pool)
-                    .await?;
+                // 목표 분량은 상식 범위로 클램프(목차 생성 폼의 최소 300자와 동일 하한).
+                let target = form.target_chars.filter(|n| *n > 0).map(|n| n.clamp(300, 100_000));
+                sqlx::query(
+                    "UPDATE book_nodes SET title=$3, brief=$4, target_chars=COALESCE($5, target_chars)
+                     WHERE id=$2 AND project_id=$1",
+                )
+                .bind(id)
+                .bind(nid)
+                .bind(form.title.trim())
+                .bind(form.brief.trim())
+                .bind(target)
+                .execute(&state.pool)
+                .await?;
             }
         }
     }

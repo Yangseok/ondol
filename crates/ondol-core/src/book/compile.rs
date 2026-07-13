@@ -29,6 +29,34 @@ pub async fn compile_markdown(
     Ok((title, md))
 }
 
+/// 장 하나만 마크다운으로 → (장 제목, md). 장이 아니거나 없으면 None.
+/// 챗봇 검토·백업 등 외부 활용을 위한 장 단위 내보내기(D-107).
+pub async fn compile_chapter_markdown(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    chapter_id: i64,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let chapter: Option<(String,)> = sqlx::query_as(
+        "SELECT title FROM book_nodes WHERE id=$1 AND project_id=$2 AND kind='chapter'",
+    )
+    .bind(chapter_id)
+    .bind(project_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((ctitle,)) = chapter else { return Ok(None) };
+    let sections: Vec<(String, String)> = sqlx::query_as(
+        "SELECT title, content FROM book_nodes WHERE parent_id=$1 ORDER BY order_index",
+    )
+    .bind(chapter_id)
+    .fetch_all(pool)
+    .await?;
+    let mut md = format!("# {}\n\n", ctitle.trim());
+    for (t, content) in &sections {
+        md.push_str(&format!("## {}\n\n{}\n\n", t.trim(), content.trim()));
+    }
+    Ok(Some((ctitle, md)))
+}
+
 /// 순수 렌더: 제목·로그라인·노드 목록 → 마크다운 전문.
 fn render_markdown(title: &str, logline: &str, nodes: &[Node]) -> String {
     let mut md = format!("# {}\n\n", title.trim());

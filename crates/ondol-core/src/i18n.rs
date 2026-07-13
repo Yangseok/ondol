@@ -56,13 +56,13 @@ pub fn translate(lang: &str, key: &str) -> String {
 ///
 /// DB에 발생 시점 언어로 굳는 걸 막기 위해, 생성 측은 렌더된 문장 대신
 /// `"key\u{1f}param0\u{1f}param1…"` 형태(단위구분자 US=0x1F)로 저장한다.
-/// - `key`(pt./nt. 네임스페이스)와 `@`로 시작하는 param은 카탈로그로 번역한다(중첩: 상태 라벨 등).
+/// - `key`(pt./nt./st. 네임스페이스)와 `@`로 시작하는 param은 카탈로그로 번역한다(중첩: 상태 라벨 등).
 /// - 그 외 param은 데이터(닉네임·제목 등)이므로 그대로 치환한다.
 /// - 알려진 네임스페이스가 아니면 **레거시 원문** 그대로 반환(과거 한국어 행 호환).
 pub fn humanize(lang: &str, raw: &str) -> String {
     let mut parts = raw.split('\u{1f}');
     let key = parts.next().unwrap_or("");
-    if !(key.starts_with("pt.") || key.starts_with("nt.")) {
+    if !(key.starts_with("pt.") || key.starts_with("nt.") || key.starts_with("st.")) {
         return raw.to_string();
     }
     let mut s = translate(lang, key);
@@ -111,6 +111,12 @@ mod tests {
         assert_eq!(humanize("en", "nt.order_status\u{1f}A-1\u{1f}@shop.status.paid"), "Order A-1 is now 'Paid'.");
         // 레거시(알 수 없는 네임스페이스)는 원문 그대로.
         assert_eq!(humanize("en", "예전에 저장된 한국어 사유"), "예전에 저장된 한국어 사유");
+        // 스튜디오 사유(D-105): st. 네임스페이스 + 중첩(@) 파라미터.
+        assert_eq!(
+            humanize("ko", "st.rr.quality\u{1f}@st.rr.q.length"),
+            format!("품질 게이트: {}", translate("ko", "st.rr.q.length"))
+        );
+        assert_eq!(humanize("en", "st.rr.gen_failed\u{1f}timeout"), "Writing failed: timeout");
     }
 
     /// 템플릿 한글 재유입 게이트 (D-093) — UI 문구는 카탈로그 키로만 쓴다.

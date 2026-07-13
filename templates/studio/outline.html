@@ -39,13 +39,22 @@
 {% if nodes | length == 0 %}
 <p class="empty">{{ t(key="st.no_outline", lang=lang) }}</p>
 {% else %}
+{# 진행 스트립(D-106): 긴 목차에서도 "지금 어디를 쓰는지"가 항상 보이게. WS/폴링이 갱신. #}
+<div class="card" id="write-strip" style="position:sticky;top:8px;z-index:30;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px">
+  <span id="strip-now" class="desc" style="font-size:13px">{% if strip_current %}{% if strip_current.status == "reviewing" %}{{ t(key="st.now_reviewing", lang=lang) }}{% else %}{{ t(key="st.now_writing", lang=lang) }}{% endif %}「{{ strip_current.title }}」{% else %}{{ t(key="st.now_idle", lang=lang) }}{% endif %}</span>
+  <a href="#" id="strip-goto" class="btn btn-sm"{% if not strip_current %} hidden{% endif %}{% if strip_current %} data-nid="{{ strip_current.id }}"{% endif %}>{{ t(key="st.goto_current", lang=lang) }}</a>
+  <span id="strip-counts" class="desc" style="margin-left:auto;font-size:13px">{{ t(key="st.strip_done_label", lang=lang) }} {{ strip_done }}/{{ strip_total }} · {{ t(key="st.remaining", lang=lang) }} {{ strip_total - strip_done }}</span>
+</div>
 <div class="card">
   {% for g in chapters %}
     {% if g.chapter %}
-    {# 장 머리: 제목 + 이 장 집필/삭제 #}
+    {# 장 머리: 제목 + 순서 이동/이 장 집필/삭제 #}
     <div style="margin:16px 0 4px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:6px">
       <span style="font-weight:700;font-size:15px">📖 {{ g.chapter.title }}</span>
       <span style="float:right;display:inline-flex;gap:6px;align-items:center">
+        <a href="/studio/{{ project.id }}/export/markdown?chapter={{ g.chapter.id }}" class="btn btn-sm" title="{{ t(key="st.export_chapter_md", lang=lang) }}">md</a>
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}">↑</button></form>
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}">↓</button></form>
         <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">{{ t(key="st.write_chapter", lang=lang) }}</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/delete" style="display:inline"
               onsubmit="return confirm('{{ t(key="st.confirm_chapter_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="common.delete", lang=lang) }}</button></form>
@@ -54,7 +63,7 @@
     {% endif %}
     {# 절 목록(장 제목 바로 다음) #}
     {% for n in g.sections %}
-    <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}">
+    <details style="margin:4px 0 4px 18px" data-node-id="{{ n.id }}" data-status="{{ n.status }}" data-title="{{ n.title }}">
       <summary style="cursor:pointer;display:flex;align-items:center;gap:6px">
         📄 {{ n.title }}
         {% if n.status == "reviewed" %}<span class="badge sec-badge">{{ t(key="st.badge_reviewed", lang=lang) }}{{ n.char_count }}{{ t(key="st.chars_unit", lang=lang) }}</span>
@@ -64,25 +73,34 @@
         {% elif n.status == "needs_review" %}<span class="badge sec-badge">{{ t(key="st.badge_needs_review", lang=lang) }}</span>
         {% elif n.status == "stale" %}<span class="badge sec-badge">{{ t(key="st.badge_stale", lang=lang) }}</span>
         {% else %}<span class="badge sec-badge">{{ t(key="st.badge_waiting", lang=lang) }}</span>{% endif %}
+        {# 검토 필요 사유(D-105) — 서버가 humanize해 내려준다. 폴링/WS가 갱신. #}
+        <span class="sec-reason desc" style="font-size:12px;color:#c92a2a;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"{% if not n.review_reason %} hidden{% endif %} title="{{ n.review_reason }}">{{ n.review_reason }}</span>
         <span class="desc" style="font-size:12px">{{ t(key="st.target_prefix", lang=lang) }}{{ n.target_chars }}{{ t(key="st.chars_unit", lang=lang) }}</span>
         <span style="margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
           {# 본문이 있으면(재생성 대기·생성 중 포함) 언제든 보기. 비어 있으면 숨김(폴링이 토글). #}
           <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">{{ t(key="st.view_body", lang=lang) }}</a>
+          {# 본문 없는 절(미집필·집필 실패)은 여기서 바로 집필(D-105) — 진입로가 없던 문제 해소. #}
+          <form method="post" action="/studio/{{ project.id }}/node/{{ n.id }}/regenerate" class="sec-write" style="display:inline"{% if n.char_count > 0 %} hidden{% endif %}
+                onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="from" value="outline"><button class="btn btn-sm btn-primary" onclick="event.stopPropagation()">▶ {{ t(key="st.write_section", lang=lang) }}</button></form>
+          <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/move" style="display:inline" onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}" onclick="event.stopPropagation()">↑</button></form>
+          <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/move" style="display:inline" onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}" onclick="event.stopPropagation()">↓</button></form>
+          <form method="post" action="/studio/{{ project.id }}/outline/add" style="display:inline" onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="kind" value="section"><input type="hidden" name="after" value="{{ n.id }}"><button class="btn btn-sm" title="{{ t(key="st.insert_after", lang=lang) }}" onclick="event.stopPropagation()">＋</button></form>
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/delete" style="display:inline"
-                onclick="event.stopPropagation()" onsubmit="return confirm('{{ t(key="st.confirm_section_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 {{ t(key="common.delete", lang=lang) }}</button></form>
+                onclick="event.stopPropagation()" onsubmit="return confirm('{% if n.char_count > 0 %}{{ t(key="st.confirm_section_delete_body", lang=lang) }}{% else %}{{ t(key="st.confirm_section_delete", lang=lang) }}{% endif %}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" onclick="event.stopPropagation()">🗑 {{ t(key="common.delete", lang=lang) }}</button></form>
         </span>
       </summary>
       <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}" class="studio-form" style="margin:8px 0 8px 18px">
         {% include "partials/csrf.html" %}
         <label class="f">{{ t(key="st.section_title", lang=lang) }}</label><input type="text" name="title" value="{{ n.title }}">
         <label class="f">brief <span class="studio-help" title="{{ t(key="st.brief_tip", lang=lang) }}">?</span>{{ t(key="st.brief_label_post", lang=lang) }}</label><textarea name="brief">{{ n.brief }}</textarea>
+        <label class="f">{{ t(key="st.target_label", lang=lang) }}</label><input type="number" name="target_chars" min="300" max="100000" step="100" value="{{ n.target_chars }}" style="max-width:140px">
         <div style="margin-top:8px">
           <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.save_brief", lang=lang) }}</button>
         </div>
       </form>
     </details>
     {% endfor %}
-    {# 장 푸터(절 목록 아래): 절 추가 → 이 장 퇴고 #}
+    {# 장 푸터(절 목록 아래): 절 추가 → 이 장 퇴고. 장 없는(고아) 절 묶음도 절 추가 가능(D-105). #}
     {% if g.chapter %}
     <div style="margin:6px 0 12px 18px">
       <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="display:flex;gap:6px;align-items:center">
@@ -96,6 +114,56 @@
         <input type="hidden" name="chapter" value="{{ g.chapter.id }}">
         <input type="text" name="directive" placeholder="{{ t(key="st.chapter_review_ph", lang=lang) }}" style="flex:1">
         <button class="btn btn-sm">{{ t(key="st.review_chapter", lang=lang) }}</button>
+      </form>
+      {# 장 비평(D-107): 편집자 AI가 문제 절만 지목 → "지적된 절만" 정밀 퇴고. #}
+      <div style="margin-top:6px">
+        <form method="post" action="/studio/{{ project.id }}/critique" style="display:inline"
+              onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='{{ t(key=`st.critique_running`, lang=lang) }}';">
+          {% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}">
+          <button class="btn btn-sm">🧐 {{ t(key="st.critique_btn", lang=lang) }}</button>
+        </form>
+        {% set ck = g.chapter.id ~ "" %}
+        {% if ck in critiques %}{% set crit = critiques[ck] %}
+        <details style="margin-top:6px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;padding:8px 10px" open>
+          <summary style="cursor:pointer;font-size:13px"><b>🧐 {{ t(key="st.critique_heading", lang=lang) }}</b>
+            <span class="desc" style="font-size:12px">{{ crit.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></summary>
+          {% if crit.overall %}
+          <p style="font-size:13px;margin:8px 0 4px"><b>{{ t(key="st.critique_overall", lang=lang) }}</b> — {{ crit.overall }}</p>
+          {% endif %}
+          {% for f in crit.findings %}
+          <p style="font-size:13px;margin:4px 0">📌 「{{ f.title }}」 {{ f.issue }}{% if f.suggestion %} <span class="desc">→ {{ f.suggestion }}</span>{% endif %}</p>
+          {% endfor %}
+          {% if not crit.overall and crit.findings | length == 0 %}
+          <p class="desc" style="font-size:13px;margin:8px 0 4px">{{ t(key="st.critique_clean", lang=lang) }}</p>
+          {% endif %}
+          <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+            {% if crit.findings | length > 0 %}
+            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" style="display:inline"
+                  onsubmit="return confirm('{{ t(key="st.critique_confirm_flagged", lang=lang) }}');">
+              {% include "partials/csrf.html" %}<input type="hidden" name="scope" value="flagged">
+              <button class="btn btn-sm btn-primary">{{ t(key="st.critique_apply_flagged", lang=lang) }} ({{ crit.findings | length }})</button>
+            </form>
+            {% endif %}
+            {% if crit.overall %}
+            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" style="display:inline"
+                  onsubmit="return confirm('{{ t(key="st.critique_confirm_chapter", lang=lang) }}');">
+              {% include "partials/csrf.html" %}<input type="hidden" name="scope" value="chapter">
+              <button class="btn btn-sm">{{ t(key="st.critique_apply_chapter", lang=lang) }}</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
+        {% endif %}
+      </div>
+    </div>
+    {% elif g.sections %}
+    {% set last_orphan = g.sections | last %}
+    <div style="margin:6px 0 12px 18px">
+      <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="display:flex;gap:6px;align-items:center">
+        {% include "partials/csrf.html" %}
+        <input type="hidden" name="kind" value="section"><input type="hidden" name="after" value="{{ last_orphan.id }}">
+        <input type="text" name="title" placeholder="{{ t(key="st.add_section_ph", lang=lang) }}" style="flex:1">
+        <button class="btn btn-sm">{{ t(key="st.add_section", lang=lang) }}</button>
       </form>
     </div>
     {% endif %}
@@ -161,6 +229,64 @@
     var b = row.querySelector('.sec-badge'); if(b) b.textContent = badgeText(n.status, n.char_count);
     var v = row.querySelector('.sec-view');
     if(v){ if(n.char_count>0) v.removeAttribute('hidden'); else v.setAttribute('hidden',''); }
+    // 본문 없는 절의 "집필" 버튼(D-105): 본문이 생기거나 처리 중이면 숨김.
+    var w = row.querySelector('.sec-write');
+    if(w){
+      if(n.char_count>0 || n.status==='generating' || n.status==='reviewing') w.setAttribute('hidden','');
+      else w.removeAttribute('hidden');
+    }
+    // 검토 필요 사유(D-105): status JSON엔 humanize된 문자열, WS 라이브 이벤트엔 필드가 없다
+    // (undefined) → 그 경우만 폴링 한 번으로 사유를 채운다(무한 재폴링 방지: null은 그대로 둠).
+    var re = row.querySelector('.sec-reason');
+    if(re){
+      if(n.status==='needs_review'){
+        if(typeof n.review_reason === 'string' && n.review_reason){
+          re.textContent = n.review_reason; re.title = n.review_reason; re.removeAttribute('hidden');
+        } else if(n.review_reason === undefined){ pollOnce(); }
+      } else { re.setAttribute('hidden',''); re.textContent=''; re.title=''; }
+    }
+    // 진행 스트립(D-106): 행의 상태 스냅숏을 갱신하고 스트립을 다시 그린다.
+    row.dataset.status = n.status;
+    updateStrip();
+  }
+
+  // ── 진행 스트립: DOM의 절 행(data-status)을 훑어 "지금 쓰는 절·완료/남음"을 표시 ──
+  var ST = {
+    writing: '{{ t(key=`st.now_writing`, lang=lang) }}',
+    reviewing: '{{ t(key=`st.now_reviewing`, lang=lang) }}',
+    idle: '{{ t(key=`st.now_idle`, lang=lang) }}',
+    done: '{{ t(key=`st.strip_done_label`, lang=lang) }}',
+    left: '{{ t(key=`st.remaining`, lang=lang) }}'
+  };
+  function updateStrip(){
+    var strip = document.getElementById('write-strip'); if(!strip) return;
+    var rows = document.querySelectorAll('details[data-node-id]');
+    var done = 0, cur = null;
+    rows.forEach(function(r){
+      var s = r.dataset.status;
+      if(s==='drafted'||s==='approved'||s==='reviewed') done++;
+      if(!cur && (s==='generating'||s==='reviewing')) cur = r;
+    });
+    var now = document.getElementById('strip-now');
+    var go = document.getElementById('strip-goto');
+    if(cur){
+      now.textContent = (cur.dataset.status==='reviewing' ? ST.reviewing : ST.writing) + '「' + cur.dataset.title + '」';
+      go.dataset.nid = cur.getAttribute('data-node-id');
+      go.removeAttribute('hidden');
+    } else {
+      now.textContent = ST.idle;
+      go.setAttribute('hidden','');
+    }
+    document.getElementById('strip-counts').textContent =
+      ST.done + ' ' + done + '/' + rows.length + ' · ' + ST.left + ' ' + (rows.length - done);
+  }
+  var stripGoto = document.getElementById('strip-goto');
+  if(stripGoto){
+    stripGoto.addEventListener('click', function(ev){
+      ev.preventDefault();
+      var r = document.querySelector('details[data-node-id="'+this.dataset.nid+'"]');
+      if(r){ r.scrollIntoView({behavior:'smooth', block:'center'}); }
+    });
   }
   // 서버는 연결 시 스냅샷(배열), 이후 단건 이벤트(객체)를 보낸다.
   function apply(data){ if(Array.isArray(data)) data.forEach(applyOne); else applyOne(data); }

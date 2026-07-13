@@ -17,6 +17,12 @@
   ⚠️ {{ t(key="st.stale_warn", lang=lang) }}
 </div>
 {% endif %}
+{% if node.status == "needs_review" %}
+<div class="card" style="border-color:#fca5a5;background:#fff5f5">
+  ⚠️ <b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}
+  {% if review_reason_h %}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}</span>{% endif %}
+</div>
+{% endif %}
 
 <div class="studio-cols">
   <div style="flex:2">
@@ -34,6 +40,12 @@
               onsubmit="return confirm('{{ t(key="st.confirm_regen", lang=lang) }}');">
           {% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.regen_btn", lang=lang) }}</button>
         </form>
+        {% if node.content %}
+        <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/clear" style="display:inline"
+              onsubmit="return confirm('{{ t(key="st.confirm_clear_body", lang=lang) }}');">
+          {% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.clear_body", lang=lang) }}</button>
+        </form>
+        {% endif %}
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/approve" style="display:inline">
           {% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.approve_btn", lang=lang) }}</button>
         </form>

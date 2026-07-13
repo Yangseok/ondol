@@ -57,6 +57,16 @@
     </select>
     <button type="submit" class="btn btn-sm">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
+  <form method="post" action="/admin/ai/assign" class="ai-assign-row ai-sub">
+    {% include "partials/csrf.html" %}
+    <input type="hidden" name="purpose" value="studio_critic">
+    <div class="ai-assign-label">└ <b>{{ t(key="aim.critic", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.critic_desc", lang=lang) }}</span></div>
+    <select name="preset_id">
+      <option value="0"{% if not assign_studio_critic %} selected{% endif %}>{{ t(key="aim.use_default", lang=lang) }}</option>
+      {% for p in presets %}<option value="{{ p.id }}"{% if assign_studio_critic == p.id %} selected{% endif %}>{{ p.name }} ({% if p.model %}{{ p.model }}{% else %}{{ t(key="aim.no_model", lang=lang) }}{% endif %})</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm">{{ t(key="aim.assign", lang=lang) }}</button>
+  </form>
 
   <form method="post" action="/admin/ai/assign" class="ai-assign-row" style="margin-top:8px">
     {% include "partials/csrf.html" %}

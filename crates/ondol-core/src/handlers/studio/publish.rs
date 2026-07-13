@@ -56,11 +56,19 @@ pub async fn publish(
     Ok(render(&state, "studio/publish.html", &ctx)?.into_response())
 }
 
-/// GET .../export/markdown — 전문 마크다운 다운로드.
+#[derive(Deserialize)]
+pub struct ExportQuery {
+    /// 지정 시 그 장만 내보낸다(D-107 — 장 단위 외부 검토·백업용).
+    #[serde(default)]
+    pub chapter: Option<i64>,
+}
+
+/// GET .../export/markdown[?chapter=id] — 전문(또는 장 하나) 마크다운 다운로드.
 pub async fn export_markdown(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<ExportQuery>,
 ) -> Result<Response> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -71,7 +79,13 @@ pub async fn export_markdown(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio").into_response());
     }
-    let (title, md) = crate::book::compile_markdown(&state.pool, id).await?;
+    let (title, md) = match q.chapter {
+        Some(chap) => match crate::book::compile_chapter_markdown(&state.pool, id, chap).await? {
+            Some((ctitle, md)) => (format!("{} - {ctitle}", project.title), md),
+            None => return Ok(Redirect::to(&format!("/studio/{id}/outline")).into_response()),
+        },
+        None => crate::book::compile_markdown(&state.pool, id).await?,
+    };
     let fname =
         percent_encoding::utf8_percent_encode(&format!("{title}.md"), percent_encoding::NON_ALPHANUMERIC)
             .to_string();

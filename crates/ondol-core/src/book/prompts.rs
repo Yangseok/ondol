@@ -406,6 +406,98 @@ pub fn build_postprocess_prompt(content: &str, canon: &[String], open_threads: &
     (system, u)
 }
 
+/// 장 비평(D-107) 결과 — 절별 지적(정밀 퇴고 대상) + 장 전체 소견(문체 등 전 절 공통).
+pub struct Critique {
+    pub overall: String,
+    pub findings: Vec<CritiqueFinding>,
+}
+pub struct CritiqueFinding {
+    /// 장 안에서의 절 번호(1부터, 프롬프트에 매긴 번호 그대로).
+    pub no: usize,
+    pub issue: String,
+    pub suggestion: String,
+}
+
+/// 장 비평 프롬프트(D-107) — 장 전문 + 설정(캐논·인물·미회수 복선)을 주고
+/// **문제가 있는 절만** 절 번호로 지목하게 한다(멀쩡한 절까지 퇴고하지 않기 위한 구조화).
+pub fn build_critique_prompt(
+    chapter_title: &str,
+    sections: &[(String, String)],
+    canon: &[String],
+    characters: &[String],
+    open_threads: &[String],
+) -> (String, String) {
+    let system = "당신은 예리한 소설/논픽션 편집자입니다. 아래 장(章) 전문을 읽고 비평을 JSON으로만 출력하세요(설명·코드펜스 금지): \
+        {\"overall\":\"장 전체에 걸친 소견(문체·톤·전개 속도·반복 등). 없으면 빈 문자열\",\
+        \"sections\":[{\"no\":절번호(정수),\"issue\":\"이 절의 문제점\",\"suggestion\":\"어떻게 고칠지 구체 제안\"}]} \
+        sections에는 **문제가 있는 절만** 넣으세요(전부 넣지 마세요). 좋은 절은 침묵이 최선입니다. \
+        설정(캐논)·인물과의 모순, 급작스러운 전개, 어색한 대사, 과도한 반복, 분량 배분을 중점 점검하세요. \
+        issue/suggestion은 그 절의 퇴고 지시문으로 그대로 쓰일 수 있게 구체적으로 쓰세요."
+        .to_string();
+    let mut u = String::new();
+    if !canon.is_empty() {
+        u.push_str("[캐논(불변 설정)]\n");
+        for c in canon { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !characters.is_empty() {
+        u.push_str("[인물]\n");
+        for c in characters { u.push_str(&format!("- {}\n", c.trim())); }
+        u.push('\n');
+    }
+    if !open_threads.is_empty() {
+        u.push_str("[아직 회수 안 된 복선]\n");
+        for t in open_threads { u.push_str(&format!("- {}\n", t.trim())); }
+        u.push('\n');
+    }
+    u.push_str(&format!("[장: {}]\n\n", chapter_title.trim()));
+    for (i, (t, content)) in sections.iter().enumerate() {
+        u.push_str(&format!("### 절 {}. {}\n{}\n\n", i + 1, t.trim(), content.trim()));
+    }
+    u.push_str("위 장을 비평해 JSON으로 출력하세요.");
+    (system, u)
+}
+
+/// 비평 응답 파싱. JSON이면 overall/sections를 뽑고, 평문이면 전체를 overall로(우아한 강등 —
+/// 형식을 어긴 모델의 비평도 버리지 않는다).
+pub fn parse_critique(raw: &str) -> Critique {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(extract_json_str(raw)) {
+        if let Some(o) = v.as_object() {
+            let overall = o
+                .get("overall")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let findings = o
+                .get("sections")
+                .or_else(|| o.get("findings"))
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|e| {
+                            let f = e.as_object()?;
+                            let no = f.get("no").and_then(|n| n.as_u64())? as usize;
+                            let issue =
+                                f.get("issue").and_then(|s| s.as_str()).unwrap_or("").trim().to_string();
+                            let suggestion = f
+                                .get("suggestion")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            (no >= 1 && !(issue.is_empty() && suggestion.is_empty()))
+                                .then_some(CritiqueFinding { no, issue, suggestion })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Critique { overall, findings };
+        }
+    }
+    Critique { overall: raw.trim().to_string(), findings: Vec::new() }
+}
+
 /// 후처리 응답을 파싱. JSON이면 우리 키(+대체 키)를 뽑고, **요약 키를 못 찾아도 JSON 덩어리를
 /// 요약으로 쓰지 않는다**(예전엔 모델이 다른 스키마로 답하면 거대한 영어 JSON이 요약에 들어갔음).
 /// JSON이 아닌 평문이면 그 평문을 요약으로(단, 깨진 JSON처럼 보이면 비움).
@@ -675,6 +767,30 @@ mod tests {
         // 빈칸 전체를 채우도록 시점·독자층·장르·목표 분량까지 JSON 스키마에 포함
         assert!(psys.contains("pov") && psys.contains("audience") && psys.contains("target_chars"));
         assert!(pu.contains("등대") && pu.contains("스릴러") && pu.contains("외딴 섬"));
+    }
+
+    #[test]
+    fn critique_prompt_numbers_sections_and_parse_handles_variants() {
+        // 프롬프트: 절이 1부터 번호 매겨지고 설정이 포함된다(비평→절 매핑의 전제).
+        let secs = vec![("만남".to_string(), "본문A".into()), ("이별".to_string(), "본문B".into())];
+        let (sys, u) = build_critique_prompt("1장", &secs, &["캐논1".into()], &["서린".into()], &[]);
+        assert!(sys.contains("문제가 있는 절만"));
+        assert!(u.contains("절 1. 만남") && u.contains("절 2. 이별") && u.contains("캐논1"));
+
+        // 정상 JSON(코드펜스 포함) — 절별 지적 + 전체 소견.
+        let c = parse_critique(
+            "```json\n{\"overall\":\"대사가 설명조\",\"sections\":[{\"no\":2,\"issue\":\"전개 급함\",\"suggestion\":\"감정 묘사 추가\"}]}\n```",
+        );
+        assert_eq!(c.overall, "대사가 설명조");
+        assert_eq!(c.findings.len(), 1);
+        assert_eq!((c.findings[0].no, c.findings[0].issue.as_str()), (2, "전개 급함"));
+        // 무효 항목(no=0, 내용 없음)은 걸러진다.
+        let c = parse_critique("{\"sections\":[{\"no\":0,\"issue\":\"x\"},{\"no\":1,\"issue\":\"\",\"suggestion\":\"\"}]}");
+        assert!(c.findings.is_empty());
+        // JSON이 아니면 평문 전체를 장 소견으로(정보 보존).
+        let c = parse_critique("전반적으로 좋으나 3절이 늘어집니다.");
+        assert_eq!(c.overall, "전반적으로 좋으나 3절이 늘어집니다.");
+        assert!(c.findings.is_empty());
     }
 
     #[test]

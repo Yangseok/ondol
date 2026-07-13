@@ -9,14 +9,17 @@
 //! 공용(예산·잡 적재·프리셋 해석)은 이 mod에 두고, 기존 `book::*` 경로는 재노출로 유지한다.
 
 mod compile;
+mod outline_ops;
 mod prompts;
 mod worker;
 
-pub use compile::{compile_board_html, compile_chapters, compile_markdown};
+pub use compile::{compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown};
+pub use outline_ops::{first_changed_pos, plan_move, reset_plan, OutlineItem, ResetPlan};
 pub use prompts::{
-    build_plan_prompt, build_postprocess_prompt, build_report_prompt, build_review_prompt,
-    build_review_prompt_minimal, build_section_prompt, build_suggest_prompt, lang_directive,
-    parse_postprocess, render_report_html, with_lang, PostProcess, ReviewInput, SectionInput, SuggestCtx,
+    build_critique_prompt, build_plan_prompt, build_postprocess_prompt, build_report_prompt,
+    build_review_prompt, build_review_prompt_minimal, build_section_prompt, build_suggest_prompt,
+    lang_directive, parse_critique, parse_postprocess, render_report_html, with_lang, Critique,
+    CritiqueFinding, PostProcess, ReviewInput, SectionInput, SuggestCtx,
 };
 pub use worker::process_queue;
 
@@ -72,12 +75,27 @@ fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
 
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
 /// `chapter_id`가 Some이면 그 장의 절만(장 단위 집필), None이면 전체.
-/// 이미 대기/진행 중인 잡이 있는 섹션은 중복 적재하지 않는다. 적재 건수를 반환.
+///
+/// **큐 재구성(D-106)**: 범위 안의 기존 *대기* 집필 잡을 비우고 현재 목차 기준으로 새로
+/// 적재한다 — 큐는 항상 "지금 목차"의 거울이고, 반환값(적재 건수)은 실제 남은 절 수가
+/// 된다. (예전 방식은 누를 때마다 잡이 누적돼, 재적재 절이 큐 꼬리로 밀리고 안내 숫자도
+/// "새로 추가된 수"라는 오해를 낳았다.) 실행 중(running) 잡은 건드리지 않고 중복만 방지.
 pub async fn enqueue_sections(
     pool: &sqlx::PgPool,
     project_id: i64,
     chapter_id: Option<i64>,
 ) -> Result<u64, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        r#"DELETE FROM book_jobs j USING book_nodes n
+           WHERE j.node_id = n.id AND j.project_id = $1
+             AND j.kind = 'section' AND j.status = 'pending'
+             AND ($2::bigint IS NULL OR n.parent_id = $2)"#,
+    )
+    .bind(project_id)
+    .bind(chapter_id)
+    .execute(&mut *tx)
+    .await?;
     let res = sqlx::query(
         r#"INSERT INTO book_jobs (project_id, node_id, kind)
            SELECT n.project_id, n.id, 'section' FROM book_nodes n
@@ -92,12 +110,13 @@ pub async fn enqueue_sections(
     )
     .bind(project_id)
     .bind(chapter_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE book_projects SET status='writing', paused=false WHERE id=$1")
         .bind(project_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(res.rows_affected())
 }
 

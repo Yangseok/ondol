@@ -66,11 +66,16 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
 
     for _ in 0..PER_TICK {
         // paused 아닌 프로젝트의 다음 pending 잡 1개(집필=section, 퇴고=review).
+        // 처리 순서는 잡 등록순(j.id)이 아니라 **현재 목차의 서사 순서**(order_index) —
+        // 책은 앞→뒤로 이어 써야 하므로, 비우거나 실패해 재적재된 절도 항상 제 위치에서
+        // 먼저 처리된다(등록순이면 큐 꼬리로 밀려 뒤 절이 빈 문맥 위에 쓰인다, D-106).
         let job: Option<(i64, i64, i64, i64, String, String)> = sqlx::query_as(
             r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive
-               FROM book_jobs j JOIN book_projects p ON p.id = j.project_id
+               FROM book_jobs j
+               JOIN book_projects p ON p.id = j.project_id
+               JOIN book_nodes n ON n.id = j.node_id
                WHERE j.status='pending' AND j.kind IN ('section','review') AND NOT p.paused
-               ORDER BY j.id LIMIT 1"#,
+               ORDER BY j.project_id, n.order_index, j.id LIMIT 1"#,
         )
         .fetch_optional(&state.pool)
         .await?;
@@ -109,6 +114,10 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     .execute(&state.pool)
                     .await?;
                 emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
+                if !is_review {
+                    // 품질 게이트·연속성 모순으로 needs_review가 됐으면 정지 정책 적용(D-105).
+                    pause_if_needs_review(state, project_id, node_id).await?;
+                }
             }
             Err(e) => {
                 tracing::warn!("{}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
@@ -122,12 +131,21 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                 if failed {
                     // 집필 실패→needs_review(재집필 대상). 퇴고 실패→drafted로 복귀(원문 보존).
                     let revert = if is_review { "drafted" } else { "needs_review" };
-                    sqlx::query("UPDATE book_nodes SET status=$2 WHERE id=$1")
+                    // 집필 실패 사유를 review_reason으로 남겨 프론트에서 보이게(D-105).
+                    // key␟param 형태(D-093) — 표시 시점에 humanize가 언어별 문장으로 푼다.
+                    let reason = if is_review {
+                        String::new()
+                    } else {
+                        format!("st.rr.gen_failed\u{1f}{}", head_chars(&e.to_string(), 300))
+                    };
+                    sqlx::query("UPDATE book_nodes SET status=$2, review_reason=$3 WHERE id=$1")
                         .bind(node_id)
                         .bind(revert)
+                        .bind(&reason)
                         .execute(&state.pool)
                         .await?;
                     emit_node(state, project_id, node_id).await;
+                    pause_if_needs_review(state, project_id, node_id).await?;
                     // 최근 잡이 연속 실패면 프로젝트 자동 일시정지(모델 오류·과열 방지).
                     let (recent_fails,): (i64,) = sqlx::query_as(
                         "SELECT COUNT(*) FILTER (WHERE status='failed')
@@ -391,30 +409,32 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     let summary = pp.summary.clone();
 
     // 최종 상태: 후처리 호출 실패 → 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순.
-    let status = if pp_failed {
-        "needs_review"
+    // 사유는 review_reason(key␟params, D-093)으로 함께 저장해 프론트에서 보이게 한다(D-105).
+    let (status, review_reason) = if pp_failed {
+        ("needs_review", "st.rr.pp_failed".to_string())
     } else if !pp.contradictions.is_empty() {
         tracing::info!("연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
-        "needs_review"
+        ("needs_review", format!("st.rr.contradiction\u{1f}{}", head_chars(&pp.contradictions.join(" / "), 300)))
     } else if let Some(reason) = issue_of(&content) {
         tracing::info!("품질 게이트 needs_review(node {node_id}): {reason}");
-        "needs_review"
+        ("needs_review", format!("st.rr.quality\u{1f}@{}", quality_reason_key(reason)))
     } else {
-        "drafted"
+        ("drafted", String::new())
     };
 
     sqlx::query(
-        "UPDATE book_nodes SET content=$2, summary=$3, char_count=$4, status=$5, updated_at=now() WHERE id=$1",
+        "UPDATE book_nodes SET content=$2, summary=$3, char_count=$4, status=$5, review_reason=$6, updated_at=now() WHERE id=$1",
     )
     .bind(node_id)
     .bind(&content)
     .bind(&summary)
     .bind(cc)
     .bind(status)
+    .bind(&review_reason)
     .execute(&state.pool)
     .await?;
     sqlx::query(
-        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai','집필')",
+        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai','st.rev.written')",
     )
     .bind(node_id)
     .bind(&content)
@@ -430,9 +450,11 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
             continue;
         }
         // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
-        if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked) VALUES ($1,$2,'writing',false)")
+        // 출처 절(node_id) 기록 — 완료 보존 초기화가 리셋 본문 출신 캐논만 걷어내게(D-106).
+        if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked, node_id) VALUES ($1,$2,'writing',false,$3)")
             .bind(project_id)
             .bind(f)
+            .bind(node_id)
             .execute(&state.pool)
             .await
         {
@@ -759,6 +781,43 @@ fn repeated_against_prior(content: &str, prior: &std::collections::HashSet<Strin
         .count()
 }
 
+/// 절이 needs_review로 끝났고 프로젝트가 pause_on_review(기본 켬)면 자동 일시정지(D-105).
+/// 문제 절의 꼬리를 후속 절이 이어받아 연쇄 오염되기 전에, 사람 검토 시점에 큐를 멈춘다.
+/// (재개는 대시보드 "이어가기/재개" — enqueue가 paused=false로 되돌린다.)
+async fn pause_if_needs_review(
+    state: &AppState,
+    project_id: i64,
+    node_id: i64,
+) -> anyhow::Result<()> {
+    let res = sqlx::query(
+        "UPDATE book_projects p SET paused=true
+         WHERE p.id=$1 AND p.pause_on_review AND NOT p.paused
+           AND EXISTS (SELECT 1 FROM book_nodes n WHERE n.id=$2 AND n.status='needs_review')",
+    )
+    .bind(project_id)
+    .bind(node_id)
+    .execute(&state.pool)
+    .await?;
+    if res.rows_affected() > 0 {
+        tracing::info!("검토 필요 절(node {node_id}) 발생 — 프로젝트 {project_id} 자동 일시정지(pause_on_review)");
+    }
+    Ok(())
+}
+
+/// 품질 게이트 사유(프롬프트용 한국어 원문)를 i18n 카탈로그 키로 대응(D-105).
+/// review_reason에는 `st.rr.quality␟@키` 형태로 저장돼 표시 언어로 번역된다.
+fn quality_reason_key(reason: &str) -> &'static str {
+    match reason {
+        "길이 부족" => "st.rr.q.length",
+        "주제 이탈(brief 키워드 미반영)" => "st.rr.q.offtopic",
+        "직전 절과 중복 과다" => "st.rr.q.dup_prev",
+        "절 내 문장 반복" => "st.rr.q.self_repeat",
+        "표현 반복 과다" => "st.rr.q.phrase_repeat",
+        "앞선 절들과 중복 과다" => "st.rr.q.dup_prior",
+        _ => "st.rr.q.other",
+    }
+}
+
 fn quality_check(content: &str, brief: &str, prev: &str, target_chars: i64) -> Option<&'static str> {
     let cc = content.chars().count() as i64;
     // ① 길이: 목표의 절반 미만(최소 200자)
@@ -845,6 +904,23 @@ mod tests {
             phrase.push_str(&format!("그는 빠르게 앞으로 달려서 멀리 도망쳤다 그리고 {n}번 크게 외쳤다. "));
         }
         assert_eq!(quality_check(&phrase, "도망쳤다", "", 200), Some("표현 반복 과다"));
+    }
+
+    #[test]
+    fn quality_reasons_all_map_to_i18n_keys() {
+        // 게이트 사유가 매핑에서 빠지면 표시가 st.rr.q.other로 새는 것을 잡는다(D-105).
+        // quality_check·issue_of가 낼 수 있는 사유 전수.
+        for r in [
+            "길이 부족",
+            "주제 이탈(brief 키워드 미반영)",
+            "직전 절과 중복 과다",
+            "절 내 문장 반복",
+            "표현 반복 과다",
+            "앞선 절들과 중복 과다",
+        ] {
+            assert_ne!(quality_reason_key(r), "st.rr.q.other", "사유 '{r}' 키 매핑 누락");
+        }
+        assert_eq!(quality_reason_key("알 수 없는 사유"), "st.rr.q.other");
     }
 
     #[test]
