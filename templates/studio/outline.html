@@ -22,6 +22,15 @@
 </div>
 {% endif %}
 
+{# 목차 생성 진행/실패 배너(D-109) — 생성은 백그라운드 잡, 완료되면 폴링이 새로고침한다. #}
+{% if gen_state == "pending" or gen_state == "running" %}
+<div class="card" id="gen-banner" style="border-color:#93c5fd;background:#eff6ff">
+  ⏳ {{ t(key="st.banner.gen_running", lang=lang) }}
+</div>
+{% elif gen_error %}
+<div class="card" style="border-color:#fca5a5;background:#fff5f5">⚠️ {{ gen_error }}</div>
+{% endif %}
+
 <div class="card">
   <form method="post" action="/studio/{{ project.id }}/outline/generate" class="studio-form"
         onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='{{ t(key=`st.generating_long`, lang=lang) }}';">
@@ -32,7 +41,7 @@
       <div><label class="f">{{ t(key="st.sections_per", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
       <div><label class="f">{{ t(key="st.chars_per", lang=lang) }}</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
     </div>
-    <button type="submit" class="btn btn-primary">{{ t(key="st.gen_outline", lang=lang) }}{% if nodes | length > 0 %}{{ t(key="st.again_paren", lang=lang) }}{% endif %}</button>
+    <button type="submit" class="btn btn-primary"{% if gen_state == "pending" or gen_state == "running" %} disabled{% endif %}>{{ t(key="st.gen_outline", lang=lang) }}{% if nodes | length > 0 %}{{ t(key="st.again_paren", lang=lang) }}{% endif %}</button>
     <span class="desc" style="font-size:12px">{{ t(key="st.gen_outline_hint", lang=lang) }}</span>
   </form>
 </div>
@@ -439,6 +448,19 @@
       if(btn){ btn.disabled = false; }
     });
   });
+})();
+
+// 목차 생성 폴링(D-109) — 배너가 떠 있으면 잡 상태를 주기 확인, 끝나면 새로고침해
+// 결과(새 목차 또는 실패 배너)를 보여준다. 배너 없으면 아무 것도 하지 않는다.
+(function(){
+  if(!document.getElementById('gen-banner')) return;
+  var timer = setInterval(async function(){
+    try{
+      var d = await fetch('/studio/{{ project.id }}/outline/gen-status',
+                          {headers:{'X-Requested-With':'fetch'}}).then(function(r){ return r.json(); });
+      if(d.state !== 'pending' && d.state !== 'running'){ clearInterval(timer); location.reload(); }
+    }catch(e){ /* 일시 네트워크 오류는 다음 주기에 재시도 */ }
+  }, 3000);
 })();
 </script>
 <style>

@@ -64,6 +64,43 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         .execute(&state.pool)
         .await?;
 
+    // 목차 생성 잡(D-109) — 책 전체 구조를 만드는 가장 긴 LLM 호출이라 HTTP 요청에서
+    // 잡 큐로 옮겼다. 절 잡보다 먼저(목차가 있어야 절이 있다), 틱당 1개만 처리한다.
+    let ojob: Option<(i64, i64, i64, String)> = sqlx::query_as(
+        r#"SELECT j.id, j.project_id, j.attempts, j.directive
+           FROM book_jobs j
+           JOIN book_projects p ON p.id = j.project_id
+           WHERE j.status='pending' AND j.kind='outline' AND NOT p.paused
+           ORDER BY j.id LIMIT 1"#,
+    )
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some((job_id, project_id, attempts, directive)) = ojob {
+        sqlx::query("UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1 WHERE id=$1")
+            .bind(job_id)
+            .execute(&state.pool)
+            .await?;
+        let params: OutlineGenParams = serde_json::from_str(&directive).unwrap_or_default();
+        match generate_outline(state, project_id, &params).await {
+            Ok(()) => {
+                sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
+                    .bind(job_id)
+                    .execute(&state.pool)
+                    .await?;
+            }
+            Err(e) => {
+                tracing::warn!("[studio] 목차 생성 실패(project {project_id}): {e}");
+                let failed = attempts + 1 >= MAX_ATTEMPTS;
+                sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
+                    .bind(job_id)
+                    .bind(if failed { "failed" } else { "pending" })
+                    .bind(head_chars(&e.to_string(), 500))
+                    .execute(&state.pool)
+                    .await?;
+            }
+        }
+    }
+
     for _ in 0..PER_TICK {
         // paused 아닌 프로젝트의 다음 pending 잡 1개(집필=section, 퇴고=review).
         // 처리 순서는 잡 등록순(j.id)이 아니라 **현재 목차의 서사 순서**(order_index) —

@@ -9,6 +9,7 @@
 //! 공용(예산·잡 적재·프리셋 해석)은 이 mod에 두고, 기존 `book::*` 경로는 재노출로 유지한다.
 
 mod compile;
+mod outline_gen;
 mod outline_ops;
 mod prompts;
 mod worker;
@@ -16,6 +17,7 @@ mod worker;
 pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
+pub use outline_gen::{extract_json, generate_outline, OutlineGenParams};
 pub use outline_ops::{
     first_changed_pos, first_changed_section_pos, group_outline, plan_move, readable_sections, reset_plan, GroupedChapter,
     GroupedVolume, NodeKind, OutlineItem, ResetPlan,

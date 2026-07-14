@@ -17,12 +17,9 @@ pub(super) async fn gate(state: &AppState, session: &Session) -> Result<Option<C
     require_cap(state, session, Capability::Studio).await
 }
 
-/// LLM 응답에서 코드펜스(```json …```)를 벗겨 순수 JSON만 남긴다. (outline·bible 공용)
-pub(super) fn extract_json(s: &str) -> &str {
-    let t = s.trim();
-    let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
-    t.trim().trim_end_matches("```").trim()
-}
+/// LLM 응답에서 코드펜스를 벗겨 순수 JSON만 남기기 — bible 등이 쓰던 기존 경로 유지.
+/// (본체는 목차 생성 코어와 함께 book 모듈로 이동, D-109)
+pub(super) use crate::book::extract_json;
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct ProjectFull {
@@ -148,6 +145,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/threads/{tid}/delete", post(thread_delete))
         .route("/studio/{id}/outline", get(outline))
         .route("/studio/{id}/outline/status", get(outline_status))
+        .route("/studio/{id}/outline/gen-status", get(outline_gen_status))
         .route("/studio/{id}/outline/ws", get(outline_ws))
         .route("/studio/{id}/outline/generate", post(outline_generate))
         .route("/studio/{id}/outline/add", post(node_add))

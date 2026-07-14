@@ -1935,3 +1935,136 @@ async fn book_media_upload_inherit_replace_delete() {
         .bind(&chap_stored).fetch_one(&app.pool).await.unwrap();
     assert_eq!(queued, 1, "장 삭제 시 표지 파일 정리 잡");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn outline_generate_runs_async_via_job_queue() {
+    // D-109: 목차 생성은 가장 긴 LLM 호출 — HTTP 안에서 돌리면 타임아웃이라 잡 큐로.
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "비동기목차QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    let gen_path = format!("/studio/{pid}/outline/generate");
+    let outline_path = format!("/studio/{pid}/outline");
+
+    // 테스트 DB는 실행 간 지속되므로(D-044) 지난 실행의 배정을 먼저 걷어낸다.
+    ondol_core::sqlx::query("DELETE FROM ai_assignments WHERE purpose IN ('studio','studio_planner')")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    // ① 프리셋 미배정 → 즉시 err=ai 안내(잡을 넣어봐야 실패만 쌓인다), 잡 미적재.
+    let res = app.post_form(&admin.client, &gen_path, &outline_path, &[("chapters", "2")]).await;
+    assert!(location(&res).contains("err=ai"), "프리셋 없으면 즉시 안내: {}", location(&res));
+    let jobs: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND kind='outline'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 0, "프리셋 없으면 잡 미적재");
+
+    // 닿지 않는 주소의 프리셋을 studio에 배정(워커 호출이 즉시 실패하도록).
+    let name = format!("QA-비동기-{}", uniq());
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/ai/preset",
+            "/admin/ai",
+            &[
+                ("name", &name),
+                ("provider", "openai_compat"),
+                ("model", "qa"),
+                ("base_url", "http://127.0.0.1:9/v1"),
+                ("key", ""),
+                ("context_window", "16000"),
+                ("output_tokens", "1000"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let preset_id: i64 =
+        ondol_core::sqlx::query_scalar("SELECT id FROM ai_presets WHERE name=$1")
+            .bind(&name)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let pid_s = preset_id.to_string();
+    app.post_form(&admin.client, "/admin/ai/assign", "/admin/ai", &[("purpose", "studio"), ("preset_id", &pid_s)])
+        .await;
+
+    // ② 생성 요청 → 즉시 목차로 리다이렉트(동기 LLM 호출 없음), 잡이 pending으로 적재.
+    let res = app
+        .post_form(&admin.client, &gen_path, &outline_path, &[("chapters", "2"), ("parts", "2")])
+        .await;
+    assert_eq!(location(&res), outline_path, "즉시 리다이렉트(타임아웃 없음)");
+    let (status, directive): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT status, directive FROM book_jobs WHERE project_id=$1 AND kind='outline'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "pending");
+    assert!(directive.contains("\"chapters\":2") && directive.contains("\"parts\":2"), "파라미터가 directive에: {directive}");
+
+    // 페이지에 진행 배너 + gen-status 폴링 엔드포인트.
+    let html = app.cget_text(&admin.client, &outline_path).await;
+    assert!(html.contains("id=\"gen-banner\""), "진행 배너 표시");
+    let st = app.cget_text(&admin.client, &format!("/studio/{pid}/outline/gen-status")).await;
+    assert!(st.contains("pending"), "gen-status: {st}");
+
+    // ③ 대기 중 재요청은 중복 적재하지 않는다.
+    app.post_form(&admin.client, &gen_path, &outline_path, &[("chapters", "5")]).await;
+    let jobs: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND kind='outline'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 1, "대기 중 중복 적재 방지");
+
+    // ④ 워커가 처리 — 모델 주소가 닿지 않으므로 재시도 소진 후 failed + 사유 저장.
+    for _ in 0..5 {
+        let _ = ondol_core::book::process_queue(&app.state).await;
+    }
+    let (status, last_error): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT status, last_error FROM book_jobs WHERE project_id=$1 AND kind='outline'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "failed", "재시도 소진 후 failed");
+    assert!(!last_error.is_empty(), "실패 사유 저장");
+    let st = app.cget_text(&admin.client, &format!("/studio/{pid}/outline/gen-status")).await;
+    assert!(st.contains("failed"), "gen-status 실패 반영: {st}");
+    let html = app.cget_text(&admin.client, &outline_path).await;
+    assert!(!html.contains("id=\"gen-banner\""), "실패 후 진행 배너 없음");
+    assert!(html.contains("목차 생성에 실패"), "실패 배너 표시");
+
+    // 정리: 다른 테스트의 워커 틱을 방해하지 않도록 일시정지 + 닿지 않는 프리셋 배정 회수(관례).
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1")
+        .bind(pid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query("DELETE FROM ai_assignments WHERE preset_id=$1")
+        .bind(preset_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query("DELETE FROM ai_presets WHERE id=$1")
+        .bind(preset_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}

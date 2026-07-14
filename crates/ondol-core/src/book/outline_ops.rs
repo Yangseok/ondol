@@ -19,7 +19,8 @@ pub enum NodeKind {
 
 impl NodeKind {
     /// DB의 kind 문자열 → 종류(모르는 값은 section 취급 — 가장 보수적).
-    pub fn from_str(s: &str) -> Self {
+    /// (std FromStr가 아님 — 실패 없는 매핑이라 이름을 분리, clippy should_implement_trait)
+    pub fn from_db(s: &str) -> Self {
         match s {
             "part" => NodeKind::Part,
             "chapter" => NodeKind::Chapter,

@@ -756,7 +756,7 @@ pub async fn node_move(
                     .into_iter()
                     .map(|(nid, kind, parent_id)| crate::book::OutlineItem {
                         id: nid,
-                        kind: crate::book::NodeKind::from_str(&kind),
+                        kind: crate::book::NodeKind::from_db(&kind),
                         parent_id,
                     })
                     .collect();
