@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="bk.shelf", lang=lang) }}{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<h1>📖 {{ t(key="bk.shelf", lang=lang) }}</h1>
+
+{% if books | length == 0 %}
+<p class="empty">{{ t(key="bk.shelf_empty", lang=lang) }}</p>
+{% else %}
+<div class="bk-shelf">
+  {% for b in books %}
+  <a class="bk-card" href="/books/{{ b.id }}">
+    {# 표지 — 3단계 전까지는 항상 글자 표지(제목·장르) #}
+    <div class="bk-cover">{{ b.title }}{% if b.genre %}<small>{{ b.genre }}</small>{% endif %}</div>
+    <div class="bk-title">{{ b.title }}</div>
+    <div class="bk-meta">{{ t(key="bk.readable_short", lang=lang) }} {{ b.readable }}/{{ b.total }}</div>
+    {% if b.logline %}<div class="bk-meta">{{ b.logline | truncate(length=40) }}</div>{% endif %}
+    <div class="bk-meta bk-resume" data-book="{{ b.id }}" hidden>▶ <span></span></div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+<style>
+  .bk-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin-top:16px}
+  .bk-card{display:block;border:1px solid var(--c-border,#e5e7eb);border-radius:10px;padding:10px;
+           background:var(--c-surface,#fff);text-decoration:none;color:inherit}
+  .bk-card:hover{border-color:var(--c-accent,#4f46e5)}
+  .bk-cover{height:130px;border-radius:8px;display:flex;flex-direction:column;gap:4px;align-items:center;
+            justify-content:center;background:linear-gradient(160deg,#312e81,#6d28d9);color:#e0e7ff;
+            font-weight:800;font-size:14px;text-align:center;padding:10px;line-height:1.4;margin-bottom:8px}
+  .bk-cover small{font-weight:500;font-size:10px;color:#c7d2fe}
+  .bk-title{font-weight:700;font-size:13.5px}
+  .bk-meta{font-size:11.5px;color:var(--c-muted,#6b7280);margin-top:2px}
+  .bk-resume{color:var(--c-accent,#4f46e5)}
+</style>
+<script>
+// 이어읽기 배지 — 절 페이지가 남긴 localStorage({node,label})를 카드에 표시.
+document.querySelectorAll('.bk-resume').forEach(function(el){
+  try{
+    var v = JSON.parse(localStorage.getItem('ondol.read.'+el.dataset.book)||'null');
+    if(v && v.node){ el.querySelector('span').textContent = v.label || ''; el.removeAttribute('hidden'); }
+  }catch(e){}
+});
+</script>
+{% endblock content %}

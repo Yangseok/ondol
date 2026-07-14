@@ -27,6 +27,7 @@
         onsubmit="this.querySelector('button[type=submit]').disabled=true;this.querySelector('button[type=submit]').textContent='{{ t(key=`st.generating_long`, lang=lang) }}';">
     {% include "partials/csrf.html" %}
     <div class="studio-cols" style="margin-bottom:8px">
+      <div><label class="f">{{ t(key="st.parts_label", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="parts" min="2" max="50" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
       <div><label class="f">{{ t(key="st.chapters_label", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="chapters" min="1" max="100" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
       <div><label class="f">{{ t(key="st.sections_per", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
       <div><label class="f">{{ t(key="st.chars_per", lang=lang) }}</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
@@ -41,18 +42,61 @@
 {% else %}
 {# 진행 스트립(D-106): 긴 목차에서도 "지금 어디를 쓰는지"가 항상 보이게. WS/폴링이 갱신. #}
 <div class="card" id="write-strip" style="position:sticky;top:8px;z-index:30;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px">
+  <a href="/books/{{ project.id }}" target="_blank" class="btn btn-sm">📖 {{ t(key="st.read_book", lang=lang) }}</a>
   <span id="strip-now" class="desc" style="font-size:13px">{% if strip_current %}{% if strip_current.status == "reviewing" %}{{ t(key="st.now_reviewing", lang=lang) }}{% else %}{{ t(key="st.now_writing", lang=lang) }}{% endif %}「{{ strip_current.title }}」{% else %}{{ t(key="st.now_idle", lang=lang) }}{% endif %}</span>
   <a href="#" id="strip-goto" class="btn btn-sm"{% if not strip_current %} hidden{% endif %}{% if strip_current %} data-nid="{{ strip_current.id }}"{% endif %}>{{ t(key="st.goto_current", lang=lang) }}</a>
   <span id="strip-counts" class="desc" style="margin-left:auto;font-size:13px">{{ t(key="st.strip_done_label", lang=lang) }} {{ strip_done }}/{{ strip_total }} · {{ t(key="st.remaining", lang=lang) }} {{ strip_total - strip_done }}</span>
 </div>
 <div class="card">
-  {% for g in chapters %}
+  {% for v in volumes %}
+  {% if v.part %}
+  {# 권 구분자(D-108) — 책갈피: 소속은 위치가 결정. ↑↓=경계 장 단위 이동, 🗑=구분자만 제거. #}
+  <div style="margin:22px 0 4px;padding:8px 10px;border-radius:8px;background:var(--c-surface-2,#f0eff4);display:flex;gap:8px;align-items:center">
+    <span style="font-weight:800;font-size:15px">📚 {{ v.part.title }}</span>
+    <details style="display:inline-block">
+      <summary class="btn btn-sm" style="list-style:none;cursor:pointer">⚙</summary>
+      <div style="margin-top:6px;display:flex;flex-direction:column;gap:6px;font-size:12.5px">
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ v.part.id }}" class="studio-form" style="display:flex;gap:6px">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="title" value="{{ v.part.title }}"><input type="hidden" name="brief" value="">
+          <button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+        {% set mkey = v.part.id ~ "" %}
+        <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🖼 {{ t(key="st.media_cover", lang=lang) }}:
+          {% if mkey in media and "image" in media[mkey] %}<a href="/uploads/{{ media[mkey].image.stored_name }}" target="_blank">{{ t(key="st.media_view", lang=lang) }}</a>
+            <form method="post" action="/studio/{{ project.id }}/media/{{ media[mkey].image.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="outline"><button class="btn btn-sm">🗑</button></form>
+          {% else %}<span class="desc">{{ t(key="st.media_none_cover", lang=lang) }}</span>{% endif %}
+          <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+            <input type="hidden" name="back" value="outline"><input type="hidden" name="node_id" value="{{ v.part.id }}"><input type="hidden" name="kind" value="image">
+            <input type="file" name="file" accept="image/*" style="max-width:180px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+          </form></span>
+        <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🎵 {{ t(key="st.media_bgm", lang=lang) }}:
+          {% if mkey in media and "audio" in media[mkey] %}<span class="badge">{{ media[mkey].audio.orig_name }}</span>
+            <form method="post" action="/studio/{{ project.id }}/media/{{ media[mkey].audio.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="outline"><button class="btn btn-sm">🗑</button></form>
+          {% else %}<span class="desc">{{ t(key="st.media_none_bgm", lang=lang) }}</span>{% endif %}
+          <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+            <input type="hidden" name="back" value="outline"><input type="hidden" name="node_id" value="{{ v.part.id }}"><input type="hidden" name="kind" value="audio">
+            <input type="file" name="file" accept=".mp3,.ogg" style="max-width:180px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+          </form></span>
+      </div>
+    </details>
+    <span style="margin-left:auto;display:inline-flex;gap:6px">
+      <form method="post" action="/studio/{{ project.id }}/outline/node/{{ v.part.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}">↑</button></form>
+      <form method="post" action="/studio/{{ project.id }}/outline/node/{{ v.part.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}">↓</button></form>
+      <form method="post" action="/studio/{{ project.id }}/outline/node/{{ v.part.id }}/delete" style="display:inline"
+            onsubmit="return confirm('{{ t(key="st.confirm_part_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm">🗑</button></form>
+    </span>
+  </div>
+  {% endif %}
+  {% for g in v.groups %}
     {% if g.chapter %}
     {# 장 머리: 제목 + 순서 이동/이 장 집필/삭제 #}
     <div style="margin:16px 0 4px;border-bottom:1px solid var(--c-border,#d9d9dd);padding-bottom:6px">
       <span style="font-weight:700;font-size:15px">📖 {{ g.chapter.title }}</span>
       <span style="float:right;display:inline-flex;gap:6px;align-items:center">
         <a href="/studio/{{ project.id }}/export/markdown?chapter={{ g.chapter.id }}" class="btn btn-sm" title="{{ t(key="st.export_chapter_md", lang=lang) }}">md</a>
+        <form method="post" action="/studio/{{ project.id }}/outline/add" style="display:inline"
+              title="{{ t(key="st.new_part_here_tip", lang=lang) }}">{% include "partials/csrf.html" %}<input type="hidden" name="kind" value="part"><input type="hidden" name="before" value="{{ g.chapter.id }}"><button class="btn btn-sm">📚 {{ t(key="st.new_part_here", lang=lang) }}</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}">↑</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}">↓</button></form>
         <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">{{ t(key="st.write_chapter", lang=lang) }}</button></form>
@@ -60,6 +104,34 @@
               onsubmit="return confirm('{{ t(key="st.confirm_chapter_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="common.delete", lang=lang) }}</button></form>
       </span>
     </div>
+    {# 장 ⚙ 설정(D-108 ③): 제목 수정(기존 UI 공백 해소) + 표지 + BGM. #}
+    <details style="margin:2px 0 4px 4px;font-size:12.5px">
+      <summary style="cursor:pointer;color:var(--c-muted,#6b7280)">⚙ {{ t(key="st.chapter_settings", lang=lang) }}</summary>
+      <div style="margin:6px 0 4px 14px;display:flex;flex-direction:column;gap:6px">
+        <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}" class="studio-form" style="display:flex;gap:6px">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="title" value="{{ g.chapter.title }}"><input type="hidden" name="brief" value="{{ g.chapter.brief }}">
+          <button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+        {% set ckey = g.chapter.id ~ "" %}
+        <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🖼 {{ t(key="st.media_cover", lang=lang) }}:
+          {% if ckey in media and "image" in media[ckey] %}<a href="/uploads/{{ media[ckey].image.stored_name }}" target="_blank">{{ t(key="st.media_view", lang=lang) }}</a>
+            <form method="post" action="/studio/{{ project.id }}/media/{{ media[ckey].image.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="outline"><button class="btn btn-sm">🗑</button></form>
+          {% else %}<span class="desc">{{ t(key="st.media_none_cover", lang=lang) }}</span>{% endif %}
+          <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+            <input type="hidden" name="back" value="outline"><input type="hidden" name="node_id" value="{{ g.chapter.id }}"><input type="hidden" name="kind" value="image">
+            <input type="file" name="file" accept="image/*" style="max-width:180px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+          </form></span>
+        <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🎵 {{ t(key="st.media_bgm", lang=lang) }}:
+          {% if ckey in media and "audio" in media[ckey] %}<span class="badge">{{ media[ckey].audio.orig_name }}</span>
+            <form method="post" action="/studio/{{ project.id }}/media/{{ media[ckey].audio.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="outline"><button class="btn btn-sm">🗑</button></form>
+          {% else %}<span class="desc">{{ t(key="st.media_none_bgm", lang=lang) }}</span>{% endif %}
+          <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+            <input type="hidden" name="back" value="outline"><input type="hidden" name="node_id" value="{{ g.chapter.id }}"><input type="hidden" name="kind" value="audio">
+            <input type="file" name="file" accept=".mp3,.ogg" style="max-width:180px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+          </form></span>
+      </div>
+    </details>
     {% endif %}
     {# 절 목록(장 제목 바로 다음) #}
     {% for n in g.sections %}
@@ -98,6 +170,17 @@
           <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.save_brief", lang=lang) }}</button>
         </div>
       </form>
+      {# 절 BGM 오버라이드(선택, D-108 ③) — 비우면 장→권→책 순 상속. 절 삽화는 없음. #}
+      {% set skey = n.id ~ "" %}
+      <div style="margin:0 0 8px 18px;font-size:12.5px;display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🎵 {{ t(key="st.media_bgm", lang=lang) }}:
+        {% if skey in media and "audio" in media[skey] %}<span class="badge">{{ media[skey].audio.orig_name }}</span>
+          <form method="post" action="/studio/{{ project.id }}/media/{{ media[skey].audio.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="outline"><button class="btn btn-sm">🗑</button></form>
+        {% else %}<span class="desc">{{ t(key="st.media_none_bgm", lang=lang) }}</span>{% endif %}
+        <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+          <input type="hidden" name="back" value="outline"><input type="hidden" name="node_id" value="{{ n.id }}"><input type="hidden" name="kind" value="audio">
+          <input type="file" name="file" accept=".mp3,.ogg" style="max-width:180px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+        </form>
+      </div>
     </details>
     {% endfor %}
     {# 장 푸터(절 목록 아래): 절 추가 → 이 장 퇴고. 장 없는(고아) 절 묶음도 절 추가 가능(D-105). #}
@@ -167,6 +250,7 @@
       </form>
     </div>
     {% endif %}
+  {% endfor %}
   {% endfor %}
   <form method="post" action="/studio/{{ project.id }}/outline/add" class="studio-form" style="margin-top:16px;display:flex;gap:6px;align-items:center">
     {% include "partials/csrf.html" %}

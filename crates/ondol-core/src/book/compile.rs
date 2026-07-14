@@ -9,6 +9,18 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// 본문 → 안전한 문단 HTML(escape + 빈 줄=문단, 줄바꿈=<br>). 장 렌더·리더(D-108) 공용.
+pub fn content_html(content: &str) -> String {
+    let mut html = String::new();
+    for para in content.split("\n\n") {
+        let p = para.trim();
+        if !p.is_empty() {
+            html.push_str(&format!("<p>{}</p>\n", esc(p).replace('\n', "<br>")));
+        }
+    }
+    html
+}
+
 /// 책 전문을 마크다운으로 컴파일 → (제목, 마크다운). 발행/다운로드용.
 pub async fn compile_markdown(
     pool: &sqlx::PgPool,
@@ -64,7 +76,10 @@ fn render_markdown(title: &str, logline: &str, nodes: &[Node]) -> String {
         md.push_str(&format!("> {}\n\n", logline.trim()));
     }
     for (kind, t, content) in nodes {
-        if kind == "chapter" {
+        if kind == "part" {
+            // 권 구분자(D-108) — 본문 없음, 헤딩만.
+            md.push_str(&format!("\n# {}\n\n", t.trim()));
+        } else if kind == "chapter" {
             md.push_str(&format!("\n## {}\n\n", t.trim()));
         } else {
             md.push_str(&format!("### {}\n\n{}\n\n", t.trim(), content.trim()));
@@ -105,7 +120,9 @@ fn render_board_html(logline: &str, synopsis: &str, nodes: &[Node]) -> String {
     }
     h.push_str("<h2>목차</h2>\n<ul>\n");
     for (kind, t, _) in nodes {
-        if kind == "chapter" {
+        if kind == "part" {
+            h.push_str(&format!("<li><strong>\u{1f4da} {}</strong></li>\n", esc(t.trim())));
+        } else if kind == "chapter" {
             h.push_str(&format!("<li><strong>{}</strong></li>\n", esc(t.trim())));
         } else {
             h.push_str(&format!("<li style=\"margin-left:1em\">{}</li>\n", esc(t.trim())));
@@ -113,7 +130,9 @@ fn render_board_html(logline: &str, synopsis: &str, nodes: &[Node]) -> String {
     }
     h.push_str("</ul>\n<h2>줄거리 요약</h2>\n");
     for (kind, t, summary) in nodes {
-        if kind == "chapter" {
+        if kind == "part" {
+            h.push_str(&format!("<h3>\u{1f4da} {}</h3>\n", esc(t.trim())));
+        } else if kind == "chapter" {
             h.push_str(&format!("<h3>{}</h3>\n", esc(t.trim())));
         } else if !summary.trim().is_empty() {
             h.push_str(&format!("<p><strong>{}</strong> — {}</p>\n", esc(t.trim()), esc(summary.trim())));
@@ -146,6 +165,10 @@ fn render_chapters(nodes: &[Node]) -> Vec<(String, String)> {
     let mut chapters: Vec<(String, String)> = Vec::new();
     let mut cur: Option<(String, String)> = None;
     for (kind, t, content) in nodes {
+        if kind == "part" {
+            // 권 구분자(D-108)는 장 묶음에 영향 없음 — 위키/연재 발행은 장 단위 유지.
+            continue;
+        }
         if kind == "chapter" {
             if let Some(c) = cur.take() {
                 chapters.push(c);
@@ -153,12 +176,7 @@ fn render_chapters(nodes: &[Node]) -> Vec<(String, String)> {
             cur = Some((t.trim().to_string(), String::new()));
         } else if let Some((_, html)) = cur.as_mut() {
             html.push_str(&format!("<h3>{}</h3>\n", esc(t.trim())));
-            for para in content.split("\n\n") {
-                let p = para.trim();
-                if !p.is_empty() {
-                    html.push_str(&format!("<p>{}</p>\n", esc(p).replace('\n', "<br>")));
-                }
-            }
+            html.push_str(&content_html(content));
         }
     }
     if let Some(c) = cur.take() {

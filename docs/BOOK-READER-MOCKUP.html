@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>책 리더 — UI 목업 v3 (D-108)</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --surface:#fff; --ink:#1f2430; --muted:#6b7280; --line:#e5e7eb;
+    --accent:#4f46e5; --accent-soft:#eef2ff; --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+       background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55;padding:28px 16px 80px}
+  .wrap{max-width:860px;margin:0 auto}
+  h1{font-size:22px} h2{font-size:17px;margin:44px 0 4px}
+  .lead{color:var(--muted);font-size:13px;margin:0 0 10px}
+  .screen{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+          box-shadow:0 10px 30px rgba(15,23,42,.07);overflow:hidden;margin:14px 0 8px}
+  .bar{background:#0f172a;color:#94a3b8;font-size:11px;padding:7px 14px;display:flex;gap:8px;align-items:center}
+  .bar .dot{width:8px;height:8px;border-radius:50%;background:#334155}
+  .bar .url{background:#1e293b;border-radius:5px;padding:2px 10px;color:#cbd5e1}
+  .inner{padding:22px 26px}
+  .tag{display:inline-block;background:var(--accent);color:#fff;border-radius:99px;font-size:10.5px;
+       padding:1px 8px;font-weight:700;vertical-align:2px;margin-left:6px}
+  .tag.p23{background:var(--warn)}
+  .btn{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:8px;
+       padding:6px 12px;font-size:13px;cursor:default}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .btn.sm{padding:3px 9px;font-size:12px}
+  .btn.dis{opacity:.45}
+  .badge{display:inline-block;background:#f1f5f9;border-radius:6px;font-size:11px;padding:2px 8px;color:#475569}
+  .desc{color:var(--muted);font-size:12.5px}
+  /* 표지 */
+  .cover{display:flex;gap:22px}
+  .cover .art{width:150px;height:210px;border-radius:10px;flex:0 0 auto;display:flex;flex-direction:column;
+              align-items:center;justify-content:center;gap:6px;
+              background:linear-gradient(160deg,#312e81,#6d28d9);color:#e0e7ff;font-weight:800;font-size:17px;
+              text-align:center;padding:14px;line-height:1.5}
+  .cover .art small{font-weight:500;font-size:10px;color:#c7d2fe}
+  .pgr{height:8px;background:#eef0f3;border-radius:99px;overflow:hidden;margin:10px 0 4px}
+  .pgr i{display:block;height:100%;width:29%;background:var(--accent)}
+  .toc{margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+  .vol{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;margin:12px 0 4px;color:#312e81}
+  .vol .mini{width:26px;height:36px;border-radius:4px;background:linear-gradient(160deg,#0e7490,#0ea5e9);
+             color:#e0f2fe;font-size:8px;display:flex;align-items:center;justify-content:center;text-align:center;font-weight:700}
+  .ch{display:flex;gap:8px;align-items:center;padding:6px 4px 6px 40px;border-bottom:1px dashed #eef0f3;font-size:13px}
+  .ch .st{margin-left:auto;font-size:11.5px;color:var(--muted)}
+  /* 읽기 */
+  .read{max-width:600px;margin:0 auto;font-size:16.5px;line-height:1.95}
+  .read p{margin:0 0 1.2em}
+  .crumb{font-size:12px;color:#94a3b8;letter-spacing:.04em;text-align:center;margin-bottom:6px}
+  .sect-title{font-size:20px;font-weight:800;text-align:center;margin:0 0 30px}
+  .chcover{border-radius:10px;background:linear-gradient(120deg,#0f172a,#334155);color:#e2e8f0;
+           padding:32px 20px;text-align:center;margin:0 0 26px}
+  .chcover .v{font-size:11px;letter-spacing:.2em;color:#94a3b8;margin-bottom:8px}
+  .chcover .t{font-size:21px;font-weight:800}
+  .navbar{display:flex;gap:10px;justify-content:space-between;align-items:center;border-top:1px solid var(--line);
+          padding-top:14px;margin-top:36px;font-size:13.5px}
+  .player{position:sticky;bottom:12px;margin:20px 0 0 auto;width:270px;background:#0f172a;color:#e2e8f0;
+          border-radius:12px;padding:9px 14px;font-size:12px;display:flex;gap:10px;align-items:center;
+          box-shadow:0 10px 28px rgba(0,0,0,.3)}
+  /* 콜아웃 */
+  .co{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;
+      border-radius:50%;background:var(--bad);color:#fff;font-size:11px;font-weight:800;vertical-align:2px}
+  .legend{font-size:13px;margin:10px 0 0;padding:0;list-style:none}
+  .legend li{margin:5px 0;display:flex;gap:8px;align-items:flex-start}
+  .before{background:#f1f5f9;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#475569;margin:6px 0 0}
+  .before b{color:#0f172a}
+  .gear{border:1px solid var(--line);border-radius:10px;background:#fafafa;padding:10px 14px;font-size:12.5px;margin:6px 0 0 40px}
+  .gear .row{display:flex;gap:8px;align-items:center;margin:5px 0}
+  .gear input[type=text]{border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-size:12px}
+  /* 사이트 공통 레이아웃(헤더·푸터) — 리더는 홈페이지 영역 안 */
+  .sitehead{background:#fff;border-bottom:1px solid var(--line);padding:9px 18px;font-size:12.5px;color:#475569;display:flex;gap:14px;align-items:center}
+  .sitehead .logo{font-weight:800;color:#1f2430}
+  .sitehead .me{margin-left:auto;color:#94a3b8}
+  .sitefoot{border-top:1px solid var(--line);color:#a3a9b3;font-size:11px;padding:9px 18px;text-align:center}
+  /* 서가 */
+  .shelf{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
+  .bk{border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}
+  .bk .c{height:120px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#e0e7ff;
+         font-weight:800;font-size:13px;text-align:center;padding:8px;line-height:1.4;margin-bottom:8px}
+  .bk .t{font-weight:700;font-size:13px}
+  .bk .m{font-size:11px;color:var(--muted);margin-top:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>📖 책 리더 — 화면 목업 v4 (D-108)</h1>
+<p class="lead">v4 변경: 리더가 스튜디오 별도 페이지가 아니라 <b>홈페이지 영역(/books) 안</b> — 사이트 상단 메뉴·푸터
+포함, 처음부터 최종 위치에 짓는다. <b>서재(책 선택) 화면 신설.</b> 작가용/독자용 리더 구분 없음(같은 화면,
+권한이 범위만 결정). v3까지의 결정(절 단위 읽기·순수 감상·표지·BGM 상속)은 그대로.</p>
+
+<!-- ═══════════ 화면 0: 서재 ═══════════ -->
+<h2>화면 0 — 서재 (책 선택) <span class="tag">1단계</span></h2>
+<p class="lead">상단 메뉴에 "📖 서재" 추가(위키 메뉴처럼 1회 시드). 1단계엔 내 책만 보이고(공개 기능 전),
+2단계 visibility가 켜지면 대중에게 공개 책이 여기 나온다 — 자리는 지금부터 최종 위치.</p>
+<div class="screen">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">/books</span></div>
+  <div class="sitehead"><span class="logo">Ondol</span> 홈 · 공지사항 · 자유게시판 · 위키 · <b style="color:var(--accent)">📖 서재</b> <span class="co">17</span><span class="me">ysl님 · 로그아웃</span></div>
+  <div class="inner">
+    <div style="font-size:18px;font-weight:800">📖 서재</div>
+    <div class="shelf">
+      <div class="bk"><div class="c" style="background:linear-gradient(160deg,#312e81,#6d28d9)">귀환자 백수</div>
+        <div class="t">귀환자 백수</div><div class="m">판타지 · 연재 중 131화 <span class="co">18</span></div>
+        <div class="m" style="color:var(--accent)">▶ 이어읽기 — 9장 2절 <span class="co">19</span></div></div>
+      <div class="bk"><div class="c" style="background:linear-gradient(160deg,#134e4a,#0d9488)">등대지기의 밤</div>
+        <div class="t">등대지기의 밤</div><div class="m">스릴러 · 완결 240화</div>
+        <div class="m" style="color:var(--accent)">처음부터 읽기</div></div>
+      <div class="bk" style="opacity:.55"><div class="c" style="background:#94a3b8">초안</div>
+        <div class="t">무제 프로젝트</div><div class="m">비공개 · 내게만 보임</div></div>
+      <div class="bk" style="border-style:dashed;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:12px">2단계: 공개 책이<br>여기 추가됨</div>
+    </div>
+  </div>
+  <div class="sitefoot">Ondol로 제작되었습니다 · 이용약관 · 개인정보처리방침</div>
+</div>
+<ul class="legend">
+  <li><span class="co">17</span> 상단 메뉴 "서재" — 사이트 공통 헤더 안(위키처럼 메뉴 1회 시드). 리더 전체가 이 레이아웃(헤더+푸터) 안에서 렌더</li>
+  <li><span class="co">18</span> 책 카드 — 표지(없으면 글자 표지)·장르·연재 중 n화(읽을 수 있는 절 수)/완결·최근 갱신순</li>
+  <li><span class="co">19</span> 카드에서 바로 이어읽기 — 읽던 책이면 위치 표시</li>
+</ul>
+<div class="before"><b>지금은?</b> 책 목록은 /studio(작가 작업 목록)뿐 — 감상 목적의 서가 없음.</div>
+
+<!-- ═══════════ 화면 1: 표지 ═══════════ -->
+<h2>화면 1 — 책 표지 <span class="tag">1단계</span></h2>
+<p class="lead">진입: 서재에서 책 클릭, 또는 스튜디오 대시보드·목차의 "📖 읽기" 버튼(새 탭) — 같은 페이지</p>
+<div class="screen">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">/books/1</span></div>
+  <div class="sitehead"><span class="logo">Ondol</span> 홈 · 공지사항 · 자유게시판 · 위키 · <b style="color:var(--accent)">📖 서재</b><span class="me">ysl님</span></div>
+  <div class="inner">
+    <div class="cover">
+      <div class="art">귀환자<br>백수<small>판타지</small><span class="co" style="align-self:flex-end">4</span></div>
+      <div style="flex:1">
+        <div style="font-size:21px;font-weight:800">귀환자 백수</div>
+        <div class="desc" style="margin-top:2px">판타지 · 이세계에서 최강자가 되어 돌아온 백수의 이중생활</div>
+        <div class="pgr"><i></i></div>
+        <div class="desc">읽을 수 있는 절 <b>131 / 450</b> · 26.2만 자 <span class="co">1</span></div>
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <span class="btn pri">▶ 이어읽기 — 9장 2절부터 <span class="co" style="background:#fff;color:var(--accent)">2</span></span>
+          <span class="btn">처음부터</span>
+        </div>
+      </div>
+    </div>
+    <div class="toc">
+      <div class="vol"><span class="mini">1권</span> 1권 — 소환, 그리고 생존 <span class="co">3</span></div>
+      <div class="ch">▸ 1장 소환, 그리고 낯선 세계 <span class="st">15절 · 3.1만 자</span></div>
+      <div class="ch">▸ 2장 무력한 백수, 무시당하다 <span class="st">15절 · 2.9만 자</span></div>
+      <div class="vol"><span class="mini">2권</span> 2권 — 힘의 각성</div>
+      <div class="ch">▸ 8장 마법 기초 익히기 <span class="st">15절</span></div>
+      <div class="ch">▾ 9장 첫 번째 던전 탐험 <span class="st">읽을 수 있는 절 2/15 <span class="co">5</span></span></div>
+      <div class="ch" style="padding-left:64px;border-bottom:none;padding-top:2px;padding-bottom:2px">
+        <a style="color:var(--accent)">1절 던전 입구의 긴장</a></div>
+      <div class="ch" style="padding-left:64px;border-bottom:none;padding-top:2px;padding-bottom:2px">
+        <a style="color:var(--accent)">2절 어둠 속의 발소리</a></div>
+      <div class="ch" style="padding-left:64px;padding-top:2px;padding-bottom:2px;color:#b6bcc6">
+        3절 첫 교전 ~ 15절 <span class="st" style="color:#b6bcc6">아직 없음</span></div>
+      <div class="ch">▸ 10장 동료와의 만남, 엘프 리나 <span class="st">아직 없음</span></div>
+    </div>
+  </div>
+  <div class="sitefoot">Ondol로 제작되었습니다</div>
+</div>
+<ul class="legend">
+  <li><span class="co">1</span> 진행률 — 완성 여부와 무관하게 "지금 읽을 수 있는 분량" (집필 중 읽기). 진행 정보는 이 화면까지만 — 읽기 화면엔 없음</li>
+  <li><span class="co">2</span> 이어읽기 — 마지막 읽던 절 기억(브라우저 저장)</li>
+  <li><span class="co">3</span> 권 헤더 <span class="tag p23">2단계</span> + 권 미니 표지 <span class="tag p23">3단계</span></li>
+  <li><span class="co">4</span> 책 표지 — 이미지를 안 넣으면 이렇게 제목·장르 글자 표지가 자동 <span class="tag p23">3단계</span></li>
+  <li><span class="co">5</span> 장을 클릭하면 <b>절 목록이 펼쳐지고</b>(아코디언 — 450개 절을 다 펼쳐두면 너무 길어서 접힘이 기본),
+      절을 클릭해 화면 2(그 절 읽기)로. 읽을 수 없는 절은 회색·클릭 불가</li>
+</ul>
+<div class="before"><b>지금은?</b> 이런 화면 없음 — 목차(편집 화면)에서 절마다 "본문 보기" 팝업 textarea로 읽음.</div>
+
+<!-- ═══════════ 화면 2a: 장의 첫 절 ═══════════ -->
+<h2>화면 2 — 절 읽기 (한 화면 = 한 절) <span class="tag">1단계</span></h2>
+<p class="lead">2a. 장의 <b>첫 절</b>에 들어왔을 때 — 장 표지가 머리에 한 번 나오고, 이후 절부터는 안 나옵니다</p>
+<div class="screen">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">/books/1/9장-1절</span></div>
+  <div class="sitehead"><span class="logo">Ondol</span> 홈 · 공지사항 · 자유게시판 · 위키 · <b style="color:var(--accent)">📖 서재</b><span class="me">ysl님</span></div>
+  <div class="inner">
+    <div class="read">
+      <div class="chcover"><div class="v">2권 — 힘의 각성</div><div class="t">9장 첫 번째 던전 탐험</div></div>
+      <span class="co" style="float:right">5</span>
+      <div class="crumb">9장 · 1/15절</div>
+      <div class="sect-title">던전 입구의 긴장</div>
+      <p>민준은 던전 입구에 서서 낡은 배낭끈을 고쳐 멨다. 이세계에서 익힌 감각이 피부를 타고
+      곤두섰다. 입구에서 새어 나오는 냉기는 서울의 겨울과는 결이 달랐다.</p>
+      <p>"백수 생활 삼 년에 던전 출근이라니." 그는 혼잣말을 하며 첫발을 들였다…</p>
+      <p>(…본문 계속…)</p>
+      <div class="navbar">
+        <span>← 8장 15절 수련의 끝</span>
+        <span class="desc">목차 · 글자 <u>가</u> 가 <b>가</b> <span class="co">7</span></span>
+        <span>2절 어둠 속의 발소리 → <span class="co">8</span></span>
+      </div>
+      <div class="player">🎵 2권 테마(상속) — awakening.mp3 <span style="margin-left:auto">⏸</span> <span class="co">10</span></div>
+    </div>
+  </div>
+</div>
+
+<p class="lead" style="margin-top:22px">2b. <b>읽을 수 있는 마지막 절</b>에 도달했을 때 — 다음 버튼이 흐려질 뿐, 아무것도 알리지 않습니다</p>
+<div class="screen">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">/books/1/9장-2절</span></div>
+  <div class="inner">
+    <div class="read">
+      <div class="crumb">9장 · 2/15절</div>
+      <div class="sect-title">어둠 속의 발소리</div>
+      <p>통로는 예상보다 좁았다. 민준은 벽을 짚으며 나아갔다. 어디선가 물 떨어지는 소리,
+      그리고 그 사이로 섞여 드는 발소리…</p>
+      <p>(…본문 계속…)</p>
+      <div class="navbar">
+        <span>← 1절 던전 입구의 긴장</span>
+        <span class="desc">목차</span>
+        <span class="btn dis sm">다음 절 → <span class="co">9</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+<ul class="legend">
+  <li><span class="co">6</span> 장 표지 <span class="tag p23">3단계</span> — 장의 첫 절에서만 머리에 표시(이미지 있으면 배경이 이미지, 없으면 이 글자 표지). 화면 안에 별도 안내문 없음</li>
+  <li><span class="co">7</span> 글자 크기 3단(기억) + 다크 지원 — 하단 네비에 조용히</li>
+  <li><span class="co">8</span> ←/→ = <b>절 단위 이동</b>(키보드 포함). 장 경계는 자동으로 넘어감(8장 15절 → 9장 1절)</li>
+  <li><span class="co">9</span> 마지막 읽을 수 있는 절에선 다음 버튼이 비활성 — 상태 띠·자리표시·"집필 중" 알림 같은 건 일절 없음(v3, 순수 감상). 뒤가 더 쓰이면 다음에 들어왔을 때 자연히 활성</li>
+  <li><span class="co">10</span> BGM <span class="tag p23">3단계</span> — 절→장→권→책 순 상속. 권에 한 곡이면 소속 장 전체 커버, "(상속)" 출처 표기</li>
+</ul>
+<div class="before"><b>지금은?</b> 이어 읽을 방법 없음. <b>v3 확정</b>: 편집 도구 없음(v2) + 상태·진행 표시도 없음 —
+검토 필요 절도 본문만 자연스럽게 보임(상태 관리는 목차 화면의 역할).</div>
+
+<!-- ═══════════ 화면 3: 목차 변화 ═══════════ -->
+<h2>화면 3 — 기존 목차(편집 화면)에 생기는 것 <span class="tag">1~3단계</span></h2>
+<div class="screen">
+  <div class="bar"><span class="dot"></span><span class="dot"></span><span class="url">/studio/1/outline (기존 화면)</span></div>
+  <div class="inner" style="font-size:13px">
+    <div style="display:flex;gap:8px;margin-bottom:14px;align-items:center">
+      <span class="btn pri">📖 읽기 (새 탭) <span class="co" style="background:#fff;color:var(--accent)">10</span></span>
+      <span class="badge">✍ 쓰는 중: 「첫 교전」 · 완료 131/450</span>
+      <span class="desc">← 기존 진행 스트립</span>
+    </div>
+
+    <div class="vol" style="color:#312e81">📚 2권 — 힘의 각성
+      <span class="btn sm">⚙</span><span class="btn sm">↑</span><span class="btn sm">↓</span><span class="btn sm">🗑</span> <span class="co">12</span></div>
+    <div class="gear">
+      <b>⚙ 권 설정</b> <span class="desc">(구분자를 펼치면)</span>
+      <div class="row">부제 <input type="text" value="힘의 각성"> <span class="btn sm">저장</span></div>
+      <div class="row">🖼 권 표지: <span class="badge">vol2_cover.jpg</span> <span class="btn sm">교체</span><span class="btn sm">🗑</span> <span class="desc">— 없으면 글자 표지</span></div>
+      <div class="row">🎵 권 테마: <span class="badge">awakening.mp3</span> <span class="btn sm">교체</span><span class="btn sm">🗑</span> <span class="co">13</span></div>
+    </div>
+
+    <div class="ch" style="padding-left:14px">📖 9장 첫 번째 던전 탐험
+      <span class="st"><span class="btn sm">⚙</span> md · ↑↓ · 🧐 비평 · 📚 여기부터 새 권 <span class="co">14</span></span></div>
+    <div class="gear">
+      <b>⚙ 장 설정</b> <span class="desc">(장 제목 수정 UI가 없던 공백도 함께 해소)</span>
+      <div class="row">제목 <input type="text" value="첫 번째 던전 탐험"> <span class="btn sm">저장</span></div>
+      <div class="row">🖼 장 표지: <span class="desc">(없음 — 글자 표지 사용)</span> <span class="btn sm">업로드</span></div>
+      <div class="row">🎵 장 BGM: <span class="desc">(없음 — 권 테마 상속)</span> <span class="btn sm">업로드</span> <span class="co">15</span></div>
+    </div>
+
+    <div class="ch" style="padding-left:30px">📄 1절 던전 입구의 긴장 <span class="st">펼침 폼: 제목·brief·목표 글자수 + 🎵 절 BGM(선택) <span class="co">16</span></span></div>
+  </div>
+</div>
+<ul class="legend">
+  <li><span class="co">11</span> 읽기 진입 버튼 — 새 탭(target=_blank), 대시보드에도 동일</li>
+  <li><span class="co">12</span> 권 구분자 <span class="tag p23">2단계</span> — ↑↓는 경계를 장 단위로 이동, 🗑은 구분자만 제거(장·본문 보존)</li>
+  <li><span class="co">13</span> 권 ⚙ — 부제·표지·테마곡. 한 곡이면 소속 장 전체에 상속</li>
+  <li><span class="co">14</span> "📚 여기부터 새 권" — 이 장 위에 권 구분자를 꽂는 버튼(별도 묶기 작업 없음)</li>
+  <li><span class="co">15</span> 장 ⚙ <span class="tag p23">3단계</span> — 장 제목 수정 + 표지 + BGM(비우면 상속)</li>
+  <li><span class="co">16</span> 절은 BGM 오버라이드만(선택) — 절 삽화 없음</li>
+</ul>
+<div class="before"><b>지금은?</b> 읽기 진입점·권·⚙ 설정 없음. 장 제목은 수정 UI 자체가 없음.</div>
+
+<p class="desc" style="margin-top:40px">단계: <span class="tag">1단계</span> 리더(절 단위·새 탭) → <span class="tag p23">2단계</span> 권 구분 →
+<span class="tag p23">3단계</span> 표지·BGM — 상세 기획은 BOOK-READER.md (D-108)</p>
+</div>
+</body>
+</html>

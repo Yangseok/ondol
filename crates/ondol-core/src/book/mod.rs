@@ -13,8 +13,13 @@ mod outline_ops;
 mod prompts;
 mod worker;
 
-pub use compile::{compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown};
-pub use outline_ops::{first_changed_pos, plan_move, reset_plan, OutlineItem, ResetPlan};
+pub use compile::{
+    compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
+};
+pub use outline_ops::{
+    first_changed_pos, first_changed_section_pos, group_outline, plan_move, readable_sections, reset_plan, GroupedChapter,
+    GroupedVolume, NodeKind, OutlineItem, ResetPlan,
+};
 pub use prompts::{
     build_critique_prompt, build_plan_prompt, build_postprocess_prompt, build_report_prompt,
     build_review_prompt, build_review_prompt_minimal, build_section_prompt, build_suggest_prompt,

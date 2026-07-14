@@ -1761,3 +1761,177 @@ async fn bible_items_can_be_updated() {
     let html = app.cget_text(&admin.client, &bible).await;
     assert!(html.contains(&format!("bible/canon/{canon}\"")) || html.contains(&format!("bible/canon/{canon}")), "행 수정 폼 렌더");
 }
+
+// ── D-108 ②: 권(部) 구분자 — 추가·경계 이동·삭제·표시 ──────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn part_divider_add_move_delete_and_display() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "권QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    // 3개 장, 각 장에 본문 있는 절 1개
+    let mut chaps = Vec::new();
+    let mut secs = Vec::new();
+    for (i, t) in ["일장", "이장", "삼장"].iter().enumerate() {
+        let c: i64 = ondol_core::sqlx::query_scalar(
+            "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,$2,0,'chapter',$3) RETURNING id",
+        ).bind(pid).bind((i * 2) as i64).bind(t).fetch_one(&app.pool).await.unwrap();
+        let s: i64 = ondol_core::sqlx::query_scalar(
+            "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status,content,char_count)
+             VALUES ($1,$2,$3,1,'section','절','drafted','본문이다',4) RETURNING id",
+        ).bind(pid).bind(c).bind((i * 2 + 1) as i64).fetch_one(&app.pool).await.unwrap();
+        chaps.push(c);
+        secs.push(s);
+    }
+
+    // "여기부터 새 권": 이장 위에 구분자 → [일장, 절, 📚, 이장, 절, 삼장, 절]
+    let before = chaps[1].to_string();
+    app.post_form(&admin.client, &format!("/studio/{pid}/outline/add"), &format!("/studio/{pid}/outline"),
+        &[("kind", "part"), ("before", before.as_str()), ("title", "이권")]).await;
+    let order: Vec<(String, String)> = ondol_core::sqlx::query_as(
+        "SELECT kind, title FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    ).bind(pid).fetch_all(&app.pool).await.unwrap();
+    let kinds: Vec<&str> = order.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(kinds, vec!["chapter", "section", "part", "chapter", "section", "chapter", "section"], "이장 위에 구분자");
+    let part_id: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT id FROM book_nodes WHERE project_id=$1 AND kind='part'",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+
+    // 목차 화면: 권 헤더 + "여기부터 새 권" 버튼 렌더
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/outline")).await;
+    assert!(html.contains("이권"), "권 헤더 렌더");
+    assert!(html.contains(r#"name="kind" value="part""#), "여기부터 새 권 버튼");
+
+    // 구분자 ↑ = 경계가 장 단위로 이동(일장이 이권 소속으로) — 내용 순서(절)는 불변
+    app.post_form(&admin.client, &format!("/studio/{pid}/outline/node/{part_id}/move"), &format!("/studio/{pid}/outline"), &[("dir", "up")]).await;
+    let kinds2: Vec<String> = ondol_core::sqlx::query_scalar(
+        "SELECT kind FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    ).bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(kinds2[0], "part", "구분자가 맨 앞으로(일장을 넘어감)");
+    // 이동은 구분자만 — 완료 절이 stale로 바뀌지 않아야 한다(내용 순서 불변)…는
+    // 현재 mark_downstream_stale이 위치 기준이라 보수적으로 stale이 될 수 있음 — 확인:
+    let stale_cnt: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='stale'",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(stale_cnt, 0, "권 구분자 이동은 절 순서가 안 바뀌므로 stale 없음");
+
+    // 리더 표지: 권 헤더(📚 이권) + 절 페이지 브레드크럼에 권 표시
+    let html = app.cget_text(&admin.client, &format!("/books/{pid}")).await;
+    assert!(html.contains("이권"), "리더 표지에 권 헤더");
+    let html = app.cget_text(&admin.client, &format!("/books/{pid}/{}", secs[0])).await;
+    assert!(html.contains("이권"), "절 브레드크럼/장 표지에 권");
+
+    // md 내보내기: 권 헤딩 포함
+    let md = app.cget(&admin.client, &format!("/studio/{pid}/export/markdown")).await.text().await.unwrap();
+    assert!(md.contains("# 이권"), "md에 권 헤딩: {md}");
+
+    // 구분자 삭제 = 책갈피만 제거 — 장·절 보존, stale 없음
+    app.post_form(&admin.client, &format!("/studio/{pid}/outline/node/{part_id}/delete"), &format!("/studio/{pid}/outline"), &[]).await;
+    let (nodes, stale): (i64, i64) = ondol_core::sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1),
+                (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='stale')",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((nodes, stale), (6, 0), "구분자만 사라지고 장·절 보존 + 파급 없음");
+}
+
+// ── D-108 ③: 표지·BGM — 업로드/교체/삭제/상속 ──────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn book_media_upload_inherit_replace_delete() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "미디어QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let part: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'part','일권') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let chap: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,1,0,'chapter','일장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let sec: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status,content,char_count)
+         VALUES ($1,$2,2,1,'section','일절','drafted','본문',2) RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+
+    let upload = |node: Option<i64>, kind: &'static str, fname: &'static str, bytes: Vec<u8>| {
+        let app = &app;
+        let admin = &admin;
+        async move {
+            // 멀티파트 CSRF는 쿼리스트링으로(D-067 — 본문은 버퍼링하지 않음).
+            let csrf = app.csrf(&admin.client, &format!("/studio/{pid}/outline")).await;
+            let mut form = reqwest::multipart::Form::new()
+                .text("back", "outline")
+                .text("kind", kind);
+            if let Some(n) = node {
+                form = form.text("node_id", n.to_string());
+            }
+            form = form.part("file", reqwest::multipart::Part::bytes(bytes).file_name(fname));
+            admin.client
+                .post(format!("{}/studio/{pid}/media?csrf_token={csrf}", app.base))
+                .multipart(form)
+                .send()
+                .await
+                .expect("업로드 실패")
+        }
+    };
+
+    // 권에 BGM, 책 레벨(node 없음)에 BGM — 절 페이지 상속 검증 준비
+    let res = upload(Some(part), "audio", "vol_theme.mp3", b"ID3fakeaudio".to_vec()).await;
+    assert_eq!(res.status(), 303);
+    let res = upload(None, "audio", "book_theme.mp3", b"ID3fakeaudio2".to_vec()).await;
+    assert_eq!(res.status(), 303);
+    // 장에 표지 이미지(1x1 PNG — 정규화 백스톱이 jpg로 변환)
+    let png_1x1: Vec<u8> = vec![
+        0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
+        0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x08,0x02,0x00,0x00,0x00,0x90,0x77,0x53,
+        0xDE,0x00,0x00,0x00,0x0C,0x49,0x44,0x41,0x54,0x08,0xD7,0x63,0xF8,0xCF,0xC0,0x00,
+        0x00,0x00,0x03,0x00,0x01,0x9A,0x60,0xE1,0xD5,0x00,0x00,0x00,0x00,0x49,0x45,0x4E,
+        0x44,0xAE,0x42,0x60,0x82,
+    ];
+    let res = upload(Some(chap), "image", "cover.png", png_1x1).await;
+    assert_eq!(res.status(), 303);
+    // 지원하지 않는 형식은 배너로 거부
+    let res = upload(Some(chap), "audio", "bad.wav", b"RIFF".to_vec()).await;
+    assert!(location(&res).contains("err=media_type"), "형식 거부: {}", location(&res));
+
+    let cnt: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM book_node_media WHERE project_id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(cnt, 3, "권 BGM + 책 BGM + 장 표지");
+
+    // 절 페이지: 장 표지 배경 + BGM은 절/장에 없으니 권 테마 상속(+상속 표기)
+    let html = app.cget_text(&admin.client, &format!("/books/{pid}/{sec}")).await;
+    assert!(html.contains("bk-chcover") && html.contains("style=\"background:center/cover"), "장 표지 이미지 배경");
+    assert!(html.contains("vol_theme.mp3") && html.contains("<audio"), "권 BGM 상속 재생: 플레이어");
+    // 절에 BGM을 직접 걸면 오버라이드
+    let res = upload(Some(sec), "audio", "sec_theme.ogg", b"OggSfake".to_vec()).await;
+    assert_eq!(res.status(), 303);
+    let html = app.cget_text(&admin.client, &format!("/books/{pid}/{sec}")).await;
+    assert!(html.contains("sec_theme.ogg"), "절 오버라이드 우선");
+
+    // 교체: 같은 (권, audio)에 재업로드 → 행 1개 유지 + 옛 파일은 삭제 잡큐로
+    let (old_stored,): (String,) = ondol_core::sqlx::query_as(
+        "SELECT stored_name FROM book_node_media WHERE project_id=$1 AND node_id=$2 AND kind='audio'",
+    ).bind(pid).bind(part).fetch_one(&app.pool).await.unwrap();
+    upload(Some(part), "audio", "vol_theme2.mp3", b"ID3newaudio".to_vec()).await;
+    let (rows, queued): (i64, i64) = ondol_core::sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM book_node_media WHERE project_id=$1 AND node_id=$2 AND kind='audio'),
+                (SELECT COUNT(*) FROM file_delete_jobs WHERE stored_name=$3)",
+    ).bind(pid).bind(part).bind(&old_stored).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((rows, queued), (1, 1), "교체 모델: 행 1개 + 옛 파일 정리 잡");
+
+    // 장 삭제 → 장 표지 파일도 잡큐로 (서브트리 미디어 정리)
+    let (chap_stored,): (String,) = ondol_core::sqlx::query_as(
+        "SELECT stored_name FROM book_node_media WHERE project_id=$1 AND node_id=$2 AND kind='image'",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/outline/node/{chap}/delete"), &format!("/studio/{pid}/outline"), &[]).await;
+    let queued: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM file_delete_jobs WHERE stored_name=$1")
+        .bind(&chap_stored).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(queued, 1, "장 삭제 시 표지 파일 정리 잡");
+}

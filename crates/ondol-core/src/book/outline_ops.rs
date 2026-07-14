@@ -1,30 +1,67 @@
-//! 목차 구조 편집의 순수 규칙 (D-105) — 절/장 순서 이동 계획.
+//! 목차 구조 편집의 순수 규칙 (D-105/D-108) — 권/장/절 이동 계획·그룹핑·리더 정책.
 //!
-//! DB 무의존 순수 함수로 두고(D-035/D-103), 핸들러는 계산된 새 순서를 트랜잭션으로
+//! DB 무의존 순수 함수로 두고(D-035/D-103), 핸들러는 계산된 결과를 트랜잭션으로
 //! 반영만 한다. 이동 규칙:
 //! - **절**: 같은 형제 그룹(동일 parent) 안에서 인접 절과 자리만 교환한다.
 //!   장 경계를 넘지 않는다 — 넘기면 소속(parent)까지 바뀌어 의미가 달라진다.
-//! - **장**: 화면 그룹(장 + 뒤따르는 절들) 블록 단위로 인접 블록과 통째로 교환한다.
-//!   (그룹 경계는 outline 핸들러의 ChapterGroup 묶음과 동일 — 문서 순서 기준.)
+//! - **장**: 화면 그룹(장 + 뒤따르는 절들) 블록 단위로 인접 단위와 통째로 교환한다.
+//!   인접 단위가 권 구분자면 구분자를 넘어간다(= 소속 권이 바뀜).
+//! - **권(구분자, D-108)**: 권은 트리가 아니라 선형 흐름에 꽂힌 **책갈피** — 단독
+//!   단위로 인접 장 블록과 교환된다 = 경계가 장 단위로 움직인다.
+
+/// 목차 노드 종류.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NodeKind {
+    Part,
+    Chapter,
+    Section,
+}
+
+impl NodeKind {
+    /// DB의 kind 문자열 → 종류(모르는 값은 section 취급 — 가장 보수적).
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "part" => NodeKind::Part,
+            "chapter" => NodeKind::Chapter,
+            _ => NodeKind::Section,
+        }
+    }
+}
 
 /// 목차 한 항목(문서 순서대로 전달).
 #[derive(Clone, Debug)]
 pub struct OutlineItem {
     pub id: i64,
-    /// kind == "chapter"
-    pub is_chapter: bool,
+    pub kind: NodeKind,
     pub parent_id: Option<i64>,
 }
 
+/// 문서 순서를 이동 단위로 나눈다: 선행 고아 절 묶음 | 권(단독) | 장+뒤따르는 절들.
+/// (권 바로 뒤의 고아 절은 새 묶음 — 구분자는 컨테이너가 아니다.)
+fn units(items: &[OutlineItem]) -> Vec<(NodeKind, Vec<usize>)> {
+    let mut units: Vec<(NodeKind, Vec<usize>)> = Vec::new();
+    for (i, n) in items.iter().enumerate() {
+        match n.kind {
+            NodeKind::Part | NodeKind::Chapter => units.push((n.kind, vec![i])),
+            NodeKind::Section => match units.last_mut() {
+                Some((NodeKind::Chapter | NodeKind::Section, grp)) => grp.push(i),
+                _ => units.push((NodeKind::Section, vec![i])),
+            },
+        }
+    }
+    units
+}
+
 /// `target`을 위(`up=true`)/아래로 옮긴 **새 id 순서**를 계산한다.
-/// 이동할 수 없으면(그룹의 끝, 대상 없음) None — 호출부는 no-op 처리한다.
+/// 이동할 수 없으면(경계, 대상 없음) None — 호출부는 no-op 처리한다.
 pub fn plan_move(items: &[OutlineItem], target: i64, up: bool) -> Option<Vec<i64>> {
     let idx = items.iter().position(|n| n.id == target)?;
-    let mut ids: Vec<i64> = items.iter().map(|n| n.id).collect();
-    if !items[idx].is_chapter {
+    if items[idx].kind == NodeKind::Section {
         // 절: 같은 parent의 인접 형제 절을 찾아 두 위치를 교환.
-        let is_sibling =
-            |j: &usize| !items[*j].is_chapter && items[*j].parent_id == items[idx].parent_id;
+        let mut ids: Vec<i64> = items.iter().map(|n| n.id).collect();
+        let is_sibling = |j: &usize| {
+            items[*j].kind == NodeKind::Section && items[*j].parent_id == items[idx].parent_id
+        };
         let j = if up {
             (0..idx).rev().find(is_sibling)?
         } else {
@@ -33,25 +70,75 @@ pub fn plan_move(items: &[OutlineItem], target: i64, up: bool) -> Option<Vec<i64
         ids.swap(idx, j);
         return Some(ids);
     }
-    // 장: 문서 순서를 그룹(선행 고아 절 묶음 | 장+뒤따르는 절들)으로 나눠 인접 그룹과 블록 교환.
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (i, n) in items.iter().enumerate() {
-        if n.is_chapter || groups.is_empty() {
-            groups.push(vec![i]);
-        } else {
-            groups.last_mut().unwrap().push(i);
-        }
-    }
-    let g = groups.iter().position(|grp| grp.first() == Some(&idx))?;
+    // 권/장: 이동 단위끼리 통째 교환. 권↔장 블록 교환 = 경계가 장 단위로 이동,
+    // 장이 권 구분자를 넘어가면 소속 권이 바뀐다 — 같은 메커니즘으로 둘 다 성립.
+    let mut groups = units(items);
+    let g = groups.iter().position(|(_, grp)| grp.first() == Some(&idx))?;
     let adj = if up { g.checked_sub(1)? } else { (g + 1 < groups.len()).then_some(g + 1)? };
     groups.swap(g, adj);
-    Some(groups.into_iter().flatten().map(|i| items[i].id).collect())
+    Some(groups.into_iter().flat_map(|(_, grp)| grp).map(|i| items[i].id).collect())
 }
 
 /// 새 순서에서 **처음으로 달라진 위치**(=새 order_index). 이동 파급(하류 stale)의 기준점.
 /// 순서가 그대로면 None.
 pub fn first_changed_pos(items: &[OutlineItem], new_ids: &[i64]) -> Option<usize> {
     items.iter().zip(new_ids).position(|(old, new)| old.id != *new)
+}
+
+/// 이동 후 **절의 상대 순서**가 처음 달라진 절의 새 위치(order_index). 절 순서가 그대로면
+/// None — 권 구분자만 움직인 경우가 여기 해당(이야기 흐름 무영향 → 하류 stale 불필요, D-108).
+pub fn first_changed_section_pos(items: &[OutlineItem], new_ids: &[i64]) -> Option<usize> {
+    let is_section: std::collections::HashSet<i64> =
+        items.iter().filter(|n| n.kind == NodeKind::Section).map(|n| n.id).collect();
+    let old: Vec<i64> = items
+        .iter()
+        .filter(|n| n.kind == NodeKind::Section)
+        .map(|n| n.id)
+        .collect();
+    let new: Vec<(usize, i64)> = new_ids
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| is_section.contains(id))
+        .map(|(pos, id)| (pos, *id))
+        .collect();
+    old.iter().zip(&new).find(|(o, (_, n))| *o != n).map(|(_, (pos, _))| *pos)
+}
+
+/// 권›장›절 3단 그룹핑(D-108) — 목차·리더 목차가 같은 규칙을 쓴다. 반환은 입력 인덱스.
+/// 권 앞의 장/절은 무명 권(part=None), 장 앞의 절은 무명 장(chapter=None)에 묶인다.
+pub struct GroupedChapter {
+    pub chapter: Option<usize>,
+    pub sections: Vec<usize>,
+}
+pub struct GroupedVolume {
+    pub part: Option<usize>,
+    pub chapters: Vec<GroupedChapter>,
+}
+pub fn group_outline(kinds: &[NodeKind]) -> Vec<GroupedVolume> {
+    let mut vols: Vec<GroupedVolume> = Vec::new();
+    for (i, k) in kinds.iter().enumerate() {
+        match k {
+            NodeKind::Part => vols.push(GroupedVolume { part: Some(i), chapters: Vec::new() }),
+            NodeKind::Chapter => {
+                if vols.is_empty() {
+                    vols.push(GroupedVolume { part: None, chapters: Vec::new() });
+                }
+                let v = vols.last_mut().expect("직전에 보장");
+                v.chapters.push(GroupedChapter { chapter: Some(i), sections: Vec::new() });
+            }
+            NodeKind::Section => {
+                if vols.is_empty() {
+                    vols.push(GroupedVolume { part: None, chapters: Vec::new() });
+                }
+                let v = vols.last_mut().expect("직전에 보장");
+                if v.chapters.is_empty() {
+                    v.chapters.push(GroupedChapter { chapter: None, sections: Vec::new() });
+                }
+                v.chapters.last_mut().expect("직전에 보장").sections.push(i);
+            }
+        }
+    }
+    vols
 }
 
 /// "완료 보존 초기화"(D-106)의 계획 — 무엇을 보존하고 무엇을 리셋하는지.
@@ -79,18 +166,32 @@ pub fn reset_plan(sections: &[(i64, bool)]) -> ResetPlan {
     }
 }
 
+/// 리더(D-108)에서 뷰어에게 보이는 절 — **접근 범위의 단일 분기점**.
+/// 1단계: 작가/관리자 = 본문 있는 절 전부(집필 중 포함, 연재 따라읽기), 그 외 = 없음
+/// (공개 기능 전). 2단계(대중 공개)의 published_upto 경계 분기가 여기에 추가된다.
+/// 입력은 서사 순서의 `(절 id, 본문 있음)` — 반환도 서사 순서.
+pub fn readable_sections(sections: &[(i64, bool)], is_author: bool) -> Vec<i64> {
+    if !is_author {
+        return Vec::new();
+    }
+    sections.iter().filter(|(_, has_body)| *has_body).map(|(id, _)| *id).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn pt(id: i64) -> OutlineItem {
+        OutlineItem { id, kind: NodeKind::Part, parent_id: None }
+    }
     fn ch(id: i64) -> OutlineItem {
-        OutlineItem { id, is_chapter: true, parent_id: None }
+        OutlineItem { id, kind: NodeKind::Chapter, parent_id: None }
     }
     fn sec(id: i64, parent: i64) -> OutlineItem {
-        OutlineItem { id, is_chapter: false, parent_id: Some(parent) }
+        OutlineItem { id, kind: NodeKind::Section, parent_id: Some(parent) }
     }
     fn orphan(id: i64) -> OutlineItem {
-        OutlineItem { id, is_chapter: false, parent_id: None }
+        OutlineItem { id, kind: NodeKind::Section, parent_id: None }
     }
 
     #[test]
@@ -136,6 +237,56 @@ mod tests {
     }
 
     #[test]
+    fn part_divider_moves_boundary_one_chapter_at_a_time() {
+        // 1권(100) › 1장(10)+절, 2장(20)+절 › 2권(200) › 3장(30)
+        let items =
+            [pt(100), ch(10), sec(11, 10), ch(20), sec(21, 20), pt(200), ch(30), sec(31, 30)];
+        // 2권 구분자를 위로 → 2장 블록을 넘어감 = 2장이 2권 소속으로(경계가 장 단위 이동)
+        assert_eq!(
+            plan_move(&items, 200, true),
+            Some(vec![100, 10, 11, 200, 20, 21, 30, 31])
+        );
+        // 2권 구분자를 아래로 → 3장 블록을 넘어감 = 3장이 1권 소속으로
+        assert_eq!(
+            plan_move(&items, 200, false),
+            Some(vec![100, 10, 11, 20, 21, 30, 31, 200])
+        );
+        // 맨 앞 구분자는 위로 못 감
+        assert_eq!(plan_move(&items, 100, true), None);
+        // 장이 구분자를 넘어 이동 = 소속 권 변경 (2장 아래로 → 2권으로)
+        assert_eq!(
+            plan_move(&items, 20, false),
+            Some(vec![100, 10, 11, 200, 20, 21, 30, 31])
+        );
+    }
+
+    #[test]
+    fn group_outline_builds_three_levels_with_anonymous_groups() {
+        use NodeKind::*;
+        // 고아 절 → 무명 권/무명 장, 그 뒤 권›장›절 정상 배치
+        let kinds = [Section, Part, Chapter, Section, Section, Chapter, Part, Chapter];
+        let vols = group_outline(&kinds);
+        assert_eq!(vols.len(), 3);
+        // 무명 권(고아 절 하나)
+        assert!(vols[0].part.is_none());
+        assert!(vols[0].chapters[0].chapter.is_none());
+        assert_eq!(vols[0].chapters[0].sections, vec![0]);
+        // 1번째 권: 장 2개(첫 장에 절 2개)
+        assert_eq!(vols[1].part, Some(1));
+        assert_eq!(vols[1].chapters.len(), 2);
+        assert_eq!(vols[1].chapters[0].chapter, Some(2));
+        assert_eq!(vols[1].chapters[0].sections, vec![3, 4]);
+        assert_eq!(vols[1].chapters[1].chapter, Some(5));
+        // 2번째 권: 빈 장 목록 아님 — 장 1개(절 없음)
+        assert_eq!(vols[2].part, Some(6));
+        assert_eq!(vols[2].chapters[0].chapter, Some(7));
+        // 권이 없으면 단일 무명 권
+        let flat = group_outline(&[Chapter, Section]);
+        assert_eq!(flat.len(), 1);
+        assert!(flat[0].part.is_none());
+    }
+
+    #[test]
     fn reset_plan_keeps_contiguous_prefix_and_flags_islands() {
         // 완·완·미·완·미 → 보존은 앞 연속 2개뿐, 중간 완료(4)는 섬으로 리셋+스냅숏.
         let s = [(1, true), (2, true), (3, false), (4, true), (5, false)];
@@ -155,6 +306,16 @@ mod tests {
     }
 
     #[test]
+    fn readable_sections_gates_by_viewer_and_body() {
+        let secs = [(1, true), (2, false), (3, true)];
+        // 작가/관리자: 본문 있는 절만, 서사 순서 유지(집필 중 읽기 — 상태 무관).
+        assert_eq!(readable_sections(&secs, true), vec![1, 3]);
+        // 그 외 뷰어: 1단계엔 공개 기능이 없어 아무것도 못 본다(2단계에서 경계 분기 추가).
+        assert!(readable_sections(&secs, false).is_empty());
+        assert!(readable_sections(&[], true).is_empty());
+    }
+
+    #[test]
     fn missing_target_is_none_and_first_change_detected() {
         let items = [ch(10), sec(11, 10), sec(12, 10)];
         assert_eq!(plan_move(&items, 999, true), None);
@@ -163,5 +324,24 @@ mod tests {
         assert_eq!(first_changed_pos(&items, &moved), Some(1));
         let same: Vec<i64> = items.iter().map(|n| n.id).collect();
         assert_eq!(first_changed_pos(&items, &same), None);
+    }
+
+    #[test]
+    fn section_order_change_detection_ignores_divider_moves() {
+        // 권 구분자(200)만 이동 → 절의 상대 순서 불변 → 파급 없음(None)
+        let items = [pt(100), ch(10), sec(11, 10), ch(20), sec(21, 20), pt(200), ch(30), sec(31, 30)];
+        let moved = plan_move(&items, 200, true).unwrap();
+        assert_eq!(first_changed_pos(&items, &moved), Some(3), "전체 순서는 달라졌지만");
+        assert_eq!(first_changed_section_pos(&items, &moved), None, "절 순서는 그대로 → stale 불필요");
+        // 절 교환은 그 절의 새 위치를 돌려준다
+        let moved = plan_move(&items, 21, true); // 같은 장 형제 없음 → None
+        assert!(moved.is_none());
+        let items2 = [ch(10), sec(11, 10), sec(12, 10)];
+        let moved2 = plan_move(&items2, 12, true).unwrap();
+        assert_eq!(first_changed_section_pos(&items2, &moved2), Some(1));
+        // 장 블록 이동도 절 순서가 바뀌므로 감지된다
+        let items3 = [ch(10), sec(11, 10), ch(20), sec(21, 20)];
+        let moved3 = plan_move(&items3, 20, true).unwrap();
+        assert_eq!(first_changed_section_pos(&items3, &moved3), Some(1));
     }
 }

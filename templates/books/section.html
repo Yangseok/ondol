@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ section_title }} — {{ book_title }}{% endblock title %}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<div class="bk-read" id="bk-read">
+  {% if chapter_first and chapter_title %}
+  {# 장 표지 — 장의 첫 절에서만. 윗줄은 권(없으면 책 제목). 이미지가 있으면 배경(D-108 ③). #}
+  <div class="bk-chcover"{% if chapter_cover %} style="background:center/cover url('{{ chapter_cover }}')"{% endif %}>
+    <div class="bk-chshade"><div class="v">{% if part_title %}{{ part_title }}{% else %}{{ book_title }}{% endif %}</div><div class="t">{{ chapter_title }}</div></div>
+  </div>
+  {% endif %}
+  <div class="bk-crumb">{% if part_title %}{{ part_title }} · {% endif %}{% if chapter_title %}{{ chapter_title }} · {% endif %}{{ chapter_pos }}/{{ chapter_total }}</div>
+  <h1 class="bk-stitle">{{ section_title }}</h1>
+
+  <div class="bk-body">{{ body_html | safe }}</div>
+
+  <div class="bk-nav">
+    {% if prev %}
+    <a id="bk-prev" href="/books/{{ book_id }}/{{ prev.0 }}">← {{ prev.1 }}</a>
+    {% else %}<span class="bk-dim">←</span>{% endif %}
+    <span>
+      <a href="/books/{{ book_id }}">{{ t(key="bk.toc", lang=lang) }}</a>
+      · <span class="bk-font desc">{{ t(key="bk.font_size", lang=lang) }}
+        <a href="#" data-fs="s">{{ t(key="bk.font_glyph", lang=lang) }}</a> <a href="#" data-fs="m" style="font-size:15px">{{ t(key="bk.font_glyph", lang=lang) }}</a> <a href="#" data-fs="l" style="font-size:17px">{{ t(key="bk.font_glyph", lang=lang) }}</a></span>
+    </span>
+    {% if next %}
+    <a id="bk-next" href="/books/{{ book_id }}/{{ next.0 }}">{{ next.1 }} →</a>
+    {% else %}<span class="bk-dim">{{ t(key="bk.next_section", lang=lang) }} →</span>{% endif %}
+  </div>
+
+  {# BGM 미니 플레이어(D-108 ③) — 절→장→권→책 순 상속. 브라우저 정책상 재생은 사용자 시작. #}
+  {% if bgm_url %}
+  <div class="bk-player">🎵 <span class="bk-player-name">{{ bgm_name }}{% if bgm_inherited %} {{ t(key="bk.bgm_inherited", lang=lang) }}{% endif %}</span>
+    <audio controls preload="none" loop src="{{ bgm_url }}"></audio></div>
+  {% endif %}
+</div>
+
+<style>
+  .bk-read{max-width:42em;margin:0 auto}
+  .bk-chcover{border-radius:10px;background:linear-gradient(120deg,#0f172a,#334155);color:#e2e8f0;
+              text-align:center;margin:6px 0 26px;overflow:hidden}
+  .bk-chshade{padding:34px 20px;background:rgba(15,23,42,.45)}
+  .bk-chcover .v{font-size:11px;letter-spacing:.18em;color:#cbd5e1;margin-bottom:8px}
+  .bk-chcover .t{font-size:21px;font-weight:800}
+  .bk-player{position:sticky;bottom:12px;margin:24px 0 0 auto;width:fit-content;max-width:100%;
+             background:#0f172a;color:#e2e8f0;border-radius:12px;padding:8px 14px;font-size:12px;
+             display:flex;gap:10px;align-items:center;box-shadow:0 10px 28px rgba(0,0,0,.3)}
+  .bk-player-name{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bk-player audio{height:32px;max-width:240px}
+  .bk-crumb{font-size:12px;color:var(--c-muted,#94a3b8);letter-spacing:.04em;text-align:center;margin:4px 0 6px}
+  .bk-stitle{font-size:20px;text-align:center;margin:0 0 30px}
+  .bk-body{font-size:16.5px;line-height:1.95}
+  .bk-body p{margin:0 0 1.2em}
+  #bk-read.fs-s .bk-body{font-size:14.5px}
+  #bk-read.fs-l .bk-body{font-size:19px}
+  .bk-nav{display:flex;gap:10px;justify-content:space-between;align-items:center;
+          border-top:1px solid var(--c-border,#e5e7eb);padding-top:14px;margin-top:36px;font-size:13.5px}
+  .bk-nav a{text-decoration:none}
+  .bk-dim{color:var(--c-muted,#c2c7cf)}
+  .bk-font a{padding:0 2px;text-decoration:none}
+</style>
+<script>
+(function(){
+  // 이어읽기 저장 — 서재·표지의 "이어읽기"가 이 값을 읽는다(브라우저별, D-108 1단계).
+  try{
+    localStorage.setItem('ondol.read.{{ book_id }}',
+      JSON.stringify({node: {{ node_id }}, label: {{ section_title | json_encode | safe }}}));
+  }catch(e){}
+  // 글자 크기(S/M/L) 기억.
+  var root = document.getElementById('bk-read');
+  function applyFs(v){ root.classList.remove('fs-s','fs-l'); if(v==='s'||v==='l') root.classList.add('fs-'+v); }
+  try{ applyFs(localStorage.getItem('ondol.read.fs')||'m'); }catch(e){}
+  document.querySelectorAll('.bk-font a').forEach(function(a){
+    a.addEventListener('click', function(ev){
+      ev.preventDefault();
+      var v = this.dataset.fs;
+      applyFs(v);
+      try{ localStorage.setItem('ondol.read.fs', v); }catch(e){}
+    });
+  });
+  // ←/→ 절 이동(입력 중엔 무시).
+  document.addEventListener('keydown', function(ev){
+    if(ev.target && /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
+    if(ev.key==='ArrowLeft'){ var p=document.getElementById('bk-prev'); if(p) location.href=p.href; }
+    if(ev.key==='ArrowRight'){ var n=document.getElementById('bk-next'); if(n) location.href=n.href; }
+  });
+})();
+</script>
+{% endblock content %}

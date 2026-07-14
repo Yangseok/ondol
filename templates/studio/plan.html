@@ -63,6 +63,30 @@
   </div>
 </form>
 
+{# 책 표지·기본 테마(D-108 ③) — 표지는 없으면 리더가 글자 표지를 자동 사용, BGM은 최종 폴백. #}
+<div class="card" style="max-width:820px;margin-top:16px">
+  <label class="f">{{ t(key="st.book_media_heading", lang=lang) }}</label>
+  <p class="desc" style="font-size:12px;margin:2px 0 8px">{{ t(key="st.book_media_desc", lang=lang) }}</p>
+  <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+    <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🖼 {{ t(key="st.media_cover", lang=lang) }}:
+      {% if "book" in media and "image" in media.book %}<a href="/uploads/{{ media.book.image.stored_name }}" target="_blank">{{ t(key="st.media_view", lang=lang) }}</a>
+        <form method="post" action="/studio/{{ project.id }}/media/{{ media.book.image.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="plan"><button class="btn btn-sm">🗑</button></form>
+      {% else %}<span class="desc">{{ t(key="st.media_none_cover", lang=lang) }}</span>{% endif %}
+      <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+        <input type="hidden" name="back" value="plan"><input type="hidden" name="kind" value="image">
+        <input type="file" name="file" accept="image/*" style="max-width:200px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+      </form></span>
+    <span style="display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap">🎵 {{ t(key="st.media_theme", lang=lang) }}:
+      {% if "book" in media and "audio" in media.book %}<span class="badge">{{ media.book.audio.orig_name }}</span>
+        <form method="post" action="/studio/{{ project.id }}/media/{{ media.book.audio.id }}/delete" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="back" value="plan"><button class="btn btn-sm">🗑</button></form>
+      {% else %}<span class="desc">{{ t(key="st.media_none_bgm", lang=lang) }}</span>{% endif %}
+      <form method="post" action="/studio/{{ project.id }}/media?csrf_token={{ csrf_token }}" enctype="multipart/form-data" style="display:inline-flex;gap:4px">
+        <input type="hidden" name="back" value="plan"><input type="hidden" name="kind" value="audio">
+        <input type="file" name="file" accept=".mp3,.ogg" style="max-width:200px"><button class="btn btn-sm">{{ t(key="st.media_upload", lang=lang) }}</button>
+      </form></span>
+  </div>
+</div>
+
 <style>
   .ai-filled{animation:ai-flash 1.2s ease}
   @keyframes ai-flash{0%{background:#fff7cc}100%{background:transparent}}

@@ -33,6 +33,13 @@ struct ChapterGroup {
     sections: Vec<NodeRow>,
 }
 
+/// 권(구분자) + 소속 장 묶음 (D-108). 권 없는 목차는 무명 권 하나.
+#[derive(Serialize)]
+struct VolumeGroup {
+    part: Option<NodeRow>,
+    groups: Vec<ChapterGroup>,
+}
+
 
 #[derive(Deserialize)]
 pub struct OutlineQuery {
@@ -65,6 +72,8 @@ pub async fn outline(
         "parse" => Some("st.banner.err_parse"),
         "busy" => Some("st.banner.err_busy"),
         "crit_empty" => Some("st.banner.crit_empty"),
+        "media_type" => Some("st.banner.media_type"),
+        "media_size" => Some("st.banner.media_size"),
         _ => None,
     });
     let ui = crate::handlers::ui_lang(&state, &session).await;
@@ -84,18 +93,23 @@ pub async fn outline(
             n.review_reason.clear();
         }
     }
-    // 장별 묶음(장 + 그 장의 절들). order_index 순서를 그대로 유지하며 그룹핑.
-    let mut chapters: Vec<ChapterGroup> = Vec::new();
-    for n in &nodes {
-        if n.kind == "chapter" {
-            chapters.push(ChapterGroup { chapter: Some(n.clone()), sections: Vec::new() });
-        } else if let Some(last) = chapters.last_mut() {
-            last.sections.push(n.clone());
-        } else {
-            // 장 앞에 온 고아 절: 별도 묶음(드묾)
-            chapters.push(ChapterGroup { chapter: None, sections: vec![n.clone()] });
-        }
-    }
+    // 권›장›절 3단 묶음(D-108) — 규칙은 순수 함수(group_outline), 여기선 행 매핑만.
+    let kinds: Vec<crate::book::NodeKind> =
+        nodes.iter().map(|n| crate::book::NodeKind::from_str(&n.kind)).collect();
+    let volumes: Vec<VolumeGroup> = crate::book::group_outline(&kinds)
+        .into_iter()
+        .map(|v| VolumeGroup {
+            part: v.part.map(|i| nodes[i].clone()),
+            groups: v
+                .chapters
+                .into_iter()
+                .map(|c| ChapterGroup {
+                    chapter: c.chapter.map(|i| nodes[i].clone()),
+                    sections: c.sections.into_iter().map(|i| nodes[i].clone()).collect(),
+                })
+                .collect(),
+        })
+        .collect();
     // 진행 스트립 초기값(D-106) — 이후 갱신은 WS/폴링이 담당.
     let strip_total = nodes.iter().filter(|n| n.kind == "section").count() as i64;
     let strip_done = nodes
@@ -111,12 +125,14 @@ pub async fn outline(
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
-    ctx.insert("chapters", &chapters);
+    ctx.insert("volumes", &volumes);
     ctx.insert("strip_total", &strip_total);
     ctx.insert("strip_done", &strip_done);
     ctx.insert("strip_current", &strip_current);
     // 장별 최신 비평(D-107) — 장 푸터에 표시, "지적된 절만 퇴고" 버튼의 근거.
     ctx.insert("critiques", &super::latest_critiques(&state, id).await?);
+    // 표지·BGM(D-108 ③) — 권/장/절 ⚙ 설정의 현재 첨부 표시용.
+    ctx.insert("media", &super::media_map(&state, id).await?);
     ctx.insert("err_msg", &err_msg);
     ctx.insert("err_kind", &q.err);
     ctx.insert("started", &q.started);
@@ -350,6 +366,11 @@ where
 
 #[derive(Deserialize)]
 pub struct OutlineGenForm {
+    /// 권 수(선택, D-108) — 지정 시 생성된 장들을 균등 분할해 권 구분자를 꽂는다.
+    /// 모델 스키마는 그대로(검증된 chapters 스키마) — 권은 책갈피라 경계·제목은
+    /// 생성 후 목차에서 자유롭게 조정한다.
+    #[serde(default, deserialize_with = "empty_string_as_none")]
+    pub parts: Option<i64>,
     /// 장 수(비우면 자동)
     #[serde(default, deserialize_with = "empty_string_as_none")]
     pub chapters: Option<i64>,
@@ -359,6 +380,16 @@ pub struct OutlineGenForm {
     /// 절당 목표 글자수(기본 2000)
     #[serde(default, deserialize_with = "empty_string_as_none")]
     pub chars_per: Option<i64>,
+}
+
+/// 장 C개를 권 P개로 균등 분할할 때 **각 권이 시작하는 장 인덱스**(0-기반, 첫 권 포함).
+/// P<=1이거나 장이 없으면 빈 목록(권 없음). 나머지는 앞 권부터 1장씩 더 받는다.
+fn part_boundaries(chapter_count: usize, parts: i64) -> Vec<usize> {
+    if parts <= 1 || chapter_count == 0 {
+        return Vec::new();
+    }
+    let p = (parts as usize).min(chapter_count);
+    (0..p).map(|i| i * chapter_count / p).collect()
 }
 
 pub async fn outline_generate(
@@ -483,8 +514,27 @@ pub async fn outline_generate(
 
     // 기존 목차 교체
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    // 권 구분자(D-108): 지정 권 수만큼 장을 균등 분할해 시작 지점에 꽂는다.
+    // 제목은 산출물 언어(D-094)로 "{n}권"류 기본값 — 이후 목차에서 자유 수정.
+    let boundaries = part_boundaries(parsed.chapters.len(), form.parts.unwrap_or(0));
+    let mut part_no = 0usize;
     let mut oi = 0i64;
-    for ch in parsed.chapters {
+    for (ci, ch) in parsed.chapters.into_iter().enumerate() {
+        if boundaries.contains(&ci) {
+            part_no += 1;
+            let ptitle = crate::i18n::translate(&project.writing_lang, "st.part_default_n")
+                .replace("{n}", &part_no.to_string());
+            sqlx::query(
+                "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
+                 VALUES ($1, NULL, $2, 0, 'part', $3)",
+            )
+            .bind(id)
+            .bind(oi)
+            .bind(ptitle)
+            .execute(&state.pool)
+            .await?;
+            oi += 1;
+        }
         let chap_id: i64 = sqlx::query_scalar(
             "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
              VALUES ($1, NULL, $2, 0, 'chapter', $3) RETURNING id",
@@ -571,6 +621,8 @@ pub async fn outline_clear(
                     return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
                 }
                 sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+                // 노드에 붙은 표지·BGM 파일 정리(책 레벨 표지·테마는 보존, D-108 ③).
+                enqueue_media_files(&state.pool, id, None, false).await?;
                 sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
                 sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
                     .bind(id)
@@ -591,6 +643,19 @@ mod tests {
         assert_eq!(extract_json("```json\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("```\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("  {\"a\":1}  "), "{\"a\":1}");
+    }
+
+    #[test]
+    fn part_boundaries_split_chapters_evenly() {
+        // 장 10개를 3권으로: 앞 권부터 4·3·3 — 시작 인덱스 0,4,7... (i*C/P: 0,3,6)
+        assert_eq!(part_boundaries(10, 3), vec![0, 3, 6]);
+        // 정확히 나누어떨어지면 균등.
+        assert_eq!(part_boundaries(6, 2), vec![0, 3]);
+        // 권 수 ≥ 장 수면 장마다 한 권씩(중복 시작 없음).
+        assert_eq!(part_boundaries(2, 5), vec![0, 1]);
+        // 1권 이하·빈 목차는 구분자 없음.
+        assert!(part_boundaries(10, 1).is_empty());
+        assert!(part_boundaries(0, 3).is_empty());
     }
 
     #[test]

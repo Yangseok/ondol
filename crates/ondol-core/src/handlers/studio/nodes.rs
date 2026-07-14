@@ -533,7 +533,7 @@ pub async fn write_pause(
 
 #[derive(Deserialize)]
 pub struct NodeAddForm {
-    /// "chapter" | "section"
+    /// "part" | "chapter" | "section"
     #[serde(default)]
     pub kind: String,
     /// section이면 소속 장 id
@@ -542,12 +542,15 @@ pub struct NodeAddForm {
     /// 이 절 **바로 뒤에** 삽입(D-105 중간 삽입). parent는 그 절을 따른다(고아 절 포함).
     #[serde(default)]
     pub after: Option<i64>,
+    /// part 전용: 이 장 **바로 위에** 권 구분자를 꽂는다("여기부터 새 권", D-108).
+    #[serde(default)]
+    pub before: Option<i64>,
     #[serde(default)]
     pub title: String,
 }
 
-/// POST /studio/{id}/outline/add — 장 또는 절을 수동 추가(장별 절 수 개별 조절).
-/// `after`가 있으면 그 절 바로 뒤에 삽입(중간 삽입 + 장 없는 고아 절 그룹 지원, D-105).
+/// POST /studio/{id}/outline/add — 권/장/절을 수동 추가.
+/// `after`(절)=그 절 바로 뒤 삽입(D-105), `before`(권)=그 장 바로 위에 구분자(D-108).
 pub async fn node_add(
     State(state): State<AppState>,
     session: Session,
@@ -559,7 +562,39 @@ pub async fn node_add(
             if can_access(project.created_by, &user) {
                 // 빈 제목의 기본값도 생성 시점 UI 언어로 (D-093 후속).
                 let ui = crate::handlers::ui_lang(&state, &session).await;
-                if form.kind == "section" && form.after.is_some() {
+                if form.kind == "part" {
+                    // 권 = 선형 흐름에 꽂는 구분자(책갈피, D-108). 소속은 위치가 결정하므로
+                    // "이 장부터 새 권" = 그 장 바로 위에 삽입. before 없으면 맨 끝.
+                    let pos: Option<i64> = match form.before {
+                        Some(anchor) => sqlx::query_scalar(
+                            "SELECT order_index FROM book_nodes
+                             WHERE id=$1 AND project_id=$2 AND kind IN ('chapter','part')",
+                        )
+                        .bind(anchor)
+                        .bind(id)
+                        .fetch_optional(&state.pool)
+                        .await?,
+                        None => Some(
+                            sqlx::query_scalar::<_, i64>(
+                                "SELECT COALESCE(MAX(order_index), -1) + 1 FROM book_nodes WHERE project_id=$1",
+                            )
+                            .bind(id)
+                            .fetch_one(&state.pool)
+                            .await?,
+                        ),
+                    };
+                    if let Some(pos) = pos {
+                        sqlx::query("UPDATE book_nodes SET order_index = order_index + 1 WHERE project_id=$1 AND order_index >= $2")
+                            .bind(id).bind(pos).execute(&state.pool).await?;
+                        let t = if form.title.trim().is_empty() { crate::i18n::translate(&ui, "st.new_part") } else { form.title.trim().to_string() };
+                        sqlx::query(
+                            "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
+                             VALUES ($1, NULL, $2, 0, 'part', $3)",
+                        )
+                        .bind(id).bind(pos).bind(t)
+                        .execute(&state.pool).await?;
+                    }
+                } else if form.kind == "section" && form.after.is_some() {
                     // 기준 절 바로 뒤 삽입 — parent(장/고아)를 기준 절에서 물려받는다.
                     let anchor: Option<(i64, Option<i64>)> = sqlx::query_as(
                         "SELECT order_index, parent_id FROM book_nodes
@@ -647,6 +682,14 @@ pub async fn node_delete(
                 if project_busy(&state, id).await? {
                     return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
                 }
+                // 권 구분자 삭제(D-108)는 내용 순서가 안 바뀌므로(책갈피만 뽑음) 파급 없음.
+                let kind: Option<String> =
+                    sqlx::query_scalar("SELECT kind FROM book_nodes WHERE id=$2 AND project_id=$1")
+                        .bind(id)
+                        .bind(nid)
+                        .fetch_optional(&state.pool)
+                        .await?;
+                let is_part = kind.as_deref() == Some("part");
                 // 삭제 전에 서브트리(장이면 하위 절 포함)의 마지막 order를 잡아 파급 기준으로.
                 let max_oi: Option<i64> = sqlx::query_scalar(
                     "SELECT MAX(order_index) FROM book_nodes WHERE project_id=$1 AND (id=$2 OR parent_id=$2)",
@@ -655,13 +698,24 @@ pub async fn node_delete(
                 .bind(nid)
                 .fetch_one(&state.pool)
                 .await?;
+                // 서브트리에 붙은 표지·BGM 파일 정리(D-108 ③) — 행은 CASCADE로 사라지므로 먼저.
+                let subtree: Vec<i64> = sqlx::query_scalar(
+                    "SELECT id FROM book_nodes WHERE project_id=$1 AND (id=$2 OR parent_id=$2)",
+                )
+                .bind(id)
+                .bind(nid)
+                .fetch_all(&state.pool)
+                .await?;
+                enqueue_media_files(&state.pool, id, Some(&subtree), false).await?;
                 sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
                     .bind(id)
                     .bind(nid)
                     .execute(&state.pool)
                     .await?;
-                if let Some(oi) = max_oi {
-                    mark_downstream_stale(&state.pool, id, oi).await?;
+                if !is_part {
+                    if let Some(oi) = max_oi {
+                        mark_downstream_stale(&state.pool, id, oi).await?;
+                    }
                 }
             }
         }
@@ -702,12 +756,12 @@ pub async fn node_move(
                     .into_iter()
                     .map(|(nid, kind, parent_id)| crate::book::OutlineItem {
                         id: nid,
-                        is_chapter: kind == "chapter",
+                        kind: crate::book::NodeKind::from_str(&kind),
                         parent_id,
                     })
                     .collect();
                 if let Some(new_ids) = crate::book::plan_move(&items, nid, form.dir == "up") {
-                    if let Some(first) = crate::book::first_changed_pos(&items, &new_ids) {
+                    if crate::book::first_changed_pos(&items, &new_ids).is_some() {
                         let mut tx = state.pool.begin().await?;
                         for (pos, node_id) in new_ids.iter().enumerate() {
                             sqlx::query("UPDATE book_nodes SET order_index=$3 WHERE id=$2 AND project_id=$1")
@@ -718,8 +772,11 @@ pub async fn node_move(
                                 .await?;
                         }
                         tx.commit().await?;
-                        // 이동 지점부터(이동된 절 자신 포함) 완료 절을 stale로.
-                        mark_downstream_stale(&state.pool, id, first as i64 - 1).await?;
+                        // 파급(stale)은 **절의 상대 순서**가 바뀐 경우에만 — 권 구분자만 움직인
+                        // 이동은 이야기 흐름이 그대로라 제외한다(D-108).
+                        if let Some(first) = crate::book::first_changed_section_pos(&items, &new_ids) {
+                            mark_downstream_stale(&state.pool, id, first as i64 - 1).await?;
+                        }
                     }
                 }
             }

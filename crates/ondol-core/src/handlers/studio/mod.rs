@@ -108,12 +108,14 @@ mod bible;
 mod publish;
 mod nodes;
 mod critique;
+mod media;
 pub use projects::*;
 pub use outline::*;
 pub use bible::*;
 pub use publish::*;
 pub use nodes::*;
 pub use critique::*;
+pub use media::*;
 
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
@@ -152,6 +154,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/outline/clear", post(outline_clear))
         .route("/studio/{id}/delete", post(project_delete))
         .route("/studio/{id}/review-gate", post(review_gate))
+        .route("/studio/{id}/media", post(media_upload))
+        .route("/studio/{id}/media/{mid}/delete", post(media_delete))
         .route("/studio/{id}/reset", post(project_reset))
         .route("/studio/{id}/outline/node/{nid}", post(node_update))
         .route("/studio/{id}/outline/node/{nid}/delete", post(node_delete))

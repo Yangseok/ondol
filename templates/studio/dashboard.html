@@ -47,6 +47,7 @@
   <form method="post" action="/studio/{{ project.id }}/write/stop" style="display:inline"
         onsubmit="return confirm('{{ t(key="st.confirm_stop", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.stop", lang=lang) }}</button></form>
   <a href="/studio/{{ project.id }}/outline" class="btn">{{ t(key="st.view_outline", lang=lang) }}</a>
+  <a href="/books/{{ project.id }}" target="_blank" class="btn">📖 {{ t(key="st.read_book", lang=lang) }}</a>
   {# 검토 게이트(D-105): 검토 필요 절이 나오면 후속 집필 자동 일시정지. 기본 켬. #}
   <form method="post" action="/studio/{{ project.id }}/review-gate" style="margin-top:10px">
     {% include "partials/csrf.html" %}

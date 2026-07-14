@@ -350,10 +350,20 @@ pub async fn plan(
             let ui = crate::handlers::ui_lang(&state, &session).await;
             Some(crate::i18n::translate(&ui, "st.banner.no_model_plan"))
         }
+        Some("media_type") => {
+            let ui = crate::handlers::ui_lang(&state, &session).await;
+            Some(crate::i18n::translate(&ui, "st.banner.media_type"))
+        }
+        Some("media_size") => {
+            let ui = crate::handlers::ui_lang(&state, &session).await;
+            Some(crate::i18n::translate(&ui, "st.banner.media_size"))
+        }
         _ => None,
     };
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
+    // 책 표지·기본 테마(D-108 ③) — 기획 화면 "표지·테마" 카드.
+    ctx.insert("media", &media_map(&state, id).await?);
     ctx.insert("err_msg", &err_msg);
     ctx.insert("studio_screen", "plan");
     Ok(render(&state, "studio/plan.html", &ctx)?.into_response())
@@ -461,6 +471,8 @@ pub async fn project_delete(
                 if project_busy(&state, id).await? {
                     return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
                 }
+                // 표지·BGM 파일 정리(책 레벨 포함) — 행은 CASCADE로 사라지므로 먼저(D-108 ③).
+                enqueue_media_files(&state.pool, id, None, true).await?;
                 sqlx::query("DELETE FROM book_projects WHERE id=$1").bind(id).execute(&state.pool).await?;
             }
         }

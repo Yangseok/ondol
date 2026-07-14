@@ -606,6 +606,7 @@ fn core_router() -> Router<AppState> {
         .merge(handlers::post::routes())
         .merge(handlers::comment::routes())
         .merge(handlers::wiki::routes())
+        .merge(handlers::books::routes())
         .merge(handlers::page::routes())
         .merge(handlers::search::routes())
         .merge(handlers::faq::routes())

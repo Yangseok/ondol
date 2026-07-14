@@ -221,6 +221,25 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
 
+    // 서재 메뉴 1회 보강 (D-108): 책 리더(/books)는 리더 도입 이후 추가돼 진입점이 없었다.
+    // 위키 메뉴 보강(D-045)과 동일 패턴 — 한 번만 추가하고 플래그를 남겨, 삭제해도 되살리지 않는다.
+    if site_settings::Entity::find_by_id("seeded_books_menu".to_string()).one(db).await?.is_none() {
+        menus::ActiveModel {
+            title: Set("서재".to_string()),
+            url: Set("/books".to_string()),
+            sort_order: Set(6),
+            ..Default::default()
+        }
+        .insert(db)
+        .await?;
+        site_settings::ActiveModel {
+            key: Set("seeded_books_menu".to_string()),
+            value: Set("1".to_string()),
+        }
+        .insert(db)
+        .await?;
+    }
+
     // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다
     if crate::entities::pages::Entity::find().count(db).await? == 0 {
         for (slug, title, content) in [
