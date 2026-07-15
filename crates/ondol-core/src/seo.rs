@@ -29,6 +29,45 @@ pub fn abs_url(site_url: &str, path: &str) -> String {
     }
 }
 
+/// 정화된 게시물 HTML → 평문 (D-110 P2, `/post/{id}.md`용).
+/// 블록 태그 경계를 개행으로, 목록 항목을 `- `로 보존한 뒤 태그를 전부 제거하고
+/// ammonia가 남긴 HTML 엔티티를 복원한다. 입력은 ammonia로 정화된 HTML만 온다
+/// (작성 경로에서 sanitize_html 통과)는 전제라 파서 없이 치환으로 충분하다.
+pub fn html_to_plain(html: &str) -> String {
+    let mut s = html.to_string();
+    for tag in ["</p>", "</div>", "</h1>", "</h2>", "</h3>", "</h4>", "</h5>", "</h6>",
+                "</li>", "</blockquote>", "</pre>", "</tr>", "<br>", "<br/>", "<br />"] {
+        s = s.replace(tag, &format!("{tag}\n"));
+    }
+    s = s.replace("<li>", "<li>- ");
+    let text = ammonia::Builder::empty().clean(&s).to_string();
+    // ammonia 출력의 엔티티 복원 — &amp;는 이중 복원을 피하려 마지막에.
+    let text = text
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&amp;", "&");
+    // 3연속 이상 개행은 2개로 접기
+    let mut out = String::with_capacity(text.len());
+    let mut blank = 0;
+    for line in text.lines() {
+        let t = line.trim_end();
+        if t.trim().is_empty() {
+            blank += 1;
+            if blank >= 2 {
+                continue;
+            }
+        } else {
+            blank = 0;
+        }
+        out.push_str(t);
+        out.push('\n');
+    }
+    out.trim().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +86,19 @@ mod tests {
         assert_eq!(abs_url("https://s.com", ""), "");
         assert_eq!(abs_url("https://s.com", "https://cdn/x.png"), "https://cdn/x.png");
         assert_eq!(abs_url("https://s.com", "/uploads/x.png"), "https://s.com/uploads/x.png");
+    }
+
+    #[test]
+    fn html_to_plain_preserves_blocks_lists_and_entities() {
+        let html = "<h2>소제목</h2><p>첫 문단 A&amp;B</p><ul><li>하나</li><li>둘</li></ul><p>둘째 &lt;태그&gt;</p>";
+        let out = html_to_plain(html);
+        assert_eq!(out, "소제목\n첫 문단 A&B\n- 하나\n- 둘\n둘째 <태그>");
+    }
+
+    #[test]
+    fn html_to_plain_folds_excess_blank_lines() {
+        let out = html_to_plain("<p>a</p><p></p><p></p><p>b</p>");
+        assert!(!out.contains("\n\n\n"), "3연속 개행 없음: {out:?}");
+        assert!(out.starts_with('a') && out.ends_with('b'));
     }
 }

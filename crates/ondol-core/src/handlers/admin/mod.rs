@@ -130,18 +130,20 @@ pub(super) async fn upsert_setting(state: &AppState, key: &str, value: &str) -> 
 }
 
 
-mod overview;
-mod structure;
-mod members;
 mod content;
+mod geo;
+mod members;
+mod overview;
 mod settings;
 mod shop;
-pub use overview::*;
-pub use structure::*;
-pub use members::*;
+mod structure;
 pub use content::*;
+pub use geo::*;
+pub use members::*;
+pub use overview::*;
 pub use settings::*;
 pub use shop::*;
+pub use structure::*;
 
 
 /// 관리자 라우트 — `core_router()`가 merge한다 (라우트 분산).
@@ -240,4 +242,10 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/mail/templates", get(mail_templates_page))
         .route("/admin/mail/templates/{scenario}", post(mail_template_save))
         .route("/admin/settings", get(settings_form).post(settings_update))
+        // GEO — AI 크롤러 정책 + llms.txt + sameAs + 점검기 (D-110)
+        .route("/admin/geo", get(geo_page))
+        .route("/admin/geo/bots", post(geo_bots_update))
+        .route("/admin/geo/llms", post(geo_llms_update))
+        .route("/admin/geo/sameas", post(geo_sameas_update))
+        .route("/admin/geo/audit", post(geo_audit))
 }

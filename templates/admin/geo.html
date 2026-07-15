@@ -1,0 +1,113 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="geo.title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="geo.heading", lang=lang) }}</h1>
+<p class="desc">{{ t(key="geo.desc", lang=lang) }}</p>
+
+<form method="post" action="/admin/geo/bots" class="form-block">
+  {% include "partials/csrf.html" %}
+  <h2>{{ t(key="geo.bots_heading", lang=lang) }}</h2>
+
+  {% for cat in ["training", "search", "user"] %}
+  <fieldset class="geo-cat">
+    <legend>{{ t(key="geo.cat_" ~ cat, lang=lang) }}</legend>
+    <p class="desc">{{ t(key="geo.cat_" ~ cat ~ "_desc", lang=lang) }}</p>
+    {% for bot in bots %}{% if bot.category == cat %}
+    <label class="checkbox">
+      <input type="checkbox" name="blocked" value="{{ bot.name }}" {% if bot.blocked %}checked{% endif %}>
+      <code>{{ bot.name }}</code> <small>— {{ bot.operator }}{% if bot.robots_only %} · {{ t(key="geo.robots_only", lang=lang) }}{% endif %}</small>
+    </label>
+    {% endif %}{% endfor %}
+  </fieldset>
+  {% endfor %}
+
+  <label class="checkbox">
+    <input type="checkbox" name="enforce" value="1" {% if geo_enforce %}checked{% endif %}>
+    {{ t(key="geo.enforce_label", lang=lang) }}
+  </label>
+  <p class="desc">{{ t(key="geo.enforce_hint", lang=lang) }}</p>
+
+  <button type="submit" class="btn btn-primary">{{ t(key="geo.save_policy", lang=lang) }}</button>
+</form>
+
+<details class="form-block" style="margin-top:20px">
+  <summary>{{ t(key="geo.robots_preview", lang=lang) }}</summary>
+  <pre class="geo-preview">{{ robots_preview }}</pre>
+</details>
+
+<form method="post" action="/admin/geo/llms" class="form-block" style="margin-top:28px">
+  {% include "partials/csrf.html" %}
+  <h2>llms.txt</h2>
+  <p class="desc">{{ t(key="geo.llms_desc", lang=lang) }}
+    <a href="{{ llms_url }}" target="_blank" rel="noopener">{{ llms_url }} ↗</a>
+  </p>
+  <label class="checkbox">
+    <input type="checkbox" name="enabled" value="1" {% if geo_llms_enabled %}checked{% endif %}>
+    {{ t(key="geo.llms_enabled_label", lang=lang) }}
+  </label>
+  <div class="field">
+    <label>{{ t(key="geo.llms_intro", lang=lang) }} <small>{{ t(key="geo.llms_intro_hint", lang=lang) }}</small></label>
+    <textarea name="intro" rows="3">{{ geo_llms_intro }}</textarea>
+  </div>
+  <div class="field">
+    <label>{{ t(key="geo.llms_extra", lang=lang) }} <small>{{ t(key="geo.llms_extra_hint", lang=lang) }}</small></label>
+    <textarea name="extra" rows="4">{{ geo_llms_extra }}</textarea>
+  </div>
+  <button type="submit" class="btn btn-primary">{{ t(key="geo.save_llms", lang=lang) }}</button>
+</form>
+
+<form method="post" action="/admin/geo/sameas" class="form-block" style="margin-top:28px">
+  {% include "partials/csrf.html" %}
+  <h2>{{ t(key="geo.sameas_heading", lang=lang) }}</h2>
+  <p class="desc">{{ t(key="geo.sameas_desc", lang=lang) }}</p>
+  <div class="field">
+    <label>{{ t(key="geo.sameas_label", lang=lang) }} <small>{{ t(key="geo.sameas_hint", lang=lang) }}</small></label>
+    <textarea name="urls" rows="3" placeholder="https://github.com/...&#10;https://x.com/...">{{ geo_sameas }}</textarea>
+  </div>
+  <button type="submit" class="btn btn-primary">{{ t(key="geo.save_sameas", lang=lang) }}</button>
+</form>
+
+<div class="form-block" style="margin-top:28px">
+  <h2>{{ t(key="geo.audit_heading", lang=lang) }}</h2>
+  <p class="desc">{{ t(key="geo.audit_desc", lang=lang) }}</p>
+  {% if audit_ready %}
+  <div class="field" style="display:flex; gap:8px; align-items:center; max-width:480px">
+    <input type="number" id="geo-audit-post" min="1" placeholder="{{ t(key="geo.audit_post_ph", lang=lang) }}" style="flex:1">
+    <button type="button" class="btn btn-primary" id="geo-audit-run">{{ t(key="geo.audit_run", lang=lang) }}</button>
+  </div>
+  <pre class="geo-preview" id="geo-audit-result" hidden></pre>
+  <script>
+  (function () {
+    var btn = document.getElementById('geo-audit-run');
+    var out = document.getElementById('geo-audit-result');
+    btn.addEventListener('click', async function () {
+      var id = document.getElementById('geo-audit-post').value;
+      if (!id) return;
+      btn.disabled = true;
+      out.hidden = false;
+      out.textContent = '{{ t(key="geo.audit_running", lang=lang) }}';
+      try {
+        var res = await fetch('/admin/geo/audit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            csrf_token: document.querySelector('meta[name="csrf-token"]').content,
+            post_id: id
+          })
+        });
+        var data = {};
+        try { data = await res.json(); } catch (e) {}
+        out.textContent = res.ok ? (data.text || '') : (data.error || res.status);
+      } catch (e) {
+        out.textContent = String(e);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  })();
+  </script>
+  {% else %}
+  <p class="desc">{{ t(key="geo.audit_no_model", lang=lang) }}</p>
+  {% endif %}
+</div>
+{% endblock content %}

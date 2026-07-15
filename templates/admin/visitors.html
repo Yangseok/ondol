@@ -9,6 +9,7 @@
   <button type="button" class="btn btn-sm chart-btn" data-chart="device">{{ t(key="adm.chart_device", lang=lang) }}</button>
   <button type="button" class="btn btn-sm chart-btn" data-chart="os">{{ t(key="adm.chart_os", lang=lang) }}</button>
   <button type="button" class="btn btn-sm chart-btn" data-chart="browser">{{ t(key="adm.chart_browser", lang=lang) }}</button>
+  <button type="button" class="btn btn-sm chart-btn" data-chart="ai">{{ t(key="geo.chart_ai", lang=lang) }}</button>
 </p>
 <div style="position:relative; height:300px; margin-bottom:24px"><canvas id="visitor-chart"></canvas></div>
 
@@ -50,6 +51,27 @@
       <tbody>
         {% for s in os_stats %}
         <tr><td>{{ t(key=s.0, lang=lang) }}</td><td class="num">{{ s.1 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {# GEO (D-110 P3): AI 크롤링·AI 유입 30일 합계 — 정책(/admin/geo) 효과의 피드백 루프 #}
+    <h2>{{ t(key="geo.ai_bots_30", lang=lang) }}</h2>
+    <table class="list-table">
+      <thead><tr><th>{{ t(key="geo.ai_bot", lang=lang) }}</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
+      <tbody>
+        {% if ai_bot_stats | length == 0 %}<tr><td colspan="2" class="empty">{{ t(key="geo.ai_none", lang=lang) }}</td></tr>{% endif %}
+        {% for s in ai_bot_stats %}
+        <tr><td><code>{{ s.0 }}</code></td><td class="num">{{ s.1 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <h2>{{ t(key="geo.ai_refs_30", lang=lang) }}</h2>
+    <table class="list-table">
+      <thead><tr><th>{{ t(key="geo.ai_service", lang=lang) }}</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
+      <tbody>
+        {% if ai_ref_stats | length == 0 %}<tr><td colspan="2" class="empty">{{ t(key="geo.ai_none", lang=lang) }}</td></tr>{% endif %}
+        {% for s in ai_ref_stats %}
+        <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
         {% endfor %}
       </tbody>
     </table>

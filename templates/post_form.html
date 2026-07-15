@@ -24,10 +24,11 @@
     </select>
   </label>
   {% endif %}
-  {% if board.skin == "blog" %}
-  <label>{{ t(key="post.summary_label", lang=lang) }}
+  {# 요약(TL;DR)은 전 게시판 공통 (D-110 P2 — 검색·AI 인용 신호). 표지/태그는 블로그 스킨 전용 유지 #}
+  <label>{{ t(key="post.summary_label", lang=lang) }} <small>{{ t(key="post.summary_hint", lang=lang) }}</small>
     <textarea name="summary" rows="2" maxlength="300">{% if post %}{{ post.summary }}{% endif %}</textarea>
   </label>
+  {% if board.skin == "blog" %}
   <label>{{ t(key="post.cover_label", lang=lang) }}
     <input type="text" name="cover_image" value="{% if post %}{{ post.cover_image }}{% endif %}" placeholder="/uploads/editor/...">
   </label>
@@ -53,7 +54,7 @@
   </label>
   <label>{{ t(key="post.content_label", lang=lang) }}</label>
   {% if ai_enabled %}
-  <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]">
+  <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]" data-ai-summary="textarea[name=summary]">
     <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
   </div>
   {% endif %}

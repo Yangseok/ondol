@@ -80,7 +80,7 @@ async fn robots_txt_served() {
     assert!(body.contains("Disallow: /admin"), "관리 경로 크롤링 제외");
 }
 
-/// sitemap.xml: 게시물/상품/위키 URL 포함.
+/// sitemap.xml: 게시물/상품/위키 + 공개 섹션 인덱스(FAQ·상점·위키·예약) URL 포함.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sitemap_includes_content() {
     let Some(app) = TestApp::spawn().await else { return };
@@ -93,6 +93,11 @@ async fn sitemap_includes_content() {
     assert!(xml.contains(&format!("/post/{id}")), "게시물 URL 포함");
     assert!(xml.contains(&format!("/shop/item/{pid}")), "상품 URL 포함");
     assert!(xml.contains("<lastmod>"), "게시물 lastmod");
+    // 공개 섹션 인덱스 (D-110) — 비공개인 /books(D-108 1단계)는 제외
+    for path in ["/faq</loc>", "/shop</loc>", "/wiki</loc>", "/reserve</loc>"] {
+        assert!(xml.contains(path), "공개 섹션 인덱스 포함: {path}");
+    }
+    assert!(!xml.contains("/books</loc>"), "비공개 서재는 미포함");
 }
 
 /// 홈: WebSite(+사이트링크 검색창) / Organization 구조화 데이터.

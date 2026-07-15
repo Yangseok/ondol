@@ -1321,6 +1321,26 @@
 - **대안**: `tokio::spawn` 즉석 백그라운드(재시도·재기동 생존·다중 인스턴스 안전을 새로 만들어야 — 기각) / SSE·WS로 완료 푸시(목차 잡은 노드가 없어 기존 `book_progress` 이벤트 모델과 안 맞음 — 3초 폴링이면 충분) / 타임아웃 연장(원인 미해결 — 기각).
 - **검증**: 단위 — `OutlineGenParams` directive 왕복(빈 JSON 포함), 이동한 파서·경계 테스트 유지. 통합(tests/studio.rs +1) — 프리셋 없음=즉시 안내·미적재, 적재=즉시 303+pending+directive 보존, 진행 배너·gen-status, 중복 적재 방지, 닿지 않는 모델로 워커 3회 재시도 후 failed+사유 저장+실패 배너. i18n 배너 2키×3언어. (겸사: D-108의 `NodeKind::from_str` clippy 경고를 `from_db`로 리네임.)
 
+## D-110: GEO(생성형 엔진 최적화) 관리자 — 선행 설계 + sitemap 현행화
+
+- **날짜**: 2026-07-15
+- **배경**: SEO(D-041/D-042)는 검색엔진 대응까지만 커버. 생성형 AI(ChatGPT·Perplexity·AI Overviews 등)가 콘텐츠를 학습/인용하는 경로에 대한 통제가 전무하고, robots.txt가 하드코딩이라 파생 사이트(D-026)가 AI 봇 정책을 바꾸려면 코어를 수정해야 했다. 사용자 요청으로 관리자 기능을 설계.
+- **결정**: 설계는 [GEO.md](GEO.md), **P1~P3 전 단계 구현 완료 (2026-07-15)**.
+  - **P1**: AI 봇 카탈로그(코드 상수: 학습/검색·인용/사용자대행 3분류) + 차단 정책(site_settings `geo_bot_blocked` JSON) → robots.txt를 정책 기반 생성으로 전환. `/llms.txt`(자동 생성 + 관리자 마크다운 편집). `/admin/geo` 독립 페이지(봇 테이블·robots 미리보기·llms 편집기). 강제 차단 옵션은 WAF(D-040) UA 규칙 연동 — robots.txt(표명)+WAF(강제)의 이중 구조(D-016/D-104와 같은 정신).
+  - **P2**: Organization `sameAs`(E-E-A-T — `/admin/geo` 줄 단위 입력, http(s)만 수용, 홈 JSON-LD 주입), FAQ `FAQPage` JSON-LD(답변은 태그 제거 평문), 게시물 **TL;DR 전 게시판 확장**(D-037 블로그 전용이던 `posts.summary`를 공통 노출 — **신규 컬럼 불필요**했음, ai-bar `data-ai-summary`로 AI 요약 채움, 상세 상단 `.post-summary` 박스 + og_desc/JSON-LD는 기존 배선 재사용), `/post/{id}.md` 마크다운 뷰.
+  - **P3**: 접속자 통계(D-029) 확장 — `classify_ai_agent`(UA)·`ai_referrer`(referrer 호스트 접미 일치, 경로 오탐 방지)로 AI 봇 크롤링·AI 서비스發 유입을 차트 탭("AI 크롤러·유입") + 30일 합계 표 2종으로 분리 집계. **GEO 점검기**: `/admin/geo`에서 글 번호로 AI 감사(6항목 체크리스트 + 개선안 3, UI 언어로 응답) — admin_assist 프리셋(D-071)·일일 쿼터·프리셋 미배정 시 폼 대신 안내.
+  - **구조**: 카탈로그는 코드·정책은 DB(신규 테이블 없음, site_settings 6키: `geo_bot_blocked`/`geo_bot_enforce`/`geo_llms_enabled`/`geo_llms_intro`/`geo_llms_extra`/`geo_org_sameas`). 뼈대 기본값은 **전부 허용(중립)** — 정책 선택은 파생/운영 몫.
+  - **설계 문서 대비 의식적 변경 2건**: ①점검기는 잡 큐(D-109 패턴) 대신 **동기 호출** — 단일 페이지 감사는 /ai/assist(D-064)와 동급 길이 호출이고, 잡 큐는 책 전용 인프라라 범용화가 과설계. ②`/post/{id}.md`는 HTML→MD 변환 의존성을 추가하지 않고 **블록 경계 보존 평문 추출**(`seo::html_to_plain` 순수 함수 — 목록 `- `·개행 보존·엔티티 복원)로 구현. axum이 `{id}.md` 접미 라우트를 거부해(`matchit`은 지원) `/post/{id}`를 문자열로 받는 `view_dispatch`가 분기.
+  - **부수 수정**: 접속자 차트 30일 표본 쿼리에 `ORDER BY id DESC` 추가 — ORDER BY 없는 `LIMIT 20000`은 임의 표본이라 최근 방문이 누락될 수 있었음(기존 5천 표본 쿼리와 방식 통일).
+- **P1 구현 상세**:
+  - **`domain/geo.rs`(순수, TDD 먼저)**: `BotCategory`(3분류) + `KnownBot`(name·operator·category·`ua_match`) + `CATALOG` 17종 상수(운영사 공식 UA 기준). `BotPolicy`(from_json/from_names/to_json — 카탈로그 밖 이름 필터로 robots.txt 오염 차단). `render_robots`(**빈 정책 = D-041 하드코딩과 바이트 동일** 회귀 방지, 차단 봇은 카탈로그 순서 개별 블록), `enforced_ua_blocks`(robots 지시자 전용 `ua_match=None`은 제외 — Google-Extended/Applebot-Extended), `compose_llms_txt`(H1 1개·섹션 링크·intro↔description 폴백). `classify_ai_agent`/`ai_referrer`는 소비자가 생기는 **P3로 미룸**(YAGNI).
+  - **robots/llms (`feed.rs`)**: `robots()`가 `geo_bot_blocked` 1회 조회 후 `render_robots`. `/llms.txt` 신규(공개 게시판·페이지 + 섹션 인덱스 자동 조립, `geo_llms_enabled=0`이면 404). WAF `is_exempt`에 `/llms.txt` 추가.
+  - **WAF 연동 (`security/rules.rs`)**: 규칙 캐시(D-085) 로드 시 `geo_bot_enforce=1`이면 `enforced_ua_blocks`를 WAF `ua_block`에 합류 — 강제 차단이 캐시·무효화 경로를 그대로 탐(관리자 저장 시 `rules_cache.invalidate()`).
+  - **관리 (`handlers/admin/geo.rs` + `templates/admin/geo.html`)**: `GET /admin/geo`(카탈로그를 분류별 그룹핑·체크박스, 저장 정책 기준 robots.txt 미리보기), `POST .../bots`(정책+강제, `axum_extra::Form`으로 다중 체크박스 수용), `POST .../llms`. 설정 카테고리 nav 링크. i18n 24키×3언어(D-093).
+- **sitemap 현행화 (선행 커밋)**: sitemap.xml이 게시판·페이지·게시물·상품·위키 상세 위주라, 그간 추가된 공개 섹션 인덱스 `/faq`(D-020)·`/shop`(D-032)·`/wiki`(D-038)·`/reserve`(D-104)를 추가. `/books`(서재)는 D-108 1단계가 작가/관리자 전용(비공개)이라 제외 — 2단계 대중 공개 시 공개 책과 함께 추가.
+- **검증**: 단위 15(`domain::geo` 11 — P1 7종 + UA 분류·referrer 판별 4종 / `seo::html_to_plain` 2 / 점검 프롬프트 2). 통합 geo 11 — P1 5종 + sameAs 홈 주입·비URL 거부, FAQPage 스키마·평문 답변, `.md` 제공·비밀글 404, 요약란 전 게시판 노출·상세 표시, 점검기 모델 미배정 503·비관리자 차단, AI 크롤·유입 통계 표. + sitemap(tests/seo.rs). 전체 532 통과.
+- **대안**: 봇 정책을 별도 테이블로 — 카탈로그가 코드 상수라 과설계, site_settings JSON 채택. robots.txt를 관리자 자유 텍스트 편집으로 — 사적 경로 Disallow 누락·오타 위험이 커 구조화 정책 + 미리보기 채택. `/admin/settings` SEO 섹션 확장 — 봇 테이블·미리보기·편집기 규모상 독립 페이지 채택.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

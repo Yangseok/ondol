@@ -218,6 +218,23 @@ fn insert_seo(ctx: &mut tera::Context, site_url: &str, post: &PostDetail, board:
     ctx.insert("jsonld", &crate::seo::ld_json(&graph));
 }
 
+/// `/post/{id}` 디스패처 — `123.md`(마크다운 뷰, D-110 P2)와 `123`(HTML 뷰)을 가른다.
+/// axum 라우터가 세그먼트 내 접미 파라미터(`{id}.md`)를 허용하지 않아 문자열로 받아 분기한다.
+pub async fn view_dispatch(
+    state: State<AppState>,
+    session: Session,
+    Path(raw): Path<String>,
+    params: Query<ViewParams>,
+) -> Result<Response> {
+    if let Some(id) = raw.strip_suffix(".md").and_then(|s| s.parse::<i64>().ok()) {
+        return view_markdown(state, Path(id)).await;
+    }
+    let Ok(id) = raw.parse::<i64>() else {
+        return Ok((axum::http::StatusCode::NOT_FOUND, "Not Found").into_response());
+    };
+    view(state, session, Path(id), params).await
+}
+
 /// 글 보기 — 접근 규칙(읽기 레벨·비밀글·임시저장)을 거른 뒤 화면 조각을 헬퍼로 조립한다.
 pub async fn view(
     State(state): State<AppState>,
@@ -322,4 +339,51 @@ pub async fn view(
     // 상세도 스킨 오버라이드 허용 (D-097): skins/<skin>/post_view.html 있으면 사용, 없으면 코어
     let tmpl = super::super::skin_template(&state, &board.skin, "post_view.html");
     Ok(render(&state, &tmpl, &ctx)?.into_response())
+}
+
+/// GET /post/{id}.md (D-110 P2) — 공개 글의 클린 마크다운 표현. AI 에이전트(사용자 대행 봇)가
+/// 내비게이션·스크립트 없이 본문만 정확히 소비하게 한다. **익명 공개 기준으로만** 제공:
+/// 읽기 레벨이 게스트(1) 초과이거나 비밀/임시저장 글이면 존재를 숨긴다(404).
+/// 라벨은 기계 소비용이라 영어 고정(D-093의 API 규약과 동일).
+pub async fn view_markdown(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Response> {
+    #[derive(sqlx::FromRow)]
+    struct MdRow {
+        title: String,
+        content: String,
+        summary: String,
+        author: String,
+        created_at: DateTime<Utc>,
+        updated_at: Option<DateTime<Utc>>,
+        board_name: String,
+        board_slug: String,
+    }
+    let row: Option<MdRow> = sqlx::query_as(
+        r#"SELECT p.title, p.content, p.summary, COALESCE(u.nickname, p.guest_name) AS author,
+                  p.created_at, p.updated_at, b.name AS board_name, b.slug AS board_slug
+           FROM posts p JOIN boards b ON b.id = p.board_id
+           LEFT JOIN users u ON u.id = p.user_id
+           WHERE p.id = $1 AND NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1"#,
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(r) = row else {
+        return Ok((axum::http::StatusCode::NOT_FOUND, "Not Found").into_response());
+    };
+    let site = &state.config.site_url;
+    let mut md = format!("# {}\n\n", r.title.trim());
+    if !r.summary.trim().is_empty() {
+        md.push_str(&format!("> {}\n\n", r.summary.trim()));
+    }
+    md.push_str(&format!("- Author: {}\n- Published: {}\n", r.author, r.created_at.format("%Y-%m-%d")));
+    if let Some(u) = r.updated_at {
+        md.push_str(&format!("- Updated: {}\n", u.format("%Y-%m-%d")));
+    }
+    md.push_str(&format!(
+        "- Board: [{}]({site}/board/{})\n- URL: {site}/post/{id}\n\n---\n\n",
+        r.board_name, r.board_slug
+    ));
+    md.push_str(&crate::seo::html_to_plain(&r.content));
+    md.push('\n');
+    Ok(([(axum::http::header::CONTENT_TYPE, "text/markdown; charset=utf-8")], md).into_response())
 }

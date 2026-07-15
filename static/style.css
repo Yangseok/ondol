@@ -539,6 +539,20 @@ mark { background: #fef08a; padding: 0 3px; border-radius: 3px; }
 .form-block .field > label { display: block; margin-bottom: 5px; font-size: 14px; font-weight: 600; }
 .form-block .field > label small { font-weight: 400; color: var(--c-muted); }
 .form-block input[type="text"] { width: 100%; max-width: 480px; }
+.form-block .checkbox { font-weight: 400; display: flex; align-items: center; gap: 7px; margin: 6px 0; }
+.form-block .checkbox input { width: auto; display: inline; margin: 0; }
+.form-block .field textarea { width: 100%; max-width: 640px; }
+
+/* 게시물 요약(TL;DR, D-110 P2) — 본문 위 한 줄 요약 박스 */
+.post-summary { margin: 14px 0 18px; padding: 12px 14px; border-left: 3px solid var(--c-primary); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--c-primary) 6%, var(--c-surface)); font-size: 15px; }
+.post-summary strong { margin-right: 6px; }
+
+/* ── GEO — AI 크롤러 정책 (D-110) ── */
+.geo-cat { border: 1px solid var(--c-border-light); border-radius: var(--radius); padding: 12px 16px; margin-bottom: 14px; background: var(--c-surface); }
+.geo-cat legend { font-weight: 600; font-size: 14px; padding: 0 6px; }
+.geo-cat > .desc { margin: 2px 0 8px; font-size: 13px; }
+.geo-cat .checkbox small { color: var(--c-muted); }
+.geo-preview { padding: 12px 14px; border: 1px solid var(--c-border-light); border-radius: var(--radius); background: var(--c-surface); font-size: 13px; line-height: 1.5; overflow-x: auto; }
 
 /* ── 그룹/권한 관리 (D-048) ── */
 .role-card { border: 1px solid var(--c-border-light); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; background: var(--c-surface); box-shadow: var(--shadow-sm); }

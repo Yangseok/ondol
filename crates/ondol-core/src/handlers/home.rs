@@ -138,6 +138,14 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     // SEO (D-042): 홈 — WebSite(+사이트링크 검색창) + Organization 구조화 데이터
     let site_url = &state.config.site_url;
     let site_name = super::setting_value(&state, "site_name", "Ondol").await?;
+    let mut organization = serde_json::json!({ "@type": "Organization", "name": site_name, "url": site_url });
+    // GEO (D-110 P2): 외부 프로필(sameAs) — E-E-A-T 신호. 설정이 비면 키 자체를 생략.
+    let sameas: Vec<String> =
+        serde_json::from_str(&super::setting_value(&state, "geo_org_sameas", "[]").await?)
+            .unwrap_or_default();
+    if !sameas.is_empty() {
+        organization["sameAs"] = serde_json::json!(sameas);
+    }
     let graph = serde_json::json!({
         "@context": "https://schema.org",
         "@graph": [
@@ -151,7 +159,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
                     "query-input": "required name=search_term_string",
                 },
             },
-            { "@type": "Organization", "name": site_name, "url": site_url },
+            organization,
         ],
     });
     ctx.insert("jsonld", &crate::seo::ld_json(&graph));

@@ -282,6 +282,15 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
         ("wiki_create_level", "5"),
         ("wiki_edit_level", "2"),
         ("wiki_require_approval", "0"),
+        // GEO (D-110): AI 크롤러 차단 정책은 기본 공집합(전부 허용 — 뼈대 중립 D-026),
+        // 강제 차단(WAF 연동) 비활성, llms.txt 제공 활성, 소개/추가 마크다운은 빈값
+        ("geo_bot_blocked", "[]"),
+        ("geo_bot_enforce", "0"),
+        ("geo_llms_enabled", "1"),
+        ("geo_llms_intro", ""),
+        ("geo_llms_extra", ""),
+        // GEO P2 (D-110): 조직 외부 프로필(sameAs) — 홈 Organization JSON-LD의 E-E-A-T 신호
+        ("geo_org_sameas", "[]"),
     ] {
         if site_settings::Entity::find_by_id(key.to_string()).one(db).await?.is_none() {
             site_settings::ActiveModel {

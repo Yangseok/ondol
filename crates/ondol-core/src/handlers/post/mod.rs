@@ -153,7 +153,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/board/{slug}", get(list))
         .route("/board/{slug}/tag/{tag}", get(tag_list))
         .route("/board/{slug}/write", get(write_form).post(write))
-        .route("/post/{id}", get(view))
+        // {id}는 "123" 또는 "123.md"(마크다운 뷰, D-110) — view_dispatch가 분기
+        .route("/post/{id}", get(view_dispatch))
         .route("/post/{id}/edit", get(edit_form).post(edit))
         .route("/post/{id}/delete", post(delete))
         .route("/post/{id}/guest-delete", post(guest_delete))

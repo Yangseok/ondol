@@ -64,7 +64,8 @@ fn csv(s: &str) -> impl Iterator<Item = &str> {
 
 /// WAF가 검사하지 않는 경로(정적/헬스체크 등) — 차단·로깅·레이트 대상이 아니다.
 pub fn is_exempt(path: &str) -> bool {
-    const SKIP: [&str; 5] = ["/static", "/uploads", "/health", "/favicon", "/robots.txt"];
+    const SKIP: [&str; 6] =
+        ["/static", "/uploads", "/health", "/favicon", "/robots.txt", "/llms.txt"];
     SKIP.iter().any(|p| path.starts_with(p))
 }
 

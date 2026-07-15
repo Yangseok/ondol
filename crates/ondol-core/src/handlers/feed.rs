@@ -81,6 +81,11 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     for (slug,) in &pages {
         urls.push(format!("<url><loc>{site}/page/{slug}</loc></url>"));
     }
+    // 공개 섹션 인덱스 (D-110): FAQ·상점·위키·예약 목록. /books(서재)는 D-108 1단계가
+    // 작가/관리자 전용(비공개)이라 제외 — 2단계(대중 공개) 도입 시 공개 책과 함께 추가.
+    for path in ["/faq", "/shop", "/wiki", "/reserve"] {
+        urls.push(format!("<url><loc>{site}{path}</loc></url>"));
+    }
     // 게시물 — lastmod(수정 또는 작성일)
     let posts: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
         r#"SELECT p.id, COALESCE(p.updated_at, p.created_at) FROM posts p JOIN boards b ON b.id = p.board_id
@@ -116,33 +121,73 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     Ok(([(header::CONTENT_TYPE, "application/xml; charset=utf-8")], xml).into_response())
 }
 
-/// robots.txt (D-041): 사적/기능성 경로는 크롤링 제외, sitemap 위치 안내
+/// robots.txt (D-041 → D-110): 사적/기능성 경로 크롤링 제외 + AI 크롤러 차단 정책 반영.
+/// 차단 정책(`geo_bot_blocked`)이 비면 D-041 출력과 바이트 동일(회귀 없음).
 pub async fn robots(State(state): State<AppState>) -> Response {
-    let site = &state.config.site_url;
-    let body = format!(
-        "User-agent: *\n\
-         Allow: /\n\
-         Disallow: /admin\n\
-         Disallow: /profile\n\
-         Disallow: /messages\n\
-         Disallow: /notifications\n\
-         Disallow: /search\n\
-         Disallow: /shop/cart\n\
-         Disallow: /shop/checkout\n\
-         Disallow: /shop/orders\n\
-         Disallow: /drafts\n\
-         Disallow: /scraps\n\
-         \n\
-         Sitemap: {site}/sitemap.xml\n"
-    );
+    use crate::domain::geo;
+    let blocked = crate::handlers::setting_value(&state, "geo_bot_blocked", "[]")
+        .await
+        .unwrap_or_else(|_| "[]".into());
+    let policy = geo::BotPolicy::from_json(&blocked);
+    let body = geo::render_robots(&policy, geo::DEFAULT_DISALLOW, &state.config.site_url);
     ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], body).into_response()
 }
 
-/// RSS/사이트맵/robots 라우트 (D-041) — `core_router()`가 merge한다 (라우트 분산).
+/// llms.txt (D-110): 생성형 AI를 위한 마크다운 사이트 안내서(신흥 표준). sitemap과 같은
+/// 공개성 기준(list_level ≤ 1 게시판·공개 페이지 + 공개 섹션 인덱스)으로 자동 조립하고,
+/// 관리자 소개/추가 마크다운을 앞뒤에 붙인다. `geo_llms_enabled=0`이면 404.
+pub async fn llms_txt(State(state): State<AppState>) -> Result<Response> {
+    use crate::domain::geo::{compose_llms_txt, LlmsSection};
+    let sv = |k: &'static str, d: &'static str| crate::handlers::setting_value(&state, k, d);
+    if sv("geo_llms_enabled", "1").await? != "1" {
+        return Ok((axum::http::StatusCode::NOT_FOUND, "Not Found").into_response());
+    }
+    let site = state.config.site_url.clone();
+    let site_name = sv("site_name", "Ondol").await?;
+    let description = sv("site_description", "").await?;
+    let intro = sv("geo_llms_intro", "").await?;
+    let extra = sv("geo_llms_extra", "").await?;
+
+    // 게시판(공개) — 이름 링크
+    let boards: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, slug FROM boards WHERE list_level <= 1 ORDER BY id")
+            .fetch_all(&state.pool)
+            .await?;
+    let board_links = boards
+        .into_iter()
+        .map(|(name, slug)| (name, format!("{site}/board/{slug}")))
+        .collect();
+    // 자유 페이지
+    let pages: Vec<(String, String)> = sqlx::query_as("SELECT title, slug FROM pages ORDER BY id")
+        .fetch_all(&state.pool)
+        .await?;
+    let page_links = pages
+        .into_iter()
+        .map(|(title, slug)| (title, format!("{site}/page/{slug}")))
+        .collect();
+    // 공개 섹션 인덱스 (sitemap과 동일 집합, D-110) — 라벨은 i18n 비의존 고정 영문
+    let section_links = vec![
+        ("FAQ".to_string(), format!("{site}/faq")),
+        ("Shop".to_string(), format!("{site}/shop")),
+        ("Wiki".to_string(), format!("{site}/wiki")),
+        ("Reservations".to_string(), format!("{site}/reserve")),
+    ];
+
+    let sections = [
+        LlmsSection { heading: "Boards", links: board_links },
+        LlmsSection { heading: "Pages", links: page_links },
+        LlmsSection { heading: "Sections", links: section_links },
+    ];
+    let body = compose_llms_txt(&site_name, &description, &intro, &sections, &extra);
+    Ok(([(header::CONTENT_TYPE, "text/markdown; charset=utf-8")], body).into_response())
+}
+
+/// RSS/사이트맵/robots/llms 라우트 (D-041, D-110) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::get;
     axum::Router::new()
         .route("/rss/{slug}", get(rss))
         .route("/sitemap.xml", get(sitemap))
         .route("/robots.txt", get(robots))
+        .route("/llms.txt", get(llms_txt))
 }

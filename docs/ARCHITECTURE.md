@@ -28,6 +28,7 @@
 | CSRF | src/security/csrf.rs 미들웨어 (D-085 분해) | 전체 POST 검사 (D-016) |
 | WAF | src/security/waf.rs `waf_guard` (최외곽, 규칙은 D-085 캐시) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
 | SEO | base.html 중앙 렌더 + seo.rs + 핸들러 og_*/jsonld | OG/Twitter/canonical 전 페이지 자동 + Article/Product/WebSite/Breadcrumb JSON-LD + robots/sitemap + 사적페이지 noindex + 검색엔진 인증 (D-041/D-042) |
+| GEO | domain/geo.rs(카탈로그·정책·분류 순수) + `/admin/geo` + feed.rs | AI 크롤러 차단 정책 → robots.txt + `/llms.txt` + WAF 강제 연동 + sameAs/FAQPage/TL;DR/`/post/{id}.md` + 접속자 AI 세그먼트·GEO 점검기 (D-110) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
 | 비밀번호 | bcrypt | DEFAULT_COST |
 
@@ -75,8 +76,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    언어 전환은 세션 기반 GET /lang/{code}(헤더 전환기) — 규약·커버리지는 docs/I18N.md (D-093)
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
-  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf
-                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040)
+  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf/geo
+                   (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040).
+                   geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
@@ -119,7 +121,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
     page.rs        자유 페이지 보기 (/page/{slug})
     search.rs      통합검색 + 인기검색어 + 강조 (/search) — ILIKE는 pg_trgm GIN 인덱스로 가속 (D-083)
-    feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml) / robots.txt (D-041)
+    feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml) / robots.txt (D-041) / llms.txt (D-110)
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)
     poll.rs        설문 투표 (/poll/{id}/vote)
