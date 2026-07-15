@@ -1617,6 +1617,7 @@
   "cap.roles": "Group/permission management",
   "cap.api": "API integration management",
   "cap.studio": "Writing studio",
+  "cap.reservations": "Reservations & ticketing management",
   "promo.points": "Points",
   "promo.posts": "Posts",
   "promo.comments": "Comments",
