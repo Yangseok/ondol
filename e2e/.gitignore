@@ -4,3 +4,5 @@ test-results/
 playwright-report/
 blob-report/
 .last-run.json
+.portfolio/
+playwright-report-portfolio/

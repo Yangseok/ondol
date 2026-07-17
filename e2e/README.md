@@ -120,6 +120,37 @@ IMAP_HOST=mail.example.com IMAP_USER=cs IMAP_PASS='***' IMAP_MAILBOX=cs@example.
 > 활성화한다(실제 발송 없음 — 127.0.0.1:2525). 이미 떠 있는 서버를 재사용(reuseExistingServer)하는
 > 경우 SMTP가 없으면 mail.spec은 자동 skip된다.
 
+## 파생 포트폴리오 스위트 (portfolio/, D-111)
+
+파생 사이트 20벌(백엔드 10 × 트랙 A/B)의 **유형별 핵심 플로우**를 검증하는 별도 스위트.
+코어 스위트와 달리 서버 자동 기동이 없고, 오케스트레이션 스크립트가 20개 서버를 관리한다.
+
+```bash
+# 원샷: 전용 DB(ondol_<id>_e2e) 재생성 → 백엔드 10(3001~3010) + 프런트 10(next dev 3101~3111)
+#       기동 → 스위트 실행 → 전부 정리
+scripts/portfolio-e2e.sh test
+
+# 개발 중: 띄워 두고 반복 실행 (스펙은 런 간 멱등하게 작성돼 있다)
+scripts/portfolio-e2e.sh up
+cd e2e && npx playwright test -c portfolio.config.ts [--grep reserve]
+scripts/portfolio-e2e.sh down
+```
+
+```
+portfolio.config.ts      설정(외부 오케스트레이션 전제, 파일 간 병렬 workers:4)
+portfolio/_helpers.ts    포트 맵/loginContext/freshUserContext/apiToken/langSwitchTest
+portfolio/<유형>.spec.ts  유형별 1파일 — 트랙 A 핵심 플로우 + 트랙 B 렌더·언어 전환 + API 계약
+```
+
+커버리지(44 테스트): 유형별 시드 콘텐츠 렌더, 카테고리/거래유형/직군 칩 필터(?cat=),
+jobs 지원 플로우(가입→지원→중복 차단), reserve 3형태(숙박 예약→내 예약→취소 / 정원 신청→취소 /
+좌석맵), studio 공개 서재(게스트 열람, D-108 2단계), realestate 지도 계약(geo.json)과 Leaflet
+가격핀, 데모 OAuth 클라이언트 API 계약(board/reserve/book:read, D-112), 트랙 B 전 앱 언어
+전환(/lang/en → 303 + 쿠키 + `<html lang>`, D-111 §6).
+
+전제: `docker compose up -d`(ondol-pg), `fronts/`에 `pnpm install`, 포트 3001~3010·3101~3111 비어 있을 것.
+관리자 비밀번호는 스크립트가 `ADMIN_INITIAL_PASSWORD`로 고정(admin/admin123, `ADMIN_PW`로 변경 가능).
+
 ## 설계 메모
 
 - **자기정리(self-clean)**: 각 테스트는 고유 이름(`uniq()`)의 데이터를 만들고 끝에서 삭제해 dev DB 오염을 최소화한다.

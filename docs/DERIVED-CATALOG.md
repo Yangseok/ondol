@@ -205,8 +205,16 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
   authored UI 문구 전부 사전 경유(시드 콘텐츠·카테고리 값은 데이터라 유지 — 라벨만 번역). `<html lang>` 동기.
   라이브 검증: community(3언어 렌더·303+Set-Cookie·활성 스위처)·shop(en/ja)·reserve(ja 홈·en 숙박 달력)
 
+### 완료 (7차 — 우선순위 4: 20벌 E2E, 2026-07-17 검증 · D-115)
+
+- [x] **E2E(Playwright) 20벌**: `scripts/portfolio-e2e.sh`(전용 `ondol_<id>_e2e` DB 재생성 + 20서버
+  up/down/test) + `e2e/portfolio.config.ts` + 유형별 스펙 10벌 = **44 테스트**. 쓰기 플로우(jobs
+  가입→지원→중복 차단, reserve 숙박 예약→취소·정원 신청→취소) + `?cat=` 필터 4종 + API 계약
+  (데모 OAuth 3스코프·geo.json) + 트랙 B 10앱 언어 전환 계약. 원샷 `test` 모드 44/44(18s) +
+  띄워 둔 스택 3연속 그린(런 간 멱등). 상세: e2e/README.md §파생 포트폴리오 스위트
+
 ### 잔여 백로그 (우선순위 순 — 2026-07-17 확정)
-- [ ] **4순위 · E2E(Playwright)**·Lighthouse/a11y 점검 (기능 확장 후 20벌)
 - [ ] **5순위 · 디자인 심화 2차**: 실사진/일러스트 에셋, 트랙 A(Tera) 동일 수준 격상(§9-1 Tailwind CLI 결정)
 - [ ] **보류 · 결제**: PG 샌드박스 선택(§9-3)·외부 키 필요 — 사용자 결정 후
+- [ ] Lighthouse/a11y 점검 — 디자인 심화 2차와 함께 진행이 효율적(D-115에서 분리 유지)
 - [ ] reserve 등급별 가격(좌석 VIP/R/S 차등 — 별도 테이블 설계), 여행형 검색폼(목적지·날짜·인원) UI

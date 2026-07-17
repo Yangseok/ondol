@@ -1430,6 +1430,18 @@
 - **검증(라이브)**: jobs — `?cat=디자인` 트랙 A/B 모두 디자이너만·활성 칩, `/jobs/1` 200, **로그인 세션으로 지원→접수 배너→재지원 dup→DB 1행**(메시지 저장). realestate — geo.json 핀 6건, `?cat=매매` 양 트랙 매매만, 지도 컨테이너+핀 데이터 렌더. clippy(-D warnings)·api/reservations 테스트 통과. 트러블: 코어 목록 파라미터가 `category`가 아니라 `cat`(칩 링크 수정), jobs split_once clippy.
 - **대안**: 완전 독립 도메인 테이블(공고/매물 본체) — 게시판의 작성/권한/검색/알림 중복 구현이라 기각(파생 실서비스 승격 시 선택지로는 유효). react-leaflet — 의존 줄이려 leaflet 직접 사용. 카카오/네이버 지도 — 키 필요해 OSM 채택(파생에서 교체 지점 명확).
 
+## D-115: 파생 포트폴리오 20벌 E2E — 오케스트레이션 + 유형별 핵심 플로우 (D-067 확장, D-111 우선순위 4)
+
+- **날짜**: 2026-07-17
+- **배경**: 코어 E2E(D-067)는 레퍼런스 사이트(:3000) 1벌만 검증한다. 파생 포트폴리오는 서버 20개(백엔드 10 + Next 프런트 10)와 사이트별 DB가 필요해 Playwright webServer 자동 기동으로는 감당이 안 된다. 잔여 백로그 4순위.
+- **결정**: **오케스트레이션 스크립트 + 별도 스위트**로 분리한다.
+  - **`scripts/portfolio-e2e.sh`** (up/down/test/status): 전용 DB `ondol_<id>_e2e`를 매 up마다 **drop/create** → 멱등 시드가 재생성돼 결정적이면서 **사용자 데모 DB(ondol_<id>)는 불침**. 관리자 비밀번호는 `ADMIN_INITIAL_PASSWORD`(D-027)로 고정 주입(쓰기 플로우 로그인용). 백엔드는 데모와 같은 포트(3001~3010) — 프런트 폴백 base URL 재사용, 점유 시 명시적 실패. 프런트는 `next dev`(빌드 불요, 첫 컴파일은 스펙 타임아웃 60s로 흡수). pid/log는 `e2e/.portfolio/`(gitignore).
+  - **`e2e/portfolio.config.ts` + `portfolio/<유형>.spec.ts` ×10**: 유형별 1파일(트랙 A + 트랙 B). 사이트별 DB가 분리라 **파일 간 병렬(workers 4)** — 코어 스위트(공유 DB, workers 1)와 다른 지점.
+  - **커버리지(44 테스트)**: 유형별 시드 렌더·상세 진입, `?cat=` 칩 필터(community 말머리/forum 해결됨/jobs 직군/realestate 거래유형), **쓰기 플로우** — jobs 가입→지원→중복 차단(UNIQUE), reserve 숙박 예약→내 예약(기간 표기)→취소(D-113)·정원 신청→취소·좌석맵 진입, studio 게스트 공개 서재 열람(D-108 2단계), realestate `/re/geo.json` 계약 + **Leaflet 가격핀 실렌더**(트랙 B 클라이언트 컴포넌트), 데모 OAuth 클라이언트 **API 계약**(board/reserve/book:read 토큰 발급→조회, D-112), 트랙 B 10앱 공통 **언어 전환 계약**(`/lang/en` → 303+Set-Cookie+`<html lang>`, 공용 `langSwitchTest`).
+  - **런 간 멱등 원칙**: 스택을 띄워 둔 채 반복 실행해도 그린이어야 한다(개발 루프). 쓰기 플로우는 신규 가입 사용자로(jobs `freshUserContext` — 산술 캡차 자동 풀이), 잔존 행 대비 단언은 first()/개수 증감으로. 실측: 같은 스택 3연속 + 신선 DB 원샷(test 모드) 전부 44/44.
+- **검증**: `scripts/portfolio-e2e.sh test` 원샷 — DB 재생성→20서버 기동→44 passed(18.4s)→trap 정리까지 exit 0. 트러블: 트렌딩 사이드바·시드 좌석 예매로 인한 strict mode 중복(first()/행 필터로 해소), studio 절 링크가 접힌 `<details>` 안(장 펼침 선행).
+- **대안**: Playwright webServer 배열로 20개 관리 — cargo/next 혼합·DB 재생성 훅이 없어 스크립트 채택. 프런트 `next build+start` — 왕복 10분+라 dev 모드 채택(E2E 목적상 충분). Lighthouse/a11y 점검은 **미포함 백로그 유지**(디자인 2차와 함께가 효율적).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
