@@ -1400,6 +1400,7 @@
   ④ **부분 + 정책 결정**: `themes/community` 불필요 한국어 title 속성 제거. **테마 패키지의 데모 문구는 시드 데이터와 동일하게 파생 사이트 소관으로 결정**(국내향 데모 = ko, D-093 게이트는 코어 templates/·skins/·handlers/ 유지 — themes/로 확장하지 않음). 트랙 B 프런트 i18n 실배선(하드코딩 제거·스위처 기능화)은 심화 백로그로.
   ⑦ **심화 백로그(유지)**: 디자인 벤치마크 수준 심화·결제(PG 샌드박스)·E2E(Playwright)·`fronts/ui` 추출(Tailwind/shadcn)·reserve 여행/기간형·jobs/realestate 도메인 테이블·리스트 API 필드 확장(N+1 해소)·포트폴리오 랜딩.
   검증: `cargo clippy --workspace -D warnings` 통과, api 11·books 2·seo 10 테스트 통과, openapi/sitemap 라이브 확인.
+- **2차 잔여 처리 (2026-07-17, 커밋 후)**: ①**리스트 API 확장**: `/api/v1/boards/{slug}/posts` 응답에 category/likes/hit/summary 추가(추가 전용 — 기존 소비자 무영향) → blog·magazine·jobs·realestate 트랙 B의 **상세 N+1 제거**(summary/category 직사용), community(조회/추천 열·개념글 🔥)·forum(▲추천/조회·해결됨 ✓) 실데이터화. 라이브 검증(목록 API 필드·blog 발췌)·6프런트 빌드·clippy 통과. ②**포트폴리오 랜딩** `docs/PORTFOLIO.html`(20벌 링크·유형 색·실행법). ③**승격 체크리스트** DERIVED-SITES.md 명문화(저장소 분리·**데모 OAuth 자격 교체 필수**·시드 정리·.env 실값). ④**시드 언어 정책 종결**: 데모 시드는 ko 유지(테마 문구 정책과 동일 — 파생 소관). 남은 백로그는 DERIVED-CATALOG.md §10 — 전부 §9 결정(트랙A Tailwind/트랙B 배포·인증/PG 선택) 선행 필요한 심화 라운드.
 
 ## 미해결 과제 (결정 대기)
 

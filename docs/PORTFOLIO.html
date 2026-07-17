@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ondol 파생 사이트 포트폴리오 — 20벌 인덱스</title>
+<style>
+  :root{--ink:#1a1d24;--muted:#6a7080;--line:#e6e8ee;--bg:#f5f6f9;}
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;line-height:1.6}
+  .wrap{max-width:1080px;margin:0 auto;padding:36px 22px 60px}
+  h1{font-size:26px;letter-spacing:-.02em;margin:0 0 6px}
+  .sub{color:var(--muted);font-size:14px;margin:0 0 8px}
+  .how{font-size:13px;color:var(--muted);background:#fff;border:1px solid var(--line);
+    border-radius:10px;padding:12px 16px;margin:16px 0 24px}
+  .how code{background:#f0f1f5;border-radius:4px;padding:1px 6px;font-size:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;
+    border-top:4px solid var(--c)}
+  .name{font-weight:800;font-size:16px;letter-spacing:-.01em}
+  .name small{color:var(--muted);font-weight:500;font-family:ui-monospace,Menlo,monospace;font-size:11px;margin-left:6px}
+  .desc{font-size:13px;color:var(--muted);margin:4px 0 10px}
+  .links{display:flex;gap:8px;flex-wrap:wrap}
+  .links a{font-size:12.5px;border:1px solid var(--line);border-radius:20px;padding:5px 12px;
+    text-decoration:none;color:var(--ink)}
+  .links a.b{background:var(--c);border-color:var(--c);color:#fff}
+  .links a:hover{border-color:var(--c);color:var(--c)} .links a.b:hover{color:#fff;opacity:.85}
+  .ft{margin-top:28px;color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:14px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Ondol 파생 사이트 포트폴리오</h1>
+  <p class="sub">10 유형 × 2 렌더링(서버렌더 A + 헤드리스 B) = 20벌 · 하나의 뼈대(ondol-core), 코어 무수정 (D-111/D-112)</p>
+  <div class="how">
+    실행 — 트랙 A: <code>scripts/catalog.sh &lt;id&gt;</code> · 트랙 B: <code>cd fronts && pnpm --filter &lt;id&gt;-front dev</code>
+    (선행: <code>docker compose up -d</code>). 상세는 <code>docs/DERIVED-CATALOG.md</code> · 사이트별 <code>sites/&lt;id&gt;/docs/SITE.md</code>
+  </div>
+  <div class="grid">
+    <div class="card" style="--c:#2f49b0"><div class="name">커뮤니티<small>community</small></div>
+      <div class="desc">디시형 갤러리 — 고밀도 리스트·개념글(🔥)·추천/조회</div>
+      <div class="links"><a href="http://127.0.0.1:3001/board/gd">A 서버렌더 :3001</a><a class="b" href="http://127.0.0.1:3101/">B 헤드리스 :3101</a></div></div>
+    <div class="card" style="--c:#0e8a8f"><div class="name">포럼<small>forum</small></div>
+      <div class="desc">Discourse형 — 스레드 카드·아바타·해결됨(✓)</div>
+      <div class="links"><a href="http://127.0.0.1:3002/board/ask">A 서버렌더 :3002</a><a class="b" href="http://127.0.0.1:3102/">B 헤드리스 :3102</a></div></div>
+    <div class="card" style="--c:#c4622d"><div class="name">블로그<small>blog</small></div>
+      <div class="desc">에디토리얼 — 세리프·요약 발췌 아티클</div>
+      <div class="links"><a href="http://127.0.0.1:3003/board/log">A 서버렌더 :3003</a><a class="b" href="http://127.0.0.1:3103/">B 헤드리스 :3103</a></div></div>
+    <div class="card" style="--c:#e10a10"><div class="name">매거진<small>magazine</small></div>
+      <div class="desc">편집형 — 마스트헤드·커버 스토리·카드 그리드</div>
+      <div class="links"><a href="http://127.0.0.1:3004/board/feature">A 서버렌더 :3004</a><a class="b" href="http://127.0.0.1:3104/">B 헤드리스 :3104</a></div></div>
+    <div class="card" style="--c:#3f5bd8"><div class="name">위키<small>wiki</small></div>
+      <div class="desc">Notion형 docs — 좌측 문서 트리 + 본문</div>
+      <div class="links"><a href="http://127.0.0.1:3005/wiki">A 서버렌더 :3005</a><a class="b" href="http://127.0.0.1:3105/">B 헤드리스 :3105</a></div></div>
+    <div class="card" style="--c:#111417"><div class="name">쇼핑몰<small>shop</small></div>
+      <div class="desc">미니멀 커머스 — 상품 그리드·큰 이미지</div>
+      <div class="links"><a href="http://127.0.0.1:3006/shop">A 서버렌더 :3006</a><a class="b" href="http://127.0.0.1:3106/">B 헤드리스 :3106</a></div></div>
+    <div class="card" style="--c:#2557d6"><div class="name">구인구직<small>jobs</small></div>
+      <div class="desc">채용 보드 — 공고 카드(회사·지역·연봉)·직무 칩</div>
+      <div class="links"><a href="http://127.0.0.1:3007/board/jobs">A 서버렌더 :3007</a><a class="b" href="http://127.0.0.1:3107/">B 헤드리스 :3107</a></div></div>
+    <div class="card" style="--c:#f2683c"><div class="name">부동산<small>realestate</small></div>
+      <div class="desc">매물 보드 — 거래유형 배지·가격·면적/층</div>
+      <div class="links"><a href="http://127.0.0.1:3008/board/listings">A 서버렌더 :3008</a><a class="b" href="http://127.0.0.1:3108/">B 헤드리스 :3108</a></div></div>
+    <div class="card" style="--c:#0a6cff"><div class="name">예약·예매<small>reserve</small></div>
+      <div class="desc">공연 좌석 — 회차 카드·등급색 좌석맵·대기열/선점(D-104)</div>
+      <div class="links"><a href="http://127.0.0.1:3009/reserve">A 서버렌더 :3009</a><a class="b" href="http://127.0.0.1:3110/">B 헤드리스 :3110</a></div></div>
+    <div class="card" style="--c:#b5651d"><div class="name">AI 집필·출판<small>studio</small></div>
+      <div class="desc">몰입 리더 — 서가·목차·세리프 본문(발행 책 공개, D-108 2단계)</div>
+      <div class="links"><a href="http://127.0.0.1:3010/books">A 서버렌더 :3010</a><a class="b" href="http://127.0.0.1:3111/">B 헤드리스 :3111</a></div></div>
+  </div>
+  <p class="ft">두 트랙은 같은 백엔드·같은 디자인 토큰(색)을 공유합니다 — 트랙 B는 <code>/api/site</code> 토큰을 <code>:root</code>에 주입.
+  데모 OAuth 자격은 각 사이트 시드가 멱등 생성(DB 초기화에도 유지). 실서비스 승격 시 교체 필수.</p>
+</div>
+</body>
+</html>

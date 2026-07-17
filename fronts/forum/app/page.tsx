@@ -32,9 +32,11 @@ export default async function Home() {
             <span className="avatar">{p.author.slice(0, 1)}</span>
             <div className="tmain">
               <a className="ttitle" href={`/post/${p.id}`}>
+                {p.category === "해결됨" && <span className="solved">✓ </span>}
                 {p.title}
               </a>
               <div className="tmeta">
+                {p.category && p.category !== "해결됨" && <span className="cat">{p.category}</span>}
                 <span className="author">{p.author}</span>
                 <span className="dot">·</span>
                 <span className="date">{ymd(p.created_at)}</span>
@@ -47,7 +49,8 @@ export default async function Home() {
               </div>
             </div>
             <div className="tstat">
-              <span className="replies">#{p.id}</span>
+              <span className="replies">▲ {p.likes}</span>
+              <span className="views">{p.hit}</span>
             </div>
           </li>
         ))}

@@ -165,7 +165,17 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [x] 문서: ARCHITECTURE.md 디렉터리(sites×10·themes·fronts), README 파생 스타터 표, `sites/<id>/docs/SITE.md` ×10
 - [x] 테마 문구 정책: 테마 패키지 데모 문구는 시드와 동일하게 **파생 소관(ko)** — D-093 게이트는 코어(templates/·skins/·handlers/) 범위 유지. community 불필요 title 속성 제거(realestate "지도 보기(연동 예정)"는 정책상 유지)
 
-### 잔여 백로그 (심화 — 규모 있는 별도 라운드)
+### 완료 (2차 처리분, 2026-07-17 검증)
+
+- [x] **리스트 API 필드 확장 + N+1 해소**: `/api/v1/boards/{slug}/posts`에 category/likes/hit/summary 추가(코어) →
+  blog·magazine·jobs·realestate 프런트의 상세 N+1 제거(summary/category 직사용), community(조회/추천/카테고리 열)·forum(▲추천/조회·✓해결됨) 강화.
+  라이브 검증: 목록 API 확장 필드 응답 + blog 발췌 렌더 확인, 6프런트 빌드 통과
+- [x] **포트폴리오 랜딩**: `docs/PORTFOLIO.html` — 20벌 접속 링크·유형 색·실행 방법(정적, 로컬용)
+- [x] **승격 체크리스트 명문화**: DERIVED-SITES.md에 "인-레포 스타터 → 실서비스 승격"(데모 OAuth 교체 필수 포함)
+- [x] **시드 언어 정책 종결**: 시드/테마 데모 문구는 **국내향 데모 = ko 유지**(테마 문구 정책과 동일 — 파생 소관).
+  3언어 시드가 필요한 파생은 자체 시드로 교체
+
+### 잔여 백로그 (심화 — 규모 있는 별도 라운드, §9 결정 선행)
 
 - [ ] **디자인 심화**: 벤치마크(디시/NYT/Shopify/인터파크 등) 수준의 비주얼 — 이미지/썸네일·히어로·인터랙션 (현재: 토큰+레이아웃 수준)
 - [ ] **트랙 B 스택 정렬**: Tailwind + shadcn/ui + `fronts/ui` 디자인 시스템 추출 (+Turborepo) — §9-1 결정 포함
@@ -173,8 +183,4 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [ ] **결제**: shop/reserve PG 샌드박스(§9-3 결정) 플로우 검증. shop 트랙 B 장바구니/체크아웃
 - [ ] **reserve 예약 형태 확장**: ①여행형(검색폼→상품) ②숙박/기간형(캘린더 단일/기간) + 등급별 가격 모델
 - [ ] **jobs/realestate 도메인화**: 전용 테이블·동작하는 필터·지원(이력서) 플로우·지도 SDK (현재 게시판 MVP)
-- [ ] **리스트 API 필드 확장**: summary/likes/hit/category → 트랙 B N+1(상세 fetch) 해소
 - [ ] **E2E(Playwright)**·Lighthouse/a11y 점검 (20벌)
-- [ ] **포트폴리오 랜딩**: 20벌 링크·스크린샷 인덱스 페이지
-- [ ] **시드 3언어화** 여부 결정(현재 ko 단일 — §7)
-- [ ] 승격 체크리스트에 "데모 OAuth 자격 교체" 명문화(SITE.md 각 파일에 1줄 기재됨)

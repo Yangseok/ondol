@@ -136,6 +136,11 @@ pub async fn board_posts(
         author: String,
         created_at: DateTime<Utc>,
         comment_count: i64,
+        // 헤드리스 목록 확장 (D-112 후속): 프런트가 상세 N+1 없이 목록을 그리도록
+        category: String,
+        likes: i64,
+        hit: i64,
+        summary: String,
     }
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id=p.board_id
@@ -151,7 +156,8 @@ pub async fn board_posts(
     .map_err(db_500)?;
     let rows = sqlx::query_as::<_, Row>(
         "SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.created_at,
-                (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count
+                (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count,
+                p.category, p.likes, p.hit, p.summary
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
          WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
            AND ($3='' OR p.title ILIKE $4)

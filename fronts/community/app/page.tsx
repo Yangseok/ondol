@@ -36,18 +36,23 @@ export default async function Home() {
             <th>제목</th>
             <th className="who">작성자</th>
             <th className="date">날짜</th>
+            <th className="num">조회</th>
+            <th className="num">추천</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((p) => (
             <tr key={p.id}>
-              <td className="num">{p.id}</td>
+              <td className="num">{p.likes >= 10 ? "🔥" : p.id}</td>
               <td className="ti">
+                {p.category && <span className="cat">{p.category}</span>}
                 <a href={`/post/${p.id}`}>{p.title}</a>
                 {p.comment_count > 0 && <span className="cc">[{p.comment_count}]</span>}
               </td>
               <td className="who">{p.author}</td>
               <td className="date">{ymd(p.created_at)}</td>
+              <td className="num">{p.hit}</td>
+              <td className="num rec">{p.likes}</td>
             </tr>
           ))}
         </tbody>

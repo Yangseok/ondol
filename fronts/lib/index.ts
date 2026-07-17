@@ -21,6 +21,11 @@ export interface PostRow {
   author: string;
   comment_count: number;
   created_at: string;
+  // 목록 확장 필드 (D-112 후속) — 상세 N+1 없이 목록 렌더
+  category: string;
+  likes: number;
+  hit: number;
+  summary: string;
 }
 export interface PostList {
   data: PostRow[];

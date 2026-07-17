@@ -1,4 +1,4 @@
-import { getPosts, getPost } from "@/lib/api";
+import { getPosts } from "@/lib/api";
 
 export const revalidate = 60;
 
@@ -18,20 +18,14 @@ interface Item {
 export default async function Home() {
   let items: Item[];
   try {
-    const rows = (await getPosts("feature")).data;
-    // 리스트 API엔 요약이 없어 상세 본문 앞부분을 발췌로 쓴다(데모 규모라 N+1 허용).
-    items = await Promise.all(
-      rows.map(async (p) => {
-        let excerpt = "";
-        try {
-          const d = await getPost(p.id);
-          excerpt = d.data.content.replace(/\s+/g, " ").trim().slice(0, 120);
-        } catch {
-          /* 발췌 없으면 제목만 */
-        }
-        return { id: p.id, title: p.title, author: p.author, created_at: p.created_at, excerpt };
-      }),
-    );
+    // 목록 API가 summary를 제공(D-112 후속) — 상세 N+1 없이 발췌 렌더
+    items = (await getPosts("feature")).data.map((p) => ({
+      id: p.id,
+      title: p.title,
+      author: p.author,
+      created_at: p.created_at,
+      excerpt: p.summary.replace(/\s+/g, " ").trim().slice(0, 120),
+    }));
   } catch (e) {
     return (
       <div className="err">

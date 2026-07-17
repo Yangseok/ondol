@@ -1,24 +1,17 @@
-import { getPosts, getPost } from "@/lib/api";
+import { getPosts } from "@/lib/api";
 
 export const revalidate = 60;
 
 export default async function Home() {
-  let items: { id: number; title: string; meta: string }[];
+  let items: { id: number; title: string; meta: string; category: string }[];
   try {
-    const rows = (await getPosts("jobs")).data;
-    // 리스트 API엔 회사·연봉(summary)이 없어 상세 본문 첫 줄(= 메타)을 쓴다(데모 규모라 N+1).
-    items = await Promise.all(
-      rows.map(async (p) => {
-        let meta = "";
-        try {
-          const d = await getPost(p.id);
-          meta = d.data.content.split("\n")[0] ?? "";
-        } catch {
-          /* 메타 없으면 제목만 */
-        }
-        return { id: p.id, title: p.title, meta };
-      }),
-    );
+    // 목록 API가 summary(회사·지역·경력·연봉)와 category(직무)를 제공(D-112 후속) — N+1 제거
+    items = (await getPosts("jobs")).data.map((p) => ({
+      id: p.id,
+      title: p.title,
+      meta: p.summary,
+      category: p.category,
+    }));
   } catch (e) {
     return (
       <div className="err">
@@ -50,6 +43,7 @@ export default async function Home() {
                 <span className="position">{p.title}</span>
                 {p.meta && <span className="meta">{p.meta}</span>}
               </span>
+              {p.category && <span className="chip on">{p.category}</span>}
               <span className="apply">지원 →</span>
             </a>
           </li>

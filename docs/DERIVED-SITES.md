@@ -43,6 +43,17 @@ cargo run   # 첫 기동 시 스키마 생성 + admin 비밀번호 콘솔 출력
 - **의존성**: axum/sea_orm 등은 `ondol_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
 - **코어를 고치고 싶다면**: 그것은 뼈대가 일반화가 덜 된 신호다. 뼈대 저장소에서 설정/확장 지점으로 구현하고 태그를 발행한 뒤 머지로 받는다.
 
+### 인-레포 스타터 → 실서비스 승격 체크리스트 (D-111)
+
+포트폴리오 스타터(`sites/<id>` + `themes/<id>` + `fronts/<id>`)를 실서비스로 승격할 때:
+
+1. **저장소 분리**: 위 1장 절차대로 clone → `sites/<id>`·`themes/<id>`·`fronts/<id>`만 남기고 정리
+2. **데모 OAuth 자격 교체(필수)**: 시드의 고정 `<id>-headless` client_id/secret은 데모 전용 —
+   시드 코드에서 제거하고 `/developer`에서 실제 클라이언트 발급, 프런트 `.env.local`로 주입
+3. **시드 데이터 정리**: 데모 글/상품/좌석 시드를 제거하거나 실데이터로 교체 (시드 플래그 `seeded_*` 확인)
+4. `.env` 실값: DB/포트/SITE_URL/`ADMIN_INITIAL_PASSWORD` 미설정(랜덤)/`SESSION_SECURE=1`/TRUSTED_PROXIES
+5. `docs/SITE.md`에 기반 뼈대 버전 기록 (기존 규약)
+
 ## 3. 뼈대 개선 받아오기 (업스트림 머지)
 
 ```bash

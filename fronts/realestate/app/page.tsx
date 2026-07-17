@@ -1,4 +1,4 @@
-import { getPosts, getPost } from "@/lib/api";
+import { getPosts } from "@/lib/api";
 
 export const revalidate = 60;
 
@@ -13,27 +13,11 @@ interface Listing {
 export default async function Home() {
   let items: Listing[];
   try {
-    const rows = (await getPosts("listings")).data;
-    // 리스트 API엔 거래유형·가격이 없어 상세 본문(1줄=거래유형+가격, 2줄=면적/층/지역)을 쓴다(N+1).
-    items = await Promise.all(
-      rows.map(async (p) => {
-        let deal = "";
-        let price = "";
-        let detail = "";
-        try {
-          const d = await getPost(p.id);
-          const lines = d.data.content.split("\n");
-          const [dealPrice = "", det = ""] = lines;
-          const sp = dealPrice.indexOf(" ");
-          deal = sp > 0 ? dealPrice.slice(0, sp) : dealPrice;
-          price = sp > 0 ? dealPrice.slice(sp + 1) : "";
-          detail = det;
-        } catch {
-          /* 없으면 제목만 */
-        }
-        return { id: p.id, title: p.title, deal, price, detail };
-      }),
-    );
+    // 목록 API가 category(거래유형)·summary("가격 · 면적 · 층 · 지역")를 제공(D-112 후속) — N+1 제거
+    items = (await getPosts("listings")).data.map((p) => {
+      const [price = "", ...rest] = p.summary.split(" · ");
+      return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · ") };
+    });
   } catch (e) {
     return (
       <div className="err">
