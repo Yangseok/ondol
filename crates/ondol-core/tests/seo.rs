@@ -93,11 +93,10 @@ async fn sitemap_includes_content() {
     assert!(xml.contains(&format!("/post/{id}")), "게시물 URL 포함");
     assert!(xml.contains(&format!("/shop/item/{pid}")), "상품 URL 포함");
     assert!(xml.contains("<lastmod>"), "게시물 lastmod");
-    // 공개 섹션 인덱스 (D-110) — 비공개인 /books(D-108 1단계)는 제외
-    for path in ["/faq</loc>", "/shop</loc>", "/wiki</loc>", "/reserve</loc>"] {
+    // 공개 섹션 인덱스 (D-110) — /books는 D-108 2단계(발행 책 공개 리더, D-112)로 포함됨
+    for path in ["/faq</loc>", "/shop</loc>", "/wiki</loc>", "/reserve</loc>", "/books</loc>"] {
         assert!(xml.contains(path), "공개 섹션 인덱스 포함: {path}");
     }
-    assert!(!xml.contains("/books</loc>"), "비공개 서재는 미포함");
 }
 
 /// 홈: WebSite(+사이트링크 검색창) / Organization 구조화 데이터.

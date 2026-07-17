@@ -70,3 +70,41 @@ async fn reader_flow_and_access_isolation() {
     assert!(!html.contains("리더QA"), "남의 책은 서재에 안 보임");
     assert_eq!(app.cget(&other.client, &format!("/books/{pid}")).await.status(), 404);
 }
+
+/// 공개 리더 (D-108 2단계, D-112): 발행(published)된 책은 비로그인 방문자도
+/// 서가·표지·절 본문을 볼 수 있다. (미발행 책의 404 격리는 위 테스트가 검증)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn published_book_is_public_to_guests() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let title = format!("공개책{}", common::uniq());
+    let pid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_projects(title, status) VALUES($1, 'published') RETURNING id",
+    )
+    .bind(&title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let sid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count)
+         VALUES($1, 1, 0, 'section', '첫 절', '누구나 읽는 본문입니다.', 12) RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let guest = new_client();
+    // 서가: 발행 책이 보인다
+    let html = guest.get(format!("{}/books", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains(&title), "비로그인 서가에 발행 책 노출");
+    // 표지: 200 + 읽기 가능 절 링크
+    let res = guest.get(format!("{}/books/{pid}", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 200, "발행 책 표지는 공개");
+    let html = res.text().await.unwrap();
+    assert!(html.contains(&format!("/books/{pid}/{sid}")), "절 링크 노출");
+    // 본문: 200 + 내용
+    let res = guest.get(format!("{}/books/{pid}/{sid}", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 200, "발행 책 절은 공개");
+    assert!(res.text().await.unwrap().contains("누구나 읽는 본문"), "본문 렌더");
+}

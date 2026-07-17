@@ -493,3 +493,167 @@ async fn webhook_create_and_event_enqueues_delivery() {
         .bind(app_id).fetch_one(&app.pool).await.unwrap();
     assert!(cnt >= 1, "이벤트가 웹훅 전송 대기로 적재됨");
 }
+
+/// 헤드리스 읽기 확장 (D-112): reserve:read·book:read 스코프로 회차/좌석·서가/목차/본문을 읽고,
+/// 토큰 스코프 밖 엔드포인트는 403이어야 한다. 책은 발행(published)된 것만 노출(리더와 동일 조건).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reserve_and_books_read_endpoints() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // ── 픽스처: 지정석 회차(좌석 2, 그중 1 예매됨) + 발행 책(본문 1절) + 미발행 책 ──
+    let slot_title = format!("공연{}", uniq());
+    let slot_id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO reservation_slots(title, venue, open_at, price)
+         VALUES($1, '테스트홀', now() - interval '1 hour', 1000) RETURNING id",
+    )
+    .bind(&slot_title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("INSERT INTO reservation_seats(slot_id, seat_no) VALUES($1,'A-1'),($1,'A-2')")
+        .bind(slot_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO bookings(slot_id, seat_no, qty, user_id, status, booking_no)
+         VALUES($1,'A-1',1,$2,'confirmed',$3)",
+    )
+    .bind(slot_id)
+    .bind(uid)
+    .bind(format!("T-{}", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let book_title = format!("공개책{}", uniq());
+    let book_id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_projects(title, status) VALUES($1, 'published') RETURNING id",
+    )
+    .bind(&book_title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let node_id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count)
+         VALUES($1, 1, 0, 'section', '공개절', '공개 본문입니다.', 8) RETURNING id",
+    )
+    .bind(book_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let draft_title = format!("초안책{}", uniq());
+    let draft_id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_projects(title, status) VALUES($1, 'planning') RETURNING id",
+    )
+    .bind(&draft_title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let (cid, secret) = make_client(&app, "reserve:read book:read").await;
+    let tok = token(&app, &cid, &secret, "reserve:read book:read").await;
+    let c = new_client();
+    let auth = format!("Bearer {tok}");
+
+    // 1) 회차 목록 — 상태/잔여 포함 (list_slots 재사용)
+    let body = c
+        .get(format!("{}/api/v1/reserve/events", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(body.status(), 200);
+    let j: Value = ondol_core::serde_json::from_str(&body.text().await.unwrap()).unwrap();
+    let ev = j["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["title"] == slot_title.as_str())
+        .expect("시드한 회차가 목록에 보여야 함");
+    assert_eq!(ev["state"], "open");
+    assert_eq!(ev["total"], 2);
+    assert_eq!(ev["remaining"], 1, "예매 1건이 잔여에 반영");
+
+    // 2) 좌석 가용성 — 확정 예매만 booked=true
+    let j: Value = ondol_core::serde_json::from_str(
+        &c.get(format!("{}/api/v1/reserve/events/{slot_id}/seats", app.base))
+            .header("Authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let seats = j["data"].as_array().unwrap();
+    let seat = |no: &str| seats.iter().find(|s| s["seat_no"] == no).unwrap();
+    assert_eq!(seat("A-1")["booked"], true);
+    assert_eq!(seat("A-2")["booked"], false);
+
+    // 3) 서가 — 발행 책만 (미발행은 미노출)
+    let body = c
+        .get(format!("{}/api/v1/books", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(body.contains(&book_title), "발행 책은 서가에 보임");
+    assert!(!body.contains(&draft_title), "미발행 책은 서가에 안 보임");
+
+    // 4) 표지(노드 트리) + 절 본문
+    let j: Value = ondol_core::serde_json::from_str(
+        &c.get(format!("{}/api/v1/books/{book_id}", app.base))
+            .header("Authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(j["data"]["title"], book_title.as_str());
+    assert!(
+        j["nodes"].as_array().unwrap().iter().any(|n| n["id"] == node_id && n["has_content"] == true),
+        "본문 있는 절이 트리에 표시"
+    );
+    let j: Value = ondol_core::serde_json::from_str(
+        &c.get(format!("{}/api/v1/books/{book_id}/nodes/{node_id}", app.base))
+            .header("Authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(j["data"]["content"], "공개 본문입니다.");
+
+    // 5) 미발행 책 표지/노드는 404
+    let res = c
+        .get(format!("{}/api/v1/books/{draft_id}", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "미발행 책은 404");
+
+    // 6) 스코프 격리 — 이 토큰(reserve/book)으로 게시판 읽기는 403
+    let res = c
+        .get(format!("{}/api/v1/boards", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "board:read 없는 토큰은 게시판 접근 불가");
+}

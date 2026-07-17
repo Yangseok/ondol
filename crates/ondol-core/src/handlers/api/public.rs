@@ -649,6 +649,8 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         "wiki:read": "Wiki pages/search",
         "shop:read": "Products/categories",
         "search:read": "Unified search",
+        "reserve:read": "Reservation events / seat availability",
+        "book:read": "Published books (shelf/TOC/section)",
         "board:write": "Create posts/comments (approval required)",
         "shop:order": "Create/read orders (approval required)"
     });
@@ -684,7 +686,8 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
 **스코프(scope)** 는 토큰이 할 수 있는 일의 범위(권한)입니다. 앱을 만들 때 필요한 스코프를 요청하고, \
 발급된 토큰은 그 스코프만큼만 동작합니다. 엔드포인트마다 **필요 스코프**가 표시되며, 없으면 `403 forbidden_scope`가 납니다.\n\n\
 - `board:read` 게시판/글/댓글 조회\n- `wiki:read` 위키 문서/검색\n- `shop:read` 상품/카테고리 조회\n\
-- `search:read` 통합검색\n- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\n\
+- `search:read` 통합검색\n- `reserve:read` 예약 회차/좌석 가용성 조회 (D-112)\n- `book:read` 발행된 책 서가/목차/본문 조회 (D-112)\n\
+- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\n\
 ## 토큰 발급 (앱 토큰 · 읽기)\n\n\
 ```\ncurl -X POST {site}/api/oauth/token \\\n  -d grant_type=client_credentials \\\n  \
 -d client_id=발급ID -d client_secret=발급SECRET \\\n  -d \"scope=board:read shop:read\"\n```\n\n\
@@ -792,9 +795,181 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "tags": ["Read"], "summary": "Unified search", "description": "Response is { posts, wiki }.",
                 "security": [{ "oauth2": ["search:read"] }],
                 "parameters": [ p("q","query","string",true,"Search query") ], "responses": r_get
+            }},
+            "/reserve/events": { "get": {
+                "tags": ["Read"], "summary": "List reservation events",
+                "description": "Active events with state (open/upcoming/soldout/closed), remaining/total. (D-112)",
+                "security": [{ "oauth2": ["reserve:read"] }], "responses": r_get
+            }},
+            "/reserve/events/{id}/seats": { "get": {
+                "tags": ["Read"], "summary": "Seat availability",
+                "description": "Seats with confirmed-booking flags. Transient holds are not exposed.",
+                "security": [{ "oauth2": ["reserve:read"] }],
+                "parameters": [ p("id","path","integer",true,"Event (slot) ID") ], "responses": r_get
+            }},
+            "/books": { "get": {
+                "tags": ["Read"], "summary": "Published books shelf",
+                "security": [{ "oauth2": ["book:read"] }], "responses": r_get
+            }},
+            "/books/{id}": { "get": {
+                "tags": ["Read"], "summary": "Book cover + node tree (part/chapter/section)",
+                "security": [{ "oauth2": ["book:read"] }],
+                "parameters": [ p("id","path","integer",true,"Book ID") ], "responses": r_get
+            }},
+            "/books/{id}/nodes/{node}": { "get": {
+                "tags": ["Read"], "summary": "Section content",
+                "security": [{ "oauth2": ["book:read"] }],
+                "parameters": [ p("id","path","integer",true,"Book ID"), p("node","path","integer",true,"Node ID") ],
+                "responses": r_get
             }}
         }
     });
     Json(spec).into_response()
+}
+
+// ─────────────────────────────────────────────────────────────
+// 헤드리스 읽기 API — reserve·books (D-112). 기존 도메인/애플리케이션 로직 재사용.
+// ─────────────────────────────────────────────────────────────
+
+/// GET /api/v1/reserve/events — 활성 회차 목록(상태/잔여/총계).
+/// 애플리케이션 계층 `reserve_booking::list_slots` 를 그대로 재사용(서버 렌더 목록과 동일 소스).
+pub async fn reserve_events(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+) -> ApiResult {
+    require_scope(&auth, "reserve:read")?;
+    let cards = crate::application::reserve_booking::list_slots(&state)
+        .await
+        .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to list events."))?;
+    Ok(Json(json!({ "data": cards })).into_response())
+}
+
+/// GET /api/v1/reserve/events/{id}/seats — 좌석 목록 + 예매여부(공개 가용성).
+/// 확정 예매(bookings.status='confirmed')만 booked=true. 세션/Redis 홀드는 공개 API에서 제외.
+pub async fn reserve_seats(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    require_scope(&auth, "reserve:read")?;
+    #[derive(Serialize, sqlx::FromRow)]
+    struct S {
+        seat_no: String,
+        booked: bool,
+    }
+    let rows = sqlx::query_as::<_, S>(
+        "SELECT s.seat_no,
+                EXISTS(SELECT 1 FROM bookings b
+                       WHERE b.slot_id = s.slot_id AND b.seat_no = s.seat_no AND b.status='confirmed') AS booked
+         FROM reservation_seats s WHERE s.slot_id = $1 ORDER BY s.seat_no",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows })).into_response())
+}
+
+/// GET /api/v1/books — 공개 서가(읽을 수 있는 절 수 포함). books.rs `shelf` 쿼리 재사용.
+pub async fn books_shelf(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+) -> ApiResult {
+    require_scope(&auth, "book:read")?;
+    #[derive(Serialize, sqlx::FromRow)]
+    struct B {
+        id: i64,
+        title: String,
+        genre: String,
+        logline: String,
+        readable: i64,
+        total: i64,
+    }
+    // 공개 조건은 리더(D-108 2단계)와 동일 — 발행(published)된 책만 노출한다.
+    let rows = sqlx::query_as::<_, B>(
+        "SELECT p.id, p.title, p.genre, p.logline,
+             (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section' AND n.content<>'') AS readable,
+             (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section') AS total
+         FROM book_projects p WHERE p.status = 'published' ORDER BY p.id DESC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": rows })).into_response())
+}
+
+/// GET /api/v1/books/{id} — 표지 + 노드 트리(권/장/절).
+pub async fn book_detail(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    require_scope(&auth, "book:read")?;
+    #[derive(Serialize, sqlx::FromRow)]
+    struct P {
+        id: i64,
+        title: String,
+        genre: String,
+        logline: String,
+    }
+    // 발행된 책만 (리더와 동일 공개 조건, D-108 2단계)
+    let proj = sqlx::query_as::<_, P>(
+        "SELECT id, title, genre, logline FROM book_projects WHERE id=$1 AND status='published'",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let Some(proj) = proj else {
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Book not found."));
+    };
+    #[derive(Serialize, sqlx::FromRow)]
+    struct N {
+        id: i64,
+        kind: String,
+        title: String,
+        depth: i64,
+        has_content: bool,
+    }
+    let nodes = sqlx::query_as::<_, N>(
+        "SELECT id, kind, title, depth, (content <> '') AS has_content
+         FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?;
+    Ok(Json(json!({ "data": proj, "nodes": nodes })).into_response())
+}
+
+/// GET /api/v1/books/{id}/nodes/{node} — 절 본문.
+pub async fn book_node(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path((id, node)): Path<(i64, i64)>,
+) -> ApiResult {
+    require_scope(&auth, "book:read")?;
+    #[derive(Serialize, sqlx::FromRow)]
+    struct C {
+        id: i64,
+        title: String,
+        kind: String,
+        content: String,
+    }
+    // 발행된 책의 노드만 (리더와 동일 공개 조건, D-108 2단계)
+    let row = sqlx::query_as::<_, C>(
+        "SELECT n.id, n.title, n.kind, n.content FROM book_nodes n
+         JOIN book_projects p ON p.id = n.project_id
+         WHERE n.id=$1 AND n.project_id=$2 AND p.status='published'",
+    )
+    .bind(node)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    match row {
+        Some(c) => Ok(Json(json!({ "data": c })).into_response()),
+        None => Err(err_json(StatusCode::NOT_FOUND, "not_found", "Node not found.")),
+    }
 }
 

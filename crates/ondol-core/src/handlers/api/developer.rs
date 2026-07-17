@@ -11,7 +11,8 @@ use crate::AppState;
 use crate::handlers::{page_context, render};
 use super::*;
 
-const READ_SCOPES: [&str; 4] = ["board:read", "wiki:read", "shop:read", "search:read"];
+const READ_SCOPES: [&str; 6] =
+    ["board:read", "wiki:read", "shop:read", "search:read", "reserve:read", "book:read"];
 const WRITE_SCOPES: [&str; 2] = ["board:write", "shop:order"];
 const MAX_APPS_PER_USER: i64 = 10;
 

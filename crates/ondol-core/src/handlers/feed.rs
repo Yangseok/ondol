@@ -81,10 +81,19 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     for (slug,) in &pages {
         urls.push(format!("<url><loc>{site}/page/{slug}</loc></url>"));
     }
-    // 공개 섹션 인덱스 (D-110): FAQ·상점·위키·예약 목록. /books(서재)는 D-108 1단계가
-    // 작가/관리자 전용(비공개)이라 제외 — 2단계(대중 공개) 도입 시 공개 책과 함께 추가.
-    for path in ["/faq", "/shop", "/wiki", "/reserve"] {
+    // 공개 섹션 인덱스 (D-110): FAQ·상점·위키·예약·서재.
+    // /books는 D-108 2단계(발행 책 공개 리더, D-112)로 대중 공개되어 포함한다.
+    for path in ["/faq", "/shop", "/wiki", "/reserve", "/books"] {
         urls.push(format!("<url><loc>{site}{path}</loc></url>"));
+    }
+    // 공개(발행) 책 표지 (D-108 2단계/D-112) — 초안(planning 등)은 제외
+    let books: Vec<(i64,)> = sqlx::query_as(
+        "SELECT id FROM book_projects WHERE status = 'published' ORDER BY id DESC LIMIT 500",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    for (id,) in &books {
+        urls.push(format!("<url><loc>{site}/books/{id}</loc></url>"));
     }
     // 게시물 — lastmod(수정 또는 작성일)
     let posts: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(

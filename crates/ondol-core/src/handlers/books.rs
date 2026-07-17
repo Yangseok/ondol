@@ -48,7 +48,7 @@ pub async fn shelf(State(state): State<AppState>, session: Session) -> Result<Re
                      (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section' AND n.content<>'') AS readable,
                      (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section') AS total
                    FROM book_projects p
-                   WHERE $1 OR p.created_by = $2
+                   WHERE $1 OR p.created_by = $2 OR p.status = 'published'
                    ORDER BY p.id DESC"#,
             )
             .bind(u.is_admin)
@@ -56,7 +56,19 @@ pub async fn shelf(State(state): State<AppState>, session: Session) -> Result<Re
             .fetch_all(&state.pool)
             .await?
         }
-        None => Vec::new(),
+        // 공개 리더 (D-108 2단계, D-112): 비로그인 방문자에게도 발행된 책은 보인다.
+        None => {
+            sqlx::query_as(
+                r#"SELECT p.id, p.title, p.genre, p.logline,
+                     (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section' AND n.content<>'') AS readable,
+                     (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section') AS total
+                   FROM book_projects p
+                   WHERE p.status = 'published'
+                   ORDER BY p.id DESC"#,
+            )
+            .fetch_all(&state.pool)
+            .await?
+        }
     };
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("books", &books);
@@ -161,23 +173,36 @@ pub async fn cover(
     Path(id): Path<i64>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let project: Option<(i64, String, String, String, String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, title, genre, kind, logline, created_by FROM book_projects WHERE id=$1",
+    #[derive(sqlx::FromRow)]
+    struct CoverProject {
+        id: i64,
+        title: String,
+        genre: String,
+        kind: String,
+        logline: String,
+        created_by: Option<i64>,
+        status: String,
+    }
+    let project: Option<CoverProject> = sqlx::query_as(
+        "SELECT id, title, genre, kind, logline, created_by, status FROM book_projects WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((pid, title, genre, kind, logline, created_by)) = project else {
+    let Some(CoverProject { id: pid, title, genre, kind, logline, created_by, status }) = project
+    else {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     };
     let author = is_author(created_by, &user);
+    // 공개 리더 (D-108 2단계, D-112): 발행된 책은 비작가도 읽을 수 있다.
+    let can_read = author || status == "published";
     let flat = flat_sections(&state, pid).await?;
     let readable = crate::book::readable_sections(
         &flat.iter().map(|s| (s.id, s.has_body)).collect::<Vec<_>>(),
-        author,
+        can_read,
     );
-    // 1단계: 볼 수 있는 절이 하나도 없는 비작가에겐 책의 존재도 숨긴다(2단계 공개 전).
-    if !author {
+    // 볼 수 있는 절이 없으면(미발행·비작가) 책의 존재도 숨긴다.
+    if !can_read {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     }
     let readable_set: std::collections::HashSet<i64> = readable.iter().copied().collect();
@@ -236,19 +261,21 @@ pub async fn section(
     Path((id, nid)): Path<(i64, i64)>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let project: Option<(String, Option<i64>)> =
-        sqlx::query_as("SELECT title, created_by FROM book_projects WHERE id=$1")
+    let project: Option<(String, Option<i64>, String)> =
+        sqlx::query_as("SELECT title, created_by, status FROM book_projects WHERE id=$1")
             .bind(id)
             .fetch_optional(&state.pool)
             .await?;
-    let Some((book_title, created_by)) = project else {
+    let Some((book_title, created_by, status)) = project else {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     };
     let author = is_author(created_by, &user);
+    // 공개 리더 (D-108 2단계, D-112): 발행된 책은 비작가도 읽을 수 있다.
+    let can_read = author || status == "published";
     let flat = flat_sections(&state, id).await?;
     let readable = crate::book::readable_sections(
         &flat.iter().map(|s| (s.id, s.has_body)).collect::<Vec<_>>(),
-        author,
+        can_read,
     );
     let Some(pos) = readable.iter().position(|sid| *sid == nid) else {
         // 볼 수 없는 절(미작성·권한 없음) — 비작가에겐 404, 작가는 표지로.
