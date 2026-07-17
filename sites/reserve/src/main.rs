@@ -89,6 +89,44 @@ async fn seed_reserve(db: &DatabaseConnection) -> anyhow::Result<()> {
         }
     }
 
+    // 기간형(숙박, D-113) 데모 — kind='stay' 회차가 없을 때만 (기존 DB에도 보강)
+    let has_stay = db
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT 1 FROM reservation_slots WHERE kind='stay' LIMIT 1".to_string(),
+        ))
+        .await?
+        .is_some();
+    if !has_stay {
+        db.execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "INSERT INTO reservation_slots(title, description, venue, starts_at, open_at, price, capacity, kind, is_active)
+             VALUES('바다뷰 스테이 — 성산', '창문 가득 일출봉이 보이는 독채 스테이. 1박 기준 가격입니다.',
+                    '제주 성산읍', NULL, now() - interval '1 day', 120000, 3, 'stay', TRUE)"
+                .to_string(),
+        ))
+        .await?;
+    }
+
+    // 여행/정원형 데모 — 좌석 없는 수량 예약(하나투어형 상품 카드) 회차가 없을 때만
+    let has_tour = db
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT 1 FROM reservation_slots WHERE kind='event' AND capacity IS NOT NULL LIMIT 1".to_string(),
+        ))
+        .await?
+        .is_some();
+    if !has_tour {
+        db.execute(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "INSERT INTO reservation_slots(title, description, venue, starts_at, open_at, price, capacity, kind, is_active)
+             VALUES('제주 미식 버스투어 (1일)', '해녀의 부엌부터 동문시장까지, 가이드와 함께하는 하루.',
+                    '제주 출발', now() + interval '14 days', now() - interval '1 day', 59000, 20, 'event', TRUE)"
+                .to_string(),
+        ))
+        .await?;
+    }
+
     // 첫 시드에서만 트랙 A 테마 활성.
     let seeded = db
         .query_one(Statement::from_string(

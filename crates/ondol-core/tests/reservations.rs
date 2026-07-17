@@ -246,3 +246,83 @@ async fn redis_store_honors_same_contract() {
     assert_eq!(store.decr_stock(slot, 3).await.unwrap(), StockOutcome::SoldOut);
     assert_eq!(store.restore_stock(slot, 100, 5).await.unwrap(), 5);
 }
+
+/// 기간형(숙박) 예약 (D-113) — 반개구간 재고·백투백·만실·취소 복원 전 흐름.
+/// 회차는 SQL로 직접 시드(관리자 UI는 stay 미지원 — 파생 시드/D-113 후속 소관).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stay_flow_overlap_capacity_and_cancel() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let title = format!("스테이 {}", uniq());
+    // 객실 1개짜리 숙박 회차 — 겹침이 곧 만실이라 규칙 검증이 또렷하다
+    let slot: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO reservation_slots(title, venue, open_at, price, capacity, kind)
+         VALUES($1, '성산', now() - interval '1 hour', 100000, 1, 'stay') RETURNING id",
+    )
+    .bind(&title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let alice = app.register().await;
+    let bob = app.register().await;
+
+    // 진입: stay 페이지(체크인/아웃 폼 + 60일 현황)
+    let page = alice.client.get(format!("{}/reserve/{slot}", app.base)).send().await.unwrap();
+    assert_eq!(page.status(), 200);
+    let html = page.text().await.unwrap();
+    assert!(html.contains(r#"name="check_in""#), "체크인 입력 노출");
+
+    // 내일부터 2박 예약 성공
+    let today = ondol_core::application::reserve_booking::today_kst();
+    let d = |off: i64| (today + ondol_core::chrono::Duration::days(off)).to_string();
+    let r = app
+        .post_form(&alice.client, &format!("/reserve/{slot}/stay"), "/profile",
+            &[("check_in", d(1).as_str()), ("check_out", d(3).as_str())])
+        .await;
+    assert_eq!(r.status(), 303);
+    assert!(r.headers()["location"].to_str().unwrap().contains("done=1"), "예약 확정 리다이렉트");
+
+    // 겹치는 기간(2일차~4일차)은 만실 거부
+    let r = app
+        .post_form(&bob.client, &format!("/reserve/{slot}/stay"), "/profile",
+            &[("check_in", d(2).as_str()), ("check_out", d(4).as_str())])
+        .await;
+    assert!(r.headers()["location"].to_str().unwrap().contains("rsv.err_full"), "겹침 = 만실");
+
+    // 백투백(체크아웃 날 체크인)은 허용
+    let r = app
+        .post_form(&bob.client, &format!("/reserve/{slot}/stay"), "/profile",
+            &[("check_in", d(3).as_str()), ("check_out", d(4).as_str())])
+        .await;
+    assert!(r.headers()["location"].to_str().unwrap().contains("done=1"), "백투백 체크인 허용");
+
+    // 날짜 역전은 검증 거부
+    let r = app
+        .post_form(&bob.client, &format!("/reserve/{slot}/stay"), "/profile",
+            &[("check_in", d(6).as_str()), ("check_out", d(5).as_str())])
+        .await;
+    assert!(r.headers()["location"].to_str().unwrap().contains("rsv.err_baddates"), "역전 날짜 거부");
+
+    // alice 취소 → 같은 기간이 다시 열린다 (overlap에서 즉시 제외)
+    let (bid,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT id FROM bookings WHERE slot_id=$1 AND status='confirmed' AND check_in=$2",
+    )
+    .bind(slot)
+    .bind(today + ondol_core::chrono::Duration::days(1))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let r = app
+        .post_form(&alice.client, &format!("/reserve/booking/{bid}/cancel"), "/profile", &[])
+        .await;
+    assert_eq!(r.status(), 303);
+    let r = app
+        .post_form(&bob.client, &format!("/reserve/{slot}/stay"), "/profile",
+            &[("check_in", d(1).as_str()), ("check_out", d(2).as_str())])
+        .await;
+    assert!(r.headers()["location"].to_str().unwrap().contains("done=1"), "취소된 기간 재판매");
+
+    // 내 예매 목록에 날짜 표기
+    let html = app.cget_text(&bob.client, "/reserve/my").await;
+    assert!(html.contains(&d(3)), "숙박 예약은 체크인~아웃 날짜로 표기");
+}

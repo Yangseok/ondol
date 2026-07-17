@@ -1850,5 +1850,14 @@
   "geo.ai_service": "サービス",
   "geo.ai_none": "検出された記録なし",
   "post.summary_hint": "（任意 — 検索・AI引用に使われる一行要約）",
-  "post.summary_badge": "要約"
+  "post.summary_badge": "要約",
+  "rsv.check_in": "チェックイン",
+  "rsv.check_out": "チェックアウト",
+  "rsv.per_night_suffix": "/泊",
+  "rsv.rooms_today": "本日の空室",
+  "rsv.max_nights_note": "最大{n}泊まで予約できます。",
+  "rsv.availability_heading": "予約状況（60日）",
+  "rsv.err_baddates": "日付をご確認ください。チェックアウトはチェックインの翌日以降です。",
+  "rsv.err_toolong": "予約可能な最大泊数を超えています。",
+  "rsv.err_full": "選択した期間は満室です。別の日付をお選びください。"
 }

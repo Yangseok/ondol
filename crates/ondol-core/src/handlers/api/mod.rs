@@ -293,6 +293,7 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         // 헤드리스 읽기 확장 — reserve·books (D-112)
         .route("/api/v1/reserve/events", get(reserve_events))
         .route("/api/v1/reserve/events/{id}/seats", get(reserve_seats))
+        .route("/api/v1/reserve/events/{id}/days", get(reserve_days))
         .route("/api/v1/books", get(books_shelf))
         .route("/api/v1/books/{id}", get(book_detail))
         .route("/api/v1/books/{id}/nodes/{node}", get(book_node))

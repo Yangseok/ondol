@@ -30,8 +30,10 @@ export default async function Home() {
 
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
         {events.map((ev) => {
+          const stay = ev.kind === "stay";
           const soldout = ev.state === "soldout" || ev.remaining <= 0;
           const ratio = ev.total > 0 ? ev.remaining / ev.total : 0;
+          const icon = stay ? "🏨" : ev.capacity != null ? "🚌" : "🎻";
           return (
             <a
               key={ev.id}
@@ -39,20 +41,22 @@ export default async function Home() {
               className="group overflow-hidden rounded-card border border-line bg-paper shadow-card transition-all hover:-translate-y-1 hover:shadow-lift"
             >
               <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-[#0a2a6b] to-primary text-5xl">
-                🎻
+                {icon}
               </div>
               <div className="p-4">
                 <div className="text-[17px] font-extrabold tracking-tight">{ev.title}</div>
                 <div className="mt-0.5 text-[13px] text-muted">
                   {fmt(ev.starts_at)}
-                  {ev.venue && ` · ${ev.venue}`}
+                  {ev.venue && `${ev.starts_at ? " · " : ""}${ev.venue}`}
                 </div>
                 <div className="mt-3 flex items-center gap-2">
                   <Badge variant={soldout ? "muted" : "soft"}>
-                    {soldout ? "매진" : "예매가능"}
+                    {stay ? "숙박" : soldout ? "매진" : "예매가능"}
                   </Badge>
                   <span className="text-xs text-muted [font-variant-numeric:tabular-nums]">
-                    잔여 {ev.remaining}/{ev.total} · {won(ev.price)}원~
+                    {stay
+                      ? `빈 객실 ${ev.remaining}/${ev.total} · ${won(ev.price)}원/박`
+                      : `잔여 ${ev.remaining}/${ev.total} · ${won(ev.price)}원~`}
                   </span>
                 </div>
                 {/* 잔여율 바 */}

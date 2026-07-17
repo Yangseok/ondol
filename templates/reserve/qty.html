@@ -8,6 +8,7 @@
   {% if slot.price > 0 %} · {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
 </p>
 {% if slot.description %}<p>{{ slot.description }}</p>{% endif %}
+{% if err_msg %}<p class="error">{{ err_msg }}</p>{% endif %}
 
 <div style="max-width:480px">
   <h3>{{ t(key="rsv.remaining_label", lang=lang) }}</h3>

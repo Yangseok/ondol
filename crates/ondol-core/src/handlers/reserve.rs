@@ -30,11 +30,23 @@ pub async fn list(State(state): State<AppState>, session: Session) -> Result<Res
 }
 
 /// 예매 진입 — 대기열 게이트를 거쳐 대기실/좌석맵/수량 화면으로 분기.
+#[derive(Deserialize)]
+pub struct EnterQuery {
+    /// 예약 실패 리다이렉트의 i18n 키 (rsv.err_*만 수용 — 임의 키 번역 차단)
+    pub err: Option<String>,
+    /// 기간형 날짜 프리필 (트랙 B 달력 → 서버 flow 핸드오프, D-113)
+    #[serde(rename = "in")]
+    pub check_in: Option<chrono::NaiveDate>,
+    #[serde(rename = "out")]
+    pub check_out: Option<chrono::NaiveDate>,
+}
+
 pub async fn enter(
     State(state): State<AppState>,
     session: Session,
     guard::Member(user): guard::Member,
     Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<EnterQuery>,
 ) -> Result<Response> {
     let Some(slot) = app::slot(&state, id).await? else {
         return Ok(Redirect::to("/reserve").into_response());
@@ -44,11 +56,31 @@ pub async fn enter(
     }
     let mut ctx = page_context(&state, &session, &Some(user.clone())).await?;
     ctx.insert("slot", &slot);
+    // 예약 실패 후 재표시 안내 (qty/stay 공용) — rsv.err_* 키만 번역해 노출
+    if let Some(err) = q.err.as_deref().filter(|e| e.starts_with("rsv.err_")) {
+        let lang = ui_lang(&state, &session).await;
+        ctx.insert("err_msg", &translate(&lang, err));
+    }
     if app::gate(&state, &slot, user.id).await? == app::Gate::Wait {
         let pos = app::queue_status(&state, &slot, user.id).await?;
         ctx.insert("pos", &pos);
         ctx.insert("admit_per_sec", &state.config.reserve_admit_per_sec);
         return Ok(render(&state, "reserve/wait.html", &ctx)?.into_response());
+    }
+    if slot.is_stay() {
+        // 기간형(숙박, D-113): 체크인/체크아웃 선택 + 이달 점유 달력
+        let today = app::today_kst();
+        let until = today + chrono::Duration::days(60);
+        let days = app::stay_days(&state, slot.id, today, until).await?;
+        let (rooms_today, total) = app::availability(&state, &slot).await?;
+        ctx.insert("days", &days);
+        ctx.insert("today", &today);
+        ctx.insert("prefill_in", &q.check_in.unwrap_or(today));
+        ctx.insert("prefill_out", &q.check_out);
+        ctx.insert("rooms_today", &rooms_today);
+        ctx.insert("total_rooms", &total);
+        ctx.insert("max_nights_str", &app::MAX_STAY_NIGHTS.to_string());
+        return Ok(render(&state, "reserve/stay.html", &ctx)?.into_response());
     }
     if slot.is_seated() {
         let seats = app::seat_map(&state, &slot, user.id).await?;
@@ -222,6 +254,39 @@ pub async fn book_qty(
                 app::QtyError::Closed => "rsv.err_closed",
                 app::QtyError::BadQty => "rsv.err_badqty",
                 app::QtyError::SoldOut => "rsv.err_soldout",
+            };
+            Ok(Redirect::to(&format!("/reserve/{id}?err={key}")))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StayForm {
+    pub check_in: chrono::NaiveDate,
+    pub check_out: chrono::NaiveDate,
+    /// CSRF 미들웨어가 소비하는 필드 — 역직렬화만 하고 사용하지 않는다
+    #[allow(dead_code)]
+    pub csrf_token: Option<String>,
+}
+
+/// 기간형(숙박) 예약 확정 (D-113) — 검증/재고는 application::book_stay가 담당.
+pub async fn book_stay(
+    State(state): State<AppState>,
+    guard::Member(user): guard::Member,
+    Path(id): Path<i64>,
+    axum::Form(form): axum::Form<StayForm>,
+) -> Result<Redirect> {
+    let Some(slot) = app::slot(&state, id).await? else {
+        return Ok(Redirect::to("/reserve"));
+    };
+    match app::book_stay(&state, &slot, form.check_in, form.check_out, user.id).await? {
+        Ok(_no) => Ok(Redirect::to("/reserve/my?done=1")),
+        Err(e) => {
+            let key = match e {
+                crate::domain::reservation::StayError::BadRange => "rsv.err_baddates",
+                crate::domain::reservation::StayError::Past => "rsv.err_baddates",
+                crate::domain::reservation::StayError::TooLong => "rsv.err_toolong",
+                crate::domain::reservation::StayError::Full => "rsv.err_full",
             };
             Ok(Redirect::to(&format!("/reserve/{id}?err={key}")))
         }
@@ -421,6 +486,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/reserve/{id}/release", post(release))
         .route("/reserve/{id}/checkout", post(checkout))
         .route("/reserve/{id}/book", post(book_qty))
+        .route("/reserve/{id}/stay", post(book_stay))
         .route("/reserve/booking/{id}/cancel", post(cancel))
         .route("/admin/reservations", get(admin_page).post(admin_create))
         .route("/admin/reservations/{id}/toggle", post(admin_toggle))

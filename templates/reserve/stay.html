@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ slot.title }}{% endblock title %}
+{% block content %}
+<h1>{{ slot.title }}</h1>
+<p class="muted">
+  {% if slot.venue %}{{ slot.venue }} · {% endif %}
+  {% if slot.price > 0 %}{{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{{ t(key="rsv.per_night_suffix", lang=lang) }}{% endif %}
+  · {{ t(key="rsv.rooms_today", lang=lang) }} {{ rooms_today }}/{{ total_rooms }}
+</p>
+{% if slot.description %}<p>{{ slot.description }}</p>{% endif %}
+{% if err_msg %}<p class="error">{{ err_msg }}</p>{% endif %}
+
+<div style="max-width:560px">
+  <form method="post" action="/reserve/{{ slot.id }}/stay">
+    {% include "partials/csrf.html" %}
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">
+      <label>
+        {{ t(key="rsv.check_in", lang=lang) }}
+        <input type="date" name="check_in" required min="{{ today }}" value="{{ prefill_in }}">
+      </label>
+      <label>
+        {{ t(key="rsv.check_out", lang=lang) }}
+        <input type="date" name="check_out" required min="{{ today }}"{% if prefill_out %} value="{{ prefill_out }}"{% endif %}>
+      </label>
+    </div>
+    <p class="muted" style="font-size:12px">{{ t(key="rsv.max_nights_note", lang=lang) | replace(from="{n}", to=max_nights_str) }}</p>
+    <p><button type="submit" class="btn btn-primary">{{ t(key="rsv.book_btn", lang=lang) }}</button></p>
+  </form>
+
+  {# 60일 점유 미리보기 — 만실 날짜를 시각적으로 #}
+  <h3 style="margin-top:18px">{{ t(key="rsv.availability_heading", lang=lang) }}</h3>
+  <div style="display:grid;grid-template-columns:repeat(10,1fr);gap:4px">
+    {% for d in days %}
+    <div title="{{ d.day }} · {{ d.booked }}/{{ total_rooms }}"
+         style="aspect-ratio:1;border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;
+                {% if d.booked >= total_rooms %}background:#e5e7eb;color:#9ca3af{% else %}background:#e8f0fe;color:#345{% endif %}">
+      {{ d.dnum }}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="muted" style="font-size:12px;margin-top:6px">
+    <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#e8f0fe"></span> {{ t(key="rsv.legend_free", lang=lang) }}
+    <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#e5e7eb;margin-left:10px"></span> {{ t(key="rsv.badge_soldout", lang=lang) }}
+  </p>
+</div>
+{% endblock content %}

@@ -1850,5 +1850,14 @@
   "geo.ai_service": "Service",
   "geo.ai_none": "Nothing detected",
   "post.summary_hint": "(optional — one-line summary used for search & AI citation)",
-  "post.summary_badge": "TL;DR"
+  "post.summary_badge": "TL;DR",
+  "rsv.check_in": "Check-in",
+  "rsv.check_out": "Check-out",
+  "rsv.per_night_suffix": "/night",
+  "rsv.rooms_today": "Rooms available today",
+  "rsv.max_nights_note": "You can book up to {n} nights.",
+  "rsv.availability_heading": "Availability (60 days)",
+  "rsv.err_baddates": "Please check your dates. Check-out must be after check-in.",
+  "rsv.err_toolong": "The stay exceeds the maximum number of nights.",
+  "rsv.err_full": "The selected dates are fully booked. Please pick other dates."
 }

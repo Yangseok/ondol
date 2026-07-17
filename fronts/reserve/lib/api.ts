@@ -13,7 +13,8 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getEvents = () => cms.getEvents();
 export const getSeats = (id: string | number) => cms.getSeats(id);
+export const getDays = (id: string | number, from?: string, to?: string) => cms.getDays(id, from, to);
 export const tokensToCss = _tokensToCss;
 export const bookingUrl = () => process.env.BOOKING_URL || "http://127.0.0.1:3009";
 
-export type { SiteData, ReserveEvent, EventList, SeatRow, SeatList } from "@ondol/front-lib";
+export type { SiteData, ReserveEvent, EventList, SeatRow, SeatList, StayDay, StayDays } from "@ondol/front-lib";

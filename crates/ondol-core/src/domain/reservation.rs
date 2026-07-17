@@ -110,6 +110,63 @@ impl QueuePos {
     }
 }
 
+// ─────────────────────────────────────────────────────────────
+// 기간형(숙박) 예약 (D-113) — 체크인/체크아웃 반개구간 [in, out) 규칙.
+// 재고는 "겹치는 confirmed 예약 수 < 객실 수(capacity)" — 날짜별 테이블 없이
+// overlap 카운트로 판정한다(원자성은 slot별 advisory lock이 담당).
+// ─────────────────────────────────────────────────────────────
+
+use chrono::NaiveDate;
+
+/// 기간 예약 검증 실패 사유 — 핸들러가 i18n 키로 매핑한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StayError {
+    /// 체크아웃이 체크인 이후가 아님 (out <= in)
+    BadRange,
+    /// 지난 날짜 체크인
+    Past,
+    /// 최대 박수 초과
+    TooLong,
+    /// 선택 기간에 빈 객실 없음
+    Full,
+}
+
+/// 기간 검증 — 통과 시 박수(nights)를 돌려준다.
+/// 체크인은 오늘부터, 체크아웃은 체크인 다음 날부터, 박수는 max_nights 이하.
+pub fn validate_stay(
+    check_in: NaiveDate,
+    check_out: NaiveDate,
+    today: NaiveDate,
+    max_nights: i64,
+) -> Result<i64, StayError> {
+    if check_in < today {
+        return Err(StayError::Past);
+    }
+    let nights = (check_out - check_in).num_days();
+    if nights < 1 {
+        return Err(StayError::BadRange);
+    }
+    if nights > max_nights {
+        return Err(StayError::TooLong);
+    }
+    Ok(nights)
+}
+
+/// 반개구간 [in, out) 겹침 판정 — 체크아웃 날 새 체크인은 겹치지 않는다(백투백 허용).
+pub fn ranges_overlap(
+    a_in: NaiveDate,
+    a_out: NaiveDate,
+    b_in: NaiveDate,
+    b_out: NaiveDate,
+) -> bool {
+    a_in < b_out && b_in < a_out
+}
+
+/// 기간 재고 판정 — 겹치는 확정 예약 수가 객실 수 미만이면 예약 가능.
+pub fn stay_has_room(capacity: i64, overlapping: i64) -> bool {
+    overlapping < capacity
+}
+
 /// 예매번호 생성 규칙 — RSV-YYYYMMDD-{6자리 대문자}. 유일성은 DB UNIQUE가 보증하고
 /// 여기선 형식만 책임진다(주문번호 D-035와 동형).
 pub fn booking_no(now: DateTime<Utc>, entropy: &str) -> String {
@@ -186,6 +243,48 @@ mod tests {
         assert_eq!(p.eta_secs(50), Some(3), "101명/50명·초 = 3초(올림)");
         assert_eq!(QueuePos { ahead: 0, total: 1 }.eta_secs(50), Some(0), "다음 입장");
         assert_eq!(p.eta_secs(0), None, "입장률 0이면 산정 불가");
+    }
+
+    // ── 기간형(숙박) 규칙 (D-113) ──
+
+    fn d(day: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 8, day).unwrap()
+    }
+
+    #[test]
+    fn stay_validation_boundaries() {
+        // 정상: 1박·오늘 체크인 가능, 박수 계산
+        assert_eq!(validate_stay(d(10), d(11), d(10), 30), Ok(1), "오늘 체크인 1박");
+        assert_eq!(validate_stay(d(10), d(13), d(1), 30), Ok(3));
+        // 역전/동일 날짜 = BadRange
+        assert_eq!(validate_stay(d(10), d(10), d(1), 30), Err(StayError::BadRange));
+        assert_eq!(validate_stay(d(10), d(9), d(1), 30), Err(StayError::BadRange));
+        // 지난 날짜 체크인 = Past (Past가 BadRange보다 먼저 판정)
+        assert_eq!(validate_stay(d(9), d(8), d(10), 30), Err(StayError::Past));
+        // 최대 박수 초과
+        assert_eq!(validate_stay(d(1), d(31), d(1), 30), Ok(30), "정확히 상한은 허용");
+        assert_eq!(validate_stay(d(1), d(31), d(1), 29), Err(StayError::TooLong));
+    }
+
+    #[test]
+    fn stay_overlap_is_half_open() {
+        // 반개구간: 겹침
+        assert!(ranges_overlap(d(10), d(13), d(12), d(15)));
+        assert!(ranges_overlap(d(10), d(13), d(9), d(11)));
+        assert!(ranges_overlap(d(10), d(13), d(10), d(13)), "동일 구간");
+        assert!(ranges_overlap(d(10), d(13), d(11), d(12)), "포함 구간");
+        // 백투백: 체크아웃 날 새 체크인은 겹치지 않음
+        assert!(!ranges_overlap(d(10), d(13), d(13), d(15)), "13일 체크아웃+13일 체크인 OK");
+        assert!(!ranges_overlap(d(13), d(15), d(10), d(13)));
+        assert!(!ranges_overlap(d(10), d(11), d(12), d(13)), "떨어진 구간");
+    }
+
+    #[test]
+    fn stay_room_capacity_is_strict() {
+        assert!(stay_has_room(3, 0));
+        assert!(stay_has_room(3, 2));
+        assert!(!stay_has_room(3, 3), "객실 수만큼 겹치면 만실");
+        assert!(!stay_has_room(0, 0), "객실 0 = 판매 불가");
     }
 
     #[test]

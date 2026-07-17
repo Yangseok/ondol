@@ -1403,6 +1403,21 @@
 - **2차 잔여 처리 (2026-07-17, 커밋 후)**: ①**리스트 API 확장**: `/api/v1/boards/{slug}/posts` 응답에 category/likes/hit/summary 추가(추가 전용 — 기존 소비자 무영향) → blog·magazine·jobs·realestate 트랙 B의 **상세 N+1 제거**(summary/category 직사용), community(조회/추천 열·개념글 🔥)·forum(▲추천/조회·해결됨 ✓) 실데이터화. 라이브 검증(목록 API 필드·blog 발췌)·6프런트 빌드·clippy 통과. ②**포트폴리오 랜딩** `docs/PORTFOLIO.html`(20벌 링크·유형 색·실행법). ③**승격 체크리스트** DERIVED-SITES.md 명문화(저장소 분리·**데모 OAuth 자격 교체 필수**·시드 정리·.env 실값). ④**시드 언어 정책 종결**: 데모 시드는 ko 유지(테마 문구 정책과 동일 — 파생 소관). 남은 백로그는 DERIVED-CATALOG.md §10 — 전부 §9 결정(트랙A Tailwind/트랙B 배포·인증/PG 선택) 선행 필요한 심화 라운드.
 - **3차 — 디자인 라운드 (2026-07-17, 사용자 확정: "디자인 심화 + Tailwind/shadcn 전환")**: ①**`fronts/ui` 디자인 시스템 신설** — Tailwind 3 공유 프리셋(색을 CSS 변수로 매핑해 **백엔드 `/api/site` 토큰이 Tailwind 유틸리티를 그대로 구동**, 두 트랙 색 동기 유지) + shadcn 방식(cva/clsx/tailwind-merge) 컴포넌트(Badge/Button/Card/SiteHeader/LangBadges/ErrorNote). ②**10 프런트 전부 Tailwind 전환 + 비주얼 심화 1차** — 스티키 블러 헤더, shop 히어로, community 통계 배너+실시간 개념글 사이드레일, reserve 잔여율 바+등급색 좌석맵, studio 읽기 진행바, 그라디언트 플레이스홀더 아트(커버/상품/매물/로고), hover 리프트·트랜지션, tabular-nums. Turborepo는 보류(빌드 파이프라인 수요 낮음 — 필요 시 추가). ③검증: 10 프런트 `pnpm build` 전부 통과, community(:3101)·shop(:3106)·reserve(:3110)·studio(:3111) 라이브 실데이터 렌더 확인. 트러블: fronts/ui에 react 타입 미해석(HTMLAttributes 붕괴) → ui devDeps에 react/@types/react 추가로 해소. 잔여: 실사진 에셋(2차), 트랙 A 동일 격상(§9-1).
 
+## D-113: 기간형(숙박) 예약 — 예약·예매 3형태 완성 (D-104 확장, D-111 우선순위 1)
+
+- **날짜**: 2026-07-17
+- **배경**: 파생 포트폴리오 기획에서 사용자가 명시한 예약 3형태(①여행/정원형 ②숙박 기간형 ③공연 좌석형) 중 **기간형이 코어에 없었다**(D-104는 좌석형+정원형). 잔여 백로그 우선순위 1로 확정(사용자: "우선순위 정해서 진행").
+- **결정**: 코어에 기간형 예약을 추가한다 — **반개구간 [check_in, check_out) + overlap 카운트 재고**(날짜별 재고 테이블 없이 단순·정확), 경합은 **slot별 pg_advisory_xact_lock 직렬화**(숙박은 초단위 경합이 드물어 Redis 선점 불요 — D-104 보완, 단일 PG 전제 D-024).
+  - **도메인(TDD 먼저)**: `validate_stay`(오늘부터·1박 이상·최대 30박) / `ranges_overlap`(반개구간 — 체크아웃 날 새 체크인 허용 = 백투백) / `stay_has_room`. 단위 3종(경계 포함).
+  - **스키마(0009)**: `reservation_slots.kind`('event'|'stay') + `bookings.check_in/check_out` + 부분 인덱스.
+  - **애플리케이션**: `Slot.kind/is_stay()`, `book_stay`(검증→락→overlap 카운트→INSERT), `stay_days`(일자별 점유 — 달력용), availability는 stay면 **오늘 빈 객실** 기준. 취소는 overlap에서 즉시 제외(카운터 복원 없음 — stay 가드 추가). `today_kst()`는 고정 +9h(D-006 표시 시간대 정합).
+  - **트랙 A**: `enter()`가 stay면 `reserve/stay.html`(체크인/아웃 date 입력 + 60일 점유 그리드 + `?in/out` 프리필) — `POST /reserve/{id}/stay`. **겸사 스왈로 수정**: qty/stay 실패 리다이렉트(?err=rsv.err_*)가 조용히 사라지던 것을 enter가 번역해 표시(qty.html에도 반영). i18n 9키×3언어(파리티 통과).
+  - **공개 API(D-112 확장)**: `GET /api/v1/reserve/events/{id}/days?from&to`(≤92일, reserve:read) + openapi 반영. events 응답에 kind 자동 포함(SlotCard flatten).
+  - **트랙 B**: 달력 range 선택을 **쿼리 파라미터만으로**(JS 없이 — `?in=날짜` 1클릭 → 체크아웃 클릭 시 서버 flow `/reserve/{id}?in&out` 핸드오프). 이벤트 카드 3종 분기(🏨숙박 ·원/박·빈 객실 / 🚌정원형 잔여바 / 🎻좌석맵).
+  - **시드**: sites/reserve에 stay(객실 3, 12만/박)·정원형 투어(20석) 보강(kind별 멱등 가드 — 기존 DB에도 추가됨).
+- **검증**: 도메인 단위 3(경계) + 통합 `stay_flow_overlap_capacity_and_cancel`(진입 200·예약 확정·**겹침 만실 거부·백투백 허용·역전 거부·취소 후 재판매**·내 예매 날짜 표기). 라이브: 시드 3종, events kind, days API, 트랙 B 달력 선택→핸드오프 링크·투어·좌석맵. clippy/api/i18n 통과.
+- **대안**: 날짜별 재고 테이블(reservation_days) — 조회는 빠르나 쓰기 정합 관리가 늘어 overlap 카운트 채택(수백 객실 규모까지 충분, 인덱스 있음). Redis 선점 재사용 — 숙박 경합 특성상 과설계. 등급별 가격(좌석 VIP/R/S 차등)은 **미구현 백로그**(D-111 §10) — 별도 gradeprice 테이블 설계 필요.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

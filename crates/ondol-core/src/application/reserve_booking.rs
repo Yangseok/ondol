@@ -27,15 +27,29 @@ pub struct Slot {
     pub price: i64,
     pub queue_enabled: bool,
     pub is_active: bool,
+    /// 'event'(공연/정원형) | 'stay'(기간형 숙박 — capacity=객실 수, D-113)
+    pub kind: String,
 }
 
 impl Slot {
     pub fn is_seated(&self) -> bool {
         self.capacity.is_none()
     }
+    /// 기간형(숙박) 회차 — 날짜 범위로 예약하고 가격은 1박 기준 (D-113)
+    pub fn is_stay(&self) -> bool {
+        self.kind == "stay"
+    }
     pub fn status(&self, now: DateTime<Utc>) -> dom::SaleStatus {
         dom::sale_status(now, self.open_at, self.close_at, self.is_active)
     }
+}
+
+/// 기간형 최대 박수 (D-113) — 파생 사이트가 조정하려면 이 상수를 바꾼다.
+pub const MAX_STAY_NIGHTS: i64 = 30;
+
+/// KST 기준 오늘 날짜 — 체크인 "오늘부터" 판정용 (D-006: 표시 시간대와 일치, 고정 +9h).
+pub fn today_kst() -> chrono::NaiveDate {
+    (Utc::now() + chrono::Duration::hours(9)).date_naive()
 }
 
 /// 목록 표시용 — 잔여/판매 집계를 곁들인 회차.
@@ -81,6 +95,22 @@ pub async fn list_slots(state: &AppState) -> Result<Vec<SlotCard>> {
 
 /// (잔여, 총량) — 지정석형은 좌석 수 대비 확정 예매 수, 정원형은 capacity 대비 확정 수량 합.
 pub async fn availability(state: &AppState, slot: &Slot) -> Result<(i64, i64)> {
+    // 기간형(숙박, D-113): "잔여"는 누적 판매가 아니라 **오늘 밤 빈 객실 수**.
+    // (기간 재고는 날짜마다 다르므로 목록 카드에는 오늘 기준을 보여준다)
+    if slot.is_stay() {
+        let cap = slot.capacity.unwrap_or(0);
+        let today = today_kst();
+        let (occupied,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM bookings
+             WHERE slot_id = $1 AND status = 'confirmed'
+               AND check_in <= $2 AND $2 < check_out",
+        )
+        .bind(slot.id)
+        .bind(today)
+        .fetch_one(&state.pool)
+        .await?;
+        return Ok(((cap - occupied).max(0), cap));
+    }
     if let Some(cap) = slot.capacity {
         let (sold,): (i64,) = sqlx::query_as(
             "SELECT COALESCE(SUM(qty), 0)::BIGINT FROM bookings
@@ -336,6 +366,9 @@ pub async fn book_qty(
     let Some(capacity) = slot.capacity else {
         return Ok(Err(QtyError::BadQty)); // 지정석 슬롯에 수량 신청
     };
+    if slot.is_stay() {
+        return Ok(Err(QtyError::BadQty)); // 기간형(D-113)은 book_stay로만
+    }
     if slot.status(Utc::now()) != dom::SaleStatus::Open {
         return Ok(Err(QtyError::Closed));
     }
@@ -370,6 +403,92 @@ pub async fn book_qty(
     Ok(Ok(no))
 }
 
+/// 기간형(숙박) 예약 (D-113) — 반개구간 [check_in, check_out), 재고는 overlap 카운트.
+/// 동시 예약 경합은 slot별 advisory xact lock으로 직렬화한다(단일 PG 전제 — D-024 정신,
+/// 좌석형의 Redis 선점과 달리 숙박은 초단위 경합이 드물어 DB 잠금으로 충분).
+pub async fn book_stay(
+    state: &AppState,
+    slot: &Slot,
+    check_in: chrono::NaiveDate,
+    check_out: chrono::NaiveDate,
+    user_id: i64,
+) -> Result<std::result::Result<String, dom::StayError>> {
+    let Some(capacity) = slot.capacity else {
+        return Ok(Err(dom::StayError::BadRange)); // stay 슬롯은 capacity=객실 수가 필수
+    };
+    if !slot.is_stay() || slot.status(Utc::now()) != dom::SaleStatus::Open {
+        return Ok(Err(dom::StayError::Full)); // 비판매 창구 — 폼에서 진입 불가하나 방어
+    }
+    if let Err(e) = dom::validate_stay(check_in, check_out, today_kst(), MAX_STAY_NIGHTS) {
+        return Ok(Err(e));
+    }
+
+    let mut tx = state.pool.begin().await?;
+    // slot 단위 직렬화 — 같은 기간을 두 요청이 동시에 통과해 정원을 넘는 것을 차단
+    sqlx::query("SELECT pg_advisory_xact_lock(4113, $1)")
+        .bind(slot.id as i32)
+        .execute(&mut *tx)
+        .await?;
+    let (overlapping,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM bookings
+         WHERE slot_id = $1 AND status = 'confirmed'
+           AND check_in < $3 AND $2 < check_out",
+    )
+    .bind(slot.id)
+    .bind(check_in)
+    .bind(check_out)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !dom::stay_has_room(capacity, overlapping) {
+        return Ok(Err(dom::StayError::Full)); // tx drop = rollback (락 해제)
+    }
+    let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
+    sqlx::query(
+        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, check_in, check_out)
+         VALUES ($1, NULL, 1, $2, $3, $4, $5)",
+    )
+    .bind(slot.id)
+    .bind(user_id)
+    .bind(&no)
+    .bind(check_in)
+    .bind(check_out)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    notify(state, user_id, &format!("nt.rsv_confirmed\u{1f}{}", slot.title)).await;
+    Ok(Ok(no))
+}
+
+/// 일자별 점유 현황 (D-113) — 달력 표시용. [from, to] 각 날짜의 confirmed 점유 수.
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct StayDay {
+    pub day: chrono::NaiveDate,
+    /// 달력 셀 표기용 일(1~31) — 템플릿에서 date 필터 없이 쓰도록 SQL에서 뽑는다
+    pub dnum: i32,
+    pub booked: i64,
+}
+
+pub async fn stay_days(
+    state: &AppState,
+    slot_id: i64,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<StayDay>> {
+    Ok(sqlx::query_as(
+        "SELECT d::date AS day, EXTRACT(DAY FROM d)::int AS dnum,
+                (SELECT COUNT(*) FROM bookings b
+                 WHERE b.slot_id = $1 AND b.status = 'confirmed'
+                   AND b.check_in <= d::date AND d::date < b.check_out) AS booked
+         FROM generate_series($2::date, $3::date, interval '1 day') d
+         ORDER BY 1",
+    )
+    .bind(slot_id)
+    .bind(from)
+    .bind(to)
+    .fetch_all(&state.pool)
+    .await?)
+}
+
 /// 내 예매 목록 행.
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct MyBooking {
@@ -383,12 +502,15 @@ pub struct MyBooking {
     pub price: i64,
     pub status: String,
     pub created_at: DateTime<Utc>,
+    /// 기간형(숙박)일 때만 값이 있다 (D-113)
+    pub check_in: Option<chrono::NaiveDate>,
+    pub check_out: Option<chrono::NaiveDate>,
 }
 
 pub async fn my_bookings(state: &AppState, user_id: i64) -> Result<Vec<MyBooking>> {
     Ok(sqlx::query_as(
         "SELECT b.id, b.booking_no, b.slot_id, s.title, s.starts_at, b.seat_no, b.qty,
-                s.price, b.status, b.created_at
+                s.price, b.status, b.created_at, b.check_in, b.check_out
          FROM bookings b JOIN reservation_slots s ON s.id = b.slot_id
          WHERE b.user_id = $1 ORDER BY b.id DESC",
     )
@@ -413,14 +535,15 @@ pub async fn cancel(state: &AppState, booking_id: i64, user_id: i64) -> Result<b
         return Ok(false);
     };
     if seat_no.is_none() {
-        // 정원형: 카운터가 시드돼 있으면 복원 (시드 전이면 availability가 이미 반영)
-        let cap: Option<(Option<i64>,)> =
-            sqlx::query_as("SELECT capacity FROM reservation_slots WHERE id = $1")
+        // 정원형: 카운터가 시드돼 있으면 복원 (시드 전이면 availability가 이미 반영).
+        // 기간형(stay, D-113)은 카운터를 쓰지 않으므로 제외 — 취소 즉시 overlap에서 빠진다.
+        let cap: Option<(Option<i64>, String)> =
+            sqlx::query_as("SELECT capacity, kind FROM reservation_slots WHERE id = $1")
                 .bind(slot_id)
                 .fetch_optional(&state.pool)
                 .await?;
-        if let Some((Some(capacity),)) = cap {
-            if state.reserve.remaining(slot_id).await?.is_some() {
+        if let Some((Some(capacity), kind)) = cap {
+            if kind != "stay" && state.reserve.remaining(slot_id).await?.is_some() {
                 state.reserve.restore_stock(slot_id, qty, capacity).await?;
             }
         }

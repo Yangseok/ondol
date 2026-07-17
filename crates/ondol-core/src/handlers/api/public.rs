@@ -813,6 +813,15 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "security": [{ "oauth2": ["reserve:read"] }],
                 "parameters": [ p("id","path","integer",true,"Event (slot) ID") ], "responses": r_get
             }},
+            "/reserve/events/{id}/days": { "get": {
+                "tags": ["Read"], "summary": "Per-day occupancy (stay events)",
+                "description": "Daily confirmed occupancy for calendar UIs. Range <= 92 days. (D-113)",
+                "security": [{ "oauth2": ["reserve:read"] }],
+                "parameters": [ p("id","path","integer",true,"Event (slot) ID"),
+                                p("from","query","string",false,"Start date (YYYY-MM-DD, default today)"),
+                                p("to","query","string",false,"End date (default from+60d)") ],
+                "responses": r_get
+            }},
             "/books": { "get": {
                 "tags": ["Read"], "summary": "Published books shelf",
                 "security": [{ "oauth2": ["book:read"] }], "responses": r_get
@@ -874,6 +883,38 @@ pub async fn reserve_seats(
     .await
     .map_err(db_500)?;
     Ok(Json(json!({ "data": rows })).into_response())
+}
+
+/// GET /api/v1/reserve/events/{id}/days?from&to — 기간형(숙박) 일자별 점유 (D-113).
+/// 헤드리스 달력용. 범위는 최대 92일로 제한(과도 조회 방지).
+#[derive(Deserialize)]
+pub struct DaysQuery {
+    pub from: Option<chrono::NaiveDate>,
+    pub to: Option<chrono::NaiveDate>,
+}
+
+pub async fn reserve_days(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+    Query(q): Query<DaysQuery>,
+) -> ApiResult {
+    require_scope(&auth, "reserve:read")?;
+    let Some(slot) = crate::application::reserve_booking::slot(&state, id)
+        .await
+        .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to load event."))?
+    else {
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Event not found."));
+    };
+    let from = q.from.unwrap_or_else(crate::application::reserve_booking::today_kst);
+    let to = q.to.unwrap_or(from + chrono::Duration::days(60));
+    if to < from || (to - from).num_days() > 92 {
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Range must be within 92 days."));
+    }
+    let days = crate::application::reserve_booking::stay_days(&state, slot.id, from, to)
+        .await
+        .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to load days."))?;
+    Ok(Json(json!({ "data": days, "capacity": slot.capacity, "kind": slot.kind })).into_response())
 }
 
 /// GET /api/v1/books — 공개 서가(읽을 수 있는 절 수 포함). books.rs `shelf` 쿼리 재사용.

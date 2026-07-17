@@ -95,7 +95,7 @@ export interface ProductDetail {
   };
 }
 
-// 예약·예매 (D-112)
+// 예약·예매 (D-112/D-113)
 export interface ReserveEvent {
   id: number;
   title: string;
@@ -103,9 +103,21 @@ export interface ReserveEvent {
   starts_at: string | null;
   price: number;
   capacity: number | null;
+  /** 'event'(공연/정원형) | 'stay'(기간형 숙박 — 가격은 1박 기준, D-113) */
+  kind: string;
   state: string; // open | upcoming | soldout | closed
   remaining: number;
   total: number;
+}
+export interface StayDay {
+  day: string; // YYYY-MM-DD
+  dnum: number;
+  booked: number;
+}
+export interface StayDays {
+  data: StayDay[];
+  capacity: number | null;
+  kind: string;
 }
 export interface EventList {
   data: ReserveEvent[];
@@ -155,6 +167,7 @@ export interface OndolClient {
   getProduct(id: string | number): Promise<ProductDetail>;
   getEvents(): Promise<EventList>;
   getSeats(id: string | number): Promise<SeatList>;
+  getDays(id: string | number, from?: string, to?: string): Promise<StayDays>;
   getBooks(): Promise<BookList>;
   getBook(id: string | number): Promise<BookDetail>;
   getBookNode(id: string | number, node: string | number): Promise<BookNodeContent>;
@@ -215,6 +228,13 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
     getProduct: (id) => authed<ProductDetail>(`/api/v1/shop/products/${id}`),
     getEvents: () => authed<EventList>(`/api/v1/reserve/events`),
     getSeats: (id) => authed<SeatList>(`/api/v1/reserve/events/${id}/seats`),
+    getDays: (id, from, to) => {
+      const qs = new URLSearchParams();
+      if (from) qs.set("from", from);
+      if (to) qs.set("to", to);
+      const q = qs.toString();
+      return authed<StayDays>(`/api/v1/reserve/events/${id}/days${q ? `?${q}` : ""}`);
+    },
     getBooks: () => authed<BookList>(`/api/v1/books`),
     getBook: (id) => authed<BookDetail>(`/api/v1/books/${id}`),
     getBookNode: (id, node) => authed<BookNodeContent>(`/api/v1/books/${id}/nodes/${node}`),
