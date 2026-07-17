@@ -152,6 +152,21 @@ pub fn register_template_filters(tera: &mut Tera) {
             Ok(tera::Value::String(permissions::level_label(n)))
         },
     );
+    // {{ p.image | img_src }} → 이미지 src 해석 (D-116): 절대경로('/')·완전한 URL은 그대로
+    // (테마 자산·외부 CDN), 그 외에는 업로드 파일로 보고 /uploads/ 를 붙인다.
+    tera.register_filter(
+        "img_src",
+        |v: &tera::Value, _: &std::collections::HashMap<String, tera::Value>| {
+            let s = v.as_str().unwrap_or("");
+            Ok(tera::Value::String(
+                if s.starts_with('/') || s.starts_with("http://") || s.starts_with("https://") {
+                    s.to_string()
+                } else {
+                    format!("/uploads/{s}")
+                },
+            ))
+        },
+    );
     // {{ t(key="nav.home", lang=lang) }} → i18n 번역 (D-075). lang 생략 시 기본(ko).
     tera.register_function("t", |args: &std::collections::HashMap<String, tera::Value>| {
         let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");

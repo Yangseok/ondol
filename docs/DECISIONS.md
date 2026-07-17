@@ -1442,6 +1442,19 @@
 - **검증**: `scripts/portfolio-e2e.sh test` 원샷 — DB 재생성→20서버 기동→44 passed(18.4s)→trap 정리까지 exit 0. 트러블: 트렌딩 사이드바·시드 좌석 예매로 인한 strict mode 중복(first()/행 필터로 해소), studio 절 링크가 접힌 `<details>` 안(장 펼침 선행).
 - **대안**: Playwright webServer 배열로 20개 관리 — cargo/next 혼합·DB 재생성 훅이 없어 스크립트 채택. 프런트 `next build+start` — 왕복 10분+라 dev 모드 채택(E2E 목적상 충분). Lighthouse/a11y 점검은 **미포함 백로그 유지**(디자인 2차와 함께가 효율적).
 
+## D-116: 디자인 심화 2차 — 트랙 A Tailwind CLI 정적 빌드 + 실사진 에셋 (§9-1 해소, D-111 우선순위 5)
+
+- **날짜**: 2026-07-17
+- **배경**: 트랙 A 테마는 토큰 오버라이드 수준(테마당 CSS 26~105줄)으로 트랙 B(Tailwind 심화)와 격차가 컸고, 양 트랙 모두 그라디언트 플레이스홀더 아트였다. §9-1(트랙 A 빌드)은 사용자 결정 대기였다.
+- **결정** (사용자 선택: "Tailwind CLI 정적 빌드" + "무료 스톡 실사진 커밋"):
+  - **① 트랙 A Tailwind 정적 빌드 파이프라인**: `themes/package.json` + 공유 `tailwind.config.js` + `build.mjs`. 테마별 `src/input.css`(:root 토큰 + 기존 커스텀 CSS + @tailwind) → **산출 `assets/style.css`를 커밋** — 서버(D-066)·테마 zip 핫스왑은 정적 CSS만 서빙하므로 **런타임 node 불요**, 테마 수정 시에만 재빌드. **preflight OFF**(코어 /static/style.css 위에 얹히는 로딩 순서라 리셋 금지). 색 유틸리티는 전부 코어 CSS 변수(--c-*) 매핑 — 트랙 B(fronts/ui/preset.cjs)와 동일한 "토큰 → 변수 → 유틸리티" 구조로 두 트랙 대칭.
+  - **② 실사진 에셋 22장**: Unsplash(키 불요 napi 검색 → 무료 결과만, Unsplash+ 워터마크 제외) → w900~1400 webp(장당 48~280KB, 총 ~2.9MB) → `themes/<id>/assets/photos/`(D-066 자산 라우트로 서빙, **두 트랙이 단일 사본 공유**). 전 장 육안 검수(주제 불일치 2장 교체·중복 1장 교체). 출처는 `docs/ATTRIBUTION.md`(라이선스상 표기 의무 없으나 기록). 승격 시 실서비스 사진 교체 권장(DERIVED-SITES).
+  - **③ 사진 배선 = 데이터 우선**: shop은 `shop_products.image`(기존 컬럼) 시드 + 기존 DB 백필(name 기준 멱등), blog·magazine·realestate는 `posts.cover_image`(D-037 기존 컬럼) 백필(title 기준 멱등) — **공개 목록 API에 cover_image 가산 추가**(D-112/D-114 패턴)로 트랙 B도 데이터 구동. reserve(슬롯 이미지 컬럼 없음)·studio(업로드 표지는 book_node_media)는 kind/테마 기반 매핑으로 스키마 무추가.
+  - **④ 코어 `img_src` Tera 필터**: 이미지 경로가 '/'·http(s)면 그대로(테마 자산·CDN), 그 외 `/uploads/` — 코어 4개 렌더 지점 일원화. 트랙 B는 클라이언트 `assetUrl()` 동일 규칙.
+  - **⑤ 격상 화면**: shop 목록(실사진 히어로+그리드)·reserve 목록(사진 카드+잔여율 바)·studio 서가/표지(사진 표지, 코어 인라인 style 캐스케이드 충돌도 테마 CSS로 이관 정리)·magazine(21:9 커버 아트+카드 사진)·blog(Medium식 우측 썸네일)·realestate(매물 사진 카드) — 트랙 A/B 모두.
+- **검증**: 10테마 빌드 통과, cargo clippy -D warnings, 6프런트 빌드 통과, 라이브 렌더·portfolio E2E 44 (아래 진행 기록).
+- **대안**: 순수 CSS 심화(빌드 스텝 0) — 권장안이었으나 사용자가 Tailwind 저작성을 선택, 산출물 커밋으로 런타임 영향 0 확보. 자체 SVG 일러스트 — 사용자가 실사진 선택, Unsplash 라이선스로 리스크 낮음. posts.cover_image 대신 템플릿 매핑 — 데이터 우선이 파생 실서비스 전환에 유리해 기각.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

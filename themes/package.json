@@ -1,0 +1,13 @@
+{
+  "name": "ondol-themes",
+  "private": true,
+  "description": "트랙 A(Tera) 테마 Tailwind 정적 빌드 (D-116) — 산출 CSS(assets/style.css)는 커밋한다",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.4"
+  }
+}

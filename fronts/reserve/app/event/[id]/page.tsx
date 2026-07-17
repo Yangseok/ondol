@@ -1,4 +1,4 @@
-import { getEvents, getSeats, getDays, bookingUrl } from "@/lib/api";
+import { assetUrl, getEvents, getSeats, getDays, bookingUrl } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -173,9 +173,10 @@ function QtyView({
   const d = ev.starts_at ? new Date(ev.starts_at) : null;
   return (
     <section className="mx-auto max-w-md text-center">
-      <div className="flex aspect-video items-center justify-center rounded-card bg-gradient-to-br from-[#0a2a6b] to-primary text-5xl shadow-card">
-        🚌
-      </div>
+      <div
+        className="aspect-video rounded-card bg-cover bg-center shadow-card"
+        style={{ backgroundImage: `url(${assetUrl("/themes/reserve/assets/photos/tour.webp")})` }}
+      />
       <h1 className="mt-5 text-[22px] font-extrabold tracking-tight">{ev.title}</h1>
       <p className="mt-1 text-[13px] text-muted">
         {d && `${d.getMonth() + 1}.${d.getDate()} ${tr.departs} · `}

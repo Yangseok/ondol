@@ -24,7 +24,7 @@
   </div>
   {% endif %}
   <label>{{ t(key="adm.replace_image", lang=lang) }}
-    {% if product.image %}<img class="avatar-lg" src="/uploads/{{ product.image }}" alt="">{% endif %}
+    {% if product.image %}<img class="avatar-lg" src="{{ product.image | img_src }}" alt="">{% endif %}
     <input type="file" name="image" accept="image/*">
   </label>
   <label class="checkbox"><input type="checkbox" name="is_active" value="1" {% if product.is_active %}checked{% endif %}> {{ t(key="adm.selling", lang=lang) }}</label>

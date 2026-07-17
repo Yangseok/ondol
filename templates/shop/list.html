@@ -29,7 +29,7 @@
   {% for p in products %}
   <a class="gallery-card" href="/shop/item/{{ p.id }}">
     <div class="gallery-thumb">
-      {% if p.image %}<img src="/uploads/{{ p.image }}" alt="">{% else %}<span class="no-thumb">{{ t(key="shop.no_image", lang=lang) }}</span>{% endif %}
+      {% if p.image %}<img src="{{ p.image | img_src }}" alt="">{% else %}<span class="no-thumb">{{ t(key="shop.no_image", lang=lang) }}</span>{% endif %}
     </div>
     <div class="gallery-body">
       <div class="gallery-title">{{ p.name }}</div>

@@ -21,8 +21,26 @@ impl SiteHooks for BlogSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_blog(db).await?;
+        backfill_covers(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 시드 글에 표지 사진 부여 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).
+async fn backfill_covers(db: &DatabaseConnection) -> anyhow::Result<()> {
+    for (title, img) in [
+        ("서버 렌더와 헤드리스, 무엇을 언제 고를까", "/themes/blog/assets/photos/1.webp"),
+        ("Rust로 CMS를 만들며 배운 것", "/themes/blog/assets/photos/2.webp"),
+        ("디자인 토큰 하나로 두 프런트의 톤을 맞추기", "/themes/blog/assets/photos/3.webp"),
+    ] {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE posts SET cover_image=$2 WHERE title=$1 AND cover_image=''",
+            [title.into(), img.into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn seed_blog(db: &DatabaseConnection) -> anyhow::Result<()> {

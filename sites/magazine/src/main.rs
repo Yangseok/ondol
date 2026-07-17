@@ -21,8 +21,26 @@ impl SiteHooks for MagazineSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_magazine(db).await?;
+        backfill_covers(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 시드 기사에 표지 사진 부여 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).
+async fn backfill_covers(db: &DatabaseConnection) -> anyhow::Result<()> {
+    for (title, img) in [
+        ("러스트로 CMS를 짓는다는 것", "/themes/magazine/assets/photos/1.webp"),
+        ("디자인 토큰, 조직의 언어가 되다", "/themes/magazine/assets/photos/2.webp"),
+        ("인터뷰: 뼈대를 만드는 사람들", "/themes/magazine/assets/photos/3.webp"),
+    ] {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE posts SET cover_image=$2 WHERE title=$1 AND cover_image=''",
+            [title.into(), img.into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn seed_magazine(db: &DatabaseConnection) -> anyhow::Result<()> {

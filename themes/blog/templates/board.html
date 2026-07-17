@@ -23,19 +23,25 @@
     </article>
     {% endfor %}
     {% for p in posts %}
-    <article class="blog-item">
-      <div class="blog-meta">
-        {% if p.category %}<a class="blog-cat" href="?category={{ p.category }}">{{ p.category }}</a>{% endif %}
-        <span class="blog-date">{{ p.created_at | date(format="%Y.%m.%d", timezone="Asia/Seoul") }}</span>
+    <article class="blog-item{% if p.cover_image %} has-cover{% endif %}">
+      <div class="blog-item-text">
+        <div class="blog-meta">
+          {% if p.category %}<a class="blog-cat" href="?category={{ p.category }}">{{ p.category }}</a>{% endif %}
+          <span class="blog-date">{{ p.created_at | date(format="%Y.%m.%d", timezone="Asia/Seoul") }}</span>
+        </div>
+        <h2 class="blog-title"><a href="/post/{{ p.id }}">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a></h2>
+        {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
+        <div class="blog-foot">
+          <span class="blog-author">{{ p.nickname }}</span>
+          <span class="blog-dot">·</span>
+          <span class="blog-read">{{ p.hit }}</span>
+          {% if p.comment_count > 0 %}<span class="blog-dot">·</span><span>💬 {{ p.comment_count }}</span>{% endif %}
+        </div>
       </div>
-      <h2 class="blog-title"><a href="/post/{{ p.id }}">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a></h2>
-      {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
-      <div class="blog-foot">
-        <span class="blog-author">{{ p.nickname }}</span>
-        <span class="blog-dot">·</span>
-        <span class="blog-read">{{ p.hit }}</span>
-        {% if p.comment_count > 0 %}<span class="blog-dot">·</span><span>💬 {{ p.comment_count }}</span>{% endif %}
-      </div>
+      {# 표지 사진(D-116) — Medium식 우측 썸네일 #}
+      {% if p.cover_image %}
+      <a class="blog-thumb" href="/post/{{ p.id }}" style="background-image:url('{{ p.cover_image }}')" aria-hidden="true" tabindex="-1"></a>
+      {% endif %}
     </article>
     {% endfor %}
   </div>

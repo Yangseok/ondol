@@ -1,5 +1,5 @@
 import { Badge, Card } from "@ondol/front-ui";
-import { getEvents } from "@/lib/api";
+import { assetUrl, getEvents } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -38,16 +38,19 @@ export default async function Home() {
           const stay = ev.kind === "stay";
           const soldout = ev.state === "soldout" || ev.remaining <= 0;
           const ratio = ev.total > 0 ? ev.remaining / ev.total : 0;
-          const icon = stay ? "🏨" : ev.capacity != null ? "🚌" : "🎻";
+          const photo = assetUrl(
+            `/themes/reserve/assets/photos/${stay ? "stay" : ev.capacity != null ? "tour" : "concert"}.webp`,
+          );
           return (
             <a
               key={ev.id}
               href={`/event/${ev.id}`}
               className="group overflow-hidden rounded-card border border-line bg-paper shadow-card transition-all hover:-translate-y-1 hover:shadow-lift"
             >
-              <div className="flex aspect-video items-center justify-center bg-gradient-to-br from-[#0a2a6b] to-primary text-5xl">
-                {icon}
-              </div>
+              <div
+                className="aspect-video bg-[#0a2a6b] bg-cover bg-center transition-[filter] duration-200 group-hover:saturate-[1.08]"
+                style={{ backgroundImage: `url(${photo})` }}
+              />
               <div className="p-4">
                 <div className="text-[17px] font-extrabold tracking-tight">{ev.title}</div>
                 <div className="mt-0.5 text-[13px] text-muted">

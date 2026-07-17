@@ -1,0 +1,85 @@
+{# 쇼핑몰 테마 — 코어 shop/list.html 오버라이드 (D-111/D-116).
+   히어로 + 실사진 상품 그리드(Tailwind 유틸리티, themes/build.mjs 빌드).
+   이미지 경로가 '/'로 시작하면 테마 자산(D-116), 아니면 업로드 파일. #}
+{% extends "base.html" %}
+{% block title %}{{ t(key="shop.title", lang=lang) }}{% endblock title %}
+{% block content %}
+
+{# ── 히어로: 대표 상품 사진 위 헤드라인 ── #}
+{% if products | length > 0 and not q and not current_category and page == 1 %}
+{% set hero = products[0] %}
+<a href="/shop/item/{{ hero.id }}" class="sp-hero block relative overflow-hidden rounded-card shadow-card mb-8"
+   {% if hero.image %}style="background:center/cover url('{{ hero.image | img_src }}')"{% endif %}>
+  <div class="sp-hero-shade absolute inset-0"></div>
+  <div class="relative p-8 sm:p-12 max-w-[520px]">
+    <div class="text-xs font-extrabold tracking-[.18em] uppercase text-white/80">{{ t(key="shop.title", lang=lang) }}</div>
+    <h1 class="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight text-white" style="text-wrap:balance">{{ hero.name }}</h1>
+    {% if hero.summary %}<p class="mt-3 text-[15px] leading-relaxed text-white/85">{{ hero.summary }}</p>{% endif %}
+    <span class="inline-block mt-5 rounded-full bg-white px-5 py-2.5 text-sm font-extrabold text-ink">
+      {{ hero.price }}{{ t(key="shop.currency_suffix", lang=lang) }} →
+    </span>
+  </div>
+</a>
+{% else %}
+<h1>{{ t(key="shop.title", lang=lang) }}</h1>
+{% endif %}
+
+<p class="flex gap-2">
+  <a href="/shop/cart" class="btn">🛒 {{ t(key="shop.cart", lang=lang) }}{% if cart_count > 0 %} ({{ cart_count }}){% endif %}</a>
+  {% if user %}<a href="/shop/orders" class="btn">📦 {{ t(key="shop.orders", lang=lang) }}</a>{% endif %}
+</p>
+
+<div id="shop-list">
+<form method="get" action="/shop" class="search-bar" style="margin-bottom:8px"
+      hx-get="/shop" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
+  {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="shop.search_ph", lang=lang) }}">
+  <button type="submit" class="btn btn-sm">{{ t(key="common.search", lang=lang) }}</button>
+</form>
+
+<p class="cat-tabs" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
+  <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
+  {% for c in categories %}
+  <a href="/shop?category={{ c.0 }}" class="btn btn-sm {% if current_category == c.0 %}btn-primary{% endif %}">{{ c.1 }}</a>
+  {% endfor %}
+</p>
+
+{% if products | length == 0 %}
+<p class="empty">{% if q %}"{{ q }}" {{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="shop.no_products", lang=lang) }}{% endif %}</p>
+{% endif %}
+
+<div class="grid grid-cols-2 md:grid-cols-3 gap-x-5 gap-y-9 mt-5">
+  {% for p in products %}
+  <a class="group block" href="/shop/item/{{ p.id }}">
+    <div class="aspect-square overflow-hidden rounded-xl bg-surface-2">
+      {% if p.image %}
+      <img src="{{ p.image | img_src }}" alt=""
+           class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]" loading="lazy">
+      {% else %}
+      <span class="flex h-full items-center justify-center text-xs tracking-widest text-muted">{{ t(key="shop.no_image", lang=lang) }}</span>
+      {% endif %}
+    </div>
+    <div class="mt-3">
+      <div class="font-bold tracking-tight text-ink group-hover:underline">{{ p.name }}</div>
+      <div class="mt-0.5 text-[13px] text-muted">
+        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong class="text-ink">{{ p.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
+        {% if p.effective_stock <= 0 %} · <span class="text-danger font-bold">{{ t(key="shop.soldout", lang=lang) }}</span>{% endif %}
+      </div>
+      {% if p.review_count > 0 %}
+      <div class="text-[12px] text-muted mt-0.5">★ {{ p.rating | round(precision=1) }} ({{ p.review_count }})</div>
+      {% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+
+{% if total_pages > 1 %}
+<p class="cat-tabs" style="margin-top:14px" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
+  {% for pg in range(start=1, end=total_pages + 1) %}
+  <a href="/shop?page={{ pg }}{% if current_category %}&category={{ current_category }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+     class="btn btn-sm {% if pg == page %}btn-primary{% endif %}">{{ pg }}</a>
+  {% endfor %}
+</p>
+{% endif %}
+</div>
+{% endblock content %}

@@ -13,7 +13,7 @@
 <div class="profile-grid">
   <div>
     {% if product.image %}
-    <img src="/uploads/{{ product.image }}" alt="" style="width:100%; border-radius:6px; border:1px solid var(--c-border)">
+    <img src="{{ product.image | img_src }}" alt="" style="width:100%; border-radius:6px; border:1px solid var(--c-border)">
     {% else %}
     <div class="gallery-thumb" style="height:280px; border-radius:6px">{{ t(key="shop.no_image", lang=lang) }}</div>
     {% endif %}

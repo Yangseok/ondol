@@ -30,28 +30,39 @@ async fn seed_shop(db: &DatabaseConnection) -> anyhow::Result<()> {
         ))
         .await?
         .is_some();
+    // (이름, 가격, 재고, 요약, 본문, 사진) — 사진은 테마 자산(D-116, 절대경로는 /uploads 미경유)
+    let items = [
+        ("미니멀 데스크 램프", 38000_i64, 24_i64, "따뜻한 색온도의 각도 조절 램프.", "책상 위 어디든 어울리는 미니멀 램프입니다.", "/themes/shop/assets/photos/lamp.webp"),
+        ("리넨 에코백", 24000, 60, "가볍고 튼튼한 데일리 에코백.", "질 좋은 리넨으로 만든 데일리백.", "/themes/shop/assets/photos/bag.webp"),
+        ("세라믹 머그", 18000, 40, "손에 붙는 곡선의 머그컵.", "은은한 유약의 수제 세라믹 머그.", "/themes/shop/assets/photos/mug.webp"),
+        ("우드 트레이", 52000, 12, "원목 결이 살아있는 트레이.", "아침을 특별하게 만드는 원목 트레이.", "/themes/shop/assets/photos/tray.webp"),
+        ("코튼 담요", 46000, 18, "사계절 포근한 코튼 담요.", "부드러운 촉감의 사계절 담요.", "/themes/shop/assets/photos/blanket.webp"),
+        ("황동 북엔드", 32000, 20, "묵직한 황동 북엔드 한 쌍.", "책장을 정돈하는 묵직한 황동 북엔드.", "/themes/shop/assets/photos/bookend.webp"),
+    ];
     if !has {
-        // (이름, 가격, 재고, 요약, 본문)
-        let items = [
-            ("미니멀 데스크 램프", 38000_i64, 24_i64, "따뜻한 색온도의 각도 조절 램프.", "책상 위 어디든 어울리는 미니멀 램프입니다."),
-            ("리넨 에코백", 24000, 60, "가볍고 튼튼한 데일리 에코백.", "질 좋은 리넨으로 만든 데일리백."),
-            ("세라믹 머그", 18000, 40, "손에 붙는 곡선의 머그컵.", "은은한 유약의 수제 세라믹 머그."),
-            ("우드 트레이", 52000, 12, "원목 결이 살아있는 트레이.", "아침을 특별하게 만드는 원목 트레이."),
-            ("코튼 담요", 46000, 18, "사계절 포근한 코튼 담요.", "부드러운 촉감의 사계절 담요."),
-            ("황동 북엔드", 32000, 20, "묵직한 황동 북엔드 한 쌍.", "책장을 정돈하는 묵직한 황동 북엔드."),
-        ];
-        for (name, price, stock, summary, content) in items {
+        for (name, price, stock, summary, content, image) in items {
             db.execute(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "INSERT INTO shop_products(name, price, stock, summary, content, is_active)
-                 VALUES($1,$2,$3,$4,$5,TRUE)",
+                "INSERT INTO shop_products(name, price, stock, summary, content, image, is_active)
+                 VALUES($1,$2,$3,$4,$5,$6,TRUE)",
                 [
                     name.into(),
                     price.into(),
                     stock.into(),
                     summary.into(),
                     content.into(),
+                    image.into(),
                 ],
+            ))
+            .await?;
+        }
+    } else {
+        // 사진 백필(멱등) — 사진 도입(D-116) 이전에 시드된 기존 DB에도 적용
+        for (name, _, _, _, _, image) in items {
+            db.execute(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "UPDATE shop_products SET image=$2 WHERE name=$1 AND image=''",
+                [name.into(), image.into()],
             ))
             .await?;
         }

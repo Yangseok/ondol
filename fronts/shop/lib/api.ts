@@ -13,6 +13,7 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getProducts = (q?: string) => cms.getProducts(q);
 export const getProduct = (id: string | number) => cms.getProduct(id);
+export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;
 
 export type { SiteData, ProductRow, ProductList, ProductDetail, MenuNode } from "@ondol/front-lib";

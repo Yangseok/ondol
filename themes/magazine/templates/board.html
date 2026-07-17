@@ -21,6 +21,7 @@
   {% if posts | length > 0 %}
   {% set cover = posts[0] %}
   <a class="mag-cover" href="/post/{{ cover.id }}">
+    {% if cover.cover_image %}<div class="mag-cover-art" style="background-image:url('{{ cover.cover_image }}')"></div>{% endif %}
     <span class="mag-kicker">{{ cover.category }}</span>
     <h2 class="mag-cover-title">{{ cover.title }}</h2>
     {% if cover.summary %}<p class="mag-cover-excerpt">{{ cover.summary }}</p>{% endif %}
@@ -34,7 +35,7 @@
     {% if not loop.first %}
     <article class="mag-card">
       <a href="/post/{{ p.id }}">
-        <div class="mag-ph"></div>
+        <div class="mag-ph"{% if p.cover_image %} style="background-image:url('{{ p.cover_image }}')"{% endif %}></div>
         <span class="mag-kicker">{{ p.category }}</span>
         <h3 class="mag-card-title">{{ p.title }}</h3>
         {% if p.summary %}<p class="mag-card-excerpt">{{ p.summary }}</p>{% endif %}

@@ -1,4 +1,4 @@
-import { getBook } from "@/lib/api";
+import { assetUrl, getBook } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -23,7 +23,10 @@ export default async function BookPage({ params }: { params: { id: string } }) {
   const { data: b, nodes } = book;
   return (
     <section className="grid items-start gap-9 md:grid-cols-[200px_1fr]">
-      <div className="aspect-[3/4] rounded-xl bg-gradient-to-br from-[#7a4a1e] to-primary shadow-[0_16px_34px_-16px_rgba(90,50,10,.5)] max-md:mx-auto max-md:w-44" />
+      <div
+        className="aspect-[3/4] rounded-xl bg-[#7a4a1e] bg-cover bg-center shadow-[0_16px_34px_-16px_rgba(90,50,10,.5)] max-md:mx-auto max-md:w-44"
+        style={{ backgroundImage: `url(${assetUrl("/themes/studio/assets/photos/cover.webp")})` }}
+      />
       <div>
         <h1 className="font-serif text-[26px] font-bold tracking-tight">{b.title}</h1>
         {b.logline && <p className="mt-1.5 text-[15px] text-ink/60">{b.logline}</p>}

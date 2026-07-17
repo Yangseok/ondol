@@ -1,5 +1,5 @@
 import { Card } from "@ondol/front-ui";
-import { getPosts } from "@/lib/api";
+import { assetUrl, getPosts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -37,7 +37,19 @@ export default async function Home() {
       </header>
       <div className="divide-y divide-line">
         {rows.map((p) => (
-          <article key={p.id} className="group py-8">
+          <article key={p.id} className={`group py-8 ${p.cover_image ? "sm:flex sm:items-start sm:gap-6" : ""}`}>
+            {p.cover_image && (
+              <a href={`/post/${p.id}`} className="mb-4 block sm:order-2 sm:mb-0 sm:w-[210px] sm:flex-none" tabIndex={-1} aria-hidden>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={assetUrl(p.cover_image)}
+                  alt=""
+                  className="aspect-[4/3] w-full rounded-lg object-cover transition-[filter] duration-200 group-hover:saturate-[1.08]"
+                  loading="lazy"
+                />
+              </a>
+            )}
+            <div className={p.cover_image ? "min-w-0 flex-1" : undefined}>
             <div className="mb-2 flex items-center gap-2.5 text-xs">
               {p.category && (
                 <span className="font-mono font-bold uppercase tracking-widest text-primary">
@@ -66,6 +78,7 @@ export default async function Home() {
               >
                 {tr.read}
               </a>
+            </div>
             </div>
           </article>
         ))}

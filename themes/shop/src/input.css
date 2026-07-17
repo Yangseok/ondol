@@ -1,0 +1,50 @@
+/* 쇼핑몰(미니멀 커머스) 테마 — D-111.
+   상점 컨텍스트(D-032)의 상품 그리드(.gallery-*)를 큰 이미지·니어블랙 톤으로 재구성.
+   코어 템플릿 무수정, CSS만. */
+
+:root {
+  --c-primary: #111417;
+  --c-primary-dark: #000000;
+  --c-border-light: #ececec;
+}
+
+/* 상품 그리드 */
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 30px 22px;
+  margin-top: 18px;
+}
+.gallery-card { display: block; }
+.gallery-thumb {
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  background: linear-gradient(150deg, #f0efec, #f8f7f5);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+.gallery-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.gallery-thumb .no-thumb { color: #b8b4ac; font-size: 12px; letter-spacing: .04em; }
+.gallery-card:hover .gallery-thumb { box-shadow: 0 12px 30px -14px rgba(0,0,0,.28); }
+.gallery-title { font-size: 15px; font-weight: 600; letter-spacing: -.01em; color: var(--c-ink, #14171a); margin-bottom: 3px; }
+.gallery-meta { font-size: 13px; color: var(--c-muted, #7b7b7b); }
+.gallery-meta strong { color: var(--c-ink, #14171a); font-weight: 800; }
+
+/* 카테고리 탭을 알약형 미니멀로 */
+.cat-tabs .btn { border-radius: 20px; }
+.cat-tabs .btn-primary { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
+
+/* 상세(item.html) 가격 강조 */
+.shop-price, .item-price { font-weight: 800; font-size: 20px; color: var(--c-ink, #14171a); }
+.btn-primary { background: var(--c-primary); border-color: var(--c-primary); }
+.btn-primary:hover { background: var(--c-primary-dark); border-color: var(--c-primary-dark); }
+
+/* 히어로 (D-116) — 실사진 위 헤드라인 */
+.sp-hero { min-height: 320px; background-color: #17171c; }
+.sp-hero-shade { background: linear-gradient(100deg, rgba(10, 10, 12, .72) 20%, rgba(10, 10, 12, .18) 65%, rgba(10, 10, 12, .05)); }
+
+@tailwind components;
+@tailwind utilities;

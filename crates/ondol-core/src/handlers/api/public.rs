@@ -144,6 +144,7 @@ pub async fn board_posts(
         likes: i64,
         hit: i64,
         summary: String,
+        cover_image: String,
     }
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id=p.board_id
@@ -161,7 +162,7 @@ pub async fn board_posts(
     let rows = sqlx::query_as::<_, Row>(
         "SELECT p.id, p.title, COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.created_at,
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count,
-                p.category, p.likes, p.hit, p.summary
+                p.category, p.likes, p.hit, p.summary, p.cover_image
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
          WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
            AND ($3='' OR p.title ILIKE $4) AND ($5='' OR p.category=$5)

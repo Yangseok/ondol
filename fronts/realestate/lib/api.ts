@@ -11,6 +11,7 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getPosts = (slug: string, cat?: string) => cms.getPosts(slug, cat);
 export const getPost = (id: string | number) => cms.getPost(id);
+export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;
 /** 지도 핀 소스 — 사이트 공개 라우트(/re/geo.json, D-114). 서버 컴포넌트에서 fetch */
 export interface GeoPin { id: number; title: string; deal: string; price: string; lat: number; lng: number }

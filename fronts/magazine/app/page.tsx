@@ -1,5 +1,5 @@
 import { Card } from "@ondol/front-ui";
-import { getPosts } from "@/lib/api";
+import { assetUrl, getPosts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -50,6 +50,14 @@ export default async function Home() {
       {/* 커버 스토리 */}
       {cover && (
         <a href={`/post/${cover.id}`} className="group mx-auto block max-w-3xl py-7 text-center">
+          {cover.cover_image && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={assetUrl(cover.cover_image)}
+              alt=""
+              className="mb-5 aspect-[21/9] w-full rounded-xl object-cover shadow-card transition-[filter] duration-200 group-hover:saturate-[1.06]"
+            />
+          )}
           <span className="font-mono text-[11px] font-extrabold uppercase tracking-[.14em] text-primary">
             {cover.category || tr.cover_kicker}
           </span>
@@ -71,9 +79,19 @@ export default async function Home() {
       <div className="grid gap-x-6 gap-y-8 border-t border-line pt-7 sm:grid-cols-2 lg:grid-cols-3">
         {rest.map((p, i) => (
           <a key={p.id} href={`/post/${p.id}`} className="group">
-            <div
-              className={`aspect-[16/10] rounded-lg bg-gradient-to-br ${ART[i % ART.length]} transition-shadow group-hover:shadow-lift`}
-            />
+            {p.cover_image ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={assetUrl(p.cover_image)}
+                alt=""
+                className="aspect-[16/10] w-full rounded-lg object-cover transition-shadow group-hover:shadow-lift"
+                loading="lazy"
+              />
+            ) : (
+              <div
+                className={`aspect-[16/10] rounded-lg bg-gradient-to-br ${ART[i % ART.length]} transition-shadow group-hover:shadow-lift`}
+              />
+            )}
             <span className="mt-3 block font-mono text-[11px] font-extrabold uppercase tracking-[.12em] text-primary">
               {p.category}
             </span>

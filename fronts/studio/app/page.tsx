@@ -1,4 +1,4 @@
-import { getBooks } from "@/lib/api";
+import { assetUrl, getBooks } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -27,8 +27,13 @@ export default async function Home() {
       <div className="mt-6 grid grid-cols-2 gap-7 sm:grid-cols-3 lg:grid-cols-5">
         {books.map((b) => (
           <a key={b.id} href={`/book/${b.id}`} className="group">
-            <div className="flex aspect-[3/4] items-end rounded-lg bg-gradient-to-br from-[#7a4a1e] to-primary p-3.5 shadow-[0_12px_26px_-14px_rgba(90,50,10,.5)] transition-transform group-hover:-translate-y-1.5">
-              <span className="font-serif text-[15px] font-bold leading-snug text-white">
+            <div
+              className="flex aspect-[3/4] items-end rounded-lg bg-[#7a4a1e] bg-cover bg-center p-3.5 shadow-[0_12px_26px_-14px_rgba(90,50,10,.5)] transition-transform group-hover:-translate-y-1.5"
+              style={{
+                backgroundImage: `linear-gradient(180deg, rgba(30,18,6,.04) 40%, rgba(30,18,6,.62)), url(${assetUrl("/themes/studio/assets/photos/cover.webp")})`,
+              }}
+            >
+              <span className="font-serif text-[15px] font-bold leading-snug text-white [text-shadow:0_1px_8px_rgba(0,0,0,.4)]">
                 {b.title}
               </span>
             </div>

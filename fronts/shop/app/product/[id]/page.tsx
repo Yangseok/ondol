@@ -1,4 +1,4 @@
-import { getProduct } from "@/lib/api";
+import { assetUrl, getProduct } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -25,8 +25,13 @@ export default async function ProductPage({ params }: { params: { id: string } }
   return (
     <>
       <article className="grid items-start gap-10 py-8 md:grid-cols-2">
-        <div className="flex aspect-square items-center justify-center rounded-2xl bg-gradient-to-br from-stone-200 to-stone-100">
-          <span className="text-6xl opacity-30">◐</span>
+        <div className="flex aspect-square items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-stone-200 to-stone-100">
+          {p.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={assetUrl(p.image)} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <span className="text-6xl opacity-30">◐</span>
+          )}
         </div>
         <div>
           <h1 className="text-[26px] font-extrabold tracking-tight">{p.name}</h1>

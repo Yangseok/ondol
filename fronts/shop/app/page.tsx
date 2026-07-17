@@ -1,4 +1,4 @@
-import { getProducts } from "@/lib/api";
+import { assetUrl, getProducts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -52,9 +52,19 @@ export default async function Home() {
         {products.map((p, i) => (
           <a key={p.id} href={`/product/${p.id}`} className="group">
             <div
-              className={`flex aspect-square items-center justify-center rounded-xl bg-gradient-to-br ${TONES[i % TONES.length]} transition-shadow group-hover:shadow-lift`}
+              className={`overflow-hidden flex aspect-square items-center justify-center rounded-xl bg-gradient-to-br ${TONES[i % TONES.length]} transition-shadow group-hover:shadow-lift`}
             >
-              <span className="text-4xl opacity-30">◐</span>
+              {p.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={assetUrl(p.image)}
+                  alt=""
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                  loading="lazy"
+                />
+              ) : (
+                <span className="text-4xl opacity-30">◐</span>
+              )}
             </div>
             <div className="mt-3 text-[15px] font-semibold tracking-tight">{p.name}</div>
             <div className="mt-0.5 text-[15px] font-extrabold [font-variant-numeric:tabular-nums]">

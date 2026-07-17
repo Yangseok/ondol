@@ -30,7 +30,7 @@
     <tr>
       <td><input type="checkbox" name="ids" value="{{ p.id }}" form="prod-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ p.id }}</td>
-      <td><a href="/shop/item/{{ p.id }}">{% if p.image %}<img class="avatar" src="/uploads/{{ p.image }}" alt="">{% endif %}{{ p.name }}</a></td>
+      <td><a href="/shop/item/{{ p.id }}">{% if p.image %}<img class="avatar" src="{{ p.image | img_src }}" alt="">{% endif %}{{ p.name }}</a></td>
       <td>{{ p.category_name | default(value="-") }}</td>
       <td class="num">{{ p.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
       <td class="num {% if p.stock <= 0 %}minus{% endif %}">{{ p.stock }}</td>

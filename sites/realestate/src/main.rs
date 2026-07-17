@@ -42,8 +42,29 @@ impl SiteHooks for RealestateSite {
         .await?;
         seed_listings(db).await?;
         seed_geo(db).await?;
+        backfill_covers(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 시드 매물에 사진 부여 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).
+async fn backfill_covers(db: &DatabaseConnection) -> anyhow::Result<()> {
+    for (title, img) in [
+        ("역세권 신축 오피스텔", "/themes/realestate/assets/photos/1.webp"),
+        ("볕 잘 드는 투룸 빌라", "/themes/realestate/assets/photos/2.webp"),
+        ("한강뷰 아파트", "/themes/realestate/assets/photos/3.webp"),
+        ("리모델링 원룸", "/themes/realestate/assets/photos/4.webp"),
+        ("조용한 주택가 전세", "/themes/realestate/assets/photos/5.webp"),
+        ("신혼 아파트 매매", "/themes/realestate/assets/photos/6.webp"),
+    ] {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE posts SET cover_image=$2 WHERE title=$1 AND cover_image=''",
+            [title.into(), img.into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 /// 지도 핀 소스 — 좌표 있는 공개 매물만. 가격은 summary 첫 토큰(시드 규약).

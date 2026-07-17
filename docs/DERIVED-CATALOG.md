@@ -213,8 +213,19 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
   (데모 OAuth 3스코프·geo.json) + 트랙 B 10앱 언어 전환 계약. 원샷 `test` 모드 44/44(18s) +
   띄워 둔 스택 3연속 그린(런 간 멱등). 상세: e2e/README.md §파생 포트폴리오 스위트
 
-### 잔여 백로그 (우선순위 순 — 2026-07-17 확정)
-- [ ] **5순위 · 디자인 심화 2차**: 실사진/일러스트 에셋, 트랙 A(Tera) 동일 수준 격상(§9-1 Tailwind CLI 결정)
+### 완료 (8차 — 우선순위 5: 디자인 심화 2차, 2026-07-17 검증 · D-116, §9-1 해소)
+
+- [x] **트랙 A Tailwind CLI 정적 빌드**(사용자 선택): themes/{package.json,tailwind.config.js,build.mjs} —
+  테마별 src/input.css → 산출 assets/style.css 커밋(런타임 node 불요, zip 핫스왑 유지). preflight OFF,
+  색은 코어 --c-* 변수 매핑(트랙 B preset.cjs 와 대칭 구조)
+- [x] **실사진 에셋 22장**(사용자 선택): Unsplash webp ~2.9MB → themes/<id>/assets/photos/ 단일 사본을
+  두 트랙 공유. 전 장 육안 검수, docs/ATTRIBUTION.md 출처 기록
+- [x] **데이터 배선**: shop_products.image 시드+백필, posts.cover_image 백필(blog/magazine/realestate) +
+  공개 목록 API cover_image 가산, 코어 img_src Tera 필터/클라 assetUrl (절대경로·CDN 지원)
+- [x] **격상 화면(양 트랙)**: shop 히어로+사진 그리드, reserve 사진 카드+잔여바, studio 사진 표지 서가/리더,
+  magazine 21:9 커버 아트, blog Medium식 썸네일, realestate 매물 사진 카드+지도
+
+### 잔여 백로그 (우선순위 순 — 2026-07-17 갱신)
 - [ ] **보류 · 결제**: PG 샌드박스 선택(§9-3)·외부 키 필요 — 사용자 결정 후
-- [ ] Lighthouse/a11y 점검 — 디자인 심화 2차와 함께 진행이 효율적(D-115에서 분리 유지)
+- [ ] Lighthouse/a11y 점검 (20벌 대상)
 - [ ] reserve 등급별 가격(좌석 VIP/R/S 차등 — 별도 테이블 설계), 여행형 검색폼(목적지·날짜·인원) UI

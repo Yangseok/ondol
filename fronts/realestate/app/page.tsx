@@ -1,5 +1,5 @@
 import { Badge, Card } from "@ondol/front-ui";
-import { getPosts, getGeoPins, type GeoPin } from "@/lib/api";
+import { assetUrl, getPosts, getGeoPins, type GeoPin } from "@/lib/api";
 import ListingsMap from "./ListingsMap";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
@@ -13,6 +13,7 @@ interface Listing {
   deal: string;
   price: string;
   detail: string;
+  cover: string;
 }
 
 /** 매물 사진 자리 그라디언트 — 실제 사진 업로드 전 플레이스홀더 */
@@ -34,7 +35,7 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
     const [posts, geo] = await Promise.all([getPosts("listings", cat), getGeoPins()]);
     items = posts.data.map((p) => {
       const [price = "", ...rest] = p.summary.split(" · ");
-      return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · ") };
+      return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · "), cover: p.cover_image };
     });
     // 지도 핀도 선택된 거래유형만
     pins = cat ? geo.filter((g) => g.deal === cat) : geo;
@@ -86,12 +87,21 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
             className="group overflow-hidden rounded-card border border-line bg-paper shadow-card transition-all hover:-translate-y-1 hover:shadow-lift"
           >
             <div
-              className={`relative aspect-[4/3] bg-gradient-to-br ${PHOTO[i % PHOTO.length]}`}
+              className={`relative aspect-[4/3] overflow-hidden bg-gradient-to-br ${PHOTO[i % PHOTO.length]}`}
             >
+              {p.cover && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={assetUrl(p.cover)}
+                  alt=""
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
+                  loading="lazy"
+                />
+              )}
               <Badge variant="default" className="absolute left-2.5 top-2.5 rounded-md">
                 {p.deal}
               </Badge>
-              <span className="absolute bottom-2.5 right-3 text-3xl opacity-25">🏠</span>
+              {!p.cover && <span className="absolute bottom-2.5 right-3 text-3xl opacity-25">🏠</span>}
             </div>
             <div className="p-4">
               <div className="text-[18px] font-extrabold tracking-tight [font-variant-numeric:tabular-nums]">

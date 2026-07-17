@@ -30,7 +30,7 @@
   <div class="re-grid">
     {% for p in posts %}
     <a class="re-card" href="/post/{{ p.id }}">
-      <div class="re-photo">{% if p.category %}<span class="re-deal">{{ p.category }}</span>{% endif %}</div>
+      <div class="re-photo"{% if p.cover_image %} style="background-image:url('{{ p.cover_image }}')"{% endif %}>{% if p.category %}<span class="re-deal">{{ p.category }}</span>{% endif %}</div>
       <div class="re-body">
         <div class="re-price">{{ p.summary | split(pat=" · ") | first }}</div>
         <div class="re-name">{{ p.title }}</div>

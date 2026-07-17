@@ -12,6 +12,7 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getPosts = (slug: string) => cms.getPosts(slug);
 export const getPost = (id: string | number) => cms.getPost(id);
+export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;
 
 export type { SiteData, PostRow, PostList, PostDetail, MenuNode } from "@ondol/front-lib";

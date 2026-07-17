@@ -50,6 +50,8 @@ export interface PostRow {
   likes: number;
   hit: number;
   summary: string;
+  /** 표지 사진 (D-116) — '/'로 시작하면 백엔드 정적 자산, 그 외는 업로드 파일명 */
+  cover_image: string;
 }
 export interface PostList {
   data: PostRow[];
@@ -195,6 +197,8 @@ export interface OndolClient {
   getBooks(): Promise<BookList>;
   getBook(id: string | number): Promise<BookDetail>;
   getBookNode(id: string | number, node: string | number): Promise<BookNodeContent>;
+  /** 이미지 경로 → 절대 URL (D-116): '/'·http 는 백엔드/원본 그대로, 그 외 /uploads/ 파일 */
+  assetUrl(path: string): string;
 }
 
 /** 유형별 프런트에서 1개 생성해 쓰는 헤드리스 클라이언트. */
@@ -265,6 +269,12 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
     getBooks: () => authed<BookList>(`/api/v1/books`),
     getBook: (id) => authed<BookDetail>(`/api/v1/books/${id}`),
     getBookNode: (id, node) => authed<BookNodeContent>(`/api/v1/books/${id}/nodes/${node}`),
+    assetUrl: (path) =>
+      path.startsWith("http://") || path.startsWith("https://")
+        ? path
+        : path.startsWith("/")
+          ? `${base}${path}`
+          : `${base}/uploads/${path}`,
   };
 }
 
