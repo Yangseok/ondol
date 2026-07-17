@@ -31,12 +31,34 @@
   <label>{{ t(key="shop.memo", lang=lang) }} <input type="text" name="memo" maxlength="200"></label>
 
   <h2>{{ t(key="shop.pay_method", lang=lang) }}</h2>
-  <label>{{ t(key="shop.depositor_label2", lang=lang) }} <input type="text" name="depositor_name" maxlength="30"></label>
-  {% if bank_account %}
-  <p class="desc">{{ t(key="shop.bank_info", lang=lang) }}<br><strong>{{ bank_account }}</strong></p>
+  {# 결제수단 선택 (D-117) — 활성 수단이 1개면 라디오 없이 hidden 으로 고정 #}
+  {% if gateways | length > 1 %}
+  <p class="pay-methods">
+    {% for g in gateways %}
+    <label class="pay-method-opt">
+      <input type="radio" name="payment_method" value="{{ g.id }}" {% if loop.first %}checked{% endif %}
+             onchange="document.getElementById('bank-fields').hidden = this.value !== 'bank'">
+      {% if g.id == "bank" %}{{ t(key="pay.method_bank", lang=lang) }}{% else %}{{ g.label }}{% endif %}
+    </label>
+    {% endfor %}
+  </p>
+  {% elif gateways | length == 1 %}
+  <input type="hidden" name="payment_method" value="{{ gateways[0].id }}">
   {% else %}
-  <p class="desc">{{ t(key="shop.bank_missing", lang=lang) }}</p>
+  <p class="error">{{ t(key="pay.none_enabled", lang=lang) }}</p>
   {% endif %}
+
+  {% set bank_enabled = gateways | filter(attribute="id", value="bank") | length > 0 %}
+  <div id="bank-fields" {% if not bank_enabled or (gateways | length > 1 and gateways[0].id != "bank") %}hidden{% endif %}>
+    {% if bank_enabled %}
+    <label>{{ t(key="shop.depositor_label2", lang=lang) }} <input type="text" name="depositor_name" maxlength="30"></label>
+    {% if bank_account %}
+    <p class="desc">{{ t(key="shop.bank_info", lang=lang) }}<br><strong>{{ bank_account }}</strong></p>
+    {% else %}
+    <p class="desc">{{ t(key="shop.bank_missing", lang=lang) }}</p>
+    {% endif %}
+    {% endif %}
+  </div>
 
   <button type="submit" class="btn btn-primary">{{ t(key="shop.order_submit", lang=lang) }} ({{ total }}{{ t(key="shop.currency_suffix", lang=lang) }})</button>
 </form>

@@ -540,8 +540,15 @@ pub async fn checkout_form(State(state): State<AppState>, session: Session) -> R
     let subtotal: i64 = rows.iter().map(|r| r.subtotal).sum();
     let ship_fee = ship_fee_for(&state, subtotal).await?;
     let bank = super::setting_value(&state, "shop_bank_account", "").await?;
+    // 활성 결제수단 (D-117) — 1개면 라디오 미노출(템플릿), 0개면 bank 폴백은 없다(설정 오류)
+    let gateways: Vec<serde_json::Value> = crate::payments::active_gateways(&state)
+        .await?
+        .iter()
+        .map(|(g, _)| serde_json::json!({ "id": g.id(), "label": g.label() }))
+        .collect();
     let nickname = user.nickname.clone();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("gateways", &gateways);
     ctx.insert("items", &rows);
     ctx.insert("subtotal", &subtotal);
     ctx.insert("ship_fee", &ship_fee);
@@ -560,6 +567,13 @@ pub struct CheckoutForm {
     pub memo: String,
     #[serde(default)]
     pub depositor_name: String,
+    /// 결제수단 id (D-117) — 활성 목록에 없으면 거부(무통장 강등 없음)
+    #[serde(default = "default_pay_method")]
+    pub payment_method: String,
+}
+
+fn default_pay_method() -> String {
+    "bank".to_string()
 }
 
 /// 설정값에서 배송비 정책(도메인 값 객체)을 구성한다 (DDD 합성, D-035)
@@ -595,15 +609,36 @@ pub async fn checkout(
         Err(_) => return Ok(Redirect::to("/shop/checkout")),
     };
 
+    // 결제수단 검증 (D-117) — 활성 목록에 정확히 있어야 한다(비활성 수단 위조 제출 거부)
+    let active = crate::payments::active_gateways(&state).await?;
+    let enabled_ids: Vec<&str> = active.iter().map(|(g, _)| g.id()).collect();
+    let Some(method) =
+        crate::domain::payment::resolve_method(&form.payment_method, &enabled_ids)
+    else {
+        return Ok(Redirect::to("/shop/checkout"));
+    };
+    let method = method.to_string();
+
     let repo = SqlxShopRepository::new(state.pool.clone());
     let service = PlaceOrderService::new(repo, shipping_policy(&state).await?);
     let owner = format!("u:{}", user.id);
     match service.place(&owner, orderer).await? {
         Ok(order_id) => {
-            // 주문 완료 메일을 구매자에게 큐 적재(D-027/D-068). 발송 실패가 주문을 막지 않도록
-            // 결과는 무시하고, 체크아웃 응답성을 위해 직접 발송이 아닌 큐에 넣는다.
-            let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
-            Ok(Redirect::to(&format!("/shop/order/{order_id}")))
+            // 수단 스냅샷 (D-033 스냅샷 원칙 — 이후 관리자가 수단 구성을 바꿔도 주문은 불변)
+            sqlx::query("UPDATE shop_orders SET payment_method = $2 WHERE id = $1")
+                .bind(order_id)
+                .bind(&method)
+                .execute(&state.pool)
+                .await?;
+            if method == "bank" {
+                // 무통장: 현행 그대로 — 주문 완료 메일 큐 적재 후 입금 안내 화면
+                let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
+                Ok(Redirect::to(&format!("/shop/order/{order_id}")))
+            } else {
+                // PG: 결제창 페이지로 (완료 메일은 paid 전환 시가 아니라 주문 생성 기준 유지)
+                let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
+                Ok(Redirect::to(&format!("/shop/pay/{order_id}")))
+            }
         }
         Err(PlaceFailure::EmptyCart) => Ok(Redirect::to("/shop/cart")),
         Err(PlaceFailure::OutOfStock) => Ok(Redirect::to("/shop/cart?error=stock")),
@@ -729,11 +764,12 @@ pub async fn order_view(
         courier: String,
         tracking_no: String,
         status: String,
+        payment_method: String,
         created_at: chrono::DateTime<chrono::Utc>,
     }
     let Some(order) = sqlx::query_as::<_, OrderDetail>(
         r#"SELECT id, order_no, user_id, orderer_name, phone, address, memo, total, ship_fee,
-                  depositor_name, courier, tracking_no, status, created_at
+                  depositor_name, courier, tracking_no, status, payment_method, created_at
            FROM shop_orders WHERE id = $1"#,
     )
     .bind(id)

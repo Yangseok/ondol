@@ -13,6 +13,7 @@ pub mod inquiry;
 pub mod message;
 pub mod notification;
 pub mod page;
+pub mod pay;
 pub mod poll;
 pub mod reserve;
 pub mod post;

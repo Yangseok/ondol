@@ -132,12 +132,14 @@ pub(super) async fn upsert_setting(state: &AppState, key: &str, value: &str) -> 
 
 mod content;
 mod geo;
+mod payments;
 mod members;
 mod overview;
 mod settings;
 mod shop;
 mod structure;
 pub use content::*;
+pub use payments::*;
 pub use geo::*;
 pub use members::*;
 pub use overview::*;
@@ -167,6 +169,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/shop/categories", post(shop_category_create))
         .route("/admin/shop/categories/{id}/delete", post(shop_category_delete))
         .route("/admin/shop/orders", get(shop_orders))
+        .route("/admin/payments", get(payments_form).post(payments_update))
         .route("/admin/shop/orders/{id}/status", post(shop_order_status))
         // 게시판/그룹/메뉴
         .route("/admin/boards", get(boards))

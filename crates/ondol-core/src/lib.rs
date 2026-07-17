@@ -36,6 +36,7 @@ pub mod media;
 pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
+pub mod payments;
 pub mod permissions;
 pub mod points;
 pub mod pwhash;
@@ -634,6 +635,7 @@ fn core_router() -> Router<AppState> {
         .merge(handlers::upload::routes())
         .merge(handlers::notification::routes())
         .merge(handlers::shop::routes())
+        .merge(handlers::pay::routes())
         .merge(handlers::social::routes())
         .merge(handlers::ai::routes())
         .merge(handlers::appearance::routes())

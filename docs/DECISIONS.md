@@ -1455,6 +1455,20 @@
 - **검증**: 10테마 빌드 통과, cargo clippy -D warnings, 6프런트 빌드 통과, 라이브 렌더·portfolio E2E 44 (아래 진행 기록).
 - **대안**: 순수 CSS 심화(빌드 스텝 0) — 권장안이었으나 사용자가 Tailwind 저작성을 선택, 산출물 커밋으로 런타임 영향 0 확보. 자체 SVG 일러스트 — 사용자가 실사진 선택, Unsplash 라이선스로 리스크 낮음. posts.cover_image 대신 템플릿 매핑 — 데이터 우선이 파생 실서비스 전환에 유리해 기각.
 
+## D-117: PG 결제 구현 — 관리자 전환형 게이트웨이 + 토스페이먼츠·포트원 (D-092 실행)
+
+- **날짜**: 2026-07-17
+- **배경**: D-092는 "가맹점 키 확보 시 구현"으로 보류돼 있었다. 사용자 지시: **관리자에서 PG를 변경**할 수 있어야 하고, 토스페이먼츠·포트원 외 **추가 확장이 가능**해야 한다.
+- **결정**:
+  - **포트 (PSA)**: `payments.rs` — `PaymentGateway` 트레이트(id/label/`key_fields`/`ready`/`init`/`order_no_param`/`confirm`, PayFuture 박싱 — Mailer 동형). `registry()`가 전체 구현체를 나열하고, **활성/키는 site_settings**: `pay_enabled` CSV + `pay_<gw>_<field>`(비밀 필드는 `_enc` + D-071 APP_SECRET 암호화). D-092 §5-5의 "키=.env"를 **관리자 관리**로 번복(사용자 요구) — 캡차 Turnstile(D-091)보다 AI 키(D-071) 모델에 정렬.
+  - **확장 지점**: 새 PG = 구현체 1개 + registry 등록 + pay.html SDK 분기 1개. 관리자 화면(`/admin/payments`)의 활성 토글·키 입력란은 `key_fields()` 메타데이터로 **자동 생성** — 화면 코드 수정 불요.
+  - **어댑터**: ①무통장(현행 무변화) ②**토스페이먼츠** — 결제위젯 v2 결제창 → successUrl → `POST /v1/payments/confirm`(시크릿 Basic, 승인=검증 겸용, 금액은 서버가 주문 총액을 제출) ③**포트원 V2** — 브라우저 SDK → redirectUrl → `GET /payments/{paymentId}`(API Secret, status==PAID) ④**mock**(PAY_MOCK=1 전용, 관리자/기본 비노출) — 통합 테스트가 네트워크 없이 리턴 라우트를 실검증.
+  - **흐름**: checkout 수단 라디오(활성 1개면 미노출, **비활성 수단 위조 제출은 무통장 강등 없이 반려** — `domain::payment::resolve_method`) → 주문 생성 + `payment_method` 스냅샷(0010) → `/shop/pay/{id}` 결제창 → `/shop/pay/{gw}/return` → **서버-서버 confirm** → `domain::payment::validate_confirm`(금액 대조·pending 한정, TDD 4케이스) → `shop_payments`(tx_id UNIQUE 멱등) → paid 전환은 **관리자 입금확인과 같은** `ChangeOrderStatusService`(D-036이 이미 추출해 둠 — D-092의 선행 리팩터 불요 확인).
+  - **보안 (PAYMENTS.md §5 이행)**: 금액·상태는 PG 서버 응답만 신뢰(리다이렉트 파라미터는 조회 키), 금액 불일치는 paid 금지 + `nt.pay_amount_alert` 관리자 전원 알림 + error 로그, 중복 콜백은 tx_id UNIQUE + WrongState로 무해화, 아웃바운드는 `state.http`(리다이렉트 추종 금지). reqwest에 `json` 피처 추가.
+  - **주문 화면**: PG 미결제 pending 주문은 계좌 안내 대신 "결제 계속하기"(/shop/pay/{id}) 노출.
+- **검증**: 도메인 단위 4(금액 초과/미달 거부·비pending 거부·비활성 수단 거부) + 통합 2(`tests/payments.rs`: 불일치→pending 유지+관리자 알림 / 정상→paid / 중복 콜백·재승인 멱등(거래 1행) / 비활성 수단 체크아웃 반려·수단 스냅샷·결제 페이지 렌더). clippy -D warnings·i18n 3언어 파리티(pay.* 20키 + nt. 1키) 통과. 실 PG 왕복은 샌드박스 키 입력 후 수동 검증 항목(관리자 → 키 저장 → 체크아웃).
+- **대안**: 웹훅 우선 — 리턴+서버 confirm으로도 §5-1이 충족되고 토스 confirm은 승인 자체가 서버 호출이라 리턴 방식 채택(웹훅은 무인 완료 보강용 후속). 포트원 V1(아임포트) — V2가 현행 권장이라 V2. 키를 .env 유지 — 사용자 요구로 기각(단, APP_SECRET 미설정 시 관리자 화면이 경고).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

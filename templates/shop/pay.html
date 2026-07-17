@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="pay.title", lang=lang) }}{% endblock title %}
+{% block robots %}noindex,nofollow{% endblock robots %}
+{% block content %}
+{# PG 결제창 페이지 (D-117). 게이트웨이별 SDK 호출 분기 — 새 PG 추가 시 여기에 분기 1개.
+   비밀키는 절대 이 페이지에 오지 않는다(공개 파라미터만, payments.rs init 참고). #}
+<div class="pay-box">
+  <h1>{{ t(key="pay.title", lang=lang) }}</h1>
+  <p class="desc">{{ order_no }} · <strong>{{ total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong> · {{ gateway_label }}</p>
+  {% if err_msg %}<p class="error">{{ err_msg }}</p>{% endif %}
+
+  <button id="pay-btn" class="btn btn-primary" type="button">
+    {{ t(key="pay.pay_btn", lang=lang) }} ({{ total }}{{ t(key="shop.currency_suffix", lang=lang) }})
+  </button>
+  <p class="desc" style="margin-top:10px">
+    <a href="/shop/order/{{ order_id }}">{{ t(key="pay.back_order", lang=lang) }}</a>
+  </p>
+</div>
+
+<script src="{{ sdk_url }}"></script>
+<script>
+(function () {
+  var launch;
+  {% if gateway == "toss" %}
+  // 토스페이먼츠 결제창 (SDK v2 standard) — https://docs.tosspayments.com
+  var toss = TossPayments("{{ pg.client_key }}");
+  var payment = toss.payment({ customerKey: TossPayments.ANONYMOUS });
+  launch = function () {
+    payment.requestPayment({
+      method: "CARD",
+      amount: { currency: "KRW", value: {{ pg.amount }} },
+      orderId: "{{ pg.order_no }}",
+      orderName: "{{ pg.order_no }}",
+      successUrl: "{{ pg.success_url | safe }}",
+      failUrl: "{{ pg.fail_url | safe }}",
+      customerName: "{{ pg.orderer }}"
+    }).catch(function () { /* 사용자 취소 — 버튼으로 재시도 */ });
+  };
+  {% elif gateway == "portone" %}
+  // 포트원 V2 브라우저 SDK — https://developers.portone.io
+  launch = function () {
+    PortOne.requestPayment({
+      storeId: "{{ pg.store_id }}",
+      channelKey: "{{ pg.channel_key }}",
+      paymentId: "{{ pg.order_no }}",
+      orderName: "{{ pg.order_no }}",
+      totalAmount: {{ pg.amount }},
+      currency: "KRW",
+      payMethod: "CARD",
+      redirectUrl: "{{ pg.redirect_url | safe }}"
+    }).then(function (r) {
+      // 리다이렉트 없이 완료되는 채널(모달형) — 리턴 라우트로 수동 이동
+      if (r && !r.code) location.href = "{{ pg.redirect_url | safe }}?paymentId=" + encodeURIComponent(r.paymentId);
+    });
+  };
+  {% elif gateway == "mock" %}
+  // 테스트 전용(mock, PAY_MOCK=1) — 결제창 없이 리턴 라우트로 직행
+  launch = function () {
+    location.href = "/shop/pay/mock/return?order_no={{ pg.order_no }}&tx=e2e&amount={{ pg.amount }}";
+  };
+  {% endif %}
+  document.getElementById("pay-btn").addEventListener("click", launch);
+})();
+</script>
+{% endblock content %}

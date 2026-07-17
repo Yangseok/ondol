@@ -1,0 +1,44 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="pay.admin_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="pay.admin_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="pay.admin_desc", lang=lang) }}</p>
+
+{% if not crypto_ready %}
+<p class="error">{{ t(key="pay.admin_no_secret", lang=lang) }}</p>
+{% endif %}
+
+<form method="post" action="/admin/payments" class="form" style="max-width:640px">
+  {% include "partials/csrf.html" %}
+
+  {% for g in gateways %}
+  <fieldset style="border:1px solid var(--c-border-light); border-radius:10px; padding:14px 16px; margin-bottom:14px">
+    <legend style="padding:0 6px; font-weight:800">
+      <label style="display:flex; gap:8px; align-items:center">
+        <input type="checkbox" name="enabled_{{ g.id }}" value="1" {% if g.enabled %}checked{% endif %}>
+        {% if g.id == "bank" %}{{ t(key="pay.method_bank", lang=lang) }}{% else %}{{ g.label }}{% endif %}
+        {% if g.ready %}<span class="badge">{{ t(key="pay.admin_ready", lang=lang) }}</span>
+        {% else %}<span class="badge" style="background:var(--c-muted)">{{ t(key="pay.admin_keys_needed", lang=lang) }}</span>{% endif %}
+      </label>
+    </legend>
+    {% if g.id == "bank" %}
+    <p class="desc">{{ t(key="pay.admin_bank_note", lang=lang) }}</p>
+    {% endif %}
+    {% for f in g.fields %}
+    <label>{{ f.label }}
+      {% if f.secret %}
+      <input type="password" name="key_{{ g.id }}_{{ f.name }}" autocomplete="new-password"
+             placeholder="{% if f.is_set %}{{ t(key="pay.admin_secret_set", lang=lang) }}{% else %}{{ t(key="pay.admin_secret_unset", lang=lang) }}{% endif %}">
+      {% else %}
+      <input type="text" name="key_{{ g.id }}_{{ f.name }}" value="{{ f.value }}">
+      {% endif %}
+    </label>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+
+  <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+</form>
+
+<p class="desc" style="margin-top:16px">{{ t(key="pay.admin_extend_note", lang=lang) }}</p>
+{% endblock content %}

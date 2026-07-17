@@ -12,6 +12,7 @@ pub mod member;
 pub mod order;
 pub mod point;
 pub mod post;
+pub mod payment;
 pub mod promotion;
 pub mod reservation;
 pub mod shop;

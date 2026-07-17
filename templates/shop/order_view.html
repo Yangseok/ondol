@@ -5,7 +5,13 @@
 <p class="breadcrumb"><a href="/shop/orders">&larr; {{ t(key="shop.orders", lang=lang) }}</a></p>
 <h1>{{ t(key="shop.order_detail", lang=lang) }}</h1>
 
-{% if order.status == "pending" %}
+{% if order.status == "pending" and order.payment_method != "bank" %}
+{# PG 미결제 주문 (D-117) — 결제창으로 재진입 #}
+<p class="notice">
+  {{ t(key="pay.unpaid_note", lang=lang) }}
+  <a class="btn btn-primary" href="/shop/pay/{{ order.id }}">{{ t(key="pay.continue_btn", lang=lang) }}</a>
+</p>
+{% elif order.status == "pending" %}
 <p class="success">{{ t(key="shop.order_received", lang=lang) }}
   {% if bank_account %}{{ t(key="shop.pay_to_prefix", lang=lang) }}<strong>{{ order.total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>{{ t(key="shop.pay_to_suffix", lang=lang) }}<br>
   {{ t(key="shop.bank_label", lang=lang) }}: <strong>{{ bank_account }}</strong> / {{ t(key="shop.depositor", lang=lang) }}: <strong>{{ order.depositor_name }}</strong>{% else %}{{ t(key="shop.no_bank", lang=lang) }}{% endif %}
