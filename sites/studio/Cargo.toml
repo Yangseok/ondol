@@ -1,0 +1,11 @@
+[package]
+name = "studio"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Ondol 파생 포트폴리오 — AI 집필·출판(리더/서재) 스타터 (D-111/D-112)"
+
+[dependencies]
+ondol-core = { path = "../../crates/ondol-core" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+anyhow = "1"

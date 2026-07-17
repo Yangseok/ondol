@@ -1,0 +1,61 @@
+/* blog 헤드리스 프런트 — 에디토리얼/단일 저자 (트랙 B, D-111).
+   색은 백엔드 디자인 토큰(--c-primary=앰버)을 :root 로 주입받아 트랙 A와 톤을 맞춘다. */
+:root {
+  --c-primary: #c4622d;
+  --c-primary-dark: #a24e20;
+  --ink: #201a15;
+  --muted: #8a8177;
+  --line: #ece7e1;
+  --bg: #faf7f3;
+  --serif: "Iowan Old Style", "Apple SD Gothic Neo", Georgia, "Nanum Myeongjo", serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-size: 15px;
+  line-height: 1.6;
+}
+a { color: inherit; text-decoration: none; }
+
+.hd { border-bottom: 1px solid var(--line); }
+.hd-in { max-width: 720px; margin: 0 auto; display: flex; align-items: center; gap: 16px; padding: 14px 20px; }
+.hd .brand { font-family: var(--serif); font-weight: 800; font-size: 20px; letter-spacing: -.02em; color: var(--ink); }
+.hd .menu { display: flex; gap: 12px; margin-left: 4px; }
+.hd .menu a { font-size: 13px; color: var(--muted); }
+.hd .menu a:hover { color: var(--c-primary); }
+.hd .langs { margin-left: auto; display: flex; gap: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+.hd .langs b { background: var(--c-primary); color: #fff; border-radius: 4px; padding: 2px 6px; }
+.hd .langs i { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-style: normal; }
+
+.wrap { max-width: 720px; margin: 8px auto; padding: 0 20px; }
+.ft { max-width: 720px; margin: 24px auto; padding: 16px 20px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+
+/* 마스트헤드 */
+.masthead { text-align: center; padding: 24px 0 6px; }
+.masthead h1 { font-family: var(--serif); font-size: 30px; letter-spacing: -.02em; margin: 0; }
+.masthead p { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+
+/* 아티클 리스트 */
+.list { margin-top: 8px; }
+.item { padding: 26px 0; border-bottom: 1px solid var(--line); }
+.item:last-child { border-bottom: 0; }
+.imeta { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px; }
+.icat { color: var(--c-primary); font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+.idate { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ititle { font-family: var(--serif); font-size: 24px; line-height: 1.25; letter-spacing: -.02em; margin: 0 0 10px; }
+.ititle a:hover { color: var(--c-primary-dark); }
+.iexcerpt { color: #4a443d; font-size: 15.5px; line-height: 1.7; margin: 0 0 12px; }
+.ifoot { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.ifoot .dot { color: #d6cfc5; }
+.iauthor { font-weight: 600; color: #6a6157; }
+
+/* 상세 */
+.post { padding: 8px 0 20px; }
+.post h1 { font-family: var(--serif); font-size: 30px; line-height: 1.2; letter-spacing: -.02em; margin: 12px 0 8px; }
+.post .meta { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+.post .body { font-family: var(--serif); font-size: 18px; line-height: 1.85; white-space: pre-wrap; }
+.back { display: inline-block; margin-top: 22px; color: var(--c-primary); font-size: 13px; }
+.err { padding: 20px; color: var(--muted); }

@@ -1,0 +1,75 @@
+/* 커뮤니티 (디시인사이드형 갤러리) 테마 — D-111
+   레이아웃 오버라이드 없이 :root 토큰 + .list-table 만 재구성해
+   "고밀도 갤러리 리스트 + 블루 액센트" 아이덴티티를 입힌다.
+   (기존 dark/forest 테마와 동일한 방식 — assets/style.css 가 코어 토큰을 덮어씀) */
+
+:root {
+  --c-primary: #2f49b0;
+  --c-primary-dark: #233a90;
+  --c-primary-soft: #eef1fb;
+  --c-surface-2: #f5f6f9;
+  --c-border: #dcdfe6;
+  --c-border-light: #eceef2;
+  --c-header: #ffffff;
+  /* 갤러리 강조색 — 댓글수/추천은 붉게(디시 관습) */
+  --gy-hot: #e0341f;
+}
+
+/* ── 갤러리 리스트: 촘촘하게 ── */
+.list-table { font-size: 13px; }
+.list-table th,
+.list-table td { padding: 6px 8px; }
+.list-table thead th {
+  background: var(--c-primary-soft);
+  color: var(--c-primary-dark);
+  font-size: 11px;
+  letter-spacing: .02em;
+  border-bottom: 2px solid var(--c-primary);
+}
+.list-table td.num { color: #9aa1ad; font-size: 12px; font-variant-numeric: tabular-nums; }
+.list-table tbody tr:hover { background: var(--c-primary-soft); }
+
+/* 개념글/공지 강조 */
+.notice-row { background: #f7f9fc; }
+.notice-row .badge { background: var(--c-primary); color: #fff; }
+
+/* 제목 옆 요소들 — 디시 톤 */
+.comment-count { color: var(--gy-hot); font-weight: 700; margin-left: 3px; }
+.like-count { color: var(--gy-hot); font-weight: 700; }
+.cat-badge {
+  color: var(--c-primary);
+  background: var(--c-primary-soft);
+  border-radius: 3px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-right: 3px;
+}
+
+/* ── 갤러리 배너 (테마 board.html 오버라이드) ── */
+.dcgall-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--c-primary), var(--c-primary-dark));
+  color: #fff;
+  flex-wrap: wrap;
+}
+.dcgall-banner .dcgall-name { font-size: 18px; font-weight: 800; letter-spacing: -.02em; }
+.dcgall-banner .dcgall-desc { font-size: 12px; opacity: .8; }
+
+/* ── 갤러리 테이블: 추천 열 + 개념글 강조 ── */
+.dcgall-table th.who, .dcgall-table td.who { width: 96px; color: #6a7080; }
+.dcgall-table th.date, .dcgall-table td.date { width: 52px; color: #98a1ad; font-variant-numeric: tabular-nums; }
+.dcgall-table td.rec { color: var(--gy-hot); font-weight: 800; font-variant-numeric: tabular-nums; }
+.dcgall-table td.ti a { color: #282c34; }
+.dcgall-table td.ti a:hover { color: var(--c-primary); text-decoration: underline; }
+.dcgall-table tr.gaenyeom td.ti a { font-weight: 700; }
+.dcgall-table tr.gaenyeom { background: #fff8f6; }
+.dcgall-table tr.gaenyeom:hover { background: #fff1ec; }
+.dcgall-table .fire { font-size: 12px; }
+.dcgall-table .has-file { margin-left: 4px; }
+

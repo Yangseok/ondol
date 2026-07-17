@@ -1,0 +1,11 @@
+[package]
+name = "blog"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Ondol 파생 포트폴리오 — 블로그(에디토리얼/단일 저자) 스타터 (D-111)"
+
+[dependencies]
+ondol-core = { path = "../../crates/ondol-core" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+anyhow = "1"

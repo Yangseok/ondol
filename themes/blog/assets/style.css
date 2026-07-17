@@ -1,0 +1,40 @@
+/* 블로그(에디토리얼) 테마 — D-111.
+   웜 앰버 토큰 + 세리프 제목 + 요약 발췌 아티클 리스트.
+   community(갤러리)·forum(스레드)과 뚜렷이 다른, 읽기 중심의 넉넉한 톤. */
+
+:root {
+  --c-primary: #c4622d;
+  --c-primary-dark: #a24e20;
+  --c-primary-soft: #f6ece4;
+  --c-border-light: #ece7e1;
+  --blog-serif: "Iowan Old Style", "Apple SD Gothic Neo", Georgia, "Nanum Myeongjo", serif;
+}
+
+/* 마스트헤드 */
+.blog-masthead { text-align: center; padding: 22px 16px 10px; }
+.blog-name { font-family: var(--blog-serif); font-size: 30px; letter-spacing: -.02em; margin: 0; color: var(--c-ink, #201a15); }
+.blog-tagline { color: var(--c-muted, #7a7168); font-size: 14px; margin: 8px 0 0; }
+
+/* 아티클 리스트 — 단일 컬럼, 넉넉한 여백 */
+.blog-list { max-width: 680px; margin: 8px auto 0; }
+.blog-item { padding: 26px 4px; border-bottom: 1px solid var(--c-border-light); }
+.blog-item:last-child { border-bottom: 0; }
+.blog-meta { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-bottom: 8px; }
+.blog-cat { color: var(--c-primary); font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
+.blog-cat:hover { color: var(--c-primary-dark); }
+.blog-date { color: var(--c-muted, #9a8f85); font-variant-numeric: tabular-nums; }
+.blog-pin { color: var(--c-primary); font-weight: 700; }
+
+.blog-title { font-family: var(--blog-serif); font-size: 23px; line-height: 1.25; letter-spacing: -.02em; margin: 0 0 10px; }
+.blog-title a { color: var(--c-ink, #201a15); }
+.blog-title a:hover { color: var(--c-primary-dark); }
+
+.blog-excerpt { color: #4a443d; font-size: 15.5px; line-height: 1.7; margin: 0 0 12px; }
+.blog-foot { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--c-muted, #8a8177); }
+.blog-foot .blog-dot { color: #cfc7bd; }
+.blog-author { font-weight: 600; color: #6a6157; }
+
+.blog-empty { max-width: 680px; margin: 40px auto; text-align: center; color: var(--c-muted, #8a8177); }
+
+/* 상세 본문도 세리프로 (에디토리얼 일관성) */
+.post-content { font-family: var(--blog-serif); font-size: 17px; line-height: 1.8; }

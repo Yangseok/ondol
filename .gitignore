@@ -1,6 +1,9 @@
 /target
 /uploads
 .env
+# scripts/catalog.sh 가 만드는 사이트별 루트 env (DB/포트) — .env.community 등. 예시는 커밋 유지 (D-111)
+/.env.*
+!/.env.example
 .omc/
 
 # 자동 테스트 훅의 마지막 성공 마커 (D-034)

@@ -5,7 +5,9 @@
 
 [workspace]
 resolver = "2"
-members = ["crates/ondol-core", "sites/main"]
+# 파생 포트폴리오 스타터(D-111)는 members 에만 넣고 default-members 에는 넣지 않는다 —
+# 루트 `cargo run` 은 여전히 sites/main 만 실행되고, 스타터는 `cargo run -p <id>` 로 띄운다.
+members = ["crates/ondol-core", "sites/main", "sites/community", "sites/forum", "sites/blog", "sites/magazine", "sites/wiki", "sites/shop", "sites/jobs", "sites/realestate", "sites/reserve", "sites/studio"]
 default-members = ["sites/main"]
 
 [profile.dev]

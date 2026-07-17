@@ -1,0 +1,10 @@
+id = "shop"
+name = "쇼핑몰 (미니멀 커머스)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# Shopify·Apple형 미니멀 커머스 (D-111) — 상점 컨텍스트(D-032)의 상품 그리드(.gallery-*)를
+# assets/style.css 로 큰 이미지·니어블랙 톤으로 재구성. 코어 템플릿 무수정.
+
+[tokens]
+c-primary = "#111417"

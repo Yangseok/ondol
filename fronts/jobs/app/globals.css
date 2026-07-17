@@ -1,0 +1,51 @@
+/* jobs 헤드리스 프런트 — 채용 보드 (트랙 B, D-111).
+   색은 백엔드 디자인 토큰(--c-primary=블루)을 :root 로 주입받아 트랙 A와 톤을 맞춘다. */
+:root {
+  --c-primary: #2557d6;
+  --c-primary-dark: #1c46b0;
+  --c-primary-soft: #eaf0fd;
+  --ink: #16181d;
+  --muted: #6a7080;
+  --line: #e8ebf0;
+  --bg: #f7f8fb;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 15px; line-height: 1.6; }
+a { color: inherit; text-decoration: none; }
+
+.hd { background: #fff; border-bottom: 1px solid var(--line); }
+.hd-in { max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 16px; padding: 14px 20px; }
+.hd .brand { font-weight: 800; font-size: 18px; letter-spacing: -.02em; color: var(--c-primary); }
+.hd .menu { display: flex; gap: 12px; margin-left: 4px; }
+.hd .menu a { font-size: 13px; color: var(--muted); }
+.hd .langs { margin-left: auto; display: flex; gap: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+.hd .langs b { background: var(--c-primary); color: #fff; border-radius: 4px; padding: 2px 6px; }
+.hd .langs i { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-style: normal; }
+
+.wrap { max-width: 860px; margin: 18px auto; padding: 0 20px 40px; }
+.ft { max-width: 860px; margin: 10px auto; padding: 16px 20px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+
+.head h1 { font-size: 24px; letter-spacing: -.02em; margin: 0 0 4px; }
+.head p { color: var(--muted); margin: 0 0 6px; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
+.filters .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 20px; padding: 5px 12px; color: var(--muted); background: #fff; }
+.filters .chip.on { background: var(--c-primary); color: #fff; border-color: var(--c-primary); }
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.job { border: 1px solid var(--line); border-radius: 12px; background: #fff; transition: box-shadow .18s ease, border-color .18s ease; }
+.job:hover { border-color: var(--c-primary); box-shadow: 0 10px 26px -16px rgba(37,87,214,.5); }
+.job a { display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+.logo { width: 42px; height: 42px; border-radius: 10px; background: var(--c-primary-soft); color: var(--c-primary-dark); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; flex: none; }
+.main { flex: 1; min-width: 0; }
+.position { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+.meta { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.apply { flex: none; color: var(--c-primary); font-weight: 700; font-size: 13px; }
+
+.post { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+.post h1 { font-size: 22px; letter-spacing: -.02em; margin: 0 0 8px; }
+.post .meta2 { color: var(--c-primary-dark); font-weight: 700; margin-bottom: 16px; }
+.post .body { white-space: pre-wrap; line-height: 1.8; color: #333; }
+.post .cta { display: inline-block; margin-top: 18px; background: var(--c-primary); color: #fff; border-radius: 10px; padding: 11px 24px; font-weight: 700; }
+.back { display: inline-block; margin-top: 18px; color: var(--muted); font-size: 13px; }
+.err { padding: 20px; color: var(--muted); }

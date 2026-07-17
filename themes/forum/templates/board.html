@@ -1,0 +1,56 @@
+{# 포럼(Discourse형) 테마 — 코어 board.html(list 스킨 폴백)을 오버라이드 (D-111/D-066).
+   스레드 카드 리스트: 아바타 + 제목(+카테고리) + 메타 + 추천/조회. '해결됨' 카테고리는 채택(✓) 강조.
+   문구는 코어 i18n 키만 사용(D-093); 카테고리 비교는 시드 데이터 값 매칭. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="fforum">
+  <div class="fbanner">
+    <span class="fbanner-name">{{ board.name }}</span>
+    {% if board.description %}<span class="fbanner-desc">{{ board.description }}</span>{% endif %}
+  </div>
+
+  {% include "partials/board_toolbar.html" %}
+
+  <ul class="fthreads">
+    {% for p in notices %}
+    <li class="fthread notice">
+      <span class="favatar pin">📌</span>
+      <div class="fmain">
+        <a class="ftitle" href="/post/{{ p.id }}">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a>
+        <div class="fmeta"><span class="fpin">{{ t(key="board.notice", lang=lang) }}</span><span class="fdot">·</span>{{ p.nickname }}</div>
+      </div>
+      <div class="fstat"><span class="fviews">{{ p.hit }}</span></div>
+    </li>
+    {% endfor %}
+
+    {% if posts | length == 0 and notices | length == 0 %}
+    <li class="fempty">{{ t(key="board.empty", lang=lang) }}</li>
+    {% endif %}
+
+    {% for p in posts %}
+    <li class="fthread{% if p.category == '해결됨' %} solved{% endif %}">
+      <span class="favatar">{{ p.nickname | truncate(length=1, end="") }}</span>
+      <div class="fmain">
+        <a class="ftitle" href="/post/{{ p.id }}">
+          {% if p.category == '해결됨' %}<span class="fsolved" title="채택">✓</span> {% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}
+        </a>
+        <div class="fmeta">
+          {% if p.category and p.category != '해결됨' %}<span class="fcat">{{ p.category }}</span>{% endif %}
+          <span class="fauthor">{{ p.nickname }}</span>
+          <span class="fdot">·</span>
+          <span class="fdate">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+          {% if p.comment_count > 0 %}<span class="fdot">·</span><span class="fcmt">💬 {{ p.comment_count }}</span>{% endif %}
+        </div>
+      </div>
+      <div class="fstat">
+        <span class="freplies" title="{{ t(key='post.vote_up', lang=lang) }}">▲ {{ p.likes }}</span>
+        <span class="fviews">{{ p.hit }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

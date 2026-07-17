@@ -57,6 +57,14 @@
 ```
 Cargo.toml         워크스페이스 (default-member = sites/main → 루트 cargo run 그대로)
 sites/main/        레퍼런스 사이트 (bin "ondol") — SiteHooks 확장 예시 주석 포함
+sites/<id>/        파생 포트폴리오 스타터 ×10 (D-111: community/forum/blog/magazine/wiki/
+                   shop/jobs/realestate/reserve/studio) — 각각 SiteHooks로 시드+테마 활성만.
+                   members에만 등록(default 아님) → `cargo run -p <id>`. scripts/catalog.sh 참고
+themes/<id>/       유형별 트랙 A 테마 패키지 (D-066 포맷: theme.toml+assets/, 일부는
+                   templates/board.html 오버라이드) — 기존 default/dark/forest와 나란히
+fronts/            유형별 트랙 B 헤드리스 프런트 (Next.js, pnpm workspace) ×10 +
+                   공유 lib/(@ondol/front-lib: 토큰·API 클라이언트). /api/v1/* 를
+                   client_credentials(사이트가 시드하는 고정 데모 클라이언트)로 소비 (D-111/D-112)
 crates/ondol-core/  뼈대 라이브러리 (아래 src/ = crates/ondol-core/src/)
 src/
   lib.rs           pub run<S: SiteHooks>() 진입점, build_app()(라우터+계층 조립만 —

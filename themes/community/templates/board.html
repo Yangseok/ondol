@@ -1,0 +1,66 @@
+{# 커뮤니티(디시인사이드형 갤러리) 테마 — 코어 board.html(list 스킨 폴백)을 오버라이드 (D-111/D-066).
+   갤러리 배너 + 번호/제목[댓글]/닉/날짜/조회/추천 고밀도 리스트 + 개념글(🔥) 강조.
+   문구는 코어 i18n 키만 사용(D-093) — 개념글 표시는 언어중립 아이콘(🔥)으로. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="dcgall">
+  <div class="dcgall-banner">
+    <span class="dcgall-name">{{ board.name }}</span>
+    {% if board.description %}<span class="dcgall-desc">{{ board.description }}</span>{% endif %}
+  </div>
+
+  {% include "partials/board_toolbar.html" %}
+
+  <table class="list-table dcgall-table">
+    <thead>
+      <tr>
+        <th class="num">{{ t(key="common.no", lang=lang) }}</th>
+        <th>{{ t(key="common.title", lang=lang) }}</th>
+        <th class="who">{{ t(key="common.author", lang=lang) }}</th>
+        <th class="date">{{ t(key="common.date", lang=lang) }}</th>
+        <th class="num">{{ t(key="common.hits", lang=lang) }}</th>
+        <th class="num">{{ t(key="post.vote_up", lang=lang) }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in notices %}
+      <tr class="notice-row">
+        <td class="num"><span class="badge">{{ t(key="board.notice", lang=lang) }}</span></td>
+        <td class="ti">
+          {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}" class="strong">{{ p.title }}</a>
+          {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+        </td>
+        <td class="who">{{ p.nickname }}</td>
+        <td class="date">{{ p.created_at | date(format="%m-%d", timezone="Asia/Seoul") }}</td>
+        <td class="num">{{ p.hit }}</td>
+        <td class="num">-</td>
+      </tr>
+      {% endfor %}
+
+      {% if posts | length == 0 and notices | length == 0 %}
+      <tr><td colspan="6" class="empty">{{ t(key="board.empty", lang=lang) }}</td></tr>
+      {% endif %}
+
+      {% for p in posts %}
+      <tr class="{% if p.likes >= 10 %}gaenyeom{% endif %}">
+        <td class="num">{% if p.likes >= 10 %}<span class="fire">🔥</span>{% else %}{{ p.id }}{% endif %}</td>
+        <td class="ti">
+          {% if p.reply_depth > 0 %}<span style="margin-left: {{ p.reply_depth * 14 }}px" class="reply-arrow-inline">↳</span> {% endif %}
+          {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
+          {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}">{{ p.title }}</a>
+          {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
+          {% if p.thumb %}<span class="has-file">📷</span>{% endif %}
+        </td>
+        <td class="who">{{ p.nickname }}</td>
+        <td class="date">{{ p.created_at | date(format="%m-%d", timezone="Asia/Seoul") }}</td>
+        <td class="num">{{ p.hit }}</td>
+        <td class="num rec">{{ p.likes }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

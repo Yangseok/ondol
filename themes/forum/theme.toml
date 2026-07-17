@@ -1,0 +1,10 @@
+id = "forum"
+name = "포럼 (모던 스레드)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# Discourse형 모던 포럼 (D-111) — assets/style.css 가 :root 토큰(틸 액센트) +
+# templates/board.html 오버라이드로 스레드 카드 리스트(아바타·답변수·채택)를 그린다.
+
+[tokens]
+c-primary = "#0e8a8f"

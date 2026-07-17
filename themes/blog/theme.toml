@@ -1,0 +1,10 @@
+id = "blog"
+name = "블로그 (에디토리얼)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 단일 저자 에디토리얼 (D-111) — assets/style.css(웜 앰버 토큰·세리프 제목) +
+# templates/board.html 오버라이드(요약 발췌가 있는 아티클 리스트).
+
+[tokens]
+c-primary = "#c4622d"

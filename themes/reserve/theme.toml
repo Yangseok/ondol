@@ -1,0 +1,10 @@
+id = "reserve"
+name = "예약·예매 (좌석)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 인터파크·티켓링크형 (D-111/D-112) — 예약/예매 컨텍스트(D-104)의 회차 목록·좌석 선택 flow를
+# assets/style.css 로 리스타일(블루, 포스터 카드, 좌석 범례). 좌석 선택 flow는 기존 JS 그대로.
+
+[tokens]
+c-primary = "#0a6cff"

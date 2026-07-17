@@ -1,0 +1,10 @@
+id = "wiki"
+name = "위키 (docs)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# Notion·Nextra형 지식베이스 (D-111) — 위키 컨텍스트(D-038)의 기존 마크업을
+# assets/style.css 로 docs 레이아웃(좌측 문서 사이드바 + 본문, 인디고)으로 재구성.
+
+[tokens]
+c-primary = "#3f5bd8"

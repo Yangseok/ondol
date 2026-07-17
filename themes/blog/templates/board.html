@@ -1,0 +1,45 @@
+{# 블로그(에디토리얼) 테마 — 코어 board.html(list 폴백) 오버라이드 (D-111/D-066).
+   표가 아니라 아티클 리스트: 제목(세리프) + 요약 발췌 + 메타(카테고리·저자·날짜·조회).
+   요약은 코어 list 컨텍스트의 p.summary(D-037) 재사용. 문구는 코어 i18n 키만. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="blog">
+  <header class="blog-masthead">
+    <h1 class="blog-name">{{ board.name }}</h1>
+    {% if board.description %}<p class="blog-tagline">{{ board.description }}</p>{% endif %}
+  </header>
+
+  {% include "partials/board_toolbar.html" %}
+
+  <div class="blog-list">
+    {% if posts | length == 0 and notices | length == 0 %}
+    <p class="blog-empty">{{ t(key="board.empty", lang=lang) }}</p>
+    {% endif %}
+    {% for p in notices %}
+    <article class="blog-item pinned">
+      <div class="blog-meta"><span class="blog-pin">{{ t(key="board.notice", lang=lang) }}</span></div>
+      <h2 class="blog-title"><a href="/post/{{ p.id }}">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a></h2>
+    </article>
+    {% endfor %}
+    {% for p in posts %}
+    <article class="blog-item">
+      <div class="blog-meta">
+        {% if p.category %}<a class="blog-cat" href="?category={{ p.category }}">{{ p.category }}</a>{% endif %}
+        <span class="blog-date">{{ p.created_at | date(format="%Y.%m.%d", timezone="Asia/Seoul") }}</span>
+      </div>
+      <h2 class="blog-title"><a href="/post/{{ p.id }}">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a></h2>
+      {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
+      <div class="blog-foot">
+        <span class="blog-author">{{ p.nickname }}</span>
+        <span class="blog-dot">·</span>
+        <span class="blog-read">{{ p.hit }}</span>
+        {% if p.comment_count > 0 %}<span class="blog-dot">·</span><span>💬 {{ p.comment_count }}</span>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

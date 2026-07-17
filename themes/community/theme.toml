@@ -1,0 +1,10 @@
+id = "community"
+name = "커뮤니티 (갤러리)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 디시인사이드형 갤러리 (D-111) — 레이아웃 오버라이드 없이 assets/style.css가
+# :root 토큰(블루 아이덴티티) + .list-table 를 고밀도 갤러리 리스트로 재구성한다.
+
+[tokens]
+c-primary = "#2f49b0"

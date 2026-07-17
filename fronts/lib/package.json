@@ -1,0 +1,8 @@
+{
+  "name": "@ondol/front-lib",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ondol 헤드리스 프런트 공유 라이브러리 (트랙 B, D-111) — API 클라이언트/타입/토큰",
+  "main": "index.ts",
+  "types": "index.ts"
+}

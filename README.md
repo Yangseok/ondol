@@ -77,6 +77,20 @@ The admin account is `admin`; the initial password is printed **once** to the co
 - Deploy: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [Native (systemd)](docs/DEPLOY.md) · [Operations & updates](docs/OPERATIONS.md)
 - [Derived sites](docs/DERIVED-SITES.md) · [Theme system](docs/THEME-SYSTEM.md)
 
+## Derived sites (portfolio starters, D-111)
+
+In-repo starters, each shipped as **server-rendered (Tera theme) + headless (Next.js)** on one backend.
+Run with `scripts/catalog.sh <id>` (track A) and `pnpm --filter <id>-front dev` in `fronts/` (track B).
+Details: [docs/DERIVED-CATALOG.md](docs/DERIVED-CATALOG.md) · per-site notes in `sites/<id>/docs/SITE.md`.
+
+| id | Type | Base | id | Type | Base |
+|---|---|---|---|---|---|
+| `community` | Gallery community | v0.1.1 | `shop` | Minimal commerce | v0.1.1 |
+| `forum` | Threaded Q&A forum | v0.1.1 | `jobs` | Job board | v0.1.1 |
+| `blog` | Editorial blog | v0.1.1 | `realestate` | Listings board | v0.1.1 |
+| `magazine` | Multi-author magazine | v0.1.1 | `reserve` | Seat booking | v0.1.1 |
+| `wiki` | Docs / knowledge base | v0.1.1 | `studio` | Book reader / studio | v0.1.1 |
+
 ## Contributing
 
 Issues and PRs welcome. Run the test suite before submitting:

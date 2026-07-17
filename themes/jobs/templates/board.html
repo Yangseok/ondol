@@ -1,0 +1,37 @@
+{# 구인구직(채용 보드) 테마 — 코어 board.html(list 폴백) 오버라이드 (D-111/D-066).
+   각 글 = 채용 공고. 로고 + 포지션 + 직무 칩 + (회사·지역·경력·연봉=summary) + 지원.
+   문구는 코어 i18n 키만 사용. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="jobs">
+  <header class="jobs-head">
+    <h1 class="jobs-title">{{ board.name }}</h1>
+    {% if board.description %}<p class="jobs-desc">{{ board.description }}</p>{% endif %}
+  </header>
+
+  {% include "partials/board_toolbar.html" %}
+
+  {% if posts | length == 0 and notices | length == 0 %}
+  <p class="jobs-empty">{{ t(key="board.empty", lang=lang) }}</p>
+  {% endif %}
+
+  <ul class="jobs-list">
+    {% for p in posts %}
+    <li class="job-card">
+      <a href="/post/{{ p.id }}" class="job-link">
+        <span class="job-logo">{{ p.summary | truncate(length=1, end="") }}</span>
+        <span class="job-main">
+          <span class="job-position">{{ p.title }}</span>
+          {% if p.summary %}<span class="job-meta">{{ p.summary }}</span>{% endif %}
+        </span>
+        {% if p.category %}<span class="job-cat">{{ p.category }}</span>{% endif %}
+        <span class="job-apply">{{ t(key="common.more", lang=lang) }} →</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

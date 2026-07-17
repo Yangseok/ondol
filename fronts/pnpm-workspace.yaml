@@ -1,0 +1,12 @@
+packages:
+  - "lib"
+  - "community"
+  - "forum"
+  - "blog"
+  - "magazine"
+  - "wiki"
+  - "shop"
+  - "jobs"
+  - "realestate"
+  - "reserve"
+  - "studio"

@@ -1,0 +1,10 @@
+id = "realestate"
+name = "부동산 (매물 보드)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 직방·다방형 (D-111) — 게시판 위에 매물 카드 그리드(거래유형 배지·가격·면적/층).
+# 지도(SDK) 연동은 후속 심화. assets/style.css(오렌지) + templates/board.html 오버라이드.
+
+[tokens]
+c-primary = "#f2683c"

@@ -1,0 +1,68 @@
+/* forum 헤드리스 프런트 — Discourse형 모던 스레드 (트랙 B, D-111).
+   색은 백엔드 디자인 토큰(--c-primary=틸)을 :root 로 주입받아 트랙 A와 톤을 맞춘다. */
+:root {
+  --c-primary: #0e8a8f;
+  --c-primary-dark: #0b6e72;
+  --c-primary-soft: #e6f4f4;
+  --ink: #16181d;
+  --muted: #6a7080;
+  --line: #eaefef;
+  --bg: #f5f7f7;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+}
+a { color: inherit; text-decoration: none; }
+
+.hd { background: #fff; border-bottom: 1px solid var(--line); }
+.hd-in { max-width: 900px; margin: 0 auto; display: flex; align-items: center; gap: 16px; padding: 12px 16px; }
+.hd .brand { font-weight: 800; font-size: 18px; letter-spacing: -.02em; color: var(--c-primary); }
+.hd .menu { display: flex; gap: 12px; margin-left: 4px; }
+.hd .menu a { font-size: 13px; color: var(--muted); }
+.hd .menu a:hover { color: var(--c-primary); }
+.hd .langs { margin-left: auto; display: flex; gap: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+.hd .langs b { background: var(--c-primary); color: #fff; border-radius: 4px; padding: 2px 6px; }
+.hd .langs i { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-style: normal; }
+
+.wrap { max-width: 900px; margin: 16px auto; padding: 0 16px; }
+.ft { max-width: 900px; margin: 24px auto; padding: 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
+
+/* 배너 */
+.banner {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  padding: 16px; border-radius: 10px; color: #fff;
+  background: linear-gradient(90deg, var(--c-primary), var(--c-primary-dark));
+}
+.banner .bname { font-size: 19px; font-weight: 800; letter-spacing: -.02em; }
+.banner .bdesc { font-size: 12px; opacity: .85; }
+
+/* 스레드 리스트 */
+.threads { list-style: none; margin: 12px 0 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.thread { display: flex; align-items: center; gap: 12px; padding: 14px 15px; border-bottom: 1px solid var(--line); }
+.thread:last-child { border-bottom: 0; }
+.thread:hover { background: #f7fbfb; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--c-primary-soft); color: var(--c-primary-dark); display: flex; align-items: center; justify-content: center; font-weight: 800; flex: none; }
+.tmain { flex: 1; min-width: 0; }
+.ttitle { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+.ttitle:hover { color: var(--c-primary); }
+.solved { color: #16a34a; font-weight: 900; }
+.tmeta { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tmeta .dot { color: #c7ccd3; }
+.cat { background: var(--c-primary-soft); color: var(--c-primary-dark); border-radius: 20px; padding: 1px 9px; font-weight: 600; }
+.tstat { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; min-width: 42px; }
+.replies { color: var(--c-primary); font-weight: 800; font-variant-numeric: tabular-nums; }
+.views { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 상세 */
+.post { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 22px; }
+.post h1 { font-size: 21px; margin: 0 0 6px; letter-spacing: -.02em; }
+.post .meta { color: var(--muted); font-size: 12px; margin-bottom: 16px; }
+.post .body { white-space: pre-wrap; line-height: 1.75; }
+.back { display: inline-block; margin-top: 18px; color: var(--c-primary); font-size: 13px; }
+.err { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 20px; color: var(--muted); }

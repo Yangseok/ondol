@@ -1,0 +1,50 @@
+{# 매거진(편집형) 테마 — 코어 board.html(list 폴백) 오버라이드 (D-111/D-066).
+   마스트헤드 + 커버 스토리(첫 글) + 카드 그리드. 요약은 코어 list 컨텍스트 p.summary(D-037).
+   문구는 코어 i18n 키만 사용. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="mag">
+  <header class="mag-masthead">
+    <h1 class="mag-title">{{ board.name }}</h1>
+    {% if board.description %}<p class="mag-tagline">{{ board.description }}</p>{% endif %}
+    <div class="mag-rule"></div>
+  </header>
+
+  {% include "partials/board_toolbar.html" %}
+
+  {% if posts | length == 0 and notices | length == 0 %}
+  <p class="mag-empty">{{ t(key="board.empty", lang=lang) }}</p>
+  {% endif %}
+
+  {# 커버 스토리 = 첫 글 #}
+  {% if posts | length > 0 %}
+  {% set cover = posts[0] %}
+  <a class="mag-cover" href="/post/{{ cover.id }}">
+    <span class="mag-kicker">{{ cover.category }}</span>
+    <h2 class="mag-cover-title">{{ cover.title }}</h2>
+    {% if cover.summary %}<p class="mag-cover-excerpt">{{ cover.summary }}</p>{% endif %}
+    <span class="mag-byline">{{ cover.nickname }} · {{ cover.created_at | date(format="%Y.%m.%d", timezone="Asia/Seoul") }}</span>
+  </a>
+  {% endif %}
+
+  {# 나머지 글 = 그리드 #}
+  <div class="mag-grid">
+    {% for p in posts %}
+    {% if not loop.first %}
+    <article class="mag-card">
+      <a href="/post/{{ p.id }}">
+        <div class="mag-ph"></div>
+        <span class="mag-kicker">{{ p.category }}</span>
+        <h3 class="mag-card-title">{{ p.title }}</h3>
+        {% if p.summary %}<p class="mag-card-excerpt">{{ p.summary }}</p>{% endif %}
+        <span class="mag-byline">{{ p.nickname }} · {{ p.hit }}</span>
+      </a>
+    </article>
+    {% endif %}
+    {% endfor %}
+  </div>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

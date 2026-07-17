@@ -1,0 +1,10 @@
+id = "jobs"
+name = "구인구직 (채용 보드)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 잡코리아·원티드형 (D-111) — 게시판 위에 공고 카드 리스트.
+# assets/style.css(블루) + templates/board.html 오버라이드(로고·직무 칩·회사/지역/연봉·지원).
+
+[tokens]
+c-primary = "#2557d6"

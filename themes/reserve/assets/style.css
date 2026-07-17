@@ -1,0 +1,26 @@
+/* 예약·예매(좌석) 테마 — D-111/D-112.
+   예약 컨텍스트(D-104)의 회차 목록(.gallery)·좌석(.rsv-*) flow를 블루 톤으로 리스타일.
+   좌석 선택/대기열 로직(JS)은 코어 그대로 재사용. */
+
+:root {
+  --c-primary: #0a6cff;
+  --c-primary-dark: #084fd0;
+  --c-primary-soft: #e8f0ff;
+  --c-border-light: #e6eaf0;
+}
+
+/* 회차 카드 (list.html: .gallery / .gallery-card) */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 22px; margin-top: 16px; }
+.gallery-card { border: 1px solid var(--c-border-light); border-radius: 14px; overflow: hidden; background: #fff; transition: box-shadow .18s ease, transform .18s ease; }
+.gallery-card:hover { transform: translateY(-3px); box-shadow: 0 14px 32px -18px rgba(10,108,255,.4); }
+.gallery-card::before { content: "🎟"; display: flex; align-items: center; justify-content: center; font-size: 34px; aspect-ratio: 16 / 9; background: linear-gradient(135deg, #0a2a6b, #0a6cff); }
+.gallery-body { padding: 14px 16px 16px; }
+.gallery-title { font-size: 17px; font-weight: 800; letter-spacing: -.02em; color: var(--c-ink, #16181d); margin-bottom: 6px; }
+.gallery-meta { font-size: 13px; color: var(--c-muted, #6a7080); }
+.badge { background: var(--c-primary-soft); color: var(--c-primary-dark); border-radius: 20px; padding: 2px 10px; font-size: 12px; font-weight: 700; }
+
+/* 좌석 flow 버튼·범례 */
+.btn-primary { background: var(--c-primary); border-color: var(--c-primary); }
+.btn-primary:hover { background: var(--c-primary-dark); border-color: var(--c-primary-dark); }
+.rsv-lg { display: inline-block; width: 11px; height: 11px; border-radius: 3px; vertical-align: middle; margin: 0 3px 0 10px; }
+.rsv-seat.mine { background: var(--c-primary) !important; border-color: var(--c-primary) !important; }

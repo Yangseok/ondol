@@ -1,0 +1,224 @@
+// Ondol 헤드리스 프런트 공유 라이브러리 (트랙 B, D-111).
+// 유형별 프런트가 동일하게 쓰는 API 클라이언트/타입/토큰 유틸을 한곳에 모은다
+// (community·forum 에서 중복되던 lib/api.ts 를 추출). 결정 C: client_credentials 토큰.
+
+export interface MenuNode {
+  id: number;
+  title: string;
+  url: string;
+  children: MenuNode[];
+}
+export interface SiteData {
+  site: { name: string; description: string; footer: string; url: string };
+  render_mode: "classic" | "headless";
+  theme: string;
+  tokens: Record<string, string>;
+  menus: MenuNode[];
+}
+export interface PostRow {
+  id: number;
+  title: string;
+  author: string;
+  comment_count: number;
+  created_at: string;
+}
+export interface PostList {
+  data: PostRow[];
+  page: { page: number; per_page: number; total: number };
+}
+export interface PostDetail {
+  data: {
+    id: number;
+    title: string;
+    content: string;
+    author: string;
+    created_at: string;
+    hit: number;
+    board_slug: string;
+  };
+  comments: { id: number; author?: string; content: string; created_at: string }[];
+}
+
+export interface ClientConfig {
+  /** 백엔드 베이스 URL. 기본값 env CMS_BASE_URL */
+  base?: string;
+  /** 고정 데모 OAuth 클라이언트 id/secret. 기본값 env CMS_CLIENT_ID/SECRET */
+  clientId?: string;
+  clientSecret?: string;
+  /** ISR 재검증 태그(유형별로 분리) */
+  tag?: string;
+  /** 요청 스코프 (기본 board:read) */
+  scope?: string;
+  /** ISR 재검증 주기(초, 기본 60) */
+  revalidate?: number;
+}
+
+export interface WikiRow {
+  title: string;
+  updated_at: string;
+}
+export interface WikiList {
+  data: WikiRow[];
+  page: { page: number; per_page: number };
+}
+export interface WikiPage {
+  data: { title: string; content: string; updated_at: string };
+}
+
+export interface ProductRow {
+  id: number;
+  name: string;
+  price: number;
+  stock: number;
+  summary: string;
+  image: string;
+  category_id: number | null;
+}
+export interface ProductList {
+  data: ProductRow[];
+  page: { page: number; per_page: number; total: number };
+}
+export interface ProductDetail {
+  data: {
+    id: number;
+    name: string;
+    price: number;
+    stock: number;
+    summary: string;
+    content: string;
+    image: string;
+  };
+}
+
+// 예약·예매 (D-112)
+export interface ReserveEvent {
+  id: number;
+  title: string;
+  venue: string;
+  starts_at: string | null;
+  price: number;
+  capacity: number | null;
+  state: string; // open | upcoming | soldout | closed
+  remaining: number;
+  total: number;
+}
+export interface EventList {
+  data: ReserveEvent[];
+}
+export interface SeatRow {
+  seat_no: string;
+  booked: boolean;
+}
+export interface SeatList {
+  data: SeatRow[];
+}
+
+// 책 리더 (D-112)
+export interface BookRow {
+  id: number;
+  title: string;
+  genre: string;
+  logline: string;
+  readable: number;
+  total: number;
+}
+export interface BookList {
+  data: BookRow[];
+}
+export interface BookNodeRow {
+  id: number;
+  kind: string; // part | chapter | section
+  title: string;
+  depth: number;
+  has_content: boolean;
+}
+export interface BookDetail {
+  data: { id: number; title: string; genre: string; logline: string };
+  nodes: BookNodeRow[];
+}
+export interface BookNodeContent {
+  data: { id: number; title: string; kind: string; content: string };
+}
+
+export interface OndolClient {
+  getSite(): Promise<SiteData>;
+  getPosts(slug: string): Promise<PostList>;
+  getPost(id: string | number): Promise<PostDetail>;
+  getWikiPages(q?: string): Promise<WikiList>;
+  getWikiPage(title: string): Promise<WikiPage>;
+  getProducts(q?: string): Promise<ProductList>;
+  getProduct(id: string | number): Promise<ProductDetail>;
+  getEvents(): Promise<EventList>;
+  getSeats(id: string | number): Promise<SeatList>;
+  getBooks(): Promise<BookList>;
+  getBook(id: string | number): Promise<BookDetail>;
+  getBookNode(id: string | number, node: string | number): Promise<BookNodeContent>;
+}
+
+/** 유형별 프런트에서 1개 생성해 쓰는 헤드리스 클라이언트. */
+export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
+  const base = cfg.base ?? process.env.CMS_BASE_URL ?? "http://127.0.0.1:3000";
+  const clientId = cfg.clientId ?? process.env.CMS_CLIENT_ID ?? "";
+  const clientSecret = cfg.clientSecret ?? process.env.CMS_CLIENT_SECRET ?? "";
+  const scope = cfg.scope ?? "board:read";
+  const ISR = { next: { revalidate: cfg.revalidate ?? 60, tags: [cfg.tag ?? "ondol"] } };
+
+  let cached: { token: string; exp: number } | null = null;
+
+  async function token(): Promise<string> {
+    if (cached && cached.exp > Date.now() + 5000) return cached.token;
+    const body = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: clientId,
+      client_secret: clientSecret,
+      scope,
+    });
+    // Next의 patched fetch가 URLSearchParams 본문의 content-type을 놓치는 경우가 있어
+    // 명시적으로 폼 인코딩 헤더 + 문자열 본문으로 보낸다(백엔드 Form 추출기 호환).
+    const res = await fetch(`${base}/api/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: body.toString(),
+      cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`Ondol token → ${res.status}`);
+    const j = (await res.json()) as { access_token: string; expires_in?: number };
+    cached = { token: j.access_token, exp: Date.now() + (j.expires_in ?? 3600) * 1000 };
+    return cached.token;
+  }
+
+  async function authed<T>(path: string): Promise<T> {
+    const t = await token();
+    const res = await fetch(`${base}${path}`, { ...ISR, headers: { Authorization: `Bearer ${t}` } });
+    if (!res.ok) throw new Error(`Ondol ${path} → ${res.status}`);
+    return res.json() as Promise<T>;
+  }
+
+  return {
+    async getSite() {
+      const res = await fetch(`${base}/api/site`, ISR);
+      if (!res.ok) throw new Error(`Ondol /api/site → ${res.status}`);
+      return res.json() as Promise<SiteData>;
+    },
+    getPosts: (slug) => authed<PostList>(`/api/v1/boards/${slug}/posts`),
+    getPost: (id) => authed<PostDetail>(`/api/v1/posts/${id}`),
+    getWikiPages: (q = "") =>
+      authed<WikiList>(`/api/v1/wiki/pages${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    getWikiPage: (title) => authed<WikiPage>(`/api/v1/wiki/pages/${encodeURIComponent(title)}`),
+    getProducts: (q = "") =>
+      authed<ProductList>(`/api/v1/shop/products${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    getProduct: (id) => authed<ProductDetail>(`/api/v1/shop/products/${id}`),
+    getEvents: () => authed<EventList>(`/api/v1/reserve/events`),
+    getSeats: (id) => authed<SeatList>(`/api/v1/reserve/events/${id}/seats`),
+    getBooks: () => authed<BookList>(`/api/v1/books`),
+    getBook: (id) => authed<BookDetail>(`/api/v1/books/${id}`),
+    getBookNode: (id, node) => authed<BookNodeContent>(`/api/v1/books/${id}/nodes/${node}`),
+  };
+}
+
+/** 디자인 토큰(c-primary 등) → :root 주입용 CSS 변수 문자열 */
+export function tokensToCss(tokens: Record<string, string>): string {
+  return Object.entries(tokens)
+    .map(([k, v]) => `--${k}: ${v};`)
+    .join(" ");
+}

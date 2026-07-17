@@ -1,0 +1,35 @@
+{# 부동산(매물 보드) 테마 — 코어 board.html(list 폴백) 오버라이드 (D-111/D-066).
+   각 글 = 매물. 거래유형(category) 배지 + 가격/면적/층(summary) + 사진 자리.
+   지도(SDK)는 후속 심화. 문구는 코어 i18n 키만. #}
+{% extends "base.html" %}
+{% block title %}{{ board.name }}{% endblock title %}
+{% block content %}
+<div id="board-list" class="re">
+  <header class="re-head">
+    <h1 class="re-title">{{ board.name }}</h1>
+    {% if board.description %}<p class="re-desc">{{ board.description }}</p>{% endif %}
+    <div class="re-mapnote">🗺 지도 보기 (연동 예정)</div>
+  </header>
+
+  {% include "partials/board_toolbar.html" %}
+
+  {% if posts | length == 0 and notices | length == 0 %}
+  <p class="re-empty">{{ t(key="board.empty", lang=lang) }}</p>
+  {% endif %}
+
+  <div class="re-grid">
+    {% for p in posts %}
+    <a class="re-card" href="/post/{{ p.id }}">
+      <div class="re-photo">{% if p.category %}<span class="re-deal">{{ p.category }}</span>{% endif %}</div>
+      <div class="re-body">
+        <div class="re-price">{{ p.summary | split(pat=" · ") | first }}</div>
+        <div class="re-name">{{ p.title }}</div>
+        <div class="re-detail">{{ p.summary | split(pat=" · ") | slice(start=1) | join(sep=" · ") }}</div>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+
+  {% include "partials/board_pager.html" %}
+</div>
+{% endblock content %}

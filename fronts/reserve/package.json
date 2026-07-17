@@ -1,0 +1,23 @@
+{
+  "name": "reserve-front",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Ondol 파생 포트폴리오 — reserve 헤드리스 프런트 (트랙 B, D-111/D-112)",
+  "scripts": {
+    "dev": "next dev -p 3110",
+    "build": "next build",
+    "start": "next start -p 3110"
+  },
+  "dependencies": {
+    "@ondol/front-lib": "workspace:*",
+    "next": "^14.2.5",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0",
+    "@types/node": "^20.0.0",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0"
+  }
+}

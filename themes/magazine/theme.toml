@@ -1,0 +1,10 @@
+id = "magazine"
+name = "매거진 (편집형)"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 다저자 편집형 매거진 (D-111) — 마스트헤드 + 커버 스토리 + 카드 그리드.
+# assets/style.css(레드 액센트·세리프 헤드라인) + templates/board.html 오버라이드.
+
+[tokens]
+c-primary = "#e10a10"
