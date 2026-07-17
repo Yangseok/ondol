@@ -1418,6 +1418,17 @@
 - **검증**: 도메인 단위 3(경계) + 통합 `stay_flow_overlap_capacity_and_cancel`(진입 200·예약 확정·**겹침 만실 거부·백투백 허용·역전 거부·취소 후 재판매**·내 예매 날짜 표기). 라이브: 시드 3종, events kind, days API, 트랙 B 달력 선택→핸드오프 링크·투어·좌석맵. clippy/api/i18n 통과.
 - **대안**: 날짜별 재고 테이블(reservation_days) — 조회는 빠르나 쓰기 정합 관리가 늘어 overlap 카운트 채택(수백 객실 규모까지 충분, 인덱스 있음). Redis 선점 재사용 — 숙박 경합 특성상 과설계. 등급별 가격(좌석 VIP/R/S 차등)은 **미구현 백로그**(D-111 §10) — 별도 gradeprice 테이블 설계 필요.
 
+## D-114: jobs·realestate 도메인화 — 사이트 크레이트 확장 패턴 확립 (D-111 우선순위 2)
+
+- **날짜**: 2026-07-17
+- **배경**: 두 스타터는 게시판 기반 MVP였다(필터 칩 장식·지원 플로우 없음·지도 없음). 우선순위 2로 도메인화.
+- **결정**: **게시판을 콘텐츠 저장소로 유지 + 도메인 확장 테이블/라우트를 SiteHooks로**(코어 무수정 원칙 유지, D-031의 첫 실전 활용). 전면 별도 테이블은 게시판 기능(작성·권한·검색) 중복이라 기각.
+  - **코어(최소 추가 2건)**: ①`/api/v1/boards/{slug}/posts`에 `cat`(카테고리 정확 일치) 필터 — 트랙 A는 기존 `?cat=` 재사용 ②`pub use tower_sessions` 재노출 — 파생 사이트 라우트가 `page_context`(세션) 사용 가능(스켈레톤 개선).
+  - **jobs**: `job_applications` 테이블(1인 1공고 UNIQUE) + `GET /jobs/{id}`(상세·지원 폼·지원자 수) + `POST /jobs/apply/{id}`(Member 가드, ON CONFLICT로 중복=dup 배너). 상세 템플릿은 **테마 패키지에 동봉**(themes/jobs/templates/jobs_view.html — 사이트=테마 고정이라 SITE_TEMPLATE_DIR 불요). 필터 칩: 트랙 A(테마 board.html, `cat` ctx로 활성 표시) + 트랙 B(?cat= 링크) 모두 동작.
+  - **realestate**: `re_geo` 좌표 테이블 + 시드 6건(서울 실좌표) + `GET /re/geo.json`(공개 매물 핀: id/title/deal/price/lat/lng) + **트랙 B Leaflet+OSM 지도**(가격 divIcon 핀·툴팁·클릭→상세, 서버 fetch→props라 CORS 불요). 거래유형 필터 양 트랙 동작(지도 핀도 필터 연동).
+- **검증(라이브)**: jobs — `?cat=디자인` 트랙 A/B 모두 디자이너만·활성 칩, `/jobs/1` 200, **로그인 세션으로 지원→접수 배너→재지원 dup→DB 1행**(메시지 저장). realestate — geo.json 핀 6건, `?cat=매매` 양 트랙 매매만, 지도 컨테이너+핀 데이터 렌더. clippy(-D warnings)·api/reservations 테스트 통과. 트러블: 코어 목록 파라미터가 `category`가 아니라 `cat`(칩 링크 수정), jobs split_once clippy.
+- **대안**: 완전 독립 도메인 테이블(공고/매물 본체) — 게시판의 작성/권한/검색/알림 중복 구현이라 기각(파생 실서비스 승격 시 선택지로는 유효). react-leaflet — 의존 줄이려 leaflet 직접 사용. 카카오/네이버 지도 — 키 필요해 OSM 채택(파생에서 교체 지점 명확).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

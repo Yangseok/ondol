@@ -5,12 +5,20 @@
 //! 진짜 도메인 테이블(jobs/companies/applications)·필터·지원 플로우는 후속 심화 과제.
 //! 트랙 A: `themes/jobs`(공고 카드) / 트랙 B: `fronts/jobs`. 코어 무수정.
 
+use std::collections::HashMap;
+
+use ondol_core::axum::extract::{Path, Query, State};
+use ondol_core::axum::response::{IntoResponse, Redirect, Response};
+use ondol_core::axum::routing::{get, post};
+use ondol_core::axum::{Form, Router};
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
+use ondol_core::handlers::{guard, page_context, render};
 use ondol_core::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, Set, Statement,
 };
-use ondol_core::{anyhow, SiteHooks};
+use ondol_core::tower_sessions::Session;
+use ondol_core::{anyhow, AppState, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "jobs-headless";
 const DEMO_CLIENT_SECRET: &str = "jobs-headless-demo-secret";
@@ -22,10 +30,102 @@ impl SiteHooks for JobsSite {
         "Jobs"
     }
 
+    /// 채용 도메인 라우트 (D-114) — 공고 상세(+지원 폼) / 지원 접수. 코어와 겹치지 않는 새 경로.
+    fn routes(&self) -> Router<AppState> {
+        Router::new()
+            .route("/jobs/{id}", get(job_view))
+            .route("/jobs/apply/{id}", post(job_apply))
+    }
+
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
+        // 지원(이력) 도메인 테이블 (D-114) — 사이트 전용, 멱등. 1인 1공고 1지원(UNIQUE).
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS job_applications (
+                id BIGSERIAL PRIMARY KEY,
+                post_id BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                message TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE(post_id, user_id)
+            )",
+        )
+        .await?;
         seed_jobs(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 공고 상세 + 지원 폼 (트랙 A) — 템플릿은 jobs 테마 패키지(themes/jobs/templates/jobs_view.html).
+async fn job_view(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ondol_core::error::Result<Response> {
+    let user = ondol_core::auth::current_user(&state.db, &session).await?;
+    let row: Option<(String, String, String, String)> = ondol_core::sqlx::query_as(
+        "SELECT p.title, p.content, p.category, p.summary
+         FROM posts p JOIN boards b ON b.id = p.board_id
+         WHERE p.id = $1 AND b.slug = 'jobs' AND NOT p.is_draft",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((title, content, category, summary)) = row else {
+        return Ok(Redirect::to("/board/jobs").into_response());
+    };
+    let (applicants,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM job_applications WHERE post_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    let already = if let Some(u) = &user {
+        ondol_core::sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM job_applications WHERE post_id = $1 AND user_id = $2",
+        )
+        .bind(id)
+        .bind(u.id)
+        .fetch_one(&state.pool)
+        .await?
+            > 0
+    } else {
+        false
+    };
+    let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("job_id", &id);
+    ctx.insert("job_title", &title);
+    ctx.insert("job_meta", &summary);
+    ctx.insert("job_category", &category);
+    // 본문 첫 줄은 메타(요약과 동일 규약) — 표시 본문에선 제외
+    let body: String = content.split_once('\n').map(|(_, b)| b).unwrap_or("").trim().to_string();
+    ctx.insert("job_body", &body);
+    ctx.insert("applicants", &applicants);
+    ctx.insert("already_applied", &already);
+    ctx.insert("applied", &q.get("applied").map(String::as_str));
+    Ok(render(&state, "jobs_view.html", &ctx)?.into_response())
+}
+
+/// 지원 접수 (회원) — 중복 지원은 UNIQUE가 거른다(ON CONFLICT DO NOTHING).
+async fn job_apply(
+    State(state): State<AppState>,
+    guard::Member(user): guard::Member,
+    Path(id): Path<i64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> ondol_core::error::Result<Redirect> {
+    let message = form.get("message").map(String::as_str).unwrap_or("").trim().to_string();
+    let inserted = ondol_core::sqlx::query(
+        "INSERT INTO job_applications (post_id, user_id, message)
+         SELECT p.id, $2, $3 FROM posts p JOIN boards b ON b.id = p.board_id
+         WHERE p.id = $1 AND b.slug = 'jobs'
+         ON CONFLICT (post_id, user_id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&message)
+    .execute(&state.pool)
+    .await?;
+    let flag = if inserted.rows_affected() > 0 { "1" } else { "dup" };
+    Ok(Redirect::to(&format!("/jobs/{id}?applied={flag}")))
 }
 
 async fn seed_jobs(db: &DatabaseConnection) -> anyhow::Result<()> {

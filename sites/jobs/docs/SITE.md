@@ -5,4 +5,4 @@
 - **트랙 A (서버 렌더)**: `themes/jobs` — 공고 카드 board.html 오버라이드. 실행: `scripts/catalog.sh jobs`
 - **트랙 B (헤드리스)**: `fronts/jobs` (Next.js, 공유 @ondol/front-lib) — `cd fronts && pnpm --filter jobs-front dev`
 - **뼈대와 달라진 점**: 없음(순수 확장). 데모 자격은 고정값 — 실서비스 승격 시 교체할 것.
-- **한계(백로그)**: 게시판 기반 MVP — 전용 도메인 테이블·필터·지원 플로우는 심화 과제 (D-111 잔여)
+- **도메인(D-114)**: job_applications 테이블 + /jobs/{id} 상세·지원 flow(중복 방지) + 동작 필터 칩(양 트랙)

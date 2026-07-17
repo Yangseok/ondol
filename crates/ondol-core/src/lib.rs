@@ -15,6 +15,8 @@ pub use arc_swap;
 pub use sqlx;
 pub use tera;
 pub use tokio;
+// 파생 사이트가 SiteHooks 라우트에서 세션(page_context)을 쓰기 위한 재노출 (D-114)
+pub use tower_sessions;
 pub use zip;
 
 pub mod application;

@@ -12,6 +12,16 @@
 
   {% include "partials/board_toolbar.html" %}
 
+  {# 동작하는 직무 필터 칩 (D-114) — 코어 목록 핸들러의 ?category= 필터 재사용 #}
+  {% if board.categories %}
+  <p class="jobs-chips">
+    <a href="/board/{{ board.slug }}" class="chip{% if not cat %} on{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
+    {% for c in board.categories | split(pat="|") %}
+    <a href="/board/{{ board.slug }}?cat={{ c }}" class="chip{% if cat == c %} on{% endif %}">{{ c }}</a>
+    {% endfor %}
+  </p>
+  {% endif %}
+
   {% if posts | length == 0 and notices | length == 0 %}
   <p class="jobs-empty">{{ t(key="board.empty", lang=lang) }}</p>
   {% endif %}
@@ -19,7 +29,7 @@
   <ul class="jobs-list">
     {% for p in posts %}
     <li class="job-card">
-      <a href="/post/{{ p.id }}" class="job-link">
+      <a href="/jobs/{{ p.id }}" class="job-link">
         <span class="job-logo">{{ p.summary | truncate(length=1, end="") }}</span>
         <span class="job-main">
           <span class="job-position">{{ p.title }}</span>

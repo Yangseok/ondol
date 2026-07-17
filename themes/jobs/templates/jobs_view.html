@@ -1,0 +1,41 @@
+{# 채용 공고 상세 + 지원 폼 (D-114) — jobs 사이트 라우트(/jobs/{id})가 렌더.
+   테마 패키지에 동봉(사이트=jobs 테마 고정). 데모 문구는 테마 정책상 ko(파생 소관). #}
+{% extends "base.html" %}
+{% block title %}{{ job_title }}{% endblock title %}
+{% block content %}
+<div class="job-detail" style="max-width:720px;margin:0 auto">
+  <p style="margin:4px 0"><span class="job-cat">{{ job_category }}</span></p>
+  <h1 style="margin:6px 0 4px">{{ job_title }}</h1>
+  <p class="job-meta-line" style="color:var(--c-primary-dark);font-weight:700">{{ job_meta }}</p>
+
+  {% if applied == "1" %}
+  <p class="success">지원이 접수되었습니다. 지원 현황은 채용 담당자가 확인 후 연락드립니다.</p>
+  {% elif applied == "dup" %}
+  <p class="error">이미 지원한 공고입니다.</p>
+  {% endif %}
+
+  <div style="white-space:pre-wrap;line-height:1.8;border-top:1px solid var(--c-border-light);margin-top:14px;padding-top:14px">{{ job_body }}</div>
+
+  <div style="margin-top:22px;border-top:1px solid var(--c-border-light);padding-top:16px">
+    <p class="muted" style="font-size:13px">지금까지 {{ applicants }}명이 지원했습니다.</p>
+    {% if user %}
+      {% if already_applied %}
+      <button class="btn" disabled>지원 완료</button>
+      {% else %}
+      <form method="post" action="/jobs/apply/{{ job_id }}">
+        {% include "partials/csrf.html" %}
+        <label style="display:block;margin-bottom:8px">
+          자기소개 (선택)
+          <textarea name="message" rows="4" style="width:100%" placeholder="간단한 소개나 포트폴리오 링크를 남겨주세요"></textarea>
+        </label>
+        <button type="submit" class="btn btn-primary">이 공고에 지원하기</button>
+      </form>
+      {% endif %}
+    {% else %}
+    <a href="/login" class="btn btn-primary">로그인하고 지원하기</a>
+    {% endif %}
+  </div>
+
+  <p style="margin-top:18px"><a href="/board/jobs" class="btn btn-sm">← 공고 목록</a></p>
+</div>
+{% endblock content %}

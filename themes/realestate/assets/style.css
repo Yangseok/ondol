@@ -24,3 +24,10 @@
 .re-detail { font-size: 12.5px; color: var(--c-muted, #8a8177); }
 
 .re-empty { text-align: center; color: var(--c-muted, #8a8177); margin: 40px 0; }
+
+/* 필터 칩 (D-114) */
+.re-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 0; }
+.re-chips .chip { border: 1px solid var(--c-border-light); border-radius: 20px; padding: 5px 13px; font-size: 12.5px; color: var(--c-muted, #8a8177); background: #fff; }
+.re-chips .chip.on { background: var(--c-primary); border-color: var(--c-primary); color: #fff; font-weight: 700; }
+.re-chips .chip:hover { border-color: var(--c-primary); color: var(--c-primary); }
+.re-chips .chip.on:hover { color: #fff; }

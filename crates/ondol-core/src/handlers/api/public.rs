@@ -95,6 +95,9 @@ pub struct PageQuery {
     pub q: String,
     #[serde(default)]
     pub category: Option<i64>,
+    /// 게시글 카테고리 정확 일치 필터 (jobs/realestate 등 목록 칩, D-114)
+    #[serde(default)]
+    pub cat: String,
 }
 
 /// 앱 토큰은 비로그인 주체 → 공개(목록 레벨 1) 콘텐츠만.
@@ -145,12 +148,13 @@ pub async fn board_posts(
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id=p.board_id
          WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
-           AND ($3='' OR p.title ILIKE $4)",
+           AND ($3='' OR p.title ILIKE $4) AND ($5='' OR p.category=$5)",
     )
     .bind(&slug)
     .bind(PUBLIC_LEVEL)
     .bind(&q.q)
     .bind(&like)
+    .bind(&q.cat)
     .fetch_one(&state.pool)
     .await
     .map_err(db_500)?;
@@ -160,13 +164,14 @@ pub async fn board_posts(
                 p.category, p.likes, p.hit, p.summary
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
          WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
-           AND ($3='' OR p.title ILIKE $4)
-         ORDER BY p.id DESC LIMIT $5 OFFSET $6",
+           AND ($3='' OR p.title ILIKE $4) AND ($5='' OR p.category=$5)
+         ORDER BY p.id DESC LIMIT $6 OFFSET $7",
     )
     .bind(&slug)
     .bind(PUBLIC_LEVEL)
     .bind(&q.q)
     .bind(&like)
+    .bind(&q.cat)
     .bind(per)
     .bind(offset)
     .fetch_all(&state.pool)
@@ -733,7 +738,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "get": {
                     "tags": ["Read"], "summary": "Board post list",
                     "security": [{ "oauth2": ["board:read"] }],
-                    "parameters": [ p("slug","path","string",true,"Board slug"), page.clone(), per_page.clone(), p("q","query","string",false,"Title search query") ],
+                    "parameters": [ p("slug","path","string",true,"Board slug"), page.clone(), per_page.clone(), p("q","query","string",false,"Title search query"), p("cat","query","string",false,"Exact category filter (D-114)") ],
                     "responses": r_get
                 },
                 "post": {

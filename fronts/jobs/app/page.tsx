@@ -12,10 +12,11 @@ const LOGO_TONES = [
   "bg-violet-100 text-violet-700",
 ];
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+  const cat = searchParams.cat ?? "";
   let rows;
   try {
-    rows = (await getPosts("jobs")).data;
+    rows = (await getPosts("jobs", cat)).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -25,31 +26,32 @@ export default async function Home() {
       </Card>
     );
   }
-  const cats = [...new Set(rows.map((p) => p.category).filter(Boolean))];
+  // 필터 칩은 전체 직무 기준으로 고정(선택 시에도 다른 칩 노출)
+  const ALL_CATS = ["개발", "디자인", "마케팅", "기획"];
 
   return (
     <section>
       <div className="pb-1 pt-2">
         <h1 className="text-[24px] font-extrabold tracking-tight">채용 공고</h1>
         <p className="mt-1 text-sm text-muted">
-          지금 뽑는 포지션 {rows.length}개 · 헤드리스(Next.js) 렌더
+          {cat ? `${cat} 포지션` : "지금 뽑는 포지션"} {rows.length}개 · 헤드리스(Next.js) 렌더
         </p>
       </div>
 
-      {/* 필터 칩 */}
+      {/* 동작하는 직무 필터 칩 (D-114) — ?cat= 링크 */}
       <div className="mt-3 flex flex-wrap gap-1.5">
-        <Badge variant="default">전체</Badge>
-        {cats.map((c) => (
-          <Badge key={c} variant="outline" className="bg-paper">
-            {c}
+        <a href="/">
+          <Badge variant={cat ? "outline" : "default"} className={cat ? "bg-paper" : ""}>
+            전체
           </Badge>
+        </a>
+        {ALL_CATS.map((c) => (
+          <a key={c} href={`/?cat=${encodeURIComponent(c)}`}>
+            <Badge variant={cat === c ? "default" : "outline"} className={cat === c ? "" : "bg-paper"}>
+              {c}
+            </Badge>
+          </a>
         ))}
-        <Badge variant="outline" className="bg-paper">
-          신입가능
-        </Badge>
-        <Badge variant="outline" className="bg-paper">
-          정규직
-        </Badge>
       </div>
 
       {/* 공고 카드 */}

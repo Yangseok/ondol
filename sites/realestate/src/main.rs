@@ -4,12 +4,16 @@
 //! 가격·면적·층=summary/본문 규약. 진짜 매물 도메인 테이블·**지도(SDK) 연동**은 후속 심화 과제.
 //! 트랙 A: `themes/realestate`(매물 카드 그리드) / 트랙 B: `fronts/realestate`. 코어 무수정.
 
+use ondol_core::axum::extract::State;
+use ondol_core::axum::response::IntoResponse;
+use ondol_core::axum::routing::get;
+use ondol_core::axum::{Json, Router};
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
 use ondol_core::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, Set, Statement,
 };
-use ondol_core::{anyhow, SiteHooks};
+use ondol_core::{anyhow, AppState, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "realestate-headless";
 const DEMO_CLIENT_SECRET: &str = "realestate-headless-demo-secret";
@@ -21,10 +25,78 @@ impl SiteHooks for RealestateSite {
         "Realestate"
     }
 
+    /// 매물 지도 라우트 (D-114) — 좌표 포함 공개 매물 JSON(지도 핀용, 공개 게시판만).
+    fn routes(&self) -> Router<AppState> {
+        Router::new().route("/re/geo.json", get(geo_json))
+    }
+
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
+        // 매물 좌표 도메인 테이블 (D-114) — 게시글(매물)에 위경도 부여. 지도(Leaflet) 핀 소스.
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS re_geo (
+                post_id BIGINT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+                lat DOUBLE PRECISION NOT NULL,
+                lng DOUBLE PRECISION NOT NULL
+            )",
+        )
+        .await?;
         seed_listings(db).await?;
+        seed_geo(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 지도 핀 소스 — 좌표 있는 공개 매물만. 가격은 summary 첫 토큰(시드 규약).
+async fn geo_json(State(state): State<AppState>) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Pin {
+        id: i64,
+        title: String,
+        deal: String,
+        price: String,
+        lat: f64,
+        lng: f64,
+    }
+    let rows: Vec<(i64, String, String, String, f64, f64)> = ondol_core::sqlx::query_as(
+        "SELECT p.id, p.title, p.category, split_part(p.summary, ' · ', 1), g.lat, g.lng
+         FROM posts p
+         JOIN boards b ON b.id = p.board_id AND b.slug = 'listings' AND b.list_level <= 1
+         JOIN re_geo g ON g.post_id = p.id
+         WHERE NOT p.is_secret AND NOT p.is_draft
+         ORDER BY p.id DESC LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let pins: Vec<Pin> = rows
+        .into_iter()
+        .map(|(id, title, deal, price, lat, lng)| Pin { id, title, deal, price, lat, lng })
+        .collect();
+    Json(pins)
+}
+
+/// 데모 매물 좌표 시드 (D-114) — 제목 매칭으로 멱등(기존 DB에도 보강).
+async fn seed_geo(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let coords = [
+        ("역세권 신축 오피스텔", 37.5006, 127.0364), // 강남 역삼
+        ("볕 잘 드는 투룸 빌라", 37.5623, 126.9250), // 마포 연남
+        ("한강뷰 아파트", 37.5445, 127.0560),        // 성동 성수
+        ("리모델링 원룸", 37.4784, 126.9516),        // 관악 봉천
+        ("조용한 주택가 전세", 37.5686, 126.9330),   // 서대문 연희
+        ("신혼 아파트 매매", 37.4857, 127.1216),     // 송파 문정
+    ];
+    for (title, lat, lng) in coords {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO re_geo (post_id, lat, lng)
+             SELECT id, $2, $3 FROM posts WHERE title = $1
+             ON CONFLICT (post_id) DO NOTHING",
+            [title.into(), lat.into(), lng.into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn seed_listings(db: &DatabaseConnection) -> anyhow::Result<()> {

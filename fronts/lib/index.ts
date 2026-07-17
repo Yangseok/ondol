@@ -159,7 +159,7 @@ export interface BookNodeContent {
 
 export interface OndolClient {
   getSite(): Promise<SiteData>;
-  getPosts(slug: string): Promise<PostList>;
+  getPosts(slug: string, cat?: string): Promise<PostList>;
   getPost(id: string | number): Promise<PostDetail>;
   getWikiPages(q?: string): Promise<WikiList>;
   getWikiPage(title: string): Promise<WikiPage>;
@@ -218,7 +218,10 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
       if (!res.ok) throw new Error(`Ondol /api/site → ${res.status}`);
       return res.json() as Promise<SiteData>;
     },
-    getPosts: (slug) => authed<PostList>(`/api/v1/boards/${slug}/posts`),
+    getPosts: (slug, cat = "") =>
+      authed<PostList>(
+        `/api/v1/boards/${slug}/posts${cat ? `?cat=${encodeURIComponent(cat)}` : ""}`,
+      ),
     getPost: (id) => authed<PostDetail>(`/api/v1/posts/${id}`),
     getWikiPages: (q = "") =>
       authed<WikiList>(`/api/v1/wiki/pages${q ? `?q=${encodeURIComponent(q)}` : ""}`),

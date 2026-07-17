@@ -1,5 +1,6 @@
 import { Badge, Card } from "@ondol/front-ui";
-import { getPosts } from "@/lib/api";
+import { getPosts, getGeoPins, type GeoPin } from "@/lib/api";
+import ListingsMap from "./ListingsMap";
 
 export const revalidate = 60;
 
@@ -18,13 +19,20 @@ const PHOTO = [
   "from-zinc-300 to-zinc-100",
 ];
 
-export default async function Home() {
+const DEALS = ["전세", "월세", "매매"];
+
+export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+  const cat = searchParams.cat ?? "";
   let items: Listing[];
+  let pins: GeoPin[] = [];
   try {
-    items = (await getPosts("listings")).data.map((p) => {
+    const [posts, geo] = await Promise.all([getPosts("listings", cat), getGeoPins()]);
+    items = posts.data.map((p) => {
       const [price = "", ...rest] = p.summary.split(" · ");
       return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · ") };
     });
+    // 지도 핀도 선택된 거래유형만
+    pins = cat ? geo.filter((g) => g.deal === cat) : geo;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -40,12 +48,29 @@ export default async function Home() {
         <div>
           <h1 className="text-[24px] font-extrabold tracking-tight">매물</h1>
           <p className="mt-0.5 text-sm text-muted">
-            전세·월세·매매 {items.length}건 · 헤드리스(Next.js) 렌더
+            {cat || "전세·월세·매매"} {items.length}건 · 헤드리스(Next.js) 렌더
           </p>
         </div>
-        <span className="ml-auto rounded-full bg-primary-soft px-4 py-2 text-[13px] font-semibold text-primary-dark">
-          🗺 지도 보기 (연동 예정)
+        {/* 동작하는 거래유형 필터 (D-114) */}
+        <span className="ml-auto flex gap-1.5">
+          <a href="/">
+            <Badge variant={cat ? "outline" : "default"} className={cat ? "bg-paper" : ""}>
+              전체
+            </Badge>
+          </a>
+          {DEALS.map((d) => (
+            <a key={d} href={`/?cat=${encodeURIComponent(d)}`}>
+              <Badge variant={cat === d ? "default" : "outline"} className={cat === d ? "" : "bg-paper"}>
+                {d}
+              </Badge>
+            </a>
+          ))}
         </span>
+      </div>
+
+      {/* 지도 (D-114, Leaflet+OSM) — 가격 핀 클릭 시 상세로 */}
+      <div className="mt-4">
+        <ListingsMap pins={pins} />
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">

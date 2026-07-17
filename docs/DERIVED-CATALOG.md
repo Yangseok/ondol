@@ -192,9 +192,14 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [x] **③ 공연 좌석형**: 기존 유지(등급색 좌석맵). 겸사: qty/stay 실패 리다이렉트 스왈로 수정(?err 표시)
 - [x] days 공개 API(`/api/v1/reserve/events/{id}/days`) + openapi + i18n 9키×3언어
 
+### 완료 (5차 — 우선순위 2: jobs/realestate 도메인화, 2026-07-17 검증) — D-114
+
+- [x] **jobs**: `job_applications` 테이블 + `/jobs/{id}` 상세·**지원 플로우**(중복 방지, 라이브로 접수→dup→DB 확인) + **동작 필터 칩**(양 트랙, 활성 표시)
+- [x] **realestate**: `re_geo` 좌표 테이블 + `/re/geo.json` + **Leaflet+OSM 지도**(가격 핀·클릭→상세) + 동작 거래유형 필터(지도 연동)
+- [x] 코어 최소 추가: posts API `cat` 필터 + `tower_sessions` 재노출(사이트 라우트가 page_context 사용) — SiteHooks 확장 패턴 확립
+
 ### 잔여 백로그 (우선순위 순 — 2026-07-17 확정)
 
-- [ ] **2순위 · jobs/realestate 도메인화**: 전용 테이블·동작하는 필터·지원(이력서) 플로우·지도 SDK(Leaflet) (현재 게시판 MVP)
 - [ ] **3순위 · 트랙 B i18n 실배선**: 프런트 하드코딩 ko 제거 + KO/EN/JA 스위처 기능화 (현재 장식)
 - [ ] **4순위 · E2E(Playwright)**·Lighthouse/a11y 점검 (기능 확장 후 20벌)
 - [ ] **5순위 · 디자인 심화 2차**: 실사진/일러스트 에셋, 트랙 A(Tera) 동일 수준 격상(§9-1 Tailwind CLI 결정)
