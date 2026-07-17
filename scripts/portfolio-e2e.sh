@@ -54,6 +54,7 @@ recreate_db() { # name
 }
 
 up() {
+  local fe_mode="${1:-dev}"   # dev | start(프로덕션 빌드 서빙, Lighthouse 등) | none(백엔드만)
   mkdir -p "$RUN"
   # 포트 선점 검사(백엔드/프런트 전부)
   for id in "${IDS[@]}"; do
@@ -89,9 +90,13 @@ up() {
     echo "  ✓ $id 백엔드 :$(BE_PORT "$id")"
   done
 
-  echo "▸ 프런트 10 기동 (next dev 3101~3111)"
+  if [[ "$fe_mode" == "none" ]]; then
+    echo "▸ 준비 완료 (백엔드만 — 프런트 생략)"
+    return
+  fi
+  echo "▸ 프런트 10 기동 (next $fe_mode 3101~3111)"
   for id in "${IDS[@]}"; do
-    (cd "$ROOT/fronts/$id" && exec pnpm dev >"$RUN/$id-fe.log" 2>&1) &
+    (cd "$ROOT/fronts/$id" && exec pnpm "$fe_mode" >"$RUN/$id-fe.log" 2>&1) &
     echo $! > "$RUN/$id-fe.pid"
   done
   for id in "${IDS[@]}"; do
@@ -129,7 +134,7 @@ status() {
 }
 
 case "${1:-}" in
-  up) up ;;
+  up) up "${2:-dev}" ;;   # up [dev|start|none] — start는 사전 pnpm build 필요(Lighthouse 등)
   down) down ;;
   status) status ;;
   test)

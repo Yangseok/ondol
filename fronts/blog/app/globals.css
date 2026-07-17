@@ -4,11 +4,11 @@
 @tailwind utilities;
 
 :root {
-  --c-primary: #c4622d;
+  --c-primary: #a34e1e;
   --c-primary-dark: #a24e20;
   --c-primary-soft: #f6ece4;
   --ink: #201a15;
-  --muted: #8a8177;
+  --muted: #6e675e;
   --line: #ece7e1;
   --bg: #faf7f3;
   --paper: #ffffff;

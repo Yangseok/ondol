@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Ondol 파비콘 (D-119) — 온돌 바닥의 온기: 니어블랙 바탕 + 코랄 아크 -->
+  <rect width="32" height="32" rx="7" fill="#17171c"/>
+  <path d="M8 21c2.5-5 5.5-7.5 8-7.5s5.5 2.5 8 7.5" fill="none" stroke="#ff7759" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="16" cy="24.5" r="2.2" fill="#ff7759"/>
+</svg>

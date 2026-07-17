@@ -44,6 +44,8 @@ pub async fn list(
     ctx.insert("f_date", &f.date);
     ctx.insert("f_guests", &guests);
     ctx.insert("filtered", &(!f.q.is_empty() || f.date.is_some() || guests > 1));
+    // canonical (D-042/D-119) — 필터·페이지와 무관한 정리 URL
+    ctx.insert("og_url", &format!("{}/reserve", state.config.site_url));
     Ok(render(&state, "reserve/list.html", &ctx)?.into_response())
 }
 

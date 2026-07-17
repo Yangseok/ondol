@@ -7,4 +7,4 @@ type = "server"
 # assets/style.css(레드 액센트·세리프 헤드라인) + templates/board.html 오버라이드.
 
 [tokens]
-c-primary = "#e10a10"
+c-primary = "#c00a0f"

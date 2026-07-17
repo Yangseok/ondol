@@ -10,7 +10,7 @@
   --c-surface-2: #f6f5f2;   /* 따뜻한 미묘 채움(thead, chip, 입력 배경) */
   /* 텍스트 */
   --c-text: #212121;        /* ink — 본문/링크 */
-  --c-muted: #93939f;
+  --c-muted: #6c6c76;   /* a11y: 흰 배경 대비 4.5+ (D-119) */
   --c-ink: #17171c;         /* 니어블랙 — 강조/헤더 글자 */
   /* 경계 — 헤어라인 */
   --c-border: #d9d9dd;
@@ -187,7 +187,7 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 
 /* ── 탭/칩 ──────────────────────────────── */
 .cat-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.cat { padding: 6px 15px; border: 1px solid var(--c-coral-soft); border-radius: var(--radius-sm); font-size: 14px; color: var(--c-coral); background: var(--c-coral-bg); transition: all .15s ease; }
+.cat { padding: 6px 15px; border: 1px solid var(--c-coral-soft); border-radius: var(--radius-sm); font-size: 14px; color: var(--c-coral-deep, #bf3b12); background: var(--c-coral-bg); transition: all .15s ease; }
 .cat.current { background: var(--c-coral); color: #2a0e06; border-color: var(--c-coral); }
 .cat:hover { text-decoration: none; border-color: var(--c-coral); color: var(--c-coral); }
 .cat.current:hover { background: var(--c-coral); color: #2a0e06; }

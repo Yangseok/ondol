@@ -7,4 +7,4 @@ type = "server"
 # templates/board.html 오버라이드(요약 발췌가 있는 아티클 리스트).
 
 [tokens]
-c-primary = "#c4622d"
+c-primary = "#a34e1e"

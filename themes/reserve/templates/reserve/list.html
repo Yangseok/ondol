@@ -30,7 +30,7 @@
   {% elif s.capacity %}{% set photo = "/themes/reserve/assets/photos/tour.webp" %}
   {% else %}{% set photo = "/themes/reserve/assets/photos/concert.webp" %}{% endif %}
   <div class="rsv-card group overflow-hidden rounded-card border border-line bg-surface shadow-card transition-all hover:-translate-y-1 hover:shadow-lift">
-    <a href="{% if s.state == "open" and user %}/reserve/{{ s.id }}{% elif s.state == "open" %}/login{% else %}#{% endif %}" class="block">
+    <a href="{% if s.state == "open" and user %}/reserve/{{ s.id }}{% elif s.state == "open" %}/login{% else %}#{% endif %}" class="block" aria-label="{{ s.title }}">
       <div class="rsv-photo aspect-video" style="background-image:url('{{ photo }}')">
         {% if s.state == "soldout" %}<span class="rsv-flag">{{ t(key="rsv.badge_soldout", lang=lang) }}</span>{% endif %}
       </div>

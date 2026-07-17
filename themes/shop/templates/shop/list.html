@@ -3,6 +3,12 @@
    이미지 경로가 '/'로 시작하면 테마 자산(D-116), 아니면 업로드 파일. #}
 {% extends "base.html" %}
 {% block title %}{{ t(key="shop.title", lang=lang) }}{% endblock title %}
+{% block head %}
+{# 히어로 배경 이미지는 CSS라 발견이 늦다 — LCP preload (D-119) #}
+{% if products | length > 0 and not q and not current_category and page == 1 and products[0].image %}
+<link rel="preload" as="image" href="{{ products[0].image | img_src }}">
+{% endif %}
+{% endblock head %}
 {% block content %}
 
 {# ── 히어로: 대표 상품 사진 위 헤드라인 ── #}

@@ -33,7 +33,7 @@ export default function ListingsMap({ pins }: { pins: Pin[] }) {
       for (const p of pins) {
         const icon = L.divIcon({
           className: "",
-          html: `<div style="background:var(--c-primary);color:#fff;font-weight:800;font-size:12px;
+          html: `<div style="background:var(--c-primary-dark);color:#fff;font-weight:800;font-size:12px;
                    padding:3px 9px;border-radius:14px;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.28);
                    transform:translate(-50%,-100%)">${p.price}</div>`,
           iconSize: [0, 0],

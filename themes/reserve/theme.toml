@@ -7,4 +7,4 @@ type = "server"
 # assets/style.css 로 리스타일(블루, 포스터 카드, 좌석 범례). 좌석 선택 flow는 기존 JS 그대로.
 
 [tokens]
-c-primary = "#0a6cff"
+c-primary = "#0b5ed7"

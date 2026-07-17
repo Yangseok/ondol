@@ -7,4 +7,4 @@ type = "server"
 # assets/style.css 로 따뜻한 세리프 읽기 화면으로 리스타일. 공개 리더는 D-108 2단계(D-112)로 실현.
 
 [tokens]
-c-primary = "#b5651d"
+c-primary = "#8f4e14"

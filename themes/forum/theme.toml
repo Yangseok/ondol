@@ -7,4 +7,4 @@ type = "server"
 # templates/board.html 오버라이드로 스레드 카드 리스트(아바타·답변수·채택)를 그린다.
 
 [tokens]
-c-primary = "#0e8a8f"
+c-primary = "#0b6e73"

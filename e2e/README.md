@@ -131,9 +131,12 @@ IMAP_HOST=mail.example.com IMAP_USER=cs IMAP_PASS='***' IMAP_MAILBOX=cs@example.
 scripts/portfolio-e2e.sh test
 
 # 개발 중: 띄워 두고 반복 실행 (스펙은 런 간 멱등하게 작성돼 있다)
-scripts/portfolio-e2e.sh up
+scripts/portfolio-e2e.sh up            # up [dev|start|none]
 cd e2e && npx playwright test -c portfolio.config.ts [--grep reserve]
 scripts/portfolio-e2e.sh down
+
+# Lighthouse/성능 측정: 프로덕션 빌드를 서빙한다 (사전 fronts pnpm build 필요)
+scripts/portfolio-e2e.sh up start      # next start (3101~3111), 백엔드는 동일
 ```
 
 ```

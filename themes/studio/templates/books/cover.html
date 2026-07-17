@@ -4,7 +4,6 @@
    코어 인라인 <style> 은 테마 CSS(input.css)로 이관. #}
 {% extends "base.html" %}
 {% block title %}{{ book_title }}{% endblock title %}
-{% block robots %}noindex,follow{% endblock robots %}
 {% block content %}
 <p class="desc"><a href="/books">← {{ t(key="bk.shelf", lang=lang) }}</a></p>
 

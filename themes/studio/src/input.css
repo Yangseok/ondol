@@ -3,8 +3,8 @@
    공개 리더는 D-108 2단계(D-112)로 실현. */
 
 :root {
-  --c-primary: #b5651d;
-  --c-primary-dark: #8f4e14;
+  --c-primary: #8f4e14;
+  --c-primary-dark: #74400f;
   --c-border-light: #e8e0d4;
   --bk-serif: "Iowan Old Style", "Apple SD Gothic Neo", Georgia, "Nanum Myeongjo", serif;
 }
@@ -36,7 +36,7 @@
   display: flex; align-items: flex-end; justify-content: center; padding: 14px;
   color: #fff; font-family: var(--bk-serif); font-weight: 800; font-size: 17px;
   text-align: center; line-height: 1.5;
-  background: linear-gradient(150deg, #7a4a1e, #b5651d);
+  background: linear-gradient(150deg, #7a4a1e, #8f4e14);
   box-shadow: 0 16px 34px -16px rgba(90, 50, 10, .55);
 }
 .bk-cv-photo {

@@ -12,7 +12,7 @@
   --c-border-light: #eceef2;
   --c-header: #ffffff;
   /* 갤러리 강조색 — 댓글수/추천은 붉게(디시 관습) */
-  --gy-hot: #e0341f;
+  --gy-hot: #c22a15;
 }
 
 /* ── 갤러리 리스트: 촘촘하게 ── */
@@ -26,7 +26,7 @@
   letter-spacing: .02em;
   border-bottom: 2px solid var(--c-primary);
 }
-.list-table td.num { color: #9aa1ad; font-size: 12px; font-variant-numeric: tabular-nums; }
+.list-table td.num { color: #5f6672; font-size: 12px; font-variant-numeric: tabular-nums; }
 .list-table tbody tr:hover { background: var(--c-primary-soft); }
 
 /* 개념글/공지 강조 */
@@ -62,8 +62,8 @@
 .dcgall-banner .dcgall-desc { font-size: 12px; opacity: .8; }
 
 /* ── 갤러리 테이블: 추천 열 + 개념글 강조 ── */
-.dcgall-table th.who, .dcgall-table td.who { width: 96px; color: #6a7080; }
-.dcgall-table th.date, .dcgall-table td.date { width: 52px; color: #98a1ad; font-variant-numeric: tabular-nums; }
+.dcgall-table th.who, .dcgall-table td.who { width: 96px; color: #565c68; }
+.dcgall-table th.date, .dcgall-table td.date { width: 52px; color: #5f6672; font-variant-numeric: tabular-nums; }
 .dcgall-table td.rec { color: var(--gy-hot); font-weight: 800; font-variant-numeric: tabular-nums; }
 .dcgall-table td.ti a { color: #282c34; }
 .dcgall-table td.ti a:hover { color: var(--c-primary); text-decoration: underline; }

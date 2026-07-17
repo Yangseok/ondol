@@ -15,7 +15,7 @@ module.exports = {
         line: "var(--line)",
         paper: "var(--paper, #ffffff)",
         canvas: "var(--bg)",
-        hot: "var(--hot, #e0341f)",
+        hot: "var(--hot, #c22a15)",
       },
       fontFamily: {
         sans: [

@@ -72,6 +72,7 @@ pub async fn shelf(State(state): State<AppState>, session: Session) -> Result<Re
     };
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("books", &books);
+    ctx.insert("og_url", &format!("{}/books", state.config.site_url));
     Ok(render(&state, "books/index.html", &ctx)?.into_response())
 }
 
@@ -251,6 +252,7 @@ pub async fn cover(
     ctx.insert("total_count", &(flat.len() as i64));
     ctx.insert("total_chars", &total_chars);
     ctx.insert("first_readable", &readable.first());
+    ctx.insert("og_url", &format!("{}/books/{id}", state.config.site_url));
     Ok(render(&state, "books/cover.html", &ctx)?.into_response())
 }
 

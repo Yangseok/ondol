@@ -240,7 +240,14 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [x] **여행형 검색**: filter_cards(목적지·출발일·인원, 숙박은 상시) 하나를 트랙 A 목록·공개 API·
   트랙 B 홈 폼 세 표면이 공유. 라이브·E2E 44·전체 테스트 그린
 
-### 잔여 백로그 (2026-07-17 갱신)
-- [ ] Lighthouse/a11y 점검 (20벌 대상) — 다음 라운드
-- [ ] PG 웹훅 보강(무인 완료 통지 — 현재는 리턴+서버 confirm으로 충족, D-117 대안 항목) — 실 키와 함께
-- [ ] PG 실 샌드박스 왕복 수동 검증 — 키 확보 시 (D-117)
+### 완료 (11차 — Lighthouse/a11y, 2026-07-18 · D-119)
+
+- [x] **Lighthouse 20벌 점검·수선**: `scripts/portfolio-e2e.sh up start`(프로덕션 서빙 모드) 추가 →
+  대비/파비콘/noindex/canonical/LCP 결함 수선 → **접근성 100(전부)·best-practices 100·SEO 100·
+  perf 평균 93**. 파비콘(코어 SVG + 트랙 B app/icon.svg), 테마 액센트 대비 하향(양 트랙 토큰 동시),
+  studio 리더 공개(noindex 제거)·정리 canonical
+
+### 잔여 백로그 (외부 자원 대기 — 기능 백로그 전부 종결)
+- [ ] PG 실 샌드박스 왕복 수동 검증 — 토스/포트원 테스트 키 확보 시 (D-117)
+- [ ] PG 웹훅 보강(무인 완료 통지 — 현재는 리턴+서버 confirm으로 충족) — 실 키와 함께 (D-117)
+- [ ] (선택) realestate 지도 responsive 이미지·서버 렌더 목록 이미지 최적화 — 승격 시 (D-119)

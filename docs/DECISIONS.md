@@ -1481,6 +1481,19 @@
 - **검증**: 도메인 단위 5 + filter 단위 3 + 통합 `grade_prices_snapshot_and_api_exposure`(A-01 등급가 2000·B-01 기본가 1000 스냅샷, 페이지 렌더) 그린. 라이브: 등급가 시드·seats API grades/price·트랙 A q=제주(콘서트 제외)·guests=15(스테이 제외)·트랙 B 검색폼+등급가 렌더. portfolio E2E 44/44·전체 워크스페이스 0 실패·clippy -D warnings·i18n 파리티(rsv 6키).
 - **대안**: 좌석 테이블에 가격 컬럼 — 등급 규약이 이미 있어 회차×등급 테이블이 관리 단순(좌석 800석이어도 행 3개). 날짜 필터에서 숙박 제외 — 숙박 UX(달력 선택)와 상충해 상시 노출 채택.
 
+## D-119: Lighthouse/a11y 점검 — 20벌 접근성 100 + SEO·모범사례 결함 수선
+
+- **날짜**: 2026-07-18
+- **배경**: 파생 포트폴리오 20벌의 실측 품질을 마지막으로 점검. `scripts/portfolio-e2e.sh`에 프로덕션 서빙 모드(`up start`)를 추가해 `next start` 빌드를 대상으로 Lighthouse(perf/a11y/best-practices/seo)를 일괄 측정.
+- **초기 결함(공통)**: 색 대비 미달 17페이지(muted 회색·테마 액센트가 흰 배경/흰 글씨에서 4.5 미만), 콘솔 404 20페이지(favicon 부재), studio 리더 `noindex`(발행작은 공개 콘텐츠인데 크롤 차단)·canonical 홈 지목, reserve 로그인 링크 무명(aria).
+- **결정·수선**:
+  - **대비(a11y)**: 코어 `--c-muted` #93939f→#6c6c76, `.cat` 칩 텍스트 딥코랄, 채운 배지·칩(realestate `.re-deal`/`.chip.on`·지도 가격핀)은 `primary-dark`로. 테마 프라이머리 중 텍스트로 쓰여 미달인 색(reserve/studio/magazine/forum/blog/realestate)을 4.5+ 로 하향 — **theme.toml + src/input.css 동시 수정**(트랙 A CSS·트랙 B `/api/site` 토큰이 같은 값을 쓰므로 두 트랙 동시 개선). 트랙 B 앱별 `--muted`·`--hot`, 공유 `fronts/ui/preset.cjs` hot 폴백도 하향. **결과: 20벌 전부 접근성 100**.
+  - **콘솔 404**: 코어 `base.html`에 인라인 SVG 파비콘(`/static/favicon.svg` — 온돌 아크), 트랙 B는 앱별 `app/icon.svg`(Next 자동 `<link>`). best-practices 96→100.
+  - **SEO**: studio 리더(books index/cover/section)의 `noindex` 제거(D-108 2단계로 이미 공개·sitemap 등재분과 일치) + books/reserve 목록에 정리 canonical(`og_url`) 주입. studio SEO 58→100, reserve 92→100.
+  - **성능**: shop 히어로 배경 이미지 LCP preload(`{% block head %}`). realestate 지도 이미지 responsive size 경고는 Leaflet divIcon 특성상 잔존(무해).
+- **검증**: 20벌 재측정 — a11y 100(전부)·best-practices 100(realestate 96, 지도 경고)·SEO 100(전부)·perf 최저 83/평균 93(서버 렌더 목록은 이미지 다수라 83~92, 헤드리스는 대부분 100). portfolio E2E 44/44·전체 워크스페이스 테스트 0 실패·clippy -D warnings. 잔여(성능 미세·지도 responsive)는 데모 목적상 수용, 승격 시 이미지 최적화 항목으로 문서화.
+- **대안**: 대비를 테마별 개별 조정 대신 코어 토큰만 — 테마 고유 아이덴티티(레드/앰버/블루)를 유지해야 해 테마별 하향 채택. perf를 위해 이미지 CDN/next/image — 데모 단일 서버 전제(D-024)라 과설계, preload로 최대 효과 지점만 처리.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
