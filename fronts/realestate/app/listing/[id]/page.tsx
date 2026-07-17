@@ -1,16 +1,21 @@
 import { Badge } from "@ondol/front-ui";
 import { getPost } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
 export default async function ListingPage({ params }: { params: { id: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let d;
   try {
     d = (await getPost(params.id)).data;
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        매물을 불러오지 못했습니다.
+        {tr.err_item}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -43,14 +48,14 @@ export default async function ListingPage({ params }: { params: { id: string } }
       </div>
       <div className="mt-7 flex items-center gap-2.5">
         <span className="rounded-xl bg-primary px-7 py-3 text-[15px] font-bold text-white">
-          방문 예약
+          {tr.visit}
         </span>
         <span className="rounded-xl border border-line px-5 py-3 text-[15px] text-muted">
-          ☎ 문의
+          {tr.inquiry}
         </span>
       </div>
       <a href="/" className="mt-6 inline-block text-sm text-muted hover:text-primary">
-        ← 목록으로
+        {tr.to_list}
       </a>
     </article>
   );

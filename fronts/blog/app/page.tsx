@@ -1,5 +1,8 @@
 import { Card } from "@ondol/front-ui";
 import { getPosts } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -9,13 +12,15 @@ function ymd(iso: string): string {
 }
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let rows;
   try {
     rows = (await getPosts("log")).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 글을 불러오지 못했습니다. blog 백엔드(:3003)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -24,9 +29,9 @@ export default async function Home() {
   return (
     <section>
       <header className="py-9 text-center">
-        <h1 className="font-serif text-[32px] font-bold tracking-tight">로그</h1>
+        <h1 className="font-serif text-[32px] font-bold tracking-tight">{tr.masthead}</h1>
         <p className="mt-2 text-sm text-muted">
-          서버 렌더와 헤드리스, 러스트 CMS를 만들며 남기는 기록 · 헤드리스(Next.js) 렌더
+          {tr.tagline}
         </p>
         <div className="mx-auto mt-6 h-px w-16 bg-primary" />
       </header>
@@ -54,12 +59,12 @@ export default async function Home() {
             <div className="mt-3.5 flex items-center gap-2 text-[13px] text-muted">
               <span className="font-semibold text-ink/60">{p.author}</span>
               <span className="text-line">·</span>
-              <span>조회 {p.hit.toLocaleString("ko-KR")}</span>
+              <span>{tr.hits} {p.hit.toLocaleString()}</span>
               <a
                 href={`/post/${p.id}`}
                 className="ml-auto font-semibold text-primary opacity-0 transition-opacity group-hover:opacity-100"
               >
-                읽기 →
+                {tr.read}
               </a>
             </div>
           </article>

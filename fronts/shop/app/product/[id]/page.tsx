@@ -1,17 +1,22 @@
 import { getProduct } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
 const won = (n: number) => n.toLocaleString("ko-KR");
 
 export default async function ProductPage({ params }: { params: { id: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let p;
   try {
     p = (await getProduct(params.id)).data;
   } catch (e) {
     return (
       <div className="mt-6 rounded-card border border-line bg-paper p-6 text-muted">
-        상품을 불러오지 못했습니다.
+        {tr.err_item}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -26,23 +31,23 @@ export default async function ProductPage({ params }: { params: { id: string } }
         <div>
           <h1 className="text-[26px] font-extrabold tracking-tight">{p.name}</h1>
           <div className="mt-2 text-[22px] font-extrabold [font-variant-numeric:tabular-nums]">
-            {won(p.price)}원
+            {won(p.price)}{tr.won}
           </div>
           {p.summary && <p className="mt-4 text-[15px] text-ink/70">{p.summary}</p>}
           <div className="mt-3 whitespace-pre-wrap leading-7 text-ink/60">{p.content}</div>
           <div className="mt-7 flex items-center gap-3">
             <span className="rounded-xl bg-primary px-7 py-3.5 text-[15px] font-bold text-white">
-              장바구니에 담기
+              {tr.add_cart}
             </span>
             <span className="rounded-xl border border-line px-5 py-3.5 text-[15px]">♡</span>
           </div>
           <div className="mt-3 text-[13px] text-muted">
-            재고 {p.stock}개 · 오늘 주문 시 내일 출발
+            {tr.stock(p.stock)}
           </div>
         </div>
       </article>
       <a href="/" className="text-sm text-muted hover:text-ink">
-        ← 목록으로
+        {tr.to_list}
       </a>
     </>
   );

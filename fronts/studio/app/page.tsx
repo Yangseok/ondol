@@ -1,15 +1,20 @@
 import { getBooks } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang, type Lang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let books;
   try {
     books = (await getBooks()).data;
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        백엔드에서 서가를 불러오지 못했습니다. studio 백엔드(:3010)가 기동 중인지 확인하세요.
+        {tr.err_shelf}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -17,8 +22,8 @@ export default async function Home() {
   }
   return (
     <section>
-      <h1 className="font-serif text-[26px] font-bold tracking-tight">서재</h1>
-      <p className="mt-1 text-sm text-muted">발행된 책 · 헤드리스(Next.js) 렌더</p>
+      <h1 className="font-serif text-[26px] font-bold tracking-tight">{tr.shelf}</h1>
+      <p className="mt-1 text-sm text-muted">{tr.shelf_sub}</p>
       <div className="mt-6 grid grid-cols-2 gap-7 sm:grid-cols-3 lg:grid-cols-5">
         {books.map((b) => (
           <a key={b.id} href={`/book/${b.id}`} className="group">
@@ -29,7 +34,7 @@ export default async function Home() {
             </div>
             <div className="mt-2.5 font-serif text-[15px] font-bold tracking-tight">{b.title}</div>
             <div className="text-xs text-muted">
-              {b.genre} · {b.readable}개 절
+              {b.genre} · {tr.sections(b.readable)}
             </div>
           </a>
         ))}

@@ -1,5 +1,8 @@
 import { Badge, Card } from "@ondol/front-ui";
 import { getEvents } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 30;
 
@@ -11,13 +14,15 @@ function fmt(iso: string | null): string {
 const won = (n: number) => n.toLocaleString("ko-KR");
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let events;
   try {
     events = (await getEvents()).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 회차를 불러오지 못했습니다. reserve 백엔드(:3009)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -25,8 +30,8 @@ export default async function Home() {
   }
   return (
     <section>
-      <h1 className="text-[24px] font-extrabold tracking-tight">공연·경기 예매</h1>
-      <p className="mt-0.5 text-sm text-muted">좌석 선점·대기열은 서버 예매 flow(D-104)로 진행</p>
+      <h1 className="text-[24px] font-extrabold tracking-tight">{tr.title}</h1>
+      <p className="mt-0.5 text-sm text-muted">{tr.sub}</p>
 
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
         {events.map((ev) => {
@@ -51,12 +56,10 @@ export default async function Home() {
                 </div>
                 <div className="mt-3 flex items-center gap-2">
                   <Badge variant={soldout ? "muted" : "soft"}>
-                    {stay ? "숙박" : soldout ? "매진" : "예매가능"}
+                    {stay ? tr.badge_stay : soldout ? tr.badge_soldout : tr.badge_open}
                   </Badge>
                   <span className="text-xs text-muted [font-variant-numeric:tabular-nums]">
-                    {stay
-                      ? `빈 객실 ${ev.remaining}/${ev.total} · ${won(ev.price)}원/박`
-                      : `잔여 ${ev.remaining}/${ev.total} · ${won(ev.price)}원~`}
+                    {stay ? tr.stat_stay(ev.remaining, ev.total, won(ev.price)) : tr.stat_event(ev.remaining, ev.total, won(ev.price))}
                   </span>
                 </div>
                 {/* 잔여율 바 */}

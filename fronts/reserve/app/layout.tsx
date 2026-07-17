@@ -2,6 +2,9 @@ import "./globals.css";
 import type { ReactNode } from "react";
 import { SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const metadata = {
   title: "예매 — Ondol 헤드리스",
@@ -9,6 +12,8 @@ export const metadata = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let css = "";
   let name = "예매";
   try {
@@ -19,13 +24,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // 백엔드 미기동 폴백
   }
   return (
-    <html lang="ko">
+    <html lang={lang}>
       <head>
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
         <SiteHeader
           sticky
+          lang={lang}
           brand={
             <a href="/" className="text-lg font-extrabold tracking-tight text-primary">
               🎟 {name}
@@ -35,7 +41,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         />
         <main className="mx-auto max-w-4xl px-5 py-5">{children}</main>
         <footer className="mx-auto max-w-4xl border-t border-line px-5 py-4 text-xs text-muted">
-          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111/D-112)
+          {tr.footer}
         </footer>
       </body>
     </html>

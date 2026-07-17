@@ -1,5 +1,8 @@
 import { Card } from "@ondol/front-ui";
 import { getPosts } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -17,13 +20,15 @@ const ART = [
 ];
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let rows;
   try {
     rows = (await getPosts("feature")).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 기사를 불러오지 못했습니다. magazine 백엔드(:3004)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -35,9 +40,9 @@ export default async function Home() {
     <section>
       {/* 마스트헤드 */}
       <header className="pb-4 pt-7 text-center">
-        <h1 className="font-serif text-[34px] font-bold tracking-tight">피처</h1>
+        <h1 className="font-serif text-[34px] font-bold tracking-tight">{tr.masthead}</h1>
         <p className="mt-1.5 text-[13px] text-muted">
-          테크·컬처·인터뷰를 다루는 편집 매거진 · 헤드리스(Next.js) 렌더
+          {tr.tagline}
         </p>
         <div className="mt-4 h-[3px] bg-ink" />
       </header>
@@ -46,7 +51,7 @@ export default async function Home() {
       {cover && (
         <a href={`/post/${cover.id}`} className="group mx-auto block max-w-3xl py-7 text-center">
           <span className="font-mono text-[11px] font-extrabold uppercase tracking-[.14em] text-primary">
-            {cover.category || "커버 스토리"}
+            {cover.category || tr.cover_kicker}
           </span>
           <h2 className="mt-2 font-serif text-[34px] font-bold leading-[1.15] tracking-tight transition-colors group-hover:text-primary-dark">
             {cover.title}
@@ -57,7 +62,7 @@ export default async function Home() {
             </p>
           )}
           <div className="mt-3 text-xs text-muted">
-            {cover.author} · {ymd(cover.created_at)} · 조회 {cover.hit.toLocaleString("ko-KR")}
+            {cover.author} · {ymd(cover.created_at)} · {tr.hits} {cover.hit.toLocaleString()}
           </div>
         </a>
       )}
@@ -79,7 +84,7 @@ export default async function Home() {
               <p className="mt-1.5 line-clamp-2 text-[13.5px] leading-6 text-ink/60">{p.summary}</p>
             )}
             <div className="mt-2 text-xs text-muted">
-              {p.author} · {p.hit.toLocaleString("ko-KR")}
+              {p.author} · {p.hit.toLocaleString()}
             </div>
           </a>
         ))}

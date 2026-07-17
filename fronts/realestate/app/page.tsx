@@ -1,6 +1,9 @@
 import { Badge, Card } from "@ondol/front-ui";
 import { getPosts, getGeoPins, type GeoPin } from "@/lib/api";
 import ListingsMap from "./ListingsMap";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -22,6 +25,8 @@ const PHOTO = [
 const DEALS = ["전세", "월세", "매매"];
 
 export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   const cat = searchParams.cat ?? "";
   let items: Listing[];
   let pins: GeoPin[] = [];
@@ -36,7 +41,7 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 매물을 불러오지 못했습니다. realestate 백엔드(:3008)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -46,22 +51,22 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
     <section>
       <div className="flex flex-wrap items-center gap-3">
         <div>
-          <h1 className="text-[24px] font-extrabold tracking-tight">매물</h1>
+          <h1 className="text-[24px] font-extrabold tracking-tight">{tr.title}</h1>
           <p className="mt-0.5 text-sm text-muted">
-            {cat || "전세·월세·매매"} {items.length}건 · 헤드리스(Next.js) 렌더
+            {tr.sub(items.length, cat)}
           </p>
         </div>
         {/* 동작하는 거래유형 필터 (D-114) */}
         <span className="ml-auto flex gap-1.5">
           <a href="/">
             <Badge variant={cat ? "outline" : "default"} className={cat ? "bg-paper" : ""}>
-              전체
+              {tr.chip_all}
             </Badge>
           </a>
           {DEALS.map((d) => (
             <a key={d} href={`/?cat=${encodeURIComponent(d)}`}>
               <Badge variant={cat === d ? "default" : "outline"} className={cat === d ? "" : "bg-paper"}>
-                {d}
+                {tr.deals[d] ?? d}
               </Badge>
             </a>
           ))}

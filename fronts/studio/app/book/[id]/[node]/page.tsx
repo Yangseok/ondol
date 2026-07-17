@@ -1,4 +1,7 @@
 import { getBook, getBookNode } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang, type Lang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -7,6 +10,8 @@ export default async function ReaderPage({
 }: {
   params: { id: string; node: string };
 }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let content;
   let book;
   try {
@@ -14,7 +19,7 @@ export default async function ReaderPage({
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        본문을 불러오지 못했습니다.
+        {tr.err_node}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -51,7 +56,7 @@ export default async function ReaderPage({
         href={`/book/${params.id}`}
         className="mt-5 inline-block text-sm text-muted hover:text-primary-dark"
       >
-        ← 목차
+        {tr.to_toc}
       </a>
     </article>
   );

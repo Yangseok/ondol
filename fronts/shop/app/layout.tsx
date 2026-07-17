@@ -2,6 +2,9 @@ import "./globals.css";
 import type { ReactNode } from "react";
 import { SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const metadata = {
   title: "Store — Ondol 헤드리스",
@@ -9,6 +12,8 @@ export const metadata = {
 };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let css = "";
   let name = "STOREHOUSE";
   let menus: { id: number; title: string; url: string }[] = [];
@@ -21,13 +26,14 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // 백엔드 미기동 폴백
   }
   return (
-    <html lang="ko">
+    <html lang={lang}>
       <head>
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
         <SiteHeader
           sticky
+          lang={lang}
           brand={
             <a href="/" className="text-[19px] font-extrabold tracking-[-.03em]">
               {name}
@@ -42,12 +48,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             ))}
           </nav>
           <span className="rounded-full border border-line px-3.5 py-1.5 text-[13px]">
-            🛒 장바구니
+            {tr.cart}
           </span>
         </SiteHeader>
         <main className="mx-auto max-w-page px-5 pb-10">{children}</main>
         <footer className="mx-auto max-w-page border-t border-line px-5 py-4 text-xs text-muted">
-          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)
+          {tr.footer}
         </footer>
       </body>
     </html>

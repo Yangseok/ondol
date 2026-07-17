@@ -198,9 +198,14 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [x] **realestate**: `re_geo` 좌표 테이블 + `/re/geo.json` + **Leaflet+OSM 지도**(가격 핀·클릭→상세) + 동작 거래유형 필터(지도 연동)
 - [x] 코어 최소 추가: posts API `cat` 필터 + `tower_sessions` 재노출(사이트 라우트가 page_context 사용) — SiteHooks 확장 패턴 확립
 
-### 잔여 백로그 (우선순위 순 — 2026-07-17 확정)
+### 완료 (6차 — 우선순위 3: 트랙 B i18n 실배선, 2026-07-17 검증)
 
-- [ ] **3순위 · 트랙 B i18n 실배선**: 프런트 하드코딩 ko 제거 + KO/EN/JA 스위처 기능화 (현재 장식)
+- [x] **i18n 실배선(10프런트 전부)**: 쿠키(lang) 기반 — 공유 lib `pickLang`/`langRedirect`(next 무의존 Web API) +
+  `fronts/ui` 기능형 스위처(활성 표시) + 앱별 `/lang/{code}` 라우트 + 앱별 사전(`lib/i18n.ts`, ko/en/ja).
+  authored UI 문구 전부 사전 경유(시드 콘텐츠·카테고리 값은 데이터라 유지 — 라벨만 번역). `<html lang>` 동기.
+  라이브 검증: community(3언어 렌더·303+Set-Cookie·활성 스위처)·shop(en/ja)·reserve(ja 홈·en 숙박 달력)
+
+### 잔여 백로그 (우선순위 순 — 2026-07-17 확정)
 - [ ] **4순위 · E2E(Playwright)**·Lighthouse/a11y 점검 (기능 확장 후 20벌)
 - [ ] **5순위 · 디자인 심화 2차**: 실사진/일러스트 에셋, 트랙 A(Tera) 동일 수준 격상(§9-1 Tailwind CLI 결정)
 - [ ] **보류 · 결제**: PG 샌드박스 선택(§9-3)·외부 키 필요 — 사용자 결정 후

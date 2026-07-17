@@ -1,15 +1,20 @@
 import { getPost } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
 export default async function PostPage({ params }: { params: { id: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let d;
   try {
     d = (await getPost(params.id)).data;
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        글을 불러오지 못했습니다.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -21,9 +26,9 @@ export default async function PostPage({ params }: { params: { id: string } }) {
       <div className="mt-3 flex items-center gap-2 text-[13px] text-muted">
         <span className="font-semibold text-ink/70">{d.author}</span>
         <span>·</span>
-        <span>{new Date(d.created_at).toLocaleDateString("ko-KR")}</span>
+        <span>{new Date(d.created_at).toLocaleDateString(lang)}</span>
         <span>·</span>
-        <span>조회 {d.hit.toLocaleString("ko-KR")}</span>
+        <span>{tr.hits} {d.hit.toLocaleString()}</span>
       </div>
       <div className="mx-0 my-7 h-px bg-line" />
       <div className="whitespace-pre-wrap font-serif text-[18px] leading-[1.9] text-ink/90">
@@ -31,7 +36,7 @@ export default async function PostPage({ params }: { params: { id: string } }) {
       </div>
       <div className="mt-10 border-t border-line pt-5">
         <a href="/" className="text-sm font-semibold text-primary hover:text-primary-dark">
-          ← 목록으로
+          {tr.to_list}
         </a>
       </div>
     </article>

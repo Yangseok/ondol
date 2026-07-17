@@ -1,16 +1,30 @@
 import type { ReactNode } from "react";
 import { cn } from "../lib/cn";
 
-/** 다국어 배지 (ko·en·ja — 전 유형 공통 표기. 실배선은 백로그) */
-export function LangBadges({ className }: { className?: string }) {
+const LANGS = ["ko", "en", "ja"] as const;
+
+/** 기능형 언어 스위처 (D-111 §6) — /lang/{code} 라우트로 쿠키를 굽고 복귀한다. */
+export function LangBadges({ lang = "ko", className }: { lang?: string; className?: string }) {
   return (
     <span
       className={cn("ml-auto flex items-center gap-1 font-mono text-[11px]", className)}
-      title="다국어(ko·en·ja) — 전 유형 공통"
+      aria-label="Language"
     >
-      <b className="rounded bg-primary px-1.5 py-0.5 font-bold text-white">KO</b>
-      <i className="rounded border border-line px-1.5 py-0.5 not-italic text-muted">EN</i>
-      <i className="rounded border border-line px-1.5 py-0.5 not-italic text-muted">JA</i>
+      {LANGS.map((l) =>
+        l === lang ? (
+          <b key={l} className="rounded bg-primary px-1.5 py-0.5 font-bold uppercase text-white">
+            {l}
+          </b>
+        ) : (
+          <a
+            key={l}
+            href={`/lang/${l}`}
+            className="rounded border border-line px-1.5 py-0.5 uppercase text-muted hover:border-primary hover:text-primary"
+          >
+            {l}
+          </a>
+        ),
+      )}
     </span>
   );
 }
@@ -21,12 +35,21 @@ export interface SiteHeaderProps {
   children?: ReactNode;
   /** true면 스크롤 시 상단 고정 + 블러 */
   sticky?: boolean;
+  /** 현재 언어 — 스위처 활성 표시 */
+  lang?: string;
   className?: string;
   innerClassName?: string;
 }
 
 /** 공통 사이트 헤더 셸 — 유형별 프런트가 브랜드/메뉴만 끼워 넣는다 */
-export function SiteHeader({ brand, children, sticky, className, innerClassName }: SiteHeaderProps) {
+export function SiteHeader({
+  brand,
+  children,
+  sticky,
+  lang,
+  className,
+  innerClassName,
+}: SiteHeaderProps) {
   return (
     <header
       className={cn(
@@ -43,7 +66,7 @@ export function SiteHeader({ brand, children, sticky, className, innerClassName 
       >
         {brand}
         {children}
-        <LangBadges />
+        <LangBadges lang={lang} />
       </div>
     </header>
   );

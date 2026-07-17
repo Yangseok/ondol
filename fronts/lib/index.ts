@@ -2,6 +2,30 @@
 // 유형별 프런트가 동일하게 쓰는 API 클라이언트/타입/토큰 유틸을 한곳에 모은다
 // (community·forum 에서 중복되던 lib/api.ts 를 추출). 결정 C: client_credentials 토큰.
 
+// ── 다국어 (D-111 §6 i18n 실배선) ──────────────────────────────
+// 트랙 B는 쿠키(lang) 기반. 각 앱의 /lang/{code} 라우트가 쿠키를 굽고,
+// 서버 컴포넌트가 cookies()로 읽어 앱별 사전(t)으로 렌더한다.
+export type Lang = "ko" | "en" | "ja";
+export const LANGS: readonly Lang[] = ["ko", "en", "ja"] as const;
+
+/** 쿠키 값 → 유효 언어 (기본 ko — 국내향 데모, D-093 정책과 동일) */
+export function pickLang(v?: string | null): Lang {
+  return v === "en" || v === "ja" ? v : "ko";
+}
+
+/** /lang/{code} 라우트 응답 — 쿠키 설정 + 이전 페이지로 복귀 (next 의존 없는 순수 Web API) */
+export function langRedirect(req: Request, code: string): Response {
+  const lang = pickLang(code);
+  const back = req.headers.get("referer") ?? new URL(req.url).origin + "/";
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: back,
+      "Set-Cookie": `lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax`,
+    },
+  });
+}
+
 export interface MenuNode {
   id: number;
   title: string;

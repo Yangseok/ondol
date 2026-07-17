@@ -1,5 +1,8 @@
+import { cookies } from "next/headers";
 import { Badge, Card } from "@ondol/front-ui";
+import { pickLang } from "@ondol/front-lib";
 import { getPosts } from "@/lib/api";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -9,13 +12,15 @@ function ymd(iso: string): string {
 }
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let rows;
   try {
     rows = (await getPosts("gd")).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 갤러리 글을 불러오지 못했습니다. community 백엔드(:3001)가 기동 중인지 확인하세요.
+        {tr("err_load")}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -30,34 +35,34 @@ export default async function Home() {
         {/* 갤러리 배너 */}
         <div className="flex flex-wrap items-center gap-3 rounded-card bg-gradient-to-r from-primary to-primary-dark px-5 py-4 text-white shadow-card">
           <div>
-            <div className="text-lg font-extrabold tracking-tight">디자인 갤러리</div>
-            <div className="text-xs opacity-80">작업물·레퍼런스·질문 · 헤드리스(Next.js) 렌더</div>
+            <div className="text-lg font-extrabold tracking-tight">{tr("banner_title")}</div>
+            <div className="text-xs opacity-80">{tr("banner_desc")}</div>
           </div>
           <div className="ml-auto flex gap-4 text-right font-mono text-[11px] leading-tight opacity-90 max-sm:hidden">
             <div>
               <div className="text-sm font-bold">{rows.length}</div>
-              <div className="opacity-75">글</div>
+              <div className="opacity-75">{tr("unit_posts")}</div>
             </div>
             <div>
-              <div className="text-sm font-bold">{totalHit.toLocaleString("ko-KR")}</div>
-              <div className="opacity-75">조회</div>
+              <div className="text-sm font-bold">{totalHit.toLocaleString()}</div>
+              <div className="opacity-75">{tr("unit_hits")}</div>
             </div>
           </div>
           <a
             href="#"
             className="rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-primary-dark"
           >
-            ✏ 글쓰기
+            {tr("write")}
           </a>
         </div>
 
         {/* 탭 */}
         <div className="mt-3 flex items-center gap-4 border-b border-line px-1 text-[13px]">
           <span className="-mb-px border-b-2 border-primary pb-2 font-extrabold text-primary">
-            개념글
+            {tr("tab_best")}
           </span>
-          <span className="pb-2 text-muted">전체글</span>
-          <span className="pb-2 text-muted">공지</span>
+          <span className="pb-2 text-muted">{tr("tab_all")}</span>
+          <span className="pb-2 text-muted">{tr("tab_notice")}</span>
         </div>
 
         {/* 고밀도 갤러리 표 */}
@@ -65,12 +70,22 @@ export default async function Home() {
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr className="bg-primary-soft text-[11px] text-primary-dark">
-                <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-center">번호</th>
-                <th className="border-b-2 border-primary px-2 py-1.5 text-left">제목</th>
-                <th className="w-24 border-b-2 border-primary px-2 py-1.5 text-left">작성자</th>
-                <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-center">날짜</th>
-                <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-right">조회</th>
-                <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-right">추천</th>
+                <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-center">
+                  {tr("th_no")}
+                </th>
+                <th className="border-b-2 border-primary px-2 py-1.5 text-left">{tr("th_title")}</th>
+                <th className="w-24 border-b-2 border-primary px-2 py-1.5 text-left">
+                  {tr("th_author")}
+                </th>
+                <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-center">
+                  {tr("th_date")}
+                </th>
+                <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-right">
+                  {tr("th_hits")}
+                </th>
+                <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-right">
+                  {tr("th_likes")}
+                </th>
               </tr>
             </thead>
             <tbody className="[font-variant-numeric:tabular-nums]">
@@ -123,7 +138,7 @@ export default async function Home() {
       <aside className="max-lg:hidden">
         <Card className="sticky top-16 rounded-xl p-4">
           <div className="mb-3 flex items-center gap-1.5 text-[13px] font-extrabold">
-            🔥 실시간 개념글
+            {tr("realtime")}
           </div>
           <ol className="flex flex-col gap-2.5">
             {hot.map((p, i) => (

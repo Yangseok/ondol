@@ -1,15 +1,20 @@
 import { getBook } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang, type Lang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
 export default async function BookPage({ params }: { params: { id: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let book;
   try {
     book = await getBook(params.id);
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        책을 불러오지 못했습니다.
+        {tr.err_book}
         <br />
         <small>{String(e)}</small>
       </div>
@@ -48,7 +53,7 @@ export default async function BookPage({ params }: { params: { id: string } }) {
           )}
         </ul>
         <a href="/" className="mt-6 inline-block text-sm text-muted hover:text-primary-dark">
-          ← 서재로
+          {tr.to_shelf}
         </a>
       </div>
     </section>

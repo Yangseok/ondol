@@ -1,4 +1,7 @@
+import { cookies } from "next/headers";
 import { Badge, Button, Card } from "@ondol/front-ui";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 import { getPosts } from "@/lib/api";
 
 export const revalidate = 60;
@@ -9,13 +12,15 @@ function ymd(iso: string): string {
 }
 
 export default async function Home() {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let rows;
   try {
     rows = (await getPosts("ask")).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 스레드를 불러오지 못했습니다. forum 백엔드(:3002)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -28,25 +33,25 @@ export default async function Home() {
       {/* 배너 */}
       <div className="flex flex-wrap items-center gap-3 rounded-card bg-gradient-to-r from-primary to-primary-dark px-5 py-4 text-white shadow-card">
         <div>
-          <div className="text-lg font-extrabold tracking-tight">질문·답변</div>
+          <div className="text-lg font-extrabold tracking-tight">{tr.banner_title}</div>
           <div className="text-xs opacity-85">
-            막히는 문제를 올리고 서로 답하는 Q&amp;A · 헤드리스(Next.js) 렌더
+            {tr.banner_desc}
           </div>
         </div>
         <div className="ml-auto font-mono text-[11px] opacity-90 max-sm:hidden">
-          {rows.length}개 스레드 · ✓ {solved} 해결
+          {tr.stats(rows.length, solved)}
         </div>
         <Button href="#" size="sm" className="bg-white text-primary-dark hover:bg-white/90">
-          질문하기
+          {tr.ask}
         </Button>
       </div>
 
       {/* 필터 칩 */}
       <div className="mt-3 flex gap-1.5">
-        <Badge variant="default">전체</Badge>
-        <Badge variant="outline">질문</Badge>
-        <Badge variant="outline">답변</Badge>
-        <Badge variant="outline">해결됨</Badge>
+        <Badge variant="default">{tr.chip_all}</Badge>
+        <Badge variant="outline">{tr.chip_q}</Badge>
+        <Badge variant="outline">{tr.chip_a}</Badge>
+        <Badge variant="outline">{tr.chip_solved}</Badge>
       </div>
 
       {/* 스레드 카드 */}

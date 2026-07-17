@@ -1,5 +1,8 @@
 import { Badge, Card } from "@ondol/front-ui";
 import { getPosts } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
 
@@ -13,6 +16,8 @@ const LOGO_TONES = [
 ];
 
 export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   const cat = searchParams.cat ?? "";
   let rows;
   try {
@@ -20,7 +25,7 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        백엔드에서 공고를 불러오지 못했습니다. jobs 백엔드(:3007)가 기동 중인지 확인하세요.
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -32,9 +37,9 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
   return (
     <section>
       <div className="pb-1 pt-2">
-        <h1 className="text-[24px] font-extrabold tracking-tight">채용 공고</h1>
+        <h1 className="text-[24px] font-extrabold tracking-tight">{tr.title}</h1>
         <p className="mt-1 text-sm text-muted">
-          {cat ? `${cat} 포지션` : "지금 뽑는 포지션"} {rows.length}개 · 헤드리스(Next.js) 렌더
+          {tr.sub(rows.length, cat)}
         </p>
       </div>
 
@@ -42,13 +47,13 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
       <div className="mt-3 flex flex-wrap gap-1.5">
         <a href="/">
           <Badge variant={cat ? "outline" : "default"} className={cat ? "bg-paper" : ""}>
-            전체
+            {tr.chip_all}
           </Badge>
         </a>
         {ALL_CATS.map((c) => (
           <a key={c} href={`/?cat=${encodeURIComponent(c)}`}>
             <Badge variant={cat === c ? "default" : "outline"} className={cat === c ? "" : "bg-paper"}>
-              {c}
+              {tr.cats[c] ?? c}
             </Badge>
           </a>
         ))}
@@ -80,7 +85,7 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
                   )}
                 </span>
                 {p.category && <Badge className="flex-none">{p.category}</Badge>}
-                <span className="flex-none text-[13px] font-bold text-primary">지원 →</span>
+                <span className="flex-none text-[13px] font-bold text-primary">{tr.apply_arrow}</span>
               </a>
             </li>
           );

@@ -1,4 +1,7 @@
 import { getEvents, getSeats, getDays, bookingUrl } from "@/lib/api";
+import { cookies } from "next/headers";
+import { pickLang, type Lang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
 
 export const revalidate = 30;
 
@@ -26,44 +29,49 @@ interface PageProps {
 }
 
 export default async function EventPage({ params, searchParams }: PageProps) {
+  const lang = pickLang(cookies().get("lang")?.value);
+  const tr = t(lang);
   let ev;
   try {
     ev = (await getEvents()).data.find((e) => String(e.id) === params.id);
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
-        회차 정보를 불러오지 못했습니다.
+        {tr.err_ev}
         <br />
         <small>{String(e)}</small>
       </div>
     );
   }
   if (!ev) {
-    return <div className="rounded-card border border-line bg-paper p-6 text-muted">회차가 없습니다.</div>;
+    return <div className="rounded-card border border-line bg-paper p-6 text-muted">{tr.no_ev}</div>;
   }
   return ev.kind === "stay" ? (
-    <StayView id={params.id} title={ev.title} venue={ev.venue} price={ev.price} checkIn={searchParams.in} />
+    <StayView lang={lang} id={params.id} title={ev.title} venue={ev.venue} price={ev.price} checkIn={searchParams.in} />
   ) : ev.capacity != null ? (
-    <QtyView id={params.id} ev={ev} />
+    <QtyView lang={lang} id={params.id} ev={ev} />
   ) : (
-    <SeatView id={params.id} title={ev.title} venue={ev.venue} price={ev.price} />
+    <SeatView lang={lang} id={params.id} title={ev.title} venue={ev.venue} price={ev.price} />
   );
 }
 
 // ── ① 기간형(숙박, D-113): 달력 range 선택(쿼리 파라미터 기반 — JS 불필요) ──
 async function StayView({
+  lang,
   id,
   title,
   venue,
   price,
   checkIn,
 }: {
+  lang: Lang;
   id: string;
   title: string;
   venue: string;
   price: number;
   checkIn?: string;
 }) {
+  const tr = t(lang);
   const { data: days, capacity } = await getDays(id);
   const cap = capacity ?? 0;
   const nights = (a: string, b: string) =>
@@ -74,17 +82,17 @@ async function StayView({
       <div className="text-center">
         <h1 className="text-[22px] font-extrabold tracking-tight">{title}</h1>
         <p className="mt-1 text-[13px] text-muted">
-          {venue} · {won(price)}원/박 · 객실 {cap}실
+          {tr.stay_meta(venue, won(price), cap)}
         </p>
       </div>
 
       <p className="mt-5 text-center text-[13px] text-muted">
         {checkIn ? (
           <>
-            체크인 <b className="text-primary-dark">{checkIn}</b> — 체크아웃 날짜를 선택하세요
+            {tr.pick_in_label} <b className="text-primary-dark">{checkIn}</b> {tr.pick_out}
           </>
         ) : (
-          "체크인 날짜를 선택하세요"
+          tr.pick_in
         )}
       </p>
 
@@ -116,13 +124,13 @@ async function StayView({
             <a
               key={d.day}
               href={href}
-              title={checkIn && afterIn ? `${nights(checkIn, d.day)}박 예약` : d.day}
+              title={checkIn && afterIn ? tr.nights(nights(checkIn, d.day)) : d.day}
               className={cls}
             >
               {d.dnum}
             </a>
           ) : (
-            <div key={d.day} title={`${d.day} 만실`} className={cls}>
+            <div key={d.day} title={`${d.day} ${tr.full}`} className={cls}>
               {d.dnum}
             </div>
           );
@@ -131,21 +139,21 @@ async function StayView({
 
       <div className="mt-4 flex flex-wrap justify-center gap-4 text-[13px] text-ink/70">
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-primary-soft" />예약 가능
+          <i className="h-3 w-3 rounded bg-primary-soft" />{tr.lg_free}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-primary" />체크인
+          <i className="h-3 w-3 rounded bg-primary" />{tr.lg_in}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-[var(--g-booked)]" />만실
+          <i className="h-3 w-3 rounded bg-[var(--g-booked)]" />{tr.lg_full}
         </span>
       </div>
 
       <p className="mt-3 text-center text-xs text-muted">
-        체크아웃 날짜를 고르면 서버 예약 페이지에서 확정합니다 (60일 이내).
+        {tr.stay_note}
       </p>
       <a href="/" className="mt-4 inline-block text-sm text-muted hover:text-primary">
-        ← 회차 목록
+        {tr.back_events}
       </a>
     </section>
   );
@@ -153,12 +161,15 @@ async function StayView({
 
 // ── ② 정원형(여행/클래스): 잔여 + 서버 flow 핸드오프 ──
 function QtyView({
+  lang,
   id,
   ev,
 }: {
+  lang: Lang;
   id: string;
   ev: { title: string; venue: string; price: number; remaining: number; total: number; starts_at: string | null };
 }) {
+  const tr = t(lang);
   const d = ev.starts_at ? new Date(ev.starts_at) : null;
   return (
     <section className="mx-auto max-w-md text-center">
@@ -167,13 +178,13 @@ function QtyView({
       </div>
       <h1 className="mt-5 text-[22px] font-extrabold tracking-tight">{ev.title}</h1>
       <p className="mt-1 text-[13px] text-muted">
-        {d && `${d.getMonth() + 1}.${d.getDate()} 출발 · `}
-        {ev.venue} · {won(ev.price)}원
+        {d && `${d.getMonth() + 1}.${d.getDate()} ${tr.departs} · `}
+        {tr.qty_meta(ev.venue, won(ev.price))}
       </p>
       <div className="mt-5 rounded-card border border-line bg-paper p-5 shadow-card">
         <div className="text-3xl font-extrabold [font-variant-numeric:tabular-nums]">
           {ev.remaining}
-          <span className="text-sm font-medium text-muted"> / {ev.total}석</span>
+          <span className="text-sm font-medium text-muted"> / {ev.total}{tr.seats_unit}</span>
         </div>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
           <div
@@ -186,10 +197,10 @@ function QtyView({
         href={`${bookingUrl()}/reserve/${id}`}
         className="mt-5 block rounded-xl bg-primary py-3.5 text-[15px] font-extrabold text-white hover:bg-primary-dark"
       >
-        인원 선택하고 예약하기 →
+        {tr.qty_cta}
       </a>
       <a href="/" className="mt-4 inline-block text-sm text-muted hover:text-primary">
-        ← 회차 목록
+        {tr.back_events}
       </a>
     </section>
   );
@@ -197,16 +208,19 @@ function QtyView({
 
 // ── ③ 좌석형(공연/경기): 등급색 좌석맵 ──
 async function SeatView({
+  lang,
   id,
   title,
   venue,
   price,
 }: {
+  lang: Lang;
   id: string;
   title: string;
   venue: string;
   price: number;
 }) {
+  const tr = t(lang);
   const seats = (await getSeats(id)).data;
   const bands = GRADE_ORDER.map((g) => ({
     g,
@@ -218,7 +232,7 @@ async function SeatView({
       <div className="text-center">
         <h1 className="text-[22px] font-extrabold tracking-tight">{title}</h1>
         <p className="mt-1 text-[13px] text-muted">
-          {venue} · {won(price)}원
+          {tr.seat_meta(venue, won(price))}
         </p>
       </div>
 
@@ -252,13 +266,13 @@ async function SeatView({
 
       <div className="mt-5 flex flex-wrap gap-4 text-[13px] text-ink/70">
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-[var(--g-vip)]" />VIP
+          <i className="h-3 w-3 rounded bg-[var(--g-vip)]" />{tr.grade_vip}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-[var(--g-r)]" />R석
+          <i className="h-3 w-3 rounded bg-[var(--g-r)]" />{tr.grade_r}
         </span>
         <span className="flex items-center gap-1.5">
-          <i className="h-3 w-3 rounded bg-[var(--g-s)]" />S석
+          <i className="h-3 w-3 rounded bg-[var(--g-s)]" />{tr.grade_s}
         </span>
         <span className="flex items-center gap-1.5">
           <i className="h-3 w-3 rounded bg-[var(--g-booked)]" />매진
@@ -269,13 +283,13 @@ async function SeatView({
         href={`${bookingUrl()}/reserve/${id}`}
         className="mt-5 block rounded-xl bg-primary py-3.5 text-center text-[15px] font-extrabold text-white hover:bg-primary-dark"
       >
-        좌석 선택하고 예매하기 →
+        {tr.seat_cta}
       </a>
       <p className="mt-2.5 text-center text-xs text-muted">
-        예매(좌석 선점·결제)는 안전한 서버 예매 페이지에서 진행됩니다.
+        {tr.seat_note}
       </p>
       <a href="/" className="mt-4 inline-block text-sm text-muted hover:text-primary">
-        ← 회차 목록
+        {tr.back_events}
       </a>
     </section>
   );
