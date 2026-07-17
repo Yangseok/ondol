@@ -151,9 +151,14 @@ export interface EventList {
 export interface SeatRow {
   seat_no: string;
   booked: boolean;
+  /** 등급별 가격 (D-118) — 등급가 없으면 회차 기본가 */
+  price: number;
 }
 export interface SeatList {
   data: SeatRow[];
+  /** 등급 → 가격 맵 (D-118, 빈 객체 = 단일가) */
+  grades: Record<string, number>;
+  base_price: number;
 }
 
 // 책 리더 (D-112)
@@ -191,7 +196,7 @@ export interface OndolClient {
   getWikiPage(title: string): Promise<WikiPage>;
   getProducts(q?: string): Promise<ProductList>;
   getProduct(id: string | number): Promise<ProductDetail>;
-  getEvents(): Promise<EventList>;
+  getEvents(params?: { q?: string; date?: string; guests?: number }): Promise<EventList>;
   getSeats(id: string | number): Promise<SeatList>;
   getDays(id: string | number, from?: string, to?: string): Promise<StayDays>;
   getBooks(): Promise<BookList>;
@@ -257,7 +262,14 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
     getProducts: (q = "") =>
       authed<ProductList>(`/api/v1/shop/products${q ? `?q=${encodeURIComponent(q)}` : ""}`),
     getProduct: (id) => authed<ProductDetail>(`/api/v1/shop/products/${id}`),
-    getEvents: () => authed<EventList>(`/api/v1/reserve/events`),
+    getEvents: (params = {}) => {
+      const qs = new URLSearchParams();
+      if (params.q) qs.set("q", params.q);
+      if (params.date) qs.set("date", params.date);
+      if (params.guests && params.guests > 1) qs.set("guests", String(params.guests));
+      const q = qs.toString();
+      return authed<EventList>(`/api/v1/reserve/events${q ? `?${q}` : ""}`);
+    },
     getSeats: (id) => authed<SeatList>(`/api/v1/reserve/events/${id}/seats`),
     getDays: (id, from, to) => {
       const qs = new URLSearchParams();

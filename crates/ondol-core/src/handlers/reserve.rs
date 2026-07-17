@@ -21,11 +21,29 @@ use crate::AppState;
 // ═══════════════ 공개(회원) 화면 ═══════════════
 
 /// 회차 목록 — 비로그인도 열람 가능(예매 버튼이 로그인 유도).
-pub async fn list(State(state): State<AppState>, session: Session) -> Result<Response> {
+/// 여행형 검색 (D-118) — 목적지·날짜·인원. 값이 없으면 전체 목록(현행).
+#[derive(Deserialize)]
+pub struct ListQuery {
+    #[serde(default)]
+    pub q: String,
+    pub date: Option<chrono::NaiveDate>,
+    pub guests: Option<i64>,
+}
+
+pub async fn list(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(f): axum::extract::Query<ListQuery>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let cards = app::list_slots(&state).await?;
+    let guests = f.guests.unwrap_or(1).max(1);
+    let cards = app::filter_cards(app::list_slots(&state).await?, &f.q, f.date, guests);
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("slots", &cards);
+    ctx.insert("f_q", &f.q);
+    ctx.insert("f_date", &f.date);
+    ctx.insert("f_guests", &guests);
+    ctx.insert("filtered", &(!f.q.is_empty() || f.date.is_some() || guests > 1));
     Ok(render(&state, "reserve/list.html", &ctx)?.into_response())
 }
 
@@ -85,6 +103,8 @@ pub async fn enter(
     if slot.is_seated() {
         let seats = app::seat_map(&state, &slot, user.id).await?;
         ctx.insert("seats", &seats);
+        // 등급별 가격 (D-118) — 좌석맵 범례·선택 합계 표시용 (없으면 빈 맵 = 단일가)
+        ctx.insert("grades", &app::grade_prices(&state, slot.id).await?);
         ctx.insert("hold_ttl", &state.config.reserve_hold_ttl_secs);
         ctx.insert("max_holds", &state.config.reserve_max_holds_per_user);
         Ok(render(&state, "reserve/seats.html", &ctx)?.into_response())

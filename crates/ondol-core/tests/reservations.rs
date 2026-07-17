@@ -326,3 +326,51 @@ async fn stay_flow_overlap_capacity_and_cancel() {
     let html = app.cget_text(&bob.client, "/reserve/my").await;
     assert!(html.contains(&d(3)), "숙박 예약은 체크인~아웃 날짜로 표기");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn grade_prices_snapshot_and_api_exposure() {
+    // D-118: 등급가(A=2000)가 예매 가격 스냅샷·좌석맵 페이지·트랙 A 렌더에 반영되는지.
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slot = create_slot(&app, &admin, true, false).await; // A-01..B-03, 기본가 1000
+
+    // A 등급에만 차등가 — B 등급은 기본가 폴백
+    ondol_core::sqlx::query(
+        "INSERT INTO reservation_grades (slot_id, grade, price) VALUES ($1, 'A', 2000)",
+    )
+    .bind(slot)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let buyer = app.register().await;
+    // 좌석맵 페이지에 등급가 범례·JS 맵이 실린다
+    let html = app.cget_text(&buyer.client, &format!("/reserve/{slot}")).await;
+    assert!(html.contains("2000"), "등급가 노출");
+
+    // A-01(등급가)·B-01(기본가) 예매 → bookings.price 스냅샷 검증
+    for seat in ["A-01", "B-01"] {
+        let r = app
+            .post_form(&buyer.client, &format!("/reserve/{slot}/hold"), "/profile", &[("seat", seat)])
+            .await;
+        assert_eq!(r.status(), 200, "hold {seat}");
+    }
+    let res = app
+        .post_form(
+            &buyer.client,
+            &format!("/reserve/{slot}/checkout"),
+            &format!("/reserve/{slot}"),
+            &[("seats", "A-01"), ("seats", "B-01")],
+        )
+        .await;
+    assert_eq!(res.status(), 303, "checkout");
+    let prices: Vec<(String, i64)> = ondol_core::sqlx::query_as(
+        "SELECT seat_no, price FROM bookings WHERE slot_id = $1 AND status='confirmed' ORDER BY seat_no",
+    )
+    .bind(slot)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(prices, vec![("A-01".to_string(), 2000), ("B-01".to_string(), 1000)],
+        "등급가 스냅샷 + 미등록 등급 기본가 폴백");
+}

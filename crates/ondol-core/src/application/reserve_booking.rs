@@ -71,6 +71,47 @@ pub async fn slot(state: &AppState, id: i64) -> Result<Option<Slot>> {
         .await?)
 }
 
+/// 여행형 검색 필터 (D-118) — 목적지(제목/장소 부분일치)·날짜(그날 이후 시작, 숙박은 상시)·
+/// 인원(잔여 이상). 목록이 작아 카드 산출 후 순수 필터로 처리한다(3형태 공통 의미 보장).
+pub fn filter_cards(
+    cards: Vec<SlotCard>,
+    q: &str,
+    date: Option<chrono::NaiveDate>,
+    guests: i64,
+) -> Vec<SlotCard> {
+    let ql = q.trim().to_lowercase();
+    cards
+        .into_iter()
+        .filter(|c| {
+            if !ql.is_empty()
+                && !c.slot.title.to_lowercase().contains(&ql)
+                && !c.slot.venue.to_lowercase().contains(&ql)
+            {
+                return false;
+            }
+            if let Some(d) = date {
+                // 숙박은 상시 판매(달력에서 날짜 선택) — 날짜 필터에서 제외하지 않는다
+                if !c.slot.is_stay() {
+                    match c.slot.starts_at {
+                        Some(st) => {
+                            // KST 표시 규약(D-006)과 일치: UTC+9 고정 오프셋 날짜로 비교
+                            let kst = (st + chrono::Duration::hours(9)).date_naive();
+                            if kst < d {
+                                return false;
+                            }
+                        }
+                        None => return false,
+                    }
+                }
+            }
+            if guests > 1 && c.remaining < guests {
+                return false;
+            }
+            true
+        })
+        .collect()
+}
+
 /// 공개 목록 — 활성 회차 전부(마감 포함: 매진/마감 표시도 정보다).
 pub async fn list_slots(state: &AppState) -> Result<Vec<SlotCard>> {
     let slots: Vec<Slot> = sqlx::query_as(
@@ -292,6 +333,19 @@ pub enum ConfirmError {
 /// 지정석 확정 — hold_confirm(Lua/InMemory)으로 소유·유효를 원자 검증한 뒤 원장에 기록.
 /// 전 좌석이 한 트랜잭션: 하나라도 실패하면 아무것도 예매되지 않는다.
 /// 결제(D-092 PaymentGateway) 연동 시 이 함수 앞에 결제 승인 단계가 끼어든다 — 현재는 즉시 확정.
+/// 회차의 등급별 가격 (D-118) — 없으면 빈 맵(전 좌석 기본가).
+pub async fn grade_prices(
+    state: &AppState,
+    slot_id: i64,
+) -> Result<std::collections::HashMap<String, i64>> {
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT grade, price FROM reservation_grades WHERE slot_id = $1")
+            .bind(slot_id)
+            .fetch_all(&state.pool)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
 pub async fn confirm_seats(
     state: &AppState,
     slot: &Slot,
@@ -314,18 +368,21 @@ pub async fn confirm_seats(
             return Ok(Err(ConfirmError::HoldExpired(seat.clone())));
         }
     }
-    // 2) 원장 기록 — UNIQUE (slot,seat) WHERE confirmed 가 최종 방어선
+    // 2) 원장 기록 — UNIQUE (slot,seat) WHERE confirmed 가 최종 방어선.
+    //    가격은 등급가(D-118)를 예매 시점에 스냅샷한다(이후 가격 개정과 무관).
+    let grades = grade_prices(state, slot.id).await?;
     let mut tx = state.pool.begin().await?;
     let mut nos = Vec::with_capacity(uniq.len());
     for seat in &uniq {
         let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
         let inserted = sqlx::query(
-            "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no) VALUES ($1, $2, 1, $3, $4)",
+            "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, price) VALUES ($1, $2, 1, $3, $4, $5)",
         )
         .bind(slot.id)
         .bind(seat)
         .bind(user_id)
         .bind(&no)
+        .bind(dom::seat_price(seat, &grades, slot.price))
         .execute(&mut *tx)
         .await;
         match inserted {
@@ -384,12 +441,13 @@ pub async fn book_qty(
     }
     let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
     let inserted = sqlx::query(
-        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no) VALUES ($1, NULL, $2, $3, $4)",
+        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, price) VALUES ($1, NULL, $2, $3, $4, $5)",
     )
     .bind(slot.id)
     .bind(qty)
     .bind(user_id)
     .bind(&no)
+    .bind(slot.price)
     .execute(&state.pool)
     .await;
     if let Err(e) = inserted {
@@ -444,14 +502,15 @@ pub async fn book_stay(
     }
     let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
     sqlx::query(
-        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, check_in, check_out)
-         VALUES ($1, NULL, 1, $2, $3, $4, $5)",
+        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, check_in, check_out, price)
+         VALUES ($1, NULL, 1, $2, $3, $4, $5, $6)",
     )
     .bind(slot.id)
     .bind(user_id)
     .bind(&no)
     .bind(check_in)
     .bind(check_out)
+    .bind(slot.price)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -510,7 +569,7 @@ pub struct MyBooking {
 pub async fn my_bookings(state: &AppState, user_id: i64) -> Result<Vec<MyBooking>> {
     Ok(sqlx::query_as(
         "SELECT b.id, b.booking_no, b.slot_id, s.title, s.starts_at, b.seat_no, b.qty,
-                s.price, b.status, b.created_at, b.check_in, b.check_out
+                COALESCE(NULLIF(b.price, 0), s.price) AS price, b.status, b.created_at, b.check_in, b.check_out
          FROM bookings b JOIN reservation_slots s ON s.id = b.slot_id
          WHERE b.user_id = $1 ORDER BY b.id DESC",
     )
@@ -562,5 +621,77 @@ async fn notify(state: &AppState, user_id: i64, message: &str) {
     .await
     {
         tracing::warn!("[reserve] 예매 확정 알림 기록 실패: {e}");
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn card(title: &str, venue: &str, kind: &str, starts_kst_day: Option<u32>, remaining: i64) -> SlotCard {
+        let starts_at = starts_kst_day.map(|d| {
+            // KST d일 10:00 = UTC 01:00
+            chrono::Utc.with_ymd_and_hms(2026, 8, d, 1, 0, 0).unwrap()
+        });
+        SlotCard {
+            slot: Slot {
+                id: 1,
+                title: title.into(),
+                description: String::new(),
+                venue: venue.into(),
+                starts_at,
+                open_at: chrono::Utc::now(),
+                close_at: None,
+                capacity: Some(20),
+                price: 10000,
+                queue_enabled: false,
+                is_active: true,
+                kind: kind.into(),
+            },
+            remaining,
+            total: 20,
+            state: "open",
+        }
+    }
+
+    fn d(day: u32) -> chrono::NaiveDate {
+        chrono::NaiveDate::from_ymd_opt(2026, 8, day).unwrap()
+    }
+
+    #[test]
+    fn destination_matches_title_or_venue_case_insensitive() {
+        let cards = vec![card("제주 미식 투어", "제주", "event", Some(10), 20),
+                         card("여름밤 오케스트라", "예술의전당", "event", Some(10), 20)];
+        let out = filter_cards(cards, "제주", None, 1);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].slot.title, "제주 미식 투어");
+        let cards = vec![card("Summer Gala", "Seoul Arts Center", "event", Some(10), 20)];
+        assert_eq!(filter_cards(cards, "seoul", None, 1).len(), 1, "대소문자 무시·장소 매칭");
+    }
+
+    #[test]
+    fn date_keeps_departures_on_or_after_and_always_keeps_stays() {
+        let cards = vec![
+            card("이전 출발", "제주", "event", Some(5), 20),
+            card("당일 출발", "제주", "event", Some(10), 20),
+            card("이후 출발", "제주", "event", Some(15), 20),
+            card("바다뷰 스테이", "성산", "stay", Some(5), 3),
+        ];
+        let out = filter_cards(cards, "", Some(d(10)), 1);
+        let titles: Vec<_> = out.iter().map(|c| c.slot.title.as_str()).collect();
+        assert_eq!(titles, ["당일 출발", "이후 출발", "바다뷰 스테이"], "지난 출발 제외, 숙박은 상시");
+    }
+
+    #[test]
+    fn guests_filter_requires_remaining_capacity() {
+        let cards = vec![card("소진 임박", "제주", "event", Some(10), 2),
+                         card("여유", "제주", "event", Some(10), 10)];
+        let out = filter_cards(cards, "", None, 4);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].slot.title, "여유");
+        // 1명(기본)은 잔여 0이어도 목록에서 숨기지 않는다(매진 표시도 정보)
+        let cards = vec![card("매진", "제주", "event", Some(10), 0)];
+        assert_eq!(filter_cards(cards, "", None, 1).len(), 1);
     }
 }

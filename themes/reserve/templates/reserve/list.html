@@ -9,6 +9,17 @@
   {% if user %}<a href="/reserve/my" class="btn">🎫 {{ t(key="rsv.my_title", lang=lang) }}</a>{% endif %}
 </div>
 
+{# 여행형 검색 (D-118) — 목적지·출발일·인원. 숙박은 날짜 필터에서 상시 노출 #}
+<form method="get" action="/reserve" class="search-bar" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0">
+  <input type="text" name="q" value="{{ f_q }}" placeholder="{{ t(key="rsv.search_dest_ph", lang=lang) }}" style="flex:2;min-width:160px">
+  <label style="display:flex;gap:6px;align-items:center;font-size:13px">{{ t(key="rsv.search_date", lang=lang) }}
+    <input type="date" name="date" value="{% if f_date %}{{ f_date }}{% endif %}"></label>
+  <label style="display:flex;gap:6px;align-items:center;font-size:13px">{{ t(key="rsv.search_guests", lang=lang) }}
+    <input type="number" name="guests" min="1" max="99" value="{{ f_guests }}" style="width:64px"></label>
+  <button type="submit" class="btn btn-primary">{{ t(key="rsv.search_btn", lang=lang) }}</button>
+  {% if filtered %}<a href="/reserve" class="btn btn-sm">{{ t(key="rsv.search_reset", lang=lang) }}</a>{% endif %}
+</form>
+
 {% if slots | length == 0 %}
 <p class="empty">{{ t(key="rsv.no_slots", lang=lang) }}</p>
 {% endif %}

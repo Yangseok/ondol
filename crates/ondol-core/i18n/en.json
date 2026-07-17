@@ -1879,5 +1879,11 @@
   "pay.admin_secret_set": "Set — enter only to change",
   "pay.admin_secret_unset": "Not set",
   "pay.admin_extend_note": "To add a PG: register one gateway implementation in core payments.rs and it appears here and at checkout automatically (docs/PAYMENTS.md).",
-  "nt.pay_amount_alert": "[Payment alert] Order {0}: PG-approved amount ({2}) differs from the order total ({1}). Review required."
+  "nt.pay_amount_alert": "[Payment alert] Order {0}: PG-approved amount ({2}) differs from the order total ({1}). Review required.",
+  "rsv.grade_base_note": "Base price",
+  "rsv.search_dest_ph": "Destination or title",
+  "rsv.search_date": "Departure",
+  "rsv.search_guests": "Guests",
+  "rsv.search_btn": "Search",
+  "rsv.search_reset": "Show all"
 }

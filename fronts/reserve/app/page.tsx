@@ -13,12 +13,21 @@ function fmt(iso: string | null): string {
 }
 const won = (n: number) => n.toLocaleString("ko-KR");
 
-export default async function Home() {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: { q?: string; date?: string; guests?: string };
+}) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const filter = {
+    q: searchParams.q ?? "",
+    date: searchParams.date ?? "",
+    guests: Math.max(1, parseInt(searchParams.guests ?? "1", 10) || 1),
+  };
   let events;
   try {
-    events = (await getEvents()).data;
+    events = (await getEvents(filter)).data;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -32,6 +41,51 @@ export default async function Home() {
     <section>
       <h1 className="text-[24px] font-extrabold tracking-tight">{tr.title}</h1>
       <p className="mt-0.5 text-sm text-muted">{tr.sub}</p>
+
+      {/* 여행형 검색 (D-118) — 목적지·출발일·인원. GET 폼이라 JS 불필요 */}
+      <form
+        method="get"
+        className="mt-4 flex flex-wrap items-center gap-2 rounded-card border border-line bg-paper p-3 shadow-card"
+      >
+        <input
+          type="text"
+          name="q"
+          defaultValue={filter.q}
+          placeholder={tr.search_dest}
+          className="min-w-[160px] flex-[2] rounded-lg border border-line px-3 py-2 text-sm"
+        />
+        <label className="flex items-center gap-1.5 text-[13px] text-muted">
+          {tr.search_date}
+          <input
+            type="date"
+            name="date"
+            defaultValue={filter.date}
+            className="rounded-lg border border-line px-2 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 text-[13px] text-muted">
+          {tr.search_guests}
+          <input
+            type="number"
+            name="guests"
+            min={1}
+            max={99}
+            defaultValue={filter.guests}
+            className="w-16 rounded-lg border border-line px-2 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded-lg bg-primary px-4 py-2 text-sm font-extrabold text-white hover:bg-primary-dark"
+        >
+          {tr.search_btn}
+        </button>
+        {(filter.q || filter.date || filter.guests > 1) && (
+          <a href="/" className="text-sm text-muted hover:text-primary">
+            {tr.search_reset}
+          </a>
+        )}
+      </form>
 
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
         {events.map((ev) => {

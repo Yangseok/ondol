@@ -1879,5 +1879,11 @@
   "pay.admin_secret_set": "설정됨 — 변경할 때만 입력",
   "pay.admin_secret_unset": "미설정",
   "pay.admin_extend_note": "새 PG 추가: 코어 payments.rs에 게이트웨이 구현 1개를 등록하면 이 화면과 체크아웃에 자동 노출됩니다 (docs/PAYMENTS.md).",
-  "nt.pay_amount_alert": "[결제 경고] 주문 {0}의 PG 승인 금액({2}원)이 주문 금액({1}원)과 다릅니다. 확인이 필요합니다."
+  "nt.pay_amount_alert": "[결제 경고] 주문 {0}의 PG 승인 금액({2}원)이 주문 금액({1}원)과 다릅니다. 확인이 필요합니다.",
+  "rsv.grade_base_note": "기본가",
+  "rsv.search_dest_ph": "목적지·상품명",
+  "rsv.search_date": "출발일",
+  "rsv.search_guests": "인원",
+  "rsv.search_btn": "검색",
+  "rsv.search_reset": "전체 보기"
 }

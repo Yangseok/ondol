@@ -4,6 +4,7 @@ import type { Lang } from "@ondol/front-lib";
 const dict = {
   ko: {
     title: "공연·경기 예매", sub: "좌석 선점·대기열은 서버 예매 flow(D-104)로 진행",
+    search_dest: "목적지·상품명", search_date: "출발일", search_guests: "인원", search_btn: "검색", search_reset: "전체 보기",
     badge_stay: "숙박", badge_soldout: "매진", badge_open: "예매가능",
     stat_stay: (r: number, t2: number, p: string) => `빈 객실 ${r}/${t2} · ${p}원/박`,
     stat_event: (r: number, t2: number, p: string) => `잔여 ${r}/${t2} · ${p}원~`,
@@ -25,6 +26,7 @@ const dict = {
   },
   en: {
     title: "Tickets & Booking", sub: "Seat holds & queue run on the server flow (D-104)",
+    search_dest: "Destination or title", search_date: "Departure", search_guests: "Guests", search_btn: "Search", search_reset: "Show all",
     badge_stay: "Stay", badge_soldout: "Sold out", badge_open: "On sale",
     stat_stay: (r: number, t2: number, p: string) => `${r}/${t2} rooms · ₩${p}/night`,
     stat_event: (r: number, t2: number, p: string) => `${r}/${t2} left · from ₩${p}`,
@@ -46,6 +48,7 @@ const dict = {
   },
   ja: {
     title: "公演・観戦チケット", sub: "座席確保・待機列はサーバー予約フロー(D-104)で進行",
+    search_dest: "目的地・商品名", search_date: "出発日", search_guests: "人数", search_btn: "検索", search_reset: "すべて表示",
     badge_stay: "宿泊", badge_soldout: "完売", badge_open: "販売中",
     stat_stay: (r: number, t2: number, p: string) => `空室 ${r}/${t2} · ${p}ウォン/泊`,
     stat_event: (r: number, t2: number, p: string) => `残り ${r}/${t2} · ${p}ウォン~`,

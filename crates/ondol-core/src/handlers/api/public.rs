@@ -852,16 +852,32 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
 // 헤드리스 읽기 API — reserve·books (D-112). 기존 도메인/애플리케이션 로직 재사용.
 // ─────────────────────────────────────────────────────────────
 
-/// GET /api/v1/reserve/events — 활성 회차 목록(상태/잔여/총계).
+/// 여행형 검색 파라미터 (D-118) — 트랙 A 목록과 동일 의미(filter_cards 공유).
+#[derive(Deserialize)]
+pub struct EventsQuery {
+    #[serde(default)]
+    pub q: String,
+    pub date: Option<chrono::NaiveDate>,
+    pub guests: Option<i64>,
+}
+
+/// GET /api/v1/reserve/events?q&date&guests — 활성 회차 목록(상태/잔여/총계).
 /// 애플리케이션 계층 `reserve_booking::list_slots` 를 그대로 재사용(서버 렌더 목록과 동일 소스).
 pub async fn reserve_events(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
+    Query(f): Query<EventsQuery>,
 ) -> ApiResult {
     require_scope(&auth, "reserve:read")?;
     let cards = crate::application::reserve_booking::list_slots(&state)
         .await
         .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to list events."))?;
+    let cards = crate::application::reserve_booking::filter_cards(
+        cards,
+        &f.q,
+        f.date,
+        f.guests.unwrap_or(1).max(1),
+    );
     Ok(Json(json!({ "data": cards })).into_response())
 }
 
@@ -888,7 +904,33 @@ pub async fn reserve_seats(
     .fetch_all(&state.pool)
     .await
     .map_err(db_500)?;
-    Ok(Json(json!({ "data": rows })).into_response())
+    // 등급별 가격 (D-118, 가산 확장) — 좌석별 price + 등급 맵. 등급가 없으면 기본가/빈 맵.
+    let base: i64 = sqlx::query_scalar("SELECT price FROM reservation_slots WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(db_500)?
+        .unwrap_or(0);
+    let grades: std::collections::HashMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
+        "SELECT grade, price FROM reservation_grades WHERE slot_id = $1",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?
+    .into_iter()
+    .collect();
+    let data: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|s| {
+            json!({
+                "seat_no": s.seat_no,
+                "booked": s.booked,
+                "price": crate::domain::reservation::seat_price(&s.seat_no, &grades, base),
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data, "grades": grades, "base_price": base })).into_response())
 }
 
 /// GET /api/v1/reserve/events/{id}/days?from&to — 기간형(숙박) 일자별 점유 (D-113).

@@ -222,11 +222,15 @@ async function SeatView({
   price: number;
 }) {
   const tr = t(lang);
-  const seats = (await getSeats(id)).data;
+  const seatList = await getSeats(id);
+  const seats = seatList.data;
   const bands = GRADE_ORDER.map((g) => ({
     g,
     seats: seats.filter((s) => grade(s.seat_no) === g),
   })).filter((b) => b.seats.length > 0);
+  // 등급별 가격 (D-118) — API grades 맵(키는 대문자 등급), 없으면 기본가
+  const gradePrice = (g: string) =>
+    seatList.grades?.[g.toUpperCase()] ?? seatList.base_price ?? price;
 
   return (
     <section className="mx-auto max-w-xl">
@@ -244,8 +248,11 @@ async function SeatView({
       <div className="mt-4 flex flex-col gap-2">
         {bands.map((b) => (
           <div key={b.g} className="flex items-center gap-2.5">
-            <span className="w-8 flex-none font-mono text-xs font-extrabold text-muted">
+            <span className="w-16 flex-none font-mono text-xs font-extrabold text-muted">
               {GRADE_LABEL[b.g]}
+              <span className="block text-[10px] font-semibold text-muted/80 [font-variant-numeric:tabular-nums]">
+                {won(gradePrice(b.g))}
+              </span>
             </span>
             <div className="grid flex-1 grid-cols-8 gap-1.5">
               {b.seats.map((s) => (

@@ -11,7 +11,8 @@ const cms = createOndolClient({
 });
 
 export const getSite = () => cms.getSite();
-export const getEvents = () => cms.getEvents();
+export const getEvents = (params?: { q?: string; date?: string; guests?: number }) =>
+  cms.getEvents(params);
 export const getSeats = (id: string | number) => cms.getSeats(id);
 export const getDays = (id: string | number, from?: string, to?: string) => cms.getDays(id, from, to);
 export const assetUrl = (path: string) => cms.assetUrl(path);

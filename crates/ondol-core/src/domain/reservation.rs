@@ -174,6 +174,23 @@ pub fn booking_no(now: DateTime<Utc>, entropy: &str) -> String {
     format!("RSV-{}-{}", now.format("%Y%m%d"), tail.to_uppercase())
 }
 
+// ───────────────────────── 좌석 등급별 가격 (D-118) ─────────────────────────
+
+/// 좌석번호에서 등급을 도출한다 — "VIP-03" → "VIP". 대시가 없으면 등급 없음(기본가).
+/// 등급은 시드/관리 규약(seat_no = "<등급>-<번호>")이며 트랙 B 프런트와 동일한 해석이다.
+pub fn seat_grade(seat_no: &str) -> Option<&str> {
+    seat_no.split_once('-').map(|(g, _)| g).filter(|g| !g.is_empty())
+}
+
+/// 좌석 가격 판정: 등급이 등급가 목록에 있으면 그 가격, 없으면 회차 기본가.
+/// (등급가는 회차별 테이블 reservation_grades — 없는 회차는 전 좌석 기본가로 동작해
+/// 기존 데이터·단일가 회차와 하위호환)
+pub fn seat_price(seat_no: &str, grades: &std::collections::HashMap<String, i64>, base: i64) -> i64 {
+    seat_grade(seat_no)
+        .and_then(|g| grades.get(g).copied())
+        .unwrap_or(base)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +294,25 @@ mod tests {
         assert!(!ranges_overlap(d(10), d(13), d(13), d(15)), "13일 체크아웃+13일 체크인 OK");
         assert!(!ranges_overlap(d(13), d(15), d(10), d(13)));
         assert!(!ranges_overlap(d(10), d(11), d(12), d(13)), "떨어진 구간");
+    }
+
+    #[test]
+    fn seat_grade_comes_from_prefix() {
+        assert_eq!(seat_grade("VIP-03"), Some("VIP"));
+        assert_eq!(seat_grade("S-12"), Some("S"));
+        assert_eq!(seat_grade("A12"), None, "대시 없으면 등급 없음");
+        assert_eq!(seat_grade("-7"), None, "빈 접두는 등급 아님");
+    }
+
+    #[test]
+    fn seat_price_uses_grade_then_base() {
+        let grades: std::collections::HashMap<String, i64> =
+            [("VIP".to_string(), 180000_i64), ("R".to_string(), 120000)].into_iter().collect();
+        assert_eq!(seat_price("VIP-01", &grades, 80000), 180000);
+        assert_eq!(seat_price("R-08", &grades, 80000), 120000);
+        assert_eq!(seat_price("S-02", &grades, 80000), 80000, "미등록 등급은 기본가");
+        assert_eq!(seat_price("77", &grades, 80000), 80000, "무등급 좌석은 기본가");
+        assert_eq!(seat_price("VIP-01", &Default::default(), 80000), 80000, "등급가 없는 회차 하위호환");
     }
 
     #[test]

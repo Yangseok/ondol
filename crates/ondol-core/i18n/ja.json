@@ -1879,5 +1879,11 @@
   "pay.admin_secret_set": "設定済み — 変更時のみ入力",
   "pay.admin_secret_unset": "未設定",
   "pay.admin_extend_note": "PG追加: コアpayments.rsにゲートウェイ実装を1つ登録すると、この画面とチェックアウトに自動表示されます (docs/PAYMENTS.md)。",
-  "nt.pay_amount_alert": "[決済警告] 注文 {0} のPG承認金額({2})が注文金額({1})と一致しません。確認が必要です。"
+  "nt.pay_amount_alert": "[決済警告] 注文 {0} のPG承認金額({2})が注文金額({1})と一致しません。確認が必要です。",
+  "rsv.grade_base_note": "基本価格",
+  "rsv.search_dest_ph": "目的地・商品名",
+  "rsv.search_date": "出発日",
+  "rsv.search_guests": "人数",
+  "rsv.search_btn": "検索",
+  "rsv.search_reset": "すべて表示"
 }

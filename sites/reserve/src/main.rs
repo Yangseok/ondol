@@ -18,8 +18,23 @@ impl SiteHooks for ReserveSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_reserve(db).await?;
+        seed_grades(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 좌석 등급별 가격 (D-118) — 시드 공연에 VIP/R/S 차등가. 멱등(기존 DB에도 적용).
+async fn seed_grades(db: &DatabaseConnection) -> anyhow::Result<()> {
+    db.execute_unprepared(
+        "INSERT INTO reservation_grades (slot_id, grade, price)
+         SELECT s.id, g.grade, g.price
+         FROM reservation_slots s,
+              (VALUES ('VIP', 180000::BIGINT), ('R', 129000), ('S', 89000)) AS g(grade, price)
+         WHERE s.title = '여름밤 오케스트라' AND s.capacity IS NULL
+         ON CONFLICT DO NOTHING",
+    )
+    .await?;
+    Ok(())
 }
 
 async fn seed_reserve(db: &DatabaseConnection) -> anyhow::Result<()> {
