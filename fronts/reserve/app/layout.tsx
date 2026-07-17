@@ -1,5 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
 
 export const metadata = {
@@ -23,18 +24,19 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
-        <header className="hd">
-          <div className="hd-in">
-            <span className="brand">🎟 {name}</span>
-            <span className="langs" title="다국어(ko·en·ja) — 전 유형 공통">
-              <b>KO</b>
-              <i>EN</i>
-              <i>JA</i>
-            </span>
-          </div>
-        </header>
-        <main className="wrap">{children}</main>
-        <footer className="ft">헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111/D-112)</footer>
+        <SiteHeader
+          sticky
+          brand={
+            <a href="/" className="text-lg font-extrabold tracking-tight text-primary">
+              🎟 {name}
+            </a>
+          }
+          innerClassName="max-w-4xl"
+        />
+        <main className="mx-auto max-w-4xl px-5 py-5">{children}</main>
+        <footer className="mx-auto max-w-4xl border-t border-line px-5 py-4 text-xs text-muted">
+          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111/D-112)
+        </footer>
       </body>
     </html>
   );

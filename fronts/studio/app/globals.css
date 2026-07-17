@@ -1,56 +1,19 @@
-/* studio 헤드리스 프런트 — 몰입형 리더 (트랙 B, D-111/D-112).
-   색은 백엔드 디자인 토큰(--c-primary=세피아)을 :root 로 주입받아 트랙 A와 톤을 맞춘다. */
+/* studio 헤드리스 — Tailwind + 공유 프리셋 (트랙 B, D-111 §4). 세피아 토큰은 백엔드가 덮어씀. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 :root {
   --c-primary: #b5651d;
   --c-primary-dark: #8f4e14;
+  --c-primary-soft: #f3ebdd;
   --ink: #241d14;
   --muted: #8a7f70;
   --line: #e8e0d4;
   --bg: #faf6ef;
-  --serif: "Iowan Old Style", "Apple SD Gothic Neo", Georgia, "Nanum Myeongjo", serif;
+  --paper: #ffffff;
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 15px; line-height: 1.6; }
-a { color: inherit; text-decoration: none; }
 
-.hd { border-bottom: 1px solid var(--line); }
-.hd-in { max-width: 900px; margin: 0 auto; display: flex; align-items: center; gap: 16px; padding: 14px 20px; }
-.hd .brand { font-family: var(--serif); font-weight: 800; font-size: 20px; letter-spacing: -.02em; color: var(--c-primary-dark); }
-.hd .langs { margin-left: auto; display: flex; gap: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
-.hd .langs b { background: var(--c-primary); color: #fff; border-radius: 4px; padding: 2px 6px; }
-.hd .langs i { color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-style: normal; }
-
-.wrap { max-width: 900px; margin: 18px auto; padding: 0 20px 50px; }
-.ft { max-width: 900px; margin: 10px auto; padding: 16px 20px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); }
-.head h1 { font-family: var(--serif); font-size: 26px; letter-spacing: -.02em; margin: 0 0 14px; }
-
-/* 서가 */
-.shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px; }
-.book { display: block; }
-.book .cover { aspect-ratio: 3 / 4; border-radius: 8px; background: linear-gradient(150deg, #7a4a1e, #b5651d); box-shadow: 0 12px 26px -14px rgba(90,50,10,.5); display: flex; align-items: flex-end; padding: 12px; color: #fff; }
-.book .cover .ct { font-family: var(--serif); font-weight: 700; font-size: 15px; line-height: 1.25; }
-.book .bt { font-family: var(--serif); font-size: 16px; font-weight: 700; margin: 8px 0 2px; }
-.book .bm { font-size: 12px; color: var(--muted); }
-
-/* 표지 + 목차 */
-.coverwrap { max-width: 760px; margin: 0 auto; display: grid; grid-template-columns: 200px 1fr; gap: 30px; align-items: start; }
-.coverart { aspect-ratio: 3 / 4; border-radius: 12px; background: linear-gradient(150deg, #7a4a1e, #b5651d); box-shadow: 0 16px 34px -16px rgba(90,50,10,.5); }
-.bookinfo h1 { font-family: var(--serif); font-size: 26px; letter-spacing: -.02em; margin: 0 0 6px; }
-.bookinfo .logline { color: #5a4e3d; margin: 0 0 18px; }
-.toc { list-style: none; margin: 0; padding: 0; }
-.toc .ch { font-family: var(--serif); font-size: 15px; font-weight: 700; margin: 14px 0 6px; color: var(--ink); }
-.toc .sec { display: block; padding: 7px 10px; border-radius: 8px; color: #4a4030; }
-.toc .sec:hover { background: #f3ebdd; color: var(--c-primary-dark); }
-.toc .sec.dim { color: #b7ab99; pointer-events: none; }
-
-/* 리더 */
-.reader { max-width: 640px; margin: 0 auto; }
-.reader .crumb { text-align: center; color: var(--muted); font-size: 12px; margin-bottom: 8px; }
-.reader h1 { font-family: var(--serif); font-size: 24px; letter-spacing: -.02em; text-align: center; margin: 0 0 26px; }
-.reader .body { font-family: var(--serif); font-size: 18.5px; line-height: 1.95; color: #2c241a; white-space: pre-wrap; }
-.reader .navrow { display: flex; justify-content: space-between; margin-top: 34px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; }
-.reader .navrow a { color: var(--c-primary-dark); font-weight: 600; }
-.back { display: inline-block; margin-top: 22px; color: var(--muted); font-size: 13px; }
-.err { padding: 20px; color: var(--muted); }
-@media (max-width: 640px) { .coverwrap { grid-template-columns: 1fr; } }
+body {
+  @apply bg-canvas font-sans text-[15px] leading-relaxed text-ink antialiased;
+}

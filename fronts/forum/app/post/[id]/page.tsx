@@ -1,3 +1,4 @@
+import { Badge, Card } from "@ondol/front-ui";
 import { getPost } from "@/lib/api";
 
 export const revalidate = 60;
@@ -8,23 +9,41 @@ export default async function PostPage({ params }: { params: { id: string } }) {
     d = (await getPost(params.id)).data;
   } catch (e) {
     return (
-      <div className="err">
+      <Card className="p-6 text-muted">
         스레드를 불러오지 못했습니다.
         <br />
         <small>{String(e)}</small>
-      </div>
+      </Card>
     );
   }
   return (
-    <article className="post">
-      <h1>{d.title}</h1>
-      <div className="meta">
-        {d.author} · {new Date(d.created_at).toLocaleDateString("ko-KR")} · 조회 {d.hit}
+    <Card className="rounded-xl p-6">
+      <div className="mb-2 flex items-center gap-2">
+        <Badge>질문·답변</Badge>
       </div>
-      <div className="body">{d.content}</div>
-      <a className="back" href="/">
-        ← 목록으로
-      </a>
-    </article>
+      <h1 className="text-[21px] font-extrabold leading-snug tracking-tight">{d.title}</h1>
+      <div className="mt-2 flex items-center gap-2.5 border-b border-line pb-4 text-xs text-muted">
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-soft text-xs font-extrabold text-primary-dark">
+          {d.author.slice(0, 1)}
+        </span>
+        <span className="font-semibold text-ink/80">{d.author}</span>
+        <span>·</span>
+        <span>{new Date(d.created_at).toLocaleDateString("ko-KR")}</span>
+        <span>·</span>
+        <span>조회 {d.hit.toLocaleString("ko-KR")}</span>
+      </div>
+      <div className="whitespace-pre-wrap py-5 leading-[1.75]">{d.content}</div>
+      <div className="flex items-center gap-2 border-t border-line pt-4">
+        <span className="rounded-xl bg-primary px-5 py-2 text-sm font-bold text-white">
+          ▲ 도움이 됐어요
+        </span>
+        <a
+          href="/"
+          className="rounded-xl border border-line px-5 py-2 text-sm text-muted hover:border-primary hover:text-primary"
+        >
+          목록으로
+        </a>
+      </div>
+    </Card>
   );
 }

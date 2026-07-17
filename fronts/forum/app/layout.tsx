@@ -1,5 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
 
 export const metadata = {
@@ -25,25 +26,26 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
-        <header className="hd">
-          <div className="hd-in">
-            <span className="brand">{name}</span>
-            <nav className="menu">
-              {menus.slice(0, 5).map((m) => (
-                <a key={m.id} href={m.url}>
-                  {m.title}
-                </a>
-              ))}
-            </nav>
-            <span className="langs" title="다국어(ko·en·ja) — 전 유형 공통">
-              <b>KO</b>
-              <i>EN</i>
-              <i>JA</i>
-            </span>
-          </div>
-        </header>
-        <main className="wrap">{children}</main>
-        <footer className="ft">헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)</footer>
+        <SiteHeader
+          sticky
+          brand={
+            <a href="/" className="text-lg font-extrabold tracking-tight text-primary">
+              {name}
+            </a>
+          }
+        >
+          <nav className="flex gap-3 text-[13px] text-muted max-sm:hidden">
+            {menus.slice(0, 5).map((m) => (
+              <a key={m.id} href={m.url} className="hover:text-primary">
+                {m.title}
+              </a>
+            ))}
+          </nav>
+        </SiteHeader>
+        <main className="mx-auto max-w-3xl px-5 py-4">{children}</main>
+        <footer className="mx-auto max-w-3xl border-t border-line px-5 py-4 text-xs text-muted">
+          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)
+        </footer>
       </body>
     </html>
   );

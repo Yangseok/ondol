@@ -1,5 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
 
 export const metadata = {
@@ -25,26 +26,29 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
-        <header className="hd">
-          <div className="hd-in">
-            <span className="brand">{name}</span>
-            <nav className="menu">
-              {menus.slice(0, 4).map((m) => (
-                <a key={m.id} href={m.url}>
-                  {m.title}
-                </a>
-              ))}
-            </nav>
-            <span className="cart">🛒 장바구니</span>
-            <span className="langs" title="다국어(ko·en·ja) — 전 유형 공통">
-              <b>KO</b>
-              <i>EN</i>
-              <i>JA</i>
-            </span>
-          </div>
-        </header>
-        <main className="wrap">{children}</main>
-        <footer className="ft">헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)</footer>
+        <SiteHeader
+          sticky
+          brand={
+            <a href="/" className="text-[19px] font-extrabold tracking-[-.03em]">
+              {name}
+            </a>
+          }
+        >
+          <nav className="ml-1 flex gap-3.5 text-[13px] text-muted max-sm:hidden">
+            {menus.slice(0, 4).map((m) => (
+              <a key={m.id} href={m.url} className="hover:text-ink">
+                {m.title}
+              </a>
+            ))}
+          </nav>
+          <span className="rounded-full border border-line px-3.5 py-1.5 text-[13px]">
+            🛒 장바구니
+          </span>
+        </SiteHeader>
+        <main className="mx-auto max-w-page px-5 pb-10">{children}</main>
+        <footer className="mx-auto max-w-page border-t border-line px-5 py-4 text-xs text-muted">
+          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)
+        </footer>
       </body>
     </html>
   );

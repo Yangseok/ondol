@@ -1,5 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { Badge, SiteHeader } from "@ondol/front-ui";
 import { getSite, tokensToCss } from "@/lib/api";
 
 export const metadata = {
@@ -23,23 +24,28 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <style dangerouslySetInnerHTML={{ __html: `:root{ ${css} }` }} />
       </head>
       <body>
-        <header className="hd">
-          <div className="hd-in">
-            <span className="brand">{name}</span>
-            <span className="deals">
-              <span className="on">전세</span>
-              <span>월세</span>
-              <span>매매</span>
-            </span>
-            <span className="langs" title="다국어(ko·en·ja) — 전 유형 공통">
-              <b>KO</b>
-              <i>EN</i>
-              <i>JA</i>
-            </span>
-          </div>
-        </header>
-        <main className="wrap">{children}</main>
-        <footer className="ft">헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)</footer>
+        <SiteHeader
+          sticky
+          brand={
+            <a href="/" className="text-lg font-extrabold tracking-tight text-primary">
+              {name}
+            </a>
+          }
+        >
+          <span className="flex gap-1.5">
+            <Badge variant="default">전세</Badge>
+            <Badge variant="outline" className="bg-paper">
+              월세
+            </Badge>
+            <Badge variant="outline" className="bg-paper">
+              매매
+            </Badge>
+          </span>
+        </SiteHeader>
+        <main className="mx-auto max-w-page px-5 py-5">{children}</main>
+        <footer className="mx-auto max-w-page border-t border-line px-5 py-4 text-xs text-muted">
+          헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)
+        </footer>
       </body>
     </html>
   );

@@ -1,3 +1,4 @@
+import { Badge, Card } from "@ondol/front-ui";
 import { getPosts } from "@/lib/api";
 
 export const revalidate = 60;
@@ -10,37 +11,64 @@ interface Listing {
   detail: string;
 }
 
+/** 매물 사진 자리 그라디언트 — 실제 사진 업로드 전 플레이스홀더 */
+const PHOTO = [
+  "from-slate-300 to-slate-100",
+  "from-stone-300 to-stone-100",
+  "from-zinc-300 to-zinc-100",
+];
+
 export default async function Home() {
   let items: Listing[];
   try {
-    // 목록 API가 category(거래유형)·summary("가격 · 면적 · 층 · 지역")를 제공(D-112 후속) — N+1 제거
     items = (await getPosts("listings")).data.map((p) => {
       const [price = "", ...rest] = p.summary.split(" · ");
       return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · ") };
     });
   } catch (e) {
     return (
-      <div className="err">
+      <Card className="p-6 text-muted">
         백엔드에서 매물을 불러오지 못했습니다. realestate 백엔드(:3008)가 기동 중인지 확인하세요.
         <br />
         <small>{String(e)}</small>
-      </div>
+      </Card>
     );
   }
   return (
     <section>
-      <div className="head">
-        <h1>매물</h1>
-        <span className="mapnote">🗺 지도 보기 (연동 예정)</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <div>
+          <h1 className="text-[24px] font-extrabold tracking-tight">매물</h1>
+          <p className="mt-0.5 text-sm text-muted">
+            전세·월세·매매 {items.length}건 · 헤드리스(Next.js) 렌더
+          </p>
+        </div>
+        <span className="ml-auto rounded-full bg-primary-soft px-4 py-2 text-[13px] font-semibold text-primary-dark">
+          🗺 지도 보기 (연동 예정)
+        </span>
       </div>
-      <div className="grid">
-        {items.map((p) => (
-          <a className="card" href={`/listing/${p.id}`} key={p.id}>
-            <div className="photo">{p.deal && <span className="deal">{p.deal}</span>}</div>
-            <div className="body">
-              <div className="price">{p.price}</div>
-              <div className="name">{p.title}</div>
-              <div className="detail">{p.detail}</div>
+
+      <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        {items.map((p, i) => (
+          <a
+            key={p.id}
+            href={`/listing/${p.id}`}
+            className="group overflow-hidden rounded-card border border-line bg-paper shadow-card transition-all hover:-translate-y-1 hover:shadow-lift"
+          >
+            <div
+              className={`relative aspect-[4/3] bg-gradient-to-br ${PHOTO[i % PHOTO.length]}`}
+            >
+              <Badge variant="default" className="absolute left-2.5 top-2.5 rounded-md">
+                {p.deal}
+              </Badge>
+              <span className="absolute bottom-2.5 right-3 text-3xl opacity-25">🏠</span>
+            </div>
+            <div className="p-4">
+              <div className="text-[18px] font-extrabold tracking-tight [font-variant-numeric:tabular-nums]">
+                {p.price}
+              </div>
+              <div className="mt-0.5 text-[14px] text-ink/75">{p.title}</div>
+              <div className="mt-1 text-[12.5px] text-muted">{p.detail}</div>
             </div>
           </a>
         ))}
