@@ -76,6 +76,65 @@ cargo run                     # http://127.0.0.1:3000
 - デプロイ: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [ネイティブ (systemd)](docs/DEPLOY.md)
 - [派生サイト](docs/DERIVED-SITES.md) · [テーマシステム](docs/THEME-SYSTEM.md)
 
+## 派生サイト (ポートフォリオ・スターター, D-111)
+
+リポジトリ内に10種類のスターターがあり、それぞれ **トラックA(サーバーレンダリングTeraテーマ) + トラックB(ヘッドレスNext.js)**
+の2本立てで、単一のバックエンド上で動作します — 10タイプ × 2トラック = 20サイト。
+詳細: [docs/DERIVED-CATALOG.md](docs/DERIVED-CATALOG.md) · サイト別メモは `sites/<id>/docs/SITE.md`。
+
+### ポート・アクセスURL
+
+| id | タイプ · ベンチマーク | トラックA (サーバーレンダリング) | トラックB (ヘッドレス) |
+|---|---|---|---|
+| `community` | ギャラリーコミュニティ · DCInside | http://127.0.0.1:3001/board/gd | http://127.0.0.1:3101 |
+| `forum` | 掲示板Q&A · Discourse | http://127.0.0.1:3002/board/ask | http://127.0.0.1:3102 |
+| `blog` | エディトリアルブログ · Ghost/Medium | http://127.0.0.1:3003/board/log | http://127.0.0.1:3103 |
+| `magazine` | 多著者マガジン · NYT/Verge | http://127.0.0.1:3004/board/feature | http://127.0.0.1:3104 |
+| `wiki` | ドキュメント・Wiki · Notion/Nextra | http://127.0.0.1:3005/wiki | http://127.0.0.1:3105 |
+| `shop` | ECショップ · Shopify/Apple | http://127.0.0.1:3006/shop | http://127.0.0.1:3106 |
+| `jobs` | 求人求職 · JobKorea/Wanted | http://127.0.0.1:3007/board/jobs | http://127.0.0.1:3107 |
+| `realestate` | 不動産物件 · Zigbang/Dabang | http://127.0.0.1:3008/board/listings | http://127.0.0.1:3108 |
+| `reserve` | 予約・チケット · Interpark/Airbnb | http://127.0.0.1:3009/reserve | http://127.0.0.1:3110 |
+| `studio` | 執筆・リーダー · Substack/Ridi | http://127.0.0.1:3010/books | http://127.0.0.1:3111 |
+
+バックエンドはポート3001–3010、フロントは3101–3111を使用します(`reserve` フロントのみ3110)。上記トラックA URLは
+コンテンツ画面を指し、トラックBのホームは `/` です。全サイトのヘッダーにKO/EN/JA言語スイッチャーがあります。
+
+### 個別に起動
+
+トラックBフロントは自分のトラックAバックエンドに接続するため、先にバックエンドを起動します。
+
+```bash
+# トラックA (サーバーレンダリング) — バックエンド 3001–3010, DB ondol_<id> (自動作成)
+scripts/catalog.sh reserve
+#   初回起動時に管理者の一時パスワードをコンソールへ1回だけ出力します (D-027):
+#     "최초 관리자 계정 생성: admin / <ランダム>" — この値でログイン、または事前に指定:
+#     ADMIN_INITIAL_PASSWORD=admin123 scripts/catalog.sh reserve
+
+# トラックB (ヘッドレス) — Next.js dev サーバー 3101–3111 (上のバックエンドが起動している必要あり)
+cd fronts && pnpm install          # 初回のみ
+pnpm --filter reserve-front dev    # または: cd fronts/reserve && pnpm dev
+```
+
+### 20サイトを一括起動
+
+`scripts/portfolio-e2e.sh` がバックエンド・フロントすべてをまとめてオーケストレーションします。使い捨ての
+`ondol_<id>_e2e` DBを使うため(デモDB `ondol_<id>` は変更しません)、管理者ログインは **admin / admin123** に固定されます。
+
+```bash
+scripts/portfolio-e2e.sh up       # ビルド + DB再作成 + 20サーバー起動 (~1–2分)
+scripts/portfolio-e2e.sh status   # 200 なら準備完了
+scripts/portfolio-e2e.sh down     # すべて停止
+
+scripts/portfolio-e2e.sh up start # dev の代わりに本番ビルドを配信 (事前に cd fronts && <id> build が必要)
+```
+
+いずれの経路も前提: `docker compose up -d`(PostgreSQL + Redis)、トラックBは `fronts/` で `pnpm install`。
+20サイトのリンクを1ページにまとめた索引は `docs/PORTFOLIO.html` にあります。
+
+> **決済 (shop):** 銀行振込は標準で動作し、カードPG(TossPayments・PortOne)はサンドボックスキーを入力後、
+> **/admin/payments** でゲートウェイごとに有効化します — [docs/PAYMENTS.md](docs/PAYMENTS.md) を参照。
+
 ## コントリビュート
 
 Issue・PR 歓迎します。提出前にテストを実行してください:

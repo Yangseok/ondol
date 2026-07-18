@@ -79,17 +79,63 @@ The admin account is `admin`; the initial password is printed **once** to the co
 
 ## Derived sites (portfolio starters, D-111)
 
-In-repo starters, each shipped as **server-rendered (Tera theme) + headless (Next.js)** on one backend.
-Run with `scripts/catalog.sh <id>` (track A) and `pnpm --filter <id>-front dev` in `fronts/` (track B).
+Ten in-repo starters, each shipped as **track A (server-rendered Tera theme) + track B (headless Next.js)**
+on one backend — 10 types × 2 tracks = 20 running sites.
 Details: [docs/DERIVED-CATALOG.md](docs/DERIVED-CATALOG.md) · per-site notes in `sites/<id>/docs/SITE.md`.
 
-| id | Type | Base | id | Type | Base |
-|---|---|---|---|---|---|
-| `community` | Gallery community | v0.1.1 | `shop` | Minimal commerce | v0.1.1 |
-| `forum` | Threaded Q&A forum | v0.1.1 | `jobs` | Job board | v0.1.1 |
-| `blog` | Editorial blog | v0.1.1 | `realestate` | Listings board | v0.1.1 |
-| `magazine` | Multi-author magazine | v0.1.1 | `reserve` | Seat booking | v0.1.1 |
-| `wiki` | Docs / knowledge base | v0.1.1 | `studio` | Book reader / studio | v0.1.1 |
+### Ports & landing URLs
+
+| id | Type · benchmark | Track A (server-rendered) | Track B (headless) |
+|---|---|---|---|
+| `community` | Gallery community · DCInside | http://127.0.0.1:3001/board/gd | http://127.0.0.1:3101 |
+| `forum` | Threaded Q&A · Discourse | http://127.0.0.1:3002/board/ask | http://127.0.0.1:3102 |
+| `blog` | Editorial blog · Ghost/Medium | http://127.0.0.1:3003/board/log | http://127.0.0.1:3103 |
+| `magazine` | Multi-author · NYT/Verge | http://127.0.0.1:3004/board/feature | http://127.0.0.1:3104 |
+| `wiki` | Docs · Notion/Nextra | http://127.0.0.1:3005/wiki | http://127.0.0.1:3105 |
+| `shop` | Commerce · Shopify/Apple | http://127.0.0.1:3006/shop | http://127.0.0.1:3106 |
+| `jobs` | Job board · JobKorea/Wanted | http://127.0.0.1:3007/board/jobs | http://127.0.0.1:3107 |
+| `realestate` | Listings · Zigbang/Dabang | http://127.0.0.1:3008/board/listings | http://127.0.0.1:3108 |
+| `reserve` | Booking · Interpark/Airbnb | http://127.0.0.1:3009/reserve | http://127.0.0.1:3110 |
+| `studio` | Book reader · Substack/Ridi | http://127.0.0.1:3010/books | http://127.0.0.1:3111 |
+
+Backends use ports 3001–3010, fronts 3101–3111 (`reserve` front is 3110). Track A URLs above point at the
+content screen; track B home is `/`. Every site has a KO/EN/JA language switcher in the header.
+
+### Run one site
+
+A track B front talks to its own track A backend, so start the backend first.
+
+```bash
+# Track A (server-rendered) — backend on 3001–3010, DB ondol_<id> (auto-created)
+scripts/catalog.sh reserve
+#   On the very FIRST boot it prints a one-time admin password to the console (D-027):
+#     "최초 관리자 계정 생성: admin / <random>"  — log in with that, or preset it:
+#     ADMIN_INITIAL_PASSWORD=admin123 scripts/catalog.sh reserve
+
+# Track B (headless) — Next.js dev server on 3101–3111 (needs the backend above running)
+cd fronts && pnpm install          # first time only
+pnpm --filter reserve-front dev    # or: cd fronts/reserve && pnpm dev
+```
+
+### Run all 20 at once
+
+`scripts/portfolio-e2e.sh` orchestrates every backend + front together. It uses throwaway
+`ondol_<id>_e2e` databases (your `ondol_<id>` demo DBs stay untouched) and fixes the admin login to
+**admin / admin123**.
+
+```bash
+scripts/portfolio-e2e.sh up       # build + recreate DBs + start 20 servers (~1–2 min)
+scripts/portfolio-e2e.sh status   # 200 = ready
+scripts/portfolio-e2e.sh down     # stop everything
+
+scripts/portfolio-e2e.sh up start # serve production builds instead of dev (needs: cd fronts && <id> build)
+```
+
+Prerequisites for either path: `docker compose up -d` (PostgreSQL + Redis) and, for track B,
+`pnpm install` inside `fronts/`. A one-page index of all 20 links lives at `docs/PORTFOLIO.html`.
+
+> **Payments (shop):** bank transfer works out of the box; card PGs (TossPayments, PortOne) are enabled
+> per-gateway in **/admin/payments** after entering sandbox keys — see [docs/PAYMENTS.md](docs/PAYMENTS.md).
 
 ## Contributing
 

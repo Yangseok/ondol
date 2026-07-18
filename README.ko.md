@@ -76,6 +76,65 @@ cargo run                     # http://127.0.0.1:3000
 - 배포: [CI/CD (Docker + GHCR)](docs/DEPLOY-CICD.md) · [네이티브 (systemd)](docs/DEPLOY.md) · [운영·업데이트](docs/OPERATIONS.md)
 - [파생 사이트](docs/DERIVED-SITES.md) · [테마 시스템](docs/THEME-SYSTEM.md)
 
+## 파생 사이트 (포트폴리오 스타터, D-111)
+
+저장소 안에 10종의 스타터가 있고, 각각 **트랙 A(서버 렌더 Tera 테마) + 트랙 B(헤드리스 Next.js)** 두 벌로
+하나의 백엔드 위에서 동작합니다 — 10유형 × 2트랙 = 20벌.
+상세: [docs/DERIVED-CATALOG.md](docs/DERIVED-CATALOG.md) · 사이트별 메모는 `sites/<id>/docs/SITE.md`.
+
+### 포트 · 접속 URL
+
+| id | 유형 · 벤치마크 | 트랙 A (서버 렌더) | 트랙 B (헤드리스) |
+|---|---|---|---|
+| `community` | 갤러리 커뮤니티 · 디시인사이드 | http://127.0.0.1:3001/board/gd | http://127.0.0.1:3101 |
+| `forum` | 토론 Q&A · Discourse | http://127.0.0.1:3002/board/ask | http://127.0.0.1:3102 |
+| `blog` | 에디토리얼 블로그 · Ghost/Medium | http://127.0.0.1:3003/board/log | http://127.0.0.1:3103 |
+| `magazine` | 다저자 매거진 · NYT/Verge | http://127.0.0.1:3004/board/feature | http://127.0.0.1:3104 |
+| `wiki` | 문서·위키 · Notion/Nextra | http://127.0.0.1:3005/wiki | http://127.0.0.1:3105 |
+| `shop` | 쇼핑몰 · Shopify/Apple | http://127.0.0.1:3006/shop | http://127.0.0.1:3106 |
+| `jobs` | 구인구직 · 잡코리아/원티드 | http://127.0.0.1:3007/board/jobs | http://127.0.0.1:3107 |
+| `realestate` | 부동산 매물 · 직방/다방 | http://127.0.0.1:3008/board/listings | http://127.0.0.1:3108 |
+| `reserve` | 예약·예매 · 인터파크/에어비앤비 | http://127.0.0.1:3009/reserve | http://127.0.0.1:3110 |
+| `studio` | 집필·리더 · Substack/리디 | http://127.0.0.1:3010/books | http://127.0.0.1:3111 |
+
+백엔드는 3001–3010, 프런트는 3101–3111 포트를 씁니다(`reserve` 프런트만 3110). 위 트랙 A URL은
+콘텐츠 화면을 가리키며, 트랙 B 홈은 `/`입니다. 모든 사이트 헤더에 KO/EN/JA 언어 전환기가 있습니다.
+
+### 개별 실행
+
+트랙 B 프런트는 자기 트랙 A 백엔드에 붙으므로, 백엔드를 먼저 띄웁니다.
+
+```bash
+# 트랙 A (서버 렌더) — 백엔드 3001–3010, DB ondol_<id> (자동 생성)
+scripts/catalog.sh reserve
+#   최초 기동 시 admin 임시 비밀번호를 콘솔에 1회 출력합니다 (D-027):
+#     "최초 관리자 계정 생성: admin / <랜덤>" — 이 값으로 로그인하거나, 미리 지정:
+#     ADMIN_INITIAL_PASSWORD=admin123 scripts/catalog.sh reserve
+
+# 트랙 B (헤드리스) — Next.js dev 서버 3101–3111 (위 백엔드가 떠 있어야 함)
+cd fronts && pnpm install          # 최초 1회
+pnpm --filter reserve-front dev    # 또는: cd fronts/reserve && pnpm dev
+```
+
+### 20벌 한 번에 실행
+
+`scripts/portfolio-e2e.sh`가 백엔드·프런트 전부를 함께 오케스트레이션합니다. 일회용
+`ondol_<id>_e2e` DB를 쓰므로(데모 DB `ondol_<id>`는 건드리지 않음) 관리자 로그인은 **admin / admin123** 고정입니다.
+
+```bash
+scripts/portfolio-e2e.sh up       # 빌드 + DB 재생성 + 20서버 기동 (~1–2분)
+scripts/portfolio-e2e.sh status   # 200 이면 준비 완료
+scripts/portfolio-e2e.sh down     # 전부 정리
+
+scripts/portfolio-e2e.sh up start # dev 대신 프로덕션 빌드 서빙 (사전 cd fronts && <id> build 필요)
+```
+
+두 경로 모두 전제: `docker compose up -d`(PostgreSQL + Redis), 트랙 B는 `fronts/`에서 `pnpm install`.
+20벌 링크를 모은 한 페이지 색인은 `docs/PORTFOLIO.html`에 있습니다.
+
+> **결제 (shop):** 무통장 입금은 기본 동작하고, 카드 PG(토스페이먼츠·포트원)는 샌드박스 키를 넣은 뒤
+> **/admin/payments**에서 게이트웨이별로 활성화합니다 — [docs/PAYMENTS.md](docs/PAYMENTS.md) 참고.
+
 ## 기여
 
 이슈·PR 환영합니다. 제출 전 테스트를 돌려주세요:
