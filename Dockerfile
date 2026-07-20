@@ -27,8 +27,9 @@ RUN touch crates/ondol-core/src/lib.rs sites/main/src/main.rs \
 
 # ---- 런타임 ----
 FROM debian:bookworm-slim AS runtime
+# curl 은 컨테이너 healthcheck(/health)용 — slim 이미지엔 wget/curl 이 없다 (프로덕션 하드닝).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends ca-certificates tzdata curl \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /build/ondol /app/ondol

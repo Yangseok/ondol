@@ -41,6 +41,10 @@ pulldown-cmark = { version = "0.12", default-features = false, features = ["html
 aes-gcm = "0.10"
 base64 = "0.22"
 rand = "0.8"
+# Prometheus 메트릭 (D-123) — 요청 수/지연 히스토그램을 /metrics로 노출(옵트인).
+# default-features off = 내장 HTTP 리스너(hyper) 제외, recorder+render만 사용(엔드포인트는 자체 axum 라우트).
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.16", default-features = false }
 # 구조화 로깅 (D-072) — RUST_LOG로 레벨/모듈 필터, LOG_FORMAT=json으로 JSON 라인
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

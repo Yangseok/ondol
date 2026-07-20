@@ -699,13 +699,13 @@
 - **대안**: 새 "editorial" 테마로 비파괴 추가 — 사용자가 이 방향으로 전면 전환 원해 default 자체를 갱신(테마 시스템은 유지). 클래스 리네이밍 — 수십 템플릿 수정 필요해 기각(인플레이스 리스타일).
 - **참고/제약**: Cohere 정품 폰트는 번들 불가·한글 미지원 → 폴백(Space Grotesk/Inter/Space Mono)+Pretendard. 마케팅 전용 컴포넌트(히어로/에이전트콘솔/뉴스레터)는 언어만 차용. 웹폰트는 Google Fonts CDN(오프라인 시 시스템 폴백).
 
-## D-064: AI 글쓰기 보조 — PSA 추상화(로컬 LLM 포함) + 묶음 작성기 기획
+## D-064: AI 글쓰기 보조 — PSA 추상화(로컬 LLM 포함) + 묶음 작성기 (구현 완료)
 
 - **날짜**: 2026-06-20
 - **배경**: 게시글·위키·상품·메일 작성을 LLM으로 돕고 싶다. 또 "여러 글을 각각 요약 → 묶어서 새 글" (map-reduce) 작성기가 필요. 자가호스팅 스켈레톤(D-026)이라 **로컬 LLM**도 되어야 함.
 - **결정(아키텍처)**: 메일(D-034 `Mailer`)과 **동형의 PSA 트레이트** `AiWriter`(`src/ai.rs`) — 박싱 future로 dyn 호환(async-trait 무의존). 구현체: **`OpenAiCompatWriter`(기본, Chat Completions 형식 → 로컬 Ollama/vLLM·OpenAI·호환 게이트웨이 한 경로)** / `AnthropicWriter`(Claude 네이티브) / `DisabledWriter`(키 없으면 off). `AppState.ai`로 주입. 설정은 `ai::from_env`가 직접 읽음(`AI_PROVIDER/AI_API_KEY/AI_MODEL/AI_BASE_URL/AI_DAILY_LIMIT`, .env.example에 로컬·Claude 예시). reqwest는 `json` 피처 없이 serde_json으로 직렬화/파싱.
 - **엔드포인트**(Step 0): `POST /ai/assist`(`handlers/ai.rs`) — 로그인 회원 게이트 + 사용자별 **일일 한도**(인메모리, 단일 서버) + CSRF/세션 계층 안. `task`(summarize|synthesize|draft|expand|proofread|title)+context+instruction → 한국어 프롬프트 구성 → 생성 텍스트 JSON. 키 없으면 503, 비로그인 401, 한도 429.
-- **묶음 작성기 기획(확정, 미구현)**: 전용 `/compose`, 소스=붙여넣기+**사내 글(공개) 선택**, **휘발성**(소스/요약은 서버 미저장, 최종은 임시저장 초안으로). 흐름: 소스별 요약(map) → 묶기(reduce, +제목/관점/지시) → 검토·편집 → 게시판/위키 초안. 발행은 **임시저장 초안 생성 후 편집 페이지로**(is_draft 재사용). 출력 `sanitize_html` 통과·자동게시 금지·사내 소스 출처 각주 옵션.
+- **묶음 작성기 기획(확정 → 아래 Step 0~3에서 `/admin/compose`로 구현 완료)**: 전용 `/compose`, 소스=붙여넣기+**사내 글(공개) 선택**, **휘발성**(소스/요약은 서버 미저장, 최종은 임시저장 초안으로). 흐름: 소스별 요약(map) → 묶기(reduce, +제목/관점/지시) → 검토·편집 → 게시판/위키 초안. 발행은 **임시저장 초안 생성 후 편집 페이지로**(is_draft 재사용). 출력 `sanitize_html` 통과·자동게시 금지·사내 소스 출처 각주 옵션.
 - **단계**: **Step 0·1·2·3 완료**.
   - **Step 3 완료** — ①**말투/길이 프리셋**(`tone`: formal/friendly/concise/blog, `length`: short/medium/long → `style_hint`로 프롬프트 지시 부가, compose UI 셀렉터). ②**2단계 reduce**(`synthesize` 입력 6000자 초과 시 `synthesize_long`: 요약 블록을 글자수 예산으로 그룹핑→그룹별 중간 합성→최종 합성, 토큰 한도 흡수·요청 1회 과금). ③**사용량 표시**(`quota_peek`로 증가 없이 (used,limit) 조회 → compose에 "오늘 N/M회" 배지).
   - **인라인 보조(전 화면 확장) 완료** — 공용 위젯 `static/ai-assist.js`(선언적 `.ai-bar` data 속성: textarea 또는 Toast 에디터 `window.__aiEditor` 대상, csrf는 `<meta csrf-token>`). `page_context`가 `ai_enabled` 공통 주입. 적용: **상품 등록/수정**(상세설명 생성/확장/다듬기 + 한 줄 소개 생성), **관리자 메일**(안내문 작성/확장/다듬기), **게시글 에디터**(초안/이어쓰기/다듬기/제목추천), **위키 에디터**(초안/단락확장/다듬기). 결과 처리: draft/expand=본문 추가, proofread/summarize=확인 후 교체, title=제목칸 채움+후보 안내. 전부 `/ai/assist` 재사용(권한·일일한도 동일).
@@ -1493,6 +1493,66 @@
   - **성능**: shop 히어로 배경 이미지 LCP preload(`{% block head %}`). realestate 지도 이미지 responsive size 경고는 Leaflet divIcon 특성상 잔존(무해).
 - **검증**: 20벌 재측정 — a11y 100(전부)·best-practices 100(realestate 96, 지도 경고)·SEO 100(전부)·perf 최저 83/평균 93(서버 렌더 목록은 이미지 다수라 83~92, 헤드리스는 대부분 100). portfolio E2E 44/44·전체 워크스페이스 테스트 0 실패·clippy -D warnings. 잔여(성능 미세·지도 responsive)는 데모 목적상 수용, 승격 시 이미지 최적화 항목으로 문서화.
 - **대안**: 대비를 테마별 개별 조정 대신 코어 토큰만 — 테마 고유 아이덴티티(레드/앰버/블루)를 유지해야 해 테마별 하향 채택. perf를 위해 이미지 CDN/next/image — 데모 단일 서버 전제(D-024)라 과설계, preload로 최대 효과 지점만 처리.
+
+## D-120: 헤드리스(트랙 B) 미완 페이지 보강 — 상세 댓글 렌더 + 고아 게시판 도달
+
+- **날짜**: 2026-07-21
+- **배경**: 사용자 요청 — 파생 포트폴리오 20벌을 다시 점검해 "미흡한/더 만들어야 하는 페이지"를 찾아 구현. 트랙 A(서버 렌더)는 코어 템플릿을 그대로 써서 댓글·검색·다중 게시판이 이미 완전하지만, **트랙 B(헤드리스 Next.js 프런트)가 얇았다**. 실측으로 두 가지 구멍 확인:
+  1. **상세 페이지가 댓글을 버림** — 코어 `GET /api/v1/posts/{id}`가 응답에 `comments`를 포함(public.rs)하고 프런트 타입(`PostDetail.comments`)에도 있는데, 상세 페이지가 `.data`만 destructure하고 `comments`를 렌더하지 않았다. 커뮤니티·포럼(토론형)에서 특히 치명적(포럼의 댓글 = 답변).
+  2. **시드된 두 번째 게시판이 도달 불가** — community(`gd`/`talk`)·forum(`ask`/`dev`)가 게시판 2개를 멱등 시드하는데, 홈이 첫 게시판만 렌더하고 나머지로 가는 링크가 없어 `talk`/`dev`가 사실상 죽어 있었다(홈의 탭은 비기능 장식).
+- **결정** (코어 무수정 — 전부 파생 영역 `fronts/`·`sites/`):
+  1. **댓글 렌더**: community·forum·blog·magazine 4벌 상세에 댓글 섹션 추가 — `getPost`가 이미 받아오는 `comments`(작성자·날짜·본문)를 개수 헤더 + 빈 상태와 함께 표시. 포럼은 "답변(answers)"으로 라벨(Q&A 의미). i18n 키를 각 앱 사전 3언어(ko/en/ja)에 추가(앱별 함수형/객체형 스타일 준수).
+  2. **게시판 스위처 + `/board/[slug]`**: community·forum에 공용 `BoardTabs`(현재 게시판 강조, gd/ask=홈`/`·나머지=`/board/{slug}`) + 동적 라우트 `app/board/[slug]/page.tsx`(허용 slug 화이트리스트, 벗어나면 `notFound()`). 포럼은 스레드 카드 마크업을 `ThreadList` 컴포넌트로 추출해 홈·게시판이 공유(중복 제거). 게시판 라벨은 UI 크롬이라 i18n로 번역(시드 데이터 값은 불변 — D-093 파생 정책).
+  3. **데모 댓글 시드**: community·forum·blog 백엔드가 첫 시드에서만(기존 posts 시드와 동일 가드) 첫 글에 admin 작성 댓글 2건을 멱등 삽입 — 헤드리스 댓글 섹션이 빈 화면이 아니라 실데이터를 보이게. 코어 `comments` 테이블에 raw SQL INSERT(기존 api_clients 시드와 동형).
+- **이유**: 데이터·API·타입은 이미 있었고 렌더 지점만 비어 있었다(가장 값싼 완성). 트랙 A와 대칭을 맞추면 "같은 백엔드 두 얼굴"(D-111)의 헤드리스 쪽이 서버 렌더와 기능 격차 없이 나란히 선다. 시드 콘텐츠(글·게시판명)는 데이터로 두고 UI 라벨만 번역해 D-093 파생 정책 유지.
+- **대안**: 통합검색 페이지(`/api/v1/search`) 추가 — 스코프 `search:read`가 데모 OAuth 클라이언트에 없어 시드 자격 확장이 필요해 이번 범위에서 보류(후속). 홈의 기존 필터 탭(개념글/전체/공지)을 게시판 탭으로 전용 — 의미(필터 vs 게시판)가 달라 별도 스위처 신설. 댓글 작성(쓰기) — 헤드리스는 공개 읽기 전용(D-112)이라 표시만, 작성은 트랙 A 서버 플로우.
+- **검증**: `cargo clippy -p community -p forum -p blog --all-targets -D warnings` 통과, 4 프런트(`community/forum/blog/magazine`) `pnpm build` 전부 ✓ Compiled + 정적 생성(Next 빌드가 타입 체크 겸함 — 댓글 렌더·새 라우트·i18n 키 정합 컴파일 검증). community/forum 라우트에 `/board/[slug]` 편입. 신규 파일: `fronts/{community,forum}/app/BoardTabs.tsx`·`app/board/[slug]/page.tsx`, `fronts/forum/app/ThreadList.tsx`. (라이브 3언어·시드 댓글 표시 확인은 `scripts/portfolio-e2e.sh` 스택 기동 시 회귀 — E2E 스펙 확장은 후속.)
+- **잔여(후속)**: 헤드리스 통합검색 페이지(스코프 시드 확장 필요), blog/magazine 외 나머지 유형의 댓글 시드 다양화(현재 admin 단일 작성자), portfolio E2E에 댓글·게시판 스위처 단언 추가.
+
+## D-121: 헤드리스(트랙 B) 2차 보강 — 상품 후기 + 죽은 액션의 서버 flow 핸드오프
+
+- **날짜**: 2026-07-21
+- **배경**: D-120 직후 사용자가 "전부 찾았냐(아닌 것 같다)"고 재점검 요청. 10벌 프런트를 전수 재검토해(홈·상세·레이아웃) 남은 구멍을 확인:
+  1. **shop 상세에 후기(별점)가 전무** — 코어에 `shop_reviews`(D-033)가 있고 웹 `/shop/item/{id}`은 별점·후기 목록을 보여주는데, 헤드리스 `GET /api/v1/shop/products/{id}`가 **후기를 응답에 아예 담지 않아** 트랙 B 상세엔 후기 섹션 자체가 없었다(댓글과 같은 "데이터조차 없는" 갭).
+  2. **죽은 액션 버튼** — shop "장바구니 담기", jobs "지원하기"가 **비기능 `<span>`**이었다. 두 기능은 서버(트랙 A)에 실제 flow가 있다(shop `/shop/item/{id}` 장바구니, jobs `/jobs/{id}` 지원 — D-114·E2E까지 존재)인데 트랙 B가 도달하지 못했다. reserve는 이미 `bookingUrl()`로 서버 예매 flow에 핸드오프하는 패턴이 있었다.
+  3. (재확인·갭 아님) wiki 트랙 B는 `layout.tsx`에 문서 사이드바 네비가 있어 탐색 가능. reserve/studio는 3형태·리더까지 완결. realestate는 목록 지도+필터+상세 완비(상세 미니맵은 enhancement로 유보).
+- **결정** (읽기=코어 API 확장, 쓰기=서버 flow 핸드오프 — 트랙 B 읽기 전용 원칙 D-112 유지):
+  1. **상품 후기 API**(코어 확장, 스켈레톤이라 정당 — D-112 동형): `product` 핸들러가 `rating`(평균)·`review_count`·`reviews`(작성자·별점·본문·일시, 웹과 동일 쿼리)를 추가 반환(추가 전용 — 기존 `data` 소비자 무영향). `fronts/lib` `ProductDetail` 타입 확장, shop 상세에 ★평균+후기 목록(빈 상태 포함) 렌더. i18n 3언어.
+  2. **후기 시드**: `sites/shop`가 후기 0건일 때만 데모 구매자 3명(멱등 `ON CONFLICT`) + 상품별 후기 4건(램프 2·에코백 1·머그 1)을 `INSERT ... SELECT ... ON CONFLICT (product_id,user_id)`로 멱등 시드 — 실서비스의 "구매 확정 회원만" 게이트는 데모 시드에서 SQL 직접 삽입으로 우회(포트폴리오 전용). 램프는 서로 다른 구매자 2명이라 평균 별점이 의미 있게 표시.
+  3. **핸드오프**: jobs·shop `lib/api.ts`에 `siteUrl()`(=백엔드 base, reserve `bookingUrl` 패턴) 추가. jobs 상세 "지원하기" → `${siteUrl()}/jobs/{id}`, shop 상세 "장바구니 담기" → `${siteUrl()}/shop/item/{id}`. 위시(♡)·스크랩 등 서버 타깃이 없는 보조 액션은 표시로 유지.
+- **이유**: 후기는 커머스의 시그니처 요소라 "데모 껍데기가 아닌 프로덕션 수준"(D-111 §6) 기준에 필수. 서버 flow가 이미 있는 액션을 죽은 채 두는 건 명백한 미완이고, 핸드오프는 "같은 백엔드 두 얼굴"(D-111) 설계에 정확히 부합한다. 코어 변경은 읽기 전용 추가라 파생 사이트 무영향.
+- **대안**: 헤드리스에서 후기 작성까지 — 트랙 B 읽기 전용(D-112) 원칙 위반이라 표시만. 상품 옵션(사이즈/색상) 노출 — API가 옵션 주문 미지원(`options_unsupported`)이고 표시 가치 대비 범위 커 유보(백로그). realestate 상세 미니맵 — 목록 지도로 충분, enhancement로 유보.
+- **검증**: `cargo clippy -p ondol-core -p shop --all-targets -D warnings` 통과, shop·jobs 프런트 `pnpm build` ✓ Compiled + 정적 생성(Next 타입 체크 겸함 — 후기 렌더·핸드오프·i18n 정합). shop API 응답 변경은 추가 전용이라 기존 통합 테스트(목록 스코프 검증) 무영향. **잔여**: 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영은 후속(로컬 DB 필요), 나머지 유형 상세 액션 핸드오프 점검.
+
+## D-122: 프로덕션 하드닝 1차 — 보안 헤더·healthcheck·로그 회전·백업·CVE 스캔
+
+- **날짜**: 2026-07-21
+- **배경**: "운영 가능(프로덕션) 수준" 전수 점검(OPERATIONS.md 「프로덕션 준비 갭」)에서 나온 미비점을 우선순위대로 처리. 이미 갖춘 것(CI clippy/test/커버리지·GHCR 자동배포·graceful shutdown·/health·CSRF/WAF·백업 절차 문서)과 대비되는 실제 갭을 코드/설정 근거로 확정 후 착수.
+- **결정·구현** (우선순위 1·2 + 3의 저비용분):
+  - **보안 응답 헤더**: 최외곽 미들웨어 `security::security_headers`(`security/headers.rs`) — 모든 응답(WAF 차단·정적·에러 포함)에 `X-Content-Type-Options: nosniff`·`X-Frame-Options: SAMEORIGIN`·`Referrer-Policy: strict-origin-when-cross-origin` 항상, `HSTS`는 `SESSION_SECURE=1`일 때, `Content-Security-Policy`는 `SECURITY_CSP`(신규 config/env) 설정 시 그 값으로. **CSP 기본 미강제** — 결제 페이지가 외부 PG SDK(토스/포트원, D-117)를 로드하는 등 사이트별 허용 출처가 달라 강제 시 깨짐(운영자가 지정, DEPLOY.md·.env.example에 시작점 예시).
+  - **컨테이너 운영**: compose.prod app에 `/health`(curl) healthcheck + `mem_limit`(APP_MEM_LIMIT) + 도커 json 로그 회전(`max-size=10m`/`max-file=5`, postgres도). 런타임 이미지(slim)에 curl 미포함이라 Dockerfile에 `curl` 추가.
+  - **백업 자동화**: `scripts/backup.sh`(컨테이너 `pg_dump` gzip + uploads tar + `KEEP_DAYS` 보존, DATABASE_URL 폴백) + OPERATIONS.md에 cron 등록 안내. (오프사이트 사본은 운영자 몫으로 명시.)
+  - **의존성 CVE 스캔**: CI에 `audit` 잡(`rustsec/audit-check`, RUSTSEC) 추가 — 공급망 게이트.
+  - **APP_SECRET 경고**: 기동 시 미설정이면 `tracing::warn`(HTTPS 환경이면 강한 경고). **기동을 막지는 않음** — AI/PG 키 암호화를 안 쓰는 배포 호환 유지.
+- **정정(오판정)**: 점검 초안의 "로그인 계정 잠금 없음"은 오류 — `LoginThrottle`이 `ip|username` 키로 실패 누적 잠금을 이미 수행(`user.rs`·`social.rs`). "LOG_DIR 파일 로그 무한 증가"도 오류 — `LOG_KEEP`(기본 14) 회전 있음. 두 문서 항목을 사실로 수정.
+- **이유**: 우선순위 1(로그 회전·healthcheck·백업)은 장기 무인 운영의 최소 안전선(디스크·자가회복·데이터 보존), 2(보안 헤더·audit)는 저비용 고효과. CSP·APP_SECRET을 강제가 아닌 설정/경고로 둔 것은 뼈대 이식성(D-026)과 기존 배포 호환 때문.
+- **대안**: nginx `add_header`로만 보안 헤더 — 정적은 nginx가 직접 서빙하지만 동적 응답은 앱이 확실히 부착하도록 앱 미들웨어 채택(nginx 이중화는 DEPLOY.md에 권장으로). APP_SECRET 미설정 시 기동 실패 — 기존 배포(키 미사용)를 깨서 경고로. `cargo deny`(라이선스/중복까지) — 우선 `audit`(CVE)만, deny는 후속.
+- **검증**: `cargo clippy -p ondol-core --all-targets -D warnings` 통과(미들웨어·config 신규 필드·run 경고 컴파일), `docker compose -f docker-compose.prod.yml config` 유효, `bash -n scripts/backup.sh` 통과. Config 리터럴 2곳(`security/mod.rs`·`tests/common`)에 `security_csp` 반영. **라이프사이클 동기화(D-039)**: 미들웨어 계층 추가 → ARCHITECTURE.md 요청 흐름·LIFECYCLE.html(최외곽 레이어 + 최종 갱신일) 갱신.
+- **남은 것 (우선순위 3, 문서 백로그)**: `/metrics`(Prometheus) + 에러 알림(Sentry류), 파생 포트폴리오 20벌 프로덕션 배포 경로(Dockerfile/prod compose), (선택) `cargo deny`.
+
+## D-123: 관측성 — Prometheus `/metrics` 엔드포인트 (프로덕션 하드닝 2차)
+
+- **날짜**: 2026-07-21
+- **배경**: D-122 후속(우선순위 3). 지금까지 관측은 tracing 로그 + SLOW 경고(D-074)뿐이라 "숫자로 된 현황판"(요청량·지연·에러율)이 없었다. 사용자 결정: **메트릭은 진행**, 파생 20벌 프로덕션 배포(Dockerfile/compose)는 **미진행**(실운영 대상 아님 — 이미 승격 시 배포 가능한 수준, DERIVED-SITES.md).
+- **결정·구현**:
+  - **프로세스 전역 recorder**: `metrics` + `metrics-exporter-prometheus`(default-features off = 내장 HTTP 리스너 제외, recorder+render만). `observability::init()`가 기동 시 1회 설치(`OnceLock`, best-effort — 실패는 경고 후 무시). AppState 무변경(전역 핸들).
+  - **기록**: 기존 `request_timing` 미들웨어가 요청마다 `http_requests_total{method,path,status}`(카운터) + `http_request_duration_seconds{method,path}`(히스토그램) 기록. **라벨 카디널리티**는 `observability::normalize_path`로 제한 — 숫자/긴 16진 세그먼트를 `:id`로(`/post/123`→`/post/:id`). 매치된 라우트 템플릿 대신 정규화를 쓴 이유: 계측이 최외곽 계열이라 `MatchedPath`가 아직 없음.
+  - **노출**: `GET /metrics` — **`METRICS_ENABLED=1`일 때만**(기본 404, 안전 기본값). 내부 지표라 켜면 프록시에서 모니터링 호스트만 접근 제한 권장(admin_ips 정신). Prometheus/Grafana·에러 알림은 운영자가 띄우는 외부 도구(문서 안내).
+  - **가드 면제**: `/metrics`를 `/health`와 동일하게 WAF `is_exempt`·ip_guard·visitor_track·detect_lang에서 제외(스크레이프를 방문/차단/언어감지 대상에서 뺌).
+- **이유**: 큐/워커/재시도처럼 이미 있는 계측 지점(request_timing)에 recorder 하나 얹는 최소 변화. 옵트인 + 정규화로 "기본 안전·저카디널리티"를 확보. 새 의존성 2개는 하드닝 가치 대비 수용.
+- **대안**: 내장 HTTP 리스너로 별도 포트 노출 — axum 라우트 재사용이 배포/방화벽 단순, default-features off로 hyper 중복 회피. MatchedPath 라벨 — 최외곽 계층에서 미가용이라 정규화. 항상 노출 — 내부 지표 유출 방지 위해 옵트인.
+- **2번(파생 프로덕션 배포)은 의식적 미진행**: 파생 20벌은 포트폴리오(데모)이며 실운영 대상이 아님. 프로덕션 승격 절차(저장소 분리·Dockerfile·데모 자격 교체)는 [DERIVED-SITES.md](DERIVED-SITES.md)에 문서화돼 "필요 시 운영 가능"한 상태 — 지금 배포 자산을 만들 필요 없음(백로그에서 제외).
+- **검증**: `cargo clippy -p ondol-core --all-targets -D warnings` + `cargo build --workspace` 통과. 단위 `observability::normalize_path`(숫자/16진/slug/루트). Config 리터럴 2곳에 `metrics_enabled` 반영. (라이브 스크레이프 확인은 `METRICS_ENABLED=1` 기동 후 `GET /metrics` — 미들웨어 계층 추가는 없어 LIFECYCLE 미변경, ARCHITECTURE에 엔드포인트만 명기.)
 
 ## 미해결 과제 (결정 대기)
 

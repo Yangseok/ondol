@@ -33,6 +33,12 @@ pub struct Config {
     pub db_max_connections: u32,
     /// 프록시에서 HTTPS 종단 시 1로 설정 — 세션 쿠키에 Secure 속성을 붙인다
     pub session_secure: bool,
+    /// Content-Security-Policy 헤더 값 (.env SECURITY_CSP) — 설정 시 그대로 모든 응답에 부착.
+    /// 미설정(기본)이면 CSP 미전송 — 사이트마다 허용 출처(결제 PG SDK 등)가 달라 강제하지 않는다.
+    pub security_csp: Option<String>,
+    /// `/metrics`(Prometheus) 노출 여부 (.env METRICS_ENABLED, 기본 false) — 안전 기본값.
+    /// 내부 지표 노출이므로 켜면 프록시에서 모니터링 호스트만 접근하도록 제한 권장(D-123).
+    pub metrics_enabled: bool,
     /// 코어 템플릿 디렉터리 (D-031, 기본 "templates")
     pub template_dir: String,
     /// 사이트 템플릿 오버레이 디렉터리 (D-031) — 설정 시 같은 이름의 코어 템플릿을 덮어쓴다
@@ -102,6 +108,12 @@ impl Config {
                 .collect(),
             db_max_connections: env_or("DB_MAX_CONNECTIONS", "10").parse().unwrap_or(10),
             session_secure: matches!(env_or("SESSION_SECURE", "0").as_str(), "1" | "true"),
+            security_csp: {
+                let v = env_or("SECURITY_CSP", "");
+                let v = v.trim();
+                if v.is_empty() { None } else { Some(v.to_string()) }
+            },
+            metrics_enabled: matches!(env_or("METRICS_ENABLED", "0").as_str(), "1" | "true"),
             template_dir: env_or("TEMPLATE_DIR", "templates"),
             site_template_dir: std::env::var("SITE_TEMPLATE_DIR")
                 .ok()

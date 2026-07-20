@@ -48,7 +48,7 @@ pub async fn visitor_track(
 ) -> axum::response::Response {
     let path = request.uri().path();
     let is_page = request.method() == axum::http::Method::GET
-        && !["/static", "/uploads", "/health", "/favicon", "/rss", "/sitemap"]
+        && !["/static", "/uploads", "/health", "/metrics", "/favicon", "/rss", "/sitemap"]
             .iter()
             .any(|p| path.starts_with(p));
     if is_page {
@@ -69,7 +69,7 @@ pub async fn detect_lang(
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let path = request.uri().path();
-    let skip = ["/static", "/uploads", "/health", "/favicon", "/lang/", "/api/"]
+    let skip = ["/static", "/uploads", "/health", "/metrics", "/favicon", "/lang/", "/api/"]
         .iter()
         .any(|p| path.starts_with(p));
     if !skip
@@ -171,6 +171,26 @@ pub async fn health(
     match sqlx::query("SELECT 1").execute(&state.pool).await {
         Ok(_) => (axum::http::StatusCode::OK, "ok").into_response(),
         Err(_) => (axum::http::StatusCode::SERVICE_UNAVAILABLE, "db unavailable").into_response(),
+    }
+}
+
+/// `GET /metrics` (D-123) — Prometheus 텍스트 지표. `METRICS_ENABLED=1`일 때만 노출(기본 404).
+/// 내부 지표라 켤 때는 프록시에서 모니터링 호스트만 접근하도록 제한 권장.
+pub async fn metrics(
+    axum::extract::State(state): axum::extract::State<AppState>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !state.config.metrics_enabled {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    match crate::observability::render() {
+        Some(body) => (
+            axum::http::StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "text/plain; version=0.0.4")],
+            body,
+        )
+            .into_response(),
+        None => axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 

@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>Ondol 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-14(집필 워커에 목차 생성 잡 추가 D-109) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-21(최외곽 보안 헤더 미들웨어 추가 D-122) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -107,7 +107,8 @@
     <p class="note" style="margin-top:0">미들웨어 계층 — 요청은 <b>바깥→안</b>으로 통과한다 (axum: 나중에 <code>.layer()</code>한 것이 바깥).</p>
     <div class="onion">
       <div class="nest l5">
-        <div class="layer sec"><span class="lt">waf_guard</span><span class="ld">최외곽 봇/스캐너 차단 · 허니팟 경로 · 악성 UA · 레이트리밋(429) · 차단 로그 (D-040, 모델 B)</span></div>
+        <div class="layer sec"><span class="lt">security_headers</span><span class="ld">최외곽 · 모든 응답에 보안 헤더(nosniff · X-Frame-Options · Referrer-Policy · HTTPS 시 HSTS · <code>SECURITY_CSP</code> 시 CSP) (D-122)</span></div>
+        <div class="layer sec"><span class="lt">waf_guard</span><span class="ld">봇/스캐너 차단 · 허니팟 경로 · 악성 UA · 레이트리밋(429) · 차단 로그 (D-040, 모델 B)</span></div>
         <div class="nest l1" style="margin-top:8px">
         <div class="layer sec"><span class="lt">ip_guard</span><span class="ld">IP/CIDR 차단 · <code>/admin</code> IP 제한 · <code>/health</code> 통과 · XFF 위조 방지 (D-021/D-025)</span></div>
         <div class="nest l2" style="margin-top:8px">

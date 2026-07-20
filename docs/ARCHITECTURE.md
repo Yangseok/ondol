@@ -26,7 +26,8 @@
 | 프런트 상호작용 | htmx 아일랜드(로컬 vendor) | SSR 유지, 목록 검색·페이지 부분 갱신 (D-076) |
 | 세션 | tower-sessions + PostgresStore | 재시작에도 유지, 자동 로그인 30일 (D-017) |
 | CSRF | src/security/csrf.rs 미들웨어 (D-085 분해) | 전체 POST 검사 (D-016) |
-| WAF | src/security/waf.rs `waf_guard` (최외곽, 규칙은 D-085 캐시) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
+| 보안 헤더 | src/security/headers.rs `security_headers` (최외곽) | 모든 응답에 nosniff·X-Frame-Options·Referrer-Policy, HTTPS 시 HSTS, `SECURITY_CSP` 설정 시 CSP (D-122) |
+| WAF | src/security/waf.rs `waf_guard` (보안헤더 안쪽, 규칙은 D-085 캐시) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
 | SEO | base.html 중앙 렌더 + seo.rs + 핸들러 og_*/jsonld | OG/Twitter/canonical 전 페이지 자동 + Article/Product/WebSite/Breadcrumb JSON-LD + robots/sitemap + 사적페이지 noindex + 검색엔진 인증 (D-041/D-042) |
 | GEO | domain/geo.rs(카탈로그·정책·분류 순수) + `/admin/geo` + feed.rs | AI 크롤러 차단 정책 → robots.txt + `/llms.txt` + WAF 강제 연동 + sameAs/FAQPage/TL;DR/`/post/{id}.md` + 접속자 AI 세그먼트·GEO 점검기 (D-110) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
@@ -36,6 +37,7 @@
 
 ```
 브라우저 → Axum Router (build_app) — 미들웨어 바깥→안:
+  → security_headers 보안 응답 헤더 부착 (최외곽, 모든 응답: nosniff·X-Frame-Options·Referrer-Policy·HSTS·CSP, D-122)
   → waf_guard      봇/스캐너 차단 (허니팟·UA·레이트리밋, D-040)
   → ip_guard       IP/CIDR 차단·관리자 IP 제한 (D-021/D-025)
   → DefaultBodyLimit
@@ -229,6 +231,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
 - **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard·waf_guard에 적용
 - **WAF (D-040)**: `waf_guard` 최외곽 미들웨어 — 허니팟 경로·악성 UA·IP 레이트리밋(인메모리, 단일 서버 전제)으로 봇/스캐너 차단, fail-open. 외부 WAF가 있으면 `TRUSTED_PROXIES`로 협력(모델 A)
+- **`GET /metrics`** (D-123): Prometheus 지표(요청량/지연/에러율) — `METRICS_ENABLED=1` 옵트인(기본 404), 가드 면제. `observability` 모듈(전역 recorder) + `request_timing`이 기록
 - **`GET /health`**: DB ping 포함 LB 헬스체크, ip_guard 면제. **graceful shutdown**: SIGINT/SIGTERM
 - **운영 수칙**: 인스턴스 수 × `DB_MAX_CONNECTIONS` ≤ PG max_connections, HTTPS 종단 시 `SESSION_SECURE=1`
 

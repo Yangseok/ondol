@@ -33,6 +33,7 @@ pub mod i18n;
 pub mod infrastructure;
 pub mod mail;
 pub mod media;
+pub mod observability;
 pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
@@ -353,7 +354,22 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
     // 로깅 초기화 (D-072). 가드는 프로그램 수명 동안 유지해야 종료 시 파일 버퍼가 flush됨.
     let _log_guard = init_logging();
+    // 메트릭 recorder 전역 설치 (D-123) — request_timing이 기록, /metrics가 렌더(옵트인).
+    observability::init();
     let config = config::Config::from_env();
+
+    // 프로덕션 하드닝: APP_SECRET 미설정 경고. 비어 있으면 민감정보(AI 키·PG 키) 암호화가
+    // 빈 키에서 파생돼 사실상 무방비다. HTTPS(SESSION_SECURE=1) 환경이면 더 강하게 경고.
+    if config.app_secret.trim().is_empty() {
+        if config.session_secure {
+            tracing::warn!(
+                "APP_SECRET 미설정 — 프로덕션(HTTPS)에서 저장 키 암호화가 무력화됩니다. \
+                 .env 에 강한 무작위 APP_SECRET 을 지정하세요."
+            );
+        } else {
+            tracing::warn!("APP_SECRET 미설정 — 저장 키 암호화 비활성(로컬/개발 외에는 지정 권장).");
+        }
+    }
 
     // 풀 크기 설정화 (D-025): 인스턴스 수 × DB_MAX_CONNECTIONS ≤ PG max_connections 가 되도록 운영
     let mut connect_opts = sea_orm::ConnectOptions::new(&config.database_url);
@@ -513,8 +529,11 @@ async fn request_timing(
     let path = req.uri().path().to_string();
     let start = std::time::Instant::now();
     let resp = next.run(req).await;
-    let ms = start.elapsed().as_millis();
+    let elapsed = start.elapsed();
+    let ms = elapsed.as_millis();
     let status = resp.status().as_u16();
+    // Prometheus 지표 (D-123) — recorder 미설치면 no-op. path는 내부에서 정규화(카디널리티 제한).
+    observability::record_request(method.as_str(), &path, status, elapsed.as_secs_f64());
     if ms >= slow_ms {
         tracing::warn!(target: "ondol_core::perf", "SLOW {method} {path} → {status} {ms}ms");
     } else {
@@ -578,8 +597,10 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // 하드 상한 = 허용 한도의 2배(드레인 창). 실제 허용치는 여전히 MAX_UPLOAD_MB(가드가 그 이상 거부).
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes() * 2))
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::ip_guard))
-        // 최외곽: 봇/스캐너 차단 (D-040, 모델 B) — nginx 뒤, 모든 요청의 첫 관문
+        // 봇/스캐너 차단 (D-040, 모델 B) — nginx 뒤, 모든 요청의 첫 관문
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::waf_guard))
+        // 최외곽: 보안 응답 헤더 — WAF 차단·정적·에러 포함 모든 응답에 부착 (프로덕션 하드닝)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), security::security_headers))
         .with_state(state);
     Ok(app)
 }
@@ -619,6 +640,7 @@ fn core_router() -> Router<AppState> {
         .route("/", get(handlers::home::index))
         // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
         .route("/health", get(handlers::health))
+        .route("/metrics", get(handlers::metrics))
         .merge(handlers::user::routes())
         .merge(handlers::message::routes())
         .merge(handlers::post::routes())

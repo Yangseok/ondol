@@ -120,6 +120,18 @@ server {
 server { listen 80; server_name board.example.com; return 301 https://$host$request_uri; }
 ```
 
+**보안 헤더**: 앱이 `nosniff`·`X-Frame-Options: SAMEORIGIN`·`Referrer-Policy`를 항상, `HSTS`를 `SESSION_SECURE=1`일 때 자동 부착한다(정적 파일은 nginx가 직접 서빙하므로 아래처럼 nginx에서도 동일하게 부착 권장). **CSP**는 사이트별 허용 출처가 달라 앱은 `SECURITY_CSP` 설정 시에만 부착한다 — 결제(토스/포트원) 등 외부 SDK를 쓰면 그 출처를 `script-src`에 포함해야 한다.
+
+```nginx
+# 위 location /static /uploads 블록과 server 블록 안에 추가(권장)
+add_header X-Content-Type-Options nosniff always;
+add_header X-Frame-Options SAMEORIGIN always;
+add_header Referrer-Policy strict-origin-when-cross-origin always;
+add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;   # HTTPS 확정 시
+# CSP는 앱 SECURITY_CSP 로 관리하거나 여기서. 시작점(결제 미사용 기준):
+# add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'" always;
+```
+
 - `alias` 경로는 `UPLOAD_DIR`/`STATIC_DIR`의 **실제 경로**와 일치해야 하며 nginx 사용자가 읽을 수 있어야 한다.
 - **업로드 자체는 여전히 앱**이 처리한다(파일 쓰기). nginx는 만들어진 파일의 GET만 서빙 → nginx와 앱이 같은 머신/마운트의 `uploads/`를 본다.
 - `TRUSTED_PROXIES=127.0.0.1`이 없으면 WAF·접속통계가 클라 IP를 전부 127.0.0.1로 본다.

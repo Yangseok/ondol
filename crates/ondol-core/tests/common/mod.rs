@@ -153,6 +153,8 @@ impl TestApp {
             trusted_proxies: vec![],
             db_max_connections: 5,
             session_secure: false,
+            security_csp: None,
+            metrics_enabled: false,
             template_dir: format!("{root}/templates"),
             site_template_dir: None,
             static_dir: format!("{root}/static"),

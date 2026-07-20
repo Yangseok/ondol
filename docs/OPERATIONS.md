@@ -93,15 +93,22 @@ APP_IMAGE=ghcr.io/yangseok/ondol:<이전_sha> docker compose -f docker-compose.p
 
 ## 백업 (정기, 필수)
 
+**권장: 스크립트 + cron** (`scripts/backup.sh` — DB gzip 덤프 + uploads tar + 보존 정리):
+
+```bash
+# 매일 03:30 (KEEP_DAYS·BACKUP_DIR·UPLOADS_DIR 은 환경변수로 조정)
+30 3 * * *  cd /opt/ondol && KEEP_DAYS=14 BACKUP_DIR=/data/ondol/backups ./scripts/backup.sh >> /var/log/ondol-backup.log 2>&1
+```
+
+수동/1회는 아래처럼도 가능:
+
 ```bash
 mkdir -p /work/backups
 docker compose -f docker-compose.prod.yml exec -T postgres \
   pg_dump -U ondol ondol | gzip > /work/backups/ondol-$(date +%F).sql.gz
 ```
-- `uploads/`(설정한 위치)도 함께 백업(rsync/스냅샷).
-- cron으로 하루 1회 권장.
-- **보관 주기**: 일간 7개 + 주간 4개 정도를 남기고 정리(`find /work/backups -name '*.sql.gz' -mtime +7 -delete` 변형). 디스크가 허락하면 더 길게.
-- **오프사이트 사본**: 서버 디스크 장애가 백업까지 지우는 걸 막으려면 다른 호스트/오브젝트 스토리지로 1벌 복사(rclone/rsync cron).
+- `scripts/backup.sh`는 `uploads/`도 함께 tar 하고 `KEEP_DAYS` 초과분을 정리한다.
+- **오프사이트 사본**: 서버 디스크 장애가 백업까지 지우는 걸 막으려면 다른 호스트/오브젝트 스토리지로 1벌 복사(rclone/rsync cron) — 스크립트 밖 운영자 몫.
 
 ## 복원 (백업은 복원해 봐야 백업이다)
 
@@ -133,3 +140,58 @@ grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c |
 - **바꿨는데 반영 안 됨**: 이미지 빌드(Actions 초록불)까지 끝났는지 확인 → 서버에서 `pull` 다시. `docker compose images`로 실제 실행 중 이미지 태그 확인.
 - **권한 오류(uploads/logs)**: 호스트 디렉터리를 앱 컨테이너 uid(10001)가 쓸 수 있어야 함 → `sudo chown -R 10001:10001 <업로드·로그 경로>`.
 - **방문자 IP가 전부 nginx IP로 기록**: `.env`의 `TRUSTED_PROXIES`에 nginx 호스트/도커 게이트웨이 대역 지정(WAF·통계 정확도).
+
+## 프로덕션 준비 갭 (운영 강화 백로그) — 2026-07-21 전수 점검
+
+> "운영 가능(프로덕션) 수준" 잣대로 배포·보안·관측성·신뢰성을 코드/설정 근거로 전수 점검한 결과.
+> **이미 갖춘 것**(아래 §참고)과 대비되는 **미비점**을 유형화한다. `[ ]`=미처리 백로그.
+> 핵심 액션은 ROADMAP 「잔여 백로그 (single source)」의 "프로덕션 하드닝" 블록에도 연결.
+
+### A. 보안 하드닝
+- [x] **보안 응답 헤더** (2026-07-21 처리) — 앱 최외곽 미들웨어 `security_headers`가 모든 응답에
+  `X-Content-Type-Options: nosniff`·`X-Frame-Options: SAMEORIGIN`·`Referrer-Policy`를 부착,
+  `Strict-Transport-Security(HSTS)`는 `SESSION_SECURE=1`일 때, `Content-Security-Policy`는 `SECURITY_CSP`
+  설정 시 그 값으로 부착(결제 PG SDK 등 사이트별 허용 출처가 달라 기본 미강제 — DEPLOY.md에 권장 CSP).
+- [x] **로그인 계정 잠금** — 이미 존재(오판정 정정): `LoginThrottle`이 `ip|username` 키로 실패 누적 시
+  일시 잠금(`user.rs`·`social.rs` 로그인 경로), WAF IP 레이트리밋(D-040) + bcrypt 블로킹 격리(D-062)와 다층.
+- [x] **`APP_SECRET` 미설정 경고** (2026-07-21 처리) — 기동 시 미설정이면 `tracing::warn`(HTTPS 환경이면 강한 경고).
+  기존 배포 호환을 위해 기동을 막지는 않음(AI/PG 키를 안 쓰면 무해). 승격 체크리스트에 "강한 무작위 APP_SECRET 설정" 포함.
+- [x] **의존성 CVE 스캔** (2026-07-21 처리) — CI에 `audit` 잡(`rustsec/audit-check`, RUSTSEC) 추가.
+  첫 실행에서 기존 advisory가 뜨면 트리아지(수정 또는 `audit.toml` ignore + 사유) — clippy/test/커버리지 게이트와 병렬.
+
+### B. 관측성(Observability)
+- [ ] **메트릭 엔드포인트 없음** — `/health`(D-025)만 있고 `/metrics`(Prometheus) 없음 → 수치 기반 모니터링·알림 불가,
+  현재는 tracing 로그(D-072)뿐. (SLOW 요청 로그 D-074는 있음.)
+- [ ] **에러 추적/알림(Sentry류) 없음** — 장애 자동 통지 경로 부재(로그 수동 확인 의존).
+- [x] **로그 로테이션** (2026-07-21 처리) — 도커 컨테이너 json 로그에 `logging.max-size=10m`/`max-file=5`를
+  compose.prod의 app·postgres에 지정. (앱 파일 로그 `LOG_DIR`은 원래부터 `LOG_KEEP`(기본 14)로 회전됨 — 갭 아니었음.)
+
+### C. 신뢰성/배포
+- [x] **앱 컨테이너 healthcheck** (2026-07-21 처리) — compose.prod app 에 `/health`(curl) healthcheck 추가.
+  런타임 이미지(slim)에 curl 미포함이라 Dockerfile에 `curl` 설치.
+- [x] **컨테이너 리소스 제한** (2026-07-21 처리) — app 에 `mem_limit: ${APP_MEM_LIMIT:-1g}` (서버 사양 맞춤 조정).
+- [x] **백업 자동화** (2026-07-21 처리) — `scripts/backup.sh`(DB gzip 덤프 + uploads tar + `KEEP_DAYS` 보존) 추가.
+  cron 등록은 아래 §백업 참고. (오프사이트 사본은 여전히 운영자 몫 — rsync/S3 동기 권장.)
+
+### D. 파생 포트폴리오(20벌) 운영화
+- [ ] **파생 사이트 프로덕션 배포 경로 미정의** — `sites/*`·`fronts/*`에 Dockerfile·prod compose 없음(데모는
+  `scripts/catalog.sh` + `next dev`). 승격 절차는 DERIVED-SITES.md에 문서화됐으나, 각 유형의 프로덕션 빌드/배포는 미구성.
+- 트랙 B(헤드리스) 자체 구조 갭(동적 SEO 메타·페이지네이션·404/에러 바운더리·검색)은 [DERIVED-CATALOG.md §11](DERIVED-CATALOG.md) 참조.
+
+### 참고 — 이미 갖춘 것 (갭 아님)
+- **CI 게이트**: clippy `-D warnings` + `cargo test` + 커버리지 70% + E2E 빌드 (D-077/D-089).
+- **배포**: Dockerfile + GHCR 이미지 + SSH/Watchtower 자동배포 + `:sha` 태그 롤백 (D-077).
+- **런타임**: graceful shutdown·`/health`·DB 풀 크기 설정·다중 인스턴스 advisory lock (D-025), 구조화 로깅(D-072).
+- **보안 기본**: CSRF(D-016)·인프로세스 WAF(D-040)·IP/CIDR 가드·세션 보안 쿠키(`SESSION_SECURE`)·관리자 IP 제한·초기 비밀번호 랜덤화(D-027).
+- **데이터**: 마이그레이션 러너(D-073)·백업/복원 절차 문서(위)·HTTPS 종단 nginx(DEPLOY.md).
+
+### 진행 현황 (2026-07-21)
+- **우선순위 1 (무인 운영 안전선) 완료**: 도커 로그 회전 · 앱 healthcheck + mem_limit · 백업 스크립트(`scripts/backup.sh`).
+- **우선순위 2 (저비용 하드닝) 완료**: 보안 응답 헤더(미들웨어) · CI `cargo audit` 게이트 · APP_SECRET 경고.
+- **정정**: 로그인 계정 잠금은 원래부터 존재(`LoginThrottle`) — 갭 아님.
+- **우선순위 3 진행**:
+  - [x] **메트릭 엔드포인트(`/metrics`, Prometheus)** (D-123) — `METRICS_ENABLED=1` 옵트인, 요청량/지연/에러율.
+    Grafana 대시보드·에러 알림(Sentry류)은 운영자가 붙이는 외부 도구.
+  - **파생 포트폴리오 프로덕션 배포 — 의도적 미진행**: 데모(포트폴리오)라 실운영 대상 아님. 승격 시
+    배포 절차는 DERIVED-SITES.md에 있어 "필요 시 운영 가능" 상태 → 지금 Dockerfile/compose를 만들지 않음.
+  - [ ] (선택) `cargo deny`(라이선스/중복 의존성), nginx `add_header` 이중화(앱이 이미 부착).

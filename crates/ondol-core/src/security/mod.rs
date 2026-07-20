@@ -7,6 +7,7 @@
 
 mod captcha;
 mod csrf;
+mod headers;
 mod ip;
 mod rules;
 mod throttle;
@@ -14,6 +15,7 @@ mod waf;
 
 pub use captcha::*;
 pub use csrf::*;
+pub use headers::*;
 pub use ip::*;
 pub use rules::*;
 pub use throttle::*;
@@ -80,6 +82,8 @@ mod tests {
             trusted_proxies,
             db_max_connections: 10,
             session_secure: false,
+            security_csp: None,
+            metrics_enabled: false,
             template_dir: String::new(),
             site_template_dir: None,
             static_dir: String::new(),

@@ -47,6 +47,16 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+  # 의존성 취약점 스캔 (프로덕션 하드닝): RustSec Advisory DB 대비 알려진 CVE 검출.
+  # 공급망 방어 — 새 CVE 공개 시 PR/푸시에서 드러난다. (advisory 갱신 지연 대비 스케줄 실행도 가능.)
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
   # 커버리지 하한 (D-103): 라인 커버리지가 하한 아래로 내려가면 실패 — 테스트 없는 코드
   # 증식을 막는 래칫. 실측(2026-07-11) 74.1% 기준, 환경 편차 여유를 두고 70%.
   # 커버리지가 안정적으로 오르면 하한도 따라 올린다.

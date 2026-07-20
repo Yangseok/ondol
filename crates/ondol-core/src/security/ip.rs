@@ -36,8 +36,9 @@ pub async fn ip_guard(
     request: Request,
     next: Next,
 ) -> Response {
-    // LB 헬스체크는 차단 목록과 무관하게 항상 응답해야 한다
-    if request.uri().path() == "/health" {
+    // LB 헬스체크·모니터링 스크레이프는 차단 목록과 무관하게 항상 응답해야 한다
+    let p = request.uri().path();
+    if p == "/health" || p == "/metrics" {
         return next.run(request).await;
     }
     let ip = client_ip(&state.config, addr.ip(), request.headers()).to_string();
