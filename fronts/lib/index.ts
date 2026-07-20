@@ -119,6 +119,10 @@ export interface ProductDetail {
     content: string;
     image: string;
   };
+  // 구매 후기 (D-121) — 별점 요약 + 목록
+  rating: number | null;
+  review_count: number;
+  reviews: { id: number; author: string; rating: number; content: string; created_at: string }[];
 }
 
 // 예약·예매 (D-112/D-113)

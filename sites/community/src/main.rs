@@ -182,8 +182,9 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                     455,
                 ),
             ];
+            let mut first_post_id: Option<i64> = None;
             for (title, content, category, likes, hit) in demo {
-                posts::ActiveModel {
+                let m = posts::ActiveModel {
                     board_id: Set(board.id),
                     user_id: Set(admin_id),
                     guest_name: Set(String::new()),
@@ -199,6 +200,25 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                 }
                 .insert(db)
                 .await?;
+                if first_post_id.is_none() {
+                    first_post_id = Some(m.id);
+                }
+            }
+
+            // 데모 댓글 (D-120) — 헤드리스 상세(fronts/community)의 댓글 섹션 시연용.
+            // 첫 시드에서만(posts 시드와 동일 가드) admin 작성으로 멱등 삽입.
+            if let (Some(uid), Some(pid)) = (admin_id, first_post_id) {
+                for body in [
+                    "시안 깔끔하네요! 여백을 조금만 더 주면 완벽할 듯요.",
+                    "헤드리스라 반응이 빠르네요 👍 댓글도 잘 붙습니다.",
+                ] {
+                    db.execute(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3)",
+                        [pid.into(), uid.into(), body.into()],
+                    ))
+                    .await?;
+                }
             }
         }
     }

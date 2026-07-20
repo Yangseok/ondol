@@ -319,10 +319,34 @@ pub async fn product(
     .fetch_optional(&state.pool)
     .await
     .map_err(db_500)?;
-    match row {
-        Some(p) => Ok(Json(json!({ "data": p })).into_response()),
-        None => Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found.")),
-    }
+    let Some(p) = row else {
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."));
+    };
+    // 구매 후기 (D-033) — 헤드리스 상세용 별점 요약 + 목록 (웹 /shop/item/{id} 과 동일 쿼리, D-120/D-121)
+    #[derive(Serialize, sqlx::FromRow)]
+    struct Review { id: i64, author: String, rating: i64, content: String, created_at: DateTime<Utc> }
+    let reviews = sqlx::query_as::<_, Review>(
+        "SELECT r.id, u.nickname AS author, r.rating, r.content, r.created_at
+         FROM shop_reviews r JOIN users u ON u.id = r.user_id
+         WHERE r.product_id = $1 ORDER BY r.id DESC LIMIT 30",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let rating: Option<f64> =
+        sqlx::query_scalar("SELECT AVG(rating)::FLOAT8 FROM shop_reviews WHERE product_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(db_500)?;
+    Ok(Json(json!({
+        "data": p,
+        "rating": rating,
+        "review_count": reviews.len(),
+        "reviews": reviews,
+    }))
+    .into_response())
 }
 
 pub async fn search(

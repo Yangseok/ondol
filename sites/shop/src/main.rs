@@ -17,6 +17,7 @@ impl SiteHooks for ShopSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_shop(db).await?;
+        seed_reviews(db).await?;
         seed_headless_client(db).await
     }
 }
@@ -93,6 +94,56 @@ async fn seed_shop(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
 
+    Ok(())
+}
+
+/// 데모 구매 후기 (D-121) — 헤드리스 상세(fronts/shop)의 후기 섹션 시연용.
+/// 후기가 하나도 없을 때만(멱등) 데모 구매자 3명 + 상품별 후기를 시드한다.
+/// (실서비스는 구매 확정 회원만 작성하지만, 데모 시드는 SQL로 직접 넣는다 — 포트폴리오 전용.)
+async fn seed_reviews(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let has = db
+        .query_one(Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT 1 FROM shop_reviews LIMIT 1".to_string(),
+        ))
+        .await?
+        .is_some();
+    if has {
+        return Ok(());
+    }
+    // 데모 구매자 (username 로 멱등). 비밀번호는 데모용(실서비스 승격 시 제거/교체).
+    let pw = ondol_core::bcrypt::hash("demo1234", ondol_core::bcrypt::DEFAULT_COST)?;
+    for (username, nickname) in [
+        ("buyer_soyeon", "소연"),
+        ("buyer_minjun", "민준"),
+        ("buyer_hana", "하나"),
+    ] {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO users(username, password_hash, nickname, email, is_admin)
+             VALUES($1,$2,$3,'',FALSE) ON CONFLICT (username) DO NOTHING",
+            [username.into(), pw.clone().into(), nickname.into()],
+        ))
+        .await?;
+    }
+    // (상품명, 구매자, 별점, 후기) — 상품×구매자 UNIQUE 이므로 한 구매자는 상품당 1건.
+    let reviews = [
+        ("미니멀 데스크 램프", "buyer_soyeon", 5_i64, "밝기 조절이 은은하고 좋아요. 책상이 아늑해졌어요."),
+        ("미니멀 데스크 램프", "buyer_minjun", 4, "디자인은 만족스러워요. 케이블이 조금 짧은 게 아쉽네요."),
+        ("리넨 에코백", "buyer_hana", 5, "생각보다 튼튼하고 가벼워서 매일 들고 다녀요."),
+        ("세라믹 머그", "buyer_soyeon", 5, "곡선이 손에 붙고 유약 색이 예뻐요. 재구매 의사 있습니다."),
+    ];
+    for (product, username, rating, content) in reviews {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO shop_reviews(product_id, user_id, rating, content)
+             SELECT p.id, u.id, $3, $4 FROM shop_products p, users u
+             WHERE p.name = $1 AND u.username = $2
+             ON CONFLICT (product_id, user_id) DO NOTHING",
+            [product.into(), username.into(), rating.into(), content.into()],
+        ))
+        .await?;
+    }
     Ok(())
 }
 

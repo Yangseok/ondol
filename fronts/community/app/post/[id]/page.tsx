@@ -10,8 +10,11 @@ export default async function PostPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   let d;
+  let comments: { id: number; author?: string; content: string; created_at: string }[] = [];
   try {
-    d = (await getPost(params.id)).data;
+    const res = await getPost(params.id);
+    d = res.data;
+    comments = res.comments ?? [];
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -48,6 +51,29 @@ export default async function PostPage({ params }: { params: { id: string } }) {
           {tr("to_list")}
         </a>
       </div>
+
+      {/* 댓글 (D-120) — 코어 /api/v1/posts/{id} 응답의 comments 를 렌더 */}
+      <section className="mt-6 border-t border-line pt-4">
+        <h2 className="mb-3 text-sm font-extrabold text-ink">
+          {tr("comments")} <span className="text-muted">{comments.length}</span>
+        </h2>
+        {comments.length === 0 ? (
+          <p className="text-sm text-muted">{tr("no_comments")}</p>
+        ) : (
+          <ul className="flex flex-col gap-2.5">
+            {comments.map((c) => (
+              <li key={c.id} className="rounded-lg border border-line px-3 py-2.5">
+                <div className="mb-1 flex items-center gap-2 text-[11px] text-muted">
+                  <span className="font-semibold text-ink/80">{c.author ?? "Guest"}</span>
+                  <span>·</span>
+                  <span>{new Date(c.created_at).toLocaleDateString(lang)}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-[13px] leading-6 text-ink/90">{c.content}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </Card>
   );
 }

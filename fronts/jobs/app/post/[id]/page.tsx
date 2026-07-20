@@ -1,5 +1,5 @@
 import { Badge, Card } from "@ondol/front-ui";
-import { getPost } from "@/lib/api";
+import { getPost, siteUrl } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -44,9 +44,13 @@ export default async function JobPage({ params }: { params: { id: string } }) {
           {rest.join("\n").trim()}
         </div>
         <div className="flex items-center gap-2 border-t border-line pt-5">
-          <span className="rounded-xl bg-primary px-7 py-3 text-[15px] font-bold text-white">
+          {/* 지원(쓰기)은 서버 flow(/jobs/{id})로 핸드오프 — D-121 */}
+          <a
+            href={`${siteUrl()}/jobs/${params.id}`}
+            className="rounded-xl bg-primary px-7 py-3 text-[15px] font-bold text-white hover:bg-primary-dark"
+          >
             {tr.apply}
-          </span>
+          </a>
           <span className="rounded-xl border border-line px-5 py-3 text-[15px] text-muted">
             {tr.scrap}
           </span>

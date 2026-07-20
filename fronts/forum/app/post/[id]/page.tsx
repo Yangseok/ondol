@@ -10,8 +10,11 @@ export default async function PostPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   let d;
+  let comments: { id: number; author?: string; content: string; created_at: string }[] = [];
   try {
-    d = (await getPost(params.id)).data;
+    const res = await getPost(params.id);
+    d = res.data;
+    comments = res.comments ?? [];
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -49,6 +52,32 @@ export default async function PostPage({ params }: { params: { id: string } }) {
           {tr.to_list}
         </a>
       </div>
+
+      {/* 답변(댓글) (D-120) — Q&A 포럼: comments = 답변 */}
+      <section className="mt-6 border-t border-line pt-4">
+        <h2 className="mb-3 text-sm font-extrabold text-ink">
+          {tr.answers} <span className="text-muted">{comments.length}</span>
+        </h2>
+        {comments.length === 0 ? (
+          <p className="text-sm text-muted">{tr.no_answers}</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {comments.map((c) => (
+              <li key={c.id} className="rounded-xl border border-line p-3.5">
+                <div className="mb-1.5 flex items-center gap-2 text-[11px] text-muted">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-primary-soft text-[10px] font-extrabold text-primary-dark">
+                    {(c.author ?? "G").slice(0, 1)}
+                  </span>
+                  <span className="font-semibold text-ink/80">{c.author ?? "Guest"}</span>
+                  <span>·</span>
+                  <span>{new Date(c.created_at).toLocaleDateString(lang)}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-ink/90">{c.content}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </Card>
   );
 }

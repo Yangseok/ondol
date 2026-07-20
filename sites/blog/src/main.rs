@@ -131,8 +131,9 @@ async fn seed_blog(db: &DatabaseConnection) -> anyhow::Result<()> {
                     760,
                 ),
             ];
+            let mut first_post_id: Option<i64> = None;
             for (title, summary, content, category, hit) in demo {
-                posts::ActiveModel {
+                let m = posts::ActiveModel {
                     board_id: Set(board.id),
                     user_id: Set(admin_id),
                     guest_name: Set(String::new()),
@@ -147,6 +148,24 @@ async fn seed_blog(db: &DatabaseConnection) -> anyhow::Result<()> {
                 }
                 .insert(db)
                 .await?;
+                if first_post_id.is_none() {
+                    first_post_id = Some(m.id);
+                }
+            }
+
+            // 데모 댓글 (D-120) — 헤드리스 상세(fronts/blog)의 댓글 섹션 시연용. admin 작성, 멱등.
+            if let (Some(uid), Some(pid)) = (admin_id, first_post_id) {
+                for body in [
+                    "잘 읽었습니다. 서버 렌더/헤드리스 선택 기준이 명확해졌어요.",
+                    "다음 편으로 캐싱 전략도 다뤄주시면 좋겠습니다 🙏",
+                ] {
+                    db.execute(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3)",
+                        [pid.into(), uid.into(), body.into()],
+                    ))
+                    .await?;
+                }
             }
         }
     }

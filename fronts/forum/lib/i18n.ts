@@ -10,6 +10,8 @@ const dict = {
     chip_all: "전체", chip_q: "질문", chip_a: "답변", chip_solved: "해결됨",
     err_load: "백엔드에서 스레드를 불러오지 못했습니다. forum 백엔드(:3002)가 기동 중인지 확인하세요.",
     detail_board: "질문·답변", hits: "조회", helpful: "▲ 도움이 됐어요", to_list: "목록으로",
+    answers: "답변", no_answers: "아직 답변이 없습니다.",
+    boards: "포럼", board_ask: "질문·답변", board_dev: "개발 토론",
     footer: "헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)",
   },
   en: {
@@ -20,6 +22,8 @@ const dict = {
     chip_all: "All", chip_q: "Question", chip_a: "Answer", chip_solved: "Solved",
     err_load: "Couldn't load threads. Make sure the forum backend (:3002) is running.",
     detail_board: "Q&A", hits: "Views", helpful: "▲ Helpful", to_list: "Back to list",
+    answers: "Answers", no_answers: "No answers yet.",
+    boards: "Forums", board_ask: "Q&A", board_dev: "Dev Talk",
     footer: "Headless (Next.js) · Track B · Ondol derived portfolio (D-111)",
   },
   ja: {
@@ -30,6 +34,8 @@ const dict = {
     chip_all: "すべて", chip_q: "質問", chip_a: "回答", chip_solved: "解決済み",
     err_load: "スレッドの読み込みに失敗しました。forumバックエンド(:3002)を確認してください。",
     detail_board: "Q&A", hits: "閲覧", helpful: "▲ 役に立った", to_list: "一覧へ",
+    answers: "回答", no_answers: "まだ回答はありません。",
+    boards: "フォーラム", board_ask: "Q&A", board_dev: "開発トーク",
     footer: "ヘッドレス(Next.js) · トラックB · Ondol派生ポートフォリオ (D-111)",
   },
 } as const;

@@ -16,4 +16,8 @@ export const getProduct = (id: string | number) => cms.getProduct(id);
 export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;
 
+// 트랙 B는 읽기 전용(D-112) — 장바구니/주문(쓰기)은 같은 백엔드의 트랙 A 서버 flow
+// (/shop/item/{id})로 핸드오프한다(reserve 의 bookingUrl 패턴, D-120/D-121).
+export const siteUrl = () => process.env.CMS_BASE_URL || "http://127.0.0.1:3006";
+
 export type { SiteData, ProductRow, ProductList, ProductDetail, MenuNode } from "@ondol/front-lib";

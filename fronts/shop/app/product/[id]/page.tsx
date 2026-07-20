@@ -1,4 +1,4 @@
-import { assetUrl, getProduct } from "@/lib/api";
+import { assetUrl, getProduct, siteUrl } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
@@ -11,8 +11,13 @@ export default async function ProductPage({ params }: { params: { id: string } }
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   let p;
+  let rating: number | null = null;
+  let reviews: { id: number; author: string; rating: number; content: string; created_at: string }[] = [];
   try {
-    p = (await getProduct(params.id)).data;
+    const res = await getProduct(params.id);
+    p = res.data;
+    rating = res.rating;
+    reviews = res.reviews ?? [];
   } catch (e) {
     return (
       <div className="mt-6 rounded-card border border-line bg-paper p-6 text-muted">
@@ -41,9 +46,13 @@ export default async function ProductPage({ params }: { params: { id: string } }
           {p.summary && <p className="mt-4 text-[15px] text-ink/70">{p.summary}</p>}
           <div className="mt-3 whitespace-pre-wrap leading-7 text-ink/60">{p.content}</div>
           <div className="mt-7 flex items-center gap-3">
-            <span className="rounded-xl bg-primary px-7 py-3.5 text-[15px] font-bold text-white">
+            {/* 장바구니(쓰기)는 서버 flow(/shop/item/{id})로 핸드오프 — D-121 */}
+            <a
+              href={`${siteUrl()}/shop/item/${p.id}`}
+              className="rounded-xl bg-primary px-7 py-3.5 text-[15px] font-bold text-white hover:bg-primary-dark"
+            >
               {tr.add_cart}
-            </span>
+            </a>
             <span className="rounded-xl border border-line px-5 py-3.5 text-[15px]">♡</span>
           </div>
           <div className="mt-3 text-[13px] text-muted">
@@ -51,6 +60,39 @@ export default async function ProductPage({ params }: { params: { id: string } }
           </div>
         </div>
       </article>
+
+      {/* 구매 후기 (D-121) — 별점 요약 + 목록 */}
+      <section className="border-t border-line py-8">
+        <div className="flex items-baseline gap-2.5">
+          <h2 className="text-lg font-extrabold tracking-tight">{tr.reviews}</h2>
+          {rating != null ? (
+            <span className="text-[15px] font-bold text-amber-500">
+              ★ {rating.toFixed(1)}
+              <span className="ml-1 text-[13px] font-medium text-muted">
+                {tr.review_count(reviews.length)}
+              </span>
+            </span>
+          ) : (
+            <span className="text-[13px] text-muted">{tr.no_reviews}</span>
+          )}
+        </div>
+        {reviews.length > 0 && (
+          <ul className="mt-4 flex flex-col gap-4">
+            {reviews.map((r) => (
+              <li key={r.id} className="border-b border-line/60 pb-4 last:border-0">
+                <div className="mb-1 flex items-center gap-2 text-xs text-muted">
+                  <span className="text-amber-500">{"★".repeat(r.rating)}{"☆".repeat(Math.max(0, 5 - r.rating))}</span>
+                  <span className="font-semibold text-ink/70">{r.author}</span>
+                  <span>·</span>
+                  <span>{new Date(r.created_at).toLocaleDateString(lang)}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-[14px] leading-6 text-ink/85">{r.content}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       <a href="/" className="text-sm text-muted hover:text-ink">
         {tr.to_list}
       </a>

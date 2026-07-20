@@ -9,8 +9,11 @@ export default async function PostPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   let d;
+  let comments: { id: number; author?: string; content: string; created_at: string }[] = [];
   try {
-    d = (await getPost(params.id)).data;
+    const res = await getPost(params.id);
+    d = res.data;
+    comments = res.comments ?? [];
   } catch (e) {
     return (
       <div className="rounded-card border border-line bg-paper p-6 text-muted">
@@ -39,7 +42,29 @@ export default async function PostPage({ params }: { params: { id: string } }) {
       <div className="whitespace-pre-wrap font-serif text-[18px] leading-[1.9] text-ink/90">
         {d.content}
       </div>
-      <div className="mt-10 border-t border-line pt-5">
+      {/* 댓글 (D-120) */}
+      <section className="mt-10 border-t border-line pt-6">
+        <h2 className="mb-4 font-serif text-lg font-bold text-ink">
+          {tr.comments} <span className="text-muted">{comments.length}</span>
+        </h2>
+        {comments.length === 0 ? (
+          <p className="text-sm text-muted">{tr.no_comments}</p>
+        ) : (
+          <ul className="flex flex-col gap-4">
+            {comments.map((c) => (
+              <li key={c.id} className="border-b border-line/60 pb-4 last:border-0">
+                <div className="mb-1 flex items-center gap-2 text-xs text-muted">
+                  <span className="font-semibold text-ink/70">{c.author ?? "Guest"}</span>
+                  <span>·</span>
+                  <span>{new Date(c.created_at).toLocaleDateString(lang)}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-[15px] leading-7 text-ink/90">{c.content}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <div className="mt-8 border-t border-line pt-5">
         <a href="/" className="text-sm font-semibold text-primary hover:text-primary-dark">
           {tr.to_list}
         </a>

@@ -1,0 +1,32 @@
+import type { Lang } from "@ondol/front-lib";
+import { t } from "@/lib/i18n";
+
+// 포럼(게시판) 스위처 (D-120) — 시드된 ask/dev 모두 도달 가능하게.
+// ask 는 홈('/'), 나머지는 /board/{slug}. active 로 현재 포럼 강조.
+const TABS = [
+  { slug: "ask", href: "/", label: "board_ask" as const },
+  { slug: "dev", href: "/board/dev", label: "board_dev" as const },
+];
+
+export default function BoardTabs({ active, lang }: { active: string; lang: Lang }) {
+  const tr = t(lang);
+  return (
+    <nav className="flex items-center gap-1.5 text-[13px]">
+      {TABS.map((b) => {
+        const on = b.slug === active;
+        return (
+          <a
+            key={b.slug}
+            href={b.href}
+            className={
+              "rounded-lg px-3 py-1.5 font-bold transition " +
+              (on ? "bg-primary text-white" : "text-muted hover:bg-primary-soft hover:text-primary-dark")
+            }
+          >
+            {tr[b.label]}
+          </a>
+        );
+      })}
+    </nav>
+  );
+}

@@ -13,4 +13,8 @@ export const getPosts = (slug: string, cat?: string) => cms.getPosts(slug, cat);
 export const getPost = (id: string | number) => cms.getPost(id);
 export const tokensToCss = _tokensToCss;
 
+// 트랙 B는 읽기 전용(D-112) — 지원(쓰기)은 같은 백엔드의 트랙 A 서버 flow(/jobs/{id})로
+// 핸드오프한다(reserve 의 bookingUrl 패턴, D-120). BOOKING_URL 처럼 별도 지정도 가능.
+export const siteUrl = () => process.env.CMS_BASE_URL || "http://127.0.0.1:3007";
+
 export type { SiteData, PostRow, PostList, PostDetail, MenuNode } from "@ondol/front-lib";

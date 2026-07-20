@@ -15,6 +15,8 @@ const dict = {
     err_load: "백엔드에서 갤러리 글을 불러오지 못했습니다. community 백엔드(:3001)가 기동 중인지 확인하세요.",
     detail_board: "디자인 갤러리",
     hits: "조회", like: "👍 추천", to_list: "목록으로",
+    comments: "댓글", no_comments: "아직 댓글이 없습니다.",
+    boards: "갤러리", board_gd: "디자인 갤러리", board_talk: "자유 갤러리",
     footer: "헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)",
   },
   en: {
@@ -29,6 +31,8 @@ const dict = {
     err_load: "Couldn't load gallery posts. Make sure the community backend (:3001) is running.",
     detail_board: "Design Gallery",
     hits: "Views", like: "👍 Like", to_list: "Back to list",
+    comments: "Comments", no_comments: "No comments yet.",
+    boards: "Galleries", board_gd: "Design Gallery", board_talk: "Open Gallery",
     footer: "Headless (Next.js) · Track B · Ondol derived portfolio (D-111)",
   },
   ja: {
@@ -43,6 +47,8 @@ const dict = {
     err_load: "ギャラリーの読み込みに失敗しました。communityバックエンド(:3001)を確認してください。",
     detail_board: "デザインギャラリー",
     hits: "閲覧", like: "👍 推薦", to_list: "一覧へ",
+    comments: "コメント", no_comments: "まだコメントはありません。",
+    boards: "ギャラリー", board_gd: "デザインギャラリー", board_talk: "自由ギャラリー",
     footer: "ヘッドレス(Next.js) · トラックB · Ondol派生ポートフォリオ (D-111)",
   },
 } as const;

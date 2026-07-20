@@ -146,8 +146,9 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                     203,
                 ),
             ];
+            let mut first_post_id: Option<i64> = None;
             for (title, content, category, likes, hit) in demo {
-                posts::ActiveModel {
+                let m = posts::ActiveModel {
                     board_id: Set(board.id),
                     user_id: Set(admin_id),
                     guest_name: Set(String::new()),
@@ -163,6 +164,25 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                 }
                 .insert(db)
                 .await?;
+                if first_post_id.is_none() {
+                    first_post_id = Some(m.id);
+                }
+            }
+
+            // 데모 답변(댓글) (D-120) — 헤드리스 상세(fronts/forum)의 답변 섹션 시연용.
+            // 첫 질문(해결됨)에 채택 맥락의 답변을 admin 작성으로 멱등 삽입.
+            if let (Some(uid), Some(pid)) = (admin_id, first_post_id) {
+                for body in [
+                    "단순 CRUD는 SeaORM, 조인/집계/검색은 sqlx로 가르면 실무에서 잘 맞습니다. 경계가 애매하면 sqlx가 안전해요.",
+                    "정리 감사합니다. 이 기준으로 팀 컨벤션 잡았습니다 🙏",
+                ] {
+                    db.execute(Statement::from_sql_and_values(
+                        DatabaseBackend::Postgres,
+                        "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3)",
+                        [pid.into(), uid.into(), body.into()],
+                    ))
+                    .await?;
+                }
             }
         }
     }

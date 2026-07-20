@@ -3,6 +3,7 @@ import { Badge, Card } from "@ondol/front-ui";
 import { pickLang } from "@ondol/front-lib";
 import { getPosts } from "@/lib/api";
 import { t } from "@/lib/i18n";
+import BoardTabs from "@/app/BoardTabs";
 
 export const revalidate = 60;
 
@@ -32,6 +33,10 @@ export default async function Home() {
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_260px]">
       <section>
+        {/* 갤러리 스위처 (D-120) — 시드된 gd/talk 모두 도달 가능 */}
+        <div className="mb-3">
+          <BoardTabs active="gd" lang={lang} />
+        </div>
         {/* 갤러리 배너 */}
         <div className="flex flex-wrap items-center gap-3 rounded-card bg-gradient-to-r from-primary to-primary-dark px-5 py-4 text-white shadow-card">
           <div>
