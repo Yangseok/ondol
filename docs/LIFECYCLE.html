@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>Ondol 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-21(최외곽 보안 헤더 미들웨어 추가 D-122) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-21(설치 마법사 setup_guard 추가 D-124) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -121,6 +121,7 @@
               <div class="layer"><span class="lt">visitor_track</span><span class="ld">방문자/접속 통계 기록 (D-029)</span></div>
               <div class="nest l5" style="margin-top:8px">
                 <div class="layer sec"><span class="lt">csrf_protect</span><span class="ld">POST 토큰 검사 (세션 의존 → 안쪽 위치) · <code>/api/*</code>는 면제 (D-016)</span></div>
+                <div class="layer"><span class="lt">setup_guard</span><span class="ld">설치 마법사 대기 중이면 전 요청을 <code>/setup</code>으로 유도 (인메모리 플래그 · 평상시 0비용 · 최초 기동 랜덤 비밀번호일 때만) (D-124)</span></div>
                 <div class="handler">→ 라우트 매칭 → handler</div>
               </div>
             </div>
@@ -185,6 +186,7 @@
         <tr><td><b>detect_lang</b></td><td>세션 안쪽</td><td>세션에 언어 선택이 없는 첫 방문만 <code>Accept-Language</code>를 파싱해 지원 언어(사이트 기본과 다른)면 세션 <code>ui_lang</code>에 고정 → 이후 요청은 쿠키로 구분(캐시 안전). <code>/static·/uploads·/health·/lang/·/api/</code> 스킵 · 수동 전환(<code>/lang/{code}</code>)이 우선</td><td>D-096</td></tr>
         <tr><td><b>upload_limit_guard</b></td><td>본문제한 안쪽</td><td>업로드 <code>Content-Length</code>가 허용 한도(<code>MAX_UPLOAD_MB</code>) 초과면 남은 본문을 한도의 2배까지 삼켜(drain) 연결을 정상 종료 후 <b>친절한 413</b>(웹) / JSON(<code>/api</code>) — 연결 리셋 방지. 2배 초과(abuse)만 리셋. 브라우저는 base.html 전역 클라 가드가 1차 차단.</td><td>D-098</td></tr>
         <tr><td><b>csrf_protect</b></td><td>최내곽<br>(세션 안쪽)</td><td>POST만 검사 · 토큰 미발급 세션 거부 · 일반 폼은 본문 버퍼링 검사 후 복원, 멀티파트는 쿼리스트링 토큰 검사 · <code>/api/*</code>는 토큰 인증이라 면제</td><td>D-016</td></tr>
+        <tr><td><b>setup_guard</b></td><td>csrf 안쪽</td><td>설치 마법사 대기(<code>AppState.setup_pending</code> 인메모리 원자 — <code>build_app</code>이 <code>site_settings.setup_pending</code>에서 기동 시 1회 로드) 중이면 전 요청을 <code>/setup</code>으로 303 · <code>/setup·/static·/uploads·/lang/·/health·/metrics</code> 면제 · 발동은 최초 기동에서 admin 비밀번호가 <b>랜덤 생성</b>된 경우만(<code>ADMIN_INITIAL_PASSWORD</code> 명시 시 미발동) · 제출은 콘솔 출력 초기 비밀번호로 인증(선점 탈취 방지) · 완료 시 플래그 영구 해제 + admin 자동 로그인</td><td>D-124</td></tr>
         <tr><td><b>require_api</b></td><td><code>/api/v1/*</code><br>(<code>route_layer</code>)</td><td>외부 연동 API 전용 — 세션 웹 인증과 분리. <b>매칭된 라우트에만</b> 적용(<code>route_layer</code>)이라 없는 경로는 통과해 공통 404로 감 (D-060). <code>Authorization: Bearer</code> 토큰을 <code>api_tokens</code>(sha256)에서 검증(만료·폐기 확인) → 스코프 주입 → 키별 레이트리밋(429, <code>X-RateLimit-*</code>) → <code>api_request_log</code> 감사 + <code>X-Request-Id</code>. <code>/api/oauth/token</code>은 client_id/secret로 토큰 발급(이 계층 밖)</td><td>D-057</td></tr>
         <tr><td><b>error_page</b> / <b>not_found</b></td><td>라우터 최내곽 + fallback</td><td>매칭 라우트 없으면 404 (웹=HTML <code>error.html</code> / API=JSON) · 4xx/5xx 응답을 웹 한정 친절한 HTML 에러 페이지로 변환(<code>/api·/static·/uploads</code>·비-HTML 클라이언트는 스킵) · 에러 템플릿은 자기완결(DB/세션 무의존 — 장애 시에도 렌더)</td><td>D-060</td></tr>
         <tr><td><b>캡차</b></td><td>핸들러 내</td><td>산술 캡차 — 회원가입·비회원 글/댓글 봇 차단 (<code>new_captcha</code>/<code>verify_captcha</code>)</td><td>D-021</td></tr>

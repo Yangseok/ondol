@@ -44,6 +44,7 @@
   → SessionManagerLayer (tower-sessions, D-017)
   → visitor_track  접속 통계 (D-029)
   → csrf_protect   POST 토큰 검사 (D-016)
+  → setup_guard    설치 마법사 대기 중이면 전 요청을 /setup으로 유도 (최초 기동 랜덤 비밀번호일 때만, 인메모리 플래그, D-124)
   → error_page     4xx/5xx 응답을 친절한 HTML 페이지로 변환(웹 한정, D-060)
   → handler (src/handlers/*)
       └ 매칭 라우트 없음 → fallback not_found (웹=HTML 404 / API=JSON 404, D-060)
@@ -133,6 +134,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
     page.rs        자유 페이지 보기 (/page/{slug})
     search.rs      통합검색 + 인기검색어 + 강조 (/search) — ILIKE는 pg_trgm GIN 인덱스로 가속 (D-083)
+    setup.rs       설치 마법사 (D-124) — /setup 최초 기동 초기 설정(사이트명·admin 새 비밀번호,
+                   콘솔 출력 초기 비밀번호로 인증) + setup_guard 미들웨어. 완료 시 admin 자동 로그인
     feed.rs        RSS(/rss/{slug}) / 사이트맵(/sitemap.xml) / robots.txt (D-041) / llms.txt (D-110)
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)
@@ -204,7 +207,7 @@ posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021),
 - `promotion_rules` (target_group_id FK UNIQUE, min_points/posts/comments/days, auto, is_active) / `promotion_history` (user_id FK, group_id FK, kind auto|manual|demote) — 자동 등업 (D-058). 등업=`user_groups` 행 추가(rank 무변경). 판정 `domain/promotion.rs`(순수)+`application/promote_member.rs::evaluate`(단일 진입점). 트리거: 글/댓글 작성·로그인·관리자 재평가. 관리 `/admin/promotions`
 - `board_managers` (board_id FK, user_id FK) — 게시판 다중 관리자 (D-049). `boards.manager_id`는 대표 표시용으로만 유지, 권한 판단은 이 테이블(→ `CurrentUser.managed_boards`)
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
-site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**.
+site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**, **setup_pending**(설치 마법사 대기, D-124 — 랜덤 admin 비밀번호로 시드된 최초 기동만 '1').
 
 ## 백그라운드 스케줄러 (D-023)
 
@@ -278,7 +281,8 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 ```bash
 cp .env.example .env          # 최초 1회: 설정 파일 생성 후 값 수정
 docker compose up -d          # PostgreSQL
-cargo run                     # http://127.0.0.1:3000 (admin / 초기 비밀번호는 최초 기동 시 콘솔 출력, D-027)
+cargo run                     # http://127.0.0.1:3000 — 최초 기동이면 브라우저 접속 시 /setup 설치 마법사
+                              # (콘솔 출력 초기 비밀번호로 인증 후 사이트명·admin 새 비밀번호 설정, D-027/D-124)
 ```
 
 설정(.env): `DATABASE_URL`, `BIND_ADDR`, `SITE_URL`, `MAX_UPLOAD_MB`, `UPLOAD_DIR`, `DB_MAX_CONNECTIONS`, `TRUSTED_PROXIES`, `SESSION_SECURE`, `SMTP_*` — 상세는 `.env.example`.

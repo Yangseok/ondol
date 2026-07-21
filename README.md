@@ -69,7 +69,9 @@ cargo run                     # http://127.0.0.1:3000
 ```
 
 The admin account is `admin`; the initial password is printed **once** to the console on first boot
-(or set `ADMIN_INITIAL_PASSWORD` in `.env`). The schema is created/migrated automatically on startup.
+(or set `ADMIN_INITIAL_PASSWORD` in `.env`). On a fresh install the browser opens a **setup wizard**
+(`/setup`) — authenticate with the console password, then choose your site name and a new admin
+password. The schema is created/migrated automatically on startup.
 
 ## Documentation
 

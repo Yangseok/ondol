@@ -18,6 +18,7 @@ pub mod poll;
 pub mod reserve;
 pub mod post;
 pub mod search;
+pub mod setup;
 pub mod shop;
 pub mod social;
 pub mod studio;

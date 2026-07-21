@@ -1554,6 +1554,38 @@
 - **2번(파생 프로덕션 배포)은 의식적 미진행**: 파생 20벌은 포트폴리오(데모)이며 실운영 대상이 아님. 프로덕션 승격 절차(저장소 분리·Dockerfile·데모 자격 교체)는 [DERIVED-SITES.md](DERIVED-SITES.md)에 문서화돼 "필요 시 운영 가능"한 상태 — 지금 배포 자산을 만들 필요 없음(백로그에서 제외).
 - **검증**: `cargo clippy -p ondol-core --all-targets -D warnings` + `cargo build --workspace` 통과. 단위 `observability::normalize_path`(숫자/16진/slug/루트). Config 리터럴 2곳에 `metrics_enabled` 반영. (라이브 스크레이프 확인은 `METRICS_ENABLED=1` 기동 후 `GET /metrics` — 미들웨어 계층 추가는 없어 LIFECYCLE 미변경, ARCHITECTURE에 엔드포인트만 명기.)
 
+## D-124: 설치 마법사 — 최초 기동 브라우저 초기 설정 (/setup)
+
+- **날짜**: 2026-07-21
+- **배경**: Discuz/워드프레스 대비 첫인상 격차 분석에서 "관리자 UI 성숙도" 개선 항목으로 채택.
+  기존 D-027 흐름(콘솔에 랜덤 비밀번호 출력 → 로그인 → /profile에서 변경 → /admin/settings에서 사이트명)은
+  안전하지만 단계가 흩어져 있어, 처음 설치하는 운영자의 온보딩 경험이 나빴다.
+- **결정·구현**:
+  - **발동 조건**: 시드가 admin 비밀번호를 **랜덤 생성한 최초 기동만** `site_settings.setup_pending='1'`.
+    `ADMIN_INITIAL_PASSWORD` 명시(CI/E2E/포트폴리오 스크립트/의도적 구성) 시 미발동 — 기존 자동화 무영향.
+    기존 설치(키 없음)는 기본값 '0'으로 채워져 업그레이드 시에도 마법사가 뜨지 않는다.
+  - **가드**: `setup_guard` 미들웨어(csrf 안쪽) — 대기 중이면 전 요청을 `/setup`으로 303.
+    플래그는 `AppState.setup_pending`(Arc\<AtomicBool\>) 인메모리 원자 — `build_app`이 기동 시 1회 DB에서
+    로드하고 완료 시 store(false). **요청 경로 DB 재조회 없음**(평상시 0비용).
+    면제: `/setup·/static·/uploads·/lang/·/health·/metrics`.
+  - **인증**: 제출에 **콘솔 출력 초기 비밀번호** 필요(bcrypt 검증) — 공개 서버에서 제3자가 마법사를
+    선점하는 워드프레스식 탈취 창을 막는다(D-027 정신 유지).
+  - **폼**: 초기 비밀번호 + 사이트명(필수) + 사이트 소개(선택) + 새 비밀번호/확인.
+    검증은 순수 도메인 `domain/setup.rs`(TDD 7케이스): 사이트명 비어있음 / 6자 미만(가입 규칙과 동일) /
+    확인 불일치 / **초기 비밀번호 재사용 금지**. 완료 시 admin 비밀번호 교체 + site_name/site_description
+    저장 + 플래그 영구 해제 + `complete_login`으로 자동 로그인 → `/admin`.
+  - i18n 3개 카탈로그에 `setup.*` 키 추가(오류 2종은 기존 `auth.err.*` 재사용).
+- **이유**: site_settings + 미들웨어 한 층으로 끝나는 최소 변화로 Discuz/워드프레스 수준의 설치 경험을
+  제공. "랜덤 생성일 때만" 게이트 덕에 테스트 하네스·E2E·파생 20벌 오케스트레이션이 전혀 깨지지 않는다.
+- **대안**: 별도 설정 토큰 발급(콘솔 출력) — 이미 출력 중인 초기 비밀번호 재사용이 더 단순해 기각.
+  인증 없는 마법사(워드프레스식) — 공개 바인딩 시 선점 탈취 위험으로 기각. 매 요청 DB로 플래그 조회 —
+  1회성 상태에 상시 비용이라 기각(인메모리 원자 + 기동 시 1회 로드).
+- **검증**: 도메인 단위 7 + 통합 `tests/setup.rs`(가드 리다이렉트/면제, 초기 비밀번호 오류 재렌더,
+  도메인 위반 재렌더, 완료 후 플래그·설정·해시 교체·자동 로그인·가드 해제·재방문 홈 유도) 통과.
+  `cargo clippy -p ondol-core --all-targets -D warnings` + i18n 파리티/한국어 게이트 + auth 슬라이스 회귀 통과.
+  하네스는 부트스트랩에서 `setup_pending='0'`으로 꺼 기존 슬라이스 무영향.
+  **라이프사이클 동기화(D-039)**: 미들웨어 계층 추가 → ARCHITECTURE.md 요청 흐름·LIFECYCLE.html 갱신.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

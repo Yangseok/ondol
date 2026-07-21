@@ -15,6 +15,7 @@ pub mod post;
 pub mod payment;
 pub mod promotion;
 pub mod reservation;
+pub mod setup;
 pub mod shop;
 pub mod waf;
 pub mod wiki;

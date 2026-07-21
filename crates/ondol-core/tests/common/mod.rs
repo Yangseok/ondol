@@ -130,6 +130,10 @@ impl TestApp {
                     }
                     // 도배 방지 간격은 끄고 테스트(한 세션에서 글→댓글 연속)
                     sql_set(&pool, "write_interval_sec", "0").await;
+                    // 설치 마법사(D-124)는 꺼두고 테스트 — 시드가 랜덤 비밀번호로 admin을
+                    // 만들며 '1'을 남기므로, 여기서 끄지 않으면 전 요청이 /setup으로 리다이렉트됨.
+                    // 마법사 자체 검증은 tests/setup.rs가 인스턴스 플래그를 직접 켜서 수행한다.
+                    sql_set(&pool, "setup_pending", "0").await;
                     true
                 }
             })
@@ -195,6 +199,7 @@ impl TestApp {
             ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
             reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
+            setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
         // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.

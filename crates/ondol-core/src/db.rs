@@ -123,9 +123,19 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
         .insert(db)
         .await?;
         if generated {
+            // 설치 마법사 (D-124): 비밀번호가 랜덤 생성된 최초 기동만 발동한다.
+            // ADMIN_INITIAL_PASSWORD 명시(CI/E2E/의도적 구성) 시에는 마법사를 띄우지 않는다.
+            site_settings::ActiveModel {
+                key: Set("setup_pending".to_string()),
+                value: Set("1".to_string()),
+            }
+            .insert(db)
+            .await?;
             println!("=============================================================");
             println!("  최초 관리자 계정 생성: admin / {password}");
-            println!("  이 비밀번호는 지금만 표시됩니다. 로그인 후 변경하세요.");
+            println!("  이 비밀번호는 지금만 표시됩니다.");
+            println!("  브라우저로 접속하면 초기 설정 마법사(/setup)가 열립니다 —");
+            println!("  위 비밀번호로 인증한 뒤 사이트명과 새 비밀번호를 정하세요.");
             println!("=============================================================");
         }
     } else if let Some(admin) = users::Entity::find()
@@ -258,6 +268,9 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
     }
 
     for (key, value) in [
+        // 설치 마법사 (D-124): 기본 '0'(비발동) — 위 admin 랜덤 생성 분기가 '1'을 먼저 넣는다.
+        // 기존 설치(키 없음)는 이 기본값으로 채워져 업그레이드 시 마법사가 뜨지 않는다.
+        ("setup_pending", "0"),
         ("theme", "default"),
         ("site_name", "Ondol"),
         ("site_description", "함께 모여 이야기하는 따뜻한 공간"),

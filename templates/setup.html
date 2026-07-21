@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="setup.title", lang=lang) }}{% endblock title %}
+{% block robots %}noindex,nofollow{% endblock robots %}
+{% block content %}
+<div class="auth-box">
+  <h1>{{ t(key="setup.title", lang=lang) }}</h1>
+  <p>{{ t(key="setup.intro", lang=lang) }}</p>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/setup" class="form">
+    {% include "partials/csrf.html" %}
+    <label>{{ t(key="setup.initial_password", lang=lang) }}
+      <input type="password" name="initial_password" required autofocus>
+    </label>
+    <p class="muted">{{ t(key="setup.initial_help", lang=lang) }}</p>
+    <label>{{ t(key="setup.site_name", lang=lang) }}
+      <input type="text" name="site_name" value="{{ setup_site_name | default(value="") }}" required>
+    </label>
+    <label>{{ t(key="setup.site_description", lang=lang) }}
+      <input type="text" name="site_description" value="{{ setup_site_description | default(value="") }}">
+    </label>
+    <label>{{ t(key="setup.new_password", lang=lang) }}
+      <input type="password" name="new_password" required minlength="6">
+    </label>
+    <label>{{ t(key="setup.new_password2", lang=lang) }}
+      <input type="password" name="new_password2" required minlength="6">
+    </label>
+    <button type="submit" class="btn btn-primary btn-block">{{ t(key="setup.submit", lang=lang) }}</button>
+  </form>
+</div>
+{% endblock content %}

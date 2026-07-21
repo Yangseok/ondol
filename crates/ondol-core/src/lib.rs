@@ -97,6 +97,10 @@ pub struct AppState {
     /// 예약·예매 경합 중재 스토어 (PSA, D-104) — REDIS_URL 설정 시 Redis, 아니면 InMemory.
     /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
     pub reserve: Arc<dyn reserve::ReservationStore>,
+    /// 설치 마법사 대기 플래그 (D-124) — 최초 기동(admin 비밀번호 랜덤 생성)에서만 true.
+    /// `build_app`이 site_settings.setup_pending에서 1회 로드하고, 마법사 완료 시 false로
+    /// 전환한다(요청 경로에서 DB 재조회 없음 — setup_guard가 이 원자만 본다).
+    pub setup_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// 공유 아웃바운드 HTTP 클라이언트 조립 (D-090) — `AppState.http`용. 테스트 하네스도 동일 조립.
@@ -427,6 +431,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,
         reserve,
+        setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let site = Arc::new(site);
 
@@ -554,6 +559,18 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
     let session_layer =
         SessionManagerLayer::new(session_store).with_secure(state.config.session_secure);
 
+    // 설치 마법사 대기 여부 (D-124) — 시드가 남긴 플래그를 기동 시 1회만 읽어 인메모리로.
+    // run()과 통합 테스트가 build_app을 공유하므로 로드 지점도 여기 한 곳이다.
+    let pending: Option<String> =
+        sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'setup_pending'")
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    state
+        .setup_pending
+        .store(pending.as_deref() == Some("1"), std::sync::atomic::Ordering::Relaxed);
+
     // 외부 연동 API 라우트(D-057/D-066 P3)는 handlers/api/mod.rs에 정의돼 있다 (라우트 분산).
     let app = core_router()
         // 헤드리스 공개 API — 토큰 없이 읽기, CORS 허용
@@ -579,6 +596,8 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .fallback(handlers::not_found)
         // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::error_page))
+        // 설치 마법사 (D-124) — 대기 중이면 전 요청을 /setup으로 유도 (인메모리 플래그, 평상시 0비용)
+        .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::setup::setup_guard))
         // 요청 지연 계측(D-074) — error_page 바로 바깥에서 라우팅+핸들러 시간을 측정.
         // 임계값은 Config에서 캡처(요청 경로 env 읽기 금지, D-090)
         .layer(axum::middleware::from_fn({
@@ -641,6 +660,7 @@ fn core_router() -> Router<AppState> {
         // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
         .route("/health", get(handlers::health))
         .route("/metrics", get(handlers::metrics))
+        .merge(handlers::setup::routes())
         .merge(handlers::user::routes())
         .merge(handlers::message::routes())
         .merge(handlers::post::routes())
