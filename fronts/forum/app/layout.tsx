@@ -7,7 +7,7 @@ import { t } from "@/lib/i18n";
 import { getSite, tokensToCss } from "@/lib/api";
 
 export const metadata = {
-  title: "Forum — Ondol 헤드리스",
+  title: { default: "Forum — Ondol 헤드리스", template: "%s · Forum" },
   description: "Discourse형 모던 포럼 — 헤드리스(Next.js) 트랙 B",
 };
 

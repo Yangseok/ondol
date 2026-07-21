@@ -10,7 +10,7 @@ const cms = createOndolClient({
 });
 
 export const getSite = () => cms.getSite();
-export const getPosts = (slug: string) => cms.getPosts(slug);
+export const getPosts = (slug: string, cat = "", page = 1) => cms.getPosts(slug, cat, page);
 export const getPost = (id: string | number) => cms.getPost(id);
 export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;

@@ -1,4 +1,4 @@
-import { Card } from "@ondol/front-ui";
+import { Card, Pager } from "@ondol/front-ui";
 import { assetUrl, getPosts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
@@ -11,12 +11,16 @@ function ymd(iso: string): string {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: { page?: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let rows;
+  let paging;
   try {
-    rows = (await getPosts("log")).data;
+    const list = await getPosts("log", "", pg);
+    rows = list.data;
+    paging = list.page;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -83,6 +87,13 @@ export default async function Home() {
           </article>
         ))}
       </div>
+      {/* 페이지네이션 (D-125) */}
+      <Pager
+        page={paging.page}
+        perPage={paging.per_page}
+        total={paging.total}
+        href={(n) => (n > 1 ? `/?page=${n}` : "/")}
+      />
     </section>
   );
 }

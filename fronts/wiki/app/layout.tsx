@@ -7,7 +7,7 @@ import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "Docs — Ondol 헤드리스",
+  title: { default: "Docs — Ondol 헤드리스", template: "%s · Docs" },
   description: "Notion·Nextra형 위키/지식베이스 — 헤드리스(Next.js) 트랙 B",
 };
 

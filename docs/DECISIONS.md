@@ -1586,6 +1586,36 @@
   하네스는 부트스트랩에서 `setup_pending='0'`으로 꺼 기존 슬라이스 무영향.
   **라이프사이클 동기화(D-039)**: 미들웨어 계층 추가 → ARCHITECTURE.md 요청 흐름·LIFECYCLE.html 갱신.
 
+## D-125: 헤드리스(트랙 B) 3차 보강 — 동적 SEO 메타·페이지네이션·공용 바운더리
+
+- **날짜**: 2026-07-22
+- **배경**: DERIVED-CATALOG §11-A의 구조적 갭 중 "10벌 전체에 일괄 효과"인 3종을 일괄 처리
+  (우선순위 제안 1). 상세가 전부 루트 layout의 정적 title을 공유했고, 목록 API의
+  `page.total/per_page`를 어느 프런트도 소비하지 않아 첫 20건만 노출됐으며,
+  404/loading/error 바운더리가 한 곳도 없었다.
+- **결정·구현**:
+  - **동적 SEO 메타**: 상세 11페이지(post×5·product·wiki doc·listing·event·book·book node)에
+    `generateMetadata` — 제목 + `excerpt()`(front-lib 신설, HTML 제거·160자) 발췌 + OG.
+    루트 layout은 `title: { default, template: "%s · <유형>" }`으로 전환(10벌).
+    fetch가 ISR 캐시로 중복 제거되므로 본문 렌더와 이중 호출 비용 없음. 실패 시 `{}` 폴백.
+  - **페이지네이션**: `@ondol/front-ui`에 `Pager` 신설 — 링크만 쓰는 서버 컴포넌트 안전
+    페이저(번호 창 ±2 + prev/next, 한 페이지면 미렌더, 문구 없이 i18n 무의존). front-lib
+    `getPosts/getProducts/getWikiPages`에 `page` 파라미터 관통. 소비: community(홈+board)·
+    forum(홈+board)·blog·magazine(커버는 1페이지만)·jobs(cat 보존)·shop·realestate(cat 보존,
+    지도 핀은 전체 유지) = 7벌 9페이지. wiki(total 미제공·홈이 문서 뷰)·reserve·studio(API 무페이지)는 비대상.
+  - **공용 바운더리**: `@ondol/front-ui`에 `NotFoundState/ErrorState/LoadingState`(3언어 내장 —
+    바운더리는 앱 사전 컨텍스트 밖에서도 뜸) 신설, 10벌 전부에 `not-found.tsx`(쿠키 lang)·
+    `error.tsx`("use client", document.cookie로 lang)·`loading.tsx` 얇은 래퍼 생성.
+    페이지 수준 try/catch(백엔드 포트 안내)는 정보성이 있어 유지 — 바운더리는 마지막 안전망.
+- **이유**: 코어 무수정(프런트만), 공유 패키지 2곳에 로직을 모아 10벌은 얇은 배선만.
+  검색결과·SNS 공유 식별(§11-A 최대 갭)과 "만들다 만" 인상(20건 고정·기본 404)을 일괄 해소.
+- **대안**: 페이저를 앱별 구현 — 공유 컴포넌트로 중복 제거. `Pager`에 문구(이전/다음) —
+  기호만 써서 10벌 사전 추가 회피. wiki 목록 페이저 — total 미제공 + 홈이 문서 뷰라 보류.
+- **검증**: 10벌 전부 `next build` 통과(타입체크 포함). community 스모크(전용 DB에 글 34건):
+  홈 페이저 렌더·`?page=2` 소비(10건+시드 4건, aria-current·rel=prev), 상세
+  `<title>글제목 · Community</title>`+description(HTML 제거 발췌)+og:title, `/no-such-page` →
+  스타일된 404(HTTP 404). 미처리 잔여: 통합검색 페이지(§11-A, `search:read` 스코프 시드 선행).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

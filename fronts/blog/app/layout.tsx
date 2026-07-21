@@ -7,7 +7,7 @@ import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "로그 — Ondol 헤드리스",
+  title: { default: "로그 — Ondol 헤드리스", template: "%s · 로그" },
   description: "에디토리얼 블로그 — 헤드리스(Next.js) 트랙 B",
 };
 

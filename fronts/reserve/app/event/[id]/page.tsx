@@ -1,9 +1,24 @@
 import { assetUrl, getEvents, getSeats, getDays, bookingUrl } from "@/lib/api";
 import { cookies } from "next/headers";
+import type { Metadata } from "next";
 import { pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 30;
+
+// 동적 SEO 메타 (D-125) — 회차 목록(ISR 캐시 공유)에서 해당 회차를 찾는다
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  try {
+    const ev = (await getEvents()).data.find((e) => String(e.id) === params.id);
+    if (!ev) return {};
+    const description = [ev.venue, ev.starts_at ? new Date(ev.starts_at).toLocaleDateString() : ""]
+      .filter(Boolean)
+      .join(" · ");
+    return { title: ev.title, description, openGraph: { title: ev.title, description } };
+  } catch {
+    return {};
+  }
+}
 
 const won = (n: number) => n.toLocaleString("ko-KR");
 

@@ -1,4 +1,4 @@
-import { Badge, Card } from "@ondol/front-ui";
+import { Badge, Card, Pager } from "@ondol/front-ui";
 import { assetUrl, getPosts, getGeoPins, type GeoPin } from "@/lib/api";
 import ListingsMap from "./ListingsMap";
 import { cookies } from "next/headers";
@@ -25,14 +25,21 @@ const PHOTO = [
 
 const DEALS = ["전세", "월세", "매매"];
 
-export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: { cat?: string; page?: string };
+}) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   const cat = searchParams.cat ?? "";
+  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let items: Listing[];
+  let paging;
   let pins: GeoPin[] = [];
   try {
-    const [posts, geo] = await Promise.all([getPosts("listings", cat), getGeoPins()]);
+    const [posts, geo] = await Promise.all([getPosts("listings", cat, pg), getGeoPins()]);
+    paging = posts.page;
     items = posts.data.map((p) => {
       const [price = "", ...rest] = p.summary.split(" · ");
       return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · "), cover: p.cover_image };
@@ -113,6 +120,19 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
           </a>
         ))}
       </div>
+      {/* 페이지네이션 (D-125) — 거래유형 필터(cat) 보존. 지도 핀은 전체 유지 */}
+      <Pager
+        page={paging.page}
+        perPage={paging.per_page}
+        total={paging.total}
+        href={(n) => {
+          const qs = new URLSearchParams();
+          if (cat) qs.set("cat", cat);
+          if (n > 1) qs.set("page", String(n));
+          const s = qs.toString();
+          return s ? `/?${s}` : "/";
+        }}
+      />
     </section>
   );
 }

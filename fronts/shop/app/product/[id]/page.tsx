@@ -1,9 +1,25 @@
 import { assetUrl, getProduct, siteUrl } from "@/lib/api";
 import { cookies } from "next/headers";
-import { pickLang } from "@ondol/front-lib";
+import type { Metadata } from "next";
+import { excerpt, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125) — 상품명 + 요약(없으면 본문 발췌)
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  try {
+    const { data } = await getProduct(params.id);
+    const description = data.summary || excerpt(data.content);
+    return {
+      title: data.name,
+      description,
+      openGraph: { title: data.name, description, type: "website" },
+    };
+  } catch {
+    return {};
+  }
+}
 
 const won = (n: number) => n.toLocaleString("ko-KR");
 

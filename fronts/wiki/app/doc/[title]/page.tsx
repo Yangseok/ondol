@@ -1,9 +1,21 @@
 import { getWikiPage } from "@/lib/api";
 import { cookies } from "next/headers";
-import { pickLang } from "@ondol/front-lib";
+import type { Metadata } from "next";
+import { excerpt, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125)
+export async function generateMetadata({ params }: { params: { title: string } }): Promise<Metadata> {
+  try {
+    const { data } = await getWikiPage(decodeURIComponent(params.title));
+    const description = excerpt(data.content);
+    return { title: data.title, description, openGraph: { title: data.title, description } };
+  } catch {
+    return {};
+  }
+}
 
 export default async function DocPage({ params }: { params: { title: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);

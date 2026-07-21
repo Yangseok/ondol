@@ -7,7 +7,7 @@ import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "채용 — Ondol 헤드리스",
+  title: { default: "채용 — Ondol 헤드리스", template: "%s · 채용" },
   description: "구인구직 채용 보드 — 헤드리스(Next.js) 트랙 B",
 };
 

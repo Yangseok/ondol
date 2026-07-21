@@ -7,7 +7,7 @@ import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "예매 — Ondol 헤드리스",
+  title: { default: "예매 — Ondol 헤드리스", template: "%s · 예매" },
   description: "공연·경기 예매(좌석) — 헤드리스(Next.js) 트랙 B",
 };
 

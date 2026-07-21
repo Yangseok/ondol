@@ -7,7 +7,7 @@ import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "매물 — Ondol 헤드리스",
+  title: { default: "매물 — Ondol 헤드리스", template: "%s · 매물" },
   description: "부동산 매물 보드 — 헤드리스(Next.js) 트랙 B",
 };
 

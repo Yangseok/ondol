@@ -281,13 +281,14 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 
 ### A. 트랙 B(헤드리스) 공통 — 10벌 전부 해당 (구조적 갭)
 
-- [ ] **동적 SEO 메타데이터 부재**: 상세 페이지(post·product·book·listing·event·doc)에 Next `generateMetadata`가
-  없어 **모든 상세가 루트 `layout.tsx`의 정적 title/description을 공유**한다 → 검색결과·SNS 공유 시 개별 식별 불가.
-  트랙 A는 코어 `base.html`(D-041/042)이 페이지별 OG/canonical을 처리하지만 트랙 B는 공백. 데이터·API는 준비됨.
-- [ ] **페이지네이션 부재**: 목록 API가 `page.total`/`per_page`와 `LIMIT/OFFSET`을 이미 제공(public.rs)하는데
-  **어느 프런트도 소비하지 않아** 첫 페이지(≈20건)만 노출. `?page=` 라우팅 + 페이저 UI 필요.
-- [ ] **스타일된 404 / loading / error 바운더리 부재**: `not-found.tsx`·`loading.tsx`·`error.tsx`가 한 곳도 없음
-  → 잘못된 경로는 기본 Next 404, 각 page가 try/catch로 오류를 개별 처리(중복). 공용 바운더리로 정리 여지.
+- [x] **동적 SEO 메타데이터** (D-125): 상세 11페이지에 `generateMetadata`(제목 + `excerpt()` 발췌 + OG),
+  루트 layout은 `title.template`("%s · 유형")로 전환 — 검색결과·SNS 공유가 페이지별 식별을 갖는다.
+- [x] **페이지네이션** (D-125): `@ondol/front-ui`의 `Pager`(서버 컴포넌트 안전, 번호+prev/next) +
+  front-lib `page` 파라미터 관통 — community·forum·blog·magazine·jobs·shop·realestate 7벌 9페이지가
+  `?page=`를 소비(필터 쿼리 보존). wiki(total 미제공)·reserve·studio(API 무페이지)는 비대상.
+- [x] **404 / loading / error 바운더리** (D-125): `NotFoundState/ErrorState/LoadingState`(front-ui, 3언어 내장)를
+  10벌 전부의 `not-found.tsx`·`error.tsx`·`loading.tsx`로 배선. 페이지 수준 try/catch(백엔드 포트 안내)는
+  정보성이 있어 유지 — 바운더리는 마지막 안전망.
 - [ ] **통합검색 페이지 부재**: 코어 `/api/v1/search` 존재하나 `search:read` 스코프가 데모 OAuth 클라이언트에
   없음 + 검색 페이지 없음. 목록 API의 `q`(제목검색) 파라미터도 프런트가 미사용.
 - [x] 상세 댓글/답변 렌더(community·forum·blog·magazine), shop 상품 후기 렌더 — D-120 / D-121

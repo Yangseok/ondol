@@ -194,11 +194,11 @@ export interface BookNodeContent {
 
 export interface OndolClient {
   getSite(): Promise<SiteData>;
-  getPosts(slug: string, cat?: string): Promise<PostList>;
+  getPosts(slug: string, cat?: string, page?: number): Promise<PostList>;
   getPost(id: string | number): Promise<PostDetail>;
-  getWikiPages(q?: string): Promise<WikiList>;
+  getWikiPages(q?: string, page?: number): Promise<WikiList>;
   getWikiPage(title: string): Promise<WikiPage>;
-  getProducts(q?: string): Promise<ProductList>;
+  getProducts(q?: string, page?: number): Promise<ProductList>;
   getProduct(id: string | number): Promise<ProductDetail>;
   getEvents(params?: { q?: string; date?: string; guests?: number }): Promise<EventList>;
   getSeats(id: string | number): Promise<SeatList>;
@@ -255,16 +255,29 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
       if (!res.ok) throw new Error(`Ondol /api/site → ${res.status}`);
       return res.json() as Promise<SiteData>;
     },
-    getPosts: (slug, cat = "") =>
-      authed<PostList>(
-        `/api/v1/boards/${slug}/posts${cat ? `?cat=${encodeURIComponent(cat)}` : ""}`,
-      ),
+    getPosts: (slug, cat = "", page = 1) => {
+      const qs = new URLSearchParams();
+      if (cat) qs.set("cat", cat);
+      if (page > 1) qs.set("page", String(page));
+      const q = qs.toString();
+      return authed<PostList>(`/api/v1/boards/${slug}/posts${q ? `?${q}` : ""}`);
+    },
     getPost: (id) => authed<PostDetail>(`/api/v1/posts/${id}`),
-    getWikiPages: (q = "") =>
-      authed<WikiList>(`/api/v1/wiki/pages${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    getWikiPages: (q = "", page = 1) => {
+      const qs = new URLSearchParams();
+      if (q) qs.set("q", q);
+      if (page > 1) qs.set("page", String(page));
+      const s = qs.toString();
+      return authed<WikiList>(`/api/v1/wiki/pages${s ? `?${s}` : ""}`);
+    },
     getWikiPage: (title) => authed<WikiPage>(`/api/v1/wiki/pages/${encodeURIComponent(title)}`),
-    getProducts: (q = "") =>
-      authed<ProductList>(`/api/v1/shop/products${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    getProducts: (q = "", page = 1) => {
+      const qs = new URLSearchParams();
+      if (q) qs.set("q", q);
+      if (page > 1) qs.set("page", String(page));
+      const s = qs.toString();
+      return authed<ProductList>(`/api/v1/shop/products${s ? `?${s}` : ""}`);
+    },
     getProduct: (id) => authed<ProductDetail>(`/api/v1/shop/products/${id}`),
     getEvents: (params = {}) => {
       const qs = new URLSearchParams();
@@ -292,6 +305,27 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
           ? `${base}${path}`
           : `${base}/uploads/${path}`,
   };
+}
+
+/** HTML/공백을 걷어낸 발췌 — 상세 페이지 `generateMetadata`의 description 용 (D-125).
+ *  코어 API가 주는 content(HTML)나 긴 본문을 검색결과·SNS 카드 길이로 줄인다. */
+export function excerpt(html: string, max = 160): string {
+  const text = html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** 페이지 수 계산 — Pager와 목록 페이지가 공유 (D-125) */
+export function totalPages(page: { per_page: number; total: number }): number {
+  return Math.max(1, Math.ceil(page.total / Math.max(1, page.per_page)));
 }
 
 /** 디자인 토큰(c-primary 등) → :root 주입용 CSS 변수 문자열 */

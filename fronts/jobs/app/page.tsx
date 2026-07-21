@@ -1,4 +1,4 @@
-import { Badge, Card } from "@ondol/front-ui";
+import { Badge, Card, Pager } from "@ondol/front-ui";
 import { getPosts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
@@ -15,13 +15,21 @@ const LOGO_TONES = [
   "bg-violet-100 text-violet-700",
 ];
 
-export default async function Home({ searchParams }: { searchParams: { cat?: string } }) {
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: { cat?: string; page?: string };
+}) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   const cat = searchParams.cat ?? "";
+  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let rows;
+  let paging;
   try {
-    rows = (await getPosts("jobs", cat)).data;
+    const list = await getPosts("jobs", cat, pg);
+    rows = list.data;
+    paging = list.page;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -91,6 +99,19 @@ export default async function Home({ searchParams }: { searchParams: { cat?: str
           );
         })}
       </ul>
+      {/* 페이지네이션 (D-125) — 직무 필터(cat) 보존 */}
+      <Pager
+        page={paging.page}
+        perPage={paging.per_page}
+        total={paging.total}
+        href={(n) => {
+          const qs = new URLSearchParams();
+          if (cat) qs.set("cat", cat);
+          if (n > 1) qs.set("page", String(n));
+          const s = qs.toString();
+          return s ? `/?${s}` : "/";
+        }}
+      />
     </section>
   );
 }

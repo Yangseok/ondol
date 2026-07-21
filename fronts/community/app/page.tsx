@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { Badge, Card } from "@ondol/front-ui";
+import { Badge, Card, Pager } from "@ondol/front-ui";
 import { pickLang } from "@ondol/front-lib";
 import { getPosts } from "@/lib/api";
 import { t } from "@/lib/i18n";
@@ -12,12 +12,16 @@ function ymd(iso: string): string {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: { page?: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let rows;
+  let paging;
   try {
-    rows = (await getPosts("gd")).data;
+    const list = await getPosts("gd", "", pg);
+    rows = list.data;
+    paging = list.page;
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
@@ -137,6 +141,13 @@ export default async function Home() {
             </tbody>
           </table>
         </Card>
+        {/* 페이지네이션 (D-125) — 코어 목록 API의 total/per_page 소비 */}
+        <Pager
+          page={paging.page}
+          perPage={paging.per_page}
+          total={paging.total}
+          href={(n) => (n > 1 ? `/?page=${n}` : "/")}
+        />
       </section>
 
       {/* 우측 레일 — 실시간 개념글 */}

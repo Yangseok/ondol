@@ -1,9 +1,24 @@
 import { assetUrl, getBook } from "@/lib/api";
 import { cookies } from "next/headers";
+import type { Metadata } from "next";
 import { pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125) — 책 제목 + 로그라인
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  try {
+    const { data } = await getBook(params.id);
+    return {
+      title: data.title,
+      description: data.logline,
+      openGraph: { title: data.title, description: data.logline, type: "book" },
+    };
+  } catch {
+    return {};
+  }
+}
 
 export default async function BookPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);

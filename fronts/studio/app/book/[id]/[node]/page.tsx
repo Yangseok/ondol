@@ -1,9 +1,25 @@
 import { getBook, getBookNode } from "@/lib/api";
 import { cookies } from "next/headers";
-import { pickLang, type Lang } from "@ondol/front-lib";
+import type { Metadata } from "next";
+import { excerpt, pickLang, type Lang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125) — 절 제목 + 본문 발췌
+export async function generateMetadata({
+  params,
+}: {
+  params: { id: string; node: string };
+}): Promise<Metadata> {
+  try {
+    const { data } = await getBookNode(params.id, params.node);
+    const description = excerpt(data.content);
+    return { title: data.title, description, openGraph: { title: data.title, description } };
+  } catch {
+    return {};
+  }
+}
 
 export default async function ReaderPage({
   params,

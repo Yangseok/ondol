@@ -1,10 +1,27 @@
 import { cookies } from "next/headers";
+import type { Metadata } from "next";
 import { Badge, Card } from "@ondol/front-ui";
-import { pickLang } from "@ondol/front-lib";
+import { excerpt, pickLang } from "@ondol/front-lib";
 import { getPost } from "@/lib/api";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125) — 검색결과·SNS 공유가 글별 제목/요약을 갖는다.
+// fetch가 ISR 캐시로 중복 제거되므로 본문 렌더와 이중 호출 비용은 없다.
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  try {
+    const { data } = await getPost(params.id);
+    const description = excerpt(data.content);
+    return {
+      title: data.title,
+      description,
+      openGraph: { title: data.title, description, type: "article" },
+    };
+  } catch {
+    return {};
+  }
+}
 
 export default async function PostPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);

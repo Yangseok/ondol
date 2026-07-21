@@ -225,9 +225,9 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [ ] realestate 지도 반응형 이미지·서버 렌더 목록 이미지 최적화 — 파생 승격 시 (D-119, 데모는 수용)
 
 **파생 포트폴리오 헤드리스(트랙 B) 후속** (D-120/D-121 + 2026-07-21 전수 점검 — 상세: [DERIVED-CATALOG.md §11](DERIVED-CATALOG.md))
-- [ ] **동적 SEO 메타데이터** — 트랙 B 상세 전부 `generateMetadata` 없음(정적 title 공유) → 10벌 일괄 (§11-A)
-- [ ] **페이지네이션** — 목록 API가 total/OFFSET 제공하나 프런트 미소비(첫 20건만) → `?page=` + 페이저 (§11-A)
-- [ ] **404/loading/error 바운더리** — 트랙 B에 한 곳도 없음, 공용 바운더리로 정리 (§11-A)
+- [x] **동적 SEO 메타데이터** — 상세 11페이지 `generateMetadata` + layout title 템플릿 10벌 (§11-A) — D-125
+- [x] **페이지네이션** — front-ui `Pager` + `?page=` 소비 7벌 9페이지 (§11-A) — D-125
+- [x] **404/loading/error 바운더리** — front-ui 공용 상태 + 10벌 배선 (§11-A) — D-125
 - [ ] 헤드리스 통합검색 페이지(`/api/v1/search`) — 데모 OAuth 클라이언트에 `search:read` 스코프 시드 확장 선행 (§11-A)
 - [ ] shop 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영 — 로컬 DB 필요
 - [ ] portfolio E2E에 댓글·게시판 스위처·후기·핸드오프 단언 추가

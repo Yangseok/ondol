@@ -1,3 +1,4 @@
+import { Pager } from "@ondol/front-ui";
 import { assetUrl, getProducts } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
@@ -15,12 +16,16 @@ const TONES = [
   "from-slate-200 to-gray-100",
 ];
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: { page?: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let products;
+  let paging;
   try {
-    products = (await getProducts()).data;
+    const list = await getProducts("", pg);
+    products = list.data;
+    paging = list.page;
   } catch (e) {
     return (
       <div className="mt-6 rounded-card border border-line bg-paper p-6 text-muted">
@@ -77,6 +82,13 @@ export default async function Home() {
           </a>
         ))}
       </div>
+      {/* 페이지네이션 (D-125) */}
+      <Pager
+        page={paging.page}
+        perPage={paging.per_page}
+        total={paging.total}
+        href={(n) => (n > 1 ? `/?page=${n}` : "/")}
+      />
     </section>
   );
 }

@@ -7,7 +7,8 @@ import { getSite, tokensToCss } from "@/lib/api";
 import { t } from "@/lib/i18n";
 
 export const metadata = {
-  title: "Community — Ondol 헤드리스",
+  // 상세 페이지가 generateMetadata로 제목을 채우면 "%s · Community"로 조합 (D-125)
+  title: { default: "Community — Ondol 헤드리스", template: "%s · Community" },
   description: "디시인사이드형 갤러리 커뮤니티 — 헤드리스(Next.js) 트랙 B",
 };
 

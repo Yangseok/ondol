@@ -1,9 +1,25 @@
 import { getPost } from "@/lib/api";
 import { cookies } from "next/headers";
-import { pickLang } from "@ondol/front-lib";
+import type { Metadata } from "next";
+import { excerpt, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
+
+// 동적 SEO 메타 (D-125) — fetch는 ISR 캐시로 중복 제거된다.
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  try {
+    const { data } = await getPost(params.id);
+    const description = excerpt(data.content);
+    return {
+      title: data.title,
+      description,
+      openGraph: { title: data.title, description, type: "article" },
+    };
+  } catch {
+    return {};
+  }
+}
 
 export default async function PostPage({ params }: { params: { id: string } }) {
   const lang = pickLang(cookies().get("lang")?.value);
