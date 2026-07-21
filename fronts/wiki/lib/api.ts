@@ -4,7 +4,7 @@ import { createOndolClient, tokensToCss as _tokensToCss } from "@ondol/front-lib
 
 const cms = createOndolClient({
   tag: "wiki",
-  scope: "wiki:read",
+  scope: "wiki:read search:read",
   base: process.env.CMS_BASE_URL || "http://127.0.0.1:3005",
   clientId: "wiki-headless",
   clientSecret: "wiki-headless-demo-secret",
@@ -13,6 +13,7 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getWikiPages = (q?: string) => cms.getWikiPages(q);
 export const getWikiPage = (title: string) => cms.getWikiPage(title);
+export const search = (q: string) => cms.search(q);
 export const tokensToCss = _tokensToCss;
 
-export type { SiteData, WikiRow, WikiList, WikiPage, MenuNode } from "@ondol/front-lib";
+export type { SiteData, WikiRow, WikiList, WikiPage, MenuNode, SearchResult } from "@ondol/front-lib";

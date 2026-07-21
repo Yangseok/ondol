@@ -1616,6 +1616,36 @@
   `<title>글제목 · Community</title>`+description(HTML 제거 발췌)+og:title, `/no-such-page` →
   스타일된 404(HTTP 404). 미처리 잔여: 통합검색 페이지(§11-A, `search:read` 스코프 시드 선행).
 
+## D-126: 헤드리스(트랙 B) 통합검색 페이지 — search:read 스코프 + /search (§11-A 종결)
+
+- **날짜**: 2026-07-22
+- **배경**: DERIVED-CATALOG §11-A의 마지막 남은 갭. 코어 `/api/v1/search`(D-042/D-057)는
+  있었으나 (1) 데모 OAuth 클라이언트에 `search:read` 스코프가 없었고 (2) 프런트에 검색
+  페이지가 없었다(community 헤더의 검색창·wiki의 ⌘K 배지는 **비동작 장식**이었다).
+- **결정·구현**:
+  - **대상 5벌** — `/api/v1/search`가 다루는 **게시글+위키** 콘텐츠형: community·forum·blog·
+    magazine(게시글)·wiki(위키). shop(상품검색은 `getProducts?q=` 별도)·reserve·studio·
+    jobs·realestate는 비대상(제네릭 글검색 UI 부적합 / 텍스트검색 없음).
+  - **스코프**: 5개 사이트 시드의 `api_clients.scopes`에 `search:read` 추가
+    (community/forum/blog/magazine=`board:read search:read`, wiki=`wiki:read search:read`).
+    **멱등 갱신**: 기존 데모 DB(이미 시드됨)도 반영되도록 `seed_headless_client`의
+    "존재 시 early-return"을 "존재 시 scopes UPDATE 후 return"으로 교체.
+  - **공유 UI** (`@ondol/front-ui`): `SearchForm`(GET /search, compact=헤더용) +
+    `SearchResults`(게시글/위키 섹션, `wikiHref` 제공 시에만 위키 노출 — 게시글 프런트는
+    게시글만, wiki는 위키만) + `searchLabel`. 문구 3언어 내장(바운더리 D-125와 동일 정책).
+  - **클라이언트** (`@ondol/front-lib`): `OndolClient.search(q)` + `SearchResult` 타입.
+    빈 질의는 네트워크 없이 빈 결과. 5개 앱 어댑터에 `scope`(+`search:read`)·`getSearch` 배선.
+  - **페이지**: 5벌 `/search`(`?q=` 서버 렌더, `robots:{index:false}`). 헤더 검색 진입점:
+    community 비동작 폼 교체·forum/blog/magazine 신규·wiki ⌘K 배지 교체.
+- **이유**: 코어 무수정, 공유 패키지 2곳에 집약(D-125 패턴 계승). 비동작 장식을 실제 동작으로
+  바꿔 "만들다 만" 인상 해소. §11-A(트랙 B 공통 구조 갭) 완전 종결.
+- **대안**: 클라이언트 상세 검색(별도 검색 스코프 없이 목록 API `q=` 활용) — `/api/v1/search`가
+  이미 게시글+위키 통합이라 재사용. 전 10벌 검색 — 상품/예매/책은 API·UX가 달라 콘텐츠형 5벌로 한정.
+- **검증**: 5벌 `next build` 통과(+/search 라우트), 5개 사이트 크레이트 컴파일 통과.
+  community 라이브 스모크: 시드 스코프=`board:read search:read` 확인, OAuth 토큰이 두 스코프
+  발급, `/api/v1/search?q=작업`→게시글 히트, 프런트 `/search?q=작업`→히트 링크(/post/1)+제목+
+  검색폼, 빈 질의 안내, 결과없음 안내, 헤더 검색폼(action=/search) 확인.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

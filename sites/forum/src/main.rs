@@ -232,6 +232,13 @@ async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?
         .is_some();
     if exists {
+        // 기존 데모 DB에도 스코프 변경(D-126: search:read 추가)이 반영되도록 멱등 갱신.
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE api_clients SET scopes = $2 WHERE client_id = $1",
+            [DEMO_CLIENT_ID.into(), "board:read search:read".into()],
+        ))
+        .await?;
         return Ok(());
     }
     let secret_hash = ondol_core::bcrypt::hash(DEMO_CLIENT_SECRET, ondol_core::bcrypt::DEFAULT_COST)?;
@@ -244,7 +251,7 @@ async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
             secret_hash.into(),
             "Forum Headless Front".into(),
             "포트폴리오 헤드리스 데모 클라이언트 (D-111)".into(),
-            "board:read".into(),
+            "board:read search:read".into(),
         ],
     ))
     .await?;

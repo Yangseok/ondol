@@ -1,7 +1,7 @@
 import "./globals.css";
 import type { ReactNode } from "react";
 import { cookies } from "next/headers";
-import { SiteHeader } from "@ondol/front-ui";
+import { SiteHeader, SearchForm } from "@ondol/front-ui";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 import { getSite, tokensToCss } from "@/lib/api";
@@ -47,6 +47,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               </a>
             ))}
           </nav>
+          {/* 통합검색 (D-126) */}
+          <SearchForm lang={lang} action="/search" compact className="ml-auto max-md:hidden" />
         </SiteHeader>
         <main className="mx-auto max-w-3xl px-5 py-4">{children}</main>
         <footer className="mx-auto max-w-3xl border-t border-line px-5 py-4 text-xs text-muted">

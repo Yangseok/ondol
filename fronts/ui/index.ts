@@ -8,3 +8,4 @@ export { SiteHeader, LangBadges } from "./components/site-header";
 export { ErrorNote } from "./components/error-note";
 export { Pager } from "./components/pager";
 export { NotFoundState, ErrorState, LoadingState } from "./components/boundary";
+export { SearchForm, SearchResults, searchLabel } from "./components/search-box";

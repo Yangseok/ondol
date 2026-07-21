@@ -99,6 +99,13 @@ async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?
         .is_some();
     if exists {
+        // 기존 데모 DB에도 스코프 변경(D-126: search:read 추가)이 반영되도록 멱등 갱신.
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE api_clients SET scopes = $2 WHERE client_id = $1",
+            [DEMO_CLIENT_ID.into(), "wiki:read search:read".into()],
+        ))
+        .await?;
         return Ok(());
     }
     // 위키 문서는 wiki:read 스코프로 읽는다.
@@ -112,7 +119,7 @@ async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
             secret_hash.into(),
             "Wiki Headless Front".into(),
             "포트폴리오 헤드리스 데모 클라이언트 (D-111)".into(),
-            "wiki:read".into(),
+            "wiki:read search:read".into(),
         ],
     ))
     .await?;

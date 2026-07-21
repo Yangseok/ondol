@@ -96,6 +96,19 @@ export interface WikiPage {
   data: { title: string; content: string; updated_at: string };
 }
 
+// 통합검색 (D-126) — 코어 GET /api/v1/search (search:read). 게시글 + 위키를 함께 돌려준다.
+export interface SearchHit {
+  id: number;
+  title: string;
+  board_slug: string;
+}
+export interface SearchResult {
+  data: {
+    posts: SearchHit[];
+    wiki: { title: string }[];
+  };
+}
+
 export interface ProductRow {
   id: number;
   name: string;
@@ -198,6 +211,8 @@ export interface OndolClient {
   getPost(id: string | number): Promise<PostDetail>;
   getWikiPages(q?: string, page?: number): Promise<WikiList>;
   getWikiPage(title: string): Promise<WikiPage>;
+  /** 통합검색 (D-126, search:read) — 빈 질의는 빈 결과 */
+  search(q: string): Promise<SearchResult>;
   getProducts(q?: string, page?: number): Promise<ProductList>;
   getProduct(id: string | number): Promise<ProductDetail>;
   getEvents(params?: { q?: string; date?: string; guests?: number }): Promise<EventList>;
@@ -271,6 +286,10 @@ export function createOndolClient(cfg: ClientConfig = {}): OndolClient {
       return authed<WikiList>(`/api/v1/wiki/pages${s ? `?${s}` : ""}`);
     },
     getWikiPage: (title) => authed<WikiPage>(`/api/v1/wiki/pages/${encodeURIComponent(title)}`),
+    search: (q) => {
+      if (!q.trim()) return Promise.resolve({ data: { posts: [], wiki: [] } });
+      return authed<SearchResult>(`/api/v1/search?q=${encodeURIComponent(q.trim())}`);
+    },
     getProducts: (q = "", page = 1) => {
       const qs = new URLSearchParams();
       if (q) qs.set("q", q);

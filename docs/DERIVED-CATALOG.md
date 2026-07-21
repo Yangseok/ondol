@@ -289,8 +289,10 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 - [x] **404 / loading / error 바운더리** (D-125): `NotFoundState/ErrorState/LoadingState`(front-ui, 3언어 내장)를
   10벌 전부의 `not-found.tsx`·`error.tsx`·`loading.tsx`로 배선. 페이지 수준 try/catch(백엔드 포트 안내)는
   정보성이 있어 유지 — 바운더리는 마지막 안전망.
-- [ ] **통합검색 페이지 부재**: 코어 `/api/v1/search` 존재하나 `search:read` 스코프가 데모 OAuth 클라이언트에
-  없음 + 검색 페이지 없음. 목록 API의 `q`(제목검색) 파라미터도 프런트가 미사용.
+- [x] **통합검색 페이지** (D-126): 5개 사이트 시드에 `search:read` 스코프 추가(멱등 갱신) + `@ondol/front-ui`
+  `SearchForm`/`SearchResults` + `/search` 페이지 5벌(community·forum·blog·magazine 게시글 / wiki 위키).
+  헤더 검색 진입점 배선(community·wiki의 비동작 장식을 실제 동작으로 교체). shop은 상품검색(`getProducts?q=`)
+  별도, reserve/studio/jobs/realestate는 텍스트검색 비대상.
 - [x] 상세 댓글/답변 렌더(community·forum·blog·magazine), shop 상품 후기 렌더 — D-120 / D-121
 - [x] 고아 게시판 `/board/[slug]` 도달, 죽은 액션(shop 장바구니·jobs 지원) 서버 flow 핸드오프 — D-120 / D-121
 
@@ -318,6 +320,6 @@ fronts/ui/  fronts/lib/[신규] 트랙 B 공유 디자인 시스템 / API 클라
 
 ### 우선순위 제안 (미처리 항목)
 
-1. **A-공통 4종**(SEO 메타·페이지네이션·404/에러 바운더리·검색)이 20벌 전체에 일괄 효과 → 가성비 최상.
+1. ~~**A-공통 4종**(SEO 메타·페이지네이션·404/에러 바운더리·검색)~~ → **완료** (D-125 3종 + D-126 검색). §11-A 종결.
 2. **C 도메인 심화**(jobs/realestate)는 범위가 크고 파생 실서비스 승격 시점에 적합.
 3. **B 유형별 페이지**는 유형 정체성 강화용(아카이브·프로필 등) — 선택적.

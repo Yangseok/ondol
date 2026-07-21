@@ -228,7 +228,7 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] **동적 SEO 메타데이터** — 상세 11페이지 `generateMetadata` + layout title 템플릿 10벌 (§11-A) — D-125
 - [x] **페이지네이션** — front-ui `Pager` + `?page=` 소비 7벌 9페이지 (§11-A) — D-125
 - [x] **404/loading/error 바운더리** — front-ui 공용 상태 + 10벌 배선 (§11-A) — D-125
-- [ ] 헤드리스 통합검색 페이지(`/api/v1/search`) — 데모 OAuth 클라이언트에 `search:read` 스코프 시드 확장 선행 (§11-A)
+- [x] 헤드리스 통합검색 페이지(`/api/v1/search`) — `search:read` 스코프 시드 + `/search` 페이지 5벌(community/forum/blog/magazine/wiki) — D-126
 - [ ] shop 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영 — 로컬 DB 필요
 - [ ] portfolio E2E에 댓글·게시판 스위처·후기·핸드오프 단언 추가
 - [ ] jobs/realestate 도메인 심화(전용 테이블·고급 필터·지원 플로우) — D-114 백로그, 승격 시 (§11-C)

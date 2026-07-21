@@ -4,6 +4,7 @@ import { createOndolClient, tokensToCss as _tokensToCss } from "@ondol/front-lib
 
 const cms = createOndolClient({
   tag: "blog",
+  scope: "board:read search:read",
   base: process.env.CMS_BASE_URL || "http://127.0.0.1:3003",
   clientId: "blog-headless",
   clientSecret: "blog-headless-demo-secret",
@@ -12,7 +13,8 @@ const cms = createOndolClient({
 export const getSite = () => cms.getSite();
 export const getPosts = (slug: string, cat = "", page = 1) => cms.getPosts(slug, cat, page);
 export const getPost = (id: string | number) => cms.getPost(id);
+export const search = (q: string) => cms.search(q);
 export const assetUrl = (path: string) => cms.assetUrl(path);
 export const tokensToCss = _tokensToCss;
 
-export type { SiteData, PostRow, PostList, PostDetail, MenuNode } from "@ondol/front-lib";
+export type { SiteData, PostRow, PostList, PostDetail, MenuNode, SearchResult } from "@ondol/front-lib";

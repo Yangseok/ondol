@@ -1,6 +1,6 @@
 import "./globals.css";
 import type { ReactNode } from "react";
-import { SiteHeader } from "@ondol/front-ui";
+import { SiteHeader, SearchForm } from "@ondol/front-ui";
 import { getSite, getWikiPages, tokensToCss } from "@/lib/api";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
@@ -40,9 +40,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             </a>
           }
         >
-          <span className="ml-1 rounded-md border border-line px-2 py-1 font-mono text-[11px] text-muted">
-            {tr.search_kbd}
-          </span>
+          {/* 통합검색 (D-126) — 가짜 ⌘K 배지를 동작하는 검색 폼으로 교체 */}
+          <SearchForm lang={lang} action="/search" compact className="ml-1 max-md:hidden" />
         </SiteHeader>
         <div className="mx-auto grid max-w-page items-start gap-9 px-5 py-6 md:grid-cols-[230px_1fr]">
           <nav className="sticky top-[70px] max-md:static max-md:border-b max-md:border-line max-md:pb-4">
