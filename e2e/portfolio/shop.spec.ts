@@ -30,4 +30,25 @@ test('트랙 B — 상품 그리드·상세 렌더 + 후기·핸드오프(D-121)
   await expect(page.locator('a[href*="/shop/item/"]').first()).toBeVisible();
 });
 
+test('구조화 카탈로그 계약 — /shop/catalog.json 카테고리·필터(D-131)', async ({ request }) => {
+  const all = await (await request.get(`${A}/shop/catalog.json`)).json();
+  expect(all.categories.length).toBe(4);
+  expect(all.products.length).toBe(6);
+  // 주방 카테고리 필터 → 2건(우드 트레이·세라믹 머그)
+  const kitchen = all.categories.find((c: { name: string }) => c.name === '주방');
+  const filtered = await (await request.get(`${A}/shop/catalog.json?category=${kitchen.id}`)).json();
+  expect(filtered.products.length).toBe(2);
+  for (const p of filtered.products) expect(p.category_id).toBe(kitchen.id);
+});
+
+test('트랙 B — 카테고리 필터 UI가 상품을 좁힌다(D-131)', async ({ page }) => {
+  await page.goto(`${B}/`);
+  const all = await page.locator('a[href^="/product/"]').count();
+  // 카테고리 칩 클릭 → 상품 그리드가 좁혀진다
+  await page.locator('a[href^="/?category="]').first().click();
+  const filtered = await page.locator('a[href^="/product/"]').count();
+  expect(filtered).toBeGreaterThan(0);
+  expect(filtered).toBeLessThan(all);
+});
+
 langSwitchTest(B);

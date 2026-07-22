@@ -1737,6 +1737,27 @@
 - **§11-B 잔여**: shop 카테고리 필터(카테고리 시드 선행 필요)·community/forum 회원 프로필(읽기전용
   트랙 B라 사용자 글 API 선행)만 남음 — 각각 인프라 추가가 따르는 독립 작업.
 
+## D-131: 트랙 B 유형별 페이지 보강 3차 — shop 카테고리 필터 (§11-B)
+
+- **날짜**: 2026-07-22
+- **배경**: §11-B 계속 — shop은 코어 `shop_categories`/`shop_products.category_id` 스키마는 있으나
+  **카테고리를 시드하지 않아** 상품이 전부 미분류였고 필터도 없었다. 카테고리 시드 + 필터를 추가.
+- **결정·구현**:
+  - **카테고리 시드 + 상품 배정**(shop 사이트, 멱등): 조명/가방/주방/홈데코 4종 + 데모 상품 6개 배정
+    (`category_id IS NULL`일 때만 UPDATE — 기존 DB에도 보강). 코어 무수정.
+  - **카탈로그 엔드포인트**(사이트 라우트, geo.json 패턴): `GET /shop/catalog.json?category=<id>` →
+    `{ categories:[{id,name}], products:[...] }`. 코어 상품 API는 category_id 필터만 지원(이름 미제공)이라
+    사이트 엔드포인트가 카테고리 **이름**까지 준다.
+  - **트랙 B 프런트**: shop 홈에 카테고리 칩(`?category=<id>`) + 카탈로그 소비. 상품 6건이라 D-125 페이저는
+    미표출이었으므로 제거. i18n cat_all 3언어. E2E: 카탈로그 계약(카테고리 4·필터 2) + 필터 UI 좁힘.
+- **이유**: jobs/realestate(D-128)에서 확립한 사이트-JSON-엔드포인트 + 필터 칩 패턴을 shop에 적용.
+  코어 스키마(category_id)를 실제로 채워 "미분류 상품" 갭을 해소.
+- **대안**: 코어 상품 API에 카테고리명 조인 추가 — 코어 수정이라 배제, 사이트 카탈로그로. front-lib
+  getProducts에 category 파라미터 추가 — 이름이 없어 칩 렌더 불가라 카탈로그 엔드포인트가 필요.
+- **검증**: `cargo build -p shop` 통과, 라이브 스모크(카테고리 4·주방 필터 2건), shop-front 빌드 통과,
+  portfolio-e2e shop 스펙 통과.
+- **§11-B 잔여**: community/forum 회원 프로필(읽기전용 트랙 B — 사용자별 글 목록 API 선행)만 남음.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

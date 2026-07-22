@@ -2,11 +2,28 @@
 //! 상점 컨텍스트(shop_products, D-032/033)를 재사용한다. 코어 무수정.
 //! 트랙 A: `themes/shop`(니어블랙 미니멀, /shop) / 트랙 B: `fronts/shop`(상품 그리드).
 
+use std::collections::HashMap;
+
+use ondol_core::axum::extract::{Query, State};
+use ondol_core::axum::response::IntoResponse;
+use ondol_core::axum::routing::get;
+use ondol_core::axum::{Json, Router};
 use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
-use ondol_core::{anyhow, SiteHooks};
+use ondol_core::{anyhow, AppState, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "shop-headless";
 const DEMO_CLIENT_SECRET: &str = "shop-headless-demo-secret";
+
+/// (상품명, 카테고리) — 데모 상품을 카테고리에 배정한다 (D-131).
+const PRODUCT_CATEGORY: &[(&str, &str)] = &[
+    ("미니멀 데스크 램프", "조명"),
+    ("리넨 에코백", "가방"),
+    ("세라믹 머그", "주방"),
+    ("우드 트레이", "주방"),
+    ("코튼 담요", "홈데코"),
+    ("황동 북엔드", "홈데코"),
+];
+const CATEGORIES: &[&str] = &["조명", "가방", "주방", "홈데코"];
 
 struct ShopSite;
 
@@ -15,11 +32,91 @@ impl SiteHooks for ShopSite {
         "Shop"
     }
 
+    /// 상점 라우트 (D-131) — 카테고리 목록 + 카테고리별 상품(구조화 필터). geo.json 패턴.
+    fn routes(&self) -> Router<AppState> {
+        Router::new().route("/shop/catalog.json", get(shop_catalog))
+    }
+
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_shop(db).await?;
+        seed_categories(db).await?;
         seed_reviews(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 카테고리 목록 + 카테고리별 상품 (D-131) — 트랙 B 카테고리 필터가 소비.
+/// `?category=<id>` 로 필터(미지정이면 전체). 응답: { categories:[{id,name}], products:[...] }.
+async fn shop_catalog(
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Cat {
+        id: i64,
+        name: String,
+    }
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Product {
+        id: i64,
+        name: String,
+        price: i64,
+        stock: i64,
+        summary: String,
+        image: String,
+        category_id: Option<i64>,
+    }
+    let cats: Vec<(i64, String)> = ondol_core::sqlx::query_as(
+        "SELECT id, name FROM shop_categories ORDER BY sort_order, id",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let category: i64 = q.get("category").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let products: Vec<(i64, String, i64, i64, String, String, Option<i64>)> =
+        ondol_core::sqlx::query_as(
+            "SELECT id, name, price, stock, summary, image, category_id FROM shop_products
+             WHERE is_active AND ($1 = 0 OR category_id = $1)
+             ORDER BY id DESC LIMIT 100",
+        )
+        .bind(category)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    Json(ondol_core::serde_json::json!({
+        "categories": cats.into_iter().map(|(id, name)| Cat { id, name }).collect::<Vec<_>>(),
+        "products": products
+            .into_iter()
+            .map(|(id, name, price, stock, summary, image, category_id)| Product {
+                id, name, price, stock, summary, image, category_id,
+            })
+            .collect::<Vec<_>>(),
+    }))
+}
+
+/// 카테고리 시드 + 상품 배정 (D-131) — 멱등. 카테고리를 만들고 상품에 category_id를 채운다.
+async fn seed_categories(db: &DatabaseConnection) -> anyhow::Result<()> {
+    for (i, name) in CATEGORIES.iter().enumerate() {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO shop_categories(name, sort_order)
+             SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM shop_categories WHERE name = $1)",
+            [(*name).into(), (i as i64).into()],
+        ))
+        .await?;
+    }
+    for (product, cat) in PRODUCT_CATEGORY {
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE shop_products SET category_id = (SELECT id FROM shop_categories WHERE name = $2)
+             WHERE name = $1 AND category_id IS NULL",
+            [(*product).into(), (*cat).into()],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 async fn seed_shop(db: &DatabaseConnection) -> anyhow::Result<()> {
