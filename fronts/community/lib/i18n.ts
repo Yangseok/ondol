@@ -18,6 +18,7 @@ const dict = {
     comments: "댓글", no_comments: "아직 댓글이 없습니다.",
     boards: "갤러리", board_gd: "디자인 갤러리", board_talk: "자유 갤러리",
     footer: "헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)",
+    profile_posts: "작성한 글", profile_joined: "가입", profile_none: "작성한 글이 없습니다.", profile_notfound: "회원을 찾을 수 없습니다.",
   },
   en: {
     search_ph: "Search gallery",
@@ -34,6 +35,7 @@ const dict = {
     comments: "Comments", no_comments: "No comments yet.",
     boards: "Galleries", board_gd: "Design Gallery", board_talk: "Open Gallery",
     footer: "Headless (Next.js) · Track B · Ondol derived portfolio (D-111)",
+    profile_posts: "Posts", profile_joined: "Joined", profile_none: "No posts yet.", profile_notfound: "Member not found.",
   },
   ja: {
     search_ph: "ギャラリー検索",
@@ -50,6 +52,7 @@ const dict = {
     comments: "コメント", no_comments: "まだコメントはありません。",
     boards: "ギャラリー", board_gd: "デザインギャラリー", board_talk: "自由ギャラリー",
     footer: "ヘッドレス(Next.js) · トラックB · Ondol派生ポートフォリオ (D-111)",
+    profile_posts: "投稿", profile_joined: "登録", profile_none: "投稿がありません。", profile_notfound: "会員が見つかりません。",
   },
 } as const;
 

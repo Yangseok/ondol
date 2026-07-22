@@ -43,4 +43,20 @@ test('트랙 B — 통합검색(D-126): /search 결과', async ({ page }) => {
   await expect(page.getByRole('link', { name: /SeaORM/ }).first()).toBeVisible();
 });
 
+test('회원 프로필 계약 — /profile.json 작성자별 스레드(D-132)', async ({ request }) => {
+  const nick = encodeURIComponent('백엔드 지우');
+  const p = await (await request.get(`${A}/profile.json?nick=${nick}`)).json();
+  expect(p.found).toBe(true);
+  expect(p.post_count).toBeGreaterThanOrEqual(2);
+});
+
+test('트랙 B — 상세 작성자 → 프로필 페이지(D-132)', async ({ page }) => {
+  await page.goto(`${B}/`);
+  await page.getByText('SeaORM과 sqlx를 언제 각각 써야 하나요?').first().click();
+  await expect(page).toHaveURL(/\/post\/\d+/);
+  await page.locator('a[href^="/u/"]').first().click();
+  await expect(page).toHaveURL(/\/u\//);
+  await expect(page.getByText('백엔드 지우').first()).toBeVisible();
+});
+
 langSwitchTest(B);

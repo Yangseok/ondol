@@ -13,6 +13,7 @@ const dict = {
     answers: "답변", no_answers: "아직 답변이 없습니다.",
     boards: "포럼", board_ask: "질문·답변", board_dev: "개발 토론",
     footer: "헤드리스(Next.js) · 트랙 B · Ondol 파생 포트폴리오 (D-111)",
+    profile_posts: "작성한 글", profile_joined: "가입", profile_none: "작성한 글이 없습니다.", profile_notfound: "회원을 찾을 수 없습니다.",
   },
   en: {
     banner_title: "Q&A",
@@ -25,6 +26,7 @@ const dict = {
     answers: "Answers", no_answers: "No answers yet.",
     boards: "Forums", board_ask: "Q&A", board_dev: "Dev Talk",
     footer: "Headless (Next.js) · Track B · Ondol derived portfolio (D-111)",
+    profile_posts: "Posts", profile_joined: "Joined", profile_none: "No posts yet.", profile_notfound: "Member not found.",
   },
   ja: {
     banner_title: "Q&A",
@@ -37,6 +39,7 @@ const dict = {
     answers: "回答", no_answers: "まだ回答はありません。",
     boards: "フォーラム", board_ask: "Q&A", board_dev: "開発トーク",
     footer: "ヘッドレス(Next.js) · トラックB · Ondol派生ポートフォリオ (D-111)",
+    profile_posts: "投稿", profile_joined: "登録", profile_none: "投稿がありません。", profile_notfound: "会員が見つかりません。",
   },
 } as const;
 

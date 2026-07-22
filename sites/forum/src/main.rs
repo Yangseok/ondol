@@ -6,12 +6,18 @@
 //!
 //! 코어 무수정 — SiteHooks 로만 확장(D-031). 포럼형 게시판·스레드를 멱등 시드한다.
 
+use std::collections::HashMap;
+
+use ondol_core::axum::extract::{Query, State};
+use ondol_core::axum::response::IntoResponse;
+use ondol_core::axum::routing::get;
+use ondol_core::axum::{Json, Router};
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
 use ondol_core::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, Set, Statement,
 };
-use ondol_core::{anyhow, SiteHooks};
+use ondol_core::{anyhow, AppState, SiteHooks};
 
 /// 트랙 B(헤드리스)용 고정 데모 OAuth 클라이언트 (D-111, 결정 C).
 /// DB를 지워도 init_db 가 매 기동 시 재생성 → 프런트 .env 자격이 계속 유효.
@@ -25,10 +31,84 @@ impl SiteHooks for ForumSite {
         "Forum"
     }
 
+    /// 포럼 라우트 (D-132) — 회원 프로필(작성자별 글 목록). geo.json 패턴.
+    fn routes(&self) -> Router<AppState> {
+        Router::new().route("/profile.json", get(profile_json))
+    }
+
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_forum(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 회원 프로필 (D-132) — 닉네임으로 그 회원이 이 사이트에 쓴 글을 모은다(트랙 B 프로필이 소비).
+async fn profile_json(
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Post {
+        id: i64,
+        title: String,
+        board_slug: String,
+        category: String,
+        created_at: ondol_core::chrono::DateTime<ondol_core::chrono::Utc>,
+        likes: i64,
+    }
+    let nick = q.get("nick").cloned().unwrap_or_default();
+    if nick.is_empty() {
+        return Json(ondol_core::serde_json::json!({ "found": false }));
+    }
+    let member: Option<(i64, ondol_core::chrono::DateTime<ondol_core::chrono::Utc>)> =
+        ondol_core::sqlx::query_as(
+            "SELECT id, created_at FROM users WHERE nickname = $1 AND NOT is_admin ORDER BY id LIMIT 1",
+        )
+        .bind(&nick)
+        .fetch_optional(&state.pool)
+        .await
+        .unwrap_or(None);
+    let Some((uid, joined)) = member else {
+        return Json(ondol_core::serde_json::json!({ "found": false, "nickname": nick }));
+    };
+    let posts: Vec<(i64, String, String, String, ondol_core::chrono::DateTime<ondol_core::chrono::Utc>, i64)> =
+        ondol_core::sqlx::query_as(
+            "SELECT p.id, p.title, b.slug, p.category, p.created_at, p.likes
+             FROM posts p JOIN boards b ON b.id = p.board_id
+             WHERE p.user_id = $1 AND b.list_level <= 1 AND NOT p.is_secret AND NOT p.is_draft
+             ORDER BY p.id DESC LIMIT 100",
+        )
+        .bind(uid)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    Json(ondol_core::serde_json::json!({
+        "found": true,
+        "nickname": nick,
+        "joined_at": joined,
+        "post_count": posts.len(),
+        "posts": posts.into_iter().map(|(id, title, board_slug, category, created_at, likes)| Post {
+            id, title, board_slug, category, created_at, likes,
+        }).collect::<Vec<_>>(),
+    }))
+}
+
+/// 데모 회원을 멱등 생성하고 id를 돌려준다 (D-132) — 작성자 다양화용.
+async fn seed_member(db: &DatabaseConnection, username: &str, nickname: &str) -> anyhow::Result<i64> {
+    db.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO users(username, password_hash, nickname, email, is_admin)
+         VALUES($1, 'x', $2, '', FALSE)
+         ON CONFLICT (username) DO UPDATE SET nickname = EXCLUDED.nickname",
+        [username.into(), nickname.into()],
+    ))
+    .await?;
+    let (id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(username)
+        .fetch_one(&db.get_postgres_connection_pool().clone())
+        .await?;
+    Ok(id)
 }
 
 /// 포럼 그룹 + 게시판 + 데모 스레드를 멱등 시드한다(존재검사 가드).
@@ -114,8 +194,11 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                 .one(db)
                 .await?
                 .map(|u| u.id);
+            // 데모 회원(작성자 다양화, D-132)
+            let jiwoo = seed_member(db, "demo_jiwoo", "백엔드 지우").await?;
+            let hana = seed_member(db, "demo_hana", "데브옵스 하나").await?;
 
-            // (제목, 본문, 카테고리, 추천, 조회) — 카테고리 '해결됨' 은 채택된 질문.
+            // (제목, 본문, 카테고리, 추천, 조회, 작성자 id) — 카테고리 '해결됨' 은 채택된 질문.
             let demo = [
                 (
                     "SeaORM과 sqlx를 언제 각각 써야 하나요?",
@@ -123,6 +206,7 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "해결됨",
                     24,
                     892,
+                    Some(jiwoo),
                 ),
                 (
                     "Axum에서 미들웨어 순서 때문에 세션이 안 잡힙니다",
@@ -130,6 +214,7 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "질문",
                     8,
                     341,
+                    Some(jiwoo),
                 ),
                 (
                     "배포 파이프라인(GitHub Actions→GHCR) 후기 공유합니다",
@@ -137,6 +222,7 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "답변",
                     15,
                     455,
+                    Some(hana),
                 ),
                 (
                     "PostgreSQL 전문검색, pg_trgm이면 충분할까요?",
@@ -144,13 +230,14 @@ async fn seed_forum(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "질문",
                     6,
                     203,
+                    admin_id,
                 ),
             ];
             let mut first_post_id: Option<i64> = None;
-            for (title, content, category, likes, hit) in demo {
+            for (title, content, category, likes, hit, author) in demo {
                 let m = posts::ActiveModel {
                     board_id: Set(board.id),
-                    user_id: Set(admin_id),
+                    user_id: Set(author),
                     guest_name: Set(String::new()),
                     guest_password: Set(String::new()),
                     title: Set(title.to_string()),

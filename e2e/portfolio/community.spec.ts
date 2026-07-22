@@ -67,4 +67,25 @@ test('트랙 B — 동적 SEO 메타(D-125): 상세 title이 글 제목', async 
   await expect(page).toHaveTitle(/오늘 작업물 투척한다/);
 });
 
+test('회원 프로필 계약 — /profile.json 작성자별 글(D-132)', async ({ request }) => {
+  const nick = encodeURIComponent('디자이너 소연');
+  const p = await (await request.get(`${A}/profile.json?nick=${nick}`)).json();
+  expect(p.found).toBe(true);
+  expect(p.post_count).toBeGreaterThanOrEqual(2);
+  expect(p.posts.length).toBe(p.post_count);
+  // 없는 회원
+  const none = await (await request.get(`${A}/profile.json?nick=nobody_xyz`)).json();
+  expect(none.found).toBe(false);
+});
+
+test('트랙 B — 상세 작성자 → 프로필 페이지(D-132)', async ({ page }) => {
+  await page.goto(`${B}/`);
+  await page.getByText('오늘 작업물 투척한다').first().click();
+  await expect(page).toHaveURL(/\/post\/\d+/);
+  // 작성자 링크 클릭 → 프로필로 이동, 그 회원의 글 목록이 보인다
+  await page.locator('a[href^="/u/"]').first().click();
+  await expect(page).toHaveURL(/\/u\//);
+  await expect(page.getByText('디자이너 소연').first()).toBeVisible();
+});
+
 langSwitchTest(B);

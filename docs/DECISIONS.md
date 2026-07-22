@@ -1758,6 +1758,29 @@
   portfolio-e2e shop 스펙 통과.
 - **§11-B 잔여**: community/forum 회원 프로필(읽기전용 트랙 B — 사용자별 글 목록 API 선행)만 남음.
 
+## D-132: 트랙 B 회원 프로필 — community·forum 작성자별 글 (§11-B 종결)
+
+- **날짜**: 2026-07-22
+- **배경**: §11-B 마지막 항목. 시드 글이 전부 admin 작성이라 프로필이 단일 작성자 데모밖에 안 됐다.
+  **작성자 다양화 시드**를 선행해 의미 있는 회원 프로필을 만든다.
+- **결정·구현**:
+  - **작성자 다양화 시드**: community(디자이너 소연·개발자 민준)·forum(백엔드 지우·데브옵스 하나) 데모
+    회원을 멱등 생성하고, 데모 글을 이들에게 배정(전 admin → 작성자 분산). 비관리자·비로그인 계정.
+  - **프로필 엔드포인트**(사이트 라우트, geo.json 패턴): `GET /profile.json?nick=<닉네임>` →
+    `{ found, nickname, joined_at, post_count, posts:[{id,title,board_slug,category,created_at,likes}] }`.
+    닉네임 키(트랙 B는 읽기전용이라 작성자명이 유일한 노출 식별자), 비관리자 회원만.
+  - **프로필 페이지 + 작성자 링크**: 트랙 B `/u/[nick]`(아바타·가입일·작성 글 목록, noindex) +
+    상세의 작성자명을 `/u/{author}`로 링크. i18n 3언어(profile_*). E2E: 프로필 계약(found·count·없는 회원)
+    + 상세→작성자→프로필 이동.
+- **이유**: jobs/realestate/shop(D-128/131)에서 확립한 사이트-JSON-엔드포인트 패턴 재사용. 작성자
+  다양화가 선행이라 시드부터 손봄(프로필의 실효성 확보). §11-B(유형별 폴리시) 전 항목 종결.
+- **대안**: user_id 키 — 트랙 B가 author를 nickname으로만 노출하므로 닉네임 키가 자연스럽다. 코어에
+  사용자 글 API 추가 — 코어 무수정 원칙으로 사이트 엔드포인트. 프로필에 댓글/활동 — 데모 범위 밖.
+- **검증**: `cargo build -p community -p forum` 통과, 라이브 스모크(소연 2글·민준 1글·목록 API 작성자
+  분산 확인, 상세 작성자 링크), 트랙 B 빌드, portfolio-e2e community/forum 스펙 통과.
+- **§11-B 종결**: 유형별 페이지 보강(realestate 미니맵 D-129 · blog/magazine/wiki D-130 · shop D-131 ·
+  community/forum 프로필 D-132) 전부 완료. §11(트랙 B 인벤토리) 미처리 항목 없음.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

@@ -48,7 +48,10 @@ export default async function PostPage({ params }: { params: { id: string } }) {
       </div>
       <h1 className="text-xl font-extrabold tracking-tight">{d.title}</h1>
       <div className="mt-1.5 flex items-center gap-2 border-b border-line pb-4 text-xs text-muted">
-        <span className="font-semibold text-ink/80">{d.author}</span>
+        {/* 작성자 → 프로필 (D-132) */}
+        <a href={`/u/${encodeURIComponent(d.author)}`} className="font-semibold text-ink/80 hover:text-primary hover:underline">
+          {d.author}
+        </a>
         <span>·</span>
         <span>{new Date(d.created_at).toLocaleDateString(lang)}</span>
         <span>·</span>

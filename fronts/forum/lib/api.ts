@@ -16,4 +16,21 @@ export const getPost = (id: string | number) => cms.getPost(id);
 export const search = (q: string) => cms.search(q);
 export const tokensToCss = _tokensToCss;
 
+// 회원 프로필 (D-132) — 사이트 전용 /profile.json?nick=<닉네임>(작성자별 글 목록, geo.json 패턴).
+export interface Profile {
+  found: boolean;
+  nickname: string;
+  joined_at?: string;
+  post_count?: number;
+  posts?: { id: number; title: string; board_slug: string; category: string; created_at: string; likes: number }[];
+}
+export async function getProfile(nick: string): Promise<Profile> {
+  const base = process.env.CMS_BASE_URL ?? "http://127.0.0.1:3002";
+  const res = await fetch(`${base}/profile.json?nick=${encodeURIComponent(nick)}`, {
+    next: { revalidate: 60, tags: ["forum"] },
+  });
+  if (!res.ok) throw new Error(`Ondol /profile.json → ${res.status}`);
+  return res.json() as Promise<Profile>;
+}
+
 export type { SiteData, PostRow, PostList, PostDetail, MenuNode, SearchResult } from "@ondol/front-lib";

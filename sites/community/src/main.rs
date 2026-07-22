@@ -7,12 +7,18 @@
 //! 코어(`crates/ondol-core`)는 수정하지 않는다 — SiteHooks로만 확장(D-031).
 //! 여기서는 갤러리형 게시판·데모 글을 **멱등**하게 시드한다(코어 db::init 직후 실행).
 
+use std::collections::HashMap;
+
+use ondol_core::axum::extract::{Query, State};
+use ondol_core::axum::response::IntoResponse;
+use ondol_core::axum::routing::get;
+use ondol_core::axum::{Json, Router};
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
 use ondol_core::sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter, Set, Statement,
 };
-use ondol_core::{anyhow, SiteHooks};
+use ondol_core::{anyhow, AppState, SiteHooks};
 
 /// 트랙 B(헤드리스, fronts/community)가 코어 `/api/v1/*`(Bearer 필수)를 읽기 위한
 /// **고정 데모 OAuth 클라이언트** (D-111, 사용자 결정 C). 값이 고정이라 DB를 지워도
@@ -28,10 +34,87 @@ impl SiteHooks for CommunitySite {
         "Community"
     }
 
+    /// 커뮤니티 라우트 (D-132) — 회원 프로필(작성자별 글 목록). geo.json 패턴.
+    fn routes(&self) -> Router<AppState> {
+        Router::new().route("/profile.json", get(profile_json))
+    }
+
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_gallery(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 회원 프로필 (D-132) — 닉네임으로 그 회원이 이 사이트에 쓴 글을 모은다(트랙 B 프로필이 소비).
+/// 트랙 B는 읽기 전용이라 닉네임 키로 충분(작성자명이 프런트에 노출되는 유일한 식별자).
+async fn profile_json(
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Post {
+        id: i64,
+        title: String,
+        board_slug: String,
+        category: String,
+        created_at: ondol_core::chrono::DateTime<ondol_core::chrono::Utc>,
+        likes: i64,
+    }
+    let nick = q.get("nick").cloned().unwrap_or_default();
+    if nick.is_empty() {
+        return Json(ondol_core::serde_json::json!({ "found": false }));
+    }
+    // 회원 존재 + 가입일
+    let member: Option<(i64, ondol_core::chrono::DateTime<ondol_core::chrono::Utc>)> =
+        ondol_core::sqlx::query_as(
+            "SELECT id, created_at FROM users WHERE nickname = $1 AND NOT is_admin ORDER BY id LIMIT 1",
+        )
+        .bind(&nick)
+        .fetch_optional(&state.pool)
+        .await
+        .unwrap_or(None);
+    let Some((uid, joined)) = member else {
+        return Json(ondol_core::serde_json::json!({ "found": false, "nickname": nick }));
+    };
+    let posts: Vec<(i64, String, String, String, ondol_core::chrono::DateTime<ondol_core::chrono::Utc>, i64)> =
+        ondol_core::sqlx::query_as(
+            "SELECT p.id, p.title, b.slug, p.category, p.created_at, p.likes
+             FROM posts p JOIN boards b ON b.id = p.board_id
+             WHERE p.user_id = $1 AND b.list_level <= 1 AND NOT p.is_secret AND NOT p.is_draft
+             ORDER BY p.id DESC LIMIT 100",
+        )
+        .bind(uid)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    Json(ondol_core::serde_json::json!({
+        "found": true,
+        "nickname": nick,
+        "joined_at": joined,
+        "post_count": posts.len(),
+        "posts": posts.into_iter().map(|(id, title, board_slug, category, created_at, likes)| Post {
+            id, title, board_slug, category, created_at, likes,
+        }).collect::<Vec<_>>(),
+    }))
+}
+
+/// 데모 회원을 멱등 생성하고 id를 돌려준다 (D-132) — 작성자 다양화용(비관리자, level 기본).
+async fn seed_member(db: &DatabaseConnection, username: &str, nickname: &str) -> anyhow::Result<i64> {
+    // 비밀번호는 데모용 고정 해시 불필요(로그인 안 함) — placeholder 해시.
+    db.execute(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "INSERT INTO users(username, password_hash, nickname, email, is_admin)
+         VALUES($1, 'x', $2, '', FALSE)
+         ON CONFLICT (username) DO UPDATE SET nickname = EXCLUDED.nickname",
+        [username.into(), nickname.into()],
+    ))
+    .await?;
+    let (id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(username)
+        .fetch_one(&db.get_postgres_connection_pool().clone())
+        .await?;
+    Ok(id)
 }
 
 /// 헤드리스 프런트용 고정 OAuth 클라이언트를 멱등 시드한다(없을 때만 생성).
@@ -157,8 +240,11 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                 .one(db)
                 .await?
                 .map(|u| u.id);
+            // 데모 회원(작성자 다양화, D-132) — 프로필 페이지가 여러 작성자를 보이도록.
+            let soyeon = seed_member(db, "demo_soyeon", "디자이너 소연").await?;
+            let minjun = seed_member(db, "demo_minjun", "개발자 민준").await?;
 
-            // (제목, 본문, 카테고리, 추천, 조회) — 추천 10↑은 갤러리에서 개념글(🔥)로 강조된다.
+            // (제목, 본문, 카테고리, 추천, 조회, 작성자 id) — 추천 10↑은 갤러리에서 개념글(🔥)로 강조.
             let demo = [
                 (
                     "오늘 작업물 투척한다",
@@ -166,6 +252,7 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "자랑",
                     58,
                     1204,
+                    Some(soyeon),
                 ),
                 (
                     "이 폰트 조합 어떰..?",
@@ -173,6 +260,7 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "질문",
                     34,
                     892,
+                    Some(soyeon),
                 ),
                 (
                     "헤드리스 vs 서버렌더 뭐가 맞음",
@@ -180,6 +268,7 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "정보",
                     6,
                     341,
+                    Some(minjun),
                 ),
                 (
                     "방금 만든 배너 짤 투척.jpg",
@@ -187,13 +276,14 @@ async fn seed_gallery(db: &DatabaseConnection) -> anyhow::Result<()> {
                     "자랑",
                     12,
                     455,
+                    admin_id,
                 ),
             ];
             let mut first_post_id: Option<i64> = None;
-            for (title, content, category, likes, hit) in demo {
+            for (title, content, category, likes, hit, author) in demo {
                 let m = posts::ActiveModel {
                     board_id: Set(board.id),
-                    user_id: Set(admin_id),
+                    user_id: Set(author),
                     guest_name: Set(String::new()),
                     guest_password: Set(String::new()),
                     title: Set(title.to_string()),
