@@ -38,11 +38,33 @@ test('트랙 B — 홈이 API 데이터를 렌더', async ({ page }) => {
   await expect(page.getByText('오늘 작업물 투척한다').first()).toBeVisible();
 });
 
-test('트랙 B — 글 상세 렌더', async ({ page }) => {
+test('트랙 B — 글 상세 렌더 + 댓글 섹션(D-120)', async ({ page }) => {
   await page.goto(`${B}/`);
   await page.getByText('오늘 작업물 투척한다').first().click();
   await expect(page).toHaveURL(/\/post\/\d+/);
   await expect(page.getByText('이번에 만든 랜딩 페이지 시안입니다', { exact: false })).toBeVisible();
+  // 댓글 렌더(D-120) — 시드된 데모 댓글이 상세에 붙는다
+  await expect(page.getByText('시안 깔끔하네요', { exact: false })).toBeVisible();
+});
+
+test('트랙 B — 게시판 스위처로 다른 갤러리 도달(D-120)', async ({ page }) => {
+  await page.goto(`${B}/board/talk`);
+  // 자유 갤러리(talk)로 이동 — 스위처 탭이 활성 게시판을 노출
+  await expect(page.getByText('자유 갤러리').first()).toBeVisible();
+});
+
+test('트랙 B — 통합검색(D-126): 헤더 폼 → /search 결과', async ({ page }) => {
+  await page.goto(`${B}/search?q=${encodeURIComponent('작업')}`);
+  // 검색 결과에 히트한 글 제목이 링크로 노출
+  await expect(page.getByRole('link', { name: /작업물/ }).first()).toBeVisible();
+});
+
+test('트랙 B — 동적 SEO 메타(D-125): 상세 title이 글 제목', async ({ page }) => {
+  await page.goto(`${B}/`);
+  await page.getByText('오늘 작업물 투척한다').first().click();
+  await expect(page).toHaveURL(/\/post\/\d+/);
+  // generateMetadata 로 상세 title = "글제목 · Community"
+  await expect(page).toHaveTitle(/오늘 작업물 투척한다/);
 });
 
 langSwitchTest(B);

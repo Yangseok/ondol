@@ -39,10 +39,12 @@ test('트랙 A — 지원 플로우: 가입 → 지원 → 접수 확인 → 중
   }
 });
 
-test('트랙 B — 공고 목록·상세 렌더', async ({ page }) => {
+test('트랙 B — 공고 목록·상세 렌더 + 지원 핸드오프(D-121)', async ({ page }) => {
   await page.goto(`${B}/`);
   await page.locator('a[href^="/post/"]').first().click();
   await expect(page).toHaveURL(/\/post\/\d+/);
+  // 지원(쓰기) 핸드오프(D-121) — 서버 flow /jobs/{id} 로 링크
+  await expect(page.locator('a[href*="/jobs/"]').first()).toBeVisible();
 });
 
 langSwitchTest(B);

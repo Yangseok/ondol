@@ -18,4 +18,10 @@ test('트랙 B — 홈·문서 상세 렌더', async ({ page }) => {
   await expect(page).toHaveURL(/\/doc\//);
 });
 
+test('트랙 B — 통합검색(D-126): 위키 문서 검색', async ({ page }) => {
+  await page.goto(`${B}/search?q=${encodeURIComponent('아키텍처')}`);
+  // 위키 섹션에 문서 링크(/doc/) 노출
+  await expect(page.locator('a[href*="/doc/"]').first()).toBeVisible();
+});
+
 langSwitchTest(B);

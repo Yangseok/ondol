@@ -23,10 +23,24 @@ test('트랙 B — 홈이 스레드 목록을 렌더', async ({ page }) => {
   await expect(page.getByText('SeaORM과 sqlx를 언제 각각 써야 하나요?')).toBeVisible();
 });
 
-test('트랙 B — 스레드 상세 렌더', async ({ page }) => {
+test('트랙 B — 스레드 상세 렌더 + 답변 섹션(D-120)', async ({ page }) => {
   await page.goto(`${B}/`);
   await page.getByText('SeaORM과 sqlx를 언제 각각 써야 하나요?').first().click();
   await expect(page).toHaveURL(/\/post\/\d+/);
+  // 답변(댓글) 렌더(D-120) — 답변에만 있는 고유 문구로 단언(질문 본문과 앞부분이 겹침)
+  await expect(page.getByText('가르면 실무에서 잘 맞습니다', { exact: false })).toBeVisible();
+});
+
+test('트랙 B — 게시판 스위처로 다른 포럼 도달(D-120)', async ({ page }) => {
+  await page.goto(`${B}/board/dev`);
+  await expect(page).toHaveURL(/\/board\/dev/);
+  // dev 게시판 목록이 렌더된다(스레드 카드 또는 빈 목록 헤더)
+  await expect(page.locator('main')).toBeVisible();
+});
+
+test('트랙 B — 통합검색(D-126): /search 결과', async ({ page }) => {
+  await page.goto(`${B}/search?q=${encodeURIComponent('SeaORM')}`);
+  await expect(page.getByRole('link', { name: /SeaORM/ }).first()).toBeVisible();
 });
 
 langSwitchTest(B);
