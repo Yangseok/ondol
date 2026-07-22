@@ -1805,6 +1805,31 @@
   clippy·i18n 게이트·파리티 통과, 코어 유닛 313. 라이브(sites/main): 로그인→글 작성→목록·상세 작성자
   링크→`/user/1` 프로필(글 링크·닉네임 title·noindex)·없는 회원 404 확인.
 
+## D-134: CI 3종 실패 수선 — clippy(사이트)·TL;DR 중복(e2e)·공급망 게이트 통합(audit→deny)
+
+- **날짜**: 2026-07-23
+- **배경**: D-133 푸시 후 CI 3잡 실패. 원인은 서로 무관한 3가지였다(2개는 기존 문제).
+- **결정·구현**:
+  - **(1) Clippy(사이트 크레이트, 내 회귀)**: D-128/D-131에서 추가한 `jobs/realestate/shop`의 `query_as`
+    다열 튜플이 `clippy::type-complexity` 위반(로컬은 `-p ondol-core`만 돌려 놓침). 사이트는 `ondol_core::sqlx`
+    재노출만 써서 `FromRow` derive가 `sqlx` 크레이트를 못 찾으므로, lint 권고대로 **튜플 타입 별칭**(`type Row = …`)으로 정리.
+  - **(2) e2e TL;DR 중복(기존 버그, ~07-15부터)**: 짧은 글은 요약 자동발췌(D-037 `derive_fields`)가 본문
+    평문과 동일해져 `post_view.html`의 TL;DR 배지가 본문을 중복 → Playwright strict-mode "2 elements" 위반
+    (board-post·read-level·secret-post·multi-admin 4건). **표시 계층 수선**: 뷰 핸들러가
+    `show_summary = 요약이 본문 평문과 다를 때만`을 계산해 배지를 조건부 노출. 요약 **저장**(og_desc SEO·목록
+    미리보기)은 그대로. 명시적 요약(D-110 P2 geo 테스트)·긴 글 발췌는 여전히 표시.
+  - **(3) audit(의존성 권고)**: RustSec DB 갱신으로 5건 노출. ammonia(4.1.2→4.1.4, **우리 HTML 새니타이저**
+    mXSS/XSS 실수정)·anyhow·crossbeam-epoch·quinn-proto·spin(yanked) **업데이트로 해소**. rsa(RUSTSEC-2023-0071,
+    패치 없음)는 `sqlx-mysql` 경유지만 **postgres-only 빌드라 미컴파일**(`cargo tree -i rsa` 빈 결과) — 오탐.
+    **공급망 게이트를 cargo-deny로 통합**(rustsec/audit-check 잡 제거): cargo-deny는 **실제 빌드 그래프** 기준이라
+    rsa를 애초에 안 잡는다(Cargo.lock만 스캔하는 audit-check의 한계 해소). deny.toml `[advisories]` — CVE는 deny,
+    unmaintained는 워크스페이스 직접 의존만(트랜지티브 정보성 제외), yanked는 warn.
+- **이유**: 3원인 각각 최소·정확 수선. 특히 (3)은 단일 도구(cargo-deny)로 CVE+라이선스+중복+소스를 그래프
+  기준으로 게이트해 오탐과 잡 중복을 동시에 없앤다(D-127의 역할분담을 통합으로 개정).
+- **검증**: `cargo clippy --workspace --all-targets --locked -D warnings` 통과, `cargo deny check advisories
+  licenses bans sources` 통과(all ok), `cargo build/test --locked` 통과(posts/geo/permissions/extras 41),
+  코어 e2e 4개 실패 스펙 재실행 전부 통과(짧은 글 배지 미노출·명시 요약 표시 확인).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

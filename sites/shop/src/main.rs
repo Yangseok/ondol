@@ -68,6 +68,8 @@ async fn shop_catalog(
         image: String,
         category_id: Option<i64>,
     }
+    // (id, name, price, stock, summary, image, category_id)
+    type ProductRow = (i64, String, i64, i64, String, String, Option<i64>);
     let cats: Vec<(i64, String)> = ondol_core::sqlx::query_as(
         "SELECT id, name FROM shop_categories ORDER BY sort_order, id",
     )
@@ -75,16 +77,15 @@ async fn shop_catalog(
     .await
     .unwrap_or_default();
     let category: i64 = q.get("category").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let products: Vec<(i64, String, i64, i64, String, String, Option<i64>)> =
-        ondol_core::sqlx::query_as(
-            "SELECT id, name, price, stock, summary, image, category_id FROM shop_products
-             WHERE is_active AND ($1 = 0 OR category_id = $1)
-             ORDER BY id DESC LIMIT 100",
-        )
-        .bind(category)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
+    let products: Vec<ProductRow> = ondol_core::sqlx::query_as(
+        "SELECT id, name, price, stock, summary, image, category_id FROM shop_products
+         WHERE is_active AND ($1 = 0 OR category_id = $1)
+         ORDER BY id DESC LIMIT 100",
+    )
+    .bind(category)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
     Json(ondol_core::serde_json::json!({
         "categories": cats.into_iter().map(|(id, name)| Cat { id, name }).collect::<Vec<_>>(),
         "products": products

@@ -22,7 +22,7 @@
     {% if post.updated_at %}<span>({{ t(key="post.edited_prefix", lang=lang) }}{{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}
     <span>{{ t(key="common.hits", lang=lang) }} {{ post.hit }}</span>
   </div>
-  {% if post.summary %}
+  {% if post.summary and show_summary %}
   <div class="post-summary"><strong>{{ t(key="post.summary_badge", lang=lang) }}</strong> {{ post.summary }}</div>
   {% endif %}
   <div class="post-content">{{ post.content | safe }}</div>

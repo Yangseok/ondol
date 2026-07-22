@@ -47,26 +47,17 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
-  # 의존성 취약점 스캔 (프로덕션 하드닝): RustSec Advisory DB 대비 알려진 CVE 검출.
-  # 공급망 방어 — 새 CVE 공개 시 PR/푸시에서 드러난다. (advisory 갱신 지연 대비 스케줄 실행도 가능.)
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  # 라이선스·중복 의존성·소스 출처 게이트 (프로덕션 하드닝 잔여): cargo-deny.
-  # CVE 는 audit 잡이 담당하므로 여기서는 licenses/bans/sources 만 검사(중복 회피, deny.toml 참고).
-  # MIT 공개 저장소(D-078)라 배포 가능한 permissive 라이선스만 허용한다.
+  # 공급망 게이트 (프로덕션 하드닝, D-122/D-134): cargo-deny 단일 도구로
+  # 취약점(CVE)·라이선스·중복 의존성·소스 출처를 함께 검사한다. rustsec/audit-check 대체 —
+  # cargo-deny는 실제 빌드 그래프 기준이라 Cargo.lock에만 있고 빌드 안 되는 크레이트의 오탐이 없다.
+  # 예외/정책은 deny.toml 참고. MIT 공개 저장소(D-078)라 배포 가능한 permissive 라이선스만 허용.
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          command: check licenses bans sources
+          command: check advisories licenses bans sources
 
   # 커버리지 하한 (D-103): 라인 커버리지가 하한 아래로 내려가면 실패 — 테스트 없는 코드
   # 증식을 막는 래칫. 실측(2026-07-11) 74.1% 기준, 환경 편차 여유를 두고 70%.

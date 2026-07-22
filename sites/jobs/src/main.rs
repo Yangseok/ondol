@@ -89,30 +89,31 @@ async fn jobs_search(
         career: String,
         salary: String,
     }
+    // (id, title, category, company, location, region, career, salary)
+    type Row = (i64, String, String, String, String, String, String, String);
     let cat = q.get("cat").cloned().unwrap_or_default();
     let region = q.get("region").cloned().unwrap_or_default();
     // career 필터: "신입"이면 신입가능 공고만, "경력"이면 경력 공고만
     let career = q.get("career").cloned().unwrap_or_default();
-    let rows: Vec<(i64, String, String, String, String, String, String, String)> =
-        ondol_core::sqlx::query_as(
-            "SELECT p.id, p.title, p.category,
-                    COALESCE(d.company,''), COALESCE(d.location,''), COALESCE(d.region,''),
-                    COALESCE(d.career,''), COALESCE(d.salary,'')
-             FROM posts p
-             JOIN boards b ON b.id = p.board_id AND b.slug = 'jobs' AND b.list_level <= 1
-             LEFT JOIN job_details d ON d.post_id = p.id
-             WHERE NOT p.is_secret AND NOT p.is_draft
-               AND ($1 = '' OR p.category = $1)
-               AND ($2 = '' OR d.region = $2)
-               AND ($3 = '' OR d.career = $3)
-             ORDER BY p.id DESC LIMIT 100",
-        )
-        .bind(&cat)
-        .bind(&region)
-        .bind(&career)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
+    let rows: Vec<Row> = ondol_core::sqlx::query_as(
+        "SELECT p.id, p.title, p.category,
+                COALESCE(d.company,''), COALESCE(d.location,''), COALESCE(d.region,''),
+                COALESCE(d.career,''), COALESCE(d.salary,'')
+         FROM posts p
+         JOIN boards b ON b.id = p.board_id AND b.slug = 'jobs' AND b.list_level <= 1
+         LEFT JOIN job_details d ON d.post_id = p.id
+         WHERE NOT p.is_secret AND NOT p.is_draft
+           AND ($1 = '' OR p.category = $1)
+           AND ($2 = '' OR d.region = $2)
+           AND ($3 = '' OR d.career = $3)
+         ORDER BY p.id DESC LIMIT 100",
+    )
+    .bind(&cat)
+    .bind(&region)
+    .bind(&career)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
     let jobs: Vec<Job> = rows
         .into_iter()
         .map(|(id, title, category, company, location, region, career, salary)| Job {

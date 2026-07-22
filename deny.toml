@@ -1,10 +1,19 @@
-# cargo-deny 설정 (프로덕션 하드닝 — D-122 후속). CI에서 `cargo deny check licenses bans sources`.
-# 역할 분담: CVE(취약점)는 rustsec/audit-check(ci.yml audit 잡)가 이미 담당하므로 여기서는
-#   라이선스 준수 + 중복 의존성(버전 파편화) + 소스 출처만 게이트한다(advisories 중복 회피).
+# cargo-deny 설정 (프로덕션 하드닝 — D-122/D-134). CI에서 `cargo deny check advisories licenses bans sources`.
+# CVE(취약점)·라이선스·중복 의존성·소스를 단일 도구(cargo-deny)로 게이트한다.
+# rustsec/audit-check(구 audit 잡)를 대체 — cargo-deny는 **실제 빌드 그래프**를 봐서, Cargo.lock에만 있고
+# 빌드되지 않는 크레이트(예: sqlx-mysql→rsa, postgres-only 빌드라 미컴파일)의 오탐을 피한다 (D-134).
 # 이 저장소는 MIT 공개(D-078)이므로 배포 가능한 permissive 라이선스만 허용한다.
 
 [graph]
 # 대상 플랫폼 무관하게 전체 의존성 그래프를 검사(기본값 유지 — all-features 는 CLI 로).
+
+[advisories]
+# 취약점(vulnerability)은 기본 deny로 게이트 — 새 CVE 공개 시 PR/푸시에서 드러난다.
+# unmaintained는 **워크스페이스 직접 의존만** 검사(트랜지티브 정보성 경고는 즉시 조치 불가라 제외).
+# yanked는 신호로만(warn). 특정 권고 예외는 ignore에 사유와 함께 추가한다(현재 없음).
+unmaintained = "workspace"
+yanked = "warn"
+ignore = []
 
 [licenses]
 # 허용 목록에 없는 라이선스는 거부(기본 deny). 현재 트리에 실제로 등장하는 permissive 라이선스 +

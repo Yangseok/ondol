@@ -312,6 +312,12 @@ pub async fn view(
         ctx.insert("comment_error", &msg);
     }
     ctx.insert("post", &post);
+    // TL;DR 요약 배지는 요약이 본문과 실질적으로 다를 때만 표시한다 (D-133 후속).
+    // 짧은 글은 자동 발췌(D-037)가 본문 평문과 동일해져 배지가 본문을 중복 노출하므로 숨긴다.
+    // (SEO og_desc·목록 미리보기용 요약 저장은 그대로 — 여기선 상세 배지 노출만 판단.)
+    let plain = crate::domain::blog::excerpt(&post.content, usize::MAX);
+    let show_summary = !post.summary.trim().is_empty() && post.summary.trim() != plain.trim();
+    ctx.insert("show_summary", &show_summary);
     ctx.insert("board", &board);
     ctx.insert("comments", &comments);
     ctx.insert("attachments", &files);

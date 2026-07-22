@@ -84,6 +84,8 @@ async fn re_search(
         district: String,
         cover: String,
     }
+    // (id, title, deal, price, area_m2, floor, district, cover)
+    type Row = (i64, String, String, String, f64, i32, String, String);
     let deal = q.get("deal").cloned().unwrap_or_default();
     // 면적 밴드 → [min, max) 경계(㎡). 미지정이면 전체.
     let (amin, amax): (f64, f64) = match q.get("area").map(String::as_str) {
@@ -92,24 +94,23 @@ async fn re_search(
         Some("large") => (70.0, 1e9),
         _ => (0.0, 1e9),
     };
-    let rows: Vec<(i64, String, String, String, f64, i32, String, String)> =
-        ondol_core::sqlx::query_as(
-            "SELECT p.id, p.title, COALESCE(d.deal, p.category), COALESCE(d.price,''),
-                    COALESCE(d.area_m2,0), COALESCE(d.floor,0), COALESCE(d.district,''), p.cover_image
-             FROM posts p
-             JOIN boards b ON b.id = p.board_id AND b.slug = 'listings' AND b.list_level <= 1
-             LEFT JOIN re_details d ON d.post_id = p.id
-             WHERE NOT p.is_secret AND NOT p.is_draft
-               AND ($1 = '' OR p.category = $1)
-               AND COALESCE(d.area_m2,0) >= $2 AND COALESCE(d.area_m2,0) < $3
-             ORDER BY p.id DESC LIMIT 100",
-        )
-        .bind(&deal)
-        .bind(amin)
-        .bind(amax)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default();
+    let rows: Vec<Row> = ondol_core::sqlx::query_as(
+        "SELECT p.id, p.title, COALESCE(d.deal, p.category), COALESCE(d.price,''),
+                COALESCE(d.area_m2,0), COALESCE(d.floor,0), COALESCE(d.district,''), p.cover_image
+         FROM posts p
+         JOIN boards b ON b.id = p.board_id AND b.slug = 'listings' AND b.list_level <= 1
+         LEFT JOIN re_details d ON d.post_id = p.id
+         WHERE NOT p.is_secret AND NOT p.is_draft
+           AND ($1 = '' OR p.category = $1)
+           AND COALESCE(d.area_m2,0) >= $2 AND COALESCE(d.area_m2,0) < $3
+         ORDER BY p.id DESC LIMIT 100",
+    )
+    .bind(&deal)
+    .bind(amin)
+    .bind(amax)
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
     let listings: Vec<Listing> = rows
         .into_iter()
         .map(|(id, title, deal, price, area_m2, floor, district, cover)| Listing {
