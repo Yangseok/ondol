@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}{{ profile.nickname }}{% endblock title %}
+{# 사적 성격이라 검색엔진 비색인 (D-042/D-133) #}
+{% block robots %}noindex,follow{% endblock robots %}
+{% block content %}
+<section class="profile-public">
+  <header class="profile-head">
+    {% if profile.avatar %}
+    <img class="avatar avatar-lg" src="/uploads/{{ profile.avatar }}" alt="">
+    {% else %}
+    <span class="avatar avatar-lg avatar-fallback">{{ profile.nickname | truncate(length=1, end="") }}</span>
+    {% endif %}
+    <div class="profile-meta">
+      <h1>{{ profile.nickname }}</h1>
+      <p class="muted">
+        <span class="level-badge">{{ level_label }}</span>
+        · {{ t(key="profile_public.joined", lang=lang) }}
+        {{ profile.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}
+        · {{ t(key="profile_public.posts", lang=lang) }} {{ post_count }}
+      </p>
+    </div>
+  </header>
+
+  <h2 class="section-title">{{ t(key="profile_public.posts", lang=lang) }} <span class="muted">{{ post_count }}</span></h2>
+  {% if profile_posts | length == 0 %}
+  <p class="empty">{{ t(key="profile_public.no_posts", lang=lang) }}</p>
+  {% else %}
+  <ul class="profile-post-list">
+    {% for p in profile_posts %}
+    <li>
+      <a href="/post/{{ p.id }}">
+        {% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}
+        <span class="pp-title">{{ p.title }}</span>
+        {% if p.comment_count > 0 %}<span class="pp-comments">[{{ p.comment_count }}]</span>{% endif %}
+      </a>
+      <span class="pp-meta muted">
+        {{ p.board_name }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}
+        {% if p.likes > 0 %} · ♥ {{ p.likes }}{% endif %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock content %}

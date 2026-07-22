@@ -186,3 +186,54 @@ async fn non_cap_member_cannot_delete_inquiry() {
     .await;
     assert!(inquiry_exists(&app, ids[0]).await, "권한 없으면 삭제되지 않음");
 }
+
+// 공개 회원 프로필 (D-133) — /user/{id} 가 작성자의 공개 글을 모으고 비밀/등급/임시를 숨긴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_profile_lists_authors_visible_posts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let uid = app.user_id(&author.username).await;
+
+    // 공개 게시판에 글 2건
+    let slug = app.create_board().await; // write=2, read=1, list=1 (공개)
+    app.write_post(&author, &slug, "프로필공개글하나", "본문1").await;
+    app.write_post(&author, &slug, "프로필공개글둘", "본문2").await;
+
+    // 등급 5 게시판(비로그인 목록 불가)에 글 1건 — 익명 방문자 프로필엔 숨겨져야 함
+    let hi = app.create_board_levels(5, 5, 5).await;
+    // 작성자를 등급 5로 올려 글 작성 가능하게
+    ondol_core::sqlx::query("UPDATE users SET level = 5 WHERE username = $1")
+        .bind(&author.username)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    app.write_post(&author, &hi, "등급제한글", "비공개영역").await;
+
+    // 익명 방문자가 본 프로필: 공개 글 2건만, 등급 제한 글은 숨김
+    let html = app.get_text(&format!("/user/{uid}")).await;
+    assert!(html.contains(&author.nickname), "닉네임 표시");
+    assert!(html.contains("프로필공개글하나"), "공개 글1 노출");
+    assert!(html.contains("프로필공개글둘"), "공개 글2 노출");
+    assert!(!html.contains("등급제한글"), "등급 제한 게시판 글은 익명에게 숨김");
+
+    // 존재하지 않는 회원 → 404
+    let res = app.get("/user/99999999").await;
+    assert_eq!(res.status(), 404, "없는 회원은 404");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn public_profile_hides_secret_and_draft() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let uid = app.user_id(&author.username).await;
+    let slug = app.create_board().await;
+    let pid = app.write_post(&author, &slug, "곧비밀글이될글", "본문").await;
+    // 비밀글로 전환
+    ondol_core::sqlx::query("UPDATE posts SET is_secret = true WHERE id = $1")
+        .bind(pid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let html = app.get_text(&format!("/user/{uid}")).await;
+    assert!(!html.contains("곧비밀글이될글"), "비밀글은 프로필에서 숨김");
+}

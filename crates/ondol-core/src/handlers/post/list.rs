@@ -15,6 +15,7 @@ struct PostRow {
     likes: i64,
     reply_depth: i64,
     created_at: DateTime<Utc>,
+    user_id: Option<i64>,
     nickname: String,
     comment_count: i64,
     thumb: Option<String>,

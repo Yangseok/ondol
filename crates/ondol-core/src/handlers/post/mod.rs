@@ -51,7 +51,7 @@ const PER_PAGE: i64 = 15;
 
 // 목록 카드/행 공통 SELECT (블로그 요약·대표이미지 포함). 뒤에 JOIN/WHERE를 붙여 재사용한다.
 const LIST_SELECT: &str = r#"SELECT p.id, p.title, p.hit, p.category, p.is_notice, p.is_secret, p.likes,
-              p.reply_depth, p.created_at, p.summary, p.cover_image,
+              p.reply_depth, p.created_at, p.summary, p.cover_image, p.user_id,
               COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
               (SELECT a.stored_name FROM attachments a

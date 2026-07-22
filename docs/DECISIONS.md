@@ -1781,6 +1781,30 @@
 - **§11-B 종결**: 유형별 페이지 보강(realestate 미니맵 D-129 · blog/magazine/wiki D-130 · shop D-131 ·
   community/forum 프로필 D-132) 전부 완료. §11(트랙 B 인벤토리) 미처리 항목 없음.
 
+## D-133: 공개 회원 프로필 — 파생 기능의 코어 승격 (`/user/{id}`)
+
+- **날짜**: 2026-07-22
+- **배경**: 파생사이트(community/forum, D-132)가 만든 "작성자별 공개 글 프로필"을 메인/코어와 대조하니
+  코어엔 **본인 설정 `/profile`만 있고 공개 작성자 프로필이 없었다**(작성자명도 평문·비링크). 그누보드
+  "회원정보 보기 + 최근 게시물"에 해당하는 일반 기능이라 코어로 승격 — 20벌 전부가 SiteHooks 없이 획득.
+- **결정·구현**:
+  - **순수 도메인**(TDD, `domain/profile.rs`): `is_public_post(viewer_level, {board_list_level, is_secret,
+    is_draft})` — 프로필 글 노출 판정 단일 소스(게시판 목록 노출 규칙 D-019과 동일: 방문자 등급 ≥
+    게시판 목록등급, 비밀·임시 제외). 단위 5건.
+  - **핸들러** `/user/{id}`(`handlers/user.rs::public_profile`): 대상 회원 + 그의 공개 글(위 규칙을 SQL로
+    반영) + 글 수·가입일·등급 라벨(D-046). 없는 회원 404(i18n). 사적 페이지라 noindex(D-042).
+  - **템플릿** `profile_public.html`(아바타·닉네임·가입일·작성 글 목록) + CSS(디자인 토큰). i18n 3언어.
+  - **작성자 링크**: `board.html`·`post_view.html`의 작성자명을 `/user/{user_id}`로 링크(게스트 글=비링크).
+    목록 노출용 `PostRow`/`LIST_SELECT`에 `p.user_id` 추가.
+- **이유**: 파생에서 검증된 패턴을 코어로 올려 중복 제거 + 그누보드 패리티. 노출 규칙을 순수 함수로
+  단일화(D-103)하고 SQL이 반영, 통합 슬라이스가 end-to-end 검증.
+- **대안**: 닉네임 키(`/user/{nick}`) — 닉네임 비유일이라 id 키 채택(파생의 nick 방식은 트랙 B 읽기전용
+  한정). 파생 `/profile.json`(D-132)은 트랙 B(헤드리스 JSON)라 유지 — 코어 `/user/{id}`는 서버렌더(트랙 A).
+  둘은 상보(추후 파생이 코어 프로필을 링크하도록 정리 여지, 백로그).
+- **검증**: 도메인 5 + 통합 2(`tests/extras.rs`: 공개 글 노출·등급제한/비밀/임시 숨김·없는 회원 404) 통과,
+  clippy·i18n 게이트·파리티 통과, 코어 유닛 313. 라이브(sites/main): 로그인→글 작성→목록·상세 작성자
+  링크→`/user/1` 프로필(글 링크·닉네임 title·noindex)·없는 회원 404 확인.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

@@ -329,6 +329,77 @@ pub async fn logout(session: Session) -> Result<Redirect> {
     Ok(Redirect::to("/"))
 }
 
+/// 공개 회원 프로필 (D-133) — `/user/{id}` : 그 회원이 쓴 **공개** 글을 모아 보여준다.
+/// 게시판 목록 노출 규칙(D-019)과 같은 기준(방문자 등급 ≥ 게시판 목록등급, 비밀·임시 제외).
+/// 노출 판정은 순수 도메인(`domain::profile::is_public_post`)이 단일 소스이며 SQL이 이를 반영한다.
+pub async fn public_profile(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Result<Response> {
+    let viewer = current_user(&state.db, &session).await?;
+    let viewer_level = crate::auth::level_of(&viewer);
+
+    let Some(target) = users::Entity::find_by_id(id).one(&state.db).await? else {
+        let ui = super::ui_lang(&state, &session).await;
+        return Err(crate::error::AppError::not_found(crate::i18n::translate(
+            &ui,
+            "profile_public.not_found_member",
+        )));
+    };
+
+    // 그 회원의 공개 글 — 방문자 등급이 게시판 목록등급 이상 + 비밀/임시 제외 (도메인 규칙과 동일).
+    #[derive(serde::Serialize, sqlx::FromRow)]
+    struct ProfilePostRow {
+        id: i64,
+        title: String,
+        board_slug: String,
+        board_name: String,
+        category: String,
+        likes: i64,
+        comment_count: i64,
+        created_at: chrono::DateTime<chrono::Utc>,
+    }
+    let posts = sqlx::query_as::<_, ProfilePostRow>(
+        r#"SELECT p.id, p.title, b.slug AS board_slug, b.name AS board_name, p.category, p.likes,
+                  (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
+                  p.created_at
+           FROM posts p JOIN boards b ON b.id = p.board_id
+           WHERE p.user_id = $1 AND b.list_level <= $2
+             AND NOT p.is_secret AND NOT p.is_draft
+           ORDER BY p.id DESC LIMIT 100"#,
+    )
+    .bind(target.id)
+    .bind(viewer_level)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut ctx = page_context(&state, &session, &viewer).await?;
+    #[derive(serde::Serialize)]
+    struct ProfileUser {
+        id: i64,
+        nickname: String,
+        avatar: Option<String>,
+        created_at: chrono::DateTime<chrono::FixedOffset>,
+        level: i64,
+    }
+    ctx.insert(
+        "profile",
+        &ProfileUser {
+            id: target.id,
+            nickname: target.nickname.clone(),
+            avatar: if target.avatar.is_empty() { None } else { Some(target.avatar.clone()) },
+            created_at: target.created_at,
+            level: target.level,
+        },
+    );
+    ctx.insert("post_count", &posts.len());
+    ctx.insert("profile_posts", &posts);
+    // 등급 라벨 (D-046)
+    ctx.insert("level_label", &crate::permissions::level_label(target.level));
+    Ok(render(&state, "profile_public.html", &ctx)?.into_response())
+}
+
 async fn profile_page(state: &AppState, session: &Session, me: users::Model, error: &str, message: &str) -> Result<Response> {
     let history = point_history::Entity::find()
         .filter(point_history::Column::UserId.eq(me.id))
@@ -756,6 +827,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/profile", get(profile_form).post(profile_update))
         .route("/profile/delete", post(profile_delete))
         .route("/profile/avatar", post(avatar_upload))
+        // 공개 회원 프로필 (D-133) — 작성자별 공개 글 목록
+        .route("/user/{id}", get(public_profile))
         .route("/find-password", get(find_password_form).post(find_password))
         .route("/reset-password", get(reset_password_form).post(reset_password))
         .route("/verify-email", get(verify_email))

@@ -18,7 +18,7 @@
         {% if p.is_secret %}🔒 {% endif %}<a href="/post/{{ p.id }}" class="strong">{{ p.title }}</a>
         {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
       </td>
-      <td>{{ p.nickname }}</td>
+      <td>{% if p.user_id %}<a href="/user/{{ p.user_id }}" class="author-link">{{ p.nickname }}</a>{% else %}{{ p.nickname }}{% endif %}</td>
       <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
       <td class="num">{{ p.hit }}</td>
     </tr>
@@ -37,7 +37,7 @@
         {% if p.likes > 0 %}<span class="like-count">👍{{ p.likes }}</span>{% endif %}
         {% if p.thumb %}<span class="has-file">📎</span>{% endif %}
       </td>
-      <td>{{ p.nickname }}</td>
+      <td>{% if p.user_id %}<a href="/user/{{ p.user_id }}" class="author-link">{{ p.nickname }}</a>{% else %}{{ p.nickname }}{% endif %}</td>
       <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
       <td class="num">{{ p.hit }}</td>
     </tr>

@@ -89,7 +89,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    언어 전환은 세션 기반 GET /lang/{code}(헤더 전환기) — 규약·커버리지는 docs/I18N.md (D-093)
   auth.rs          CurrentUser, current_user()
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
-  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/blog/wiki/waf/geo
+  domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/profile/blog/wiki/waf/geo
                    (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040).
                    geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
@@ -123,7 +123,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     guard.rs       인증/인가 추출기 — RequireCap<caps::X>/Staff(관리, 실패=홈)·Member(로그인 필수,
                    실패=/login). 시그니처에서 강제 (D-080/D-084, AOP)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
-    user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴
+    user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴, **/user/{id} 공개 회원 프로필**(작성자별 공개 글, D-133)
     social.rs      소셜 로그인 (D-087) — 카카오/네이버/구글 OAuth2, /auth/{p}(+callback),
                    키 미설정 제공자는 미노출. 계정 연결은 user_identities
     post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·

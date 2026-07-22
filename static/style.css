@@ -409,6 +409,19 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 .avatar-lg { width: 76px; height: 76px; border-radius: 50%; object-fit: cover; box-shadow: var(--shadow-sm); }
 .avatar-row { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
 
+/* 공개 회원 프로필 (D-133) */
+.author-link { color: inherit; }
+.author-link:hover { color: var(--c-primary); text-decoration: underline; }
+.profile-head { display: flex; align-items: center; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--c-border); margin-bottom: 18px; }
+.avatar-fallback { display: inline-flex; align-items: center; justify-content: center; background: var(--c-primary-soft); color: var(--c-primary-dark); font-weight: 800; font-size: 30px; }
+.profile-meta h1 { margin: 0 0 4px; font-size: 22px; }
+.level-badge { display: inline-block; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--c-primary-soft); color: var(--c-primary-dark); font-size: 12px; font-weight: 700; }
+.profile-post-list { list-style: none; padding: 0; margin: 0; }
+.profile-post-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 2px; border-bottom: 1px solid var(--c-border-light); }
+.profile-post-list .pp-title { font-weight: 600; }
+.profile-post-list .pp-comments { color: var(--c-primary); font-weight: 700; margin-left: 4px; }
+.profile-post-list .pp-meta { flex: none; font-size: 12px; white-space: nowrap; }
+
 .vote-bar { display: flex; gap: 8px; align-items: center; margin: 4px 0 16px; flex-wrap: wrap; }
 .like-count { color: var(--c-primary); font-size: 12px; margin-left: 4px; }
 .notice-row { background: var(--c-primary-soft); }
