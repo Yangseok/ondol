@@ -1,20 +1,11 @@
-import { Badge, Card, Pager } from "@ondol/front-ui";
-import { assetUrl, getPosts, getGeoPins, type GeoPin } from "@/lib/api";
+import { Badge, Card } from "@ondol/front-ui";
+import { assetUrl, getListings, getGeoPins, type GeoPin, type ListingRow } from "@/lib/api";
 import ListingsMap from "./ListingsMap";
 import { cookies } from "next/headers";
 import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
-
-interface Listing {
-  id: number;
-  title: string;
-  deal: string;
-  price: string;
-  detail: string;
-  cover: string;
-}
 
 /** 매물 사진 자리 그라디언트 — 실제 사진 업로드 전 플레이스홀더 */
 const PHOTO = [
@@ -24,27 +15,35 @@ const PHOTO = [
 ];
 
 const DEALS = ["전세", "월세", "매매"];
+const AREAS = ["small", "medium", "large"];
+
+/** 현재 필터를 보존하며 한 축만 바꾸는 링크 (D-128) */
+function filterHref(base: { cat: string; area: string }, patch: Partial<typeof base>): string {
+  const merged = { ...base, ...patch };
+  const qs = new URLSearchParams();
+  if (merged.cat) qs.set("cat", merged.cat);
+  if (merged.area) qs.set("area", merged.area);
+  const s = qs.toString();
+  return s ? `/?${s}` : "/";
+}
 
 export default async function Home({
   searchParams,
 }: {
-  searchParams: { cat?: string; page?: string };
+  searchParams: { cat?: string; area?: string };
 }) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
   const cat = searchParams.cat ?? "";
-  const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
-  let items: Listing[];
-  let paging;
+  const area = searchParams.area ?? "";
+  const cur = { cat, area };
+  let items: ListingRow[];
   let pins: GeoPin[] = [];
   try {
-    const [posts, geo] = await Promise.all([getPosts("listings", cat, pg), getGeoPins()]);
-    paging = posts.page;
-    items = posts.data.map((p) => {
-      const [price = "", ...rest] = p.summary.split(" · ");
-      return { id: p.id, title: p.title, deal: p.category, price, detail: rest.join(" · "), cover: p.cover_image };
-    });
-    // 지도 핀도 선택된 거래유형만
+    // 구조화 검색(D-128) — 거래유형·면적 밴드 고급 필터를 사이트 도메인 테이블에서.
+    const [listings, geo] = await Promise.all([getListings(cat, area), getGeoPins()]);
+    items = listings;
+    // 지도 핀도 선택된 거래유형만(면적은 목록에만 적용 — 핀엔 면적 데이터 없음)
     pins = cat ? geo.filter((g) => g.deal === cat) : geo;
   } catch (e) {
     return (
@@ -64,21 +63,40 @@ export default async function Home({
             {tr.sub(items.length, cat)}
           </p>
         </div>
-        {/* 동작하는 거래유형 필터 (D-114) */}
+        {/* 동작하는 거래유형 필터 (D-114) — 면적 필터 보존 */}
         <span className="ml-auto flex gap-1.5">
-          <a href="/">
+          <a href={filterHref(cur, { cat: "" })}>
             <Badge variant={cat ? "outline" : "default"} className={cat ? "bg-paper" : ""}>
               {tr.chip_all}
             </Badge>
           </a>
           {DEALS.map((d) => (
-            <a key={d} href={`/?cat=${encodeURIComponent(d)}`}>
+            <a key={d} href={filterHref(cur, { cat: d })}>
               <Badge variant={cat === d ? "default" : "outline"} className={cat === d ? "" : "bg-paper"}>
                 {tr.deals[d] ?? d}
               </Badge>
             </a>
           ))}
         </span>
+      </div>
+
+      {/* 고급 필터: 면적 밴드 (D-128) — 구조화 도메인 테이블(re_details) 기반 */}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-muted">
+          {tr.area_label}
+        </span>
+        <a href={filterHref(cur, { area: "" })}>
+          <Badge variant={area ? "outline" : "soft"} className={area ? "bg-paper" : ""}>
+            {tr.chip_all}
+          </Badge>
+        </a>
+        {AREAS.map((a) => (
+          <a key={a} href={filterHref(cur, { area: a })}>
+            <Badge variant={area === a ? "default" : "outline"} className={area === a ? "" : "bg-paper"}>
+              {tr.areas[a] ?? a}
+            </Badge>
+          </a>
+        ))}
       </div>
 
       {/* 지도 (D-114, Leaflet+OSM) — 가격 핀 클릭 시 상세로 */}
@@ -115,24 +133,18 @@ export default async function Home({
                 {p.price}
               </div>
               <div className="mt-0.5 text-[14px] text-ink/75">{p.title}</div>
-              <div className="mt-1 text-[12.5px] text-muted">{p.detail}</div>
+              <div className="mt-1 text-[12.5px] text-muted">
+                {[p.area_m2 ? `${p.area_m2}㎡` : "", p.floor ? `${p.floor}층` : "", p.district]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
             </div>
           </a>
         ))}
       </div>
-      {/* 페이지네이션 (D-125) — 거래유형 필터(cat) 보존. 지도 핀은 전체 유지 */}
-      <Pager
-        page={paging.page}
-        perPage={paging.per_page}
-        total={paging.total}
-        href={(n) => {
-          const qs = new URLSearchParams();
-          if (cat) qs.set("cat", cat);
-          if (n > 1) qs.set("page", String(n));
-          const s = qs.toString();
-          return s ? `/?${s}` : "/";
-        }}
-      />
+      {items.length === 0 && (
+        <p className="mt-8 text-center text-sm text-muted">{tr.chip_all} · 0</p>
+      )}
     </section>
   );
 }

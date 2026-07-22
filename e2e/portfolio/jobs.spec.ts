@@ -47,4 +47,29 @@ test('트랙 B — 공고 목록·상세 렌더 + 지원 핸드오프(D-121)', a
   await expect(page.locator('a[href*="/jobs/"]').first()).toBeVisible();
 });
 
+test('구조화 검색 계약 — /jobs/search.json 지역·경력 필터(D-128)', async ({ request }) => {
+  // 전체 6건 + 구조화 컬럼(company/region/career) 노출
+  const all = await (await request.get(`${A}/jobs/search.json`)).json();
+  expect(all.length).toBe(6);
+  expect(all[0]).toHaveProperty('company');
+  expect(all[0]).toHaveProperty('region');
+  // 지역 필터: 판교는 1건(데이터 엔지니어)
+  const pangyo = await (await request.get(`${A}/jobs/search.json?region=${encodeURIComponent('판교')}`)).json();
+  expect(pangyo.length).toBe(1);
+  expect(pangyo[0].title).toContain('데이터');
+  // 경력 필터: 신입가능 1건
+  const entry = await (await request.get(`${A}/jobs/search.json?career=${encodeURIComponent('신입가능')}`)).json();
+  expect(entry.length).toBe(1);
+});
+
+test('트랙 B — 지역 필터 UI가 결과를 좁힌다(D-128)', async ({ page }) => {
+  await page.goto(`${B}/`);
+  const all = await page.locator('a[href^="/post/"]').count();
+  // 판교 지역 필터 → 목록이 좁혀진다
+  await page.goto(`${B}/?region=${encodeURIComponent('판교')}`);
+  const pangyo = await page.locator('a[href^="/post/"]').count();
+  expect(pangyo).toBeGreaterThan(0);
+  expect(pangyo).toBeLessThan(all);
+});
+
 langSwitchTest(B);

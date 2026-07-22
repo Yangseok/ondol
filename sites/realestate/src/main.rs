@@ -25,9 +25,12 @@ impl SiteHooks for RealestateSite {
         "Realestate"
     }
 
-    /// 매물 지도 라우트 (D-114) — 좌표 포함 공개 매물 JSON(지도 핀용, 공개 게시판만).
+    /// 매물 라우트 (D-114/D-128) — 지도 핀 JSON / 구조화 검색(거래유형·면적 필터).
     fn routes(&self) -> Router<AppState> {
-        Router::new().route("/re/geo.json", get(geo_json))
+        Router::new()
+            .route("/re/geo.json", get(geo_json))
+            // 구조화 검색 (D-128) — 거래유형·면적 밴드 고급 필터. 트랙 B가 소비(geo.json 패턴).
+            .route("/re/search.json", get(re_search))
     }
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -40,11 +43,136 @@ impl SiteHooks for RealestateSite {
             )",
         )
         .await?;
+        // 구조화 매물 상세 도메인 테이블 (D-128) — 문자열 인코딩(summary) 대신 컬럼으로.
+        // 면적(㎡)·층·지역구를 컬럼화해 면적 밴드 등 고급 필터의 소스가 된다.
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS re_details (
+                post_id BIGINT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+                deal TEXT NOT NULL DEFAULT '',
+                price TEXT NOT NULL DEFAULT '',
+                area_m2 DOUBLE PRECISION NOT NULL DEFAULT 0,
+                floor INTEGER NOT NULL DEFAULT 0,
+                district TEXT NOT NULL DEFAULT ''
+            )",
+        )
+        .await?;
         seed_listings(db).await?;
         seed_geo(db).await?;
+        seed_re_details(db).await?;
         backfill_covers(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 구조화 검색 (D-128) — 거래유형(deal)·면적 밴드(area: small≤40 / medium 40~70 / large>70) 필터.
+/// 게시글 + re_details 조인. 트랙 B의 면적 필터가 이 계약을 소비한다.
+async fn re_search(
+    State(state): State<AppState>,
+    ondol_core::axum::extract::Query(q): ondol_core::axum::extract::Query<
+        std::collections::HashMap<String, String>,
+    >,
+) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Listing {
+        id: i64,
+        title: String,
+        deal: String,
+        price: String,
+        area_m2: f64,
+        floor: i32,
+        district: String,
+        cover: String,
+    }
+    let deal = q.get("deal").cloned().unwrap_or_default();
+    // 면적 밴드 → [min, max) 경계(㎡). 미지정이면 전체.
+    let (amin, amax): (f64, f64) = match q.get("area").map(String::as_str) {
+        Some("small") => (0.0, 40.0),
+        Some("medium") => (40.0, 70.0),
+        Some("large") => (70.0, 1e9),
+        _ => (0.0, 1e9),
+    };
+    let rows: Vec<(i64, String, String, String, f64, i32, String, String)> =
+        ondol_core::sqlx::query_as(
+            "SELECT p.id, p.title, COALESCE(d.deal, p.category), COALESCE(d.price,''),
+                    COALESCE(d.area_m2,0), COALESCE(d.floor,0), COALESCE(d.district,''), p.cover_image
+             FROM posts p
+             JOIN boards b ON b.id = p.board_id AND b.slug = 'listings' AND b.list_level <= 1
+             LEFT JOIN re_details d ON d.post_id = p.id
+             WHERE NOT p.is_secret AND NOT p.is_draft
+               AND ($1 = '' OR p.category = $1)
+               AND COALESCE(d.area_m2,0) >= $2 AND COALESCE(d.area_m2,0) < $3
+             ORDER BY p.id DESC LIMIT 100",
+        )
+        .bind(&deal)
+        .bind(amin)
+        .bind(amax)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    let listings: Vec<Listing> = rows
+        .into_iter()
+        .map(|(id, title, deal, price, area_m2, floor, district, cover)| Listing {
+            id,
+            title,
+            deal,
+            price,
+            area_m2,
+            floor,
+            district,
+            cover,
+        })
+        .collect();
+    Json(listings)
+}
+
+/// 데모 매물의 문자열 메타(summary "가격 · 면적㎡ · 층 · 지역구 동")를 구조화 컬럼으로 파싱.
+/// 제목 매칭 멱등(구조화 도입 전 시드된 기존 DB에도 보강).
+async fn seed_re_details(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let rows: Vec<(i64, String, String)> = ondol_core::sqlx::query_as(
+        "SELECT p.id, p.category, p.summary FROM posts p JOIN boards b ON b.id = p.board_id
+         WHERE b.slug = 'listings' AND p.summary <> ''",
+    )
+    .fetch_all(&db.get_postgres_connection_pool().clone())
+    .await
+    .unwrap_or_default();
+    for (post_id, deal, summary) in rows {
+        // "가격 · 면적㎡ · 층 · 지역구 동"
+        let parts: Vec<&str> = summary.split(" · ").map(str::trim).collect();
+        let price = parts.first().copied().unwrap_or("").to_string();
+        let area_m2: f64 = parts
+            .get(1)
+            .and_then(|s| s.trim_end_matches('㎡').trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let floor: i32 = parts
+            .get(2)
+            .and_then(|s| s.trim_end_matches('층').trim().parse::<i32>().ok())
+            .unwrap_or(0);
+        // 지역: "강남구 역삼동"에서 첫 토큰(구) 채택
+        let district = parts
+            .get(3)
+            .and_then(|s| s.split_whitespace().next())
+            .unwrap_or("")
+            .to_string();
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO re_details (post_id, deal, price, area_m2, floor, district)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (post_id) DO UPDATE SET
+                deal=EXCLUDED.deal, price=EXCLUDED.price, area_m2=EXCLUDED.area_m2,
+                floor=EXCLUDED.floor, district=EXCLUDED.district",
+            [
+                post_id.into(),
+                deal.into(),
+                price.into(),
+                area_m2.into(),
+                floor.into(),
+                district.into(),
+            ],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 /// 시드 매물에 사진 부여 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).

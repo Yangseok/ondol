@@ -231,7 +231,7 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] 헤드리스 통합검색 페이지(`/api/v1/search`) — `search:read` 스코프 시드 + `/search` 페이지 5벌(community/forum/blog/magazine/wiki) — D-126
 - [x] shop 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영 — D-127
 - [x] portfolio E2E에 댓글·게시판 스위처·후기·핸드오프 단언 추가(+검색·SEO) — D-127
-- [ ] jobs/realestate 도메인 심화(전용 테이블·고급 필터·지원 플로우) — D-114 백로그, 승격 시 (§11-C)
+- [x] jobs/realestate 도메인 심화 1차 — 구조화 테이블(job_details·re_details)+고급 필터(지역·경력/면적) — D-128 · [ ] 전면 도메인화(기업 페이지·가격대 필터)는 승격 시 (§11-C)
 - [ ] (선택) 유형별 페이지 보강(blog 아카이브·프로필·검색 등) / shop 옵션 표시 / realestate 상세 미니맵 (§11-B/D)
 
 **프로덕션 하드닝** (2026-07-21 전수 점검·처리 — 상세·근거: [OPERATIONS.md 「프로덕션 준비 갭」](OPERATIONS.md), 결정 D-122)

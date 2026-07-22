@@ -22,4 +22,29 @@ export async function getGeoPins(): Promise<GeoPin[]> {
   return res.json() as Promise<GeoPin[]>;
 }
 
+// 구조화 매물 검색 (D-128) — 사이트 전용 /re/search.json(거래유형·면적 밴드 필터).
+// 코어 헤드리스 목록 API(cat만)를 넘어서는 고급 필터 소스(geo.json 패턴).
+export interface ListingRow {
+  id: number;
+  title: string;
+  deal: string;
+  price: string;
+  area_m2: number;
+  floor: number;
+  district: string;
+  cover: string;
+}
+export async function getListings(deal = "", area = ""): Promise<ListingRow[]> {
+  const base = process.env.CMS_BASE_URL || "http://127.0.0.1:3008";
+  const qs = new URLSearchParams();
+  if (deal) qs.set("deal", deal);
+  if (area) qs.set("area", area);
+  const q = qs.toString();
+  const res = await fetch(`${base}/re/search.json${q ? `?${q}` : ""}`, {
+    next: { revalidate: 60, tags: ["realestate"] },
+  });
+  if (!res.ok) throw new Error(`Ondol /re/search.json → ${res.status}`);
+  return res.json() as Promise<ListingRow[]>;
+}
+
 export type { SiteData, PostRow, PostList, PostDetail, MenuNode } from "@ondol/front-lib";

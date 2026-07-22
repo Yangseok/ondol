@@ -1673,6 +1673,32 @@
   (forum 답변 단언은 질문 본문과 겹쳐 strict-mode 위반 → 고유 문구로 조정 후 재통과).
   `cargo deny check licenses bans sources` exit 0(bans/licenses/sources ok, 중복은 warn).
 
+## D-128: jobs·realestate 도메인 심화 1차 — 구조화 테이블 + 고급 필터 (§11-C)
+
+- **날짜**: 2026-07-22
+- **배경**: §11-C(D-114 백로그) — jobs·realestate는 게시글(posts)에 회사·지역·경력/가격·면적·지역구를
+  **문자열(summary)로 인코딩**했고, 필터는 직무/거래유형(core `cat`)만 가능했다. "전용 도메인 테이블 +
+  고급 필터"를 코어 무수정으로 실현한다. 기존 `/re/geo.json`(사이트 JSON 라우트 + E2E 계약) 패턴을 확장.
+- **결정·구현**:
+  - **구조화 도메인 테이블**(사이트 소유, 멱등): `job_details(post_id, company, location, region, career, salary)`,
+    `re_details(post_id, deal, price, area_m2, floor, district)`. 게시글 1:1 보강.
+  - **시드 파싱**: 데모 공고/매물의 summary 문자열을 컬럼으로 파싱(제목·post 매칭 멱등, `ON CONFLICT DO UPDATE` —
+    구조화 도입 전 기존 DB에도 보강). region 은 지역 문자열에서 파생(판교/서울), career 는 신입가능/경력 정규화,
+    area_m2/floor 는 "33㎡"/"12층"에서 수치 파싱.
+  - **구조화 검색 엔드포인트**(사이트 라우트, geo.json 패턴): `GET /jobs/search.json?cat&region&career`,
+    `GET /re/search.json?deal&area`(area 밴드 small≤40 / medium 40~70 / large>70㎡). 게시글+상세 조인 JSON.
+  - **트랙 B 프런트 배선**: jobs 홈에 지역·신입가능 필터 칩, realestate 홈에 면적 밴드 칩(거래유형과 조합,
+    현재 필터 보존). 데이터 소스를 구조화 엔드포인트로 전환(카드도 구조화 컬럼 렌더). jobs/realestate 는
+    데모가 6건이라 D-125 페이저는 미표출이었으므로 페이저 제거(구조화 검색은 ≤100 반환). i18n 3언어.
+- **이유**: 코어 무수정 + 기존 사이트-JSON-라우트+E2E-계약 패턴(realestate geo.json 선례) 재사용. 문자열
+  인코딩 → 실제 컬럼으로 옮겨 지역/경력·면적 같은 **새 고급 필터**를 가능케 한다. "1차"인 이유: 전용 지원
+  플로우·기업 페이지·가격대 필터 등 전면 도메인화는 실서비스 승격 시점 과제로 남긴다(§11-C 정신).
+- **대안**: 코어 헤드리스 목록 API(`/api/v1/boards/{slug}/posts`)에 필터 추가 — 코어 수정이라 배제,
+  사이트 소유 엔드포인트로. 면적을 자유 수치 범위 — 데모엔 밴드(소/중/대)가 UX 단순.
+- **검증**: `cargo build -p jobs -p realestate` 통과. 라이브 스모크(전용 DB): jobs 전체 6·판교 1·신입가능 1·
+  개발+서울 2 / realestate 전체 6·소형 2(23·33㎡)·대형 2·매매+대형 2, 프런트 필터 UI가 목록을 정확히 좁힘.
+  트랙 B 빌드(jobs/realestate) 통과. E2E: 구조화 검색 계약 + 필터 UI 좁힘 단언 추가.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

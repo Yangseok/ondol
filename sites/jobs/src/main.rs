@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use ondol_core::axum::extract::{Path, Query, State};
 use ondol_core::axum::response::{IntoResponse, Redirect, Response};
 use ondol_core::axum::routing::{get, post};
-use ondol_core::axum::{Form, Router};
+use ondol_core::axum::{Form, Json, Router};
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
 use ondol_core::handlers::{guard, page_context, render};
 use ondol_core::sea_orm::{
@@ -30,11 +30,13 @@ impl SiteHooks for JobsSite {
         "Jobs"
     }
 
-    /// 채용 도메인 라우트 (D-114) — 공고 상세(+지원 폼) / 지원 접수. 코어와 겹치지 않는 새 경로.
+    /// 채용 도메인 라우트 (D-114) — 공고 상세(+지원 폼) / 지원 접수 / 구조화 검색. 코어와 겹치지 않는 새 경로.
     fn routes(&self) -> Router<AppState> {
         Router::new()
             .route("/jobs/{id}", get(job_view))
             .route("/jobs/apply/{id}", post(job_apply))
+            // 구조화 검색 (D-128) — 지역·경력 고급 필터. 트랙 B 프런트가 소비(re/geo.json 패턴).
+            .route("/jobs/search.json", get(jobs_search))
     }
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -50,9 +52,130 @@ impl SiteHooks for JobsSite {
             )",
         )
         .await?;
+        // 구조화 공고 상세 도메인 테이블 (D-128) — 문자열 인코딩(summary) 대신 컬럼으로.
+        // 게시글(공고)을 1:1로 보강하며, 지역·경력 고급 필터의 소스가 된다.
+        db.execute_unprepared(
+            "CREATE TABLE IF NOT EXISTS job_details (
+                post_id BIGINT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE,
+                company TEXT NOT NULL DEFAULT '',
+                location TEXT NOT NULL DEFAULT '',
+                region TEXT NOT NULL DEFAULT '',
+                career TEXT NOT NULL DEFAULT '',
+                salary TEXT NOT NULL DEFAULT ''
+            )",
+        )
+        .await?;
         seed_jobs(db).await?;
+        seed_job_details(db).await?;
         seed_headless_client(db).await
     }
+}
+
+/// 구조화 검색 (D-128) — 직무(cat)·지역(region)·경력(career) 필터.
+/// 게시글 + job_details 조인. 트랙 B 프런트의 지역/경력 필터가 이 계약을 소비한다.
+async fn jobs_search(
+    State(state): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> impl IntoResponse {
+    #[derive(ondol_core::serde::Serialize)]
+    #[serde(crate = "ondol_core::serde")]
+    struct Job {
+        id: i64,
+        title: String,
+        category: String,
+        company: String,
+        location: String,
+        region: String,
+        career: String,
+        salary: String,
+    }
+    let cat = q.get("cat").cloned().unwrap_or_default();
+    let region = q.get("region").cloned().unwrap_or_default();
+    // career 필터: "신입"이면 신입가능 공고만, "경력"이면 경력 공고만
+    let career = q.get("career").cloned().unwrap_or_default();
+    let rows: Vec<(i64, String, String, String, String, String, String, String)> =
+        ondol_core::sqlx::query_as(
+            "SELECT p.id, p.title, p.category,
+                    COALESCE(d.company,''), COALESCE(d.location,''), COALESCE(d.region,''),
+                    COALESCE(d.career,''), COALESCE(d.salary,'')
+             FROM posts p
+             JOIN boards b ON b.id = p.board_id AND b.slug = 'jobs' AND b.list_level <= 1
+             LEFT JOIN job_details d ON d.post_id = p.id
+             WHERE NOT p.is_secret AND NOT p.is_draft
+               AND ($1 = '' OR p.category = $1)
+               AND ($2 = '' OR d.region = $2)
+               AND ($3 = '' OR d.career = $3)
+             ORDER BY p.id DESC LIMIT 100",
+        )
+        .bind(&cat)
+        .bind(&region)
+        .bind(&career)
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default();
+    let jobs: Vec<Job> = rows
+        .into_iter()
+        .map(|(id, title, category, company, location, region, career, salary)| Job {
+            id,
+            title,
+            category,
+            company,
+            location,
+            region,
+            career,
+            salary,
+        })
+        .collect();
+    Json(jobs)
+}
+
+/// 데모 공고의 문자열 메타(summary "회사 · 지역 · 경력 · 연봉")를 구조화 컬럼으로 파싱해 채운다.
+/// 제목 매칭으로 멱등(구조화 도입 전 시드된 기존 DB에도 보강). region 은 지역 문자열에서 파생.
+async fn seed_job_details(db: &DatabaseConnection) -> anyhow::Result<()> {
+    let rows: Vec<(i64, String)> = ondol_core::sqlx::query_as(
+        "SELECT p.id, p.summary FROM posts p JOIN boards b ON b.id = p.board_id
+         WHERE b.slug = 'jobs' AND p.summary <> ''",
+    )
+    .fetch_all(&db.get_postgres_connection_pool().clone())
+    .await
+    .unwrap_or_default();
+    for (post_id, summary) in rows {
+        // "회사 · 지역 · 경력 · 연봉"
+        let parts: Vec<&str> = summary.split(" · ").map(str::trim).collect();
+        let company = parts.first().copied().unwrap_or("").to_string();
+        let location = parts.get(1).copied().unwrap_or("").to_string();
+        let career_raw = parts.get(2).copied().unwrap_or("").to_string();
+        let salary = parts.get(3).copied().unwrap_or("").to_string();
+        // region: 지역 문자열에서 대표 권역 파생(판교 우선, 그 외 서울권은 '서울')
+        let region = if location.contains("판교") {
+            "판교"
+        } else if location.contains("서울") {
+            "서울"
+        } else {
+            ""
+        }
+        .to_string();
+        // career: 신입가능 여부로 정규화(고급 필터용)
+        let career = if career_raw.contains("신입") { "신입가능" } else { "경력" }.to_string();
+        db.execute(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO job_details (post_id, company, location, region, career, salary)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (post_id) DO UPDATE SET
+                company=EXCLUDED.company, location=EXCLUDED.location, region=EXCLUDED.region,
+                career=EXCLUDED.career, salary=EXCLUDED.salary",
+            [
+                post_id.into(),
+                company.into(),
+                location.into(),
+                region.into(),
+                career.into(),
+                salary.into(),
+            ],
+        ))
+        .await?;
+    }
+    Ok(())
 }
 
 /// 공고 상세 + 지원 폼 (트랙 A) — 템플릿은 jobs 테마 패키지(themes/jobs/templates/jobs_view.html).
