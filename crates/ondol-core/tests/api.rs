@@ -429,6 +429,75 @@ async fn order_create_idempotent_and_decrements_stock() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn product_detail_includes_review_summary() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid = app.create_product(12000, 10).await;
+    let (cid, secret) = make_client(&app, "shop:read").await;
+    let tok = token(&app, &cid, &secret, "shop:read").await;
+    let c = new_client();
+
+    // 후기 없을 때: rating=null, review_count=0, reviews=[]
+    let res = c
+        .get(format!("{}/api/v1/shop/products/{pid}", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let j: Value = ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert!(j["rating"].is_null(), "후기 없으면 rating은 null");
+    assert_eq!(j["review_count"], 0);
+    assert_eq!(j["reviews"].as_array().unwrap().len(), 0);
+
+    // 두 회원이 별점(4, 2) 후기 작성 → 평균 3.0, 목록 최신순(2점이 뒤 삽입 = 앞)
+    let u1 = app.register().await;
+    let u2 = app.register().await;
+    let id1 = app.user_id(&u1.username).await;
+    let id2 = app.user_id(&u2.username).await;
+    for (uid, rating, content) in [(id1, 4, "만족합니다"), (id2, 2, "아쉬워요")] {
+        ondol_core::sqlx::query(
+            "INSERT INTO shop_reviews(product_id, user_id, rating, content) VALUES($1,$2,$3,$4)",
+        )
+        .bind(pid)
+        .bind(uid)
+        .bind(rating as i64)
+        .bind(content)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    let res = c
+        .get(format!("{}/api/v1/shop/products/{pid}", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let j: Value = ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(j["review_count"], 2);
+    assert!((j["rating"].as_f64().unwrap() - 3.0).abs() < 1e-9, "평균 별점 3.0");
+    let reviews = j["reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2);
+    // id DESC 정렬: 나중에 삽입한 u2(아쉬워요, 2점)가 먼저
+    assert_eq!(reviews[0]["rating"], 2);
+    assert_eq!(reviews[0]["content"], "아쉬워요");
+    assert!(reviews[0]["author"].is_string(), "작성자 닉네임 노출");
+    assert_eq!(reviews[1]["rating"], 4);
+
+    // shop:read 스코프가 없으면 접근 불가(403) — 후기도 노출되지 않음
+    let (cid2, secret2) = make_client(&app, "board:read").await;
+    let tok2 = token(&app, &cid2, &secret2, "board:read").await;
+    let res = c
+        .get(format!("{}/api/v1/shop/products/{pid}", app.base))
+        .header("Authorization", format!("Bearer {tok2}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "shop:read 없으면 403");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn openapi_and_docs_are_public() {
     let Some(app) = TestApp::spawn().await else { return };
     let c = new_client();
@@ -439,6 +508,11 @@ async fn openapi_and_docs_are_public() {
     assert!(body.contains("\"openapi\""), "OpenAPI 스펙");
     assert!(body.contains("/boards") && body.contains("board:write"), "엔드포인트·스코프 포함");
     assert!(body.contains("스코프"), "스펙 설명에 스코프 안내 포함");
+    // 상품 상세 응답에 후기 필드가 문서화돼 있어야 함 (D-121 후속)
+    assert!(
+        body.contains("review_count") && body.contains("reviews[]"),
+        "openapi에 상품 상세 후기 필드 문서화"
+    );
     // 개발자 문서 페이지 — 파라미터 표 + curl + 응답 예시
     let docs = app.get_text("/developer/docs").await;
     assert!(docs.contains("curl") && docs.contains("응답 201") && docs.contains("필수"), "표·예시 포함 문서");

@@ -803,6 +803,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/shop/products/{id}": { "get": {
                 "tags": ["Read"], "summary": "Product detail",
+                "description": "Response is { data (product), rating (avg star 1-5 as float, null if none), review_count, reviews[] }. Each review has id, author, rating, content, created_at.",
                 "security": [{ "oauth2": ["shop:read"] }],
                 "parameters": [ p("id","path","integer",true,"Product ID") ], "responses": r_get
             }},
