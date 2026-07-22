@@ -1646,6 +1646,33 @@
   발급, `/api/v1/search?q=작업`→게시글 히트, 프런트 `/search?q=작업`→히트 링크(/post/1)+제목+
   검색폼, 빈 질의 안내, 결과없음 안내, 헤더 검색폼(action=/search) 확인.
 
+## D-127: 포트폴리오 품질 마감 — shop 후기 테스트·E2E 단언·cargo-deny 게이트
+
+- **날짜**: 2026-07-22
+- **배경**: §11-A(트랙 B 공통 구조 갭) 종결 후, 백로그의 저비용 "마감/게이트" 3종을 처리
+  ("이미 만든 기능의 미검증 부분"과 "공급망 게이트 확장").
+- **결정·구현**:
+  - **(1) shop 상품 후기 API 검증**: D-121에서 만든 상품 상세 후기(rating/review_count/reviews[])의
+    통합 테스트(`tests/api.rs::product_detail_includes_review_summary`) + openapi
+    `/shop/products/{id}` 응답 description에 후기 필드 명기(응답 형태를 description에 적는 search 선례).
+    후기 없음(rating null)·2건 평균 3.0·id DESC 정렬·작성자 노출·shop:read 없으면 403 커버.
+  - **(2) 포트폴리오 E2E 단언 보강**: D-120/121/125/126 기능을 20벌 E2E가 못박도록 5개 스펙에 추가 —
+    community(댓글·스위처·검색·SEO title)·forum(답변·스위처·검색)·shop(후기·장바구니 핸드오프)·
+    jobs(지원 핸드오프)·wiki(검색). 페이지네이션은 시드 20건 미만이라 제외(D-125 스모크로 검증).
+  - **(3) cargo-deny 게이트**: `deny.toml` + CI `deny` 잡(`cargo-deny-action check licenses bans sources`).
+    **역할 분담** — CVE는 기존 `audit` 잡(rustsec)이 담당하므로 cargo-deny는 **라이선스·중복 의존성·
+    소스**만 검사(advisories 중복 회피). 라이선스는 배포 가능 permissive만 허용(deny-by-default) —
+    현 트리 실측 원자 + MPL-2.0(파일단위 약카피레프트, cssparser 계열 3개). 중복 버전(multiple-versions)·
+    wildcards는 `warn`(거대 트리 완전제거 비현실 → 게이트 아닌 신호), 소스는 crates.io 외 `deny`.
+- **이유**: 셋 다 코어 무수정에 가깝고 로컬 검증 가능한 마감 작업. MIT 공개(D-078) 저장소라 라이선스
+  게이트 실익이 크고, 이미 있는 audit(CVE)와 역할을 나눠 중복을 피한다.
+- **대안**: cargo-deny로 advisories까지 검사 — audit 잡과 중복이라 licenses/bans/sources로 한정.
+  중복 버전 `deny` — 트랜지티브 파편화(rand/getrandom/uuid 등)로 즉시 실패라 `warn`.
+- **검증**: `cargo test -p ondol-core --test api` 12건 통과(후기 테스트 포함).
+  `scripts/portfolio-e2e.sh test` 20서버 오케스트레이션 후 5개 사이트 스펙 통과
+  (forum 답변 단언은 질문 본문과 겹쳐 strict-mode 위반 → 고유 문구로 조정 후 재통과).
+  `cargo deny check licenses bans sources` exit 0(bans/licenses/sources ok, 중복은 warn).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

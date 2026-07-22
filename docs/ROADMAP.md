@@ -229,8 +229,8 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] **페이지네이션** — front-ui `Pager` + `?page=` 소비 7벌 9페이지 (§11-A) — D-125
 - [x] **404/loading/error 바운더리** — front-ui 공용 상태 + 10벌 배선 (§11-A) — D-125
 - [x] 헤드리스 통합검색 페이지(`/api/v1/search`) — `search:read` 스코프 시드 + `/search` 페이지 5벌(community/forum/blog/magazine/wiki) — D-126
-- [ ] shop 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영 — 로컬 DB 필요
-- [ ] portfolio E2E에 댓글·게시판 스위처·후기·핸드오프 단언 추가
+- [x] shop 후기 API 통합 테스트(`tests/api.rs`) + openapi.json 후기 필드 반영 — D-127
+- [x] portfolio E2E에 댓글·게시판 스위처·후기·핸드오프 단언 추가(+검색·SEO) — D-127
 - [ ] jobs/realestate 도메인 심화(전용 테이블·고급 필터·지원 플로우) — D-114 백로그, 승격 시 (§11-C)
 - [ ] (선택) 유형별 페이지 보강(blog 아카이브·프로필·검색 등) / shop 옵션 표시 / realestate 상세 미니맵 (§11-B/D)
 
@@ -243,7 +243,7 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] `APP_SECRET` 미설정 기동 경고(HTTPS면 강한 경고) · 로그인 계정 잠금은 이미 존재(`LoginThrottle`, 갭 아님)
 - [x] 메트릭 엔드포인트(`/metrics`, Prometheus, `METRICS_ENABLED` 옵트인) — D-123. 에러 알림(Sentry류)은 외부 도구로 연결
 - [~] 파생 사이트(20벌) 프로덕션 배포 경로 — **의도적 미진행**(포트폴리오·비운영, 승격 절차는 DERIVED-SITES.md)
-- [ ] (선택) `cargo deny`(라이선스/중복 의존성) · nginx 보안헤더 이중화
+- [x] `cargo deny`(라이선스/중복 의존성·소스) — CI deny 잡 (D-127) · [ ] (선택) nginx 보안헤더 이중화
 
 **오픈 전 운영 확인** (아래 [실서버 배포 체크리스트](#실서버-배포-체크리스트) 참조 — 코드 아닌 배포 시점 항목)
 - [ ] `ADMIN_INITIAL_PASSWORD`·`DB_MAX_CONNECTIONS`·`BIND_ADDR`·SMTP·`pg_dump` cron·업로드 디렉터리 (D-025 / D-027)

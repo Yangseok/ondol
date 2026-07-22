@@ -1,0 +1,38 @@
+# cargo-deny 설정 (프로덕션 하드닝 — D-122 후속). CI에서 `cargo deny check licenses bans sources`.
+# 역할 분담: CVE(취약점)는 rustsec/audit-check(ci.yml audit 잡)가 이미 담당하므로 여기서는
+#   라이선스 준수 + 중복 의존성(버전 파편화) + 소스 출처만 게이트한다(advisories 중복 회피).
+# 이 저장소는 MIT 공개(D-078)이므로 배포 가능한 permissive 라이선스만 허용한다.
+
+[graph]
+# 대상 플랫폼 무관하게 전체 의존성 그래프를 검사(기본값 유지 — all-features 는 CLI 로).
+
+[licenses]
+# 허용 목록에 없는 라이선스는 거부(기본 deny). 현재 트리에 실제로 등장하는 permissive 라이선스 +
+# MPL-2.0(파일 단위 약한 카피레프트 — 의존성으로 쓰는 데 문제 없음: cssparser 계열 3개).
+confidence-threshold = 0.9
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "Zlib",
+  "BSL-1.0",
+  "Unlicense",
+  "Unicode-3.0",
+  "CDLA-Permissive-2.0",
+  "MPL-2.0",
+]
+# 이중 라이선스에서 Apache-2.0 WITH LLVM-exception 은 OR MIT/Apache 로 충족되어 별도 예외 불필요.
+
+[bans]
+# 중복 의존성(같은 크레이트 여러 버전)은 경고로만 — 배포를 막지 않되 파편화를 가시화한다.
+# (거대 트랜지티브 트리에서 완전 제거는 비현실적이라 게이트가 아닌 신호로 둔다.)
+multiple-versions = "warn"
+wildcards = "warn"
+
+[sources]
+# 크레이트는 crates.io 에서만. 알 수 없는 레지스트리/깃 소스는 거부.
+unknown-registry = "deny"
+unknown-git = "deny"

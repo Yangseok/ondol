@@ -57,6 +57,17 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  # 라이선스·중복 의존성·소스 출처 게이트 (프로덕션 하드닝 잔여): cargo-deny.
+  # CVE 는 audit 잡이 담당하므로 여기서는 licenses/bans/sources 만 검사(중복 회피, deny.toml 참고).
+  # MIT 공개 저장소(D-078)라 배포 가능한 permissive 라이선스만 허용한다.
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources
+
   # 커버리지 하한 (D-103): 라인 커버리지가 하한 아래로 내려가면 실패 — 테스트 없는 코드
   # 증식을 막는 래칫. 실측(2026-07-11) 74.1% 기준, 환경 편차 여유를 두고 70%.
   # 커버리지가 안정적으로 오르면 하한도 따라 올린다.
