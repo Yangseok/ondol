@@ -1716,6 +1716,27 @@
 - **검증**: `pnpm --filter realestate-front build` 통과, 라이브 스모크(상세에 "매물 위치 지도" 마운트 +
   "위치" 헤딩), portfolio-e2e realestate 스펙 통과.
 
+## D-130: 트랙 B 유형별 페이지 보강 2차 — blog·magazine 카테고리 / wiki 최근변경 (§11-B)
+
+- **날짜**: 2026-07-22
+- **배경**: §11-B(선택적 폴리시) 계속 — D-129(realestate 미니맵)에 이어 콘텐츠형 3벌의 정체성 보강.
+  코어 API 재사용(신규 시드/도메인 불필요)이라 저비용.
+- **결정·구현**:
+  - **blog 카테고리 아카이브**: 홈에 카테고리 내비(개발/디자인/회고) + `?cat=` 필터(코어 목록 API `cat`
+    재사용). 페이저가 cat 보존. 마스트헤드 부제에 현재 카테고리 표시.
+  - **magazine 섹션 페이지**: 홈에 섹션 내비(테크/컬처/인터뷰) + `?cat=`. 섹션 선택 시 커버 스토리 생략하고
+    그리드 전체(섹션 뷰), 페이저 cat 보존.
+  - **wiki 최근 변경**: `/recent` 페이지 — 문서를 최종수정 최신순(코어 목록 API가 이미 `updated_at DESC`)
+    + 수정일 표시. 사이드바에 "최근 변경" 링크.
+  - i18n 3언어(all_posts/all_sections/recent). E2E: blog·magazine 섹션 좁힘 + wiki recent 목록/날짜 단언.
+- **이유**: 전부 기존 코어 API(`getPosts` cat / `getWikiPages` updated_at 정렬) 재사용 — 시드·스키마
+  변경 없이 유형 정체성(아카이브·섹션·최근변경)을 더한다. jobs/realestate에서 확립한 필터 칩 패턴 계승.
+- **대안**: 별도 `/category/[cat]` 라우트 — 홈 `?cat=`이 페이저·SEO와 일관되고 단순. wiki 최근변경을 홈에
+  통합 — 독립 `/recent`가 사이드바 링크로 발견성이 높음.
+- **검증**: blog·magazine·wiki 프런트 빌드 통과, portfolio-e2e 3벌 스펙 통과(섹션 좁힘·recent 목록/날짜).
+- **§11-B 잔여**: shop 카테고리 필터(카테고리 시드 선행 필요)·community/forum 회원 프로필(읽기전용
+  트랙 B라 사용자 글 API 선행)만 남음 — 각각 인프라 추가가 따르는 독립 작업.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

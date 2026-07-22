@@ -19,4 +19,14 @@ test('트랙 B — 홈·글 상세 렌더', async ({ page }) => {
   await expect(page).toHaveURL(/\/post\/\d+/);
 });
 
+test('트랙 B — 카테고리 아카이브(D-130): 섹션이 목록을 좁힌다', async ({ page }) => {
+  await page.goto(`${B}/`);
+  const all = await page.locator('a[href^="/post/"]').count();
+  // 카테고리 내비 '개발' → 목록이 좁혀진다
+  await page.goto(`${B}/?cat=${encodeURIComponent('개발')}`);
+  const dev = await page.locator('a[href^="/post/"]').count();
+  expect(dev).toBeGreaterThan(0);
+  expect(dev).toBeLessThanOrEqual(all);
+});
+
 langSwitchTest(B);

@@ -11,14 +11,22 @@ function ymd(iso: string): string {
   return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export default async function Home({ searchParams }: { searchParams: { page?: string } }) {
+// 블로그 카테고리 아카이브 (D-130) — 시드 카테고리(개발/디자인/회고)
+const CATS = ["개발", "디자인", "회고"];
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: { cat?: string; page?: string };
+}) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const cat = searchParams.cat ?? "";
   const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let rows;
   let paging;
   try {
-    const list = await getPosts("log", "", pg);
+    const list = await getPosts("log", cat, pg);
     rows = list.data;
     paging = list.page;
   } catch (e) {
@@ -35,8 +43,23 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
       <header className="py-9 text-center">
         <h1 className="font-serif text-[32px] font-bold tracking-tight">{tr.masthead}</h1>
         <p className="mt-2 text-sm text-muted">
-          {tr.tagline}
+          {cat || tr.tagline}
         </p>
+        {/* 카테고리 아카이브 내비 (D-130) */}
+        <nav className="mt-5 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[13px]">
+          <a href="/" className={cat ? "text-muted hover:text-primary" : "font-bold text-primary"}>
+            {tr.all_posts}
+          </a>
+          {CATS.map((c) => (
+            <a
+              key={c}
+              href={`/?cat=${encodeURIComponent(c)}`}
+              className={cat === c ? "font-bold text-primary" : "text-muted hover:text-primary"}
+            >
+              {c}
+            </a>
+          ))}
+        </nav>
         <div className="mx-auto mt-6 h-px w-16 bg-primary" />
       </header>
       <div className="divide-y divide-line">
@@ -87,12 +110,21 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
           </article>
         ))}
       </div>
-      {/* 페이지네이션 (D-125) */}
+      {rows.length === 0 && (
+        <p className="py-12 text-center text-sm text-muted">{tr.all_posts} · 0</p>
+      )}
+      {/* 페이지네이션 (D-125) — 카테고리(cat) 보존 (D-130) */}
       <Pager
         page={paging.page}
         perPage={paging.per_page}
         total={paging.total}
-        href={(n) => (n > 1 ? `/?page=${n}` : "/")}
+        href={(n) => {
+          const qs = new URLSearchParams();
+          if (cat) qs.set("cat", cat);
+          if (n > 1) qs.set("page", String(n));
+          const s = qs.toString();
+          return s ? `/?${s}` : "/";
+        }}
       />
     </section>
   );

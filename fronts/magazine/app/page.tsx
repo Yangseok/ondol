@@ -19,14 +19,22 @@ const ART = [
   "from-emerald-200 to-teal-100",
 ];
 
-export default async function Home({ searchParams }: { searchParams: { page?: string } }) {
+// 매거진 섹션(D-130) — 시드 카테고리(테크/컬처/인터뷰)
+const SECTIONS = ["테크", "컬처", "인터뷰"];
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: { cat?: string; page?: string };
+}) {
   const lang = pickLang(cookies().get("lang")?.value);
   const tr = t(lang);
+  const cat = searchParams.cat ?? "";
   const pg = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   let rows;
   let paging;
   try {
-    const list = await getPosts("feature", "", pg);
+    const list = await getPosts("feature", cat, pg);
     rows = list.data;
     paging = list.page;
   } catch (e) {
@@ -38,9 +46,9 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
       </Card>
     );
   }
-  // 커버 스토리는 1페이지에서만 — 뒷 페이지는 그리드 전체 (D-125)
-  const cover = pg === 1 ? rows[0] : undefined;
-  const rest = pg === 1 ? rows.slice(1) : rows;
+  // 커버 스토리는 1페이지 & 섹션 미선택에서만 — 섹션/뒷 페이지는 그리드 전체 (D-125/D-130)
+  const cover = pg === 1 && !cat ? rows[0] : undefined;
+  const rest = cover ? rows.slice(1) : rows;
 
   return (
     <section>
@@ -48,8 +56,23 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
       <header className="pb-4 pt-7 text-center">
         <h1 className="font-serif text-[34px] font-bold tracking-tight">{tr.masthead}</h1>
         <p className="mt-1.5 text-[13px] text-muted">
-          {tr.tagline}
+          {cat || tr.tagline}
         </p>
+        {/* 섹션 내비 (D-130) */}
+        <nav className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 font-mono text-[11px] font-bold uppercase tracking-[.12em]">
+          <a href="/" className={cat ? "text-muted hover:text-primary" : "text-primary"}>
+            {tr.all_sections}
+          </a>
+          {SECTIONS.map((c) => (
+            <a
+              key={c}
+              href={`/?cat=${encodeURIComponent(c)}`}
+              className={cat === c ? "text-primary" : "text-muted hover:text-primary"}
+            >
+              {c}
+            </a>
+          ))}
+        </nav>
         <div className="mt-4 h-[3px] bg-ink" />
       </header>
 
@@ -113,12 +136,21 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
           </a>
         ))}
       </div>
-      {/* 페이지네이션 (D-125) */}
+      {rows.length === 0 && (
+        <p className="py-12 text-center text-sm text-muted">{tr.all_sections} · 0</p>
+      )}
+      {/* 페이지네이션 (D-125) — 섹션(cat) 보존 (D-130) */}
       <Pager
         page={paging.page}
         perPage={paging.per_page}
         total={paging.total}
-        href={(n) => (n > 1 ? `/?page=${n}` : "/")}
+        href={(n) => {
+          const qs = new URLSearchParams();
+          if (cat) qs.set("cat", cat);
+          if (n > 1) qs.set("page", String(n));
+          const s = qs.toString();
+          return s ? `/?${s}` : "/";
+        }}
       />
     </section>
   );

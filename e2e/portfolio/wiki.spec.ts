@@ -24,4 +24,11 @@ test('트랙 B — 통합검색(D-126): 위키 문서 검색', async ({ page }) 
   await expect(page.locator('a[href*="/doc/"]').first()).toBeVisible();
 });
 
+test('트랙 B — 최근 변경(D-130): 문서 목록 + 수정일', async ({ page }) => {
+  await page.goto(`${B}/recent`);
+  // 문서 링크(/doc/)와 날짜(time)가 렌더된다
+  await expect(page.locator('a[href*="/doc/"]').first()).toBeVisible();
+  await expect(page.locator('time').first()).toBeVisible();
+});
+
 langSwitchTest(B);

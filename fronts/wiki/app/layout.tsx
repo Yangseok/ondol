@@ -60,6 +60,13 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                 </li>
               ))}
             </ul>
+            {/* 최근 변경 (D-130) */}
+            <a
+              href="/recent"
+              className="mt-3 block border-t border-line px-2.5 pt-3 text-[13px] font-semibold text-muted hover:text-primary"
+            >
+              {tr.recent} →
+            </a>
           </nav>
           <main className="min-w-0">{children}</main>
         </div>
