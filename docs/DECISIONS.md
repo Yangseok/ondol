@@ -1830,6 +1830,26 @@
   licenses bans sources` 통과(all ok), `cargo build/test --locked` 통과(posts/geo/permissions/extras 41),
   코어 e2e 4개 실패 스펙 재실행 전부 통과(짧은 글 배지 미노출·명시 요약 표시 확인).
 
+## D-135: coverage 잡 계측 범위를 코어로 한정 + CI 프리플라이트 스크립트 (D-134 후속)
+
+- **날짜**: 2026-07-23
+- **배경**: D-134 푸시 후에도 CI `coverage` 잡이 실패. D-134가 손댄 3잡(test/clippy·e2e·deny)과 별개로,
+  coverage는 `cargo llvm-cov --workspace`로 코어 + 파생 사이트 크레이트 12벌을 **전부 계측**하다가
+  GitHub 러너 디스크(~14GB)를 초과 → `No space left on device`. 로그조차 업로드 못 할 만큼 꽉 차
+  잡 로그가 안 남았다(커버리지 수치가 아니라 디스크 고갈). D-114·D-128·D-131로 사이트 크레이트가
+  늘면서 계측 아티팩트가 임계치를 넘긴 회귀.
+- **결정·구현**:
+  - **(1) 계측 범위 한정**: `cargo llvm-cov --workspace` → **`-p ondol-core`**. 래칫의 대상은 테스트
+    규율이 있는 코어이고, 사이트 12벌은 자체 단위 테스트가 없어(포트폴리오 E2E가 별도 커버) 계측 시
+    수치만 희석하고 디스크만 잡아먹는다. 하한 70%는 유지(코어 단독 실측 73.91%, 로컬 검증).
+  - **(2) CI 프리플라이트 스크립트**: `scripts/preflight.sh` 추가 — push 전에 CI 게이트를 로컬에서
+    **동일 플래그**(`--workspace`·`--locked`·`-p ondol-core`)로 재현. `--cov`/`--e2e`/`--full` 옵션.
+    D-134가 정확히 로컬을 `-p ondol-core`로만 돌려 사이트 clippy를 놓친 사고를 재발 방지한다.
+- **이유**: coverage 래칫의 의미(테스트된 코어의 회귀 방지)를 지키면서 디스크 고갈을 구조적으로 제거.
+  워크스페이스 전체 계측은 사이트가 늘수록 계속 터질 수밖에 없어 범위 한정이 정답. 프리플라이트는
+  "CI 빨간불 전에 로컬에서 잡는다"는 요구를 스크립트로 상설화.
+- **검증**: 로컬 `TEST_DATABASE_URL=… cargo llvm-cov -p ondol-core --locked --fail-under-lines 70` → 73.91% 통과(exit 0), 디스크 문제 없음.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

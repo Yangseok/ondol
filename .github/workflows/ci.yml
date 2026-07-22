@@ -62,6 +62,10 @@ jobs:
   # 커버리지 하한 (D-103): 라인 커버리지가 하한 아래로 내려가면 실패 — 테스트 없는 코드
   # 증식을 막는 래칫. 실측(2026-07-11) 74.1% 기준, 환경 편차 여유를 두고 70%.
   # 커버리지가 안정적으로 오르면 하한도 따라 올린다.
+  # 측정 범위는 **코어 라이브러리(ondol-core)** 로 한정한다 (D-135): 래칫의 대상은 테스트 규율이
+  # 있는 코어이고, 사이트 크레이트(파생 스타터 12벌)는 자체 단위 테스트가 없어(포트폴리오 E2E가
+  # 별도 커버) 워크스페이스 전체 계측은 (1) 사이트 미테스트 코드가 수치를 희석하고 (2) 12벌 바이너리
+  # 계측 아티팩트가 러너 디스크를 넘겨 실패시켰다.
   coverage:
     runs-on: ubuntu-latest
     services:
@@ -88,7 +92,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: Coverage gate
-        run: cargo llvm-cov --workspace --locked --fail-under-lines 70
+        run: cargo llvm-cov -p ondol-core --locked --fail-under-lines 70
 
   # E2E (D-067/D-103): 실제 브라우저로 사용자 흐름 회귀 검증. 멀티파트 CSRF(D-067)류의
   # 미들웨어·템플릿·JS 경계 버그는 단위/통합이 못 잡아 이 잡이 마지막 방어선이다.
