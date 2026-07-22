@@ -1699,6 +1699,23 @@
   개발+서울 2 / realestate 전체 6·소형 2(23·33㎡)·대형 2·매매+대형 2, 프런트 필터 UI가 목록을 정확히 좁힘.
   트랙 B 빌드(jobs/realestate) 통과. E2E: 구조화 검색 계약 + 필터 UI 좁힘 단언 추가.
 
+## D-129: 트랙 B 유형별 페이지 보강 1차 — realestate 상세 미니맵 (§11-B)
+
+- **날짜**: 2026-07-22
+- **배경**: §11-B(유형 정체성 강화, 선택적 폴리시)의 첫 항목. realestate 목록엔 Leaflet 지도(D-114)가
+  있으나 **상세 페이지엔 지도가 없었다**. 상세에 단일 매물 위치 미니맵을 더해 부동산 앱의 정체성을 강화.
+- **결정·구현**: `ListingMiniMap`(클라이언트 컴포넌트) — 목록의 `ListingsMap`과 같은 Leaflet+OSM 스택
+  재사용, 단일 마커 + zoom 15 고정. 상세 서버 컴포넌트가 `/re/geo.json`에서 해당 매물 좌표를 찾아
+  props로 전달(좌표 없으면 지도 생략, 본문은 항상 렌더). i18n `location` 키 3언어. E2E: 상세에
+  `.leaflet-container` 가시성 단언 추가.
+- **이유**: 기존 지도 인프라(Leaflet·re_geo·geo.json) 재사용이라 저비용·고체감. §11-B는 선택적이라
+  "1차"로 대표 항목만 — 나머지(shop 카테고리 필터·blog 아카이브·magazine 섹션·community/forum 프로필·
+  wiki 최근변경 등)는 시드/도메인 추가가 필요해 유형별로 순차 진행 가능한 백로그로 유지.
+- **대안**: 상세에 좌표를 별도 API로 — geo.json 재사용이 단순(이미 전체 핀 반환, id로 필터). 정적 지도
+  이미지 — 인터랙티브 Leaflet이 목록과 일관.
+- **검증**: `pnpm --filter realestate-front build` 통과, 라이브 스모크(상세에 "매물 위치 지도" 마운트 +
+  "위치" 헤딩), portfolio-e2e realestate 스펙 통과.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

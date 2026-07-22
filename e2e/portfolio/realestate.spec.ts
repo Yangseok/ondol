@@ -33,9 +33,10 @@ test('트랙 B — 목록·Leaflet 지도 가격핀·상세', async ({ page }) =
   // 클라이언트 Leaflet 지도가 뜨고 가격 핀이 렌더된다
   await expect(page.locator('.leaflet-container')).toBeVisible();
   await expect(page.locator('.leaflet-container').getByText('6억 2,000')).toBeVisible();
-  // 상세
+  // 상세 + 미니맵(D-129) — 단일 매물 위치 지도
   await page.locator('a[href^="/listing/"]').first().click();
   await expect(page).toHaveURL(/\/listing\/\d+/);
+  await expect(page.locator('.leaflet-container')).toBeVisible();
 });
 
 test('구조화 검색 계약 — /re/search.json 거래유형·면적 밴드 필터(D-128)', async ({ request }) => {

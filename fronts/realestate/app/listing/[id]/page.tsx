@@ -1,5 +1,6 @@
 import { Badge } from "@ondol/front-ui";
-import { getPost } from "@/lib/api";
+import { getPost, getGeoPins } from "@/lib/api";
+import ListingMiniMap from "../../ListingMiniMap";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { excerpt, pickLang } from "@ondol/front-lib";
@@ -44,6 +45,13 @@ export default async function ListingPage({ params }: { params: { id: string } }
   const sp = dealPrice.indexOf(" ");
   const deal = sp > 0 ? dealPrice.slice(0, sp) : dealPrice;
   const price = sp > 0 ? dealPrice.slice(sp + 1) : "";
+  // 상세 미니맵 (D-129) — 지도 핀 소스(/re/geo.json)에서 이 매물 좌표를 찾는다(실패해도 본문은 렌더)
+  let pin: { lat: number; lng: number } | undefined;
+  try {
+    pin = (await getGeoPins()).find((g) => String(g.id) === String(params.id));
+  } catch {
+    // 좌표 조회 실패 시 지도는 생략
+  }
   return (
     <article className="mx-auto max-w-2xl">
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-gradient-to-br from-slate-300 to-slate-100">
@@ -62,6 +70,13 @@ export default async function ListingPage({ params }: { params: { id: string } }
       <div className="mt-5 whitespace-pre-wrap border-t border-line pt-5 leading-7 text-ink/70">
         {body}
       </div>
+      {/* 상세 미니맵 (D-129) — 이 매물 위치를 지도로 */}
+      {pin && (
+        <div className="mt-6">
+          <h2 className="mb-2 text-sm font-extrabold text-ink">{tr.location}</h2>
+          <ListingMiniMap lat={pin.lat} lng={pin.lng} label={price || d.title} />
+        </div>
+      )}
       <div className="mt-7 flex items-center gap-2.5">
         <span className="rounded-xl bg-primary px-7 py-3 text-[15px] font-bold text-white">
           {tr.visit}
