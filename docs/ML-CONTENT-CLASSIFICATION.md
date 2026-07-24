@@ -112,10 +112,11 @@ D·E·F는 라벨이 이미 보존되므로 **이 Phase가 필요 없다.** 오�
 - **`reports.resolution` 추가**: `resolved: bool` → `'spam'|'dismissed'|'pending'`. B의 약한 라벨을 강한 라벨로 승격.
 - 산출물: "본문 + 사람 판정"이 며칠~몇 주면 축적 → A·B·C의 Phase 3 학습 데이터.
 
-### Phase 1 — 트레이트 자리 확보 (전 유스케이스, ML 아님)
+### Phase 1 — 트레이트 자리 확보 (전 유스케이스, ML 아님) ✅ 완료
 
-- `TextClassifier`/`RiskScorer` 트레이트 + `Disabled` + `RuleBased`(텍스트 계열) 구현.
-- `RuleBased`는 기존 금칙어·WAF를 감싼 것 → 오늘도 스팸 1차 필터로 유용(A·C).
+- `domain/classify.rs`: `TextClassifier`/`RiskScorer` 트레이트(dyn 호환) + `Disabled` + `RuleBased`.
+- `RuleBased`는 기존 금칙어(`find_banned_word`, domain으로 이전)를 감싼 것 → 오늘도 스팸 1차 필터로 유용(A·C).
+- 아직 핸들러에 배선하지 않음(자리만 확보). 실제 판정 호출은 Phase 2에서.
 
 ### Phase 2 — LLM 제로샷 "기록만" (A·B·F, 라벨 0개로 시작)
 

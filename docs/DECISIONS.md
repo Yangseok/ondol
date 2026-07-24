@@ -1874,10 +1874,15 @@
     프리셋 선택. 새 관리자 UI 불필요.
 - **이유**: ML의 병목은 모델이 아니라 라벨. 라벨이 하드 삭제로 증발하는 한 어떤 모델도 학습 못 한다.
   Phase 0은 ML 무의존·저위험이면서 이후 모든 Phase(임베딩 분류기·표형 이상탐지)의 재료를 축적한다.
-- **후속(미착수)**: Phase 1 `TextClassifier`/`RiskScorer` 트레이트(+`Disabled` 기본, 뼈대 성격 D-026) →
-  Phase 2 LLM 제로샷 "기록만" → Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`),
-  추론은 Rust(계수 로드 순수함수). 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
-- **검증**: `cargo check -p ondol-core` 통과. `moderation` 단위 테스트(라벨 판정 규칙) + clippy 게이트.
+- **후속**:
+  - **Phase 1 완료**: `domain/classify.rs` — `TextClassifier`/`RiskScorer` 트레이트(dyn 호환, AiWriter와 동형)
+    + `Disabled`(항상 Uncertain, 뼈대 기본값 D-026) + `RuleBased`(기존 금칙어 위임). 금칙어 매처
+    `find_banned_word`를 handlers→domain으로 이전(단일 경로 D-084), handlers는 재수출. 순수 단위 테스트.
+    아직 핸들러에 배선하지 않음(자리만 확보) — 배선은 Phase 2.
+  - **미착수**: Phase 2 LLM 제로샷 "기록만"(잡 큐 `kind='classify'`, D-071 프리셋 재사용) →
+    Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`), 추론은 Rust(계수 로드 순수함수).
+    상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+- **검증**: `cargo check --workspace` 통과. 단위 테스트 — `moderation`(라벨 규칙) 4, `classify`(판정기) 6. clippy 클린.
 
 ## 미해결 과제 (결정 대기)
 

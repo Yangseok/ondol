@@ -671,15 +671,9 @@ pub async fn setting_value(state: &AppState, key: &str, default: &str) -> Result
 }
 
 /// 금지어 검사: 걸린 단어를 돌려준다 (대소문자 무시)
-pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
-    for word in banned_csv.split(',').map(str::trim).filter(|w| !w.is_empty()) {
-        let lower = word.to_lowercase();
-        if texts.iter().any(|t| t.to_lowercase().contains(&lower)) {
-            return Some(word.to_string());
-        }
-    }
-    None
-}
+// 금칙어 매처는 콘텐츠 분류의 도메인 규칙 → domain/classify.rs로 이전(D-136 Phase 1, 단일 경로 D-084).
+// 기존 호출부(super::find_banned_word)를 위해 재수출한다.
+pub use crate::domain::classify::find_banned_word;
 
 /// 도배 방지: 마지막 글/댓글 작성 후 설정 간격이 지났는지 (true = 작성 가능)
 pub async fn check_write_interval(state: &AppState, session: &Session) -> Result<bool> {
@@ -704,7 +698,7 @@ pub async fn mark_write(session: &Session) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_banned_word, pick_accept_language};
+    use super::pick_accept_language;
 
     #[test]
     fn accept_language_picks_supported_non_default() {
@@ -725,21 +719,5 @@ mod tests {
         assert_eq!(pick_accept_language("", "en"), None);
     }
 
-    #[test]
-    fn detects_banned_word_case_insensitive() {
-        assert_eq!(
-            find_banned_word("스팸,광고", &["이건 광고입니다"]),
-            Some("광고".to_string())
-        );
-        assert_eq!(
-            find_banned_word("Spam", &["this is SPAM!"]),
-            Some("Spam".to_string())
-        );
-    }
-
-    #[test]
-    fn returns_none_when_clean_or_empty() {
-        assert_eq!(find_banned_word("스팸,광고", &["정상적인 글입니다"]), None);
-        assert_eq!(find_banned_word("", &["뭐든 통과"]), None);
-    }
+    // 금칙어 매처 테스트는 domain/classify.rs로 이전(D-136 Phase 1).
 }

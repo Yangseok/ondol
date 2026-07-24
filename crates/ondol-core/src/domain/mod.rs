@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod blog;
+pub mod classify;
 pub mod comment;
 pub mod geo;
 pub mod member;
