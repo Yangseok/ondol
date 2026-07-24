@@ -27,6 +27,8 @@ pub struct Model {
     pub last_login_ip: String,
     pub is_dormant: bool,
     pub deleted_at: Option<DateTimeWithTimeZone>,
+    /// 가입 시점 IP (D-136 B) — 어뷰저 ip_reuse 신호용. 빈값=미기록(구 계정/직접삽입).
+    pub signup_ip: String,
     pub created_at: DateTimeWithTimeZone,
 }
 

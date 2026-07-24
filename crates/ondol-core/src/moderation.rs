@@ -135,6 +135,7 @@ pub async fn score_signup_and_record(
     user_id: i64,
     username: &str,
     email: &str,
+    signup_ip: &str,
 ) {
     if !risk_scoring_on(state).await {
         return;
@@ -142,7 +143,22 @@ pub async fn score_signup_and_record(
     let Some(model) = signup_risk_model(&state.config.ml_model_dir) else {
         return;
     };
-    let feats = crate::domain::classify::signup_features(username, email);
+    let mut feats = crate::domain::classify::signup_features(username, email);
+    // ip_reuse: 같은 IP에서 가입한 다른 계정 수(D-136 B). 빈 IP는 0.
+    let ip_reuse: i64 = if signup_ip.is_empty() {
+        0
+    } else {
+        sqlx::query_as::<_, (i64,)>(
+            "SELECT COUNT(*) FROM users WHERE signup_ip = $1 AND id <> $2",
+        )
+        .bind(signup_ip)
+        .bind(user_id)
+        .fetch_one(&state.pool)
+        .await
+        .map(|(n,)| n)
+        .unwrap_or(0)
+    };
+    feats.set("ip_reuse", ip_reuse as f64);
     let p = model.score_tabular(&feats);
     if p >= model.threshold {
         record(

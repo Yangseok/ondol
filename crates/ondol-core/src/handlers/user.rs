@@ -139,6 +139,8 @@ pub async fn captcha_image(
 pub async fn register(
     State(state): State<AppState>,
     session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<RegisterForm>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
@@ -193,12 +195,20 @@ pub async fn register(
         }
     };
 
-    // AI 가입 위험 판정 (D-136 표 계열) — signup_risk='on' + 모델 있을 때만. 기록만/차단 없음. best-effort.
+    // 가입 IP 기록 (D-136 B) — 어뷰저 ip_reuse 신호용. best-effort(실패해도 가입은 완료).
+    let signup_ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let _ = sqlx::query("UPDATE users SET signup_ip = $1 WHERE id = $2")
+        .bind(&signup_ip)
+        .bind(created_id)
+        .execute(&state.pool)
+        .await;
+
+    // AI 가입 위험 판정 (D-136 표 계열) — risk_scoring='on' + 모델 있을 때만. 기록만/차단 없음. best-effort.
     {
         let st = state.clone();
-        let (uname, mail) = (username.to_string(), form.email.trim().to_string());
+        let (uname, mail, ip) = (username.to_string(), form.email.trim().to_string(), signup_ip);
         tokio::spawn(async move {
-            crate::moderation::score_signup_and_record(&st, created_id, &uname, &mail).await;
+            crate::moderation::score_signup_and_record(&st, created_id, &uname, &mail, &ip).await;
         });
     }
 

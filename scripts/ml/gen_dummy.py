@@ -89,8 +89,9 @@ def gen_text(n_each=300):
 #   email_local_len       : 이메일 로컬부 길이
 #   username_digit_ratio  : 아이디의 숫자 비율(0~1)
 #   username_len          : 아이디 길이
+#   ip_reuse              : 같은 IP에서 가입한 다른 계정 수(D-136 B, 어뷰저 강한 신호)
 SIGNUP_FEATURES = ["disposable_email", "email_digit_ratio", "email_local_len",
-                   "username_digit_ratio", "username_len"]
+                   "username_digit_ratio", "username_len", "ip_reuse"]
 DISPOSABLE = ["mailinator.com", "guerrillamail.com", "10minutemail.com",
               "tempmail.com", "throwaway.email", "yopmail.com"]
 REAL_DOMAINS = ["gmail.com", "naver.com", "daum.net", "outlook.com", "kakao.com"]
@@ -134,9 +135,13 @@ def gen_signup(n_each=300):
     rows = []
     for _ in range(n_each):
         u, e = make_abuser_identity()
-        rows.append((1, identity_features(u, e)))
+        feat = identity_features(u, e)
+        feat["ip_reuse"] = float(rng.randint(3, 15))   # 다계정
+        rows.append((1, feat))
         u, e = make_normal_identity()
-        rows.append((0, identity_features(u, e)))
+        feat = identity_features(u, e)
+        feat["ip_reuse"] = float(rng.randint(1, 2))
+        rows.append((0, feat))
     rng.shuffle(rows)
     path = os.path.join(DATA, "signup_dummy.csv")
     with open(path, "w", newline="", encoding="utf-8") as f:
