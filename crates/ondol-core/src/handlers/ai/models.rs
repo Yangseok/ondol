@@ -54,6 +54,11 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
         "classify_method",
         &crate::handlers::setting_value(&state, "classify_method", "off").await?,
     );
+    // 가입 위험(어뷰저) 판정 on/off (D-136 표 계열) — models/signup_risk.json 있을 때만 동작.
+    ctx.insert(
+        "signup_risk",
+        &crate::handlers::setting_value(&state, "signup_risk", "off").await?,
+    );
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
     // 플래시는 카탈로그 키로 저장 → 현재 UI 언어로 번역해 표시 (D-093 후속)
     if let Some(m) = session.remove::<String>("ai_msg").await? {
@@ -251,6 +256,25 @@ pub async fn ai_classify_method(
 ) -> Result<Redirect> {
     let method = crate::domain::classify::ClassifyMethod::parse(&form.method);
     crate::handlers::admin::upsert_setting(&state, "classify_method", method.as_str()).await?;
+    session.insert("ai_msg", "aim.msg.classify_saved").await?;
+    Ok(Redirect::to("/admin/ai"))
+}
+
+#[derive(Deserialize)]
+pub struct SignupRiskForm {
+    #[serde(default)]
+    enabled: String,
+}
+
+/// POST /admin/ai/signup-risk — 가입 위험 판정 on/off (D-136 표 계열).
+pub async fn ai_signup_risk(
+    State(state): State<AppState>,
+    session: Session,
+    _: RequireCap<caps::Settings>,
+    Form(form): Form<SignupRiskForm>,
+) -> Result<Redirect> {
+    let value = if form.enabled == "on" { "on" } else { "off" };
+    crate::handlers::admin::upsert_setting(&state, "signup_risk", value).await?;
     session.insert("ai_msg", "aim.msg.classify_saved").await?;
     Ok(Redirect::to("/admin/ai"))
 }

@@ -292,7 +292,7 @@ pub async fn moderation_list(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let (total,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM moderation_events WHERE action IN ('ml_spam','llm_spam')")
+        sqlx::query_as("SELECT COUNT(*) FROM moderation_events WHERE action IN ('ml_spam','llm_spam','ml_risk')")
             .fetch_one(&state.pool)
             .await?;
     let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
@@ -300,7 +300,7 @@ pub async fn moderation_list(
         r#"SELECT id, action, target_kind, target_id,
                   LEFT(title, 60) AS title, LEFT(body, 160) AS body, reason, review, created_at
            FROM moderation_events
-           WHERE action IN ('ml_spam','llm_spam')
+           WHERE action IN ('ml_spam','llm_spam','ml_risk')
            ORDER BY (review = 'pending') DESC, id DESC
            LIMIT $1 OFFSET $2"#,
     )

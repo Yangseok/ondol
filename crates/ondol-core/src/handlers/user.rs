@@ -193,6 +193,15 @@ pub async fn register(
         }
     };
 
+    // AI 가입 위험 판정 (D-136 표 계열) — signup_risk='on' + 모델 있을 때만. 기록만/차단 없음. best-effort.
+    {
+        let st = state.clone();
+        let (uname, mail) = (username.to_string(), form.email.trim().to_string());
+        tokio::spawn(async move {
+            crate::moderation::score_signup_and_record(&st, created_id, &uname, &mail).await;
+        });
+    }
+
     // 이메일 인증 가입: 로그인시키지 않고 인증 메일 발송 (D-022)
     if verify_email {
         // 토큰은 원본을 메일로만 보내고 DB에는 sha256 해시로 저장(유출 시 재사용 방지, 보안 D-059)

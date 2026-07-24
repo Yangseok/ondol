@@ -82,36 +82,61 @@ def gen_text(n_each=300):
 
 
 # ---- 표 형태: 가입 위험(어뷰저) ----
-# 특징: account_age_sec(가입 후 첫 글까지, 낮을수록 위험), ip_reuse(같은 IP 가입 수),
-#       disposable_email(1=일회용 도메인), has_profile(1=프로필 작성), posts_first_hour(가입 첫 시간 글수)
-SIGNUP_FEATURES = ["account_age_sec", "ip_reuse", "disposable_email", "has_profile", "posts_first_hour"]
+# 가입 "시점에 실제로 계산 가능한" 신호만 쓴다(이메일·아이디 문자열). IP 재사용 등은 signup_ip
+# 컬럼이 필요해 후속. 특징 계산은 Rust signup_features와 바이트 단위로 동일해야 한다(features.py 사양과 별개).
+#   disposable_email      : 1=일회용 이메일 도메인
+#   email_digit_ratio     : 이메일 로컬부의 숫자 비율(0~1)
+#   email_local_len       : 이메일 로컬부 길이
+#   username_digit_ratio  : 아이디의 숫자 비율(0~1)
+#   username_len          : 아이디 길이
+SIGNUP_FEATURES = ["disposable_email", "email_digit_ratio", "email_local_len",
+                   "username_digit_ratio", "username_len"]
+DISPOSABLE = ["mailinator.com", "guerrillamail.com", "10minutemail.com",
+              "tempmail.com", "throwaway.email", "yopmail.com"]
+REAL_DOMAINS = ["gmail.com", "naver.com", "daum.net", "outlook.com", "kakao.com"]
+WORDS = ["sunny", "river", "coding", "coffee", "maple", "quiet", "garden", "sky", "hello", "book"]
 
 
-def make_abuser():
+def digit_ratio(s: str) -> float:
+    return sum(c.isdigit() for c in s) / max(1, len(s))
+
+
+def make_abuser_identity():
+    # 랜덤 문자열 + 많은 숫자 아이디, 일회용 도메인.
+    local = "".join(rng.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(rng.randint(2, 5))) \
+        + "".join(rng.choice("0123456789") for _ in range(rng.randint(4, 8)))
+    username = local
+    domain = rng.choice(DISPOSABLE) if rng.random() < 0.8 else rng.choice(REAL_DOMAINS)
+    return username, f"{local}@{domain}"
+
+
+def make_normal_identity():
+    # 단어 기반 아이디, 숫자 적음, 정상 도메인.
+    local = rng.choice(WORDS) + (str(rng.randint(1, 99)) if rng.random() < 0.5 else "")
+    username = local
+    return username, f"{local}@{rng.choice(REAL_DOMAINS)}"
+
+
+def identity_features(username: str, email: str) -> dict:
+    local, _, domain = email.rpartition("@")
+    if not local:  # '@' 없음
+        local, domain = email, ""
     return {
-        "account_age_sec": rng.randint(5, 120),       # 가입 직후 바로 활동
-        "ip_reuse": rng.randint(3, 15),               # 한 IP에서 다계정
-        "disposable_email": 1 if rng.random() < 0.7 else 0,
-        "has_profile": 0 if rng.random() < 0.8 else 1,
-        "posts_first_hour": rng.randint(5, 30),       # 첫 시간에 도배
-    }
-
-
-def make_normal():
-    return {
-        "account_age_sec": rng.randint(300, 86400),
-        "ip_reuse": rng.randint(1, 2),
-        "disposable_email": 1 if rng.random() < 0.05 else 0,
-        "has_profile": 1 if rng.random() < 0.7 else 0,
-        "posts_first_hour": rng.randint(0, 3),
+        "disposable_email": 1.0 if domain.lower() in DISPOSABLE else 0.0,
+        "email_digit_ratio": digit_ratio(local),
+        "email_local_len": float(len(local)),
+        "username_digit_ratio": digit_ratio(username),
+        "username_len": float(len(username)),
     }
 
 
 def gen_signup(n_each=300):
     rows = []
     for _ in range(n_each):
-        rows.append((1, make_abuser()))
-        rows.append((0, make_normal()))
+        u, e = make_abuser_identity()
+        rows.append((1, identity_features(u, e)))
+        u, e = make_normal_identity()
+        rows.append((0, identity_features(u, e)))
     rng.shuffle(rows)
     path = os.path.join(DATA, "signup_dummy.csv")
     with open(path, "w", newline="", encoding="utf-8") as f:

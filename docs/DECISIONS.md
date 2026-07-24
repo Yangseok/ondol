@@ -1903,7 +1903,13 @@
     |'rejected', 마이그레이션 0013)에 기록 = **재학습 정답 라벨**. 미검토 AI 플래그는 라벨로 안 씀(순환학습 방지);
     재학습 SQL은 `review IN ('confirmed','rejected')` + 사람 조치만 사용(scripts/ml/README.md). caps::Reports.
   - **댓글 판정 완료**: 댓글 작성도 글과 동일하게 `classify_and_record` best-effort 트리거(스팸 주요 통로).
-  - **미착수**: 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 표 계열 라이브 배선.
+  - **표 계열 라이브 배선 완료(가입 위험/D)**: 가입 직후 `score_signup_and_record` best-effort 트리거 —
+    **가입 시점에 계산 가능한 신원 특징**(이메일 도메인 일회용 여부·숫자비율·길이, 아이디 숫자비율·길이)으로
+    `signup_risk.json` 위험 점수. `signup_features`는 Python `gen_dummy.identity_features`와 동일 계산(순수·테스트).
+    플래그 시 `moderation_events(target_kind='member', action='ml_risk')` 기록 → 검토 화면에 함께 표시(회원 링크).
+    site_setting `signup_risk`='on' + 모델 있을 때만(기본 off, AI 모델 관리에 on/off 토글). IP 재사용 신호는
+    signup_ip 컬럼이 필요해 후속. E(이상 주문)는 같은 메커니즘으로 확장 가능(미배선).
+  - **미착수**: 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 이상주문(E) 배선, IP 기반 가입 신호.
     상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
 - **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:

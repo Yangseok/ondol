@@ -25,6 +25,8 @@
       <td>
         {% if e.target_kind == "post" %}
         <a href="/post/{{ e.target_id }}">{{ t(key="adm.type_post", lang=lang) }} #{{ e.target_id }}</a>
+        {% elif e.target_kind == "member" %}
+        <a href="/user/{{ e.target_id }}">{{ t(key="adm.type_member", lang=lang) }} #{{ e.target_id }}</a>
         {% else %}{{ t(key="adm.type_comment", lang=lang) }} #{{ e.target_id }}{% endif %}
       </td>
       <td>{{ e.reason }}</td>

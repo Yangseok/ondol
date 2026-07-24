@@ -179,6 +179,41 @@ pub fn parse_spam_verdict(response: &str) -> Verdict {
     }
 }
 
+// ----- 가입 위험(어뷰저) 특징 추출 (Phase 3 표 계열) — 가입 시점 신원(이메일·아이디)만 사용 -----
+// `scripts/ml/gen_dummy.identity_features`와 동일 계산. IP 기반 신호는 signup_ip 컬럼 필요로 후속.
+
+const DISPOSABLE_DOMAINS: &[&str] = &[
+    "mailinator.com",
+    "guerrillamail.com",
+    "10minutemail.com",
+    "tempmail.com",
+    "throwaway.email",
+    "yopmail.com",
+];
+
+fn digit_ratio(s: &str) -> f64 {
+    let n = s.chars().count();
+    if n == 0 {
+        return 0.0;
+    }
+    let d = s.chars().filter(|c| c.is_ascii_digit()).count();
+    d as f64 / n as f64
+}
+
+/// 가입 시점 신원 특징(이메일·아이디 문자열만). 표 계열 위험 모델(signup_risk.json)의 입력.
+/// Python 학습 데이터와 특징명·계산이 동일해야 한다(score_tabular가 이름으로 정렬).
+pub fn signup_features(username: &str, email: &str) -> Features {
+    let (local, domain) = email.rsplit_once('@').unwrap_or((email, ""));
+    let mut f = Features::default();
+    let disposable = DISPOSABLE_DOMAINS.contains(&domain.to_lowercase().as_str());
+    f.set("disposable_email", if disposable { 1.0 } else { 0.0 });
+    f.set("email_digit_ratio", digit_ratio(local));
+    f.set("email_local_len", local.chars().count() as f64);
+    f.set("username_digit_ratio", digit_ratio(username));
+    f.set("username_len", username.chars().count() as f64);
+    f
+}
+
 /// 쉼표 구분 금칙어 목록에서 `texts` 중 하나라도 포함하는 첫 단어를 찾는다(대소문자 무시).
 /// 콘텐츠 분류의 도메인 규칙 → 여기(domain)에 둔다. 핸들러는 재수출본을 쓴다(D-084 단일 경로).
 pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
@@ -528,6 +563,23 @@ mod tests {
         // [1,0,9] → z=2>0 → 플래그, [0,1,9] → z=-2<0 → clean.
         assert!(model.verdict(model.score_vector(&[1.0, 0.0, 9.0])).is_flagged());
         assert_eq!(model.verdict(model.score_vector(&[0.0, 1.0, 9.0])).label, Label::Clean);
+    }
+
+    #[test]
+    fn signup_features_match_identity_spec() {
+        let f = signup_features("bob", "bob@gmail.com");
+        assert_eq!(f.get("disposable_email"), Some(0.0));
+        assert_eq!(f.get("email_local_len"), Some(3.0));
+        assert_eq!(f.get("username_digit_ratio"), Some(0.0));
+        assert_eq!(f.get("username_len"), Some(3.0));
+        // 어뷰저스러운 신원: 일회용 도메인 + 숫자 많은 아이디.
+        let f2 = signup_features("xk9284", "xk9284@mailinator.com");
+        assert_eq!(f2.get("disposable_email"), Some(1.0));
+        assert!(f2.get("username_digit_ratio").unwrap() > 0.5);
+        // '@' 없는 값도 크래시 없이 처리.
+        let f3 = signup_features("nouser", "noatsign");
+        assert_eq!(f3.get("disposable_email"), Some(0.0));
+        assert_eq!(f3.get("email_local_len"), Some(8.0));
     }
 
     #[test]

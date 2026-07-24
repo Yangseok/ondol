@@ -108,6 +108,42 @@ fn embedding_model(dir: &str) -> Option<&'static crate::domain::classify::Linear
     M.get_or_init(|| load_model_cached(dir, "spam_embed.json")).as_ref()
 }
 
+fn risk_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+    static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(|| load_model_cached(dir, "signup_risk.json")).as_ref()
+}
+
+/// 가입 위험(어뷰저) 점수를 매겨 **기록만** 한다(차단·삭제 없음). 표 계열 라이브 배선(D-136).
+/// site_setting `signup_risk`='on' + `models/signup_risk.json`이 있을 때만 동작(기본 OFF).
+/// 플래그 시 moderation_events(target_kind='member', action='ml_risk')로 남겨 검토 화면에 표시.
+pub async fn score_signup_and_record(
+    state: &crate::AppState,
+    user_id: i64,
+    username: &str,
+    email: &str,
+) {
+    if crate::handlers::setting_value(state, "signup_risk", "off")
+        .await
+        .unwrap_or_default()
+        != "on"
+    {
+        return;
+    }
+    let Some(model) = risk_model(&state.config.ml_model_dir) else {
+        return;
+    };
+    let feats = crate::domain::classify::signup_features(username, email);
+    let p = model.score_tabular(&feats);
+    if p >= model.threshold {
+        record(
+            &state.db, "member", user_id, "ml_risk", None, None, Some(user_id),
+            "", username, email, &format!("risk score={p:.2}"),
+        )
+        .await;
+    }
+}
+
 /// 임베딩 경로: embedder 프리셋으로 텍스트를 벡터화 → 임베딩 모델로 점수. 전제 없으면 None.
 async fn embedding_score(state: &crate::AppState, text: &str) -> Option<(f64, f64)> {
     let model = embedding_model(&state.config.ml_model_dir)?;

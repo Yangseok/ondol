@@ -145,8 +145,11 @@ Rust 추론이 동기·네트워크 무의존이라 기존 `TextClassifier`/`Ris
   `moderation::classify_and_record`가 설정에 따라 분기하고, 전제(모델·프리셋)가 없으면 조용히 skip.
   관리자 ▸ AI 모델 관리에 드롭다운. `ML_MODEL_DIR`(기본 `models/`).
 - **텍스트 계열(A·B·C·F)**: 해싱+로지스틱. 부산물로 임베딩(pgvector, 개발 DB에 준비됨) 업그레이드 시 유사글/중복도 무료.
-- **표 계열(D·E)**: 같은 선형모델로 통일(표준화 mean/std 동봉). `train_signup.py`+`LinearRiskScorer`.
-  GBDT가 표형 정석이나 레퍼런스는 단순화. **라이브 배선(실 가입/주문 특징 추출)은 후속.**
+- **표 계열(D 가입위험) 라이브 배선 완료**: 가입 직후 `score_signup_and_record` — 가입 시점 신원 특징
+  (이메일 일회용 도메인·숫자비율·길이, 아이디 숫자비율·길이)으로 `signup_risk.json` 점수 → 플래그 시
+  `moderation_events(action='ml_risk')` 기록, 검토 화면 표시. `signup` on/off 토글(기본 off). `train_signup.py`.
+  IP 재사용 신호는 signup_ip 컬럼 필요로 후속. **E(이상 주문)는 같은 메커니즘으로 확장 가능(미배선).**
+  GBDT가 표형 정석이나 레퍼런스는 선형모델로 통일.
 
 ### Phase 4 — 파인튜닝 (거의 안 씀)
 
