@@ -915,6 +915,8 @@
   "aim.admin_assist_desc": "掲示板AIライティング（要約・拡張など）",
   "aim.embedder": "埋め込み（ベクトルRAG）",
   "aim.embedder_desc": "任意 — pgvector導入時の類似セクション検索用埋め込みモデル",
+  "aim.classify": "コンテンツ判定（スパム検出）",
+  "aim.classify_desc": "任意 — 割当時、新規投稿をAIがスパム判定して記録（ブロックせず、管理者レビュー用）。ローカル/APIプリセット両対応",
   "aim.presets": "プリセット",
   "aim.openai_compat_short": "OpenAI互換",
   "aim.no_model_paren": "（モデル未指定）",

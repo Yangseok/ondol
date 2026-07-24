@@ -118,13 +118,13 @@ D·E·F는 라벨이 이미 보존되므로 **이 Phase가 필요 없다.** 오�
 - `RuleBased`는 기존 금칙어(`find_banned_word`, domain으로 이전)를 감싼 것 → 오늘도 스팸 1차 필터로 유용(A·C).
 - 아직 핸들러에 배선하지 않음(자리만 확보). 실제 판정 호출은 Phase 2에서.
 
-### Phase 2 — LLM 제로샷 "기록만" (A·B·F, 라벨 0개로 시작)
+### Phase 2 — LLM 제로샷 "기록만" (A 스팸, 라벨 0개로 시작) ✅ 완료(A)
 
-- `LlmZeroShot`을 잡 큐에 붙임. 새 글 저장 시 `kind='classify'` 적재 → 워커가 `AiWriter`로 판정.
-  - A: "spam/ham?" · B: "toxic/ok?" · F: "다음 중 카테고리는? [목록]"
-- **차단하지 않고 관리자 메모로만 기록**(`moderation_events`에 `source='llm'`). 위험 0.
-- 목적: (a) 실전 판정 관찰, (b) 이 판정이 곧 Phase 3 라벨 후보.
-- 로컬 LLM(`OpenAiCompat`) 사용 시 데이터 미유출.
+- 관리자 AI 용도 `classify` 추가 → 로컬/API 프리셋 배정(기본 미배정=OFF, D-071 재사용).
+- 글 작성 후 `tokio::spawn` best-effort로 `moderation::classify_and_record` 호출: `AiWriter`로 spam/ham 판정
+  (`domain/classify.rs`의 순수 프롬프트·파서). **차단하지 않고** 플래그 시에만 `moderation_events(action='llm_spam')` 기록.
+- 목적: (a) 실전 판정 관찰, (b) 이 판정이 곧 Phase 3 라벨 후보. 로컬 LLM 사용 시 데이터 미유출.
+- **잔여**: B(악성/댓글)·F(자동 태깅)로 확장은 같은 서비스에 Task 분기 추가하면 됨(프롬프트만 교체).
 - **D·E는 Phase 2 없음** — LLM 제로샷은 표 형태 이상탐지에 부적합. 라벨이 이미 있으니 바로 Phase 3.
 
 ### Phase 3 — 실모델 학습 (계열별로 갈림) ⭐ 실용 최적점

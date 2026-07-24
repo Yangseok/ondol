@@ -1879,10 +1879,15 @@
     + `Disabled`(항상 Uncertain, 뼈대 기본값 D-026) + `RuleBased`(기존 금칙어 위임). 금칙어 매처
     `find_banned_word`를 handlers→domain으로 이전(단일 경로 D-084), handlers는 재수출. 순수 단위 테스트.
     아직 핸들러에 배선하지 않음(자리만 확보) — 배선은 Phase 2.
-  - **미착수**: Phase 2 LLM 제로샷 "기록만"(잡 큐 `kind='classify'`, D-071 프리셋 재사용) →
-    Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`), 추론은 Rust(계수 로드 순수함수).
-    상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
-- **검증**: `cargo check --workspace` 통과. 단위 테스트 — `moderation`(라벨 규칙) 4, `classify`(판정기) 6. clippy 클린.
+  - **Phase 2 완료(기록만, 차단 없음)**: 관리자 AI 용도 `classify` 추가(D-071 프리셋 재사용 — 로컬/API
+    프리셋 배정, 기본 미배정=OFF). `domain/classify.rs`에 순수 프롬프트(`spam_system_prompt`)+응답 파서
+    (`parse_spam_verdict`, "not spam" 오판 방지·애매하면 Uncertain). `moderation::classify_and_record`가
+    비배정/오류 시 조용히 skip, 플래그 시에만 `moderation_events(action='llm_spam')` 기록. 글 작성 후
+    `tokio::spawn` best-effort(저장 흐름 불차단). LLM은 비동기 I/O라 동기 트레이트에 넣지 않고 서비스 계층에서 호출.
+  - **미착수**: Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`), 추론은 Rust
+    (계수 로드 순수함수). pgvector는 개발 DB(pgvector/pgvector:pg16)에 이미 준비됨. 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+- **검증**: `cargo check --workspace` 통과. 단위 테스트 — `moderation` 4, `classify` 8, i18n 파리티. clippy 클린.
+  실 DB(개발) 마이그레이션 0012 적용 확인 — `moderation_events`(+인덱스 2)·`reports.resolution` 기본값·앱 정상 기동.
 
 ## 미해결 과제 (결정 대기)
 

@@ -915,6 +915,8 @@
   "aim.admin_assist_desc": "Board AI writing (summarize, expand, etc.)",
   "aim.embedder": "Embeddings (vector RAG)",
   "aim.embedder_desc": "Optional — embedding model for similar-section search with pgvector",
+  "aim.classify": "Content moderation (spam detection)",
+  "aim.classify_desc": "Optional — when assigned, AI classifies new posts for spam and records the verdict (no blocking, for admin review). Works with local or API presets",
   "aim.presets": "Presets",
   "aim.openai_compat_short": "OpenAI-compatible",
   "aim.no_model_paren": "(no model)",

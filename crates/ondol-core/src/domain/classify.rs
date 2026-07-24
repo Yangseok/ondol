@@ -144,6 +144,39 @@ impl TextClassifier for RuleBased {
     }
 }
 
+// ----- LLM 제로샷 판정 (Phase 2) — 프롬프트·응답 파싱은 순수, 실제 호출은 서비스 계층 -----
+//
+// AiWriter는 비동기 I/O라 위 동기 트레이트로 감싸지 않는다. 대신 프롬프트 구성과 응답→Verdict
+// 파싱만 도메인 순수 함수로 두어 단위 테스트하고, 네트워크 호출은 moderation::classify_and_record가 한다.
+
+/// 스팸 제로샷 판정 시스템 프롬프트. 한 단어(spam/ham) 응답을 강제한다. AI 집필 언어와 무관하게
+/// 라벨은 영어 고정(파싱 안정성). 대상 언어는 무엇이든 판정 가능.
+pub fn spam_system_prompt() -> &'static str {
+    "You are a spam classifier for a community website. \
+     Read the user's post and reply with EXACTLY one word: \
+     \"spam\" if it is spam, advertising, or malicious; otherwise \"ham\". \
+     No explanation, no punctuation."
+}
+
+/// LLM 응답(한 단어 기대, generate가 이미 <think> 제거)을 Verdict로. 애매하면 Uncertain(차단 안 함).
+pub fn parse_spam_verdict(response: &str) -> Verdict {
+    let head: String = response.trim().to_lowercase().chars().take(24).collect();
+    let says_ham = head.starts_with("ham")
+        || head.starts_with("ok")
+        || head.contains("not spam")
+        || head.contains("no spam")
+        || head.contains("clean")
+        || head.contains("normal");
+    let says_spam = head.starts_with("spam") || (head.contains("spam") && !says_ham);
+    if says_spam && !says_ham {
+        Verdict::flagged("llm", 0.8, "llm:spam")
+    } else if says_ham {
+        Verdict::clean("llm")
+    } else {
+        Verdict::uncertain("llm")
+    }
+}
+
 /// 쉼표 구분 금칙어 목록에서 `texts` 중 하나라도 포함하는 첫 단어를 찾는다(대소문자 무시).
 /// 콘텐츠 분류의 도메인 규칙 → 여기(domain)에 둔다. 핸들러는 재수출본을 쓴다(D-084 단일 경로).
 pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
@@ -200,6 +233,23 @@ mod tests {
         let c = RuleBased::new("스팸");
         assert_eq!(c.classify(Task::AutoTag, "무엇이든").unwrap().label, Label::Uncertain);
         assert_eq!(c.classify(Task::SignupRisk, "무엇이든").unwrap().label, Label::Uncertain);
+    }
+
+    #[test]
+    fn parse_spam_verdict_reads_one_word() {
+        assert!(parse_spam_verdict("spam").is_flagged());
+        assert!(parse_spam_verdict("Spam.").is_flagged());
+        assert_eq!(parse_spam_verdict("ham").label, Label::Clean);
+        assert_eq!(parse_spam_verdict("HAM").label, Label::Clean);
+    }
+
+    #[test]
+    fn parse_spam_verdict_handles_negation_and_garbage() {
+        // "not spam"을 스팸으로 오판하지 않는다.
+        assert_eq!(parse_spam_verdict("This is not spam").label, Label::Clean);
+        // 알 수 없는 응답은 Uncertain(차단 안 함).
+        assert_eq!(parse_spam_verdict("hmm, maybe?").label, Label::Uncertain);
+        assert_eq!(parse_spam_verdict("").label, Label::Uncertain);
     }
 
     #[test]

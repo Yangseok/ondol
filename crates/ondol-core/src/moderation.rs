@@ -79,6 +79,68 @@ pub async fn record(
     }
 }
 
+// ----- LLM 제로샷 판정 + 기록 (Phase 2, D-136) -----
+
+/// 용도('classify')에 배정된 LLM으로 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음).
+/// - 배정 없음/비활성/오류 → 조용히 skip(기본 OFF, 뼈대 성격 D-026).
+/// - 플래그된 경우에만 조정 이벤트로 남긴다(clean 전량 기록은 볼륨 폭증 → 관리자 검토 큐 오염).
+/// - best-effort: 실패는 로그만. 호출 측은 `tokio::spawn`으로 요청 흐름을 막지 않는다.
+#[allow(clippy::too_many_arguments)]
+pub async fn classify_and_record(
+    state: &crate::AppState,
+    target_kind: &str,
+    target_id: i64,
+    board_id: Option<i64>,
+    author_id: Option<i64>,
+    guest_name: &str,
+    title: &str,
+    body: &str,
+) {
+    let writer = match crate::ai::resolve_writer(
+        &state.pool,
+        &state.config.app_secret,
+        "classify",
+        &state.http,
+        state.config.ai_timeout(),
+    )
+    .await
+    {
+        Ok(Some(w)) if w.is_enabled() => w,
+        Ok(_) => return, // 미배정/비활성 → skip(기본 OFF)
+        Err(e) => {
+            tracing::warn!(target: "moderation", "classify 프리셋 해석 실패: {e}");
+            return;
+        }
+    };
+
+    let text = format!("{title}\n{body}");
+    let system = crate::domain::classify::spam_system_prompt();
+    let raw = match writer.generate(system, &text, 8).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(target: "moderation", "classify 생성 실패({target_kind}#{target_id}): {e}");
+            return;
+        }
+    };
+    let verdict = crate::domain::classify::parse_spam_verdict(&raw);
+    if verdict.is_flagged() {
+        record(
+            &state.db,
+            target_kind,
+            target_id,
+            "llm_spam",
+            None,
+            board_id,
+            author_id,
+            guest_name,
+            title,
+            body,
+            &format!("llm score={:.2}", verdict.score),
+        )
+        .await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -262,6 +262,8 @@ pub async fn write(
 
     // ── 유스케이스 위임 (DDD, D-036): 카테고리/공지/답변스레드/임시저장 규칙은 도메인,
     //    저장·포인트·답변알림은 리포지토리. 첨부 저장과 세션 마킹은 컨트롤러가 한다. ──
+    // AI 스팸 판정(D-136 Phase 2)에 쓸 텍스트 — request로 move되기 전에 복제.
+    let (classify_title, classify_body) = (title.clone(), content.clone());
     let service = WritePostService::new(SeaOrmPostRepository::new(state.db.clone()));
     let request = PostRequest {
         board_id: board.id,
@@ -304,6 +306,25 @@ pub async fn write(
         if let Err(e) = crate::application::promote_member::evaluate(&state, u.id).await {
             tracing::warn!("[promotion] 평가 실패(user {}): {}", u.id, e.message);
         }
+    }
+    // AI 스팸 판정 (D-136 Phase 2) — 'classify' 프리셋 배정 시에만 동작. 기록만(차단·삭제 없음).
+    // 저장 흐름을 막지 않도록 detach spawn. 미배정 시 내부에서 즉시 skip(기본 OFF).
+    {
+        let st = state.clone();
+        let author_id = user.as_ref().map(|u| u.id);
+        let guest_name = if user.is_none() {
+            input.guest_name.trim().to_string()
+        } else {
+            String::new()
+        };
+        let (board_id, pid) = (board.id, outcome.post_id);
+        tokio::spawn(async move {
+            crate::moderation::classify_and_record(
+                &st, "post", pid, Some(board_id), author_id, &guest_name,
+                &classify_title, &classify_body,
+            )
+            .await;
+        });
     }
     Ok(Redirect::to(&format!("/post/{}", outcome.post_id)))
 }

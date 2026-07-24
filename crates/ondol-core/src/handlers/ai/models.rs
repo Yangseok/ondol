@@ -48,6 +48,7 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
     ctx.insert("assign_studio_critic", &pick("studio_critic"));
     ctx.insert("assign_admin_assist", &pick("admin_assist"));
     ctx.insert("assign_embedder", &pick("embedder"));
+    ctx.insert("assign_classify", &pick("classify"));
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
     // 플래시는 카탈로그 키로 저장 → 현재 UI 언어로 번역해 표시 (D-093 후속)
     if let Some(m) = session.remove::<String>("ai_msg").await? {
@@ -212,7 +213,7 @@ pub async fn ai_assign(
     let purpose = form.purpose.trim();
     if !matches!(
         purpose,
-        "studio" | "studio_planner" | "studio_writer" | "studio_summarizer" | "studio_critic" | "admin_assist" | "embedder"
+        "studio" | "studio_planner" | "studio_writer" | "studio_summarizer" | "studio_critic" | "admin_assist" | "embedder" | "classify"
     ) {
         return Ok(Redirect::to("/admin/ai"));
     }

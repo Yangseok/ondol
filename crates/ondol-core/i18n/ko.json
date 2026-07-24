@@ -915,6 +915,8 @@
   "aim.admin_assist_desc": "게시판 AI 글쓰기(요약·확장 등)",
   "aim.embedder": "임베딩(벡터 RAG)",
   "aim.embedder_desc": "선택 — pgvector 설치 시 유사 절 검색용 임베딩 모델",
+  "aim.classify": "콘텐츠 판정(스팸 탐지)",
+  "aim.classify_desc": "선택 — 배정 시 새 글을 AI가 스팸 판정해 기록(차단 아님, 관리자 검토용). 로컬/API 프리셋 모두 가능",
   "aim.presets": "프리셋",
   "aim.openai_compat_short": "OpenAI호환",
   "aim.no_model_paren": "(모델 미지정)",
