@@ -630,6 +630,13 @@ pub async fn checkout(
                 .bind(&method)
                 .execute(&state.pool)
                 .await?;
+            // AI 이상 주문 판정 (D-136 표 계열) — risk_scoring='on' + 모델 있을 때만. 기록만. best-effort.
+            {
+                let (st, uid) = (state.clone(), user.id);
+                tokio::spawn(async move {
+                    crate::moderation::score_order_and_record(&st, order_id, uid).await;
+                });
+            }
             if method == "bank" {
                 // 무통장: 현행 그대로 — 주문 완료 메일 큐 적재 후 입금 안내 화면
                 let _ = enqueue_order_complete_mail(&state, order_id, &user).await;

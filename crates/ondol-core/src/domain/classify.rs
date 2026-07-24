@@ -214,6 +214,21 @@ pub fn signup_features(username: &str, email: &str) -> Features {
     f
 }
 
+/// 이상 주문(사기 의심) 특징. 주문 시점 계산 가능한 신호. `scripts/ml/gen_dummy.ORDER_FEATURES`와 동일 특징명.
+pub fn order_features(
+    order_total: f64,
+    account_age_days: f64,
+    item_count: f64,
+    orders_prior: f64,
+) -> Features {
+    let mut f = Features::default();
+    f.set("order_total", order_total);
+    f.set("account_age_days", account_age_days);
+    f.set("item_count", item_count);
+    f.set("orders_prior", orders_prior);
+    f
+}
+
 /// 쉼표 구분 금칙어 목록에서 `texts` 중 하나라도 포함하는 첫 단어를 찾는다(대소문자 무시).
 /// 콘텐츠 분류의 도메인 규칙 → 여기(domain)에 둔다. 핸들러는 재수출본을 쓴다(D-084 단일 경로).
 pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
@@ -580,6 +595,15 @@ mod tests {
         let f3 = signup_features("nouser", "noatsign");
         assert_eq!(f3.get("disposable_email"), Some(0.0));
         assert_eq!(f3.get("email_local_len"), Some(8.0));
+    }
+
+    #[test]
+    fn order_features_named() {
+        let f = order_features(500000.0, 1.0, 5.0, 0.0);
+        assert_eq!(f.get("order_total"), Some(500000.0));
+        assert_eq!(f.get("account_age_days"), Some(1.0));
+        assert_eq!(f.get("item_count"), Some(5.0));
+        assert_eq!(f.get("orders_prior"), Some(0.0));
     }
 
     #[test]

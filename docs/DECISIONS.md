@@ -1907,9 +1907,15 @@
     **가입 시점에 계산 가능한 신원 특징**(이메일 도메인 일회용 여부·숫자비율·길이, 아이디 숫자비율·길이)으로
     `signup_risk.json` 위험 점수. `signup_features`는 Python `gen_dummy.identity_features`와 동일 계산(순수·테스트).
     플래그 시 `moderation_events(target_kind='member', action='ml_risk')` 기록 → 검토 화면에 함께 표시(회원 링크).
-    site_setting `signup_risk`='on' + 모델 있을 때만(기본 off, AI 모델 관리에 on/off 토글). IP 재사용 신호는
-    signup_ip 컬럼이 필요해 후속. E(이상 주문)는 같은 메커니즘으로 확장 가능(미배선).
-  - **미착수**: 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 이상주문(E) 배선, IP 기반 가입 신호.
+    site_setting `risk_scoring`='on' + 모델 있을 때만(기본 off, AI 모델 관리에 통합 on/off 토글).
+  - **이상 주문(E) 라이브 배선 완료**: 주문(checkout) 시점 `score_order_and_record` — 주문액·계정나이·품목수·
+    이전주문수로 `order_risk.json` 점수(신규계정 고액 무이력 = 사기 신호). 플래그 시 `moderation_events
+    (target_kind='order', action='ml_risk')`. 가입·주문 위험은 **하나의 `risk_scoring` 토글**로 통합.
+    Python 학습은 공용 `train_tabular.py`(signup/order 공유). 검증: order held-out acc 0.99, Rust 엔드투엔드 확인.
+  - **임베딩 실학습·검증 완료(D)**: ollama `nomic-embed-text`(768d)로 `train_spam_embed.py` 학습(held-out 1.00),
+    Rust `ai::embed`→`score_vector` 엔드투엔드 확인(스팸 p≈0.95/정상 p≈0.02). 관리자에서 embedder 프리셋 배정 +
+    classify_method=embedding으로 동작.
+  - **미착수**: GBDT, 자동태깅(F), IP 기반 가입 신호(signup_ip 컬럼), 실데이터 재학습(라벨 축적 후).
     상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
 - **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:

@@ -147,6 +147,49 @@ def gen_signup(n_each=300):
     print(f"[gen] {path}: {len(rows)} rows ({n_each} abuser / {n_each} normal)")
 
 
+# ---- 표 형태: 이상 주문(사기 의심) ----
+# 주문 "시점에 계산 가능한" 신호. 신규계정 고액 주문 + 이력 없음 = 전형적 사기 패턴.
+#   order_total       : 주문 금액(원)
+#   account_age_days  : 계정 나이(일)
+#   item_count        : 품목 수
+#   orders_prior      : 이전 주문 수
+ORDER_FEATURES = ["order_total", "account_age_days", "item_count", "orders_prior"]
+
+
+def make_anomaly_order():
+    return {
+        "order_total": rng.randint(100_000, 2_000_000),  # 고액
+        "account_age_days": rng.randint(0, 2),            # 갓 만든 계정
+        "item_count": rng.randint(3, 10),
+        "orders_prior": 0,                                # 이력 없음
+    }
+
+
+def make_normal_order():
+    return {
+        "order_total": rng.randint(5_000, 150_000),
+        "account_age_days": rng.randint(20, 1000),
+        "item_count": rng.randint(1, 5),
+        "orders_prior": rng.randint(0, 30),
+    }
+
+
+def gen_order(n_each=300):
+    rows = []
+    for _ in range(n_each):
+        rows.append((1, make_anomaly_order()))
+        rows.append((0, make_normal_order()))
+    rng.shuffle(rows)
+    path = os.path.join(DATA, "order_dummy.csv")
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["label"] + ORDER_FEATURES)
+        for label, feat in rows:
+            w.writerow([label] + [feat[k] for k in ORDER_FEATURES])
+    print(f"[gen] {path}: {len(rows)} rows ({n_each} anomaly / {n_each} normal)")
+
+
 if __name__ == "__main__":
     gen_text()
     gen_signup()
+    gen_order()

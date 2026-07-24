@@ -108,29 +108,38 @@ fn embedding_model(dir: &str) -> Option<&'static crate::domain::classify::Linear
     M.get_or_init(|| load_model_cached(dir, "spam_embed.json")).as_ref()
 }
 
-fn risk_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+fn signup_risk_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
     static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
         std::sync::OnceLock::new();
     M.get_or_init(|| load_model_cached(dir, "signup_risk.json")).as_ref()
 }
 
+fn order_risk_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+    static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(|| load_model_cached(dir, "order_risk.json")).as_ref()
+}
+
+/// 표 계열 위험 판정(가입·주문)이 켜져 있는지. site_setting `risk_scoring`='on'(기본 off).
+async fn risk_scoring_on(state: &crate::AppState) -> bool {
+    crate::handlers::setting_value(state, "risk_scoring", "off")
+        .await
+        .unwrap_or_default()
+        == "on"
+}
+
 /// 가입 위험(어뷰저) 점수를 매겨 **기록만** 한다(차단·삭제 없음). 표 계열 라이브 배선(D-136).
-/// site_setting `signup_risk`='on' + `models/signup_risk.json`이 있을 때만 동작(기본 OFF).
-/// 플래그 시 moderation_events(target_kind='member', action='ml_risk')로 남겨 검토 화면에 표시.
+/// `risk_scoring`='on' + `models/signup_risk.json`이 있을 때만. 플래그 시 target_kind='member'.
 pub async fn score_signup_and_record(
     state: &crate::AppState,
     user_id: i64,
     username: &str,
     email: &str,
 ) {
-    if crate::handlers::setting_value(state, "signup_risk", "off")
-        .await
-        .unwrap_or_default()
-        != "on"
-    {
+    if !risk_scoring_on(state).await {
         return;
     }
-    let Some(model) = risk_model(&state.config.ml_model_dir) else {
+    let Some(model) = signup_risk_model(&state.config.ml_model_dir) else {
         return;
     };
     let feats = crate::domain::classify::signup_features(username, email);
@@ -139,6 +148,49 @@ pub async fn score_signup_and_record(
         record(
             &state.db, "member", user_id, "ml_risk", None, None, Some(user_id),
             "", username, email, &format!("risk score={p:.2}"),
+        )
+        .await;
+    }
+}
+
+/// 이상 주문(사기 의심) 점수를 매겨 **기록만** 한다. `risk_scoring`='on' + `models/order_risk.json` 시.
+/// 주문 시점 값을 조회해 특징 구성 → 플래그 시 target_kind='order', action='ml_risk'.
+pub async fn score_order_and_record(state: &crate::AppState, order_id: i64, user_id: i64) {
+    if !risk_scoring_on(state).await {
+        return;
+    }
+    let Some(model) = order_risk_model(&state.config.ml_model_dir) else {
+        return;
+    };
+    // 주문 시점에 계산 가능한 값들 조회(총액·계정나이·품목수·이전주문수).
+    let row: Option<(i64, f64, i64, i64)> = sqlx::query_as(
+        r#"SELECT o.total,
+                  EXTRACT(EPOCH FROM (now() - u.created_at)) / 86400.0 AS age_days,
+                  (SELECT COUNT(*) FROM shop_order_items i WHERE i.order_id = o.id) AS items,
+                  (SELECT COUNT(*) FROM shop_orders p WHERE p.user_id = o.user_id AND p.id < o.id) AS prior
+           FROM shop_orders o JOIN users u ON u.id = o.user_id
+           WHERE o.id = $1"#,
+    )
+    .bind(order_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((total, age_days, items, prior)) = row else {
+        return;
+    };
+    let feats = crate::domain::classify::order_features(
+        total as f64,
+        age_days,
+        items as f64,
+        prior as f64,
+    );
+    let p = model.score_tabular(&feats);
+    if p >= model.threshold {
+        let body = format!("₩{total} · {items} items · account {age_days:.0}d · {prior} prior");
+        record(
+            &state.db, "order", order_id, "ml_risk", None, None, Some(user_id),
+            "", "", &body, &format!("risk score={p:.2}"),
         )
         .await;
     }
