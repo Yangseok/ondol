@@ -100,6 +100,18 @@
     </select>
     <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
+
+  <form method="post" action="/admin/ai/classify-method" class="ai-assign-row">
+    {% include "partials/csrf.html" %}
+    <div class="ai-assign-label"><b>{{ t(key="aim.method", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.method_desc", lang=lang) }}</span></div>
+    <select name="method">
+      <option value="off"{% if classify_method == "off" %} selected{% endif %}>{{ t(key="aim.method_off", lang=lang) }}</option>
+      <option value="hashing"{% if classify_method == "hashing" %} selected{% endif %}>{{ t(key="aim.method_hashing", lang=lang) }}</option>
+      <option value="embedding"{% if classify_method == "embedding" %} selected{% endif %}>{{ t(key="aim.method_embedding", lang=lang) }}</option>
+      <option value="llm"{% if classify_method == "llm" %} selected{% endif %}>{{ t(key="aim.method_llm", lang=lang) }}</option>
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
+  </form>
 </section>
 
 <section class="form-block">

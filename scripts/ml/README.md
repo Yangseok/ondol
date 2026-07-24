@@ -5,6 +5,20 @@
 
 의존성 없음(순수 파이썬 3). numpy/sklearn 불필요.
 
+## 판정 방식은 3가지 — 관리자가 고른다
+
+**관리자 ▸ AI 모델 관리 ▸ "콘텐츠 판정 방식"** 드롭다운에서 선택(site_setting `classify_method`, 기본 `off`).
+정확도·비용·데이터유출 트레이드오프라 사용자 결정사항이다:
+
+| 방식 | 정확도 | 비용 | 데이터유출 | 전제 |
+|---|---|---|---|---|
+| `off` | — | — | — | (판정 안 함, 기본) |
+| `hashing` | 보통 | 무료 | 없음(오프라인) | `models/spam.json` (train_spam.py) |
+| `embedding` | 높음 | 임베딩 호출 | 로컬이면 없음 | embedder 프리셋 + `models/spam_embed.json` (train_spam_embed.py) |
+| `llm` | 최고 | 건당 과금 | API면 유출 | classify 프리셋 (학습 불요) |
+
+`llm`은 학습이 필요 없다(프리셋만 배정). `hashing`/`embedding`은 아래 스크립트로 모델을 만든다.
+
 ## 구성
 
 | 파일 | 역할 |
@@ -22,12 +36,19 @@
 ```bash
 cd scripts/ml
 python3 gen_dummy.py        # 더미 데이터 생성 (실데이터 있으면 생략)
-python3 train_spam.py       # 학습 + held-out 정확도 출력 + models/spam.json
-python3 train_signup.py     # 표형 학습 + models/signup_risk.json
+
+# 방식 1: 해싱 (오프라인, 의존성 0)
+python3 train_spam.py       # 학습 + held-out 정확도 + models/spam.json
+python3 train_signup.py     # 표형(가입위험) 학습 + models/signup_risk.json
+
+# 방식 2: 임베딩 (embedder 엔드포인트 필요 — 로컬 ollama 또는 API)
+EMBED_BASE_URL=http://localhost:11434/v1 EMBED_MODEL=nomic-embed-text \
+  python3 train_spam_embed.py   # → models/spam_embed.json
 ```
 
-앱은 기동 시 `ML_MODEL_DIR`(기본 `models/`)의 `spam.json`을 로드해 새 글을 판정한다.
-**모델 파일이 없으면 로컬 분류 비활성** → `classify` 용도 LLM으로 폴백, 그것도 없으면 미동작(기본 OFF).
+앱은 `classify_method` 설정에 따라 해당 모델/프리셋으로 새 글을 판정한다.
+**전제(모델 파일·프리셋)가 없으면 그 방식은 조용히 skip**(기본 OFF). 임베딩은 관리자에서 embedder 프리셋을
+학습에 쓴 것과 **같은 base_url/model**로 배정해야 추론이 일치한다.
 
 ## 실데이터로 전환 (더미 → 운영)
 

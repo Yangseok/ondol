@@ -294,6 +294,21 @@ impl LinearModel {
         sigmoid(z)
     }
 
+    /// 임베딩(밀집 벡터) 확률(0~1). featurizer="embedding" 모델용. means/stds 있으면 표준화 후 내적.
+    pub fn score_vector(&self, v: &[f32]) -> f64 {
+        let mut z = self.bias;
+        for (i, w) in self.weights.iter().enumerate() {
+            let mut x = v.get(i).copied().unwrap_or(0.0) as f64;
+            if let (Some(&m), Some(&s)) = (self.means.get(i), self.stds.get(i)) {
+                if s != 0.0 {
+                    x = (x - m) / s;
+                }
+            }
+            z += w * x;
+        }
+        sigmoid(z)
+    }
+
     /// 표 형태 확률(0~1). 학습 때의 mean/std로 표준화 후 내적.
     pub fn score_tabular(&self, features: &Features) -> f64 {
         let mut z = self.bias;
@@ -343,6 +358,38 @@ impl RiskScorer for LinearRiskScorer {
                 Ok(self.model.verdict(self.model.score_tabular(features)))
             }
             _ => Ok(Verdict::uncertain("linear")),
+        }
+    }
+}
+
+/// 스팸 판정 방식 — 관리자가 고른다(site_settings `classify_method`). 정확도·비용·데이터유출 트레이드오프.
+/// - `Off`: 판정 안 함(기본).
+/// - `Hashing`: 로컬 문자 n-gram + 로지스틱(무료·오프라인·데이터 미유출). `models/spam.json` 필요.
+/// - `Embedding`: 의미 임베딩 + 로지스틱(정확도↑). embedder 프리셋 + `models/spam_embed.json` 필요.
+/// - `Llm`: LLM 제로샷(가장 똑똑·건당 과금·학습 불요). classify 프리셋 필요.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum ClassifyMethod {
+    Off,
+    Hashing,
+    Embedding,
+    Llm,
+}
+
+impl ClassifyMethod {
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_lowercase().as_str() {
+            "hashing" => Self::Hashing,
+            "embedding" => Self::Embedding,
+            "llm" => Self::Llm,
+            _ => Self::Off,
+        }
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Hashing => "hashing",
+            Self::Embedding => "embedding",
+            Self::Llm => "llm",
         }
     }
 }
@@ -460,6 +507,37 @@ mod tests {
         assert_eq!(c.classify(Task::Spam, "무관한 정상 문장").unwrap().label, Label::Clean);
         // 텍스트 판정기는 표 작업엔 Uncertain.
         assert_eq!(c.classify(Task::SignupRisk, "x").unwrap().label, Label::Uncertain);
+    }
+
+    #[test]
+    fn score_vector_dots_embedding_weights() {
+        // featurizer=embedding: 3차원 벡터, 표준화 없음.
+        let model = LinearModel {
+            kind: "spam".into(),
+            featurizer: "embedding".into(),
+            dim: 0,
+            ngram_min: 0,
+            ngram_max: 0,
+            feature_names: vec![],
+            means: vec![],
+            stds: vec![],
+            bias: 0.0,
+            threshold: 0.5,
+            weights: vec![2.0, -2.0, 0.0],
+        };
+        // [1,0,9] → z=2>0 → 플래그, [0,1,9] → z=-2<0 → clean.
+        assert!(model.verdict(model.score_vector(&[1.0, 0.0, 9.0])).is_flagged());
+        assert_eq!(model.verdict(model.score_vector(&[0.0, 1.0, 9.0])).label, Label::Clean);
+    }
+
+    #[test]
+    fn classify_method_parses() {
+        assert_eq!(ClassifyMethod::parse("hashing"), ClassifyMethod::Hashing);
+        assert_eq!(ClassifyMethod::parse("EMBEDDING"), ClassifyMethod::Embedding);
+        assert_eq!(ClassifyMethod::parse("llm"), ClassifyMethod::Llm);
+        assert_eq!(ClassifyMethod::parse("nonsense"), ClassifyMethod::Off);
+        assert_eq!(ClassifyMethod::parse(""), ClassifyMethod::Off);
+        assert_eq!(ClassifyMethod::Embedding.as_str(), "embedding");
     }
 
     #[test]

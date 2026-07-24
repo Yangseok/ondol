@@ -1891,6 +1891,11 @@
     모델은 JSON(계수)로 주고받고 Rust는 파일 로드만(학습 안 함). `moderation::classify_and_record`는 로컬 모델
     우선(무료·즉시) → 없으면 Phase 2 LLM 폴백 → 둘 다 없으면 skip. 모델 디렉터리는 `ML_MODEL_DIR`(기본 `models/`,
     미존재 시 OFF). 학습 산출물(`models/`·`scripts/ml/data/`)은 .gitignore(재현 가능, 스크립트만 커밋).
+  - **판정 방식 3종 선택제(사용자 결정사항)**: 초기 구현이 해싱 하나로 못박은 것을 바로잡음 —
+    정확도·비용·데이터유출 트레이드오프라 **관리자가 고른다**(site_setting `classify_method`, 기본 off,
+    캡차 선택제 D-091과 동형). `off | hashing(로컬·무료·오프라인) | embedding(의미벡터·정확도↑, embedder
+    프리셋+spam_embed.json) | llm(제로샷·건당과금)`. `classify_and_record`가 설정에 따라 분기, 전제 없으면 skip.
+    관리자 ▸ AI 모델 관리에 드롭다운. `LinearModel::score_vector`(임베딩), `train_spam_embed.py`(임베딩 학습) 추가.
   - **표 계열(D 가입위험/E 이상주문)**: 같은 선형모델 메커니즘으로 통일(표준화 mean/std를 모델에 동봉).
     `train_signup.py` + `LinearRiskScorer`. GBDT는 후속 업그레이드로 문서화. 라이브 배선(실 가입/주문 특징 추출)은 후속.
   - **미착수**: 임베딩(의미 벡터, pgvector — 개발 DB에 이미 준비됨) 업그레이드, GBDT, 자동태깅(F 다중클래스),

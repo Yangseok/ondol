@@ -107,6 +107,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/ai/preset/{id}", post(ai_preset_update))
         .route("/admin/ai/preset/{id}/delete", post(ai_preset_delete))
         .route("/admin/ai/assign", post(ai_assign))
+        .route("/admin/ai/classify-method", post(ai_classify_method))
 }
 
 #[cfg(test)]

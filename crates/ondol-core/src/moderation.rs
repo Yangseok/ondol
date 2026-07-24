@@ -81,28 +81,82 @@ pub async fn record(
 
 // ----- LLM 제로샷 판정 + 기록 (Phase 2, D-136) -----
 
-/// 학습된 로컬 스팸 모델(Phase 3)을 프로세스 1회만 로드해 캐시. 모델 파일 없으면 None.
-fn local_spam_model(model_dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
-    static MODEL: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
-        std::sync::OnceLock::new();
-    MODEL
-        .get_or_init(|| {
-            let path = std::path::Path::new(model_dir).join("spam.json");
-            let m = crate::domain::classify::LinearModel::load(&path);
-            match &m {
-                Some(_) => tracing::info!(target: "moderation", "로컬 스팸 분류 모델 로드: {}", path.display()),
-                None => tracing::debug!(target: "moderation", "로컬 스팸 모델 없음({}) — LLM 폴백", path.display()),
-            }
-            m
-        })
-        .as_ref()
+/// 스팸 모델 파일을 프로세스 1회만 로드해 캐시. `text`=해싱(spam.json), `emb`=임베딩(spam_embed.json).
+fn load_model_cached(
+    dir: &str,
+    file: &'static str,
+) -> Option<crate::domain::classify::LinearModel> {
+    let path = std::path::Path::new(dir).join(file);
+    let m = crate::domain::classify::LinearModel::load(&path);
+    match &m {
+        Some(_) => tracing::info!(target: "moderation", "분류 모델 로드: {}", path.display()),
+        None => tracing::debug!(target: "moderation", "분류 모델 없음: {}", path.display()),
+    }
+    m
 }
 
-/// 새 글/댓글의 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음). 우선순위:
-/// 1) 로컬 학습 모델(Phase 3, `models/spam.json`) — 무료·즉시·오프라인. 있으면 이걸로 종결.
-/// 2) 없으면 용도('classify')에 배정된 LLM 제로샷(Phase 2)으로 폴백.
-/// - 둘 다 없으면 조용히 skip(기본 OFF, 뼈대 성격 D-026).
-/// - 플래그된 경우에만 조정 이벤트로 남긴다(clean 전량 기록은 볼륨 폭증 → 관리자 검토 큐 오염).
+fn hashing_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+    static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(|| load_model_cached(dir, "spam.json")).as_ref()
+}
+
+fn embedding_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+    static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(|| load_model_cached(dir, "spam_embed.json")).as_ref()
+}
+
+/// 임베딩 경로: embedder 프리셋으로 텍스트를 벡터화 → 임베딩 모델로 점수. 전제 없으면 None.
+async fn embedding_score(state: &crate::AppState, text: &str) -> Option<(f64, f64)> {
+    let model = embedding_model(&state.config.ml_model_dir)?;
+    let preset = crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder")
+        .await
+        .ok()??;
+    let vec = crate::ai::embed(
+        &state.http,
+        state.config.ai_timeout(),
+        &preset.base_url,
+        &preset.model,
+        &preset.api_key,
+        text,
+    )
+    .await?;
+    Some((model.score_vector(&vec), model.threshold))
+}
+
+/// LLM 제로샷 경로: classify 프리셋으로 spam/ham 판정. 전제 없으면 None.
+async fn llm_score(state: &crate::AppState, text: &str) -> Option<crate::domain::classify::Verdict> {
+    let writer = match crate::ai::resolve_writer(
+        &state.pool,
+        &state.config.app_secret,
+        "classify",
+        &state.http,
+        state.config.ai_timeout(),
+    )
+    .await
+    {
+        Ok(Some(w)) if w.is_enabled() => w,
+        Ok(_) => return None,
+        Err(e) => {
+            tracing::warn!(target: "moderation", "classify 프리셋 해석 실패: {e}");
+            return None;
+        }
+    };
+    let system = crate::domain::classify::spam_system_prompt();
+    match writer.generate(system, text, 8).await {
+        Ok(raw) => Some(crate::domain::classify::parse_spam_verdict(&raw)),
+        Err(e) => {
+            tracing::warn!(target: "moderation", "classify 생성 실패: {e}");
+            None
+        }
+    }
+}
+
+/// 새 글/댓글의 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음).
+/// 방식은 관리자가 고른다(site_settings `classify_method`, 기본 off): off | hashing | embedding | llm.
+/// - 각 방식은 전제(모델 파일·프리셋)가 없으면 조용히 skip(기본 OFF, 뼈대 성격 D-026).
+/// - 플래그된 경우에만 조정 이벤트로 남긴다(clean 전량 기록은 검토 큐 오염).
 /// - best-effort: 실패는 로그만. 호출 측은 `tokio::spawn`으로 요청 흐름을 막지 않는다.
 #[allow(clippy::too_many_arguments)]
 pub async fn classify_and_record(
@@ -115,61 +169,37 @@ pub async fn classify_and_record(
     title: &str,
     body: &str,
 ) {
-    // (1) 로컬 학습 모델 우선.
-    if let Some(model) = local_spam_model(&state.config.ml_model_dir) {
-        let text = format!("{title}\n{body}");
-        let p = model.score_text(&text);
-        if p >= model.threshold {
-            record(
-                &state.db, target_kind, target_id, "ml_spam", None, board_id, author_id,
-                guest_name, title, body, &format!("linear score={p:.2}"),
-            )
-            .await;
-        }
-        return; // 로컬 모델이 있으면 그것으로 종결(LLM 폴백 안 함).
-    }
-
-    // (2) 로컬 모델 없음 → LLM 제로샷 폴백.
-    let writer = match crate::ai::resolve_writer(
-        &state.pool,
-        &state.config.app_secret,
-        "classify",
-        &state.http,
-        state.config.ai_timeout(),
-    )
-    .await
-    {
-        Ok(Some(w)) if w.is_enabled() => w,
-        Ok(_) => return, // 미배정/비활성 → skip(기본 OFF)
-        Err(e) => {
-            tracing::warn!(target: "moderation", "classify 프리셋 해석 실패: {e}");
-            return;
-        }
-    };
-
+    use crate::domain::classify::ClassifyMethod;
+    let method = ClassifyMethod::parse(
+        &crate::handlers::setting_value(state, "classify_method", "off")
+            .await
+            .unwrap_or_default(),
+    );
     let text = format!("{title}\n{body}");
-    let system = crate::domain::classify::spam_system_prompt();
-    let raw = match writer.generate(system, &text, 8).await {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!(target: "moderation", "classify 생성 실패({target_kind}#{target_id}): {e}");
-            return;
+
+    let (flagged, action, detail) = match method {
+        ClassifyMethod::Off => return,
+        ClassifyMethod::Hashing => {
+            let Some(model) = hashing_model(&state.config.ml_model_dir) else {
+                return;
+            };
+            let p = model.score_text(&text);
+            (p >= model.threshold, "ml_spam", format!("hashing score={p:.2}"))
         }
+        ClassifyMethod::Embedding => match embedding_score(state, &text).await {
+            Some((p, thr)) => (p >= thr, "ml_spam", format!("embedding score={p:.2}")),
+            None => return,
+        },
+        ClassifyMethod::Llm => match llm_score(state, &text).await {
+            Some(v) => (v.is_flagged(), "llm_spam", format!("llm score={:.2}", v.score)),
+            None => return,
+        },
     };
-    let verdict = crate::domain::classify::parse_spam_verdict(&raw);
-    if verdict.is_flagged() {
+
+    if flagged {
         record(
-            &state.db,
-            target_kind,
-            target_id,
-            "llm_spam",
-            None,
-            board_id,
-            author_id,
-            guest_name,
-            title,
-            body,
-            &format!("llm score={:.2}", verdict.score),
+            &state.db, target_kind, target_id, action, None, board_id, author_id,
+            guest_name, title, body, &detail,
         )
         .await;
     }

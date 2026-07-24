@@ -137,8 +137,13 @@ Rust 추론이 동기·네트워크 무의존이라 기존 `TextClassifier`/`Ris
   뽑아 교체(README의 SQL).
 - **추론(Rust, `domain/classify.rs`)**: `LinearModel`(JSON 로드) + `LinearTextClassifier`(텍스트) +
   `LinearRiskScorer`(표형). **FNV-1a를 Python과 바이트 단위 동일**하게 구현 + 골든 테스트로 강제.
-- **배선**: `moderation::classify_and_record`가 로컬 모델 우선(무료·즉시) → 없으면 Phase 2 LLM 폴백.
-  `ML_MODEL_DIR`(기본 `models/`) 미존재 시 OFF(기본값).
+- **판정 방식은 3종 중 관리자가 선택**(정확도·비용·데이터유출 트레이드오프 = 사용자 결정사항, site_setting
+  `classify_method`, 기본 off, 캡차 선택제 D-091과 동형):
+  - `hashing`: 로컬 해싱 모델(무료·오프라인·미유출) — `models/spam.json`
+  - `embedding`: 의미 임베딩+분류기(정확도↑) — embedder 프리셋 + `models/spam_embed.json`, `train_spam_embed.py`
+  - `llm`: LLM 제로샷(가장 똑똑·건당 과금) — classify 프리셋(학습 불요)
+  `moderation::classify_and_record`가 설정에 따라 분기하고, 전제(모델·프리셋)가 없으면 조용히 skip.
+  관리자 ▸ AI 모델 관리에 드롭다운. `ML_MODEL_DIR`(기본 `models/`).
 - **텍스트 계열(A·B·C·F)**: 해싱+로지스틱. 부산물로 임베딩(pgvector, 개발 DB에 준비됨) 업그레이드 시 유사글/중복도 무료.
 - **표 계열(D·E)**: 같은 선형모델로 통일(표준화 mean/std 동봉). `train_signup.py`+`LinearRiskScorer`.
   GBDT가 표형 정석이나 레퍼런스는 단순화. **라이브 배선(실 가입/주문 특징 추출)은 후속.**

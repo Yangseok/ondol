@@ -49,6 +49,11 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
     ctx.insert("assign_admin_assist", &pick("admin_assist"));
     ctx.insert("assign_embedder", &pick("embedder"));
     ctx.insert("assign_classify", &pick("classify"));
+    // 콘텐츠 판정 방식 선택 (D-136) — off | hashing | embedding | llm.
+    ctx.insert(
+        "classify_method",
+        &crate::handlers::setting_value(&state, "classify_method", "off").await?,
+    );
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
     // 플래시는 카탈로그 키로 저장 → 현재 UI 언어로 번역해 표시 (D-093 후속)
     if let Some(m) = session.remove::<String>("ai_msg").await? {
@@ -227,5 +232,25 @@ pub async fn ai_assign(
     .execute(&state.pool)
     .await?;
     session.insert("ai_msg", "aim.msg.assign_saved").await?;
+    Ok(Redirect::to("/admin/ai"))
+}
+
+#[derive(Deserialize)]
+pub struct ClassifyMethodForm {
+    #[serde(default)]
+    method: String,
+}
+
+/// POST /admin/ai/classify-method — 콘텐츠 판정 방식 선택 (D-136).
+/// 화이트리스트는 ClassifyMethod::parse가 담당(미지원 값은 off로 정규화).
+pub async fn ai_classify_method(
+    State(state): State<AppState>,
+    session: Session,
+    _: RequireCap<caps::Settings>,
+    Form(form): Form<ClassifyMethodForm>,
+) -> Result<Redirect> {
+    let method = crate::domain::classify::ClassifyMethod::parse(&form.method);
+    crate::handlers::admin::upsert_setting(&state, "classify_method", method.as_str()).await?;
+    session.insert("ai_msg", "aim.msg.classify_saved").await?;
     Ok(Redirect::to("/admin/ai"))
 }
