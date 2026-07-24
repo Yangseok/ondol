@@ -59,6 +59,11 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
         "risk_scoring",
         &crate::handlers::setting_value(&state, "risk_scoring", "off").await?,
     );
+    // 자동 태깅 on/off (D-136 F) — models/autotag.json 있고 게시판 카테고리와 맞을 때만 동작.
+    ctx.insert(
+        "autotag",
+        &crate::handlers::setting_value(&state, "autotag", "off").await?,
+    );
     ctx.insert("has_app_secret", &!state.config.app_secret.trim().is_empty());
     // 플래시는 카탈로그 키로 저장 → 현재 UI 언어로 번역해 표시 (D-093 후속)
     if let Some(m) = session.remove::<String>("ai_msg").await? {
@@ -275,6 +280,19 @@ pub async fn ai_risk_scoring(
 ) -> Result<Redirect> {
     let value = if form.enabled == "on" { "on" } else { "off" };
     crate::handlers::admin::upsert_setting(&state, "risk_scoring", value).await?;
+    session.insert("ai_msg", "aim.msg.classify_saved").await?;
+    Ok(Redirect::to("/admin/ai"))
+}
+
+/// POST /admin/ai/autotag — 자동 태깅 on/off (D-136 F).
+pub async fn ai_autotag(
+    State(state): State<AppState>,
+    session: Session,
+    _: RequireCap<caps::Settings>,
+    Form(form): Form<RiskScoringForm>,
+) -> Result<Redirect> {
+    let value = if form.enabled == "on" { "on" } else { "off" };
+    crate::handlers::admin::upsert_setting(&state, "autotag", value).await?;
     session.insert("ai_msg", "aim.msg.classify_saved").await?;
     Ok(Redirect::to("/admin/ai"))
 }

@@ -412,6 +412,52 @@ impl RiskScorer for LinearRiskScorer {
     }
 }
 
+/// 텍스트 다중 클래스 모델(자동 태깅) — one-vs-rest 로지스틱. `scripts/ml/train_autotag.py` 산출.
+/// 특징 추출은 스팸과 동일(해싱). 추론은 최고 점수 클래스 선택.
+#[derive(Clone, Debug, Deserialize)]
+pub struct MultiClassTextModel {
+    pub kind: String,
+    pub dim: usize,
+    pub ngram_min: usize,
+    pub ngram_max: usize,
+    pub labels: Vec<String>,
+    pub biases: Vec<f64>,
+    pub weights: Vec<Vec<f64>>,
+}
+
+impl MultiClassTextModel {
+    pub fn from_json(s: &str) -> Result<Self, ClassifyError> {
+        serde_json::from_str(s).map_err(|e| ClassifyError::Backend(e.to_string()))
+    }
+
+    pub fn load(path: &Path) -> Option<Self> {
+        Self::from_json(&std::fs::read_to_string(path).ok()?).ok()
+    }
+
+    /// 최고 점수 (라벨, 확률). 라벨 없거나 가중치 불일치면 None.
+    pub fn predict_top(&self, text: &str) -> Option<(String, f32)> {
+        if self.labels.is_empty() {
+            return None;
+        }
+        let feats = hashed_text_features(text, self.dim, self.ngram_min, self.ngram_max);
+        let mut best: Option<(String, f32)> = None;
+        for (i, label) in self.labels.iter().enumerate() {
+            let w = self.weights.get(i)?;
+            let mut z = self.biases.get(i).copied().unwrap_or(0.0);
+            for (&b, &v) in &feats {
+                if let Some(wi) = w.get(b) {
+                    z += wi * v;
+                }
+            }
+            let p = sigmoid(z) as f32;
+            if best.as_ref().map(|(_, bp)| p > *bp).unwrap_or(true) {
+                best = Some((label.clone(), p));
+            }
+        }
+        best
+    }
+}
+
 /// 스팸 판정 방식 — 관리자가 고른다(site_settings `classify_method`). 정확도·비용·데이터유출 트레이드오프.
 /// - `Off`: 판정 안 함(기본).
 /// - `Hashing`: 로컬 문자 n-gram + 로지스틱(무료·오프라인·데이터 미유출). `models/spam.json` 필요.
@@ -595,6 +641,25 @@ mod tests {
         let f3 = signup_features("nouser", "noatsign");
         assert_eq!(f3.get("disposable_email"), Some(0.0));
         assert_eq!(f3.get("email_local_len"), Some(8.0));
+    }
+
+    #[test]
+    fn multiclass_predicts_highest_scoring_label() {
+        // 버킷 373('spam'의 3-gram)에 A만 큰 가중치 → "spam"은 A로 분류.
+        let mut wa = vec![0.0f64; 4096];
+        wa[373] = 5.0;
+        let model = MultiClassTextModel {
+            kind: "autotag".into(),
+            dim: 4096,
+            ngram_min: 3,
+            ngram_max: 4,
+            labels: vec!["A".into(), "B".into()],
+            biases: vec![-1.0, -1.0],
+            weights: vec![wa, vec![0.0; 4096]],
+        };
+        let (label, p) = model.predict_top("spam").unwrap();
+        assert_eq!(label, "A");
+        assert!(p > 0.5);
     }
 
     #[test]

@@ -1918,7 +1918,10 @@
   - **IP 기반 가입 신호(B) 완료**: `users.signup_ip` 컬럼(마이그레이션 0014) — 가입 시 `client_ip` 저장.
     `score_signup_and_record`가 `ip_reuse`(같은 IP 다른 계정 수)를 조회해 특징에 추가(가장 강한 어뷰저 신호).
     signup_risk 모델을 6특징으로 재학습(held-out 1.00). register 핸들러에 ConnectInfo/HeaderMap 추가.
-  - **미착수**: GBDT, 자동태깅(F), 실데이터 재학습(라벨 축적 후). 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+  - **자동 태깅(F) 완료**: `MultiClassTextModel`(one-vs-rest 로지스틱, argmax) — `train_autotag.py`. 글 작성 시
+    카테고리 미선택이면 `suggest_tag`로 예측해 채움(게시판 카테고리에 있고 확률 ≥0.5일 때만, 수동 선택은 불침범).
+    site_setting `autotag`='on'(기본 off, 토글). 데모 카테고리(질문/후기/공지/잡담)라 실사용 시 사이트 카테고리로 재학습.
+  - **미착수**: GBDT, 실데이터 재학습(라벨 축적 후). 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
 - **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:
   학습된 `models/spam.json`을 Rust가 로드해 스팸(변조·영문 포함) p≈1.0 / 정상 p≈0.0 분류 확인. 실 DB 마이그레이션 0012 적용·앱 기동 확인.

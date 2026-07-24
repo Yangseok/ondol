@@ -122,6 +122,16 @@
     </select>
     <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
   </form>
+
+  <form method="post" action="/admin/ai/autotag" class="ai-assign-row">
+    {% include "partials/csrf.html" %}
+    <div class="ai-assign-label"><b>{{ t(key="aim.autotag", lang=lang) }}</b><br><span class="desc" style="font-size:12px">{{ t(key="aim.autotag_desc", lang=lang) }}</span></div>
+    <select name="enabled">
+      <option value="off"{% if autotag != "on" %} selected{% endif %}>{{ t(key="aim.method_off", lang=lang) }}</option>
+      <option value="on"{% if autotag == "on" %} selected{% endif %}>{{ t(key="aim.risk_on", lang=lang) }}</option>
+    </select>
+    <button type="submit" class="btn btn-sm btn-primary">{{ t(key="aim.assign", lang=lang) }}</button>
+  </form>
 </section>
 
 <section class="form-block">

@@ -194,7 +194,59 @@ def gen_order(n_each=300):
     print(f"[gen] {path}: {len(rows)} rows ({n_each} anomaly / {n_each} normal)")
 
 
+# ---- 텍스트 다중 클래스: 자동 태깅(카테고리 분류) ----
+# 데모용 카테고리. 실제 사용 시엔 사이트 게시판의 실제 카테고리로 라벨링해 재학습해야 한다(README).
+TAG_TEMPLATES = {
+    "질문": [
+        "이거 어떻게 하나요? 방법 아시는 분 계신가요?",
+        "설정하다 막혔는데 도와주세요. 왜 안 되는지 궁금합니다.",
+        "혹시 이 오류 해결 방법 아시는 분? 질문드려요.",
+        "How do I configure this? Any help appreciated.",
+        "궁금한 게 있어서 질문 남깁니다. 답변 부탁드려요.",
+    ],
+    "후기": [
+        "써보니 배터리 오래가고 좋네요. 추천합니다.",
+        "한 달 사용 후기입니다. 장단점 정리해봤어요.",
+        "생각보다 별로였어요. 솔직 리뷰 남깁니다.",
+        "Tried it for a week, here is my honest review.",
+        "구매 후기 공유해요. 가성비 괜찮습니다.",
+    ],
+    "공지": [
+        "서버 점검 안내드립니다. 오늘 밤 접속이 제한됩니다.",
+        "업데이트 공지입니다. 새 기능이 추가되었습니다.",
+        "이용 규칙 안내입니다. 반드시 확인 부탁드립니다.",
+        "Scheduled maintenance notice for this weekend.",
+        "중요 공지: 정책이 변경되었으니 참고 바랍니다.",
+    ],
+    "잡담": [
+        "오늘 날씨 좋네요. 다들 점심 뭐 드셨어요?",
+        "그냥 심심해서 글 남겨봅니다 ㅋㅋ",
+        "주말 잘 보내세요~ 오늘도 화이팅!",
+        "Just saying hi, hope everyone is doing well.",
+        "요즘 뭐하고 지내시나요? 소소한 잡담 환영.",
+    ],
+}
+
+
+def gen_autotag(n_each=150):
+    rows = []
+    for cat, templates in TAG_TEMPLATES.items():
+        for _ in range(n_each):
+            base = rng.choice(templates)
+            if rng.random() < 0.4:
+                base += " " + rng.choice(templates)
+            rows.append((cat, base))
+    rng.shuffle(rows)
+    path = os.path.join(DATA, "autotag_dummy.csv")
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["label", "text"])
+        w.writerows(rows)
+    print(f"[gen] {path}: {len(rows)} rows ({len(TAG_TEMPLATES)} categories x {n_each})")
+
+
 if __name__ == "__main__":
     gen_text()
     gen_signup()
     gen_order()
+    gen_autotag()

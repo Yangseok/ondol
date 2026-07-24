@@ -939,6 +939,8 @@
   "aim.method_llm": "LLM 제로샷 — 가장 똑똑·건당 과금 (classify 프리셋 필요)",
   "aim.risk_scoring": "위험 판정(가입·주문)",
   "aim.risk_scoring_desc": "켜면 새 가입자(어뷰저)·주문(사기)을 특징으로 위험 판정해 기록(차단 아님). models/signup_risk.json·order_risk.json 있는 것만 동작.",
+  "aim.autotag": "자동 태깅(카테고리 추천)",
+  "aim.autotag_desc": "켜면 카테고리 미선택 글을 AI가 자동 분류해 채움(게시판 카테고리와 일치할 때만). models/autotag.json 필요.",
   "aim.risk_on": "켬",
   "aim.presets": "프리셋",
   "aim.openai_compat_short": "OpenAI호환",

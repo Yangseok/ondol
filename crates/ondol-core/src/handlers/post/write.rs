@@ -264,6 +264,15 @@ pub async fn write(
     //    저장·포인트·답변알림은 리포지토리. 첨부 저장과 세션 마킹은 컨트롤러가 한다. ──
     // AI 스팸 판정(D-136 Phase 2)에 쓸 텍스트 — request로 move되기 전에 복제.
     let (classify_title, classify_body) = (title.clone(), content.clone());
+    // AI 자동 태깅(D-136 F) — 카테고리 미선택 시 예측값으로 채움(게시판 카테고리에 있을 때만, autotag='on').
+    let allowed_cats = board_categories(&board);
+    let category = if input.category.trim().is_empty() {
+        crate::moderation::suggest_tag(&state, &title, &content, &allowed_cats)
+            .await
+            .unwrap_or_default()
+    } else {
+        input.category.clone()
+    };
     let service = WritePostService::new(SeaOrmPostRepository::new(state.db.clone()));
     let request = PostRequest {
         board_id: board.id,
@@ -271,8 +280,8 @@ pub async fn write(
         writer_display,
         title,
         sanitized_content: content,
-        category: input.category.clone(),
-        allowed_categories: board_categories(&board),
+        category,
+        allowed_categories: allowed_cats,
         is_secret: input.is_secret,
         requested_notice: input.is_notice,
         can_notice: is_board_admin(&user, &board),

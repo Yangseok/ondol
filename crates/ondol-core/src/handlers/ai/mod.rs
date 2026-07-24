@@ -109,6 +109,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/ai/assign", post(ai_assign))
         .route("/admin/ai/classify-method", post(ai_classify_method))
         .route("/admin/ai/risk-scoring", post(ai_risk_scoring))
+        .route("/admin/ai/autotag", post(ai_autotag))
 }
 
 #[cfg(test)]

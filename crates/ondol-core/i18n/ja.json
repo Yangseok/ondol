@@ -939,6 +939,8 @@
   "aim.method_llm": "LLMゼロショット — 最も賢い・従量課金（classifyプリセット必要）",
   "aim.risk_scoring": "リスク判定（登録・注文）",
   "aim.risk_scoring_desc": "オンにすると新規登録（不正利用者）・注文（詐欺）をリスク判定して記録（ブロックせず）。models/signup_risk.json・order_risk.json があるものだけ動作。",
+  "aim.autotag": "自動タグ付け（カテゴリ）",
+  "aim.autotag_desc": "オンにするとカテゴリ未選択の投稿をAIが自動分類して補完（掲示板カテゴリと一致する場合のみ）。models/autotag.json 必要。",
   "aim.risk_on": "オン",
   "aim.presets": "プリセット",
   "aim.openai_compat_short": "OpenAI互換",

@@ -120,6 +120,46 @@ fn order_risk_model(dir: &str) -> Option<&'static crate::domain::classify::Linea
     M.get_or_init(|| load_model_cached(dir, "order_risk.json")).as_ref()
 }
 
+/// 자동 태깅 다중 클래스 모델(autotag.json) 1회 로드 캐시.
+fn autotag_model(dir: &str) -> Option<&'static crate::domain::classify::MultiClassTextModel> {
+    static M: std::sync::OnceLock<Option<crate::domain::classify::MultiClassTextModel>> =
+        std::sync::OnceLock::new();
+    M.get_or_init(|| {
+        let path = std::path::Path::new(dir).join("autotag.json");
+        let m = crate::domain::classify::MultiClassTextModel::load(&path);
+        match &m {
+            Some(_) => tracing::info!(target: "moderation", "자동 태깅 모델 로드: {}", path.display()),
+            None => tracing::debug!(target: "moderation", "자동 태깅 모델 없음: {}", path.display()),
+        }
+        m
+    })
+    .as_ref()
+}
+
+/// 글의 카테고리를 추천한다(자동 태깅). site_setting `autotag`='on' + `autotag.json` 있고,
+/// 예측 라벨이 게시판 카테고리(`allowed`)에 있고 확률 ≥ 0.5일 때만 Some. 그 외 None(수동 유지).
+pub async fn suggest_tag(
+    state: &crate::AppState,
+    title: &str,
+    body: &str,
+    allowed: &[String],
+) -> Option<String> {
+    if crate::handlers::setting_value(state, "autotag", "off")
+        .await
+        .unwrap_or_default()
+        != "on"
+    {
+        return None;
+    }
+    let model = autotag_model(&state.config.ml_model_dir)?;
+    let (label, p) = model.predict_top(&format!("{title}\n{body}"))?;
+    if p >= 0.5 && allowed.iter().any(|c| c == &label) {
+        Some(label)
+    } else {
+        None
+    }
+}
+
 /// 표 계열 위험 판정(가입·주문)이 켜져 있는지. site_setting `risk_scoring`='on'(기본 off).
 async fn risk_scoring_on(state: &crate::AppState) -> bool {
     crate::handlers::setting_value(state, "risk_scoring", "off")
