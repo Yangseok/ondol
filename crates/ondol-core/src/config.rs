@@ -82,6 +82,9 @@ pub struct Config {
     pub reserve_admission_ttl_secs: u64,
     /// 슬롯당 1인 최대 동시 선점 수 (RESERVE_MAX_HOLDS_PER_USER, 기본 4).
     pub reserve_max_holds_per_user: u32,
+    /// ML 분류 모델 디렉터리 (ML_MODEL_DIR, 기본 "models") — scripts/ml이 학습해 낸 *.json 로드처.
+    /// 미존재/모델 없음 시 로컬 분류 비활성(기본 OFF, 뼈대 이식성 D-026). D-136 Phase 3.
+    pub ml_model_dir: String,
 }
 
 impl Config {
@@ -159,6 +162,7 @@ impl Config {
             reserve_max_holds_per_user: env_or("RESERVE_MAX_HOLDS_PER_USER", "4")
                 .parse()
                 .unwrap_or(4),
+            ml_model_dir: env_or("ML_MODEL_DIR", "models"),
         }
     }
 

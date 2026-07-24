@@ -14,3 +14,8 @@
 
 # 로그 파일 (D-072)
 /logs/
+
+# ML 학습 산출물 (D-136 Phase 3) — 배포별 아티팩트. 코드(scripts/ml)는 커밋, 학습본은 재현 가능하므로 제외.
+/models/
+/scripts/ml/data/
+/scripts/ml/__pycache__/

@@ -127,17 +127,21 @@ D·E·F는 라벨이 이미 보존되므로 **이 Phase가 필요 없다.** 오�
 - **잔여**: B(악성/댓글)·F(자동 태깅)로 확장은 같은 서비스에 Task 분기 추가하면 됨(프롬프트만 교체).
 - **D·E는 Phase 2 없음** — LLM 제로샷은 표 형태 이상탐지에 부적합. 라벨이 이미 있으니 바로 Phase 3.
 
-### Phase 3 — 실모델 학습 (계열별로 갈림) ⭐ 실용 최적점
+### Phase 3 — 실모델 학습 (계열별로 갈림) ⭐ 실용 최적점 ✅ 완료(레퍼런스)
 
-라벨이 수백 건 모이면 착수. 추론이 공짜·즉시가 됨.
+**레퍼런스 구현 = 문자 n-gram 해싱 + 로지스틱 회귀.** 외부 임베딩/GPU 없이 오프라인·재현 가능하고,
+Rust 추론이 동기·네트워크 무의존이라 기존 `TextClassifier`/`RiskScorer`에 그대로 맞음. 임베딩·GBDT는 후속 업그레이드.
 
-- **텍스트 계열(A·B·C·F) → `EmbeddingClf`**
-  - 임베딩(의미 벡터, 로컬 모델 권장)로 텍스트를 벡터화 → `pgvector`로 PostgreSQL 저장.
-  - 그 위에 경량 분류기(로지스틱 회귀 등). A·B는 2진, F는 다중 클래스.
-  - 부산물: 유사글/중복 문서 찾기도 같은 벡터로 무료.
-- **표 계열(D·E) → `GbdtScorer`**
-  - 특징 추출(feature): D=가입 경과·IP 재사용·이메일 도메인·초기 행동 패턴 / E=주문액·결제-배송지 불일치·신규계정 여부·단시간 반복 주문 등.
-  - 그래디언트 부스팅으로 위험 점수. 표 형태 데이터엔 임베딩보다 이쪽이 표준.
+- **학습(Python, `scripts/ml/`)**: 순수 파이썬(numpy/sklearn 불필요). `gen_dummy.py`(더미) → `train_spam.py`/
+  `train_signup.py` → `models/*.json`(계수). held-out 정확도 출력. 실데이터 전환은 `moderation_events`를 CSV로
+  뽑아 교체(README의 SQL).
+- **추론(Rust, `domain/classify.rs`)**: `LinearModel`(JSON 로드) + `LinearTextClassifier`(텍스트) +
+  `LinearRiskScorer`(표형). **FNV-1a를 Python과 바이트 단위 동일**하게 구현 + 골든 테스트로 강제.
+- **배선**: `moderation::classify_and_record`가 로컬 모델 우선(무료·즉시) → 없으면 Phase 2 LLM 폴백.
+  `ML_MODEL_DIR`(기본 `models/`) 미존재 시 OFF(기본값).
+- **텍스트 계열(A·B·C·F)**: 해싱+로지스틱. 부산물로 임베딩(pgvector, 개발 DB에 준비됨) 업그레이드 시 유사글/중복도 무료.
+- **표 계열(D·E)**: 같은 선형모델로 통일(표준화 mean/std 동봉). `train_signup.py`+`LinearRiskScorer`.
+  GBDT가 표형 정석이나 레퍼런스는 단순화. **라이브 배선(실 가입/주문 특징 추출)은 후속.**
 
 ### Phase 4 — 파인튜닝 (거의 안 씀)
 

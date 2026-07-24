@@ -103,6 +103,7 @@ mod tests {
             reserve_admit_per_sec: 50,
             reserve_admission_ttl_secs: 600,
             reserve_max_holds_per_user: 4,
+            ml_model_dir: "models".to_string(),
         }
     }
 

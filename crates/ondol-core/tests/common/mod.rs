@@ -180,6 +180,7 @@ impl TestApp {
             reserve_admit_per_sec: 50,
             reserve_admission_ttl_secs: 600,
             reserve_max_holds_per_user: 4,
+            ml_model_dir: "models".to_string(),
         };
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");

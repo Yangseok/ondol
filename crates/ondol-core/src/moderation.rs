@@ -81,8 +81,27 @@ pub async fn record(
 
 // ----- LLM 제로샷 판정 + 기록 (Phase 2, D-136) -----
 
-/// 용도('classify')에 배정된 LLM으로 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음).
-/// - 배정 없음/비활성/오류 → 조용히 skip(기본 OFF, 뼈대 성격 D-026).
+/// 학습된 로컬 스팸 모델(Phase 3)을 프로세스 1회만 로드해 캐시. 모델 파일 없으면 None.
+fn local_spam_model(model_dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
+    static MODEL: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
+        std::sync::OnceLock::new();
+    MODEL
+        .get_or_init(|| {
+            let path = std::path::Path::new(model_dir).join("spam.json");
+            let m = crate::domain::classify::LinearModel::load(&path);
+            match &m {
+                Some(_) => tracing::info!(target: "moderation", "로컬 스팸 분류 모델 로드: {}", path.display()),
+                None => tracing::debug!(target: "moderation", "로컬 스팸 모델 없음({}) — LLM 폴백", path.display()),
+            }
+            m
+        })
+        .as_ref()
+}
+
+/// 새 글/댓글의 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음). 우선순위:
+/// 1) 로컬 학습 모델(Phase 3, `models/spam.json`) — 무료·즉시·오프라인. 있으면 이걸로 종결.
+/// 2) 없으면 용도('classify')에 배정된 LLM 제로샷(Phase 2)으로 폴백.
+/// - 둘 다 없으면 조용히 skip(기본 OFF, 뼈대 성격 D-026).
 /// - 플래그된 경우에만 조정 이벤트로 남긴다(clean 전량 기록은 볼륨 폭증 → 관리자 검토 큐 오염).
 /// - best-effort: 실패는 로그만. 호출 측은 `tokio::spawn`으로 요청 흐름을 막지 않는다.
 #[allow(clippy::too_many_arguments)]
@@ -96,6 +115,21 @@ pub async fn classify_and_record(
     title: &str,
     body: &str,
 ) {
+    // (1) 로컬 학습 모델 우선.
+    if let Some(model) = local_spam_model(&state.config.ml_model_dir) {
+        let text = format!("{title}\n{body}");
+        let p = model.score_text(&text);
+        if p >= model.threshold {
+            record(
+                &state.db, target_kind, target_id, "ml_spam", None, board_id, author_id,
+                guest_name, title, body, &format!("linear score={p:.2}"),
+            )
+            .await;
+        }
+        return; // 로컬 모델이 있으면 그것으로 종결(LLM 폴백 안 함).
+    }
+
+    // (2) 로컬 모델 없음 → LLM 제로샷 폴백.
     let writer = match crate::ai::resolve_writer(
         &state.pool,
         &state.config.app_secret,

@@ -1884,10 +1884,20 @@
     (`parse_spam_verdict`, "not spam" 오판 방지·애매하면 Uncertain). `moderation::classify_and_record`가
     비배정/오류 시 조용히 skip, 플래그 시에만 `moderation_events(action='llm_spam')` 기록. 글 작성 후
     `tokio::spawn` best-effort(저장 흐름 불차단). LLM은 비동기 I/O라 동기 트레이트에 넣지 않고 서비스 계층에서 호출.
-  - **미착수**: Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`), 추론은 Rust
-    (계수 로드 순수함수). pgvector는 개발 DB(pgvector/pgvector:pg16)에 이미 준비됨. 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
-- **검증**: `cargo check --workspace` 통과. 단위 테스트 — `moderation` 4, `classify` 8, i18n 파리티. clippy 클린.
-  실 DB(개발) 마이그레이션 0012 적용 확인 — `moderation_events`(+인덱스 2)·`reports.resolution` 기본값·앱 정상 기동.
+  - **Phase 3 완료(학습 파이프라인 + 로컬 추론)**: 레퍼런스 분류기 = **문자 n-gram 해싱 + 로지스틱 회귀**
+    (외부 임베딩/GPU 없이 오프라인·재현). 학습은 Python `scripts/ml/`(numpy/sklearn 없는 순수 파이썬),
+    추론은 Rust `domain/classify.rs`(`LinearModel`·`LinearTextClassifier`·`LinearRiskScorer`). **Python↔Rust
+    특징이 바이트 단위로 동일**해야 하므로 FNV-1a를 양쪽 동일 구현 + `fnv1a_matches_python_golden` 골든 테스트로 강제.
+    모델은 JSON(계수)로 주고받고 Rust는 파일 로드만(학습 안 함). `moderation::classify_and_record`는 로컬 모델
+    우선(무료·즉시) → 없으면 Phase 2 LLM 폴백 → 둘 다 없으면 skip. 모델 디렉터리는 `ML_MODEL_DIR`(기본 `models/`,
+    미존재 시 OFF). 학습 산출물(`models/`·`scripts/ml/data/`)은 .gitignore(재현 가능, 스크립트만 커밋).
+  - **표 계열(D 가입위험/E 이상주문)**: 같은 선형모델 메커니즘으로 통일(표준화 mean/std를 모델에 동봉).
+    `train_signup.py` + `LinearRiskScorer`. GBDT는 후속 업그레이드로 문서화. 라이브 배선(실 가입/주문 특징 추출)은 후속.
+  - **미착수**: 임베딩(의미 벡터, pgvector — 개발 DB에 이미 준비됨) 업그레이드, GBDT, 자동태깅(F 다중클래스),
+    표 계열 라이브 배선. 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+- **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
+  코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:
+  학습된 `models/spam.json`을 Rust가 로드해 스팸(변조·영문 포함) p≈1.0 / 정상 p≈0.0 분류 확인. 실 DB 마이그레이션 0012 적용·앱 기동 확인.
 
 ## 미해결 과제 (결정 대기)
 

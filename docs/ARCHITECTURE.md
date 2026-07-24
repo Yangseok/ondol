@@ -95,8 +95,10 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
-  moderation.rs    조정 이벤트 아카이브 — ML 라벨 보존 (D-136, Phase 0). 삭제/신고 처리 시 본문
-                   스냅샷 + action 기록(순수 규칙 단위 테스트, 쓰기는 best-effort). moderation_events 테이블
+  moderation.rs    조정 이벤트 아카이브 + AI 스팸 판정 (D-136). 삭제/신고 시 본문 스냅샷(라벨 보존),
+                   classify_and_record: 로컬 학습모델(Phase 3) 우선 → LLM 폴백(Phase 2), 기록만/차단 없음
+  domain/classify.rs  콘텐츠 분류 추상화 (D-136) — TextClassifier/RiskScorer 트레이트 + Disabled/RuleBased/
+                   LinearModel(로지스틱 회귀 추론). FNV-1a 특징이 scripts/ml(Python 학습)과 바이트 단위 동일
   pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
   media.rs         업로드 이미지 서버측 정규화 백스톱 (D-099) — shrink_to_jpeg(긴 변 2048·JPEG q82,
                    EXIF 방향 보정). write.rs·upload.rs 두 저장 지점이 spawn_blocking으로 호출.

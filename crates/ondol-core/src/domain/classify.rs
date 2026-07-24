@@ -9,8 +9,10 @@
 //! - [`RiskScorer`] — 구조화 특징을 받는다(가입 위험·이상 주문).
 //!
 //! 순수(DB 무의존)라 단위 테스트 대상이다(D-035/D-103).
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 /// 판정 대상 작업. 하나의 판정기가 작업별로 다르게 동작할 수 있도록 넘긴다.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -189,6 +191,162 @@ pub fn find_banned_word(banned_csv: &str, texts: &[&str]) -> Option<String> {
     None
 }
 
+// ----- 선형 모델 추론 (Phase 3) — Python(scripts/ml)이 학습해 낸 계수를 로드해 판정 -----
+//
+// 특징 추출은 Python과 **바이트 단위로 동일**해야 한다(FNV-1a 골든 테스트가 강제). 추론은 순수·동기·
+// 네트워크 무의존 → 위 TextClassifier/RiskScorer 트레이트에 그대로 맞는다. 학습은 Rust에서 하지 않는다(D-136).
+
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = FNV_OFFSET;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(FNV_PRIME);
+    }
+    h
+}
+
+fn sigmoid(z: f64) -> f64 {
+    if z >= 0.0 {
+        1.0 / (1.0 + (-z).exp())
+    } else {
+        let e = z.exp();
+        e / (1.0 + e)
+    }
+}
+
+/// 텍스트 → {버킷: 카운트}. `scripts/ml/features.py`와 동일 사양(소문자·문자 n-gram·FNV-1a %dim).
+pub fn hashed_text_features(
+    text: &str,
+    dim: usize,
+    ngram_min: usize,
+    ngram_max: usize,
+) -> BTreeMap<usize, f64> {
+    let mut feats: BTreeMap<usize, f64> = BTreeMap::new();
+    if dim == 0 {
+        return feats;
+    }
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    for n in ngram_min..=ngram_max {
+        if chars.len() < n {
+            continue;
+        }
+        for i in 0..=(chars.len() - n) {
+            let gram: String = chars[i..i + n].iter().collect();
+            let bucket = (fnv1a_64(gram.as_bytes()) % dim as u64) as usize;
+            *feats.entry(bucket).or_insert(0.0) += 1.0;
+        }
+    }
+    feats
+}
+
+fn default_threshold() -> f64 {
+    0.5
+}
+
+/// 학습된 선형 모델(로지스틱 회귀 계수). `scripts/ml/train_*.py`가 JSON으로 내보낸다.
+/// 텍스트('text': 해싱 특징) / 표('tabular': 표준화된 명명 특징) 둘 다 같은 구조로 담는다.
+#[derive(Clone, Debug, Deserialize)]
+pub struct LinearModel {
+    pub kind: String,
+    pub featurizer: String, // "text" | "tabular"
+    #[serde(default)]
+    pub dim: usize,
+    #[serde(default)]
+    pub ngram_min: usize,
+    #[serde(default)]
+    pub ngram_max: usize,
+    #[serde(default)]
+    pub feature_names: Vec<String>,
+    #[serde(default)]
+    pub means: Vec<f64>,
+    #[serde(default)]
+    pub stds: Vec<f64>,
+    pub bias: f64,
+    #[serde(default = "default_threshold")]
+    pub threshold: f64,
+    pub weights: Vec<f64>,
+}
+
+impl LinearModel {
+    pub fn from_json(s: &str) -> Result<Self, ClassifyError> {
+        serde_json::from_str(s).map_err(|e| ClassifyError::Backend(e.to_string()))
+    }
+
+    /// 파일에서 로드. 없거나 파싱 실패면 None(분류기 비활성 → 상위는 폴백/skip).
+    pub fn load(path: &Path) -> Option<Self> {
+        let s = std::fs::read_to_string(path).ok()?;
+        Self::from_json(&s).ok()
+    }
+
+    /// 텍스트 확률(0~1). featurizer가 text가 아니면 의미 없음(0 반환).
+    pub fn score_text(&self, text: &str) -> f64 {
+        let feats = hashed_text_features(text, self.dim, self.ngram_min, self.ngram_max);
+        let mut z = self.bias;
+        for (i, v) in feats {
+            if let Some(w) = self.weights.get(i) {
+                z += w * v;
+            }
+        }
+        sigmoid(z)
+    }
+
+    /// 표 형태 확률(0~1). 학습 때의 mean/std로 표준화 후 내적.
+    pub fn score_tabular(&self, features: &Features) -> f64 {
+        let mut z = self.bias;
+        for (i, name) in self.feature_names.iter().enumerate() {
+            let raw = features.get(name).unwrap_or(0.0);
+            let mean = self.means.get(i).copied().unwrap_or(0.0);
+            let std = self.stds.get(i).copied().unwrap_or(1.0);
+            let x = if std != 0.0 { (raw - mean) / std } else { 0.0 };
+            z += self.weights.get(i).copied().unwrap_or(0.0) * x;
+        }
+        sigmoid(z)
+    }
+
+    fn verdict(&self, p: f64) -> Verdict {
+        // source는 &'static str이라 kind별 분기(모델 kind는 detail에 담는다).
+        if p >= self.threshold {
+            Verdict::flagged("linear", p as f32, format!("{}:{:.2}", self.kind, p))
+        } else {
+            Verdict::clean("linear")
+        }
+    }
+}
+
+/// 학습된 선형 모델을 텍스트 판정기로. 스팸/악성만 의미(다른 작업은 Uncertain).
+pub struct LinearTextClassifier {
+    pub model: LinearModel,
+}
+
+impl TextClassifier for LinearTextClassifier {
+    fn classify(&self, task: Task, text: &str) -> Result<Verdict, ClassifyError> {
+        match task {
+            Task::Spam | Task::Toxicity => Ok(self.model.verdict(self.model.score_text(text))),
+            _ => Ok(Verdict::uncertain("linear")),
+        }
+    }
+}
+
+/// 학습된 선형 모델을 표 형태 위험 점수기로(가입 위험·이상 주문).
+pub struct LinearRiskScorer {
+    pub model: LinearModel,
+}
+
+impl RiskScorer for LinearRiskScorer {
+    fn score(&self, task: Task, features: &Features) -> Result<Verdict, ClassifyError> {
+        match task {
+            Task::SignupRisk | Task::OrderAnomaly => {
+                Ok(self.model.verdict(self.model.score_tabular(features)))
+            }
+            _ => Ok(Verdict::uncertain("linear")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +416,66 @@ mod tests {
         f.set("signup_age_sec", 30.0).set("ip_reuse", 5.0);
         assert_eq!(f.get("signup_age_sec"), Some(30.0));
         assert_eq!(f.get("missing"), None);
+    }
+
+    // 아래 골든값은 `python3 scripts/ml/features.py` 출력과 동일해야 한다(Python↔Rust 특징 파리티).
+    #[test]
+    fn fnv1a_matches_python_golden() {
+        assert_eq!(fnv1a_64(b""), 14695981039346656037);
+        assert_eq!(fnv1a_64("spam".as_bytes()), 10051397858587626440);
+        assert_eq!(fnv1a_64("비아그라".as_bytes()), 7201491104155111071);
+        assert_eq!(fnv1a_64("hello world".as_bytes()), 8618312879776256743);
+    }
+
+    #[test]
+    fn hashed_features_match_python_buckets() {
+        // "spam" → 3-gram "spa","pam" + 4-gram "spam" = 3개 버킷, 각 카운트 1.
+        let f = hashed_text_features("spam", 4096, 3, 4);
+        assert_eq!(f.len(), 3);
+        assert_eq!(f.get(&373), Some(&1.0));
+        assert_eq!(f.get(&453), Some(&1.0));
+        assert_eq!(f.get(&3016), Some(&1.0));
+    }
+
+    #[test]
+    fn linear_text_classifier_uses_weights() {
+        // spam의 버킷 373에 큰 양의 가중치 → "spam"은 플래그, 무관 텍스트는 clean.
+        let mut w = vec![0.0f64; 4096];
+        w[373] = 5.0;
+        let model = LinearModel {
+            kind: "spam".into(),
+            featurizer: "text".into(),
+            dim: 4096,
+            ngram_min: 3,
+            ngram_max: 4,
+            feature_names: vec![],
+            means: vec![],
+            stds: vec![],
+            bias: -1.0,
+            threshold: 0.5,
+            weights: w,
+        };
+        let c = LinearTextClassifier { model };
+        assert!(c.classify(Task::Spam, "spam").unwrap().is_flagged());
+        assert_eq!(c.classify(Task::Spam, "무관한 정상 문장").unwrap().label, Label::Clean);
+        // 텍스트 판정기는 표 작업엔 Uncertain.
+        assert_eq!(c.classify(Task::SignupRisk, "x").unwrap().label, Label::Uncertain);
+    }
+
+    #[test]
+    fn linear_model_parses_json_and_risk_scores() {
+        let json = r#"{"kind":"signup_risk","featurizer":"tabular",
+            "feature_names":["age","ip"],"means":[100.0,1.0],"stds":[50.0,1.0],
+            "bias":0.0,"threshold":0.5,"weights":[-2.0,2.0]}"#;
+        let m = LinearModel::from_json(json).unwrap();
+        let s = LinearRiskScorer { model: m };
+        // 낮은 age + 높은 ip = 위험(플래그).
+        let mut risky = Features::default();
+        risky.set("age", 10.0).set("ip", 6.0);
+        assert!(s.score(Task::SignupRisk, &risky).unwrap().is_flagged());
+        // 높은 age + 낮은 ip = 정상.
+        let mut ok = Features::default();
+        ok.set("age", 5000.0).set("ip", 1.0);
+        assert_eq!(s.score(Task::SignupRisk, &ok).unwrap().label, Label::Clean);
     }
 }
