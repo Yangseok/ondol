@@ -1,0 +1,58 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.moderation_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.moderation_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.moderation_note", lang=lang) }}</p>
+<div id="admin-list">
+<table class="list-table">
+  <thead>
+    <tr>
+      <th>{{ t(key="profile.datetime", lang=lang) }}</th>
+      <th>{{ t(key="adm.target", lang=lang) }}</th>
+      <th>{{ t(key="adm.mod_score", lang=lang) }}</th>
+      <th>{{ t(key="adm.mod_content", lang=lang) }}</th>
+      <th>{{ t(key="adm.review", lang=lang) }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if events | length == 0 %}
+    <tr><td colspan="6" class="empty">{{ t(key="adm.mod_none", lang=lang) }}</td></tr>
+    {% endif %}
+    {% for e in events %}
+    <tr {% if e.review != "pending" %}style="opacity:.55"{% endif %}>
+      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td>
+        {% if e.target_kind == "post" %}
+        <a href="/post/{{ e.target_id }}">{{ t(key="adm.type_post", lang=lang) }} #{{ e.target_id }}</a>
+        {% else %}{{ t(key="adm.type_comment", lang=lang) }} #{{ e.target_id }}{% endif %}
+      </td>
+      <td>{{ e.reason }}</td>
+      <td>{% if e.title %}<b>{{ e.title }}</b><br>{% endif %}{{ e.body }}</td>
+      <td>
+        {% if e.review == "confirmed" %}{{ t(key="adm.review_confirmed", lang=lang) }}
+        {% elif e.review == "rejected" %}{{ t(key="adm.review_rejected", lang=lang) }}
+        {% else %}<span class="badge">{{ t(key="adm.review_pending", lang=lang) }}</span>{% endif %}
+      </td>
+      <td class="actions">
+        {% if e.review == "pending" %}
+        <form method="post" action="/admin/moderation/{{ e.id }}/review" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="verdict" value="confirmed">
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="adm.review_confirm_btn", lang=lang) }}</button>
+        </form>
+        <form method="post" action="/admin/moderation/{{ e.id }}/review" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="verdict" value="rejected">
+          <button type="submit" class="btn btn-sm">{{ t(key="adm.review_reject_btn", lang=lang) }}</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% set base_url = "/admin/moderation?page=" %}
+{% include "partials/pager_admin.html" %}
+</div>
+{% endblock content %}

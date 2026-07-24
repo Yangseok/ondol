@@ -72,6 +72,7 @@ pub async fn record(
         title: Set(title.to_string()),
         body: Set(body.to_string()),
         reason: Set(reason.to_string()),
+        review: NotSet, // DB default 'pending'
         created_at: NotSet, // DB default now()
     };
     if let Err(e) = moderation_events::Entity::insert(am).exec(db).await {

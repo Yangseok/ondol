@@ -20,6 +20,8 @@ pub struct Model {
     pub body: String,
     #[sea_orm(column_type = "Text")]
     pub reason: String,
+    /// 관리자 검토 결과(D-136): 'pending' | 'confirmed'(실제 스팸) | 'rejected'(오탐). 재학습 라벨.
+    pub review: String,
     pub created_at: DateTimeWithTimeZone,
 }
 

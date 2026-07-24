@@ -1898,8 +1898,12 @@
     관리자 ▸ AI 모델 관리에 드롭다운. `LinearModel::score_vector`(임베딩), `train_spam_embed.py`(임베딩 학습) 추가.
   - **표 계열(D 가입위험/E 이상주문)**: 같은 선형모델 메커니즘으로 통일(표준화 mean/std를 모델에 동봉).
     `train_signup.py` + `LinearRiskScorer`. GBDT는 후속 업그레이드로 문서화. 라이브 배선(실 가입/주문 특징 추출)은 후속.
-  - **미착수**: 임베딩(의미 벡터, pgvector — 개발 DB에 이미 준비됨) 업그레이드, GBDT, 자동태깅(F 다중클래스),
-    표 계열 라이브 배선. 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+  - **관리자 검토 화면 완료(검토 루프 완성)**: `/admin/moderation` — AI가 플래그한 기록(`ml_spam`/`llm_spam`)
+    목록(미검토 우선, 페이지네이션). "스팸 맞음/오탐" 버튼 → `moderation_events.review`('pending'|'confirmed'
+    |'rejected', 마이그레이션 0013)에 기록 = **재학습 정답 라벨**. 미검토 AI 플래그는 라벨로 안 씀(순환학습 방지);
+    재학습 SQL은 `review IN ('confirmed','rejected')` + 사람 조치만 사용(scripts/ml/README.md). caps::Reports.
+  - **미착수**: 댓글 판정(현재 글만), 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 표 계열 라이브 배선.
+    상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
 - **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:
   학습된 `models/spam.json`을 Rust가 로드해 스팸(변조·영문 포함) p≈1.0 / 정상 p≈0.0 분류 확인. 실 DB 마이그레이션 0012 적용·앱 기동 확인.

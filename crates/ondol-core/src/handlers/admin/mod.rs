@@ -228,6 +228,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/reports/bulk-delete", post(reports_bulk_delete))
         .route("/admin/reports/{id}/resolve", post(report_resolve))
         .route("/admin/reports/{id}/delete", post(report_delete))
+        .route("/admin/moderation", get(moderation_list))
+        .route("/admin/moderation/{id}/review", post(moderation_review))
         .route("/admin/waf", get(waf_page).post(waf_update))
         // 그룹/권한 (D-048) + 자동 등업 (D-058)
         .route("/admin/roles", get(roles_page).post(role_create))

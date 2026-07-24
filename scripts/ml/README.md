@@ -55,13 +55,20 @@ EMBED_BASE_URL=http://localhost:11434/v1 EMBED_MODEL=nomic-embed-text \
 Phase 0(D-136)가 `moderation_events`에 라벨을 축적한다. 충분히 쌓이면 더미 대신 이걸 CSV로 뽑아 학습한다:
 
 ```sql
--- 스팸(정답=1): 관리자 삭제·신고 스팸확정·LLM 플래그
+-- 스팸(정답=1): 사람이 실제 조치했거나(확실) 관리자가 검토로 확정한 AI 플래그
 SELECT 'spam' AS label, title || ' ' || body AS text
-  FROM moderation_events WHERE action IN ('admin_delete','report_spam','ml_spam','llm_spam')
+  FROM moderation_events
+  WHERE action IN ('admin_delete','report_spam')   -- 사람 조치 = 확실한 정답
+     OR review = 'confirmed'                         -- AI 플래그를 관리자가 "스팸 맞음"으로 확정
 UNION ALL
--- 정상(정답=0): 기각된 신고 대상 등 (author_delete는 라벨 아님 — 제외)
-SELECT 'ham' AS label, title || ' ' || body FROM moderation_events WHERE action = 'report_dismiss';
+-- 정상(정답=0): 기각된 신고 + "오탐"으로 검토된 AI 플래그
+SELECT 'ham' AS label, title || ' ' || body
+  FROM moderation_events
+  WHERE action = 'report_dismiss' OR review = 'rejected';
 ```
+
+> ⚠️ 미검토 AI 플래그(`ml_spam`/`llm_spam` with `review='pending'`)는 **라벨로 쓰지 않는다** — 모델 자신의
+> 추측을 정답 삼으면 순환학습이 된다. 관리자 ▸ 판정 기록에서 검토를 거친 것(`confirmed`/`rejected`)만 정답이다.
 
 이 결과를 `data/spam_dummy.csv` 형식(`label,text`)으로 저장 후 `train_spam.py`를 재실행하면 된다.
 

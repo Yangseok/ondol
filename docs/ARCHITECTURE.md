@@ -194,7 +194,8 @@ e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-0
 - `password_resets` (token PK, user_id, expires_at, used)
 - `pages` (slug UNIQUE, title, content HTML) — 자유 페이지
 - `scraps` (user+post UNIQUE), `reports` (post_id/comment_id 택1, resolved, resolution: pending|spam|dismissed — D-136)
-- `moderation_events` (조정 아카이브, ML 라벨 보존 — D-136): target_kind/target_id(FK 없음)·action·본문 스냅샷
+- `moderation_events` (조정 아카이브 + AI 판정 기록, ML 라벨 — D-136): target_kind/target_id(FK 없음)·action·본문
+  스냅샷·review(pending|confirmed|rejected). 관리자 검토 화면 `/admin/moderation`에서 confirmed/rejected가 재학습 정답
 - `messages` (sender, receiver, is_read) — 쪽지
 - `visitor_log` (visit_date+visitor_key UNIQUE) — 방문자 통계 (D-021)
 - `email_tokens` (token PK) — 가입 이메일 인증 (D-022)

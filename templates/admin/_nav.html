@@ -30,6 +30,7 @@
       {% if su or "members" in user.caps %}<a href="/admin/promotions">{{ t(key="adm.promotions", lang=lang) }}</a>{% endif %}
       {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">{{ t(key="adm.inquiries", lang=lang) }}</a>{% endif %}
       {% if su or "reports" in user.caps %}<a href="/admin/reports">{{ t(key="adm.reports", lang=lang) }}</a>{% endif %}
+      {% if su or "reports" in user.caps %}<a href="/admin/moderation">{{ t(key="adm.moderation", lang=lang) }}</a>{% endif %}
     </span>
   </span>
   {% endif %}
