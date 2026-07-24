@@ -1902,7 +1902,8 @@
     목록(미검토 우선, 페이지네이션). "스팸 맞음/오탐" 버튼 → `moderation_events.review`('pending'|'confirmed'
     |'rejected', 마이그레이션 0013)에 기록 = **재학습 정답 라벨**. 미검토 AI 플래그는 라벨로 안 씀(순환학습 방지);
     재학습 SQL은 `review IN ('confirmed','rejected')` + 사람 조치만 사용(scripts/ml/README.md). caps::Reports.
-  - **미착수**: 댓글 판정(현재 글만), 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 표 계열 라이브 배선.
+  - **댓글 판정 완료**: 댓글 작성도 글과 동일하게 `classify_and_record` best-effort 트리거(스팸 주요 통로).
+  - **미착수**: 임베딩 실학습(embedder 필요), GBDT, 자동태깅(F), 표 계열 라이브 배선.
     상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
 - **검증**: `cargo check --workspace`·clippy 클린. 단위 테스트 — `moderation` 4, `classify` 12(FNV-1a 골든 파리티 포함),
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:

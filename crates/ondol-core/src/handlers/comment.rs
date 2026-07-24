@@ -112,13 +112,31 @@ pub async fn create(
         content: form.content.clone(),
     };
     match service.create(request).await? {
-        Ok(_) => {
+        Ok(comment_id) => {
             mark_write(&session).await?;
             // 자동 등업 평가 (D-058) — 회원 댓글로 포인트/댓글수가 올랐으니 점검. best-effort.
             if let Some(u) = &user {
                 if let Err(e) = crate::application::promote_member::evaluate(&state, u.id).await {
                     tracing::warn!("[promotion] 평가 실패(user {}): {}", u.id, e.message);
                 }
+            }
+            // AI 스팸 판정 (D-136) — 글과 동일. 'classify_method' 설정 시에만, 기록만/차단 없음. best-effort.
+            {
+                let st = state.clone();
+                let author_id = user.as_ref().map(|u| u.id);
+                let guest_name = if user.is_none() {
+                    form.guest_name.trim().to_string()
+                } else {
+                    String::new()
+                };
+                let (board_id, content) = (board.id, form.content.clone());
+                tokio::spawn(async move {
+                    crate::moderation::classify_and_record(
+                        &st, "comment", comment_id, Some(board_id), author_id, &guest_name, "",
+                        &content,
+                    )
+                    .await;
+                });
             }
             Ok(Redirect::to(&format!("/post/{}#comments", post_id)))
         }
