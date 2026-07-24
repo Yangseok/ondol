@@ -37,6 +37,7 @@ pub mod observability;
 pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
+pub mod moderation;
 pub mod payments;
 pub mod permissions;
 pub mod points;

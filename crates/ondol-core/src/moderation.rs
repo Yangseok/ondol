@@ -1,0 +1,111 @@
+//! 조정(moderation) 이벤트 아카이브 — ML 분류·탐지 Phase 0 라벨 보존 (D-136).
+//!
+//! 글/댓글은 하드 삭제되므로, 삭제 직전 본문 스냅샷과 "누가·왜 지웠는지"를
+//! [`entities::moderation_events`]에 남긴다. 이 기록이 나중에 스팸/악성 분류기의 학습 라벨이 된다.
+//!
+//! - **순수 규칙**(아래 함수들)은 DB 무의존 → 단위 테스트 대상 (D-035/D-103).
+//! - **아카이브 쓰기**는 best-effort: 실패해도 삭제 흐름을 막지 않고 로그만 남긴다 (D-102).
+use crate::entities::moderation_events;
+use sea_orm::{ActiveValue::NotSet, DatabaseConnection, EntityTrait, Set};
+
+// ----- 순수 규칙 (DB 무의존, TDD 대상) -----
+
+/// 삭제 조치의 종류를 판정한다. 작성자 본인 삭제는 라벨 가치가 낮고(그냥 자기 글 회수),
+/// 관리자/부관리자 삭제는 "악성 판정"이라는 강한 라벨이다.
+pub fn delete_action(actor_is_author: bool) -> &'static str {
+    if actor_is_author {
+        "author_delete"
+    } else {
+        "admin_delete"
+    }
+}
+
+/// 신고 처리 결과를 라벨 문자열로. 스팸 확정만 부정 라벨, 기각은 오신고(정상 쪽 신호).
+pub fn report_resolution_action(is_spam: bool) -> &'static str {
+    if is_spam {
+        "report_spam"
+    } else {
+        "report_dismiss"
+    }
+}
+
+/// 이 action이 "악성" 부정 라벨인지. 학습 데이터 추출 시 정답(spam=1) 판정에 쓴다.
+pub fn is_negative_label(action: &str) -> bool {
+    matches!(action, "admin_delete" | "report_spam")
+}
+
+/// reports.resolution 컬럼 값. 미처리는 'pending'.
+pub fn resolution_value(is_spam: bool) -> &'static str {
+    if is_spam {
+        "spam"
+    } else {
+        "dismissed"
+    }
+}
+
+// ----- 아카이브 쓰기 (best-effort) -----
+
+/// 조정 이벤트 하나를 기록한다. 실패는 로그만 남기고 삼킨다(삭제 흐름을 막지 않음).
+#[allow(clippy::too_many_arguments)]
+pub async fn record(
+    db: &DatabaseConnection,
+    target_kind: &str,
+    target_id: i64,
+    action: &str,
+    actor_id: Option<i64>,
+    board_id: Option<i64>,
+    author_id: Option<i64>,
+    guest_name: &str,
+    title: &str,
+    body: &str,
+    reason: &str,
+) {
+    let am = moderation_events::ActiveModel {
+        id: NotSet,
+        target_kind: Set(target_kind.to_string()),
+        target_id: Set(target_id),
+        action: Set(action.to_string()),
+        actor_id: Set(actor_id),
+        board_id: Set(board_id),
+        author_id: Set(author_id),
+        guest_name: Set(guest_name.to_string()),
+        title: Set(title.to_string()),
+        body: Set(body.to_string()),
+        reason: Set(reason.to_string()),
+        created_at: NotSet, // DB default now()
+    };
+    if let Err(e) = moderation_events::Entity::insert(am).exec(db).await {
+        tracing::warn!(target: "moderation", "조정 이벤트 기록 실패({target_kind}#{target_id}, {action}): {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_delete_is_negative_label() {
+        assert_eq!(delete_action(false), "admin_delete");
+        assert!(is_negative_label(delete_action(false)));
+    }
+
+    #[test]
+    fn author_self_delete_is_not_a_spam_label() {
+        assert_eq!(delete_action(true), "author_delete");
+        assert!(!is_negative_label(delete_action(true)));
+    }
+
+    #[test]
+    fn report_spam_is_negative_dismiss_is_not() {
+        assert_eq!(report_resolution_action(true), "report_spam");
+        assert_eq!(report_resolution_action(false), "report_dismiss");
+        assert!(is_negative_label("report_spam"));
+        assert!(!is_negative_label("report_dismiss"));
+    }
+
+    #[test]
+    fn resolution_column_values() {
+        assert_eq!(resolution_value(true), "spam");
+        assert_eq!(resolution_value(false), "dismissed");
+    }
+}

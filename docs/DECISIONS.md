@@ -1850,6 +1850,35 @@
   "CI 빨간불 전에 로컬에서 잡는다"는 요구를 스크립트로 상설화.
 - **검증**: 로컬 `TEST_DATABASE_URL=… cargo llvm-cov -p ondol-core --locked --fail-under-lines 70` → 73.91% 통과(exit 0), 디스크 문제 없음.
 
+## D-136: ML 분류·탐지 — Phase 0 라벨 보존 (조정 이벤트 아카이브 + 신고 처리 라벨)
+
+- **날짜**: 2026-07-24
+- **배경**: "이 CMS 데이터를 ML로 학습해 분류·탐지"(스팸·악성글·사전차단·어뷰저·이상주문·자동태깅 6종)를 착수.
+  전체 설계는 `docs/ML-CONTENT-CLASSIFICATION.md`(계획서). 실측 결과 **글/댓글은 하드 삭제**
+  (`admin/content.rs`·`post/write.rs`·`comment.rs`)라 관리자가 지운 스팸 = **최고 품질 라벨이 매일 증발** 중이었다.
+  반면 어뷰저(`users.is_blocked/is_dormant/deleted_at`)·이상주문(`orders.status`)·카테고리 라벨은 이미 보존됨.
+  → 즉시 필요한 건 콘텐츠 조정 계열(A·B·C)의 **라벨 보존**뿐.
+- **결정·구현 (Phase 0, ML 코드 없음)**:
+  - **(1) `moderation_events` 아카이브 테이블**(마이그레이션 `0012`): 삭제 직전 본문 스냅샷 + `action`
+    ('admin_delete'|'author_delete'|'report_spam'|'report_dismiss') + actor/board/author 맥락 보존.
+    원본이 삭제되므로 `target_id`에 **FK를 걸지 않는다**(보존이 목적).
+  - **(2) 3개 삭제 경로에 스냅샷 연결**: 관리자 일괄삭제·게시판관리자 댓글삭제·게스트 본인삭제.
+    작성자 본인 삭제는 `author_delete`(스팸 라벨 아님)로 구분 — "삭제=스팸"이 아니라 **누가 지웠나**가 라벨.
+  - **(3) `reports.resolution` 컬럼**: 기존 `resolved`(bool, 처리 여부만)를 보강해 'spam'|'dismissed'|'pending'.
+    신고 처리 UI를 **"스팸 확정/기각" 2버튼**으로 분리 → 약한 라벨을 강한 라벨로 승격. 스팸 확정 시 대상
+    본문을 조정 이벤트로 스냅샷(관리자가 신고 인정 후 글을 안 지울 수도 있어 확정 시점에 라벨 고정).
+  - **(4) `moderation.rs` 모듈**: 순수 규칙(`delete_action`·`is_negative_label`·`resolution_value` 등)은
+    DB 무의존 단위 테스트(D-035/D-103). 아카이브 쓰기는 best-effort — 실패해도 삭제 흐름 불차단(D-102).
+  - **로컬/API 호환(사용자 요구)**: 별도 작업 불필요 — 후속 Phase의 판정/임베딩은 **D-071 프리셋·용도 시스템**
+    재사용. `ai_assignments`에 용도만 추가(`embedder`는 이미 존재), 관리자 "AI 모델 관리"에서 로컬(ollama)/API
+    프리셋 선택. 새 관리자 UI 불필요.
+- **이유**: ML의 병목은 모델이 아니라 라벨. 라벨이 하드 삭제로 증발하는 한 어떤 모델도 학습 못 한다.
+  Phase 0은 ML 무의존·저위험이면서 이후 모든 Phase(임베딩 분류기·표형 이상탐지)의 재료를 축적한다.
+- **후속(미착수)**: Phase 1 `TextClassifier`/`RiskScorer` 트레이트(+`Disabled` 기본, 뼈대 성격 D-026) →
+  Phase 2 LLM 제로샷 "기록만" → Phase 3 임베딩+경량분류기(텍스트)·GBDT(표형). 학습은 Python(`scripts/ml/`),
+  추론은 Rust(계수 로드 순수함수). 상세 `docs/ML-CONTENT-CLASSIFICATION.md`.
+- **검증**: `cargo check -p ondol-core` 통과. `moderation` 단위 테스트(라벨 판정 규칙) + clippy 게이트.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

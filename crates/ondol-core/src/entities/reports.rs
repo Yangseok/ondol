@@ -12,6 +12,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub reason: String,
     pub resolved: bool,
+    /// 처리 결과 라벨(D-136): 'pending' | 'spam' | 'dismissed'. resolved=true일 때 유의미.
+    pub resolution: String,
     pub created_at: DateTimeWithTimeZone,
 }
 

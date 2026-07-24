@@ -448,6 +448,21 @@ pub async fn guest_delete(
     for f in &files {
         let _ = state.files.delete(&f.stored_name).await;
     }
+    // ML 라벨 보존(D-136): 게스트 본인 삭제 = author_delete(스팸 라벨 아님, 맥락만 보존).
+    crate::moderation::record(
+        &state.db,
+        "post",
+        post.id,
+        crate::moderation::delete_action(true),
+        None,
+        Some(post.board_id),
+        post.user_id,
+        &post.guest_name,
+        &post.title,
+        &post.content,
+        "",
+    )
+    .await;
     posts::Entity::delete_by_id(post.id).exec(&state.db).await?;
     let _ = session.id(); // 세션 유지
     Ok(Redirect::to(&match board {

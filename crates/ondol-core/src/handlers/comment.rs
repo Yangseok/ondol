@@ -145,6 +145,22 @@ pub async fn delete(
         return Ok(Redirect::to("/"));
     };
     if comment.user_id == Some(u.id) || is_board_admin(&user, &board) {
+        // ML 라벨 보존(D-136): 삭제 직전 스냅샷. 본인 삭제는 author_delete, 관리자 삭제는 admin_delete.
+        let is_author = comment.user_id == Some(u.id);
+        crate::moderation::record(
+            &state.db,
+            "comment",
+            comment.id,
+            crate::moderation::delete_action(is_author),
+            Some(u.id),
+            Some(board.id),
+            comment.user_id,
+            &comment.guest_name,
+            "",
+            &comment.content,
+            "",
+        )
+        .await;
         // 하위 답글은 FK ON DELETE CASCADE로 함께 삭제된다
         comments::Entity::delete_by_id(id).exec(&state.db).await?;
         if let Some(author_id) = comment.user_id {

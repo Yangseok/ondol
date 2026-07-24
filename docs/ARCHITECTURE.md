@@ -95,6 +95,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
   points.rs        포인트 적립/차감 단일 경로 (D-012)
+  moderation.rs    조정 이벤트 아카이브 — ML 라벨 보존 (D-136, Phase 0). 삭제/신고 처리 시 본문
+                   스냅샷 + action 기록(순수 규칙 단위 테스트, 쓰기는 best-effort). moderation_events 테이블
   pwhash.rs        비밀번호 bcrypt 해시/검증을 spawn_blocking으로 격리 (D-062)
   media.rs         업로드 이미지 서버측 정규화 백스톱 (D-099) — shrink_to_jpeg(긴 변 2048·JPEG q82,
                    EXIF 방향 보정). write.rs·upload.rs 두 저장 지점이 spawn_blocking으로 호출.
@@ -189,7 +191,8 @@ e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-0
 - `post_votes` (post+user UNIQUE, value ±1) — 추천/비추천 (D-020)
 - `password_resets` (token PK, user_id, expires_at, used)
 - `pages` (slug UNIQUE, title, content HTML) — 자유 페이지
-- `scraps` (user+post UNIQUE), `reports` (post_id/comment_id 택1, resolved)
+- `scraps` (user+post UNIQUE), `reports` (post_id/comment_id 택1, resolved, resolution: pending|spam|dismissed — D-136)
+- `moderation_events` (조정 아카이브, ML 라벨 보존 — D-136): target_kind/target_id(FK 없음)·action·본문 스냅샷
 - `messages` (sender, receiver, is_read) — 쪽지
 - `visitor_log` (visit_date+visitor_key UNIQUE) — 방문자 통계 (D-021)
 - `email_tokens` (token PK) — 가입 이메일 인증 (D-022)

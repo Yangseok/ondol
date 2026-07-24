@@ -9,6 +9,7 @@ pub mod faqs;
 pub mod inquiries;
 pub mod menus;
 pub mod messages;
+pub mod moderation_events;
 pub mod notifications;
 pub mod pages;
 pub mod password_resets;
