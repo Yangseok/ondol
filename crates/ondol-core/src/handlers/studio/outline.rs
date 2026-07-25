@@ -71,6 +71,7 @@ pub async fn outline(
         "gen" => Some("st.banner.err_gen"),
         "parse" => Some("st.banner.err_parse"),
         "busy" => Some("st.banner.err_busy"),
+        "has_content" => Some("st.banner.has_content"),
         "crit_empty" => Some("st.banner.crit_empty"),
         "media_type" => Some("st.banner.media_type"),
         "media_size" => Some("st.banner.media_size"),
@@ -151,6 +152,22 @@ pub async fn outline(
     ctx.insert("err_msg", &err_msg);
     ctx.insert("err_kind", &q.err);
     ctx.insert("gen_state", &gen_state);
+    // 목차 재생성이 지울 집필 분량 — 0보다 크면 확인 체크박스를 노출한다 (D-138)
+    let (written_sections,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM book_nodes
+         WHERE project_id=$1 AND kind='section' AND COALESCE(char_count,0) > 0",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    ctx.insert("written_sections", &written_sections);
+    if written_sections > 0 {
+        // 보간은 Rust 에서 — Tera `replace` 는 문자열 인자만 받는다 (D-093 보간 규약)
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        let msg = crate::i18n::translate(&ui, "st.gen_outline_confirm")
+            .replace("{n}", &written_sections.to_string());
+        ctx.insert("gen_confirm_msg", &msg);
+    }
     ctx.insert("gen_error", &gen_error);
     ctx.insert("started", &q.started);
     ctx.insert("studio_screen", "outline");
@@ -305,6 +322,17 @@ pub struct OutlineGenForm {
     /// 절당 목표 글자수(기본 2000)
     #[serde(default, deserialize_with = "empty_string_as_none")]
     pub chars_per: Option<i64>,
+    /// 집필된 본문이 있어도 재생성(=전부 삭제)을 강행한다는 명시적 확인 (D-138).
+    /// 체크박스 미전송이면 false — 기본은 **보호**다.
+    #[serde(default, deserialize_with = "checkbox_on")]
+    pub confirm: bool,
+}
+
+/// HTML 체크박스("on"/미전송)를 bool 로. 폼은 체크 안 하면 필드 자체를 보내지 않는다.
+fn checkbox_on<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    use serde::Deserialize;
+    let v = Option::<String>::deserialize(d)?;
+    Ok(matches!(v.as_deref(), Some("on" | "1" | "true")))
 }
 
 pub async fn outline_generate(
@@ -321,6 +349,28 @@ pub async fn outline_generate(
     };
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio"));
+    }
+
+    // 진행 중 보호 (D-138) — 워커가 `DELETE FROM book_nodes` 후 새 목차를 넣으므로,
+    // 이 핸들러는 clear/delete/move/reset 과 같은 계열의 **파괴적 조작**이다.
+    // 그런데 유일하게 busy 가드가 없어, 집필 중에 눌리면 워커가 처리하던 노드가 사라졌다.
+    if project_busy(&state, id).await? {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+    }
+
+    // 집필된 본문 보호 (D-138) — 목차 재생성은 기존 노드를 전부 지운다(리비전도 CASCADE 로 함께).
+    // 이미 쓴 원고가 있으면 명시적 확인(`confirm=1`) 없이는 진행하지 않는다.
+    // 200절짜리 책이 클릭 한 번에 복구 불가로 사라지던 경로다.
+    let (written,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM book_nodes
+         WHERE project_id=$1 AND kind='section' AND COALESCE(char_count,0) > 0",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+    if written > 0 && !form.confirm {
+        tracing::warn!(project = id, written, "목차 재생성 보류 — 집필된 절이 있어 확인 필요");
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=has_content&n={written}")));
     }
     // 프리셋 미배정은 지금 바로 안내(잡을 넣어봐야 실패만 쌓인다).
     if studio_preset_opt(&state, "planner").await.is_none() {

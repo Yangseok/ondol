@@ -41,6 +41,13 @@
       <div><label class="f">{{ t(key="st.sections_per", lang=lang) }} <small>{{ t(key="st.auto_hint", lang=lang) }}</small></label><input type="number" name="sections_per" min="1" max="30" placeholder="{{ t(key="st.auto_ph", lang=lang) }}"></div>
       <div><label class="f">{{ t(key="st.chars_per", lang=lang) }}</label><input type="number" name="chars_per" min="300" step="100" value="2000"></div>
     </div>
+    {# 집필된 본문이 있으면 재생성이 원고를 전부 지운다 — 명시적 확인을 요구한다 (D-138) #}
+    {% if written_sections and written_sections > 0 %}
+    <label class="f" style="display:flex;gap:6px;align-items:center;margin:8px 0;color:#b91c1c">
+      <input type="checkbox" name="confirm" value="on">
+      {{ gen_confirm_msg }}
+    </label>
+    {% endif %}
     <button type="submit" class="btn btn-primary"{% if gen_state == "pending" or gen_state == "running" %} disabled{% endif %}>{{ t(key="st.gen_outline", lang=lang) }}{% if nodes | length > 0 %}{{ t(key="st.again_paren", lang=lang) }}{% endif %}</button>
     <span class="desc" style="font-size:12px">{{ t(key="st.gen_outline_hint", lang=lang) }}</span>
   </form>

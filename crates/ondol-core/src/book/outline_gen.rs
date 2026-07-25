@@ -246,10 +246,13 @@ pub async fn generate_outline(
     // 절당 목표 글자수는 사용자가 지정한 chars_per를 그대로 사용.
     let per = chars_per;
 
-    // 기존 목차 교체
+    // 기존 목차 교체 — DELETE 부터 INSERT 까지 한 트랜잭션 (D-138).
+    // 예전에는 개별 문장이라, 삭제 후 삽입 도중 실패하면 **목차가 빈 채로 남았다**
+    // (리비전도 CASCADE 로 함께 사라져 복구 불가). 이제 중간 실패 시 통째로 롤백된다.
+    let mut tx = state.pool.begin().await?;
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1")
         .bind(project_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     // 권 구분자(D-108): 지정 권 수만큼 장을 균등 분할해 시작 지점에 꽂는다.
     // 제목은 산출물 언어(D-094)로 "{n}권"류 기본값 — 이후 목차에서 자유 수정.
@@ -268,7 +271,7 @@ pub async fn generate_outline(
             .bind(project_id)
             .bind(oi)
             .bind(ptitle)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
             oi += 1;
         }
@@ -279,7 +282,7 @@ pub async fn generate_outline(
         .bind(project_id)
         .bind(oi)
         .bind(ch.title.trim())
-        .fetch_one(&state.pool)
+        .fetch_one(&mut *tx)
         .await?;
         oi += 1;
         for se in ch.sections {
@@ -293,15 +296,16 @@ pub async fn generate_outline(
             .bind(se.title.trim())
             .bind(se.brief.trim())
             .bind(per)
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
             oi += 1;
         }
     }
     sqlx::query("UPDATE book_projects SET status='outlined' WHERE id=$1 AND status='planning'")
         .bind(project_id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(())
 }
 

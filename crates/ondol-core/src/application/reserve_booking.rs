@@ -440,22 +440,67 @@ pub async fn book_qty(
         StockOutcome::Decremented(_) => {}
     }
     let no = dom::booking_no(Utc::now(), &uuid::Uuid::new_v4().simple().to_string());
-    let inserted = sqlx::query(
-        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, price) VALUES ($1, NULL, $2, $3, $4, $5)",
-    )
-    .bind(slot.id)
-    .bind(qty)
-    .bind(user_id)
-    .bind(&no)
-    .bind(slot.price)
-    .execute(&state.pool)
-    .await;
-    if let Err(e) = inserted {
-        // 원장 기록 실패 → 차감분 복원(보상) 후 오류 전파 — 재고가 증발하면 안 된다
-        if let Err(re) = state.reserve.restore_stock(slot.id, qty, capacity).await {
-            tracing::error!("[reserve] 기록 실패 후 재고 복원도 실패(slot {}): {re} — 대사 워커가 보정", slot.id);
+
+    // 원장 기록 — **PG가 최종 방어선** (D-138).
+    //
+    // 위 카운터(`decr_stock`)는 빠른 거절용이고, 배포에 따라 진실이 갈린다:
+    // `REDIS_URL` 미설정(기본)이면 인스턴스마다 InMemory 카운터라 다중 인스턴스에서 N배 초과 판매가 된다.
+    // 지정석형은 `uq_bookings_seat` 부분 유니크가 막지만 그 인덱스는 `seat_no IS NOT NULL` 조건이라
+    // **정원형은 DB 방어선이 아예 없었다**. 숙박형(`book_stay`)이 쓰는 것과 같은 slot 단위
+    // advisory xact lock 으로 확인과 기록을 원자화해, 카운터 구현과 무관하게 정원을 지킨다.
+    let insert_result = async {
+        let mut tx = state.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(4113, $1)")
+            .bind(slot.id as i32)
+            .execute(&mut *tx)
+            .await?;
+        let (sold,): (i64,) = sqlx::query_as(
+            "SELECT COALESCE(SUM(qty), 0)::BIGINT FROM bookings
+             WHERE slot_id = $1 AND status = 'confirmed'",
+        )
+        .bind(slot.id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if sold + qty > capacity {
+            return Ok(false); // tx drop = rollback (락 해제)
         }
-        return Err(e.into());
+        sqlx::query(
+            "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, price) VALUES ($1, NULL, $2, $3, $4, $5)",
+        )
+        .bind(slot.id)
+        .bind(qty)
+        .bind(user_id)
+        .bind(&no)
+        .bind(slot.price)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok::<bool, sqlx::Error>(true)
+    }
+    .await;
+
+    match insert_result {
+        Ok(true) => {}
+        Ok(false) => {
+            // 카운터는 통과했지만 원장이 정원 초과라고 판정 — 카운터가 앞서간 것이므로 되돌린다
+            tracing::warn!(
+                slot = slot.id,
+                qty,
+                capacity,
+                "정원형 예매 거절 — 카운터는 통과했으나 원장 기준 초과(카운터 드리프트)"
+            );
+            if let Err(re) = state.reserve.restore_stock(slot.id, qty, capacity).await {
+                tracing::error!("[reserve] 초과 거절 후 재고 복원 실패(slot {}): {re} — 대사 워커가 보정", slot.id);
+            }
+            return Ok(Err(QtyError::SoldOut));
+        }
+        Err(e) => {
+            // 원장 기록 실패 → 차감분 복원(보상) 후 오류 전파 — 재고가 증발하면 안 된다
+            if let Err(re) = state.reserve.restore_stock(slot.id, qty, capacity).await {
+                tracing::error!("[reserve] 기록 실패 후 재고 복원도 실패(slot {}): {re} — 대사 워커가 보정", slot.id);
+            }
+            return Err(e.into());
+        }
     }
     notify(state, user_id, &format!("nt.rsv_confirmed\u{1f}{}", slot.title)).await;
     Ok(Ok(no))

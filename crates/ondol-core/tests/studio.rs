@@ -2154,3 +2154,60 @@ async fn studio_publish_respects_board_write_level() {
     .unwrap();
     assert_eq!(posts, 0, "글이 생성되면 안 된다");
 }
+
+/// D-138 회귀: 목차 재생성이 집필된 본문을 말없이 파괴하지 않는다.
+///
+/// `outline_generate`는 워커가 `DELETE FROM book_nodes` 후 새 목차를 넣는 파괴적 조작인데,
+/// clear/delete/move/reset 6곳과 달리 **혼자 busy 가드가 없었고** 확인 절차도 없었다.
+/// 리비전도 CASCADE 로 함께 사라져 200절짜리 책이 클릭 한 번에 복구 불가로 소실됐다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn outline_regenerate_requires_confirm_when_content_exists() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "본문보호책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+
+    // 집필된 절이 있는 상태를 만든다
+    ondol_core::sqlx::query(
+        "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, content, char_count, status)
+         VALUES ($1, NULL, 0, 1, 'section', '1절', '이미 쓴 원고', 1200, 'done')",
+    )
+    .bind(pid)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    // 확인 없이 재생성 시도 → 거부되고 본문이 남아 있어야 한다
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/outline/generate"),
+            &format!("/studio/{pid}/outline"),
+            &[("chapters", "3")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("err=has_content"), "확인 없이는 거부: {}", location(&res));
+
+    let (kept,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND COALESCE(char_count,0) > 0",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1, "집필된 절이 보존돼야 한다");
+
+    // 잡도 적재되지 않았어야 한다(워커가 나중에 지우면 같은 사고)
+    let (jobs,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND kind='outline'",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(jobs, 0, "거부됐으면 생성 잡도 없어야 한다");
+}

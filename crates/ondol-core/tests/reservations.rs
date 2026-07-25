@@ -374,3 +374,50 @@ async fn grade_prices_snapshot_and_api_exposure() {
     assert_eq!(prices, vec![("A-01".to_string(), 2000), ("B-01".to_string(), 1000)],
         "등급가 스냅샷 + 미등록 등급 기본가 폴백");
 }
+
+/// D-138 회귀: 정원형에 **DB 최종 방어선**이 있는가.
+///
+/// 예전에는 정원을 카운터(Redis 또는 인스턴스별 InMemory)만으로 지켰다. `uq_bookings_seat`은
+/// `seat_no IS NOT NULL` 부분 유니크라 정원형은 커버하지 않는다. 그래서 REDIS_URL 미설정(기본)
+/// + 다중 인스턴스면 인스턴스마다 카운터가 따로 놀아 N배 초과 판매가 가능했다.
+///
+/// 다른 인스턴스가 판 것처럼 원장에만 예매를 넣어 **카운터와 원장을 어긋나게** 만든 뒤,
+/// 카운터가 "여유 있다"고 판단해도 원장이 거절하는지 확인한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capacity_ledger_blocks_oversell_when_counter_drifts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slot = create_slot(&app, &admin, false, false).await; // 정원 5
+
+    let buyer = app.register().await;
+    let other = app.register().await;
+    let other_id = app.user_id(&other.username).await;
+
+    // 카운터를 거치지 않고 원장에만 5매 기록 = "다른 인스턴스가 이미 다 팔았다"
+    ondol_core::sqlx::query(
+        "INSERT INTO bookings (slot_id, seat_no, qty, user_id, booking_no, status)
+         VALUES ($1, NULL, 5, $2, $3, 'confirmed')",
+    )
+    .bind(slot)
+    .bind(other_id)
+    .bind(format!("DRIFT{}", common::uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    // 이 인스턴스의 카운터는 아직 5장 남았다고 믿는다 → 원장이 막아야 한다
+    let res = app
+        .post_form(&buyer.client, &format!("/reserve/{slot}/book"), "/profile", &[("qty", "1")])
+        .await;
+    let loc = res.headers()["location"].to_str().unwrap().to_string();
+    assert!(loc.contains("err=rsv.err_soldout"), "원장 기준 초과는 거절돼야 한다: {loc}");
+
+    let (sold,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COALESCE(SUM(qty),0)::BIGINT FROM bookings WHERE slot_id = $1 AND status='confirmed'",
+    )
+    .bind(slot)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(sold, 5, "정원을 넘겨 팔리면 안 된다");
+}
