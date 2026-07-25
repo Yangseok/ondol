@@ -56,20 +56,34 @@ pub async fn list(
     let privileged = is_board_admin(&user, &board);
     let searching = !q.is_empty();
 
-    let total: i64 = sqlx::query_scalar(
+    // 검색 절은 **검색할 때만** SQL 에 넣는다 (D-138).
+    //
+    // 예전에는 검색어가 없어도 `%{q}%` = `'%%'` 를 그대로 넣어
+    // `(title ILIKE '%%' OR content ILIKE '%%')` 가 WHERE 에 남았다. 결과에는 영향이 없지만
+    // 조건이 참인지 보려면 **모든 글의 본문을 TOAST 에서 꺼내야** 하고, COUNT 와 목록에서 두 번 반복됐다.
+    // 조건절을 문자열로 조립하고 파라미터도 그때만 바인딩해 플래너가 아예 보지 못하게 한다.
+    let search_clause = if searching {
+        "AND (p.title ILIKE $5 OR p.content ILIKE $5)"
+    } else {
+        ""
+    };
+    let total_sql = format!(
         r#"SELECT COUNT(*) FROM posts p
-           WHERE p.board_id = $1 AND (p.title ILIKE $2 OR p.content ILIKE $2)
-             AND ($3 = '' OR p.category = $3)
+           WHERE p.board_id = $1
+             AND ($2 = '' OR p.category = $2)
              AND NOT p.is_notice AND NOT p.is_draft
-             AND (NOT $4 OR $5 OR NOT p.is_secret)"#,
-    )
-    .bind(board.id)
-    .bind(&like)
-    .bind(&cat)
-    .bind(searching)
-    .bind(privileged)
-    .fetch_one(&state.pool)
-    .await?;
+             AND (NOT $3 OR $4 OR NOT p.is_secret)
+             {search_clause}"#
+    );
+    let mut total_q = sqlx::query_scalar::<_, i64>(&total_sql)
+        .bind(board.id)
+        .bind(&cat)
+        .bind(searching)
+        .bind(privileged);
+    if searching {
+        total_q = total_q.bind(&like);
+    }
+    let total: i64 = total_q.fetch_one(&state.pool).await?;
     let total_pages = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
     let page = page.min(total_pages);
 
@@ -83,23 +97,33 @@ pub async fn list(
     .fetch_all(&state.pool)
     .await?;
 
-    let posts = sqlx::query_as::<_, PostRow>(&format!(
+    // 목록도 같은 규칙 — 검색어가 있을 때만 ILIKE 절과 파라미터를 붙인다 (D-138).
+    let list_search = if searching {
+        "AND (p.title ILIKE $7 OR p.content ILIKE $7)"
+    } else {
+        ""
+    };
+    let list_sql = format!(
         r#"{LIST_SELECT}
-           WHERE p.board_id = $1 AND (p.title ILIKE $2 OR p.content ILIKE $2)
-             AND ($3 = '' OR p.category = $3)
+           WHERE p.board_id = $1
+             AND ($2 = '' OR p.category = $2)
              AND NOT p.is_notice AND NOT p.is_draft
-             AND (NOT $6 OR $7 OR NOT p.is_secret)
-           ORDER BY COALESCE(p.reply_root, p.id) DESC, p.id ASC LIMIT $4 OFFSET $5"#
-    ).replace(" (손님)", &gs))
-    .bind(board.id)
-    .bind(&like)
-    .bind(&cat)
-    .bind(PER_PAGE)
-    .bind((page - 1) * PER_PAGE)
-    .bind(searching)
-    .bind(privileged)
-    .fetch_all(&state.pool)
-    .await?;
+             AND (NOT $3 OR $4 OR NOT p.is_secret)
+             {list_search}
+           ORDER BY COALESCE(p.reply_root, p.id) DESC, p.id ASC LIMIT $5 OFFSET $6"#
+    )
+    .replace(" (손님)", &gs);
+    let mut list_q = sqlx::query_as::<_, PostRow>(&list_sql)
+        .bind(board.id)
+        .bind(&cat)
+        .bind(searching)
+        .bind(privileged)
+        .bind(PER_PAGE)
+        .bind((page - 1) * PER_PAGE);
+    if searching {
+        list_q = list_q.bind(&like);
+    }
+    let posts = list_q.fetch_all(&state.pool).await?;
 
     let can_write = user.is_some() && level_of(&user) >= board.write_level;
 

@@ -2110,6 +2110,26 @@
   의존하면 안 되고, 나중에 프리셋 로직이 바뀌어도 보호가 유지된다.
 - **검증**: 정원형 카운터 드리프트 회귀 1 + 목차 본문 보호 회귀 1. 워크스페이스 618 통과.
 
+### 수선 13: 인덱스·목록 쿼리 (성능)
+
+- **FK 커버링 인덱스 58개 일괄 추가** (마이그레이션 0017): FK 91개 중 58개에 선행 컬럼 인덱스가 없었다.
+  PostgreSQL 은 참조 **대상**에만 인덱스를 요구하고 참조하는 쪽은 만들지 않으므로,
+  삭제 정합성을 CASCADE 에 의존하는 이 설계(D-005)에서는 직접 만들어야 한다.
+  **회원 1명 삭제 = users 를 참조하는 21개 테이블 순차 스캔**이었고, 탈퇴 유예 워커가 이를 루프로 돈다.
+- **게시판 목록 정렬 인덱스**: 목록은 `ORDER BY COALESCE(reply_root, id) DESC, id ASC` 로 스레드 순서를
+  만드는데 이 **표현식**을 처리할 인덱스가 없어 매 페이지뷰마다 게시판 전체를 정렬했다
+  (기존 `idx_posts_thread(board_id, reply_root, id)`는 형태가 달라 쓰이지 못한다).
+  표현식 + 부분(`NOT is_notice AND NOT is_draft`) 인덱스로 대체 — EXPLAIN 상 Sort 노드가 사라지고
+  `Index Scan using idx_posts_board_thread` 로 바뀐 것을 확인.
+- **목록 쿼리의 빈 검색 제거**: 검색어가 없어도 `%{q}%` = `'%%'` 를 넣어
+  `(title ILIKE '%%' OR content ILIKE '%%')` 가 WHERE 에 남았다. 결과에는 영향이 없지만 조건 평가를 위해
+  **모든 글 본문을 TOAST 에서 꺼내야** 했고 COUNT 와 목록에서 두 번 반복됐다.
+  조건절을 문자열로 조립하고 파라미터도 검색할 때만 바인딩해 플래너가 아예 보지 못하게 한다.
+- **중복·미사용 인덱스 4개 제거**: `idx_file_delete_jobs`(pkey 완전중복), `idx_waf_events_id`(pkey 로
+  양방향 스캔 가능), `idx_shop_cart_owner`(유니크 인덱스의 접두사), `idx_posts_thread`(위 표현식 인덱스로 대체).
+- **CONCURRENTLY 미사용**: 마이그레이션 러너가 트랜잭션 안에서 돌리므로 불가(트랜잭션 내 금지).
+  현재 규모에선 즉시 완료되며, 대용량 운영 데이터에 도입할 때는 점검 창 또는 수동 CONCURRENTLY 를 권한다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
