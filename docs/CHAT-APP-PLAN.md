@@ -114,9 +114,9 @@
 > **백엔드 확인 필요(§9)**: 현재 authorization_code가 **공개 클라이언트(PKCE, 시크릿 없음)** 를 허용하는지. 모바일은 시크릿을 숨길 수 없으므로 PKCE 필수. 미지원이면 백엔드에 PKCE 추가.
 
 ### 실시간 전략
-- **1차: WebSocket**(`/api/v1/chat/ws`, 토큰 인증). 코드에 axum ws + 인메모리 브로드캐스트 패턴이 이미 있음(스튜디오 outline, D-070) → 이를 채팅 룸 브로드캐스트로 재사용.
-- **폴백: 폴링**(30초 `GET /messages?since=`) — 소켓 미연결/백그라운드 시.
-- **주의(D-024/단일서버 전제)**: 인메모리 브로드캐스트는 단일 인스턴스 가정. 다중 인스턴스로 가면 Redis pub/sub 필요(프로젝트에 Redis 있음, D-104) — 확장 시점 결정사항.
+- **1차: WebSocket**(`/api/v1/chat/ws`, 토큰 인증). 코드에 axum ws + 인메모리 `tokio::sync::broadcast` 패턴이 이미 있음(스튜디오 outline `book_progress`, D-070) → 이를 채팅 대화 브로드캐스트로 재사용.
+- **폴백: 폴링**(`GET /chat/conversations/{id}/messages?before=`로 최신 재조회) — 소켓 미연결/백그라운드 시.
+- **다중 인스턴스 확장 = Postgres LISTEN/NOTIFY** (Redis pub/sub 대신 — §5-D 참고). PG는 어차피 필수 의존이고, 실시간을 Redis(선택적 feature, D-104)에 묶으면 Redis가 새 필수 의존이 되어 뼈대 성격(D-026)에 역행하기 때문.
 
 ---
 
@@ -175,7 +175,30 @@ chat_messages
   - `{ "type":"read", "conversation_id": N, "user_id": N, "up_to_message_id": N }`
   - `{ "type":"typing", "conversation_id": N, "user_id": N }`
   - `{ "type":"participant", "conversation_id": N, "action":"joined|left", "user_id": N }`
-- 스튜디오 outline WS 루프(D-070) 구조 재사용. **단일 서버 전제**; 다중 인스턴스는 Redis pub/sub(D-104) 필요 — 확장 시점 결정.
+- 스튜디오 outline WS 루프(D-070) 구조 재사용. 단일 인스턴스는 로컬 `tokio::sync::broadcast`로 충분.
+
+#### 다중 인스턴스 fan-out = Postgres LISTEN/NOTIFY (Redis 아님)
+
+실시간을 Redis에 묶지 않는다. **이유**: PG는 필수 의존이지만 Redis는 선택적(Cargo feature `redis`, 기본 on이나
+`--no-default-features`로 제거 가능 + `REDIS_URL` 미설정 시 InMemory, D-104). 실시간을 Redis에 묶으면 채팅 쓰는
+파생 사이트에서 Redis가 **새 필수 의존**이 되어 뼈대 성격(D-026)에 역행. 반면 PG LISTEN/NOTIFY는 **새 의존 0**
+(`sqlx`의 `postgres` feature에 `PgListener` 포함, 이미 `state.pool`로 상용).
+
+```
+워커/핸들러(A) ──pg_notify('chat_events', payload)──> PostgreSQL
+                                                        │ (LISTEN chat_events)
+                          ┌──> 리스너 태스크(A) ──> 로컬 broadcast ──> WS 루프
+                          └──> 리스너 태스크(B) ──> 로컬 broadcast ──> WS 루프
+```
+- 각 인스턴스가 기동 시 **`PgListener` 태스크 하나**를 띄워 `LISTEN chat_events` → 받은 JSON을 로컬
+  `tokio::sync::broadcast`에 그대로 재발신. **WS 루프 코드는 손대지 않는다.** 발신 측은 `book_progress.send()`
+  하던 자리를 `SELECT pg_notify($1, $2)`로 교체(단일 서버에선 로컬 broadcast 직접 send도 병행 가능).
+- **부하**: 이벤트 초당 수십 건 수준 → PG NOTIFY로 문제없음. PgListener는 풀 밖 전용 커넥션 1개(인스턴스당).
+- **주의 3가지**:
+  1. **NOTIFY 페이로드 ≤ 8000바이트** — 채팅 이벤트는 작아 여유. 큰 본문은 envelope(ids)만 NOTIFY하고 클라가 fetch.
+  2. **전달 보장 없음(fire-and-forget)** — 리스너 재접속 순간 이벤트 유실 가능. 그러나 메시지는 `chat_messages`에
+     영속 → **WS 재연결 시 클라 refetch + 폴링 폴백**으로 흡수(무해). 리스너 태스크는 끊기면 재연결.
+  3. 채널명은 단일(`chat_events`)로 두고 payload의 `conversation_id`로 서버가 대상 참여자만 로컬 전송(팬아웃은 앱 계층).
 
 ### 5-E. 푸시 알림
 - `POST /chat/push_token`으로 EAS 토큰 등록(사용자·기기별 `chat_push_tokens` 테이블).
@@ -295,7 +318,7 @@ chat_messages
 
 ### 남은 확인(구현 착수 시)
 - PKCE 실제 동작 여부(코드 확인 → 필요 시 authorize/token에 code_challenge/verifier 처리 추가)
-- 다중 인스턴스 확장 시 WS 브로드캐스트를 Redis pub/sub(D-104)로 — 단일 서버면 현행 인메모리로 충분
+- 다중 인스턴스 확장 시 WS fan-out = **Postgres LISTEN/NOTIFY**(§5-D). Redis 아님(선택 의존 유지, D-026). 단일 서버면 로컬 broadcast로 충분
 - 스팸 메시지에 D-136 판정 연결 여부(선택)
 
 ---
