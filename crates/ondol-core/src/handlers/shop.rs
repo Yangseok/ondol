@@ -434,6 +434,9 @@ struct CartRow {
     image: String,
     qty: i64,
     subtotal: i64,
+    /// 주문 불가 여부 (D-138) — 판매중지됐거나, 옵션이 생긴 상품을 옵션 없이 담아둔 경우.
+    /// 표시만 담당하고 실제 차단은 주문 트랜잭션(`place_tx`)이 한다.
+    unavailable: bool,
 }
 
 /// 장바구니 행 (옵션 인지: 단가 = 상품가 + 옵션 추가금, 재고 = 옵션 재고 우선)
@@ -444,7 +447,11 @@ async fn cart_rows(state: &AppState, owner: &str) -> Result<Vec<CartRow>> {
                   (p.price + COALESCE(o.extra_price, 0)) AS price,
                   COALESCE(o.stock, p.stock) AS stock,
                   p.image, c.qty,
-                  ((p.price + COALESCE(o.extra_price, 0)) * c.qty) AS subtotal
+                  ((p.price + COALESCE(o.extra_price, 0)) * c.qty) AS subtotal,
+                  (NOT p.is_active
+                   OR (c.option_id IS NULL
+                       AND EXISTS(SELECT 1 FROM shop_product_options x WHERE x.product_id = p.id))
+                  ) AS unavailable
            FROM shop_cart c
            JOIN shop_products p ON p.id = c.product_id
            LEFT JOIN shop_product_options o ON o.id = c.option_id
@@ -477,10 +484,15 @@ pub async fn cart_page(
     ctx.insert("ship_fee", &ship_fee);
     ctx.insert("total", &(subtotal + ship_fee));
     ctx.insert("cart_count", &rows.iter().map(|r| r.qty).sum::<i64>());
-    if params.error.as_deref() == Some("stock") {
+    // 주문 실패 안내 — 재고 부족과 판매중지/옵션 불일치를 구분한다 (D-138)
+    if let Some(key) = match params.error.as_deref() {
+        Some("stock") => Some("shop.err.stock"),
+        Some("unavailable") => Some("shop.err.unavailable"),
+        _ => None,
+    } {
         ctx.insert(
             "error",
-            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "shop.err.stock"),
+            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, key),
         );
     }
     Ok(render(&state, "shop/cart.html", &ctx)?.into_response())
@@ -649,6 +661,8 @@ pub async fn checkout(
         }
         Err(PlaceFailure::EmptyCart) => Ok(Redirect::to("/shop/cart")),
         Err(PlaceFailure::OutOfStock) => Ok(Redirect::to("/shop/cart?error=stock")),
+        // 판매중지 상품·옵션 불일치 (D-138) — 장바구니로 돌려보내 안내
+        Err(PlaceFailure::Unavailable) => Ok(Redirect::to("/shop/cart?error=unavailable")),
     }
 }
 

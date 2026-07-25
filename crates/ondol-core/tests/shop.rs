@@ -242,3 +242,102 @@ async fn out_of_stock_checkout_is_rejected() {
     assert!(location(&res).contains("error=stock"), "재고 부족 시 안내");
     assert_eq!(stock_of(&app, pid).await, 1, "재고는 그대로(롤백)");
 }
+
+// ── D-138 회귀: 주문 불가 품목 차단 ────────────────────────────────────────────
+// 장바구니에 담아둔 사이 상품이 판매중지되거나 옵션이 생기면, 예전에는 웹 체크아웃이
+// 그대로 주문을 성립시켰다(외부 API는 막고 있어 웹/API 규칙이 갈라져 있었다).
+// 옵션이 생긴 상품을 옵션 없이 주문하면 쓰이지 않는 `shop_products.stock`(유령 컬럼)에서
+// 차감돼, 상세 화면은 품절인데 주문만 성립하는 상태가 됐다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deactivated_product_cannot_be_ordered_from_cart() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 5).await;
+
+    // 장바구니에 담은 뒤 관리자가 판매중지
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("qty", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    ondol_core::sqlx::query("UPDATE shop_products SET is_active = false WHERE id = $1")
+        .bind(pid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let before = stock_of(&app, pid).await;
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[
+                ("orderer_name", "홍길동"),
+                ("phone", "010-0000-0000"),
+                ("address", "서울시 테스트구"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/shop/cart?error=unavailable", "판매중지는 주문 거부");
+    assert_eq!(stock_of(&app, pid).await, before, "재고가 차감되면 안 된다");
+
+    let orders: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM shop_order_items WHERE product_id = $1",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(orders, 0, "주문이 성립하면 안 된다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn option_added_after_cart_blocks_ghost_stock_deduction() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 5).await;
+
+    // 옵션 없이 담는다
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("qty", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 그 사이 관리자가 옵션을 추가 — 이제 재고의 진실은 옵션 쪽에 있다
+    ondol_core::sqlx::query(
+        "INSERT INTO shop_product_options (product_id, name, extra_price, stock) VALUES ($1,'L',0,3)",
+    )
+    .bind(pid)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let before = stock_of(&app, pid).await;
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[
+                ("orderer_name", "홍길동"),
+                ("phone", "010-0000-0000"),
+                ("address", "서울시 테스트구"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/shop/cart?error=unavailable", "옵션 미선택은 주문 거부");
+    assert_eq!(stock_of(&app, pid).await, before, "유령 컬럼에서 차감되면 안 된다");
+}

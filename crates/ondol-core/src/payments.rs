@@ -255,6 +255,9 @@ impl PaymentGateway for TossPayments {
                     "orderId": ctx.order_no,
                     "amount": ctx.total,
                 }))
+                // 사용자 요청 경로에서 실행된다 — PG사 지연이 태스크 누적으로 번지지 않도록 상한을 둔다.
+                // (`shared_http_client`의 기본값과 같은 값이지만, 관례대로 호출부에 의도를 남긴다 — D-138)
+                .timeout(crate::HTTP_DEFAULT_TIMEOUT)
                 .send()
                 .await?;
             let status = res.status();
@@ -339,6 +342,8 @@ impl PaymentGateway for PortOne {
             let res = http
                 .get(format!("https://api.portone.io/payments/{payment_id}"))
                 .header("Authorization", format!("PortOne {secret}"))
+                // 사용자 요청 경로 — 상한 없으면 PG사 지연이 태스크 누적으로 번진다 (D-138)
+                .timeout(crate::HTTP_DEFAULT_TIMEOUT)
                 .send()
                 .await?;
             let status = res.status();

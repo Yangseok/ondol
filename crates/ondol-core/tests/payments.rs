@@ -104,6 +104,67 @@ async fn pg_return_confirms_amount_and_is_idempotent() {
     assert_eq!(order_status(&app, oid).await, "paid");
 }
 
+/// D-138 회귀: 결제는 기록됐는데 주문이 pending 에 멈춘 상태(전환 직전 프로세스 중단·DB 순단)를
+/// 재현하고, 리턴 URL 재진입이 스스로 복구하는지 확인한다.
+///
+/// 예전에는 ①의 confirm 이 "이미 처리됨"으로 실패하거나 ③의 `inserted == 0` 조기 반환에 걸려
+/// **복구 경로가 구조적으로 막혀** 있었다 — 돈은 빠져나갔는데 주문은 영구 pending.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stuck_pending_order_with_recorded_payment_self_heals() {
+    std::env::set_var("PAY_MOCK", "1");
+    let _serial = SETTINGS_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+    enable_mock(&app).await;
+    let buyer = app.register().await;
+    let (oid, order_no) = seed_order(&app, &buyer.username, 5000, "mock").await;
+
+    // 거래 기록만 남기고 주문은 pending 으로 둔다 = 전환 직전에 끊긴 상태
+    ondol_core::sqlx::query(
+        "INSERT INTO shop_payments (order_id, gateway, tx_id, amount, raw) VALUES ($1,'mock',$2,5000,'{}')",
+    )
+    .bind(oid)
+    .bind(format!("{order_no}-stuck"))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(order_status(&app, oid).await, "pending", "전제: 주문은 아직 pending");
+
+    // 사용자가 리턴 URL 로 다시 들어온다(새로고침) → 확정을 건너뛰고 전환만 재시도
+    let res = app
+        .cget(&buyer.client, &format!("/shop/pay/mock/return?order_no={order_no}&tx={order_no}-stuck&amount=5000"))
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), format!("/shop/order/{oid}"));
+    assert_eq!(order_status(&app, oid).await, "paid", "복구되어 paid 로 전환돼야 한다");
+
+    // 거래 기록은 늘지 않는다(복구는 전환만 수행)
+    let tx_count: i64 =
+        ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM shop_payments WHERE order_id=$1")
+            .bind(oid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(tx_count, 1, "복구가 거래를 중복 기록하면 안 된다");
+
+    // 적립 스냅샷이 1회분만 기록됐는지 — 재진입해도 이중 적립이 없어야 한다
+    let earned: i64 =
+        ondol_core::sqlx::query_scalar("SELECT points_earned FROM shop_orders WHERE id=$1")
+            .bind(oid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let _ = app
+        .cget(&buyer.client, &format!("/shop/pay/mock/return?order_no={order_no}&tx={order_no}-stuck&amount=5000"))
+        .await;
+    let earned_after: i64 =
+        ondol_core::sqlx::query_scalar("SELECT points_earned FROM shop_orders WHERE id=$1")
+            .bind(oid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(earned, earned_after, "재진입해도 적립은 늘지 않는다");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_payments_page_lists_gateways_and_saves() {
     let _serial = SETTINGS_LOCK.lock().await;

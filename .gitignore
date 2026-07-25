@@ -19,3 +19,4 @@
 /models/
 /scripts/ml/data/
 /scripts/ml/__pycache__/
+.reports/

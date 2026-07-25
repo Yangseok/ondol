@@ -82,6 +82,51 @@ impl SqlxShopRepository {
         clear_cart_owner: Option<&str>,
     ) -> anyhow::Result<Placement> {
         let mut tx = self.pool.begin().await?;
+
+        // 가용성 검증 (D-138) — 재고 부족과 구분해서 먼저 막는다. 트랜잭션 안이라 검사와 차감 사이에
+        // 상품이 바뀌어도 일관적이다. 웹·API가 이 경로를 공유하므로 규칙이 갈라지지 않는다.
+        for l in &draft.lines {
+            let row: Option<(bool, bool)> = sqlx::query_as(
+                "SELECT p.is_active,
+                        EXISTS(SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id)
+                 FROM shop_products p WHERE p.id = $1",
+            )
+            .bind(l.product_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((is_active, has_options)) = row else {
+                tx.rollback().await?;
+                return Ok(Placement::Unavailable); // 삭제된 상품
+            };
+            // 판매중지 상품 — 예전에는 장바구니에 담아둔 뒤 그대로 결제됐다(웹만; API는 막고 있었다)
+            if !is_active {
+                tx.rollback().await?;
+                return Ok(Placement::Unavailable);
+            }
+            match l.option_id {
+                // 옵션이 생긴 상품을 옵션 없이 담아둔 경우 — 그대로 두면 옵션 재고가 아니라
+                // 쓰이지 않는 `shop_products.stock`(유령 컬럼)에서 차감돼, 상세는 품절인데 주문이 성립한다
+                None if has_options => {
+                    tx.rollback().await?;
+                    return Ok(Placement::Unavailable);
+                }
+                Some(oid) => {
+                    let belongs: Option<(i64,)> = sqlx::query_as(
+                        "SELECT id FROM shop_product_options WHERE id = $1 AND product_id = $2",
+                    )
+                    .bind(oid)
+                    .bind(l.product_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    if belongs.is_none() {
+                        tx.rollback().await?;
+                        return Ok(Placement::Unavailable); // 삭제됐거나 다른 상품의 옵션
+                    }
+                }
+                None => {}
+            }
+        }
+
         // 재고 차감(옵션 인지) — 조건부 UPDATE라 동시 주문에도 음수 불가
         for l in &draft.lines {
             let affected = if let Some(oid) = l.option_id {

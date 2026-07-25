@@ -140,6 +140,32 @@ pub async fn pay_return(
         return Ok(Redirect::to(&format!("/shop/order/{}", order.id)));
     }
 
+    // ⓪ 복구 경로 (D-138) — "결제는 기록됐는데 주문이 pending에 멈춰 있는" 상태를 스스로 되돌린다.
+    //
+    // `shop_payments` 행은 PG 승인·금액대조를 통과한 뒤에만 삽입되므로, 그 행이 있는데 주문이
+    // 아직 pending 이면 직전 시도가 거래 기록 후 paid 전환 전에 끊긴 것이다(프로세스 재시작·DB 순단).
+    // 예전에는 이 상태에서 새로고침해도 ①의 confirm 이 "이미 처리됨"으로 실패하거나(토스)
+    // ③의 `inserted == 0` 조기 반환에 걸려 **복구 경로가 구조적으로 막혀** 있었다 —
+    // 돈은 빠져나갔는데 주문은 영구 pending. 이제 확정을 건너뛰고 전환만 다시 시도한다.
+    // 재적립은 적립 스냅샷(D-138 수선 2)이 막으므로 여러 번 들어와도 안전하다.
+    if order.status == "pending" {
+        let recorded: Option<(i64,)> =
+            sqlx::query_as("SELECT amount FROM shop_payments WHERE order_id = $1 LIMIT 1")
+                .bind(order.id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if let Some((amount,)) = recorded {
+            tracing::warn!(
+                order = order.id,
+                gateway = gw.id(),
+                amount,
+                "결제 기록은 있으나 주문이 pending — paid 전환 재시도(복구)"
+            );
+            settle_paid(&state, order.id).await?;
+            return Ok(Redirect::to(&format!("/shop/order/{}", order.id)));
+        }
+    }
+
     // ① PG 서버 확정 (금액·상태는 이 응답만 신뢰)
     let ctx = pay_ctx(&state, &order);
     let confirm = match gw.confirm(&state.http, &keys, &ctx, &params).await {
@@ -191,11 +217,26 @@ pub async fn pay_return(
     .await?
     .rows_affected();
     if inserted == 0 {
-        return Ok(Redirect::to(&format!("/shop/order/{}", order.id)));
+        // 같은 tx_id가 이미 있다 = 중복 콜백. ②에서 pending 임이 확인됐으므로 전환이 남아 있을 수 있다 —
+        // 조기 반환하지 않고 전환을 마저 시도한다 (D-138). 이미 paid면 유스케이스가 NoChange로 무시한다.
+        tracing::warn!(
+            order = order.id,
+            gateway = gw.id(),
+            tx = %confirm.tx_id,
+            "중복 거래 기록 — paid 전환 마저 시도"
+        );
     }
 
     // ④ paid 전환 — 관리자 입금확인과 같은 유스케이스 (포인트 적립·알림 포함, D-036)
-    let point_rate: i64 = super::setting_value(&state, "shop_point_rate", "1")
+    settle_paid(&state, order.id).await?;
+    tracing::info!(order = order.id, gateway = gw.id(), tx = %confirm.tx_id, "PG 결제 승인 → paid");
+    Ok(Redirect::to(&format!("/shop/order/{}", order.id)))
+}
+
+/// 주문을 paid 로 전환한다 (포인트 적립·알림 포함, D-036).
+/// 조건부 전이라 이미 paid면 무시되고, 재적립은 적립 스냅샷이 막는다 — **여러 번 불러도 안전**(D-138).
+async fn settle_paid(state: &AppState, order_id: i64) -> Result<()> {
+    let point_rate: i64 = super::setting_value(state, "shop_point_rate", "1")
         .await?
         .parse()
         .unwrap_or(1);
@@ -205,15 +246,14 @@ pub async fn pay_return(
     ));
     service
         .change(ChangeStatusRequest {
-            order_id: order.id,
+            order_id,
             new_status: "paid".to_string(),
             courier: String::new(),
             tracking_no: String::new(),
             point_rate,
         })
         .await?;
-    tracing::info!(order = order.id, gateway = gw.id(), tx = %confirm.tx_id, "PG 결제 승인 → paid");
-    Ok(Redirect::to(&format!("/shop/order/{}", order.id)))
+    Ok(())
 }
 
 /// 관리자 전원에게 알림 (금액 불일치 등 보안 경고). 메시지는 key\u{1f}params 인코딩(D-093).

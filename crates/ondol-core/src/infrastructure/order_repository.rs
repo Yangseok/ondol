@@ -22,19 +22,34 @@ impl SeaOrmOrderRepository {
 
 impl OrderRepository for SeaOrmOrderRepository {
     async fn snapshot(&self, order_id: i64) -> anyhow::Result<Option<OrderSnapshot>> {
-        let row: Option<(String, Option<i64>, i64, i64, String)> = sqlx::query_as(
-            "SELECT status, user_id, total, ship_fee, order_no FROM shop_orders WHERE id = $1",
+        let row: Option<(String, Option<i64>, i64, i64, String, i64)> = sqlx::query_as(
+            "SELECT status, user_id, total, ship_fee, order_no, points_earned \
+             FROM shop_orders WHERE id = $1",
         )
         .bind(order_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(status, user_id, total, ship_fee, order_no)| OrderSnapshot {
+        Ok(row.map(|(status, user_id, total, ship_fee, order_no, points_earned)| OrderSnapshot {
             status,
             user_id,
             total,
             ship_fee,
             order_no,
+            points_earned,
         }))
+    }
+
+    async fn add_points_earned(&self, order_id: i64, delta: i64) -> anyhow::Result<()> {
+        // 음수로 내려가지 않게 바닥을 둔다 — 회수는 실지급분만 하므로 정상 경로에선 0 이하로 갈 수 없지만,
+        // 백필된 과거 주문 등 경계에서 방어한다 (D-138).
+        sqlx::query(
+            "UPDATE shop_orders SET points_earned = GREATEST(points_earned + $1, 0) WHERE id = $2",
+        )
+        .bind(delta)
+        .bind(order_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     async fn update_tracking(&self, order_id: i64, courier: &str, tracking_no: &str) -> anyhow::Result<()> {
@@ -80,14 +95,39 @@ impl OrderRepository for SeaOrmOrderRepository {
         .bind(order_id)
         .execute(&self.pool)
         .await?;
-        sqlx::query(
+        // 옵션 없이 주문한 품목만 상품 재고로 복원한다 (D-138).
+        //
+        // `option_id`는 ON DELETE SET NULL 이라, 관리자가 옵션을 지우면 옵션 주문이었던 품목도
+        // `option_id IS NULL`이 된다. 그대로 두면 옵션 재고 대신 아무도 읽지 않는
+        // `shop_products.stock`(옵션이 있는 상품에서는 유령 컬럼)에 더해져 수치만 부풀었다.
+        // 주문 시점 `option_name`이 남아 있으므로 "옵션 주문이었는데 옵션이 사라진" 품목을 구분해
+        // 제외한다 — 되돌릴 대상이 없으므로 복원하지 않는 것이 맞다.
+        let restored = sqlx::query(
             r#"UPDATE shop_products p SET stock = p.stock + i.qty
                FROM shop_order_items i
-               WHERE i.order_id = $1 AND i.option_id IS NULL AND i.product_id = p.id"#,
+               WHERE i.order_id = $1 AND i.option_id IS NULL AND i.option_name = ''
+                 AND i.product_id = p.id"#,
         )
         .bind(order_id)
         .execute(&self.pool)
+        .await?
+        .rows_affected();
+        // 복원되지 못한 옵션 주문이 있으면 운영자가 알아야 한다(수동 재고 조정 대상)
+        let orphaned: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM shop_order_items
+             WHERE order_id = $1 AND option_id IS NULL AND option_name <> ''",
+        )
+        .bind(order_id)
+        .fetch_one(&self.pool)
         .await?;
+        if orphaned > 0 {
+            tracing::warn!(
+                order = order_id,
+                orphaned,
+                restored,
+                "취소된 주문에 삭제된 옵션 품목이 있어 재고를 복원하지 못했다 — 수동 조정 필요"
+            );
+        }
         Ok(())
     }
 

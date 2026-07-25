@@ -608,6 +608,14 @@ pub async fn create_order(
         Ok(Err(PlaceFailure::EmptyCart)) => {
             return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
         }
+        // 판매중지 상품·옵션 불일치 (D-138)
+        Ok(Err(PlaceFailure::Unavailable)) => {
+            return Err(err_json(
+                StatusCode::CONFLICT,
+                "unavailable",
+                "Some items are no longer available for purchase.",
+            ));
+        }
         Err(e) => return Err(db_500(e)),
     };
     // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다 — 방금 생성했으니 반드시 존재)

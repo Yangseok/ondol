@@ -104,13 +104,29 @@ pub struct AppState {
     pub setup_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// 공유 아웃바운드 HTTP 클라이언트의 기본 응답 타임아웃 (D-138).
+/// 요청별 `.timeout()`이 있으면 그쪽이 우선한다(AI 300초 등) — 이 값은 **바닥(floor)**이라,
+/// 개별 지정을 빠뜨린 호출이 무한 대기하는 것을 막는다.
+pub const HTTP_DEFAULT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// 연결(TCP+TLS) 단계 타임아웃 — 응답 타임아웃과 별개로, 붙지 않는 상대를 빨리 포기한다.
+pub const HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// 공유 아웃바운드 HTTP 클라이언트 조립 (D-090) — `AppState.http`용. 테스트 하네스도 동일 조립.
-/// 리다이렉트 추종 금지(SSRF 방어 기본값), 타임아웃은 요청별 `.timeout()`으로.
+/// 리다이렉트 추종 금지(SSRF 방어 기본값).
+///
+/// 타임아웃은 **기본값을 깔고 요청별 `.timeout()`으로 덮어쓴다** (D-138).
+/// 기본값이 없던 시절 결제 승인(`payments.rs`)만 개별 지정을 빠뜨려, PG사 지연 시
+/// 사용자 요청 태스크가 무한 누적될 수 있었다 — 개별 지정을 강제하는 대신 바닥을 깔아
+/// 새 호출부가 같은 실수를 반복해도 안전하도록 한다.
 pub fn shared_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .timeout(HTTP_DEFAULT_TIMEOUT)
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
         .build()
-        .unwrap_or_default()
+        // 컴포지션 루트(기동)에서만 호출된다. 폴백하던 `Client::default()`는 리다이렉트 추종 금지와
+        // 타임아웃을 **둘 다 잃어** SSRF 방어가 조용히 사라지므로, 조립 실패는 기동 실패로 다룬다.
+        .expect("shared HTTP client build failed")
 }
 
 /// 파생 사이트 확장 지점 (D-031). 모든 메서드에 기본 구현(no-op)이 있으므로

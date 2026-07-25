@@ -14,6 +14,9 @@ pub enum Placement {
     Placed(i64),
     /// 재고 부족 — 트랜잭션 롤백됨
     OutOfStock,
+    /// 주문할 수 없는 품목이 섞여 있음 — 트랜잭션 롤백됨 (D-138).
+    /// 판매중지된 상품이거나, 옵션이 생긴 상품을 옵션 없이 담아둔 경우.
+    Unavailable,
 }
 
 /// 유스케이스 실패(인프라 오류가 아닌, 사용자에게 안내할 도메인 결과)
@@ -21,6 +24,8 @@ pub enum Placement {
 pub enum PlaceFailure {
     EmptyCart,
     OutOfStock,
+    /// 판매중지·옵션 불일치 등으로 주문할 수 없는 품목 (D-138)
+    Unavailable,
 }
 
 /// 주문 영속 포트 (도메인이 정의하고 인프라가 구현). Send 보장(axum 핸들러 호환).
@@ -76,6 +81,7 @@ impl<R: ShopRepository> PlaceOrderService<R> {
         match self.repo.place_order(owner, &draft).await? {
             Placement::Placed(id) => Ok(Ok(id)),
             Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
+            Placement::Unavailable => Ok(Err(PlaceFailure::Unavailable)),
         }
     }
 
@@ -96,6 +102,7 @@ impl<R: ShopRepository> PlaceOrderService<R> {
         match self.repo.place_order_items(user_id, &draft).await? {
             Placement::Placed(id) => Ok(Ok(id)),
             Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
+            Placement::Unavailable => Ok(Err(PlaceFailure::Unavailable)),
         }
     }
 }

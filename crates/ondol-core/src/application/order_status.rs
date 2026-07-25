@@ -13,6 +13,9 @@ pub struct OrderSnapshot {
     pub total: i64,
     pub ship_fee: i64,
     pub order_no: String,
+    /// 이 주문에 **실제로 지급된** 누적 적립 포인트 (D-138).
+    /// 회수는 현재 적립률로 재계산한 값이 아니라 이 값을 따른다.
+    pub points_earned: i64,
 }
 
 pub trait OrderRepository {
@@ -50,6 +53,14 @@ pub trait OrderRepository {
         user_id: i64,
         amount: i64,
         reason: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// 주문의 적립 스냅샷에 변동분을 누적한다 (D-138).
+    /// 실제 지급/회수와 같은 값을 기록해야 다음 전이가 올바른 기준을 본다.
+    fn add_points_earned(
+        &self,
+        order_id: i64,
+        delta: i64,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     fn notify(
@@ -97,9 +108,11 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
                 .await?;
         }
         let earn = earn_points(snap.total, snap.ship_fee, req.point_rate);
-        let effect = match plan_transition(old, new, earn) {
+        let effect = match plan_transition(old, new, earn, snap.points_earned) {
             Ok(e) => e,
-            Err(_) => return Ok(()), // 변화 없음 등
+            // 변화 없음·종결·생명주기에 없는 전이(되감기/건너뛰기, D-138)는 조용히 무시한다 —
+            // 관리자 드롭다운이 5개 상태를 상시 노출하므로 오조작이 정상 경로다.
+            Err(_) => return Ok(()),
         };
         // 조건부 전이 — 사용자 취소 등과 경합하면 한쪽만 성공
         if !self.repo.transition(req.order_id, old.as_str(), new.as_str()).await? {
@@ -116,6 +129,11 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
                     format!("pt.order_cancel_reclaim\u{1f}{}", snap.order_no)
                 };
                 self.repo.give_points(uid, effect.points_delta, &reason).await?;
+            }
+            // 지급/회수와 같은 값을 주문에 누적 — 다음 전이가 올바른 기준을 본다 (D-138).
+            // 비회원 주문(user_id 없음)은 지급 자체가 없으므로 스냅샷도 움직이지 않는다.
+            if snap.user_id.is_some() {
+                self.repo.add_points_earned(req.order_id, effect.points_delta).await?;
             }
         }
         self.repo
@@ -158,6 +176,8 @@ mod tests {
         points: Option<i64>,
         notified: bool,
         cancelled_owned: bool,
+        /// 주문 적립 스냅샷에 누적된 변동분 (D-138)
+        earned_delta: Option<i64>,
     }
     struct FakeRepo {
         snap: Option<OrderSnapshot>,
@@ -167,6 +187,11 @@ mod tests {
     }
     impl FakeRepo {
         fn admin(status: &str) -> Self {
+            // 결제완료 이상이면 적립이 이미 지급된 상태로 둔다(12500-2500의 1% = 100)
+            let earned = if matches!(status, "paid" | "shipping" | "done") { 100 } else { 0 };
+            Self::admin_with_earned(status, earned)
+        }
+        fn admin_with_earned(status: &str, points_earned: i64) -> Self {
             Self {
                 snap: Some(OrderSnapshot {
                     status: status.into(),
@@ -174,6 +199,7 @@ mod tests {
                     total: 12500,
                     ship_fee: 2500,
                     order_no: "ORD-1".into(),
+                    points_earned,
                 }),
                 transition_ok: true,
                 cancel_ok: true,
@@ -189,6 +215,7 @@ mod tests {
                 total: s.total,
                 ship_fee: s.ship_fee,
                 order_no: s.order_no.clone(),
+                points_earned: s.points_earned,
             }))
         }
         async fn update_tracking(&self, _id: i64, _c: &str, _t: &str) -> anyhow::Result<()> {
@@ -208,6 +235,10 @@ mod tests {
         }
         async fn give_points(&self, _u: i64, amount: i64, _r: &str) -> anyhow::Result<()> {
             self.calls.lock().unwrap().points = Some(amount);
+            Ok(())
+        }
+        async fn add_points_earned(&self, _id: i64, delta: i64) -> anyhow::Result<()> {
+            self.calls.lock().unwrap().earned_delta = Some(delta);
             Ok(())
         }
         async fn notify(&self, _u: Option<i64>, _m: &str) -> anyhow::Result<()> {
@@ -248,6 +279,66 @@ mod tests {
         let c = svc.repo.calls.lock().unwrap();
         assert!(c.restored);
         assert_eq!(c.points, Some(-100), "결제완료 후 취소는 적립 회수");
+    }
+
+    // ── D-138 회귀: 되감기 이중 적립 / 미지급분 회수 ──────────────────────────
+
+    #[tokio::test]
+    async fn rewind_to_pending_is_a_no_op() {
+        // 되감기가 통과하면 부수효과 없이 상태만 내려가고, 다시 올릴 때 재적립돼 무한 발행이 된다
+        let (repo, req) = change("paid", "pending");
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert!(c.transitioned.is_none(), "되감기는 전이 자체가 일어나면 안 된다");
+        assert_eq!(c.points, None);
+        assert!(!c.notified);
+    }
+
+    #[tokio::test]
+    async fn cancel_without_prior_accrual_revokes_nothing() {
+        // 적립을 건너뛴 주문(예: 백필 전 데이터)을 취소해도 준 적 없는 포인트를 빼앗지 않는다
+        let repo = FakeRepo::admin_with_earned("shipping", 0);
+        let req = ChangeStatusRequest {
+            order_id: 1,
+            new_status: "cancelled".into(),
+            courier: String::new(),
+            tracking_no: String::new(),
+            point_rate: 1,
+        };
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert!(c.restored, "재고는 복원한다");
+        assert_eq!(c.points, None, "회수할 적립분이 없으므로 포인트 변동 없음");
+    }
+
+    #[tokio::test]
+    async fn cancel_revokes_snapshot_not_recomputed_amount() {
+        // 적립 당시 400p 지급 후 적립률이 1%로 내려가도(earn=100) 회수는 400
+        let repo = FakeRepo::admin_with_earned("paid", 400);
+        let req = ChangeStatusRequest {
+            order_id: 1,
+            new_status: "cancelled".into(),
+            courier: String::new(),
+            tracking_no: String::new(),
+            point_rate: 1,
+        };
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert_eq!(c.points, Some(-400), "회수는 실지급 스냅샷을 따른다");
+        assert_eq!(c.earned_delta, Some(-400), "스냅샷도 같은 값으로 상쇄된다");
+    }
+
+    #[tokio::test]
+    async fn accrual_records_snapshot() {
+        let (repo, req) = change("pending", "paid");
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert_eq!(c.points, Some(100));
+        assert_eq!(c.earned_delta, Some(100), "지급과 같은 값이 주문에 기록돼야 한다");
     }
 
     #[tokio::test]
