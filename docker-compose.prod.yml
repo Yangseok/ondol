@@ -10,17 +10,19 @@ services:
     environment:
       # 컨테이너 내부에서 DB는 서비스명 postgres로 접근 (.env의 DATABASE_URL 덮어씀)
       DATABASE_URL: postgres://ondol:${POSTGRES_PASSWORD}@postgres:5432/ondol
-      # Redis도 서비스명 redis로 접근 (.env의 REDIS_URL 덮어씀 — 127.0.0.1이면 컨테이너 안에서 안 붙음).
-      # 예약 경합중재(D-104) + 채팅 실시간 fan-out(D-137)에 사용. Redis 없이 가려면 이 줄과 redis 서비스를 삭제.
-      REDIS_URL: redis://redis:6379
+      # Redis 사용 여부는 .env의 REDIS_ENABLED로 토글한다(=1 이면 켬).
+      #   REDIS_ENABLED=1  → REDIS_URL=redis://redis:6379 (서비스명 접속)
+      #   미설정(기본)      → REDIS_URL 빈값 → 예약=InMemory / 채팅 실시간=PG LISTEN·NOTIFY(D-137)
+      # 예약 경합중재(D-104) + 채팅 실시간 fan-out에 사용. 켜려면 REDIS_ENABLED=1 + `--profile redis` (아래).
+      REDIS_URL: ${REDIS_ENABLED:+redis://redis:6379}
       BIND_ADDR: 0.0.0.0:3000
       # 앱 앞단 nginx가 컨테이너 밖(호스트)이라, 도커 네트워크 게이트웨이를 신뢰 프록시로.
       # 실제 게이트웨이 대역은 `docker network inspect`로 확인해 .env의 TRUSTED_PROXIES에 지정 권장.
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+      # redis는 opt-in 프로파일이라 하드 의존을 걸지 않는다(걸면 프로파일을 무시하고 항상 뜬다).
+      # --profile redis로 함께 띄우면 app의 restart:unless-stopped가 기동 순서 경합을 흡수한다.
     # 앱 자체 건강검사 — /health(DB ping)로 불량 컨테이너 감지 (오케스트레이터 재기동 트리거).
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/health || exit 1"]
@@ -74,6 +76,9 @@ services:
     image: redis:7-alpine
     container_name: ondol-redis
     restart: unless-stopped
+    # opt-in 프로파일 — 기본 `up -d`엔 안 뜬다. 켜려면: docker compose ... --profile redis up -d
+    # (+ .env에 REDIS_ENABLED=1). 안 켜면 앱은 InMemory/PG 경로로 동작(Redis 불필요).
+    profiles: ["redis"]
     # appendonly=디스크 영속(재시작 시 대기열/선점 상태 유지). 채팅 pub/sub은 무상태라 무관.
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
