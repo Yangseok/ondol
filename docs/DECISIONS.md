@@ -1939,11 +1939,12 @@
     `participants.last_read_message_id` 기준.
   - **(3) OAuth `authorization_code` + PKCE**(공개 클라이언트) + refresh(D-057 재사용) — 모바일 로그인.
   - **(4) 실시간**: `/api/v1/chat/ws`(axum ws, 대화 참여자 브로드캐스트) — 스튜디오 outline WS 패턴 재사용.
-    단일 인스턴스는 로컬 `tokio::sync::broadcast`. **다중 인스턴스 fan-out = Postgres LISTEN/NOTIFY**
-    (`sqlx::postgres::PgListener`, 새 의존 0). Redis pub/sub는 **불채택** — Redis는 선택 feature(D-104)라
-    실시간을 묶으면 채팅 쓰는 파생 사이트에서 필수 의존이 되어 D-026 역행. 각 인스턴스가 `LISTEN`
-    태스크 1개로 받아 로컬 broadcast에 재발신(WS 루프 불변). NOTIFY 8000B 제한·전달 미보장은
-    영속(`chat_messages`)+재연결 refetch로 흡수. 상세 `docs/CHAT-APP-PLAN.md` §5-D.
+    fan-out은 **`RealtimeBus` 트레이트(PSA)로 추상화 — 배포별 선택**(기존 `ReservationStore` D-104와 동일 패턴,
+    `REDIS_URL` 재사용): **REDIS_URL 없음 → `PgListenNotifyBus`**(기본, `sqlx::postgres::PgListener`, 새 의존 0),
+    **REDIS_URL 있음+feature → `RedisPubSubBus`**(고부하), feature 없이 REDIS_URL이면 기동 실패(fail-fast).
+    Redis를 **기본(필수)으로 삼지 않는** 이유: Redis는 선택 feature라 실시간을 묶으면 채팅 쓰는 파생 사이트에서
+    필수 의존이 되어 D-026 역행. 원 성능은 Redis 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → 기본 PG, 필요 시
+    환경변수로 Redis. WS 루프는 트레이트만 의존(구현 교체 시 불변). 상세 `docs/CHAT-APP-PLAN.md` §5-D.
   - **(5) 스코프** `message:read`/`message:write`. 엔드포인트는 대화(conversation) 중심 `/api/v1/chat/*`.
   - **(6) 문서화**: 채팅 API를 `/developer/docs`(HTML) + `/api/openapi.json`에 **구현과 같은 커밋에서** 반영
     (D-112 때 HTML 문서 누락 재발 방지 — 명시 규약).

@@ -177,28 +177,46 @@ chat_messages
   - `{ "type":"participant", "conversation_id": N, "action":"joined|left", "user_id": N }`
 - 스튜디오 outline WS 루프(D-070) 구조 재사용. 단일 인스턴스는 로컬 `tokio::sync::broadcast`로 충분.
 
-#### 다중 인스턴스 fan-out = Postgres LISTEN/NOTIFY (Redis 아님)
+#### 다중 인스턴스 fan-out = `RealtimeBus` 트레이트 (PG 기본 · Redis 선택)
 
-실시간을 Redis에 묶지 않는다. **이유**: PG는 필수 의존이지만 Redis는 선택적(Cargo feature `redis`, 기본 on이나
-`--no-default-features`로 제거 가능 + `REDIS_URL` 미설정 시 InMemory, D-104). 실시간을 Redis에 묶으면 채팅 쓰는
-파생 사이트에서 Redis가 **새 필수 의존**이 되어 뼈대 성격(D-026)에 역행. 반면 PG LISTEN/NOTIFY는 **새 의존 0**
-(`sqlx`의 `postgres` feature에 `PgListener` 포함, 이미 `state.pool`로 상용).
+실시간 fan-out을 **PSA 트레이트로 추상화**해 배포별로 갈아끼운다. 기존 `ReservationStore`(D-104,
+`reserve.rs::from_config`)와 **동일 패턴**. WS 루프는 트레이트만 의존 → 구현 교체 시 앱 로직 불변.
 
+```rust
+pub trait RealtimeBus: Send + Sync {
+    fn publish(&self, ev: ChatEvent);                      // 인스턴스 넘어 발행
+    fn subscribe(&self) -> broadcast::Receiver<ChatEvent>; // WS 루프가 구독
+}
+// from_config(config, pool):
+//   REDIS_URL 없음            → PgListenNotifyBus   (기본, 새 의존 0)
+//   REDIS_URL 있음 + feature   → RedisPubSubBus      (고부하 배포)
+//   REDIS_URL 있음 + feature X → 기동 실패(fail-fast, 조용한 강등 금지 — reserve와 동일 정책)
 ```
-워커/핸들러(A) ──pg_notify('chat_events', payload)──> PostgreSQL
+
+**선택 방법 = 기존 `REDIS_URL` 하나 재사용**(새 설정 없음). 예약에 Redis 쓰는 배포는 실시간도 자동 Redis,
+Redis 없는 파생 사이트는 자동 PG. `AppState.realtime: Arc<dyn RealtimeBus>`를 `reserve` 옆에 둔다.
+
+**기본 구현 — `PgListenNotifyBus`** (PG LISTEN/NOTIFY):
+```
+워커/핸들러(A) ──publish()=pg_notify('chat_events', payload)──> PostgreSQL
                                                         │ (LISTEN chat_events)
                           ┌──> 리스너 태스크(A) ──> 로컬 broadcast ──> WS 루프
                           └──> 리스너 태스크(B) ──> 로컬 broadcast ──> WS 루프
 ```
-- 각 인스턴스가 기동 시 **`PgListener` 태스크 하나**를 띄워 `LISTEN chat_events` → 받은 JSON을 로컬
-  `tokio::sync::broadcast`에 그대로 재발신. **WS 루프 코드는 손대지 않는다.** 발신 측은 `book_progress.send()`
-  하던 자리를 `SELECT pg_notify($1, $2)`로 교체(단일 서버에선 로컬 broadcast 직접 send도 병행 가능).
-- **부하**: 이벤트 초당 수십 건 수준 → PG NOTIFY로 문제없음. PgListener는 풀 밖 전용 커넥션 1개(인스턴스당).
-- **주의 3가지**:
-  1. **NOTIFY 페이로드 ≤ 8000바이트** — 채팅 이벤트는 작아 여유. 큰 본문은 envelope(ids)만 NOTIFY하고 클라가 fetch.
-  2. **전달 보장 없음(fire-and-forget)** — 리스너 재접속 순간 이벤트 유실 가능. 그러나 메시지는 `chat_messages`에
-     영속 → **WS 재연결 시 클라 refetch + 폴링 폴백**으로 흡수(무해). 리스너 태스크는 끊기면 재연결.
-  3. 채널명은 단일(`chat_events`)로 두고 payload의 `conversation_id`로 서버가 대상 참여자만 로컬 전송(팬아웃은 앱 계층).
+- 기동 시 **`sqlx::postgres::PgListener` 태스크 하나**가 `LISTEN chat_events` → 받은 JSON을 로컬
+  `tokio::sync::broadcast`에 재발신(`book_progress`, D-070 재사용). `publish()`는 로컬 broadcast 즉시 send +
+  타 인스턴스용 `pg_notify`. **WS 루프 코드 불변.**
+- 왜 PG가 기본인가: `sqlx`에 이미 `PgListener` 있음(**새 의존 0**), PG는 필수 의존. Redis는 선택 feature(`redis`,
+  `--no-default-features`로 제거 가능)라 실시간을 여기 묶으면 채팅 쓰는 파생 사이트에서 **Redis가 필수화 → D-026 역행**.
+
+**선택 구현 — `RedisPubSubBus`** (feature `redis`): 초당 수천 건 이상 지속되는 고부하 배포용. 원 처리량·지연은
+Redis가 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → **기본은 PG, 필요 시 환경변수로 Redis**가 정답.
+
+**공통 주의 3가지**:
+1. **NOTIFY 페이로드 ≤ 8000바이트**(PG 구현) — 채팅 이벤트는 작아 여유. 큰 본문은 envelope(ids)만 보내고 클라가 fetch.
+2. **전달 미보장(fire-and-forget)** — 재접속 순간 유실 가능하나 메시지는 `chat_messages`에 영속 →
+   **WS 재연결 시 클라 refetch + 폴링 폴백**으로 흡수(무해). 리스너/소켓은 끊기면 재연결.
+3. 채널은 단일(`chat_events`), payload의 `conversation_id`로 서버가 대상 참여자만 로컬 전송(팬아웃은 앱 계층).
 
 ### 5-E. 푸시 알림
 - `POST /chat/push_token`으로 EAS 토큰 등록(사용자·기기별 `chat_push_tokens` 테이블).
