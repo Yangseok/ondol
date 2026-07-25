@@ -731,3 +731,104 @@ async fn reserve_and_books_read_endpoints() {
         .unwrap();
     assert_eq!(res.status(), 403, "board:read 없는 토큰은 게시판 접근 불가");
 }
+
+// ── D-138 회귀: 공개 API 댓글 작성이 게시판 권한을 우회 ──────────────────────
+// create_post 는 write_level 을 검사하는데 create_comment 는 `NOT is_draft`만 봤다.
+// board:write 토큰으로 읽을 수 없는 글(읽기 레벨 미달·비밀글)에 댓글을 달 수 있었다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_comment_requires_read_and_comment_level() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let aid = app.user_id(&admin.username).await;
+
+    // 읽기 레벨 9 게시판에 관리자가 글을 쓴다
+    let slug = app.create_board_levels(9, 1, 9).await;
+    let (board_id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM boards WHERE slug=$1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (post_id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,'제한글','본문') RETURNING id",
+    )
+    .bind(board_id)
+    .bind(aid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // 일반 회원(레벨 2) 토큰으로 댓글 시도 → 403
+    let member = app.register().await;
+    let mid = app.user_id(&member.username).await;
+    let tok = make_token(&app, Some(mid), "board:write").await;
+    let c = new_client();
+    let res = c
+        .post(format!("{}/api/v1/posts/{post_id}/comments", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("content-type", "application/json")
+        .body(r#"{"content":"우회 댓글"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "읽을 수 없는 글에 댓글이 달리면 안 된다");
+
+    let (cnt,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM comments WHERE post_id=$1")
+            .bind(post_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(cnt, 0, "댓글이 생성되면 안 된다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_comment_on_secret_post_is_hidden_from_others() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let aid = app.user_id(&admin.username).await;
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let (board_id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM boards WHERE slug=$1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (post_id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO posts(board_id, user_id, title, content, is_secret) VALUES($1,$2,'비밀','본문',true) RETURNING id",
+    )
+    .bind(board_id)
+    .bind(aid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let member = app.register().await;
+    let mid = app.user_id(&member.username).await;
+    let tok = make_token(&app, Some(mid), "board:write").await;
+    let c = new_client();
+    let res = c
+        .post(format!("{}/api/v1/posts/{post_id}/comments", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("content-type", "application/json")
+        .body(r#"{"content":"비밀글 댓글"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "비밀글은 작성자 외에는 존재를 드러내지 않는다");
+}
+
+/// `page` 상한 — 예전에는 (page-1)*per 이 오버플로해 음수 OFFSET → 500 이었다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_huge_page_does_not_error() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let tok = make_token(&app, None, "board:read").await;
+    let c = new_client();
+    let res = c
+        .get(format!("{}/api/v1/boards/{slug}/posts?page=9223372036854775807", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "거대한 page 도 200 이어야 한다(빈 목록)");
+}

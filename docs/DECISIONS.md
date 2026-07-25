@@ -2047,6 +2047,38 @@
   `option_added_after_cart_blocks_ghost_stock_deduction`) — 주문 거부·재고 불변·주문 미생성 확인.
   워크스페이스 601 전원 통과.
 
+### 수선 5~9: 권한 경계 5곳 일괄 (High)
+
+- **문제의 성격**: 개별 버그가 아니라 **패턴**이다 — 나중에 추가된 기능(스튜디오 발행, 테마 패키지,
+  공개 API)이 **기존 권한 체크를 재사용하지 않고 자기 경로를 새로 팠다**. 같은 저장소 안에
+  올바른 구현(`actor_may_grant_group`, 일반 위키 편집, `ai::compose`, `create_post`)이 이미 있는데도.
+  그래서 한 건씩이 아니라 다섯 곳을 함께 닫는다.
+
+| 경로 | 우회하던 것 | 수선 |
+|---|---|---|
+| `admin/members.rs` toggle-admin·member_update | `is_admin`은 모든 Capability 함의 = 슈퍼관리자 | 부여·회수를 `SuperAdmin` 전용으로. 본인 예외(`me.id != id`)는 부계정으로 우회되므로 잠금 방지 용도로만 유효 |
+| `admin/members.rs` member_delete | "회원관리" 권한으로 관리자 계정 삭제(권한상승의 반대 방향) | 대상이 관리자면 `SuperAdmin` 필요 |
+| `admin/members.rs` write_role_caps | 액터가 갖지 않은 권한을 그룹에 기록(지연된 권한상승) | **보유한 권한만 기록**. 액터가 만질 수 없는 기존 권한은 보존 — 그러지 않으면 좁은 권한자가 저장만으로 상위 권한을 지운다 |
+| `studio/publish.rs` publish_wiki | 잠금·레벨·승인(D-047)·금지어·리비전 **5종 전부** | wiki 가드(`may_save`/`approval_required`)를 재사용. 여러 문서를 쓰므로 **하나라도 불가면 전체 중단**(부분 발행 방지). 저장은 위키 저장 유스케이스를 타 리비전을 남긴다 |
+| `studio/publish.rs` publish_board·serial | `boards.write_level` | `ai::compose`와 같은 검사 추가 |
+| `api/public.rs` create_comment | `create_post`보다 한 겹 약함(`NOT is_draft`만) — 읽을 수 없는 글에 쓰기 | `read_level`+`comment_level` 요구, 비밀글은 작성자만(존재도 숨김: 404) |
+| `appearance.rs` 패키지 설치 | 매니페스트 slots 미강제 → `templates/login.html`·`admin/*.html` 전역 덮어쓰기 | **보호 템플릿 차단**(`is_protected_template`) |
+
+- **테마 보호 방식의 선택**: 문서(THEME-SYSTEM.md)는 "선언한 slot 만 오버라이드"라 했지만
+  코드가 그 필드를 읽지 않았고 **기존 테마 10벌도 선언 없이 동작**해왔다. 선언을 이제 와서 강제하면
+  전부 깨지므로, 매니페스트와 무관하게 **민감 경로(인증·관리자·설치)를 차단**하는 쪽을 택했다.
+  테마의 표현 자유는 그대로 두면서 세션 탈취 경로만 닫는다.
+
+### 수선 10: 공개 API 페이지 상한
+
+- `per_page`는 clamp 돼 있는데 `page`는 무제한이라 `?page=i64::MAX`로 `(page-1)*per`가 오버플로 →
+  릴리스는 음수 OFFSET 으로 DB 오류 500, 디버그는 패닉. `paging()` 단일 지점이라 여기서 막으면
+  전 엔드포인트가 함께 해결된다(`MAX_PAGE = 1_000_000`).
+
+- **검증**: RBAC 4 + 스튜디오 2 + API 3 + 단위 6(페이징 3·보호템플릿 3) 회귀 테스트 추가.
+  "슈퍼관리자는 여전히 승격 가능"처럼 **기능 보존도 함께 못박았다**(과잉 차단 방지).
+  워크스페이스 616 전원 통과(601 → +15), clippy 클린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

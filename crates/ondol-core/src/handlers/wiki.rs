@@ -25,7 +25,7 @@ fn service(state: &AppState) -> WikiService<SqlxWikiRepository> {
 // ----- 위키 접근제어 (D-047): 작성/편집 레벨 분리 + 문서 잠금 + 승인 -----
 
 /// 위키 관리자(전체관리자 또는 '위키 관리' 권한 보유) — 잠금/승인 우회·관리 큐 접근 (D-048)
-fn can_manage_wiki(user: &Option<CurrentUser>) -> bool {
+pub(crate) fn can_manage_wiki(user: &Option<CurrentUser>) -> bool {
     has_cap(user, Capability::Wiki)
 }
 fn user_level(user: &Option<CurrentUser>) -> i64 {
@@ -50,7 +50,7 @@ async fn can_create(state: &AppState, user: &Option<CurrentUser>) -> Result<bool
 
 /// 특정 문서를 저장할 수 있는가 — 잠금/존재여부/레벨 종합.
 /// 잠긴 문서는 관리자만, 그 외엔 기존=편집레벨 / 신규=작성레벨.
-async fn may_save(
+pub(crate) async fn may_save(
     state: &AppState,
     user: &Option<CurrentUser>,
     exists: bool,
@@ -66,7 +66,7 @@ async fn may_save(
     Ok(user_level(user) >= if exists { edit } else { create })
 }
 
-async fn approval_required(state: &AppState) -> Result<bool> {
+pub(crate) async fn approval_required(state: &AppState) -> Result<bool> {
     Ok(setting_value(state, "wiki_require_approval", "0").await? == "1")
 }
 
@@ -346,6 +346,20 @@ pub async fn edit(
             Ok(Redirect::to(&format!("/wiki/{}/edit", urlencode(&title))))
         }
     }
+}
+
+/// 위키 저장 유스케이스를 크레이트 내부에 노출한다 (D-138).
+///
+/// 스튜디오 발행(`studio::publish`)이 `wiki_pages`에 직접 upsert 하면서 리비전을 남기지 않던 것을
+/// 이 경로로 모은다 — **저장 규칙이 갈라지지 않게 하는 단일 진입점**.
+/// 권한·잠금·승인·금지어 검사는 호출자가 먼저 수행한다(경로마다 판정 시점이 달라서).
+pub(crate) async fn save_via_service(
+    state: &AppState,
+    request: crate::application::wiki::SaveRequest,
+) -> Result<()> {
+    // 빈 제목·본문은 유스케이스가 걸러낸다(발행 경로에선 정상 입력이므로 무시해도 안전)
+    let _ = service(state).save(request).await?;
+    Ok(())
 }
 
 /// 새 문서 프리필(제목/내용) — AI 묶음 작성기 등이 결과를 넘길 때 사용 (D-064)

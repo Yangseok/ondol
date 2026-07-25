@@ -209,3 +209,118 @@ async fn admin_creates_group_and_assigns_member() {
     // 배정 후 위키 관리 가능
     assert_eq!(app.cget(&member.client, "/admin/wiki").await.status(), 200, "배정으로 권한 획득");
 }
+
+// ── D-138 회귀: 위임 관리 권한으로 슈퍼관리자 승격 ────────────────────────────
+// 그룹 *배정*은 `actor_may_grant_group`이 권한상승을 정확히 막고 있었는데,
+// (1) is_admin 토글/수정, (2) 그룹 *정의*(권한 기록), (3) 관리자 계정 삭제 세 경로가 비어 있었다.
+// is_admin 은 Access::build 를 통해 모든 Capability 를 함의하므로 곧 슈퍼관리자다.
+
+/// "회원관리" 권한만 가진 스태프는 남을 관리자로 올릴 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn members_staff_cannot_promote_to_admin() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let staff = app.register().await;
+    app.grant_caps(&staff.username, &["members"]).await;
+    let victim = app.register().await; // 스태프가 만든 부계정 역할
+    let vid = app.user_id(&victim.username).await;
+
+    // 토글 경로
+    let res = app
+        .post_form(&staff.client, &format!("/admin/members/{vid}/toggle-admin"), &format!("/admin/members/{vid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let is_admin: bool = ondol_core::sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
+        .bind(vid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!is_admin, "회원관리 권한만으로 관리자 승격이 되면 안 된다");
+
+    // 수정 폼 경로 (is_admin 체크박스)
+    let res = app
+        .post_form(
+            &staff.client,
+            &format!("/admin/members/{vid}"),
+            &format!("/admin/members/{vid}"),
+            &[("nickname", "닉"), ("email", "a@b.c"), ("is_admin", "on")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let is_admin: bool = ondol_core::sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
+        .bind(vid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(!is_admin, "수정 폼으로도 관리자 승격이 되면 안 된다");
+}
+
+/// 슈퍼관리자는 여전히 승격할 수 있다(기능 보존).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn superadmin_can_still_promote() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let member = app.register().await;
+    let mid = app.user_id(&member.username).await;
+
+    let res = app
+        .post_form(&admin.client, &format!("/admin/members/{mid}/toggle-admin"), &format!("/admin/members/{mid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let is_admin: bool = ondol_core::sqlx::query_scalar("SELECT is_admin FROM users WHERE id = $1")
+        .bind(mid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(is_admin, "슈퍼관리자는 승격 가능해야 한다");
+}
+
+/// "역할관리" 권한만 가진 스태프는 자신에게 없는 권한을 그룹에 심을 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn roles_staff_cannot_grant_caps_it_lacks() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let staff = app.register().await;
+    app.grant_caps(&staff.username, &["roles"]).await;
+
+    let gname = format!("승격그룹{}", common::uniq());
+    let res = app
+        .post_form(
+            &staff.client,
+            "/admin/roles",
+            "/admin/roles",
+            &[("name", gname.as_str()), ("rank", "9"), ("caps", "superadmin"), ("caps", "roles")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let caps: Vec<String> = ondol_core::sqlx::query_scalar(
+        "SELECT capability FROM member_group_caps c
+         JOIN member_groups g ON g.id = c.group_id WHERE g.name = $1",
+    )
+    .bind(&gname)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert!(!caps.iter().any(|c| c == "superadmin"), "보유하지 않은 superadmin 이 기록되면 안 된다: {caps:?}");
+    assert!(caps.iter().any(|c| c == "roles"), "보유한 권한은 정상 기록: {caps:?}");
+}
+
+/// "회원관리" 권한만으로 관리자 계정을 삭제할 수 없다(권한상승의 반대 방향).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn members_staff_cannot_delete_admin_account() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let staff = app.register().await;
+    app.grant_caps(&staff.username, &["members"]).await;
+    let aid = app.user_id(&admin.username).await;
+
+    let res = app
+        .post_form(&staff.client, &format!("/admin/members/{aid}/delete"), &format!("/admin/members/{aid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let still: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = $1")
+        .bind(aid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(still, 1, "관리자 계정이 삭제되면 안 된다");
+}

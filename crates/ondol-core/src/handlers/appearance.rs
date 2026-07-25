@@ -8,6 +8,9 @@
 //!
 //! 보안: 테마는 Tera 템플릿(코드 실행 불가)이라 PHP 테마와 달리 RCE가 구조적으로 불가능.
 //! 압축 해제 시 경로 탈출(`..`/절대경로) 차단, id는 `[a-z0-9-_]`로 한정.
+//! 인증·관리자 화면은 [`is_protected_template`]로 오버라이드를 막는다 (D-138) —
+//! 패키지 템플릿이 코어 동일 경로를 덮어쓰므로, 막지 않으면 Settings 권한만으로
+//! 로그인·관리자 페이지에 임의 HTML/JS 를 심을 수 있다.
 
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
@@ -181,6 +184,32 @@ pub async fn install_url(
     }
 }
 
+/// 패키지가 오버라이드할 수 없는 템플릿인가 (D-138).
+///
+/// 인증·관리자·설치 화면은 세션 탈취나 권한 조작으로 직결되므로 테마/스킨이 건드릴 수 없다.
+/// 판정은 패키지 내부 상대 경로(`templates/...`) 기준이며, 디렉터리 구분자는 정규화해서 본다.
+fn is_protected_template(rel: &str) -> bool {
+    let p = rel.replace('\\', "/");
+    let Some(t) = p.strip_prefix("templates/") else {
+        return false;
+    };
+    // 관리자 영역 전체
+    if t.starts_with("admin/") || t.starts_with("developer/") || t.starts_with("oauth/") {
+        return true;
+    }
+    // 인증·계정·설치 단일 파일
+    matches!(
+        t,
+        "login.html"
+            | "register.html"
+            | "setup.html"
+            | "find_password.html"
+            | "reset_password.html"
+            | "social_confirm.html"
+            | "profile.html"
+    )
+}
+
 /// zip 바이트를 검증해 themes|skins/<id>/ 에 푼다. 매니페스트(theme.toml/skin.toml)가 있어야 한다.
 fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
@@ -222,6 +251,17 @@ fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
             continue;
         };
         if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.contains('\\') {
+            continue;
+        }
+        // 보호 템플릿은 오버라이드 금지 (D-138).
+        //
+        // 테마/스킨 템플릿은 코어 동일 경로를 덮어쓴다. 그래서 패키지에 `templates/login.html`이나
+        // `templates/admin/*.html`을 넣으면 로그인·관리자 화면에 임의 HTML/JS 를 심을 수 있었다 —
+        // 설치 권한은 Settings cap 이므로, 위임 관리자가 슈퍼관리자 세션을 노릴 수 있는 경로다.
+        // 문서(THEME-SYSTEM.md)는 "선언한 slot 만 오버라이드"라고 했지만 코드가 그 필드를 읽지 않았고,
+        // 기존 테마들도 선언 없이 동작해왔다 — 선언을 강제하는 대신 **민감 경로를 차단**한다.
+        if is_protected_template(rel) {
+            tracing::warn!(package = %id, entry = %rel, "보호 템플릿 오버라이드 시도 — 건너뜀");
             continue;
         }
         let target: PathBuf = dest.join(rel);
@@ -339,4 +379,44 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/appearance/activate", post(activate_theme))
         .route("/admin/appearance/{kind}/{id}/export", get(export))
         .route("/admin/appearance/{kind}/{id}/delete", post(delete))
+}
+
+#[cfg(test)]
+mod protected_template_tests {
+    use super::is_protected_template;
+
+    #[test]
+    fn blocks_auth_and_admin_templates() {
+        for p in [
+            "templates/login.html",
+            "templates/register.html",
+            "templates/setup.html",
+            "templates/reset_password.html",
+            "templates/admin/members.html",
+            "templates/admin/nested/deep.html",
+            "templates/developer/docs.html",
+            "templates/oauth/authorize.html",
+        ] {
+            assert!(is_protected_template(p), "{p} 는 보호돼야 한다");
+        }
+    }
+
+    #[test]
+    fn allows_ordinary_theme_templates() {
+        for p in [
+            "templates/board.html",
+            "templates/base.html",
+            "templates/partials/header.html",
+            "templates/post_view.html",
+            "assets/style.css",
+            "theme.toml",
+        ] {
+            assert!(!is_protected_template(p), "{p} 는 허용돼야 한다");
+        }
+    }
+
+    #[test]
+    fn normalizes_separators() {
+        assert!(is_protected_template("templates\\admin\\members.html"));
+    }
 }

@@ -87,7 +87,7 @@ pub async fn site(State(state): State<AppState>) -> ApiResult {
     .into_response())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct PageQuery {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -103,10 +103,46 @@ pub struct PageQuery {
 /// 앱 토큰은 비로그인 주체 → 공개(목록 레벨 1) 콘텐츠만.
 const PUBLIC_LEVEL: i64 = 1;
 
+/// 페이지 상한 (D-138) — `(page - 1) * per` 오버플로 방지.
+/// `per_page`는 clamp 되어 있었는데 `page`는 무제한이라 `?page=i64::MAX`로 곱셈이 넘쳤다
+/// (릴리스는 랩어라운드 → 음수 OFFSET 으로 DB 오류 500, 디버그는 패닉).
+/// 실사용 상한을 넉넉히 두면서 곱셈이 절대 넘치지 않는 값.
+const MAX_PAGE: i64 = 1_000_000;
+
 fn paging(q: &PageQuery) -> (i64, i64, i64) {
-    let page = q.page.unwrap_or(1).max(1);
+    let page = q.page.unwrap_or(1).clamp(1, MAX_PAGE);
     let per = q.per_page.unwrap_or(20).clamp(1, 100);
     (page, per, (page - 1) * per)
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    fn q(page: Option<i64>, per: Option<i64>) -> PageQuery {
+        PageQuery { page, per_page: per, ..Default::default() }
+    }
+
+    #[test]
+    fn defaults_to_first_page() {
+        assert_eq!(paging(&q(None, None)), (1, 20, 0));
+    }
+
+    #[test]
+    fn per_page_is_clamped() {
+        assert_eq!(paging(&q(Some(1), Some(9999))).1, 100);
+        assert_eq!(paging(&q(Some(1), Some(0))).1, 1);
+    }
+
+    #[test]
+    fn page_is_clamped_and_offset_never_overflows() {
+        // 예전에는 (page-1)*per 이 i64 를 넘겨 음수 OFFSET 이 됐다
+        let (page, _, offset) = paging(&q(Some(i64::MAX), Some(100)));
+        assert_eq!(page, MAX_PAGE);
+        assert!(offset > 0, "오프셋이 음수가 되면 안 된다: {offset}");
+        let (_, _, neg) = paging(&q(Some(-5), Some(20)));
+        assert_eq!(neg, 0, "음수 페이지는 첫 페이지로");
+    }
 }
 
 pub async fn boards(State(state): State<AppState>, Extension(auth): Extension<ApiAuth>) -> ApiResult {
@@ -478,12 +514,37 @@ pub async fn create_comment(
     if content.is_empty() {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required."));
     }
-    let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM posts WHERE id = $1 AND NOT is_draft")
-        .bind(post_id)
-        .fetch_optional(&state.pool)
+    // 글 존재 + 게시판 권한 (D-138).
+    //
+    // 예전에는 `NOT is_draft`만 봐서 `create_post`보다 한 겹 약했다 — board:write 토큰으로
+    // **읽을 수 없는 글에 댓글을 달 수 있었다**(읽기는 read_level 이 막고 쓰기는 무검사).
+    // 읽기(read_level)와 댓글(comment_level)을 모두 요구하고, 비밀글은 작성자만 허용한다.
+    let row: Option<(i64, i64, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT b.read_level, b.comment_level, p.is_secret, p.user_id
+         FROM posts p JOIN boards b ON b.id = p.board_id
+         WHERE p.id = $1 AND NOT p.is_draft",
+    )
+    .bind(post_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let Some((read_level, comment_level, is_secret, author_id)) = row else {
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
+    };
+    let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+        .bind(actor)
+        .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-    if exists.is_none() {
+    if actor_level < read_level || actor_level < comment_level {
+        return Err(err_json(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "You don't have permission to comment on this post.",
+        ));
+    }
+    // 비밀글은 작성자만 — 읽을 수 없는 글에 쓰는 경로를 남기지 않는다
+    if is_secret && author_id != Some(actor) {
         return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
     }
     let (cid,): (i64,) = sqlx::query_as(

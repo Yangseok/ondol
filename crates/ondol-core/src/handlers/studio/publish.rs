@@ -248,11 +248,17 @@ pub async fn publish_board(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio"));
     }
-    let Some((board_id,)): Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+    // 게시판 쓰기 레벨 검사 (D-138) — 예전에는 boards.write_level 을 보지 않아 Studio 권한만으로
+    // 쓰기 제한 게시판에 글을 넣을 수 있었다. 같은 저장소의 ai::compose 는 정확히 검사하고 있다.
+    let Some((board_id, write_level)): Option<(i64, i64)> =
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
     else {
         return Ok(Redirect::to(&format!("/studio/{id}/publish")));
     };
+    if user.level < write_level {
+        tracing::warn!(project = id, board = %form.board.trim(), write_level, "발행 거부 — 게시판 쓰기 레벨 미달");
+        return Ok(Redirect::to(&format!("/studio/{id}/publish?error=board_denied")));
+    }
     // 요약본 본문(게시글) — 전체 전문은 첨부로.
     let (title, html) = crate::book::compile_board_html(&state.pool, id).await?;
     let content = crate::handlers::post::sanitize_html(&html);
@@ -324,9 +330,14 @@ pub async fn publish_serial(
     let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
     let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
     if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
-    let Some((board_id,)): Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+    // 게시판 쓰기 레벨 검사 (D-138) — publish_board 와 같은 규칙
+    let Some((board_id, write_level)): Option<(i64, i64)> =
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
     else { return Ok(Redirect::to(&format!("/studio/{id}/publish"))); };
+    if user.level < write_level {
+        tracing::warn!(project = id, board = %form.board.trim(), write_level, "연재 발행 거부 — 게시판 쓰기 레벨 미달");
+        return Ok(Redirect::to(&format!("/studio/{id}/publish?error=board_denied")));
+    }
 
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
@@ -360,6 +371,44 @@ pub async fn publish_wiki(
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let toc = crate::i18n::translate(&ui, "st.pub_toc");
     let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;
+
+    // 위키 권한 검사 (D-138) — 예전에는 `wiki_pages`에 직접 upsert 해서 잠금·레벨·승인(D-047)·
+    // 금지어·리비전 5종을 전부 우회했다. Studio 권한만으로 잠긴 문서를 이력 없이 덮어쓸 수 있었다.
+    // 발행은 여러 문서를 한 번에 쓰므로, **하나라도 쓸 수 없으면 전체를 중단**한다(부분 발행 방지).
+    let wiki_user = Some(user.clone());
+    let is_wiki_manager = crate::handlers::wiki::can_manage_wiki(&wiki_user);
+    // 승인 워크플로가 켜져 있는데 위키 관리 권한이 없으면, 책 전체를 대기 리비전으로 만드는 것은
+    // 의미가 없으므로 발행 자체를 거부한다.
+    if !is_wiki_manager && crate::handlers::wiki::approval_required(&state).await? {
+        return Ok(Redirect::to(&format!("/studio/{id}/publish?error=wiki_approval")));
+    }
+    let mut targets: Vec<String> = vec![book_title.clone()];
+    for (chap_title, _) in &chapters {
+        targets.push(format!("{book_title}: {chap_title}"));
+    }
+    for t in &targets {
+        let row: Option<(bool,)> =
+            sqlx::query_as("SELECT is_locked FROM wiki_pages WHERE title = $1")
+                .bind(t)
+                .fetch_optional(&state.pool)
+                .await?;
+        let exists = row.is_some();
+        let locked = row.map(|r| r.0).unwrap_or(false);
+        if !crate::handlers::wiki::may_save(&state, &wiki_user, exists, locked).await? {
+            tracing::warn!(project = id, page = %t, locked, "위키 발행 거부 — 문서 저장 권한 없음");
+            return Ok(Redirect::to(&format!("/studio/{id}/publish?error=wiki_denied")));
+        }
+    }
+    // 금지어 (D-021) — 일반 위키 편집과 같은 규칙
+    let banned = crate::handlers::setting_value(&state, "banned_words", "").await?;
+    let mut bodies: Vec<&str> = vec![&book_title];
+    for (chap_title, html) in &chapters {
+        bodies.push(chap_title);
+        bodies.push(html);
+    }
+    if crate::handlers::find_banned_word(&banned, &bodies).is_some() {
+        return Ok(Redirect::to(&format!("/studio/{id}/publish?error=wiki_banned")));
+    }
     // 색인 페이지: 장 제목을 [[위키링크]]로
     let mut index = format!("<p>{}</p>\n<h3>{toc}</h3>\n<ul>\n", crate::handlers::post::sanitize_html(&project.synopsis));
     for (chap_title, _) in &chapters {
@@ -367,13 +416,25 @@ pub async fn publish_wiki(
         index.push_str(&format!("<li>[[{}]]</li>\n", page));
     }
     index.push_str("</ul>\n");
+    // 저장은 일반 위키 편집과 같은 유스케이스를 탄다 (D-138) — 리비전이 기록되므로
+    // 발행이 남의 문서를 덮어써도 되돌릴 수 있다. 직접 upsert 하던 시절엔 이력이 남지 않았다.
+    let editor_name = user.nickname.clone();
+    let editor_id = user.id;
     let upsert = |title: String, content: String| {
-        let pool = state.pool.clone();
+        let state = state.clone();
+        let editor_name = editor_name.clone();
         async move {
-            sqlx::query(
-                "INSERT INTO wiki_pages (title, content, updated_at) VALUES ($1,$2,now())
-                 ON CONFLICT (title) DO UPDATE SET content=EXCLUDED.content, updated_at=now()",
-            ).bind(title).bind(content).execute(&pool).await
+            crate::handlers::wiki::save_via_service(
+                &state,
+                crate::application::wiki::SaveRequest {
+                    title,
+                    content,
+                    editor_id: Some(editor_id),
+                    editor_name,
+                    comment: "studio publish".to_string(),
+                },
+            )
+            .await
         }
     };
     // 발행 본문 저장은 이력과 달리 실패를 삼키면 챕터가 조용히 누락된 채 published가 된다 → 전파(500)

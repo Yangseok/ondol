@@ -2068,3 +2068,89 @@ async fn outline_generate_runs_async_via_job_queue() {
         .await
         .unwrap();
 }
+
+// ── D-138 회귀: 스튜디오 발행이 위키·게시판 권한을 우회 ──────────────────────
+// 발행 경로는 wiki_pages 에 직접 upsert 하고 boards.write_level 을 보지 않아,
+// Studio 권한만으로 (1) 잠긴 위키 문서를 이력 없이 덮어쓰고 (2) 쓰기 제한 게시판에 글을
+// 넣을 수 있었다. 같은 저장소의 일반 편집·ai::compose 는 두 규칙을 정확히 지키고 있었다.
+
+/// 잠긴 위키 문서는 Studio 권한만으로 덮어쓸 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn studio_publish_cannot_overwrite_locked_wiki_page() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    app.grant_caps(&author.username, &["studio"]).await;
+
+    let res = app
+        .post_form(&author.client, "/studio", "/studio/new", &[("title", "잠금테스트책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+
+    // 발행 대상이 될 색인 문서를 미리 만들고 잠근다
+    ondol_core::sqlx::query(
+        "INSERT INTO wiki_pages (title, content, is_locked, updated_at) VALUES ($1,'원본',true,now())
+         ON CONFLICT (title) DO UPDATE SET content='원본', is_locked=true",
+    )
+    .bind("잠금테스트책")
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let res = app
+        .post_form(&author.client, &format!("/studio/{pid}/publish/wiki"), &format!("/studio/{pid}/publish"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("error=wiki_denied"), "잠긴 문서는 거부: {}", location(&res));
+
+    let content: String =
+        ondol_core::sqlx::query_scalar("SELECT content FROM wiki_pages WHERE title = $1")
+            .bind("잠금테스트책")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(content, "원본", "잠긴 문서 본문이 덮어써지면 안 된다");
+}
+
+/// 쓰기 레벨이 높은 게시판에는 Studio 권한만으로 발행할 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn studio_publish_respects_board_write_level() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    app.grant_caps(&author.username, &["studio"]).await;
+
+    let slug = format!("hi{}", common::uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO boards (slug, name, description, write_level) VALUES ($1,$1,'',9)",
+    )
+    .bind(&slug)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let res = app
+        .post_form(&author.client, "/studio", "/studio/new", &[("title", "레벨테스트책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+
+    let res = app
+        .post_form(
+            &author.client,
+            &format!("/studio/{pid}/publish/board"),
+            &format!("/studio/{pid}/publish"),
+            &[("board", slug.as_str())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("error=board_denied"), "쓰기 레벨 미달은 거부: {}", location(&res));
+
+    let posts: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id = p.board_id WHERE b.slug = $1",
+    )
+    .bind(&slug)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(posts, 0, "글이 생성되면 안 된다");
+}

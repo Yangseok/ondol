@@ -266,7 +266,12 @@ pub async fn member_update(
         // 순위(레벨)는 그룹 배정으로 관리한다 (D-048) — 직접 입력 폐지
         // 본인의 관리자 권한 해제/차단 불가 (잠금 방지)
         if me.id != id {
-            am.is_admin = Set(form.is_admin.is_some());
+            // `is_admin`은 모든 Capability를 함의하므로(=슈퍼관리자) 부여·회수는 슈퍼관리자만 (D-138).
+            // 그룹 배정이 `actor_may_grant_group`으로 막고 있는 권한상승을 이 경로가 우회했다 —
+            // "회원관리" 권한만 가진 스태프가 부계정을 슈퍼관리자로 올릴 수 있었다.
+            if me.has(Capability::SuperAdmin) {
+                am.is_admin = Set(form.is_admin.is_some());
+            }
             am.is_blocked = Set(form.is_blocked.is_some());
         }
         am.update(&state.db).await?;
@@ -299,7 +304,9 @@ pub async fn member_toggle_admin(
     RequireCap { user: me, .. }: RequireCap<caps::Members>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    if me.id != id {
+    // `is_admin` 부여는 곧 슈퍼관리자 승격이다 — 슈퍼관리자만 (D-138).
+    // 본인 예외(`me.id != id`)는 부계정을 만들면 우회되므로 잠금 방지 용도로만 유효하다.
+    if me.id != id && me.has(Capability::SuperAdmin) {
         if let Some(target) = users::Entity::find_by_id(id).one(&state.db).await? {
             let toggled = !target.is_admin;
             let mut am: users::ActiveModel = target.into();
@@ -317,6 +324,16 @@ pub async fn member_delete(
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     if me.id != id {
+        // 관리자 계정 삭제는 슈퍼관리자만 (D-138) — "회원관리" 권한만으로 상위 권한자를
+        // 지울 수 있으면 위임 관리 모델(D-048)이 무너진다(권한상승의 반대 방향 공격).
+        let target_is_admin = users::Entity::find_by_id(id)
+            .one(&state.db)
+            .await?
+            .map(|u| u.is_admin)
+            .unwrap_or(false);
+        if target_is_admin && !me.has(Capability::SuperAdmin) {
+            return Ok(Redirect::to(&format!("/admin/members/{id}")));
+        }
         // 회원의 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제된다.
         users::Entity::delete_by_id(id).exec(&state.db).await?;
     }
@@ -397,19 +414,65 @@ pub struct RoleForm {
     pub caps: Vec<String>,
 }
 
-async fn write_role_caps(state: &AppState, group_id: i64, caps: &[String]) -> Result<()> {
+/// 그룹의 관리 권한을 기록한다.
+///
+/// **액터가 보유한 권한만 기록한다** (D-138) — 슈퍼관리자는 예외.
+/// 자신에게 없는 권한을 그룹에 심는 것은 지연된 권한상승이다("역할관리" 권한만 가진 스태프가
+/// `superadmin` 권한을 가진 그룹을 만들어 두는 식). 그룹 *배정*은 `actor_may_grant_group`이
+/// 이미 같은 원칙으로 막고 있었는데, 그룹 *정의* 경로만 비어 있었다.
+///
+/// 기존 권한 중 액터가 만질 수 없는 것은 **그대로 보존**한다 — 그러지 않으면 권한이 좁은 액터가
+/// 그룹을 저장하는 것만으로 상위 권한을 지워버린다(권한상승의 반대 방향).
+async fn write_role_caps(
+    state: &AppState,
+    actor: &CurrentUser,
+    group_id: i64,
+    caps: &[String],
+) -> Result<()> {
+    let is_super = actor.has(Capability::SuperAdmin);
+    let existing: Vec<String> =
+        sqlx::query_scalar("SELECT capability FROM member_group_caps WHERE group_id = $1")
+            .bind(group_id)
+            .fetch_all(&state.pool)
+            .await?;
+    // 액터가 보유하지 않은 기존 권한 = 건드릴 수 없는 권한 → 유지 대상
+    let preserved: Vec<String> = if is_super {
+        Vec::new()
+    } else {
+        existing
+            .into_iter()
+            .filter(|c| c.parse::<Capability>().map(|cap| !actor.has(cap)).unwrap_or(true))
+            .collect()
+    };
+
     sqlx::query("DELETE FROM member_group_caps WHERE group_id = $1")
         .bind(group_id)
         .execute(&state.pool)
         .await?;
-    for cap in caps {
-        if let Ok(c) = cap.parse::<Capability>() {
-            sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(group_id)
-                .bind(c.as_str())
-                .execute(&state.pool)
-                .await?;
+
+    let submitted = caps.iter().filter_map(|c| c.parse::<Capability>().ok());
+    let mut to_write: Vec<String> = preserved;
+    for c in submitted {
+        // 액터가 보유하지 않은 권한은 조용히 버린다(슈퍼관리자는 전부 허용)
+        if is_super || actor.has(c) {
+            to_write.push(c.as_str().to_string());
+        } else {
+            tracing::warn!(
+                actor = actor.id,
+                group = group_id,
+                capability = c.as_str(),
+                "보유하지 않은 권한을 그룹에 부여하려는 시도 — 무시"
+            );
         }
+    }
+    to_write.sort();
+    to_write.dedup();
+    for cap in to_write {
+        sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(group_id)
+            .bind(&cap)
+            .execute(&state.pool)
+            .await?;
     }
     Ok(())
 }
@@ -417,7 +480,7 @@ async fn write_role_caps(state: &AppState, group_id: i64, caps: &[String]) -> Re
 pub async fn role_create(
     State(state): State<AppState>,
     _session: Session,
-    _: RequireCap<caps::Roles>,
+    RequireCap { user: me, .. }: RequireCap<caps::Roles>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
 ) -> Result<Redirect> {
     let name = form.name.trim();
@@ -433,14 +496,14 @@ pub async fn role_create(
     .bind(rank)
     .fetch_one(&state.pool)
     .await?;
-    write_role_caps(&state, id, &form.caps).await?;
+    write_role_caps(&state, &me, id, &form.caps).await?;
     Ok(Redirect::to("/admin/roles"))
 }
 
 pub async fn role_update(
     State(state): State<AppState>,
     _session: Session,
-    _: RequireCap<caps::Roles>,
+    RequireCap { user: me, .. }: RequireCap<caps::Roles>,
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<RoleForm>,
 ) -> Result<Redirect> {
@@ -452,7 +515,7 @@ pub async fn role_update(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    write_role_caps(&state, id, &form.caps).await?;
+    write_role_caps(&state, &me, id, &form.caps).await?;
     Ok(Redirect::to("/admin/roles"))
 }
 
