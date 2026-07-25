@@ -1926,6 +1926,30 @@
   코어 lib 327 전부 통과. **학습 테스트**: 더미 600표본 → held-out 정확도 1.00(spam·signup 각각). **엔드투엔드**:
   학습된 `models/spam.json`을 Rust가 로드해 스팸(변조·영문 포함) p≈1.0 / 정상 p≈0.0 분류 확인. 실 DB 마이그레이션 0012 적용·앱 기동 확인.
 
+## D-137: 모바일 채팅 앱 + 채팅 공개 API (그룹 채팅, 모노레포) — 선행 기획
+
+- **날짜**: 2026-07-25
+- **배경**: Ondol API를 백엔드로 쓰는 React Native(Expo) 채팅 앱을 만들기로 결정. 실측 결과 현재 API에는
+  채팅 기능이 없다 — 세션 기반 1:1 쪽지(`messages`)만 있고 공개 API 미노출, 채팅용 실시간도 없음(WebSocket
+  인프라는 스튜디오 D-070에 존재). 따라서 **백엔드 채팅 API 신설이 앱의 전제**. 전체 기획은 `docs/CHAT-APP-PLAN.md`.
+- **결정(사용자 확정)**:
+  - **(1) 백엔드 채팅 API를 이 저장소에 구현** — DDD(D-035)·마이그레이션 러너(D-073)·기존 API 규약 준수.
+  - **(2) 처음부터 그룹 채팅** — 신규 스키마 `chat_conversations`/`chat_participants`/`chat_messages`
+    (1:1은 참여자 2명 대화, direct dedupe). 기존 세션 쪽지와 분리. FK CASCADE(D-005), 안읽음은
+    `participants.last_read_message_id` 기준.
+  - **(3) OAuth `authorization_code` + PKCE**(공개 클라이언트) + refresh(D-057 재사용) — 모바일 로그인.
+  - **(4) 실시간**: `/api/v1/chat/ws`(axum ws, 대화 참여자 브로드캐스트) — 스튜디오 outline WS 패턴 재사용.
+    단일 서버 전제, 다중 인스턴스 확장 시 Redis pub/sub(D-104).
+  - **(5) 스코프** `message:read`/`message:write`. 엔드포인트는 대화(conversation) 중심 `/api/v1/chat/*`.
+  - **(6) 문서화**: 채팅 API를 `/developer/docs`(HTML) + `/api/openapi.json`에 **구현과 같은 커밋에서** 반영
+    (D-112 때 HTML 문서 누락 재발 방지 — 명시 규약).
+  - **(7) 모노레포**: Expo 앱을 `apps/chat/`에 둠. 디자인 = gluestack-ui v2 + nativewind, 채팅 UI = gifted-chat.
+    상태관리 = Zustand(클라이언트) + React Query(서버) 분리.
+- **이유**: 채팅은 실시간·인증·푸시가 얽혀 백엔드 없이는 성립 불가. 그룹 우선은 1:1을 특수 케이스로 포섭해
+  나중 재설계를 피함. 문서 동시 반영은 reserve·books(D-112)에서 HTML 문서를 빠뜨린 실수의 재발 방지.
+- **상태**: **기획 확정, 구현 미착수.** 착수 순서·마일스톤(M0~M6)은 `docs/CHAT-APP-PLAN.md` §8.
+- **미착수/후속**: 이미지·파일 첨부(FileStore D-082 재사용), 메시지 수정/반응, 공개 채널, 통화/E2E.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
