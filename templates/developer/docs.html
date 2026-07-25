@@ -57,6 +57,12 @@
     <a href="#ep-products">{{ t(key="dv.ep_products", lang=lang) }}</a>
     <a href="#ep-product">{{ t(key="dv.ep_product", lang=lang) }}</a>
     <a href="#ep-search">{{ t(key="dv.ep_search", lang=lang) }}</a>
+    <a href="#ep-reserve-events">{{ t(key="dv.ep_reserve_events", lang=lang) }}</a>
+    <a href="#ep-reserve-seats">{{ t(key="dv.ep_reserve_seats", lang=lang) }}</a>
+    <a href="#ep-reserve-days">{{ t(key="dv.ep_reserve_days", lang=lang) }}</a>
+    <a href="#ep-books">{{ t(key="dv.ep_books", lang=lang) }}</a>
+    <a href="#ep-book">{{ t(key="dv.ep_book", lang=lang) }}</a>
+    <a href="#ep-book-node">{{ t(key="dv.ep_book_node", lang=lang) }}</a>
     <div class="grp">{{ t(key="dv.grp_write", lang=lang) }}</div>
     <a href="#ep-create-post">{{ t(key="dv.ep_create_post", lang=lang) }}</a>
     <a href="#ep-create-comment">{{ t(key="dv.ep_create_comment", lang=lang) }}</a>
@@ -185,6 +191,92 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/search?q=검색어" -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "posts": [ { "id": 42, "title": "제목", "board_slug": "free" } ],
             "wiki": [ { "title": "문서명" } ] } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-reserve-events">
+      <h3>{{ t(key="dv.ep_reserve_events", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/reserve/events</span><span class="badge">reserve:read</span></div>
+      <p class="desc">{{ t(key="dv.reserve_events_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>q</code></td><td>query</td><td>string</td><td>—</td><td>{{ t(key="dv.p_q_title", lang=lang) }}</td></tr>
+          <tr><td><code>date</code></td><td>query</td><td>string</td><td>—</td><td>{{ t(key="dv.p_from", lang=lang) }}</td></tr>
+          <tr><td><code>guests</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_guests", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/reserve/events -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 3, "title": "콘서트", "state": "open",
+            "remaining": 42, "total": 100, "price": 55000 } ] }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-reserve-seats">
+      <h3>{{ t(key="dv.ep_reserve_seats", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/reserve/events/{id}/seats</span><span class="badge">reserve:read</span></div>
+      <p class="desc">{{ t(key="dv.reserve_seats_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_event_id", lang=lang) }}</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/reserve/events/3/seats -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "seat_no": "A-01", "booked": false, "price": 55000 } ],
+  "grades": { "VIP": 88000 }, "base_price": 55000 }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-reserve-days">
+      <h3>{{ t(key="dv.ep_reserve_days", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/reserve/events/{id}/days</span><span class="badge">reserve:read</span></div>
+      <p class="desc">{{ t(key="dv.reserve_days_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_event_id", lang=lang) }}</td></tr>
+          <tr><td><code>from</code></td><td>query</td><td>string</td><td>—</td><td>{{ t(key="dv.p_from", lang=lang) }}</td></tr>
+          <tr><td><code>to</code></td><td>query</td><td>string</td><td>—</td><td>{{ t(key="dv.p_to", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/reserve/events/3/days?from=2026-08-01&to=2026-08-31" \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "date": "2026-08-01", "occupied": 2 } ],
+  "capacity": 5, "kind": "stay" }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-books">
+      <h3>{{ t(key="dv.ep_books", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/books</span><span class="badge">book:read</span></div>
+      <p class="desc">{{ t(key="dv.books_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/books -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 1, "title": "제목", "genre": "소설", "logline": "한 줄 소개",
+            "readable": 12, "total": 20 } ] }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-book">
+      <h3>{{ t(key="dv.ep_book", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/books/{id}</span><span class="badge">book:read</span></div>
+      <p class="desc">{{ t(key="dv.book_detail_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_book_id", lang=lang) }}</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/books/1 -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 1, "title": "제목", "genre": "소설", "logline": "한 줄 소개" },
+  "nodes": [ { "id": 5, "kind": "section", "title": "1절", "depth": 2, "has_content": true } ] }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-book-node">
+      <h3>{{ t(key="dv.ep_book_node", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/books/{id}/nodes/{node}</span><span class="badge">book:read</span></div>
+      <p class="desc">{{ t(key="dv.book_node_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_book_id", lang=lang) }}</td></tr>
+          <tr><td><code>node</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_node_id", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/books/1/nodes/5 -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 5, "title": "1절", "kind": "section",
+            "content": "&lt;p&gt;본문&lt;/p&gt;" } }</pre></div>
     </section>
 
     <section class="api-ep" id="ep-create-post">
