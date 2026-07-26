@@ -1123,3 +1123,144 @@ async fn refresh_requires_client_secret_for_confidential_client() {
         .unwrap();
     assert_eq!(res.status(), 401, "시크릿 없는 refresh 는 401");
 }
+
+/// 멱등키 선점 (D-148) — 실행 **전에** 키를 잡으므로 처리 중 재시도는 중복 실행 대신 409.
+///
+/// 예전에는 키가 작업 완료 후에 기록돼, 조회와 기록 사이에 같은 키가 두 번 들어오면
+/// 둘 다 "기록 없음"을 보고 주문을 각각 만들었다 — 멱등키가 막아야 할 바로 그 사고다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn order_idempotency_key_in_flight_blocks_duplicate() {
+    let Some(app) = TestApp::spawn().await else { return };
+    app.set_setting("shop_ship_fee", "0").await;
+    app.set_setting("shop_free_ship_threshold", "0").await;
+    let buyer = app.register().await;
+    let uid = app.user_id(&buyer.username).await;
+    let pid = app.create_product(10000, 5).await;
+    let tok = make_token(&app, Some(uid), "shop:order").await;
+    let cdb = client_db_of(&app, &tok).await;
+    let c = new_client();
+    let url = format!("{}/api/v1/shop/orders", app.base);
+    let payload = format!(
+        r#"{{"items":[{{"product_id":{pid},"qty":2}}],"orderer_name":"홍길동","phone":"010-0000-0000","address":"서울시"}}"#
+    );
+    let key = format!("race_{}", uniq());
+
+    // 먼저 들어온 요청이 아직 처리 중인 상태를 만든다.
+    claim_row(&app, cdb, &key, "now()").await;
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", &key)
+        .header("content-type", "application/json")
+        .body(payload.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 409, "처리 중인 키는 409");
+    let j: Value = ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(j["error"]["code"], "idempotency_in_flight");
+    let (stock,): (i64,) = ondol_core::sqlx::query_as("SELECT stock FROM shop_products WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(stock, 5, "차단된 요청은 재고를 건드리지 않는다");
+
+    // 죽은 선점(응답 없이 프로세스가 사라진 경우)은 영구 409 가 되면 안 된다 — 넘겨받는다.
+    ondol_core::sqlx::query(
+        "UPDATE api_idempotency_keys SET created_at = now() - interval '1 hour'
+         WHERE client_id=$1 AND idem_key=$2",
+    )
+    .bind(cdb)
+    .bind(&key)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", &key)
+        .header("content-type", "application/json")
+        .body(payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "방치된 선점은 인수해서 처리한다");
+}
+
+/// 실패한 요청은 선점을 풀어야 한다 (D-148) — 오류를 캐시하면 같은 키로 영영 재시도할 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_request_releases_idempotency_key() {
+    let Some(app) = TestApp::spawn().await else { return };
+    app.set_setting("shop_ship_fee", "0").await;
+    app.set_setting("shop_free_ship_threshold", "0").await;
+    let buyer = app.register().await;
+    let uid = app.user_id(&buyer.username).await;
+    let pid = app.create_product(10000, 5).await;
+    let tok = make_token(&app, Some(uid), "shop:order").await;
+    let cdb = client_db_of(&app, &tok).await;
+    let c = new_client();
+    let url = format!("{}/api/v1/shop/orders", app.base);
+    let key = format!("retry_{}", uniq());
+
+    // 주소 누락 → 400 (선점은 해제돼야 한다)
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", &key)
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"items":[{{"product_id":{pid},"qty":1}}],"orderer_name":"홍길동","phone":"010-0000-0000","address":""}}"#
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let (left,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM api_idempotency_keys WHERE client_id=$1 AND idem_key=$2",
+    )
+    .bind(cdb)
+    .bind(&key)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "실패는 캐시하지 않는다");
+
+    // 같은 키로 정상 재시도 → 성공해야 한다
+    let res = c
+        .post(&url)
+        .header("Authorization", format!("Bearer {tok}"))
+        .header("Idempotency-Key", &key)
+        .header("content-type", "application/json")
+        .body(format!(
+            r#"{{"items":[{{"product_id":{pid},"qty":1}}],"orderer_name":"홍길동","phone":"010-0000-0000","address":"서울시"}}"#
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201, "고쳐서 다시 보내면 처리돼야 한다");
+}
+
+/// 토큰이 속한 api_clients.id
+async fn client_db_of(app: &TestApp, token: &str) -> i64 {
+    let (cdb,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT client_id FROM api_tokens WHERE token_hash=$1")
+            .bind(ondol_core::handlers::api::sha256_hex(token))
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    cdb
+}
+
+/// 처리 중(in_flight) 선점 행을 직접 심는다 — 동시 재시도 상황 재현용.
+async fn claim_row(app: &TestApp, cdb: i64, key: &str, created_at_sql: &str) {
+    ondol_core::sqlx::query(&format!(
+        "INSERT INTO api_idempotency_keys(idem_key, client_id, endpoint, status, response_json, state, created_at)
+         VALUES($1,$2,'POST /api/v1/shop/orders',0,'','in_flight',{created_at_sql})"
+    ))
+    .bind(key)
+    .bind(cdb)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+}

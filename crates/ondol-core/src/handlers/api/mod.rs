@@ -208,31 +208,160 @@ pub(super) fn idem_key(headers: &axum::http::HeaderMap) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub(super) async fn idem_lookup(state: &AppState, client_db: i64, endpoint: &str, key: &str) -> Option<(i32, String)> {
-    sqlx::query_as(
-        "SELECT status, response_json FROM api_idempotency_keys WHERE client_id=$1 AND endpoint=$2 AND idem_key=$3",
+/// 선점된 키가 이 시간을 넘도록 완료되지 않으면 죽은 요청으로 보고 다시 선점을 허용한다 (D-148).
+///
+/// 처리 도중 프로세스가 죽으면 `in_flight` 행이 남는데, 되찾을 길이 없으면 그 키는 영구히
+/// 409 가 된다 — 클라이언트는 같은 키를 재사용할 수밖에 없으므로 주문이 영영 불가능해진다.
+/// 창을 너무 짧게 잡으면 정상 처리 중인 요청을 중복 실행시키므로, 가장 느린 쓰기 경로
+/// (외부 PG 왕복이 낀 주문)의 상한을 넉넉히 넘는 값으로 잡는다.
+pub(super) const IDEM_STALE_SECS: f64 = 120.0;
+
+/// 멱등키 선점 결과 (D-148).
+pub(super) enum IdemClaim {
+    /// 이 요청이 승자다 — 실행 후 반드시 [`idem_complete`] 또는 [`idem_release`] 로 마무리한다.
+    Claimed,
+    /// 같은 키가 이미 완료됐다 — 저장된 응답을 그대로 재생한다.
+    Replay(i32, String),
+    /// 같은 키가 처리 중이다 — 중복 실행 대신 409 로 되돌린다.
+    InFlight,
+}
+
+/// 키를 **실행 전에** 선점한다 (D-148).
+///
+/// UNIQUE(client_id, endpoint, idem_key) 위의 INSERT 라 동시 재시도 중 하나만 삽입에 성공한다.
+/// 방치된 선점(위 [`IDEM_STALE_SECS`])은 `created_at` 을 갱신하며 넘겨받는다.
+pub(super) async fn idem_claim(
+    state: &AppState,
+    client_db: i64,
+    endpoint: &str,
+    key: &str,
+) -> std::result::Result<IdemClaim, Response> {
+    let claimed: Option<(i64,)> = sqlx::query_as(
+        "INSERT INTO api_idempotency_keys(idem_key, client_id, endpoint, status, response_json, state)
+         VALUES($1,$2,$3,0,'','in_flight')
+         ON CONFLICT (client_id, endpoint, idem_key) DO UPDATE SET created_at = now()
+           WHERE api_idempotency_keys.state = 'in_flight'
+             AND api_idempotency_keys.created_at < now() - make_interval(secs => $4)
+         RETURNING id",
+    )
+    .bind(key)
+    .bind(client_db)
+    .bind(endpoint)
+    .bind(IDEM_STALE_SECS)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    if claimed.is_some() {
+        return Ok(IdemClaim::Claimed);
+    }
+    // 삽입도 인수도 못 했다 = 살아 있는 선점이거나 완료된 응답이다.
+    let row: Option<(String, i32, String)> = sqlx::query_as(
+        "SELECT state, status, response_json FROM api_idempotency_keys
+         WHERE client_id=$1 AND endpoint=$2 AND idem_key=$3",
     )
     .bind(client_db)
     .bind(endpoint)
     .bind(key)
     .fetch_optional(&state.pool)
     .await
-    .ok()
-    .flatten()
+    .map_err(db_500)?;
+    match row {
+        Some((s, status, body)) if s == "done" => Ok(IdemClaim::Replay(status, body)),
+        Some(_) => Ok(IdemClaim::InFlight),
+        // 선점 직후 다른 요청이 실패로 해제한 드문 경우 — 재시도할 수 있게 처리 중으로 답한다.
+        None => Ok(IdemClaim::InFlight),
+    }
 }
 
-pub(super) async fn idem_store(state: &AppState, client_db: i64, endpoint: &str, key: &str, status: i32, body: &str) {
-    let _ = sqlx::query(
-        "INSERT INTO api_idempotency_keys(idem_key, client_id, endpoint, status, response_json)
-         VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
+/// 선점을 성공 응답으로 확정한다 — 이후 같은 키는 이 응답을 재생한다 (D-148).
+pub(super) async fn idem_complete(
+    state: &AppState,
+    client_db: i64,
+    endpoint: &str,
+    key: &str,
+    status: i32,
+    body: &str,
+) {
+    // best-effort: 실패해도 이미 만들어진 자원을 되돌릴 수는 없으므로 응답은 그대로 준다.
+    // 다만 조용히 삼키면 재생이 안 되는 이유를 못 찾으므로 로그는 남긴다 (D-102).
+    if let Err(e) = sqlx::query(
+        "UPDATE api_idempotency_keys SET state='done', status=$4, response_json=$5
+         WHERE client_id=$1 AND endpoint=$2 AND idem_key=$3",
     )
-    .bind(key)
     .bind(client_db)
     .bind(endpoint)
+    .bind(key)
     .bind(status)
     .bind(body)
     .execute(&state.pool)
-    .await;
+    .await
+    {
+        tracing::error!("[api] 멱등키 확정 실패({endpoint}): {e}");
+    }
+}
+
+/// 실패한 요청의 선점을 푼다 — 오류는 캐시하지 않으므로 같은 키로 다시 시도할 수 있다 (D-148).
+pub(super) async fn idem_release(state: &AppState, client_db: i64, endpoint: &str, key: &str) {
+    if let Err(e) = sqlx::query(
+        "DELETE FROM api_idempotency_keys
+         WHERE client_id=$1 AND endpoint=$2 AND idem_key=$3 AND state='in_flight'",
+    )
+    .bind(client_db)
+    .bind(endpoint)
+    .bind(key)
+    .execute(&state.pool)
+    .await
+    {
+        tracing::error!("[api] 멱등키 해제 실패({endpoint}): {e}");
+    }
+}
+
+/// 쓰기 핸들러를 멱등키로 감싼다 (D-148).
+///
+/// 본문은 `(상태코드, JSON 문자열)` 을 돌려주고, 저장·재생·응답 조립은 여기서 한다 —
+/// 핸들러마다 "조회 → 실행 → 기록"을 손으로 나열하다 보면 한 군데씩 빠지기 때문이다.
+/// 키가 없으면(헤더 미전송) 그냥 실행한다 — 멱등은 클라이언트가 요청할 때만 제공하는 보장이다.
+pub(super) async fn with_idempotency<F, Fut>(
+    state: &AppState,
+    client_db: i64,
+    endpoint: &str,
+    key: Option<String>,
+    run: F,
+) -> ApiResult
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(StatusCode, String), Response>>,
+{
+    let Some(key) = key else {
+        let (st, body) = run().await?;
+        return Ok(json_response(st, body));
+    };
+    match idem_claim(state, client_db, endpoint, &key).await? {
+        IdemClaim::Replay(st, body) => {
+            return Ok(json_response(
+                StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK),
+                body,
+            ));
+        }
+        IdemClaim::InFlight => {
+            return Err(err_json(
+                StatusCode::CONFLICT,
+                "idempotency_in_flight",
+                "A request with this Idempotency-Key is still being processed. Retry later.",
+            ));
+        }
+        IdemClaim::Claimed => {}
+    }
+    match run().await {
+        Ok((st, body)) => {
+            idem_complete(state, client_db, endpoint, &key, st.as_u16() as i32, &body).await;
+            Ok(json_response(st, body))
+        }
+        Err(resp) => {
+            idem_release(state, client_db, endpoint, &key).await;
+            Err(resp)
+        }
+    }
 }
 
 pub(super) fn json_response(status: StatusCode, body: String) -> Response {

@@ -126,6 +126,10 @@ GET  /api/v1/shop/orders/{id}
 
 - 쓰기/주문 요청에 `Idempotency-Key: <uuid>` 헤더.
 - 같은 키 + 같은 엔드포인트의 재요청은 **저장된 첫 응답을 그대로 반환**(중복 주문 방지). 키는 일정 기간 보관(`api_idempotency_keys`).
+- 키는 **작업 전에 선점**한다(D-148). 따라서 첫 요청이 **아직 처리 중일 때** 같은 키가 들어오면
+  중복 실행 대신 `409 idempotency_in_flight` 로 답한다 — 잠시 후 같은 키로 재시도하면 저장된 응답을 받는다.
+- **실패 응답은 캐시하지 않는다**: 4xx/5xx 로 끝난 요청은 선점을 풀어, 요청을 고쳐 같은 키로 다시 보낼 수 있다.
+- 응답 없이 서버가 죽은 선점은 2분 뒤 자동 해제되어 같은 키를 다시 쓸 수 있다.
 
 ## 8. 운영 표준 (레이트리밋·에러·페이지네이션)
 
@@ -136,7 +140,7 @@ GET  /api/v1/shop/orders/{id}
 { "error": { "code":"forbidden_scope", "message":"...", "request_id":"..." } }
 ```
   코드 예: `invalid_token` 401, `forbidden_scope` 403, `rate_limited` 429, `not_found` 404,
-  `out_of_stock`·`unavailable` 409(D-138). `request_id` 는 **응답 헤더 `X-Request-Id`** 로만 나간다(본문 아님).
+  `out_of_stock`·`unavailable`·`idempotency_in_flight` 409(D-138/D-148). `request_id` 는 **응답 헤더 `X-Request-Id`** 로만 나간다(본문 아님).
 - **페이지네이션**: offset 방식(`page`/`per_page`, per_page 최대 100 · page 최대 1,000,000 — D-138).
   cursor 방식은 **미구현**(대용량 수요가 생기면 추가).
 
@@ -174,7 +178,7 @@ api_tokens(id, token_hash UNIQUE, refresh_hash NULL, client_id, user_id NULL,
            scopes, is_test BOOL, expires_at, refresh_expires_at, created_at, revoked BOOL)
 api_auth_codes(code_hash UNIQUE, client_id, user_id, scopes, redirect_uri,
                code_challenge, expires_at, used BOOL)               -- Phase 2
-api_idempotency_keys(key, client_id, endpoint, response_json, status, created_at) -- Phase 2
+api_idempotency_keys(idem_key, client_id, endpoint, response_json, status, state, created_at) -- Phase 2 (state: in_flight|done, D-148)
 api_webhooks(id, client_id, url, secret_hash, events TEXT, is_active, created_at) -- Phase 3
 api_webhook_deliveries(id, webhook_id, event_id, event_type, status, attempts,
                        last_attempt_at, response_code)               -- Phase 3

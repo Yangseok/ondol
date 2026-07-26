@@ -444,51 +444,45 @@ pub async fn create_post(
     require_scope(&auth, "board:write")?;
     let endpoint = format!("POST /api/v1/boards/{slug}/posts");
     let key = idem_key(&headers);
-    if let Some(k) = &key {
-        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
-            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
+    with_idempotency(&state, auth.client_db_id, &endpoint, key, || async {
+        let Some(actor) = actor_user_id(&state, &auth).await else {
+            return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author (app mode requires a service member)."));
+        };
+        let board: Option<(i64, i64)> = sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
+            .bind(&slug)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(db_500)?;
+        let Some((board_id, write_level)) = board else {
+            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Board not found."));
+        };
+        let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+            .bind(actor)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(db_500)?;
+        if actor_level < write_level {
+            return Err(err_json(StatusCode::FORBIDDEN, "forbidden", "You don't have permission to post on this board."));
         }
-    }
-    let Some(actor) = actor_user_id(&state, &auth).await else {
-        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author (app mode requires a service member)."));
-    };
-    let board: Option<(i64, i64)> = sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
-        .bind(&slug)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(db_500)?;
-    let Some((board_id, write_level)) = board else {
-        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Board not found."));
-    };
-    let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+        let title = body.title.trim();
+        if title.is_empty() {
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "A title is required."));
+        }
+        let content = crate::handlers::post::sanitize_html(&body.content);
+        let (pid,): (i64,) = sqlx::query_as(
+            "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,$3,$4) RETURNING id",
+        )
+        .bind(board_id)
         .bind(actor)
+        .bind(title)
+        .bind(&content)
         .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-    if actor_level < write_level {
-        return Err(err_json(StatusCode::FORBIDDEN, "forbidden", "You don't have permission to post on this board."));
-    }
-    let title = body.title.trim();
-    if title.is_empty() {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "A title is required."));
-    }
-    let content = crate::handlers::post::sanitize_html(&body.content);
-    let (pid,): (i64,) = sqlx::query_as(
-        "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,$3,$4) RETURNING id",
-    )
-    .bind(board_id)
-    .bind(actor)
-    .bind(title)
-    .bind(&content)
-    .fetch_one(&state.pool)
+        emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
+        Ok((StatusCode::CREATED, json!({ "data": { "id": pid } }).to_string()))
+    })
     .await
-    .map_err(db_500)?;
-    emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
-    let payload = json!({ "data": { "id": pid } }).to_string();
-    if let Some(k) = &key {
-        idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
-    }
-    Ok(json_response(StatusCode::CREATED, payload))
 }
 
 #[derive(Deserialize)]
@@ -507,66 +501,60 @@ pub async fn create_comment(
     require_scope(&auth, "board:write")?;
     let endpoint = format!("POST /api/v1/posts/{post_id}/comments");
     let key = idem_key(&headers);
-    if let Some(k) = &key {
-        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, &endpoint, k).await {
-            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
+    with_idempotency(&state, auth.client_db_id, &endpoint, key, || async {
+        let Some(actor) = actor_user_id(&state, &auth).await else {
+            return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author."));
+        };
+        let content = body.content.trim();
+        if content.is_empty() {
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required."));
         }
-    }
-    let Some(actor) = actor_user_id(&state, &auth).await else {
-        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the author."));
-    };
-    let content = body.content.trim();
-    if content.is_empty() {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Content is required."));
-    }
-    // 글 존재 + 게시판 권한 (D-138).
-    //
-    // 예전에는 `NOT is_draft`만 봐서 `create_post`보다 한 겹 약했다 — board:write 토큰으로
-    // **읽을 수 없는 글에 댓글을 달 수 있었다**(읽기는 read_level 이 막고 쓰기는 무검사).
-    // 읽기(read_level)와 댓글(comment_level)을 모두 요구하고, 비밀글은 작성자만 허용한다.
-    let row: Option<(i64, i64, bool, Option<i64>)> = sqlx::query_as(
-        "SELECT b.read_level, b.comment_level, p.is_secret, p.user_id
-         FROM posts p JOIN boards b ON b.id = p.board_id
-         WHERE p.id = $1 AND NOT p.is_draft",
-    )
-    .bind(post_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(db_500)?;
-    let Some((read_level, comment_level, is_secret, author_id)) = row else {
-        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
-    };
-    let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+        // 글 존재 + 게시판 권한 (D-138).
+        //
+        // 예전에는 `NOT is_draft`만 봐서 `create_post`보다 한 겹 약했다 — board:write 토큰으로
+        // **읽을 수 없는 글에 댓글을 달 수 있었다**(읽기는 read_level 이 막고 쓰기는 무검사).
+        // 읽기(read_level)와 댓글(comment_level)을 모두 요구하고, 비밀글은 작성자만 허용한다.
+        let row: Option<(i64, i64, bool, Option<i64>)> = sqlx::query_as(
+            "SELECT b.read_level, b.comment_level, p.is_secret, p.user_id
+             FROM posts p JOIN boards b ON b.id = p.board_id
+             WHERE p.id = $1 AND NOT p.is_draft",
+        )
+        .bind(post_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(db_500)?;
+        let Some((read_level, comment_level, is_secret, author_id)) = row else {
+            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
+        };
+        let (actor_level,): (i64,) = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+            .bind(actor)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(db_500)?;
+        if actor_level < read_level || actor_level < comment_level {
+            return Err(err_json(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "You don't have permission to comment on this post.",
+            ));
+        }
+        // 비밀글은 작성자만 — 읽을 수 없는 글에 쓰는 경로를 남기지 않는다
+        if is_secret && author_id != Some(actor) {
+            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
+        }
+        let (cid,): (i64,) = sqlx::query_as(
+            "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3) RETURNING id",
+        )
+        .bind(post_id)
         .bind(actor)
+        .bind(content)
         .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-    if actor_level < read_level || actor_level < comment_level {
-        return Err(err_json(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "You don't have permission to comment on this post.",
-        ));
-    }
-    // 비밀글은 작성자만 — 읽을 수 없는 글에 쓰는 경로를 남기지 않는다
-    if is_secret && author_id != Some(actor) {
-        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Post not found."));
-    }
-    let (cid,): (i64,) = sqlx::query_as(
-        "INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,$3) RETURNING id",
-    )
-    .bind(post_id)
-    .bind(actor)
-    .bind(content)
-    .fetch_one(&state.pool)
+        emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
+        Ok((StatusCode::CREATED, json!({ "data": { "id": cid } }).to_string()))
+    })
     .await
-    .map_err(db_500)?;
-    emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
-    let payload = json!({ "data": { "id": cid } }).to_string();
-    if let Some(k) = &key {
-        idem_store(&state, auth.client_db_id, &endpoint, k, 201, &payload).await;
-    }
-    Ok(json_response(StatusCode::CREATED, payload))
 }
 
 // ───────────────────── 상점 주문 (Phase 2c, shop:order) ─────────────────────
@@ -598,107 +586,103 @@ pub async fn create_order(
     require_scope(&auth, "shop:order")?;
     let endpoint = "POST /api/v1/shop/orders";
     let key = idem_key(&headers);
-    if let Some(k) = &key {
-        if let Some((st, b)) = idem_lookup(&state, auth.client_db_id, endpoint, k).await {
-            return Ok(json_response(StatusCode::from_u16(st as u16).unwrap_or(StatusCode::OK), b));
-        }
-    }
-    let Some(actor) = actor_user_id(&state, &auth).await else {
-        return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the orderer (app mode requires a service member)."));
-    };
-    if body.items.is_empty() {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
-    }
-    if body.orderer_name.trim().is_empty() || body.phone.trim().is_empty() || body.address.trim().is_empty() {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
-    }
-
-    // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
-    // 웹 체크아웃과 같은 PlaceOrderService/리포지토리 트랜잭션이 담당한다(단일 경로, D-035).
-    let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
-    for it in &body.items {
-        let Ok(qty) = Quantity::new(it.qty) else {
-            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1."));
+    with_idempotency(&state, auth.client_db_id, endpoint, key, || async {
+        let Some(actor) = actor_user_id(&state, &auth).await else {
+            return Err(err_json(StatusCode::FORBIDDEN, "no_actor", "Cannot determine the orderer (app mode requires a service member)."));
         };
-        let prod: Option<(String, i64, bool)> =
-            sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
-                .bind(it.product_id)
-                .fetch_optional(&state.pool)
-                .await
-                .map_err(db_500)?;
-        let Some((name, price, active)) = prod else {
-            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."));
-        };
-        if !active {
-            return Err(err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale."));
-        }
-        let (has_opt,): (bool,) =
-            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1 AND is_active)")
-                .bind(it.product_id)
-                .fetch_one(&state.pool)
-                .await
-                .map_err(db_500)?;
-        if has_opt {
-            return Err(err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet."));
-        }
-        let Ok(unit_price) = Money::new(price) else {
-            return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Product price error."));
-        };
-        lines.push(CartLine {
-            product_id: it.product_id,
-            option_id: None,
-            product_name: name,
-            option_name: String::new(),
-            unit_price,
-            qty,
-        });
-    }
-    let Ok(orderer) = OrdererInfo::new(
-        &body.orderer_name,
-        &body.phone,
-        &body.address,
-        &body.memo,
-        &body.depositor_name,
-    ) else {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
-    };
-    let Ok(shipping) = crate::handlers::shop::shipping_policy(&state).await else {
-        return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the shipping policy."));
-    };
-    let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
-    let order_id = match service.place_lines(actor, lines, orderer).await {
-        Ok(Ok(id)) => id,
-        Ok(Err(PlaceFailure::OutOfStock)) => {
-            return Err(err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock."));
-        }
-        Ok(Err(PlaceFailure::EmptyCart)) => {
+        if body.items.is_empty() {
             return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
         }
-        // 판매중지 상품·옵션 불일치 (D-138)
-        Ok(Err(PlaceFailure::Unavailable)) => {
-            return Err(err_json(
-                StatusCode::CONFLICT,
-                "unavailable",
-                "Some items are no longer available for purchase.",
-            ));
+        if body.orderer_name.trim().is_empty() || body.phone.trim().is_empty() || body.address.trim().is_empty() {
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
         }
-        Err(e) => return Err(db_500(e)),
-    };
-    // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다 — 방금 생성했으니 반드시 존재)
-    let (order_no, total): (String, i64) = sqlx::query_as(
-        "SELECT order_no, total FROM shop_orders WHERE id = $1",
-    )
-    .bind(order_id)
-    .fetch_one(&state.pool)
-    .await
-    .map_err(db_500)?;
-    emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
 
-    let payload = json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string();
-    if let Some(k) = &key {
-        idem_store(&state, auth.client_db_id, endpoint, k, 201, &payload).await;
-    }
-    Ok(json_response(StatusCode::CREATED, payload))
+        // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
+        // 웹 체크아웃과 같은 PlaceOrderService/리포지토리 트랜잭션이 담당한다(단일 경로, D-035).
+        let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
+        for it in &body.items {
+            let Ok(qty) = Quantity::new(it.qty) else {
+                return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1."));
+            };
+            let prod: Option<(String, i64, bool)> =
+                sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
+                    .bind(it.product_id)
+                    .fetch_optional(&state.pool)
+                    .await
+                    .map_err(db_500)?;
+            let Some((name, price, active)) = prod else {
+                return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."));
+            };
+            if !active {
+                return Err(err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale."));
+            }
+            let (has_opt,): (bool,) =
+                sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1 AND is_active)")
+                    .bind(it.product_id)
+                    .fetch_one(&state.pool)
+                    .await
+                    .map_err(db_500)?;
+            if has_opt {
+                return Err(err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet."));
+            }
+            let Ok(unit_price) = Money::new(price) else {
+                return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Product price error."));
+            };
+            lines.push(CartLine {
+                product_id: it.product_id,
+                option_id: None,
+                product_name: name,
+                option_name: String::new(),
+                unit_price,
+                qty,
+            });
+        }
+        let Ok(orderer) = OrdererInfo::new(
+            &body.orderer_name,
+            &body.phone,
+            &body.address,
+            &body.memo,
+            &body.depositor_name,
+        ) else {
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Recipient, contact, and address are required."));
+        };
+        let Ok(shipping) = crate::handlers::shop::shipping_policy(&state).await else {
+            return Err(err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to look up the shipping policy."));
+        };
+        let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
+        let order_id = match service.place_lines(actor, lines, orderer).await {
+            Ok(Ok(id)) => id,
+            Ok(Err(PlaceFailure::OutOfStock)) => {
+                return Err(err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock."));
+            }
+            Ok(Err(PlaceFailure::EmptyCart)) => {
+                return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
+            }
+            // 판매중지 상품·옵션 불일치 (D-138)
+            Ok(Err(PlaceFailure::Unavailable)) => {
+                return Err(err_json(
+                    StatusCode::CONFLICT,
+                    "unavailable",
+                    "Some items are no longer available for purchase.",
+                ));
+            }
+            Err(e) => return Err(db_500(e)),
+        };
+        // 응답·웹훅용 주문 정보(주문번호/총액은 유스케이스가 기록한 값을 읽는다 — 방금 생성했으니 반드시 존재)
+        let (order_no, total): (String, i64) = sqlx::query_as(
+            "SELECT order_no, total FROM shop_orders WHERE id = $1",
+        )
+        .bind(order_id)
+        .fetch_one(&state.pool)
+        .await
+        .map_err(db_500)?;
+        emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
+        Ok((
+            StatusCode::CREATED,
+            json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string(),
+        ))
+    })
+    .await
 }
 
 /// GET /api/v1/shop/orders/{id} (shop:order) — 본인(주문 귀속 회원) 주문만.
