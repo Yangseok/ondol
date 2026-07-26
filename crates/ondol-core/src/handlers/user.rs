@@ -229,6 +229,7 @@ pub async fn register(
         let (subject, body) = crate::mail::render_template(
             &state.pool,
             "verify_email",
+            &lang, // 가입한 사람의 UI 언어로 (D-151)
             &[("nickname", nickname), ("username", username), ("link", &link), ("site_name", &site_name)],
         )
         .await?;
@@ -673,6 +674,7 @@ pub async fn find_password(
             let (subject, body) = crate::mail::render_template(
                 &state.pool,
                 "password_reset",
+                &super::ui_lang(&state, &session).await, // 요청한 사람의 UI 언어로 (D-151)
                 &[
                     ("nickname", &target.nickname),
                     ("username", &target.username),

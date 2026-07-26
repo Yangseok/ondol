@@ -12,16 +12,24 @@
   <a href="/admin/mail" class="btn btn-sm">← {{ t(key="adm.back_to_mail", lang=lang) }}</a>
 </p>
 
+<p class="desc">
+  <b>{{ t(key="adm.mail_tpl_lang", lang=lang) }}:</b>
+  <a href="/admin/mail/templates" class="btn btn-sm{% if tpl_lang == "" %} btn-primary{% endif %}">{{ t(key="adm.mail_tpl_lang_common", lang=lang) }}</a>
+  {% for l in tpl_langs %}<a href="/admin/mail/templates?tpl_lang={{ l }}" class="btn btn-sm{% if tpl_lang == l %} btn-primary{% endif %}">{{ l }}</a>{% endfor %}
+  <br>{{ t(key="adm.mail_tpl_lang_hint", lang=lang) }}
+</p>
+
 {% for t in templates %}
 <section class="form-block" style="margin-bottom:24px">
   <h2>{{ t.label }} <span class="date">({{ t.scenario }})</span></h2>
   <form method="post" action="/admin/mail/templates/{{ t.scenario }}" class="form">
     {% include "partials/csrf.html" %}
+    <input type="hidden" name="tpl_lang" value="{{ tpl_lang }}">
     <label>{{ t(key="common.title", lang=lang) }}
-      <input type="text" name="subject" value="{{ t.subject }}" required maxlength="200">
+      <input type="text" name="subject" value="{{ t.subject }}" maxlength="200">
     </label>
     <label>{{ t(key="adm.body", lang=lang) }}
-      <textarea name="body" rows="6" required>{{ t.body }}</textarea>
+      <textarea name="body" rows="6">{{ t.body }}</textarea>
     </label>
     <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
   </form>

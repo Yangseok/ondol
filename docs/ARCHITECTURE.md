@@ -124,7 +124,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   storage.rs       FileStore 트레이트(PSA, D-082) + LocalFileStore — 업로드 파일 save/read/delete/copy,
                    AppState.files 주입 (상대 경로 = DB stored_name, 추후 S3 교체 지점)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
-                   + render_template(시나리오별 mail_templates 템플릿 → {{변수}} 치환, D-068)
+                   + render_template(시나리오×언어 mail_templates → {{변수}} 치환, D-068/D-151 —
+                   폴백: 요청 언어 행 → 공통 행(lang='') → i18n 카탈로그 기본값)
   ai.rs            AiWriter 트레이트(PSA) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled.
                    모델 설정은 DB(ai_presets/ai_assignments) — resolve_preset(purpose)로 로드, writer_from_preset로 생성 (D-071)
                    MeteredWriter 데코레이터 = 사용자 일일 예산(ai_usage_daily DB 카운터) — generate 호출마다 차감, 소진 시 QuotaExceeded (D-149)

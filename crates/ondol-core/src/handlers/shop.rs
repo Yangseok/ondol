@@ -607,10 +607,12 @@ pub(crate) async fn shipping_policy(state: &AppState) -> Result<ShippingPolicy> 
 /// 재고 차감/주문 기록/장바구니 비움 트랜잭션은 SqlxShopRepository(인프라)가 담당한다.
 pub async fn checkout(
     State(state): State<AppState>,
-    _session: Session,
+    session: Session,
     guard::Member(user): guard::Member,
     axum::Form(form): axum::Form<CheckoutForm>,
 ) -> Result<Redirect> {
+    // 주문 완료 메일은 **주문한 사람의 UI 언어**로 보낸다 (D-151).
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let orderer = match OrdererInfo::new(
         &form.orderer_name,
         &form.phone,
@@ -652,11 +654,11 @@ pub async fn checkout(
             }
             if method == "bank" {
                 // 무통장: 현행 그대로 — 주문 완료 메일 큐 적재 후 입금 안내 화면
-                let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
+                let _ = enqueue_order_complete_mail(&state, order_id, &user, &ui).await;
                 Ok(Redirect::to(&format!("/shop/order/{order_id}")))
             } else {
                 // PG: 결제창 페이지로 (완료 메일은 paid 전환 시가 아니라 주문 생성 기준 유지)
-                let _ = enqueue_order_complete_mail(&state, order_id, &user).await;
+                let _ = enqueue_order_complete_mail(&state, order_id, &user, &ui).await;
                 Ok(Redirect::to(&format!("/shop/pay/{order_id}")))
             }
         }
@@ -673,6 +675,7 @@ async fn enqueue_order_complete_mail(
     state: &AppState,
     order_id: i64,
     user: &crate::auth::CurrentUser,
+    lang: &str,
 ) -> Result<()> {
     let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
         "SELECT o.order_no, o.total, u.email FROM shop_orders o
@@ -690,6 +693,7 @@ async fn enqueue_order_complete_mail(
     let (subject, body) = crate::mail::render_template(
         &state.pool,
         "order_complete",
+        lang,
         &[
             ("nickname", &user.nickname),
             ("order_no", &order_no),

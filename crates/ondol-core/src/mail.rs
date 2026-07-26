@@ -76,44 +76,45 @@ pub fn substitute(s: &str, vars: &[(&str, &str)]) -> String {
     out
 }
 
-/// 시나리오의 코드 기본 템플릿(테이블이 비었거나 시나리오가 없을 때 폴백).
-fn default_template(scenario: &str) -> (&'static str, &'static str) {
-    match scenario {
-        "verify_email" => (
-            "[가입 인증] 이메일 주소를 확인해 주세요",
-            "{{nickname}}님, 아래 링크를 눌러 가입을 완료해 주세요:\n\n{{link}}",
-        ),
-        "password_reset" => (
-            "[비밀번호 재설정] 안내",
-            "{{nickname}}님, 아래 링크에서 비밀번호를 재설정하세요:\n\n{{link}}",
-        ),
-        "order_complete" => (
-            "[{{site_name}}] 주문이 완료되었습니다 ({{order_no}})",
-            "{{nickname}}님, 주문이 정상 접수되었습니다.\n\n주문번호: {{order_no}}\n결제금액: {{total}}원\n\n아래 링크에서 주문 내역을 확인하실 수 있습니다:\n{{link}}",
-        ),
-        _ => ("[알림]", "{{link}}"),
+/// 시나리오의 코드 기본 템플릿 — **i18n 카탈로그에서** 언어별로 읽는다 (D-151).
+///
+/// 문구를 코드에 박아 두면 언어를 늘릴 때마다 코드를 고쳐야 하고, 파리티 테스트의
+/// 사각지대가 된다. 사용자에게 나가는 문구이므로 다른 모든 문구와 같은 자리(카탈로그)에 둔다.
+/// 알 수 없는 시나리오는 링크만 담은 최소 알림으로 — 발송 자체를 실패시키지는 않는다.
+fn default_template(scenario: &str, lang: &str) -> (String, String) {
+    if !MAIL_SCENARIOS.iter().any(|(s, _)| *s == scenario) {
+        return (
+            crate::i18n::translate(lang, "mail.tpl.generic.subject"),
+            "{{link}}".to_string(),
+        );
     }
+    (
+        crate::i18n::translate(lang, &format!("mail.tpl.{scenario}.subject")),
+        crate::i18n::translate(lang, &format!("mail.tpl.{scenario}.body")),
+    )
 }
 
 /// 시나리오별 메일 템플릿을 DB(mail_templates)에서 읽어 변수를 치환해 (제목, 본문)을 만든다.
-/// 템플릿 행이 없으면 코드 기본값으로 폴백한다.
+///
+/// 폴백 순서 (D-151): **요청 언어 행 → 공통 행(`lang=''`) → 코드 기본값(카탈로그)**.
+/// `lang` 은 그 메일을 유발한 사람의 UI 언어다 — 영어로 가입한 사용자가 한국어 인증 메일을
+/// 받지 않게 하는 것이 이 인자의 존재 이유이므로, 호출부는 세션 언어를 그대로 넘긴다.
 pub async fn render_template(
     pool: &sqlx::PgPool,
     scenario: &str,
+    lang: &str,
     vars: &[(&str, &str)],
 ) -> anyhow::Result<(String, String)> {
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT subject, body FROM mail_templates WHERE scenario = $1")
-            .bind(scenario)
-            .fetch_optional(pool)
-            .await?;
-    let (subject, body) = match row {
-        Some((s, b)) => (s, b),
-        None => {
-            let (s, b) = default_template(scenario);
-            (s.to_string(), b.to_string())
-        }
-    };
+    // lang DESC: 언어 지정 행('ko')이 공통 행('')보다 앞선다(빈 문자열이 가장 작다).
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT subject, body FROM mail_templates
+         WHERE scenario = $1 AND lang IN ($2, '') ORDER BY lang DESC LIMIT 1",
+    )
+    .bind(scenario)
+    .bind(lang)
+    .fetch_optional(pool)
+    .await?;
+    let (subject, body) = row.unwrap_or_else(|| default_template(scenario, lang));
     Ok((substitute(&subject, vars), substitute(&body, vars)))
 }
 
@@ -260,5 +261,35 @@ mod tests {
         // SMTP 미설정 폴백은 발송을 생략하되 오류를 내지 않는다 (호출부 동작 보존)
         let r = LogMailer.send("a@b.com", "제목", "본문").await;
         assert!(r.is_ok());
+    }
+
+    #[test]
+    fn default_templates_follow_recipient_language() {
+        // 영어로 가입한 사용자가 한국어 인증 메일을 받지 않아야 한다 (D-151).
+        for scenario in ["verify_email", "password_reset", "order_complete"] {
+            let (ko_s, ko_b) = default_template(scenario, "ko");
+            let (en_s, en_b) = default_template(scenario, "en");
+            let (ja_s, ja_b) = default_template(scenario, "ja");
+            for (s, b) in [(&ko_s, &ko_b), (&en_s, &en_b), (&ja_s, &ja_b)] {
+                assert!(!s.trim().is_empty() && !b.trim().is_empty(), "{scenario}: 빈 템플릿");
+                // 카탈로그 키가 없으면 translate 가 키 원문을 돌려준다 — 그 상태를 통과시키지 않는다.
+                assert!(!s.starts_with("mail.tpl."), "{scenario}: 카탈로그 키 누락({s})");
+                assert!(!b.starts_with("mail.tpl."), "{scenario}: 카탈로그 키 누락({b})");
+            }
+            assert_ne!(ko_s, en_s, "{scenario}: 언어별로 달라야 한다");
+            assert_ne!(en_s, ja_s, "{scenario}: 언어별로 달라야 한다");
+            // 치환 변수는 언어와 무관하게 보존돼야 한다(번역하다 {{link}}를 깨뜨리면 링크가 사라진다).
+            for b in [&ko_b, &en_b, &ja_b] {
+                assert!(b.contains("{{link}}"), "{scenario}: {{{{link}}}} 유실");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_scenario_falls_back_to_minimal_notice() {
+        // 알 수 없는 시나리오도 발송 자체를 막지는 않는다(링크만 담긴 최소 알림).
+        let (subject, body) = default_template("no_such_scenario", "en");
+        assert!(!subject.trim().is_empty());
+        assert_eq!(body, "{{link}}");
     }
 }

@@ -190,18 +190,45 @@ struct MailTemplateView {
     body: String,
 }
 
-/// GET /admin/mail/templates — 시나리오별 템플릿 편집 화면.
-pub async fn mail_templates_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Mail>) -> Result<Response> {
+#[derive(Deserialize, Default)]
+pub struct MailTemplateQuery {
+    /// 편집 대상 언어 (D-151). 빈 값 = 모든 언어 공통 행.
+    #[serde(default)]
+    pub tpl_lang: Option<String>,
+}
+
+/// 편집 대상 언어를 정규화한다 — 카탈로그에 있는 언어이거나 ""(공통)만 허용.
+/// 임의 문자열을 그대로 쓰면 아무도 읽지 않는 유령 행이 쌓인다.
+fn tpl_lang_of(q: &MailTemplateQuery) -> String {
+    match q.tpl_lang.as_deref() {
+        Some(l) if crate::i18n::available().iter().any(|a| a == l) => l.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// GET /admin/mail/templates[?tpl_lang=ko] — 시나리오별 템플릿 편집 화면.
+///
+/// 언어 탭 하나에 시나리오 3개. "모든 언어 공통"(빈 값)을 채우면 언어별 행보다 낮은
+/// 우선순위로 전 언어에 쓰이고, 비워 두면 코드 기본값(i18n 카탈로그)이 나간다 (D-151).
+pub async fn mail_templates_page(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Mail>,
+    axum::extract::Query(q): axum::extract::Query<MailTemplateQuery>,
+) -> Result<Response> {
+    let ui = crate::handlers::ui_lang(&state, &session).await;
+    let tpl_lang = tpl_lang_of(&q);
     let mut templates = Vec::new();
     for (scenario, label) in crate::mail::MAIL_SCENARIOS {
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT subject, body FROM mail_templates WHERE scenario = $1")
-                .bind(scenario)
-                .fetch_optional(&state.pool)
-                .await?;
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT subject, body FROM mail_templates WHERE scenario = $1 AND lang = $2",
+        )
+        .bind(scenario)
+        .bind(&tpl_lang)
+        .fetch_optional(&state.pool)
+        .await?;
         let (subject, body) = row.unwrap_or_default();
         let _ = label; // 표시명은 카탈로그(D-093) — 상수 라벨은 폴백 참고용
-        let ui = crate::handlers::ui_lang(&state, &session).await;
         templates.push(MailTemplateView {
             scenario: scenario.to_string(),
             label: crate::i18n::translate(&ui, &format!("mail.scenario.{scenario}")),
@@ -211,6 +238,8 @@ pub async fn mail_templates_page(State(state): State<AppState>, session: Session
     }
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("templates", &templates);
+    ctx.insert("tpl_lang", &tpl_lang);
+    ctx.insert("tpl_langs", &crate::i18n::available());
     if let Some(saved) = session.remove::<String>("tpl_saved").await? {
         ctx.insert("message", &saved);
     }
@@ -221,9 +250,13 @@ pub async fn mail_templates_page(State(state): State<AppState>, session: Session
 pub struct MailTemplateForm {
     pub subject: String,
     pub body: String,
+    /// 저장 대상 언어 (D-151). 빈 값 = 모든 언어 공통.
+    #[serde(default)]
+    pub tpl_lang: Option<String>,
 }
 
 /// POST /admin/mail/templates/{scenario} — 템플릿 저장(upsert). 알려진 시나리오만 허용.
+/// 제목·본문을 **둘 다 비우면 그 언어 행을 지운다** — 커스텀을 걷어 코드 기본값으로 되돌리는 길.
 pub async fn mail_template_save(
     State(state): State<AppState>,
     session: Session,
@@ -232,20 +265,31 @@ pub async fn mail_template_save(
     Form(form): Form<MailTemplateForm>,
 ) -> Result<Redirect> {
     let known = crate::mail::MAIL_SCENARIOS.iter().any(|(s, _)| *s == scenario);
-    if known && !form.subject.trim().is_empty() && !form.body.trim().is_empty() {
-        sqlx::query(
-            "INSERT INTO mail_templates (scenario, subject, body, updated_at)
-             VALUES ($1, $2, $3, now())
-             ON CONFLICT (scenario) DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_at = now()",
-        )
-        .bind(&scenario)
-        .bind(form.subject.trim())
-        .bind(&form.body)
-        .execute(&state.pool)
-        .await?;
+    let lang = tpl_lang_of(&MailTemplateQuery { tpl_lang: form.tpl_lang.clone() });
+    if known {
+        if form.subject.trim().is_empty() && form.body.trim().is_empty() {
+            sqlx::query("DELETE FROM mail_templates WHERE scenario = $1 AND lang = $2")
+                .bind(&scenario)
+                .bind(&lang)
+                .execute(&state.pool)
+                .await?;
+        } else if !form.subject.trim().is_empty() && !form.body.trim().is_empty() {
+            sqlx::query(
+                "INSERT INTO mail_templates (scenario, lang, subject, body, updated_at)
+                 VALUES ($1, $2, $3, $4, now())
+                 ON CONFLICT (scenario, lang)
+                 DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_at = now()",
+            )
+            .bind(&scenario)
+            .bind(&lang)
+            .bind(form.subject.trim())
+            .bind(&form.body)
+            .execute(&state.pool)
+            .await?;
+        }
         session.insert("tpl_saved", crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.msg.tpl_saved")).await?;
     }
-    Ok(Redirect::to("/admin/mail/templates"))
+    Ok(Redirect::to(&format!("/admin/mail/templates?tpl_lang={lang}")))
 }
 
 // ----- 사이트 설정 (테마) -----

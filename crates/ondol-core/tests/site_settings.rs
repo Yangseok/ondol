@@ -173,3 +173,62 @@ async fn shipping_fee_is_applied_to_order_total() {
 
     app.set_setting("shop_ship_fee", "0").await; // 복구
 }
+
+/// 트랜잭션 메일은 받는 사람의 언어로 나간다 (D-151).
+///
+/// 폴백 순서: 언어별 템플릿 → 모든 언어 공통 행 → 코드 기본값(i18n 카탈로그).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_template_falls_back_language_then_common_then_default() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let scenario = "verify_email";
+    // 이 테스트가 만든 행만 다루도록 시나리오 행을 정리하고 시작한다(공유 DB, D-044).
+    ondol_core::sqlx::query("DELETE FROM mail_templates WHERE scenario=$1")
+        .bind(scenario)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let vars = [("nickname", "길동"), ("link", "https://example.com/v")];
+
+    // ① 행이 없으면 코드 기본값 — 언어마다 다른 문구가 나온다.
+    let (ko_subject, ko_body) =
+        ondol_core::mail::render_template(&app.pool, scenario, "ko", &vars).await.unwrap();
+    let (en_subject, _) =
+        ondol_core::mail::render_template(&app.pool, scenario, "en", &vars).await.unwrap();
+    assert_ne!(ko_subject, en_subject, "기본 템플릿도 언어별로 달라야 한다");
+    assert!(ko_body.contains("https://example.com/v"), "변수 치환");
+
+    // ② 공통 행(lang='')은 언어와 무관하게 쓰인다.
+    ondol_core::sqlx::query(
+        "INSERT INTO mail_templates(scenario, lang, subject, body) VALUES($1,'','공통 제목','공통 {{link}}')",
+    )
+    .bind(scenario)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    for lang in ["ko", "en", "ja"] {
+        let (s, _) = ondol_core::mail::render_template(&app.pool, scenario, lang, &vars).await.unwrap();
+        assert_eq!(s, "공통 제목", "{lang}: 공통 행이 기본값을 덮는다");
+    }
+
+    // ③ 언어별 행이 있으면 그 언어에만 적용되고, 공통 행보다 우선한다.
+    ondol_core::sqlx::query(
+        "INSERT INTO mail_templates(scenario, lang, subject, body) VALUES($1,'en','English subject','Hi {{nickname}}')",
+    )
+    .bind(scenario)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (en, en_body) =
+        ondol_core::mail::render_template(&app.pool, scenario, "en", &vars).await.unwrap();
+    assert_eq!(en, "English subject", "en 은 언어별 행");
+    assert_eq!(en_body, "Hi 길동");
+    let (ko, _) = ondol_core::mail::render_template(&app.pool, scenario, "ko", &vars).await.unwrap();
+    assert_eq!(ko, "공통 제목", "다른 언어는 공통 행 유지");
+
+    ondol_core::sqlx::query("DELETE FROM mail_templates WHERE scenario=$1")
+        .bind(scenario)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}
