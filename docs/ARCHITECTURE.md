@@ -311,7 +311,7 @@ cargo run                     # http://127.0.0.1:3000 — 최초 기동이면 �
 기능 테스트는 **Spring식 구조**다: 공유 컨텍스트 `tests/common/mod.rs`(TestApp 하네스 + 픽스처,
 `@SpringBootTest`+`TestRestTemplate` 격)와 기능별 슬라이스(`tests/auth.rs`·`posts.rs`·`comments.rs`·
 `permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`·`workers.rs`). 실제 PostgreSQL+HTTP
-서버를 띄워 전 기능을 end-to-end로 검증한다(DB 없으면 자동 skip). 스키마 부트스트랩은 프로세스당 1회
+서버를 띄워 전 기능을 end-to-end로 검증한다(로컬은 DB 없으면 skip, **CI(`TEST_DATABASE_URL`/`CI`)에서는 패닉** — D-147). 스키마 부트스트랩은 프로세스당 1회
 (OnceCell, 데드락 방지), 전역 설정을 바꾸는 슬라이스는 바이너리 내 Mutex로 직렬화. 작업을 마칠 때마다
 Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
 자산/i18n JSON/마이그레이션 SQL까지다(D-103). **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**

@@ -3,7 +3,9 @@
 //!
 //! 각 기능별 테스트 파일(`tests/*.rs`)은 `mod common;`으로 이 모듈을 포함해
 //! 동일한 하네스/픽스처를 공유한다. 실제 PostgreSQL + HTTP 서버를 띄워 검증하며,
-//! **DB가 없으면 `spawn()`이 None을 돌려줘 각 테스트가 조용히 skip**된다(자동 실행 훅 보호).
+//! **DB가 없으면 `spawn()`이 None을 돌려줘 각 테스트가 skip**된다(로컬 자동 실행 훅 보호).
+//! 단 `TEST_DATABASE_URL`·`CI` 가 설정된 환경(=CI)에서는 **skip 대신 패닉**한다 (D-147) —
+//! Rust 엔 런타임 skip 이 없어 조용히 넘어가면 통합 테스트가 통째로 거짓 초록이 되기 때문이다.
 #![allow(dead_code)]
 
 use std::net::SocketAddr;

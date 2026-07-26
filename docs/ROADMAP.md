@@ -115,7 +115,7 @@
 - [x] 예외 변환 — `AppError`에 상태코드/안전메시지/내부오류 분리 (기본 500 호환, 4xx 생성자) (D-034)
 - [x] PSA — 파일 저장소 (`FileStore` 트레이트 + LocalFileStore, `AppState.files` 주입 → 추후 S3) — 업로드 호출부 8곳 이관 (D-082, D-009 추후안 실현)
 - [x] 서비스/리포지토리 계층 분리 (SoC) + DDD-lite — 상점 레퍼런스(D-035) 후 **로직 컨텍스트 전체 완료**(글/댓글/회원/포인트, D-036) + 경계 확정(D-084, 단순 CRUD는 의도적 직결). 진행 기록: [DDD-MIGRATION.md](DDD-MIGRATION.md)
-- [x] 자동 테스트 도입 — 단위 208(순수 함수 + 도메인/유스케이스 TDD) + 기능(통합) 199/24슬라이스(Spring식 공유 컨텍스트 `tests/common`, 실서버+DB end-to-end, 2026-07-05 기준). 작업 완료 시 `cargo test` 자동 실행(Stop 훅, DB 없으면 통합은 자동 skip) + CI clippy -D warnings 게이트(D-089)
+- [x] 자동 테스트 도입 — 단위 208(순수 함수 + 도메인/유스케이스 TDD) + 기능(통합) 199/24슬라이스(Spring식 공유 컨텍스트 `tests/common`, 실서버+DB end-to-end, 2026-07-05 기준). 작업 완료 시 `cargo test` 자동 실행(Stop 훅, 로컬은 DB 없으면 skip / **CI 에서는 패닉** — D-147) + CI clippy -D warnings 게이트(D-089)
 - [x] 공개 API 폐기(deprecation) 정책 — `#[deprecated]` 표시 후 한 버전 유예, SiteHooks 추가는 기본 구현 필수 (D-081, DERIVED-SITES.md §4)
 
 ---
