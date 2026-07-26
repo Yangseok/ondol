@@ -652,11 +652,23 @@ pub async fn create_order(
         let service = PlaceOrderService::new(SqlxShopRepository::new(state.pool.clone()), shipping);
         let order_id = match service.place_lines(actor, lines, orderer).await {
             Ok(Ok(id)) => id,
-            Ok(Err(PlaceFailure::OutOfStock)) => {
-                return Err(err_json(StatusCode::CONFLICT, "out_of_stock", "Insufficient stock."));
+            Ok(Err(PlaceFailure::OutOfStock(item))) => {
+                return Err(err_json(
+                    StatusCode::CONFLICT,
+                    "out_of_stock",
+                    &format!("Insufficient stock: {item}."),
+                ));
             }
             Ok(Err(PlaceFailure::EmptyCart)) => {
                 return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
+            }
+            // 합계가 표현 범위를 넘음 (D-153) — 수량을 줄이면 해결된다
+            Ok(Err(PlaceFailure::AmountTooLarge)) => {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "amount_too_large",
+                    "The order total is too large. Reduce the quantity.",
+                ));
             }
             // 판매중지 상품·옵션 불일치 (D-138)
             Ok(Err(PlaceFailure::Unavailable)) => {

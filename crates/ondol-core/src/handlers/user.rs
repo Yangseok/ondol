@@ -240,8 +240,10 @@ pub async fn register(
         return Ok(render(&state, "login.html", &ctx)?.into_response());
     }
 
-    session.cycle_id().await?;
-    session.insert("user_id", created_id).await?;
+    // 가입 직후 로그인도 **로그인과 같은 경로**를 탄다 (D-153).
+    // 예전에는 여기서 cycle_id + user_id 만 직접 넣어, `complete_login` 이 하는
+    // **비회원 장바구니 병합(D-033)** 이 빠졌다 — 담아 두고 가입한 사람은 빈 장바구니를 본다.
+    complete_login(&state, &session, created_id).await?;
     Ok(Redirect::to("/").into_response())
 }
 

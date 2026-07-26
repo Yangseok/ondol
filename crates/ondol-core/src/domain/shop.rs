@@ -12,6 +12,8 @@ pub enum OrderError {
     MissingOrdererInfo,
     /// 빈 장바구니로는 주문할 수 없다
     EmptyCart,
+    /// 금액 계산이 i64 범위를 넘었다 (D-153)
+    AmountOverflow,
 }
 
 /// 금액(원) — 음수 불가 값 객체
@@ -32,16 +34,21 @@ impl Money {
     pub fn won(self) -> i64 {
         self.0
     }
-    pub fn times(self, qty: Quantity) -> Money {
-        Money(self.0 * qty.0)
+    /// 단가 × 수량 — **넘치면 오류** (D-153).
+    ///
+    /// 예전에는 튜플 구조체를 직접 만들어 `Money::new` 의 검증을 우회했고 산술도 검사가
+    /// 없었다. 값 객체를 둔 이유가 불변식 보장인데 정작 연산에서 그것이 빠져 있었다:
+    /// 오버플로가 debug 에서는 패닉(500), release 에서는 **랩어라운드**(음수 총액)가 된다.
+    pub fn times(self, qty: Quantity) -> Result<Money, OrderError> {
+        self.0.checked_mul(qty.0).map(Money).ok_or(OrderError::AmountOverflow)
     }
-}
 
-/// 금액 합산 — 값 객체가 `a + b`로 읽히도록 표준 연산자 구현.
-impl std::ops::Add for Money {
-    type Output = Money;
-    fn add(self, other: Money) -> Money {
-        Money(self.0 + other.0)
+    /// 금액 합산 — 넘치면 오류 (D-153).
+    ///
+    /// `impl Add` 로 두지 않는 이유: `a + b` 는 실패하지 않는 것처럼 읽히는데 실제로는
+    /// 실패할 수 있다. 표준 `i64::checked_add` 와 같은 이름으로 의도를 드러낸다.
+    pub fn checked_add(self, other: Money) -> Result<Money, OrderError> {
+        self.0.checked_add(other.0).map(Money).ok_or(OrderError::AmountOverflow)
     }
 }
 
@@ -51,8 +58,12 @@ impl std::ops::Add for Money {
 pub struct Quantity(i64);
 
 impl Quantity {
+    /// 한 줄에 담을 수 있는 최대 수량 — 웹 장바구니가 쓰던 상한을 **도메인으로 올린다** (D-153).
+    /// 외부 주문 API 는 하한(1)만 봐서 `qty: 9e18` 같은 값이 금액 계산까지 들어왔다.
+    pub const MAX: i64 = 999;
+
     pub fn new(value: i64) -> Result<Self, OrderError> {
-        if value < 1 {
+        if !(1..=Self::MAX).contains(&value) {
             Err(OrderError::InvalidQuantity)
         } else {
             Ok(Quantity(value))
@@ -96,7 +107,7 @@ pub struct CartLine {
 }
 
 impl CartLine {
-    pub fn subtotal(&self) -> Money {
+    pub fn subtotal(&self) -> Result<Money, OrderError> {
         self.unit_price.times(self.qty)
     }
 }
@@ -161,11 +172,12 @@ impl DraftOrder {
         if lines.is_empty() {
             return Err(OrderError::EmptyCart);
         }
-        let subtotal = lines
-            .iter()
-            .fold(Money::zero(), |acc, l| acc + l.subtotal());
+        let mut subtotal = Money::zero();
+        for l in &lines {
+            subtotal = subtotal.checked_add(l.subtotal()?)?;
+        }
         let ship_fee = shipping.fee_for(subtotal);
-        let total = subtotal + ship_fee;
+        let total = subtotal.checked_add(ship_fee)?;
         Ok(DraftOrder { lines, orderer, subtotal, ship_fee, total })
     }
 }
@@ -205,8 +217,28 @@ mod tests {
     }
 
     #[test]
+    fn arithmetic_reports_overflow_instead_of_wrapping() {
+        // 값 객체를 둔 이유가 불변식 보장인데, 예전에는 연산이 생성자를 우회해
+        // debug 는 패닉·release 는 랩어라운드(음수 총액)였다 (D-153).
+        let huge = won(i64::MAX);
+        assert_eq!(huge.times(Quantity::new(2).unwrap()), Err(OrderError::AmountOverflow));
+        assert_eq!(huge.checked_add(won(1)), Err(OrderError::AmountOverflow));
+        // 정상 범위는 그대로.
+        assert_eq!(won(1500).times(Quantity::new(3).unwrap()), Ok(won(4500)));
+        assert_eq!(won(1500).checked_add(won(500)), Ok(won(2000)));
+    }
+
+    #[test]
+    fn quantity_has_upper_bound() {
+        // 외부 주문 API 는 하한만 봐서 9e18 같은 수량이 금액 계산까지 들어왔다 (D-153).
+        assert_eq!(Quantity::new(0), Err(OrderError::InvalidQuantity));
+        assert_eq!(Quantity::new(i64::MAX), Err(OrderError::InvalidQuantity));
+        assert_eq!(Quantity::new(Quantity::MAX).map(|q| q.value()), Ok(Quantity::MAX));
+    }
+
+    #[test]
     fn line_subtotal_is_price_times_qty() {
-        assert_eq!(line(1500, 3).subtotal(), won(4500));
+        assert_eq!(line(1500, 3).subtotal(), Ok(won(4500)));
     }
 
     #[test]

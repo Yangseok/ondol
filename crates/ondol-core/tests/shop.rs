@@ -578,3 +578,104 @@ async fn inactive_option_is_hidden_and_not_orderable() {
             .unwrap();
     assert_eq!(in_cart, 0, "비활성 옵션은 장바구니에 담기면 안 된다");
 }
+
+/// 비회원 장바구니 병합은 재로그인해도 수량이 불어나지 않는다 (D-153).
+///
+/// 예전에는 "회원 장바구니에 합산" INSERT 와 "게스트 비우기" DELETE 가 따로 커밋됐다.
+/// `merge_guest_cart` 는 **매 로그인마다** 호출되고 `visitor_id` 는 세션에 남으므로,
+/// DELETE 가 실패하면 다시 로그인할 때마다 같은 수량이 합산돼 999까지 불어난다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_cart_merges_once_and_repeated_login_does_not_multiply() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid = app.create_product(10000, 50).await;
+
+    // 비회원(로그인 전) 장바구니에 2개 담기 — 세션에 visitor_id 가 생긴다
+    let guest = common::new_client();
+    let res = app
+        .post_form(
+            &guest,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("qty", "2")],
+        )
+        .await;
+    assert_eq!(res.status(), 303, "비회원 담기");
+
+    // 같은 브라우저(쿠키 유지)로 가입·로그인 → 병합
+    let username = app.register_on(&guest).await;
+    let uid = app.user_id(&username).await;
+
+    let qty_of = |owner: String| {
+        let app = &app;
+        async move {
+            let (q,): (i64,) = ondol_core::sqlx::query_as(
+                "SELECT COALESCE(SUM(qty),0)::bigint FROM shop_cart WHERE owner_key = $1",
+            )
+            .bind(owner)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+            q
+        }
+    };
+    assert_eq!(qty_of(format!("u:{uid}")).await, 2, "회원 장바구니로 이동");
+
+    // 게스트 장바구니는 같은 문장에서 비워졌다 — 남아 있으면 재로그인마다 합산된다.
+    let (guest_rows,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM shop_cart WHERE owner_key LIKE 's:%' AND product_id = $1",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(guest_rows, 0, "게스트 장바구니는 비워진다");
+
+    // 로그아웃 후 같은 세션으로 재로그인 → 수량이 늘지 않아야 한다
+    app.post_form(&guest, "/logout", "/", &[]).await;
+    let res = app
+        .post_form(&guest, "/login", "/login", &[("username", &username), ("password", common::PW)])
+        .await;
+    assert_eq!(res.status(), 303, "재로그인");
+    assert_eq!(qty_of(format!("u:{uid}")).await, 2, "재로그인해도 수량 그대로");
+}
+
+/// 재고 부족은 **어느 품목인지** 알려준다 (D-153).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn out_of_stock_message_names_the_item() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let plenty = app.create_product(1000, 100).await;
+    let scarce = app.create_product(2000, 1).await;
+    // 품목명을 구분 가능하게 바꾼다
+    let scarce_name = format!("귀한상품{}", uniq());
+    ondol_core::sqlx::query("UPDATE shop_products SET name = $2 WHERE id = $1")
+        .bind(scarce)
+        .bind(&scarce_name)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let buyer = app.register().await;
+    for (pid, qty) in [(plenty, "1"), (scarce, "5")] {
+        app.post_form(
+            &buyer.client,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("qty", qty)],
+        )
+        .await;
+    }
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[("orderer_name", "홍"), ("phone", "010"), ("address", "주소")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let loc = location(&res);
+    assert!(loc.contains("error=stock") && loc.contains("item="), "부족 품목을 함께 전달: {loc}");
+
+    // 장바구니 화면에 품목명이 들어간 안내가 뜬다 — 5줄 중 1줄만 부족해도 바로 알 수 있다.
+    let html = app.cget_text(&buyer.client, &loc).await;
+    assert!(html.contains(&scarce_name), "안내에 부족 품목명 표시");
+}

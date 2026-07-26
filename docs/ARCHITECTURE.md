@@ -159,7 +159,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     faq.rs         FAQ 공개 페이지 (/faq)
     inquiry.rs     1:1 문의 (/inquiry)
     poll.rs        설문 투표 (/poll/{id}/vote)
-    shop.rs        상점 (D-032): 상품 목록/상세, 장바구니(비회원 가능), 무통장 주문
+    shop.rs        상점 (D-032): 상품 목록/상세, 장바구니(비회원 가능 — 로그인·가입 시
+                   CTE 한 문장으로 병합 D-153), 무통장 주문. 금액은 도메인 값 객체
+                   `Money`(times/checked_add = Result, 오버플로 차단) + `Quantity::MAX=999`
     reserve.rs     예약·예매 (D-104): 회차 목록/대기실/좌석맵/수량 신청/내 예매 + 관리자 회차 관리
   reserve.rs       ReservationStore PSA (D-104) — InMemory(기본)/Redis(REDIS_URL) 경합 중재:
                    대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.

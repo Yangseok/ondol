@@ -150,7 +150,9 @@ impl SqlxShopRepository {
             };
             if affected == 0 {
                 tx.rollback().await?;
-                return Ok(Placement::OutOfStock);
+                // 어느 줄에서 막혔는지 남긴다 (D-153) — 뭉뚱그리면 사용자가 장바구니를
+                // 하나씩 지우며 범인을 찾아야 한다. 이름은 주문 시점 스냅샷 값.
+                return Ok(Placement::OutOfStock(l.product_name.clone()));
             }
         }
 

@@ -318,6 +318,34 @@ impl TestApp {
         User { username, nickname, client: c }
     }
 
+    /// **주어진 클라이언트로** 가입한다 — 세션(쿠키)을 이어가야 하는 흐름용
+    /// (예: 비회원 장바구니 → 로그인 병합, D-153). 아이디를 돌려준다(비밀번호는 `PW`).
+    pub async fn register_on(&self, c: &reqwest::Client) -> String {
+        let username = format!("u{}", uniq());
+        let nickname = format!("n{}", uniq());
+        let html = self.cget_text(c, "/register").await;
+        let csrf = extract_csrf(&html);
+        let captcha = solve_captcha(&html);
+        let res = c
+            .post(self.url("/register"))
+            .form(&[
+                ("csrf_token", csrf.as_str()),
+                ("username", username.as_str()),
+                ("password", PW),
+                ("password2", PW),
+                ("nickname", nickname.as_str()),
+                ("email", ""),
+                ("captcha", captcha.as_str()),
+                ("agree_terms", "on"),
+                ("agree_privacy", "on"),
+            ])
+            .send()
+            .await
+            .expect("회원가입 실패");
+        assert_eq!(res.status(), 303, "회원가입 성공 시 홈으로 리다이렉트");
+        username
+    }
+
     /// 이메일을 지정해 가입을 시도한다 (D-147 중복 검사 테스트용). 성공 여부만 돌려준다.
     pub async fn register_with_email(&self, email: &str) -> bool {
         let c = new_client();

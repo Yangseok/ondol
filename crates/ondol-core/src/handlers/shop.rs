@@ -62,9 +62,18 @@ pub async fn merge_guest_cart(state: &AppState, session: &Session, user_id: i64)
     };
     let guest = format!("s:{vid}");
     let member = format!("u:{user_id}");
+    // 옮기기와 비우기를 **한 문장으로** (D-153). 예전에는 INSERT 커밋 후 DELETE 가 따로라,
+    // 사이에서 실패하면 게스트 장바구니가 그대로 남았다. `merge_guest_cart` 는 **매 로그인마다**
+    // 호출되고 `visitor_id` 는 세션에 남으므로, 다시 로그인할 때마다 같은 수량이 합산돼
+    // 999까지 불어난다 — 사용자는 담은 적 없는 수량을 결제하게 된다.
+    // 게스트 행을 지우면서 그 결과를 그대로 회원 장바구니에 넣는다(CTE 한 문장 = 원자적).
     sqlx::query(
-        r#"INSERT INTO shop_cart (owner_key, product_id, option_id, qty)
-           SELECT $1, product_id, option_id, qty FROM shop_cart WHERE owner_key = $2
+        r#"WITH moved AS (
+               DELETE FROM shop_cart WHERE owner_key = $2
+               RETURNING product_id, option_id, qty
+           )
+           INSERT INTO shop_cart (owner_key, product_id, option_id, qty)
+           SELECT $1, product_id, option_id, qty FROM moved
            ON CONFLICT (owner_key, product_id, COALESCE(option_id, 0))
            DO UPDATE SET qty = LEAST(shop_cart.qty + EXCLUDED.qty, 999)"#,
     )
@@ -72,10 +81,6 @@ pub async fn merge_guest_cart(state: &AppState, session: &Session, user_id: i64)
     .bind(&guest)
     .execute(&state.pool)
     .await?;
-    sqlx::query("DELETE FROM shop_cart WHERE owner_key = $1")
-        .bind(&guest)
-        .execute(&state.pool)
-        .await?;
     Ok(())
 }
 
@@ -466,6 +471,9 @@ async fn cart_rows(state: &AppState, owner: &str) -> Result<Vec<CartRow>> {
 #[derive(Deserialize)]
 pub struct CartPageParams {
     pub error: Option<String>,
+    /// 재고 부족 품목명 (D-153) — 안내 문구의 `{item}` 자리에 들어간다.
+    #[serde(default)]
+    pub item: Option<String>,
 }
 
 /// GET /shop/cart — 장바구니
@@ -489,12 +497,14 @@ pub async fn cart_page(
     if let Some(key) = match params.error.as_deref() {
         Some("stock") => Some("shop.err.stock"),
         Some("unavailable") => Some("shop.err.unavailable"),
+        Some("too_large") => Some("shop.err.too_large"), // D-153: 합계가 표현 범위를 넘음
         _ => None,
     } {
-        ctx.insert(
-            "error",
-            &crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, key),
-        );
+        // 재고 부족은 **어느 품목인지** 넣어 준다 (D-153). 품목명이 없으면(구버전 링크)
+        // 자리표시자를 지워 예전 문장 그대로 읽히게 한다.
+        let msg = crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, key)
+            .replace("{item}", params.item.as_deref().unwrap_or("").trim());
+        ctx.insert("error", &msg);
     }
     Ok(render(&state, "shop/cart.html", &ctx)?.into_response())
 }
@@ -663,9 +673,15 @@ pub async fn checkout(
             }
         }
         Err(PlaceFailure::EmptyCart) => Ok(Redirect::to("/shop/cart")),
-        Err(PlaceFailure::OutOfStock) => Ok(Redirect::to("/shop/cart?error=stock")),
+        // 어느 품목이 부족한지 함께 알린다 (D-153)
+        Err(PlaceFailure::OutOfStock(item)) => Ok(Redirect::to(&format!(
+            "/shop/cart?error=stock&item={}",
+            form_urlencoded::byte_serialize(item.as_bytes()).collect::<String>()
+        ))),
         // 판매중지 상품·옵션 불일치 (D-138) — 장바구니로 돌려보내 안내
         Err(PlaceFailure::Unavailable) => Ok(Redirect::to("/shop/cart?error=unavailable")),
+        // 합계 폭주 (D-153) — 500이 아니라 "수량을 줄이세요"가 사용자가 할 수 있는 일이다
+        Err(PlaceFailure::AmountTooLarge) => Ok(Redirect::to("/shop/cart?error=too_large")),
     }
 }
 

@@ -12,8 +12,9 @@ use crate::domain::shop::{DraftOrder, OrdererInfo, OrderError, ShippingPolicy};
 pub enum Placement {
     /// 주문 생성됨(주문 id)
     Placed(i64),
-    /// 재고 부족 — 트랜잭션 롤백됨
-    OutOfStock,
+    /// 재고 부족 — 트랜잭션 롤백됨. **어느 품목인지** 함께 돌려준다 (D-153):
+    /// 5줄짜리 장바구니에서 1줄만 부족해도 예전에는 전부 지우며 찾아야 했다.
+    OutOfStock(String),
     /// 주문할 수 없는 품목이 섞여 있음 — 트랜잭션 롤백됨 (D-138).
     /// 판매중지된 상품이거나, 옵션이 생긴 상품을 옵션 없이 담아둔 경우.
     Unavailable,
@@ -23,9 +24,12 @@ pub enum Placement {
 #[derive(Debug, PartialEq, Eq)]
 pub enum PlaceFailure {
     EmptyCart,
-    OutOfStock,
+    /// 재고가 부족한 **품목명** (D-153)
+    OutOfStock(String),
     /// 판매중지·옵션 불일치 등으로 주문할 수 없는 품목 (D-138)
     Unavailable,
+    /// 합계가 표현 가능한 범위를 넘었다 (D-153) — 사용자가 수량을 줄이면 해결된다.
+    AmountTooLarge,
 }
 
 /// 주문 영속 포트 (도메인이 정의하고 인프라가 구현). Send 보장(axum 핸들러 호환).
@@ -75,12 +79,14 @@ impl<R: ShopRepository> PlaceOrderService<R> {
         let draft = match DraftOrder::new(lines, orderer, &self.shipping) {
             Ok(d) => d,
             Err(OrderError::EmptyCart) => return Ok(Err(PlaceFailure::EmptyCart)),
+            // 금액 폭주는 사용자가 수량을 줄이면 풀리는 상황 — 500이 아니라 안내로 (D-153)
+            Err(OrderError::AmountOverflow) => return Ok(Err(PlaceFailure::AmountTooLarge)),
             // CartLine은 적재 시 이미 검증되므로 그 밖의 도메인 오류는 발생하지 않는다
             Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
         };
         match self.repo.place_order(owner, &draft).await? {
             Placement::Placed(id) => Ok(Ok(id)),
-            Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
+            Placement::OutOfStock(item) => Ok(Err(PlaceFailure::OutOfStock(item))),
             Placement::Unavailable => Ok(Err(PlaceFailure::Unavailable)),
         }
     }
@@ -97,11 +103,12 @@ impl<R: ShopRepository> PlaceOrderService<R> {
         let draft = match DraftOrder::new(lines, orderer, &self.shipping) {
             Ok(d) => d,
             Err(OrderError::EmptyCart) => return Ok(Err(PlaceFailure::EmptyCart)),
+            Err(OrderError::AmountOverflow) => return Ok(Err(PlaceFailure::AmountTooLarge)), // D-153
             Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
         };
         match self.repo.place_order_items(user_id, &draft).await? {
             Placement::Placed(id) => Ok(Ok(id)),
-            Placement::OutOfStock => Ok(Err(PlaceFailure::OutOfStock)),
+            Placement::OutOfStock(item) => Ok(Err(PlaceFailure::OutOfStock(item))),
             Placement::Unavailable => Ok(Err(PlaceFailure::Unavailable)),
         }
     }
@@ -136,7 +143,7 @@ mod tests {
         }
         async fn place_order(&self, _owner: &str, draft: &DraftOrder) -> anyhow::Result<Placement> {
             if self.out_of_stock {
-                return Ok(Placement::OutOfStock);
+                return Ok(Placement::OutOfStock("품절상품".into()));
             }
             *self.placed_with_total.lock().unwrap() = Some(draft.total.won());
             Ok(Placement::Placed(42))
@@ -211,9 +218,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn out_of_stock_is_reported() {
+    async fn out_of_stock_reports_which_item() {
+        // 어느 품목이 부족한지 그대로 전달돼야 한다 (D-153) — 뭉뚱그리면 사용자가
+        // 장바구니를 하나씩 지우며 범인을 찾아야 한다.
         let svc = PlaceOrderService::new(FakeRepo::out_of_stock(), free_shipping());
         let result = svc.place("u:1", orderer()).await.unwrap();
-        assert_eq!(result, Err(PlaceFailure::OutOfStock));
+        assert_eq!(result, Err(PlaceFailure::OutOfStock("품절상품".into())));
     }
 }
