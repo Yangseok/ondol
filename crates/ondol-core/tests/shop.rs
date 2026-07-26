@@ -341,3 +341,93 @@ async fn option_added_after_cart_blocks_ghost_stock_deduction() {
     assert_eq!(location(&res), "/shop/cart?error=unavailable", "옵션 미선택은 주문 거부");
     assert_eq!(stock_of(&app, pid).await, before, "유령 컬럼에서 차감되면 안 된다");
 }
+
+// ── D-140 회귀: 전이와 부수효과의 원자성 ──────────────────────────────────────
+// 예전에는 전이·재고복원·포인트·적립스냅샷이 각각 독립 문장이라, 중간 실패 시 주문만 바뀌고
+// 포인트나 재고가 영구 유실됐다(재시도해도 전이가 NoChange 라 복구 불가).
+
+/// 취소 전이의 부수효과가 **함께** 반영된다 — 전이만 되고 나머지가 빠지는 상태가 없어야 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_applies_status_stock_and_points_together() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 5).await;
+    let oid = checkout_one(&app, &buyer, pid).await;
+    let uid = app.user_id(&buyer.username).await;
+
+    let stock_after_order = stock_of(&app, pid).await;
+    // 입금확인 → 적립
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/orders/{oid}/status"), "/admin/shop/orders", &[("status", "paid")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (point_after_paid,): (i64,) = ondol_core::sqlx::query_as("SELECT point FROM users WHERE id=$1")
+        .bind(uid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (earned,): (i64,) = ondol_core::sqlx::query_as("SELECT points_earned FROM shop_orders WHERE id=$1")
+        .bind(oid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(earned > 0, "적립 스냅샷이 기록돼야 한다");
+
+    // 취소 → 상태·재고·포인트·스냅샷이 한꺼번에
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/orders/{oid}/status"), "/admin/shop/orders", &[("status", "cancelled")])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let (status, snapshot): (String, i64) =
+        ondol_core::sqlx::query_as("SELECT status, points_earned FROM shop_orders WHERE id=$1")
+            .bind(oid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let (point_now,): (i64,) = ondol_core::sqlx::query_as("SELECT point FROM users WHERE id=$1")
+        .bind(uid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    assert_eq!(status, "cancelled");
+    assert_eq!(stock_of(&app, pid).await, stock_after_order + 1, "재고가 복원돼야 한다");
+    assert_eq!(point_now, point_after_paid - earned, "적립분이 정확히 회수돼야 한다");
+    assert_eq!(snapshot, 0, "적립 스냅샷도 상쇄돼야 한다");
+
+    // 포인트 내역도 남는다(적립 1건 + 회수 1건)
+    let (hist,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM point_history WHERE user_id=$1 AND reason LIKE '%구매%' OR reason LIKE 'pt.order_cancel_reclaim%'",
+    )
+    .bind(uid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(hist >= 2, "적립·회수 내역이 모두 남아야 한다");
+}
+
+/// 경합에서 진 전이는 **아무 흔적도 남기지 않는다** — 부수효과만 두 번 적용되면 안 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn losing_transition_applies_nothing() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 5).await;
+    let oid = checkout_one(&app, &buyer, pid).await;
+
+    // 먼저 취소해 둔다
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/orders/{oid}/status"), "/admin/shop/orders", &[("status", "cancelled")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let stock_after_cancel = stock_of(&app, pid).await;
+
+    // 같은 취소를 한 번 더 — 종결 상태라 전이가 걸리지 않아야 하고, 재고가 또 늘면 안 된다
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/orders/{oid}/status"), "/admin/shop/orders", &[("status", "cancelled")])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(stock_of(&app, pid).await, stock_after_cancel, "중복 취소로 재고가 늘면 안 된다");
+}

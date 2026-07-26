@@ -18,6 +18,22 @@ pub struct OrderSnapshot {
     pub points_earned: i64,
 }
 
+/// 전이 1건과 그 부수효과 — 영속 계층이 **원자적으로** 적용한다 (D-140).
+pub struct TransitionCommand<'a> {
+    pub order_id: i64,
+    /// 조건부 전이의 기대 현재 상태(경합 방지)
+    pub from: &'a str,
+    pub to: &'a str,
+    /// 취소 시 재고 복원 여부
+    pub restore_stock: bool,
+    /// 포인트 변동(+적립 / -회수 / 0 없음). 주문 적립 스냅샷에도 같은 값이 누적된다.
+    pub points_delta: i64,
+    /// 포인트를 받을 회원(비회원 주문이면 None — 지급도 스냅샷도 없음)
+    pub points_user: Option<i64>,
+    /// 포인트 내역 사유(D-093 인코딩 문자열)
+    pub points_reason: &'a str,
+}
+
 pub trait OrderRepository {
     fn snapshot(
         &self,
@@ -31,29 +47,27 @@ pub trait OrderRepository {
         tracking_no: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// 상태를 from→to로 조건부 전이(동시 변경 경합 방지). 성공 시 true.
-    fn transition(
+    /// 상태 전이와 **그 부수효과 전부**를 한 트랜잭션으로 적용한다 (D-140).
+    ///
+    /// 예전에는 전이·재고복원·포인트·적립스냅샷이 각각 독립 문장이라, 중간에 DB 가 순단하면
+    /// 주문만 바뀌고 **포인트나 재고가 영구히 유실**됐다(재시도해도 전이가 NoChange 라 복구 불가).
+    /// 환불(D-139)이 붙은 뒤로는 "환불은 됐는데 주문은 paid" 라는 더 나쁜 창까지 생겼다.
+    /// 결정은 도메인이 하고(`TransitionEffect`), **적용의 원자성은 영속 계층이 보장한다**.
+    ///
+    /// 조건부 전이(`WHERE status = from`)가 걸리지 않으면 아무것도 하지 않고 `false`.
+    fn apply_transition(
         &self,
-        order_id: i64,
-        from: &str,
-        to: &str,
+        cmd: TransitionCommand<'_>,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send;
 
-    /// 사용자 취소: 본인 + 입금대기일 때만 취소. 성공 시 true.
+    /// 사용자 취소: 본인 + 입금대기일 때만 취소하고 **같은 트랜잭션에서 재고를 복원**한다 (D-140).
+    /// 성공 시 true. 입금대기 주문은 적립이 없고(적립은 paid 시점) 결제도 없으므로
+    /// 포인트·환불 처리는 필요 없다.
     fn cancel_owned_pending(
         &self,
         order_id: i64,
         user_id: i64,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send;
-
-    fn restore_stock(&self, order_id: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
-
-    fn give_points(
-        &self,
-        user_id: i64,
-        amount: i64,
-        reason: &str,
-    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// 결제된 주문이면 PG 취소(환불)를 시도한다 (D-139).
     ///
@@ -61,14 +75,6 @@ pub trait OrderRepository {
     /// 그러지 않으면 재고·포인트만 원복되고 돈은 PG 에 남는다.
     /// 반환값: `Ok(true)` = 진행해도 됨(환불 불필요 또는 성공), `Ok(false)` = 취소를 중단해야 함.
     fn refund_if_paid(&self, order_id: i64) -> impl Future<Output = anyhow::Result<bool>> + Send;
-
-    /// 주문의 적립 스냅샷에 변동분을 누적한다 (D-138).
-    /// 실제 지급/회수와 같은 값을 기록해야 다음 전이가 올바른 기준을 본다.
-    fn add_points_earned(
-        &self,
-        order_id: i64,
-        delta: i64,
-    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     fn notify(
         &self,
@@ -126,27 +132,27 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
         if new == OrderStatus::Cancelled && !self.repo.refund_if_paid(req.order_id).await? {
             return Ok(());
         }
-        // 조건부 전이 — 사용자 취소 등과 경합하면 한쪽만 성공
-        if !self.repo.transition(req.order_id, old.as_str(), new.as_str()).await? {
+        // 전이 + 재고 복원 + 포인트 + 적립 스냅샷을 **한 트랜잭션**으로 (D-140).
+        // 조건부 전이가 걸리지 않으면(경합) 아무것도 적용되지 않는다.
+        let reason = if effect.points_delta >= 0 {
+            format!("상품 구매 적립 ({})", snap.order_no)
+        } else {
+            format!("pt.order_cancel_reclaim\u{1f}{}", snap.order_no)
+        };
+        let applied = self
+            .repo
+            .apply_transition(TransitionCommand {
+                order_id: req.order_id,
+                from: old.as_str(),
+                to: new.as_str(),
+                restore_stock: effect.restore_stock,
+                points_delta: effect.points_delta,
+                points_user: snap.user_id,
+                points_reason: &reason,
+            })
+            .await?;
+        if !applied {
             return Ok(());
-        }
-        if effect.restore_stock {
-            self.repo.restore_stock(req.order_id).await?;
-        }
-        if effect.points_delta != 0 {
-            if let Some(uid) = snap.user_id {
-                let reason = if effect.points_delta >= 0 {
-                    format!("상품 구매 적립 ({})", snap.order_no)
-                } else {
-                    format!("pt.order_cancel_reclaim\u{1f}{}", snap.order_no)
-                };
-                self.repo.give_points(uid, effect.points_delta, &reason).await?;
-            }
-            // 지급/회수와 같은 값을 주문에 누적 — 다음 전이가 올바른 기준을 본다 (D-138).
-            // 비회원 주문(user_id 없음)은 지급 자체가 없으므로 스냅샷도 움직이지 않는다.
-            if snap.user_id.is_some() {
-                self.repo.add_points_earned(req.order_id, effect.points_delta).await?;
-            }
         }
         self.repo
             .notify(
@@ -167,11 +173,9 @@ impl<R: OrderRepository> CancelOrderService<R> {
         Self { repo }
     }
 
-    /// 사용자 본인의 입금대기 주문만 취소하고 재고를 복원한다.
+    /// 사용자 본인의 입금대기 주문만 취소한다(재고 복원 포함 — 영속 계층이 원자적으로 수행).
     pub async fn cancel(&self, order_id: i64, user_id: i64) -> anyhow::Result<()> {
-        if self.repo.cancel_owned_pending(order_id, user_id).await? {
-            self.repo.restore_stock(order_id).await?;
-        }
+        self.repo.cancel_owned_pending(order_id, user_id).await?;
         Ok(())
     }
 }
@@ -238,29 +242,27 @@ mod tests {
         async fn update_tracking(&self, _id: i64, _c: &str, _t: &str) -> anyhow::Result<()> {
             Ok(())
         }
-        async fn transition(&self, _id: i64, from: &str, to: &str) -> anyhow::Result<bool> {
-            self.calls.lock().unwrap().transitioned = Some((from.into(), to.into()));
-            Ok(self.transition_ok)
+        async fn apply_transition(&self, cmd: TransitionCommand<'_>) -> anyhow::Result<bool> {
+            // 실제 구현이 한 트랜잭션으로 처리하므로, 가짜도 "전이가 걸려야 부수효과가 있다"를 지킨다
+            let mut c = self.calls.lock().unwrap();
+            c.transitioned = Some((cmd.from.into(), cmd.to.into()));
+            if !self.transition_ok {
+                return Ok(false);
+            }
+            c.restored = cmd.restore_stock;
+            if cmd.points_delta != 0 && cmd.points_user.is_some() {
+                c.points = Some(cmd.points_delta);
+                c.earned_delta = Some(cmd.points_delta);
+            }
+            Ok(true)
         }
         async fn cancel_owned_pending(&self, _id: i64, _u: i64) -> anyhow::Result<bool> {
             self.calls.lock().unwrap().cancelled_owned = true;
             Ok(self.cancel_ok)
         }
-        async fn restore_stock(&self, _id: i64) -> anyhow::Result<()> {
-            self.calls.lock().unwrap().restored = true;
-            Ok(())
-        }
-        async fn give_points(&self, _u: i64, amount: i64, _r: &str) -> anyhow::Result<()> {
-            self.calls.lock().unwrap().points = Some(amount);
-            Ok(())
-        }
         async fn refund_if_paid(&self, _id: i64) -> anyhow::Result<bool> {
             self.calls.lock().unwrap().refund_attempted = true;
             Ok(self.refund_ok)
-        }
-        async fn add_points_earned(&self, _id: i64, delta: i64) -> anyhow::Result<()> {
-            self.calls.lock().unwrap().earned_delta = Some(delta);
-            Ok(())
         }
         async fn notify(&self, _u: Option<i64>, _m: &str) -> anyhow::Result<()> {
             self.calls.lock().unwrap().notified = true;
@@ -423,10 +425,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn user_cancel_restores_stock() {
+    async fn user_cancel_delegates_to_atomic_port() {
+        // 재고 복원은 이제 `cancel_owned_pending` 이 **같은 트랜잭션에서** 수행한다 (D-140).
+        // 유스케이스는 포트를 한 번 부르는 것으로 끝나야 한다(별도 복원 호출이 있으면 비원자).
         let svc = CancelOrderService::new(FakeRepo::admin("pending"));
         svc.cancel(1, 7).await.unwrap();
         let c = svc.repo.calls.lock().unwrap();
-        assert!(c.cancelled_owned && c.restored);
+        assert!(c.cancelled_owned, "소유·상태 조건부 취소 포트를 호출해야 한다");
+        assert!(c.transitioned.is_none(), "관리자 전이 경로를 타면 안 된다");
     }
 }
