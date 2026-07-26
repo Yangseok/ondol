@@ -101,17 +101,34 @@ pub async fn activate_theme(
     let id = sanitize_id(&form.id);
     // 설치된 테마 패키지(내장 default/dark/forest 포함)만 허용
     let ok = id == "default" || installed_themes(&state).await.iter().any(|(tid, _)| tid == &id);
-    if ok {
-        sqlx::query(
-            "INSERT INTO site_settings (key, value) VALUES ('theme', $1)
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-        )
-        .bind(&id)
-        .execute(&state.pool)
-        .await?;
-        crate::reload_tera(&state).await?; // 재시작 없이 즉시 적용
+    if !ok {
+        return Ok(Redirect::to("/admin/appearance?err=unknown"));
     }
-    Ok(Redirect::to("/admin/appearance"))
+    // **저장 전에 조립을 검증한다** (D-144).
+    //
+    // 예전에는 설정을 먼저 커밋하고 `reload_tera` 를 불렀다. 리로드가 실패해도 살아있는
+    // 프로세스는 ArcSwap 덕에 이전 템플릿으로 무증상 지속하지만, **다음 재시작 때
+    // `build_tera` 가 같은 테마로 실패해 기동 자체가 안 된다** — 장애가 배포 시점까지 잠복하는
+    // "조용한 시한폭탄"이었다. 깨진 테마는 활성화 자체를 거부한다.
+    let cfg = state.config.clone();
+    let theme = id.clone();
+    let probe = tokio::task::spawn_blocking(move || crate::try_build_tera(&cfg, Some(&theme)))
+        .await
+        .map_err(|e| anyhow::anyhow!("템플릿 검증 태스크 실패: {e}"))?;
+    if let Err(e) = probe {
+        tracing::error!(theme = %id, "테마 활성화 거부 — 템플릿 조립 실패: {e:#}");
+        return Ok(Redirect::to("/admin/appearance?err=broken"));
+    }
+
+    sqlx::query(
+        "INSERT INTO site_settings (key, value) VALUES ('theme', $1)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(&id)
+    .execute(&state.pool)
+    .await?;
+    crate::reload_tera(&state).await?; // 재시작 없이 즉시 적용(위에서 이미 검증됨)
+    Ok(Redirect::to("/admin/appearance?ok=1"))
 }
 
 /// POST /admin/appearance/install — zip 업로드 설치.

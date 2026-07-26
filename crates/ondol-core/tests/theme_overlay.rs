@@ -56,3 +56,57 @@ async fn theme_assets_served_and_linked() {
     // 전역 설정 원복(다른 테스트 영향 최소화)
     app.set_setting("theme", "default").await;
 }
+
+// ── D-144 회귀: 패키지 노출 범위 + 활성화 검증 ───────────────────────────────
+
+/// 테마/스킨 패키지에서 `assets/` 밖은 공개되지 않는다.
+///
+/// 예전에는 패키지 루트를 통째로 서빙해 매니페스트·템플릿·빌드 소스·(개발용) node_modules 까지
+/// 받아갈 수 있었다 — 내부 구조와 빌드 설정이 드러날 이유가 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn theme_package_exposes_only_assets() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // 자산은 그대로 서빙된다(기존 동작 보존)
+    let res = app.get("/themes/dark/assets/style.css").await;
+    assert_eq!(res.status(), 200, "자산은 계속 열려 있어야 한다");
+
+    // 매니페스트·템플릿·소스는 막힌다
+    for path in [
+        "/themes/dark/theme.toml",
+        "/themes/blog/theme.toml",
+        "/themes/blog/templates/board.html",
+        "/themes/blog/src/input.css",
+        "/themes/package.json",
+        "/skins/photo/skin.toml",
+    ] {
+        let res = app.get(path).await;
+        assert_ne!(res.status(), 200, "{path} 는 공개되면 안 된다");
+    }
+}
+
+/// 조립할 수 없는 테마는 활성화되지 않는다 — 설정만 바뀌고 다음 재시작에서 기동이 실패하는
+/// "조용한 시한폭탄"을 막는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn broken_theme_activation_is_refused_and_setting_unchanged() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    let before: Option<String> =
+        ondol_core::sqlx::query_scalar("SELECT value FROM site_settings WHERE key='theme'")
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+
+    // 설치되지 않은 테마 — 활성화 거부되고 설정이 그대로여야 한다
+    let res = app
+        .post_form(&admin.client, "/admin/appearance/activate", "/admin/appearance", &[("id", "nonexistent-theme")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let after: Option<String> =
+        ondol_core::sqlx::query_scalar("SELECT value FROM site_settings WHERE key='theme'")
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(before, after, "거부된 활성화가 설정을 바꾸면 안 된다");
+}

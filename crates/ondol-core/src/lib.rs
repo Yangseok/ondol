@@ -259,6 +259,16 @@ pub fn build_tera(config: &config::Config, active_theme: Option<&str>) -> anyhow
     Ok(tera)
 }
 
+/// 특정 테마로 템플릿을 **조립만 해본다** (D-144) — 활성화 전 검증용.
+///
+/// `reload_tera` 는 DB 에 저장된 테마를 읽으므로 "저장 → 리로드" 순서가 되는데,
+/// 그러면 리로드가 실패해도 설정은 이미 바뀌어 있다. 살아있는 프로세스는 ArcSwap 덕에
+/// 무증상으로 계속 돌다가 **다음 재시작 때 기동 자체가 실패**한다(장애가 배포까지 잠복).
+/// 그래서 저장 전에 이 함수로 조립 가능 여부를 먼저 확인한다.
+pub fn try_build_tera(config: &config::Config, theme: Option<&str>) -> anyhow::Result<()> {
+    build_tera(config, theme).map(|_| ())
+}
+
 /// 활성 테마를 DB에서 다시 읽어 Tera를 재빌드하고 무중단 교체한다 (D-066 P2 핫스왑).
 /// 테마/스킨 설치·활성 변경 후 호출하면 재시작 없이 새 템플릿이 적용된다.
 pub async fn reload_tera(state: &AppState) -> anyhow::Result<()> {
@@ -270,6 +280,9 @@ pub async fn reload_tera(state: &AppState) -> anyhow::Result<()> {
             .flatten();
     let tera = build_tera(&state.config, active_theme.as_deref())?;
     state.tera.store(std::sync::Arc::new(tera));
+    // 스킨 매니페스트 캐시도 함께 비운다 (D-144) — 템플릿만 갱신되고 feature 플래그가
+    // 예전 값으로 남으면 화면 일부가 어긋난 채 동작한다.
+    handlers::invalidate_skin_features();
     Ok(())
 }
 
@@ -615,9 +628,19 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
             )
             .layer(axum::middleware::from_fn(uploads_disposition)),
         )
-        // 테마/스킨 패키지 자산 (D-066): /themes/<id>/assets/*, /skins/<id>/assets/*
-        .nest_service("/themes", ServeDir::new(&state.config.themes_dir))
-        .nest_service("/skins", ServeDir::new(&state.config.skins_dir))
+        // 테마/스킨 패키지 자산 (D-066): **`/<id>/assets/**` 만** 공개한다 (D-144).
+        // 예전에는 패키지 루트를 통째로 서빙해 `theme.toml`·`templates/`·`src/`·(개발용) `node_modules/`
+        // 까지 받아갈 수 있었다. 내부 구조와 빌드 설정이 드러날 이유가 없다.
+        .nest_service(
+            "/themes",
+            axum::routing::any_service(ServeDir::new(&state.config.themes_dir))
+                .layer(axum::middleware::from_fn(assets_only)),
+        )
+        .nest_service(
+            "/skins",
+            axum::routing::any_service(ServeDir::new(&state.config.skins_dir))
+                .layer(axum::middleware::from_fn(assets_only)),
+        )
         // 매칭되는 라우트가 없으면 404 (웹=HTML 페이지 / API=JSON)
         .fallback(handlers::not_found)
         // 에러 응답(4xx/5xx)을 친절한 HTML 페이지로 변환(웹 한정) — 라우터/fallback 바로 바깥(최내곽 레이어)
@@ -648,6 +671,26 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::security_headers))
         .with_state(state);
     Ok(app)
+}
+
+/// 테마/스킨 패키지에서 **`/<id>/assets/**` 만** 통과시킨다 (D-144).
+///
+/// 패키지에는 자산 외에 `theme.toml`(매니페스트)·`templates/`(오버라이드 템플릿)·`src/`(빌드 소스)가
+/// 함께 들어 있고, 개발 환경에서는 `node_modules/` 까지 있을 수 있다. 자산 서빙에 필요한 것은
+/// `assets/` 하나뿐이므로 나머지는 404 로 막는다(정보 노출 축소).
+async fn assets_only(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    // nest_service 안에서는 path 가 `/<id>/...` 형태다
+    let path = request.uri().path().trim_start_matches('/').to_string();
+    let mut seg = path.splitn(3, '/');
+    let (_id, kind) = (seg.next().unwrap_or(""), seg.next().unwrap_or(""));
+    if kind != "assets" {
+        return (axum::http::StatusCode::NOT_FOUND, "Not found").into_response();
+    }
+    next.run(request).await
 }
 
 /// 업로드 응답에 `Content-Disposition` 을 부여한다 (D-142).
