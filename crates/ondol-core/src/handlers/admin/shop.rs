@@ -292,7 +292,7 @@ pub async fn shop_product_edit_form(
         sort_order: i64,
     }
     let options = sqlx::query_as::<_, OptRow>(
-        "SELECT id, name, extra_price, stock, sort_order FROM shop_product_options WHERE product_id = $1 ORDER BY sort_order, id",
+        "SELECT id, name, extra_price, stock, sort_order FROM shop_product_options WHERE product_id = $1 AND is_active ORDER BY sort_order, id",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -569,7 +569,31 @@ pub async fn shop_option_delete(
         .bind(id)
         .fetch_optional(&state.pool)
         .await?;
-    sqlx::query("DELETE FROM shop_product_options WHERE id = $1").bind(id).execute(&state.pool).await?;
+    // 주문 이력이 있으면 **지우지 않고 비활성화**한다 (D-141).
+    //
+    // `shop_order_items.option_id` 는 ON DELETE SET NULL 이라, 실제로 지우면 과거 주문의 옵션
+    // 연결이 끊겨 **취소 시 옵션 재고로 되돌릴 대상이 사라진다**. 이력이 없는 옵션은 남길 이유가
+    // 없으므로 그대로 삭제해 잔재를 만들지 않는다.
+    let (ordered,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM shop_order_items WHERE option_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if ordered > 0 {
+        sqlx::query("UPDATE shop_product_options SET is_active = false WHERE id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+        tracing::info!(option = id, ordered, "주문 이력이 있어 옵션을 비활성화(소프트삭제)했다");
+    } else {
+        sqlx::query("DELETE FROM shop_product_options WHERE id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await?;
+    }
+    // 장바구니에 담긴 해당 옵션은 정리한다 — 비활성 옵션은 주문할 수 없으므로 남겨두면
+    // 사용자가 "왜 결제가 안 되는지" 모르는 상태가 된다(주문 시점 차단은 place_tx 가 이미 한다).
+    sqlx::query("DELETE FROM shop_cart WHERE option_id = $1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to(&match row {
         Some((pid,)) => format!("/admin/shop/products/{pid}/edit"),
         None => "/admin/shop/products".to_string(),

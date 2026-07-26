@@ -138,8 +138,8 @@ pub async fn list(
     // 옵션이 있는 상품은 옵션 재고 합으로 품절을 판정한다
     let base = r#"
         SELECT p.id, p.name, p.price, p.summary, p.image, c.name AS category_name,
-               CASE WHEN EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id)
-                    THEN (SELECT COALESCE(SUM(o.stock), 0) FROM shop_product_options o WHERE o.product_id = p.id)
+               CASE WHEN EXISTS (SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active)
+                    THEN (SELECT COALESCE(SUM(o.stock), 0) FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active)
                     ELSE p.stock END::BIGINT AS effective_stock,
                (SELECT AVG(r.rating)::FLOAT8 FROM shop_reviews r WHERE r.product_id = p.id) AS rating,
                (SELECT COUNT(*) FROM shop_reviews r WHERE r.product_id = p.id) AS review_count
@@ -226,7 +226,7 @@ pub async fn item(
         stock: i64,
     }
     let options = sqlx::query_as::<_, OptionRow>(
-        "SELECT id, name, extra_price, stock FROM shop_product_options WHERE product_id = $1 ORDER BY sort_order, id",
+        "SELECT id, name, extra_price, stock FROM shop_product_options WHERE product_id = $1 AND is_active ORDER BY sort_order, id",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -386,7 +386,7 @@ pub async fn cart_add(
     }
     // 옵션 검증: 옵션이 있는 상품은 해당 상품의 옵션이어야 하고, 없으면 선택 강제
     let option_count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM shop_product_options WHERE product_id = $1")
+        sqlx::query_scalar("SELECT COUNT(*) FROM shop_product_options WHERE product_id = $1 AND is_active")
             .bind(form.product_id)
             .fetch_one(&state.pool)
             .await?;
@@ -395,7 +395,7 @@ pub async fn cart_add(
             return Ok(Redirect::to(&format!("/shop/item/{}?error=option", form.product_id)));
         };
         let valid: Option<(i64,)> = sqlx::query_as(
-            "SELECT id FROM shop_product_options WHERE id = $1 AND product_id = $2",
+            "SELECT id FROM shop_product_options WHERE id = $1 AND product_id = $2 AND is_active",
         )
         .bind(oid)
         .bind(form.product_id)
@@ -450,7 +450,8 @@ async fn cart_rows(state: &AppState, owner: &str) -> Result<Vec<CartRow>> {
                   ((p.price + COALESCE(o.extra_price, 0)) * c.qty) AS subtotal,
                   (NOT p.is_active
                    OR (c.option_id IS NULL
-                       AND EXISTS(SELECT 1 FROM shop_product_options x WHERE x.product_id = p.id))
+                       AND EXISTS(SELECT 1 FROM shop_product_options x WHERE x.product_id = p.id AND x.is_active))
+                   OR (c.option_id IS NOT NULL AND NOT COALESCE(o.is_active, false))
                   ) AS unavailable
            FROM shop_cart c
            JOIN shop_products p ON p.id = c.product_id

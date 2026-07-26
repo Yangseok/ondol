@@ -88,7 +88,7 @@ impl SqlxShopRepository {
         for l in &draft.lines {
             let row: Option<(bool, bool)> = sqlx::query_as(
                 "SELECT p.is_active,
-                        EXISTS(SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id)
+                        EXISTS(SELECT 1 FROM shop_product_options o WHERE o.product_id = p.id AND o.is_active)
                  FROM shop_products p WHERE p.id = $1",
             )
             .bind(l.product_id)
@@ -112,7 +112,7 @@ impl SqlxShopRepository {
                 }
                 Some(oid) => {
                     let belongs: Option<(i64,)> = sqlx::query_as(
-                        "SELECT id FROM shop_product_options WHERE id = $1 AND product_id = $2",
+                        "SELECT id FROM shop_product_options WHERE id = $1 AND product_id = $2 AND is_active",
                     )
                     .bind(oid)
                     .bind(l.product_id)

@@ -628,7 +628,7 @@ pub async fn create_order(
             return Err(err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale."));
         }
         let (has_opt,): (bool,) =
-            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1)")
+            sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1 AND is_active)")
                 .bind(it.product_id)
                 .fetch_one(&state.pool)
                 .await

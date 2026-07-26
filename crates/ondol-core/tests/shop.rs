@@ -431,3 +431,150 @@ async fn losing_transition_applies_nothing() {
     assert_eq!(res.status(), 303);
     assert_eq!(stock_of(&app, pid).await, stock_after_cancel, "중복 취소로 재고가 늘면 안 된다");
 }
+
+// ── D-141 회귀: 옵션 소프트삭제 ──────────────────────────────────────────────
+// `shop_order_items.option_id` 가 ON DELETE SET NULL 이라, 옵션을 실제로 지우면 과거 주문의
+// 옵션 연결이 끊겨 **취소해도 옵션 재고로 되돌릴 수 없었다**. 이제 이력이 있으면 비활성화한다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_ordered_option_keeps_row_and_restores_stock_on_cancel() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 0).await; // 상품 재고 0 — 옵션 재고만 쓰이게
+
+    let (oid_opt,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO shop_product_options (product_id, name, extra_price, stock) VALUES ($1,'L',0,5) RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // 옵션을 지정해 주문
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("option_id", &oid_opt.to_string()), ("qty", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/checkout",
+            "/shop/checkout",
+            &[("orderer_name", "홍길동"), ("phone", "010-0000-0000"), ("address", "서울")],
+        )
+        .await;
+    let order_id = order_id_from(&res);
+    let (stock_after,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT stock FROM shop_product_options WHERE id=$1")
+            .bind(oid_opt)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(stock_after, 4, "옵션 재고가 차감돼야 한다");
+
+    // 관리자가 옵션 삭제 → 이력이 있으므로 행은 남고 비활성화된다
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/options/{oid_opt}/delete"), &format!("/admin/shop/products/{pid}/edit"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let row: Option<(bool,)> =
+        ondol_core::sqlx::query_as("SELECT is_active FROM shop_product_options WHERE id=$1")
+            .bind(oid_opt)
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(row, Some((false,)), "이력이 있는 옵션은 지워지지 않고 비활성화된다");
+    // 주문의 옵션 연결도 유지된다(SET NULL 이 발동하지 않았다)
+    let (linked,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM shop_order_items WHERE order_id=$1 AND option_id=$2",
+    )
+    .bind(order_id)
+    .bind(oid_opt)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(linked, 1, "과거 주문의 옵션 연결이 유지돼야 한다");
+
+    // 취소 → 옵션 재고로 정확히 복원된다(예전에는 연결이 끊겨 복원 불가였다)
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/orders/{order_id}/status"), "/admin/shop/orders", &[("status", "cancelled")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (restored,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT stock FROM shop_product_options WHERE id=$1")
+            .bind(oid_opt)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(restored, 5, "비활성 옵션에도 재고가 복원돼야 한다");
+}
+
+/// 이력이 없는 옵션은 잔재를 남기지 않고 실제로 지운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_unordered_option_removes_the_row() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = app.create_product(10000, 5).await;
+    let (oid_opt,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO shop_product_options (product_id, name, extra_price, stock) VALUES ($1,'M',0,3) RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let res = app
+        .post_form(&admin.client, &format!("/admin/shop/options/{oid_opt}/delete"), &format!("/admin/shop/products/{pid}/edit"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    let left: Option<(i64,)> =
+        ondol_core::sqlx::query_as("SELECT id FROM shop_product_options WHERE id=$1")
+            .bind(oid_opt)
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    assert!(left.is_none(), "주문 이력이 없으면 잔재를 남기지 않는다");
+}
+
+/// 비활성 옵션은 상세 화면·주문에서 빠진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inactive_option_is_hidden_and_not_orderable() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let buyer = app.register().await;
+    let pid = app.create_product(10000, 5).await;
+    let (oid_opt,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO shop_product_options (product_id, name, extra_price, stock, is_active)
+         VALUES ($1,'숨김옵션',0,3,false) RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let html = app.cget_text(&buyer.client, &format!("/shop/item/{pid}")).await;
+    assert!(!html.contains("숨김옵션"), "비활성 옵션은 상세에 노출되면 안 된다");
+
+    // 담기도 거부된다(옵션 소속 확인이 is_active 를 본다)
+    let res = app
+        .post_form(
+            &buyer.client,
+            "/shop/cart",
+            &format!("/shop/item/{pid}"),
+            &[("product_id", &pid.to_string()), ("option_id", &oid_opt.to_string()), ("qty", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (in_cart,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM shop_cart WHERE option_id=$1")
+            .bind(oid_opt)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(in_cart, 0, "비활성 옵션은 장바구니에 담기면 안 된다");
+}
