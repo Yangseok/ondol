@@ -94,6 +94,8 @@ impl PostRepository for SeaOrmPostRepository {
                 crate::points::give(&self.db, uid, point_write, "pt.post_write")
                     .await
                     .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
+                // 실제 지급액을 글에 스냅샷 (D-152) — 삭제 회수는 설정이 바뀌어도 이 값 기준.
+                snapshot_points(&self.db, created.id, point_write).await?;
             }
         }
         Ok(created.id)
@@ -148,23 +150,34 @@ impl PostEditRepository for SeaOrmPostRepository {
             crate::points::give(&self.db, uid, point_write, "pt.post_write")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
+            snapshot_points(&self.db, post_id, point_write).await?; // D-152
         }
         Ok(())
     }
 
-    async fn delete_post(
-        &self,
-        post_id: i64,
-        refund_to: Option<i64>,
-        point_write: i64,
-    ) -> anyhow::Result<()> {
+    async fn delete_post(&self, post_id: i64, refund_to: Option<i64>) -> anyhow::Result<()> {
+        // 회수액은 **그때 준 만큼**(스냅샷) — 현재 게시판 설정으로 회수하면 관리자가 요율을
+        // 바꾼 뒤 예전 글을 지울 때 준 적 없는 포인트가 빠져나간다 (D-152, D-140과 같은 원칙).
+        let earned: i64 = posts::Entity::find_by_id(post_id)
+            .one(&self.db)
+            .await?
+            .map(|p| p.points_earned)
+            .unwrap_or(0);
         // 첨부/댓글 등은 FK ON DELETE CASCADE로 함께 삭제 (D-005)
         posts::Entity::delete_by_id(post_id).exec(&self.db).await?;
         if let Some(uid) = refund_to {
-            crate::points::give(&self.db, uid, -point_write, "pt.post_delete")
+            crate::points::give(&self.db, uid, -earned, "pt.post_delete")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 회수 실패: {}", e.message))?;
         }
         Ok(())
     }
+}
+
+/// 글에 적립 스냅샷을 기록한다 (D-152).
+async fn snapshot_points(db: &DatabaseConnection, post_id: i64, amount: i64) -> anyhow::Result<()> {
+    posts::ActiveModel { id: Set(post_id), points_earned: Set(amount), ..Default::default() }
+        .update(db)
+        .await?;
+    Ok(())
 }

@@ -152,7 +152,9 @@ async fn save_attachments(
 /// `?error=`/`?cerror=` 키 → 사용자 안내 문구 (i18n 카탈로그 `post.err.*`, D-093)
 pub(super) fn form_error_message(lang: &str, key: &str, max_upload_mb: usize) -> Option<String> {
     let catalog_key = match key {
-        "upload" | "captcha" | "guest" | "interval" | "banned" => format!("post.err.{key}"),
+        "upload" | "captcha" | "guest" | "interval" | "banned" | "throttled" => {
+            format!("post.err.{key}")
+        }
         _ => return None,
     };
     Some(crate::i18n::translate(lang, &catalog_key).replace("{mb}", &max_upload_mb.to_string()))
@@ -451,7 +453,7 @@ pub async fn delete(
     }
     // 삭제 + 포인트 회수는 유스케이스에 위임 (DDD, D-036)
     DeletePostService::new(SeaOrmPostRepository::new(state.db.clone()))
-        .delete(post.id, post.user_id, board.point_write)
+        .delete(post.id, post.user_id)
         .await?;
     Ok(Redirect::to(&format!("/board/{}", board.slug)))
 }
@@ -464,19 +466,33 @@ pub struct GuestDeleteForm {
 pub async fn guest_delete(
     State(state): State<AppState>,
     session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<i64>,
     Form(form): Form<GuestDeleteForm>,
 ) -> Result<Redirect> {
     let Some(post) = posts::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };
+    // 무차별 대입 완화 (D-152) — 비회원 비밀번호는 최소 4자라 로그인보다 훨씬 약하다.
+    // 키는 (IP, 글) — 한 IP가 여러 글을 동시에 두드려도 각각 5회에서 막힌다.
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let throttle_key = format!("guest-del|{ip}|{id}");
+    if state.login_throttle.is_locked(&throttle_key) {
+        return Ok(Redirect::to(&format!("/post/{id}?cerror=throttled")));
+    }
     // 회원 글이거나 비밀번호 불일치면 거부
     if post.user_id.is_some()
         || post.guest_password.is_empty()
         || !crate::pwhash::verify(&form.password, &post.guest_password).await
     {
+        // 비회원 글이 아닌 경우(비밀번호 자체가 없는 글)는 추측 대상이 아니므로 세지 않는다.
+        if post.user_id.is_none() && !post.guest_password.is_empty() {
+            state.login_throttle.note_failure(&throttle_key);
+        }
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }
+    state.login_throttle.reset(&throttle_key);
     let board = boards::Entity::find_by_id(post.board_id).one(&state.db).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(post.id))

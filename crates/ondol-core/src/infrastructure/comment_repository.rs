@@ -75,6 +75,14 @@ impl CommentRepository for SeaOrmCommentRepository {
             crate::points::give(&self.db, uid, point_comment, "pt.comment_write")
                 .await
                 .map_err(|e| anyhow::anyhow!("포인트 적립 실패: {}", e.message))?;
+            // 실제 지급액을 댓글에 스냅샷 (D-152) — 삭제 회수는 설정이 바뀌어도 이 값 기준.
+            comments::ActiveModel {
+                id: Set(created.id),
+                points_earned: Set(point_comment),
+                ..Default::default()
+            }
+            .update(&self.db)
+            .await?;
         }
 
         // 알림 발송 (D-011)

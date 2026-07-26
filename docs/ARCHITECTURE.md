@@ -105,7 +105,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
   application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
   infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
-  points.rs        포인트 적립/차감 단일 경로 (D-012)
+  points.rs        포인트 적립/차감 단일 경로 (D-012) — give(잔액+원장을 한 트랜잭션) /
+                   spend(잔액 충분할 때만 차감, 검사·차감을 한 UPDATE 로 — TOCTOU 차단). D-152
+                   회수액은 지급 시점 스냅샷 기준(posts/comments.points_earned)
   moderation.rs    조정 이벤트 아카이브 + AI 스팸 판정 (D-136). 삭제/신고 시 본문 스냅샷(라벨 보존),
                    classify_and_record: 로컬 학습모델(Phase 3) 우선 → LLM 폴백(Phase 2), 기록만/차단 없음
   domain/classify.rs  콘텐츠 분류 추상화 (D-136) — TextClassifier/RiskScorer 트레이트 + Disabled/RuleBased/

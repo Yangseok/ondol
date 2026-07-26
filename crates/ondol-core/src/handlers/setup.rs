@@ -75,6 +75,8 @@ async fn setup_form(State(state): State<AppState>, session: Session) -> Result<R
 async fn setup_submit(
     State(state): State<AppState>,
     session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<SetupForm>,
 ) -> Result<Response> {
     if !state.setup_pending.load(Ordering::Relaxed) {
@@ -99,11 +101,23 @@ async fn setup_submit(
         return Ok(Redirect::to("/").into_response());
     };
 
+    // 무차별 대입 완화 (D-152) — 마법사 대기 중에는 전 요청이 /setup 으로 유도되므로,
+    // 공개 서버에 최초 기동한 순간 초기 비밀번호를 무제한 추측할 수 있었다. 통과하면
+    // admin 비밀번호 교체 + 자동 로그인이라 사이트를 통째로 넘겨주는 경로다.
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let throttle_key = format!("setup|{ip}");
+    if state.login_throttle.is_locked(&throttle_key) {
+        let mut ctx = setup_ctx(&state, &session).await?;
+        return fail("setup.err.throttled", &mut ctx);
+    }
+
     // 1) 초기 비밀번호 인증 — 콘솔 출력값을 아는 운영자만 통과 (선점 탈취 방지)
     if !crate::pwhash::verify(&form.initial_password, &admin.password_hash).await {
+        state.login_throttle.note_failure(&throttle_key);
         let mut ctx = setup_ctx(&state, &session).await?;
         return fail("setup.err.initial", &mut ctx);
     }
+    state.login_throttle.reset(&throttle_key);
 
     // 2) 도메인 규칙 검증 (순수, domain/setup.rs)
     let valid = match crate::domain::setup::validate(

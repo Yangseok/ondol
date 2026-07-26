@@ -32,6 +32,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub summary: String,
     pub cover_image: String,
+    /// 작성 시 실제 지급된 포인트 (D-152) — 삭제 회수의 기준. 비회원/무적립은 0.
+    pub points_earned: i64,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: Option<DateTimeWithTimeZone>,
 }

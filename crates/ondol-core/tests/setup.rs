@@ -10,8 +10,14 @@ use std::sync::atomic::Ordering;
 
 use common::{location, TestApp};
 
+/// 두 테스트 모두 **공유 테스트 DB 의 같은 admin 행**(비밀번호 해시)을 바꾸므로 직렬화한다.
+/// (앱 인스턴스는 분리돼도 DB 는 공유다 — D-044)
+static SETUP_LOCK: ondol_core::tokio::sync::Mutex<()> =
+    ondol_core::tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn 설치_마법사_전체_플로우() {
+    let _serialize = SETUP_LOCK.lock().await;
     let Some(app) = TestApp::spawn().await else { return };
 
     // 알려진 초기 비밀번호로 admin 해시를 교체(시드의 랜덤 값은 알 수 없으므로)
@@ -127,4 +133,61 @@ async fn 설치_마법사_전체_플로우() {
     let res = app.get("/setup").await;
     assert_eq!(res.status(), 303);
     assert_eq!(location(&res), "/");
+}
+
+/// 초기 비밀번호 무차별 대입은 막힌다 (D-152).
+///
+/// 마법사 대기 중에는 전 요청이 `/setup` 으로 유도되므로, 공개 서버에 최초 기동한 순간
+/// 초기 비밀번호를 무제한 추측할 수 있었다. 통과하면 admin 비밀번호 교체 + 자동 로그인이라
+/// 사이트를 통째로 넘겨주는 경로다.
+#[tokio::test]
+async fn 설치_마법사_초기_비밀번호_무차별_대입_차단() {
+    let _serialize = SETUP_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+    let initial_pw = "init-secret-2";
+    let hash = ondol_core::pwhash::hash(initial_pw).await.expect("해시 실패");
+    ondol_core::sqlx::query("UPDATE users SET password_hash = $1 WHERE username = 'admin'")
+        .bind(&hash)
+        .execute(&app.pool)
+        .await
+        .expect("admin 비밀번호 교체 실패");
+    app.state.setup_pending.store(true, Ordering::Relaxed);
+
+    let submit = |pw: &'static str| {
+        let app = &app;
+        async move {
+            app.post_form(
+                &app.client,
+                "/setup",
+                "/setup",
+                &[
+                    ("initial_password", pw),
+                    ("site_name", "무차별 대입"),
+                    ("site_description", ""),
+                    ("new_password", "new-secret-2"),
+                    ("new_password2", "new-secret-2"),
+                ],
+            )
+            .await
+        }
+    };
+
+    for _ in 0..5 {
+        assert_eq!(submit("wrong-password").await.status(), 200, "실패는 폼 재렌더");
+    }
+    // 잠금 후에는 **맞는 비밀번호로도** 통과하지 못한다 — 잠금이 인증보다 앞이어야
+    // 추측 성공 시점을 타이밍으로 흘리지 않는다.
+    let res = submit(initial_pw).await;
+    assert_eq!(res.status(), 200, "잠금 중에는 정답도 폼 재렌더");
+    assert!(app.state.setup_pending.load(Ordering::Relaxed), "마법사는 여전히 대기 중");
+    let html = res.text().await.unwrap();
+    assert!(html.contains("15") || html.contains("15분"), "잠금 안내 표시: {}", &html[..200.min(html.len())]);
+
+    // 새 비밀번호로 교체되지 않았다(사이트를 넘겨주지 않았다).
+    let (h,): (String,) =
+        ondol_core::sqlx::query_as("SELECT password_hash FROM users WHERE username = 'admin'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(ondol_core::pwhash::verify(initial_pw, &h).await, "admin 비밀번호 유지");
 }

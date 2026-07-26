@@ -22,11 +22,11 @@ pub trait PostEditRepository {
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// 글 삭제 + (회원 작성이면) 글 포인트 회수.
+    /// **회수액은 인자로 받지 않는다** — 그때 지급한 값(스냅샷)은 인프라가 안다 (D-152).
     fn delete_post(
         &self,
         post_id: i64,
         refund_to: Option<i64>,
-        point_write: i64,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
@@ -102,13 +102,8 @@ impl<R: PostEditRepository> DeletePostService<R> {
         Self { repo }
     }
 
-    pub async fn delete(
-        &self,
-        post_id: i64,
-        author_id: Option<i64>,
-        point_write: i64,
-    ) -> anyhow::Result<()> {
-        self.repo.delete_post(post_id, author_id, point_write).await
+    pub async fn delete(&self, post_id: i64, author_id: Option<i64>) -> anyhow::Result<()> {
+        self.repo.delete_post(post_id, author_id).await
     }
 }
 
@@ -135,7 +130,7 @@ mod tests {
             self.calls.lock().unwrap().updated = Some(award_to);
             Ok(())
         }
-        async fn delete_post(&self, _id: i64, refund_to: Option<i64>, _pw: i64) -> anyhow::Result<()> {
+        async fn delete_post(&self, _id: i64, refund_to: Option<i64>) -> anyhow::Result<()> {
             self.calls.lock().unwrap().deleted = Some(refund_to);
             Ok(())
         }
@@ -188,7 +183,7 @@ mod tests {
     #[tokio::test]
     async fn delete_refunds_member_author() {
         let svc = DeletePostService::new(FakeRepo::new());
-        svc.delete(1, Some(5), 10).await.unwrap();
+        svc.delete(1, Some(5)).await.unwrap();
         assert_eq!(svc.repo.calls.lock().unwrap().deleted, Some(Some(5)));
     }
 }

@@ -206,3 +206,86 @@ async fn uploads_are_served_as_attachment_except_media() {
         .unwrap_or("");
     assert_eq!(cd, "attachment", "일반 업로드는 attachment 여야 한다");
 }
+
+/// 다운로드 포인트는 동시 요청에도 잔액 아래로 내려가지 않는다 (D-152).
+///
+/// 예전에는 "조회해서 확인 → 차감" 두 문장이라, 첨부 2개를 동시에 받으면 둘 다 검사를
+/// 통과해 **잔액이 음수가 된 채 파일은 둘 다 나갔다**.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn download_points_never_go_negative_under_concurrency() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register_admin().await;
+    let slug = app.create_board_levels(1, 1, 1).await;
+    // 다운로드 1회당 100포인트인 게시판
+    ondol_core::sqlx::query("UPDATE boards SET point_download = 100 WHERE slug = $1")
+        .bind(&slug)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (bid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM boards WHERE slug=$1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let pid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,'첨부글','본문') RETURNING id",
+    )
+    .bind(bid)
+    .bind(app.user_id(&author.username).await)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // 실제 파일 2개 + 첨부 행 2개
+    let upload = std::path::Path::new(&app.state.config.upload_dir);
+    tokio::fs::create_dir_all(upload.join("attach")).await.unwrap();
+    let mut att_ids = Vec::new();
+    for _ in 0..2 {
+        let stored = format!("attach/{}.bin", common::uniq());
+        tokio::fs::write(upload.join(&stored), b"payload").await.unwrap();
+        let aid: i64 = ondol_core::sqlx::query_scalar(
+            "INSERT INTO attachments(post_id, filename, stored_name, size) VALUES($1,'f.bin',$2,7) RETURNING id",
+        )
+        .bind(pid)
+        .bind(&stored)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        att_ids.push(aid);
+    }
+
+    // 잔액을 정확히 1회분(100)으로 맞춘 구매자
+    let buyer = app.register().await;
+    let uid = app.user_id(&buyer.username).await;
+    ondol_core::sqlx::query("UPDATE users SET point = 100 WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    // 첨부 2개를 동시에 요청 (세션 중복 방어는 첨부 id 가 달라 무력하다)
+    let (p1, p2) = (format!("/attachment/{}", att_ids[0]), format!("/attachment/{}", att_ids[1]));
+    let (r1, r2) = ondol_core::tokio::join!(
+        app.cget(&buyer.client, &p1),
+        app.cget(&buyer.client, &p2),
+    );
+    let ok = [r1.status().as_u16(), r2.status().as_u16()].iter().filter(|s| **s == 200).count();
+    assert_eq!(ok, 1, "잔액 100으로는 한 건만 받을 수 있다");
+
+    let (point,): (i64,) = ondol_core::sqlx::query_as("SELECT point FROM users WHERE id=$1")
+        .bind(uid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(point, 0, "잔액이 음수로 내려가면 안 된다");
+
+    // 원장도 정확히 1건 — 잔액만 바뀌고 기록이 없으면 사후 대사가 불가능하다.
+    let (rows,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM point_history WHERE user_id=$1 AND amount=-100",
+    )
+    .bind(uid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 1, "차감 1건 = 원장 1건");
+}

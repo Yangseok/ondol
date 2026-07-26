@@ -20,6 +20,8 @@ pub struct Model {
     pub likes: i64,
     pub is_secret: bool,
     pub depth: i64,
+    /// 작성 시 실제 지급된 포인트 (D-152) — 삭제 회수의 기준. 비회원/무적립은 0.
+    pub points_earned: i64,
     pub created_at: DateTimeWithTimeZone,
 }
 

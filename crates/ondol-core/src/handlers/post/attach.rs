@@ -43,20 +43,29 @@ pub async fn attachment_download(
         };
         let mut downloaded: Vec<i64> = session.get("downloaded_atts").await?.unwrap_or_default();
         if !downloaded.contains(&att.id) {
-            let me = users::Entity::find_by_id(u.id)
-                .one(&state.db)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
-            if me.point < board.point_download {
+            // 잔액 확인과 차감을 한 문장으로 (D-152) — 나눠 두면 동시 다운로드 2건이
+            // 같은 잔액을 보고 둘 다 통과해 **잔액이 음수가 된 채 파일은 둘 다 나간다**.
+            let paid = points::spend(
+                &state.db,
+                u.id,
+                board.point_download,
+                &format!("pt.attach_download\u{1f}{}", att.filename),
+            )
+            .await?;
+            if !paid {
+                let have = users::Entity::find_by_id(u.id)
+                    .one(&state.db)
+                    .await?
+                    .map(|m| m.point)
+                    .unwrap_or(0);
                 return Ok((
                     axum::http::StatusCode::FORBIDDEN,
                     crate::i18n::translate(&ui, "attach.err.points")
                         .replace("{need}", &board.point_download.to_string())
-                        .replace("{have}", &me.point.to_string()),
+                        .replace("{have}", &have.to_string()),
                 )
                     .into_response());
             }
-            points::give(&state.db, u.id, -board.point_download, &format!("pt.attach_download\u{1f}{}", att.filename)).await?;
             downloaded.push(att.id);
             if downloaded.len() > 500 {
                 downloaded.remove(0);

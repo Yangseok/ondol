@@ -339,3 +339,88 @@ async fn scrap_toggle_saves_post() {
     // 스크랩 목록에 노출
     assert!(app.cget_text(&reader.client, "/scraps").await.contains("스크랩대상"));
 }
+
+/// 비회원 글 삭제 비밀번호도 무차별 대입에서 보호된다 (D-152).
+///
+/// 비회원 비밀번호는 최소 4자라 로그인보다 훨씬 약한데 시도 제한이 없었다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_delete_password_is_throttled() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let (bid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM boards WHERE slug=$1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let pw = "1234";
+    let hash = ondol_core::pwhash::hash(pw).await.unwrap();
+    let pid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO posts(board_id, user_id, title, content, guest_name, guest_password)
+         VALUES($1, NULL, '비회원 글', '본문', '길손', $2) RETURNING id",
+    )
+    .bind(bid)
+    .bind(&hash)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let c = common::new_client();
+    let path = format!("/post/{pid}/guest-delete");
+    let view = format!("/post/{pid}");
+    for _ in 0..5 {
+        let res = app.post_form(&c, &path, &view, &[("password", "0000")]).await;
+        assert_eq!(res.status(), 303, "실패는 글로 되돌림");
+    }
+
+    // 잠금 후에는 **맞는 비밀번호로도** 지워지지 않는다.
+    let res = app.post_form(&c, &path, &view, &[("password", pw)]).await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), format!("/post/{pid}?cerror=throttled"), "잠금 안내로 유도");
+    let (alive,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM posts WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(alive, 1, "추측으로 남의 글을 지울 수 없다");
+
+    // 안내 문구가 실제로 화면에 보인다(키 원문이 새지 않는지 포함).
+    let html = app.cget_text(&c, &format!("/post/{pid}?cerror=throttled")).await;
+    assert!(!html.contains("post.err.throttled"), "카탈로그 키가 그대로 노출되면 안 된다");
+}
+
+/// 포인트 회수는 **그때 준 만큼**이다 (D-152).
+///
+/// 예전에는 현재 게시판 설정값으로 회수해서, 관리자가 요율을 올린 뒤 예전 글을 지우면
+/// 준 적 없는 포인트가 빠져나갔다(내리면 반대로 차액이 남는 무상 적립 경로).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_refunds_snapshot_not_current_board_rate() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let slug = app.create_board().await;
+    let pid = app.write_post(&author, &slug, "요율변경", "본문").await;
+    let after_write = app.user_point(&author.username).await;
+
+    let (earned,): (i64,) = ondol_core::sqlx::query_as("SELECT points_earned FROM posts WHERE id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert!(earned > 0, "지급액이 글에 스냅샷된다");
+
+    // 관리자가 글 포인트를 10배로 인상
+    ondol_core::sqlx::query("UPDATE boards SET point_write = point_write * 10 WHERE slug=$1")
+        .bind(&slug)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_form(&author.client, &format!("/post/{pid}/delete"), &format!("/post/{pid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(
+        app.user_point(&author.username).await,
+        after_write - earned,
+        "인상된 요율이 아니라 지급액만큼만 회수"
+    );
+}

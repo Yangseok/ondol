@@ -182,7 +182,9 @@ pub async fn delete(
         // 하위 답글은 FK ON DELETE CASCADE로 함께 삭제된다
         comments::Entity::delete_by_id(id).exec(&state.db).await?;
         if let Some(author_id) = comment.user_id {
-            points::give(&state.db, author_id, -board.point_comment, "pt.comment_delete").await?;
+            // 회수는 **그때 준 만큼**(스냅샷) — 현재 설정으로 회수하면 관리자가 요율을 바꾼 뒤
+            // 예전 댓글을 지울 때 준 적 없는 포인트가 빠져나간다 (D-152).
+            points::give(&state.db, author_id, -comment.points_earned, "pt.comment_delete").await?;
         }
     }
     Ok(Redirect::to(&format!("/post/{}#comments", comment.post_id)))
