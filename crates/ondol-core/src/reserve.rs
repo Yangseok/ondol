@@ -435,9 +435,27 @@ mod redis_store {
     "#;
 
     /// 확정 직전 검증+유예 연장 — PG 기록 도중 TTL이 끊기지 않게.
+    ///
+    /// **파생 인덱스도 함께 옮긴다** (D-154). 예전에는 hold 키의 TTL 만 연장하고
+    /// 1인 상한 판정용 `mine`(ZSet score = 만료시각)과 좌석맵 `helds`(`holder|exp`)는
+    /// 그대로 뒀다. 그래서 원래 TTL 이 지나면 확정 유예 중인 좌석이 **상한 계산에서 사라져**
+    /// (`ZREMRANGEBYSCORE` 가 지운다) 1인 상한을 우회할 수 있었고, 좌석맵에서도 잠깐
+    /// `free` 로 깜빡였다. 세 자료구조는 같은 만료시각을 가리켜야 한다.
+    ///
+    /// `mine` 키의 수명은 **가장 늦은 항목 기준**으로 잡는다 — 유예(짧음)로 덮어쓰면
+    /// 아직 살아 있는 다른 좌석의 상한 기록까지 조기 소멸한다.
     const LUA_CONFIRM: &str = r#"
         if redis.call('GET', KEYS[1]) == ARGV[1] then
+            local time = redis.call('TIME')
+            local now_ms = time[1] * 1000 + math.floor(time[2] / 1000)
+            local exp = now_ms + tonumber(ARGV[2]) * 1000
             redis.call('EXPIRE', KEYS[1], ARGV[2])
+            redis.call('HSET', KEYS[2], ARGV[3], ARGV[1] .. '|' .. exp)
+            redis.call('ZADD', KEYS[3], exp, ARGV[3])
+            local top = redis.call('ZREVRANGE', KEYS[3], 0, 0, 'WITHSCORES')
+            if top[2] then
+                redis.call('PEXPIREAT', KEYS[3], math.floor(tonumber(top[2])) + 60000)
+            end
             return 1
         end
         return 0
@@ -651,8 +669,11 @@ mod redis_store {
                 let r: i64 = self
                     .confirm
                     .key(k_hold(slot, seat))
+                    .key(k_helds(slot))
+                    .key(k_mine(slot, holder))
                     .arg(holder)
                     .arg(grace_secs)
+                    .arg(seat)
                     .invoke_async(&mut c)
                     .await?;
                 Ok(r == 1)

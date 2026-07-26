@@ -31,11 +31,23 @@ async fn emit_node(state: &AppState, project_id: i64, node_id: i64) {
 }
 
 /// 다중 인스턴스 안전 진입점.
+///
+/// 세션 advisory lock 은 **잠근 커넥션을 붙잡고 있어야** 유지된다. 그런데 이 워커의 한 틱은
+/// LLM 왕복(`AI_TIMEOUT_SECS`, 기본 300초)이 여러 번 들어가 **수 분**이 걸린다 —
+/// 공유 풀(`DB_MAX_CONNECTIONS`, 기본 10)의 커넥션 하나가 그동안 요청 처리에서 빠진다.
+/// 그래서 잠금은 **풀 밖의 전용 커넥션**으로 잡는다 (D-154).
+///
+/// 그 대신 커넥션을 여는 비용이 생기므로, **할 일이 있을 때만** 연다 — 대기 잡이 없는
+/// 평시(대부분의 틱)에는 공유 풀로 짧은 조회 한 번만 하고 끝난다.
 pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
-    let mut conn = state.pool.acquire().await?;
+    if !has_pending_work(state).await? {
+        return Ok(());
+    }
+    // 풀 밖 커넥션(잠금 전용) — 이 함수가 끝나면 닫힌다.
+    let mut conn = <sqlx::PgConnection as sqlx::Connection>::connect(&state.config.database_url).await?;
     let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
         .bind(LOCK_BOOK_JOBS)
-        .fetch_one(&mut *conn)
+        .fetch_one(&mut conn)
         .await?;
     if !got {
         return Ok(());
@@ -43,9 +55,21 @@ pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
     let result = run(state).await;
     let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(LOCK_BOOK_JOBS)
-        .execute(&mut *conn)
+        .execute(&mut conn)
         .await;
     result
+}
+
+/// 처리할 것이 있는가 — 대기 잡이거나, 이전 프로세스가 남긴 고아 상태.
+/// 고아 회수는 대기 잡이 없어도 해야 하므로 함께 본다.
+async fn has_pending_work(state: &AppState) -> anyhow::Result<bool> {
+    let (yes,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM book_jobs WHERE status IN ('pending','running'))
+             OR EXISTS(SELECT 1 FROM book_nodes WHERE status IN ('generating','reviewing'))",
+    )
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(yes)
 }
 
 async fn run(state: &AppState) -> anyhow::Result<()> {

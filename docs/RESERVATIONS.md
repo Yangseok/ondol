@@ -55,6 +55,8 @@ QueueTicket 대기열 토큰 — (slot, member, entered_at). 입장 허가 전 �
 - 좌석 상태는 `available → held → booked` 단방향. `held`는 TTL 만료로만 `available` 복귀
 - 한 좌석에 동시에 유효한 hold는 최대 1개 / 한 사용자의 slot당 hold 수 상한(설정)
 - confirm은 "그 사용자의 유효한 hold"가 존재할 때만 성립 (만료 후 confirm 거부)
+- confirm(유예 연장)은 **hold 키·1인 상한 ZSet·좌석맵 해시의 만료시각을 함께** 옮긴다 (D-154).
+  하나만 연장하면 나머지가 먼저 만료돼 상한 우회·좌석맵 깜빡임이 생긴다
 - 수량형 재고는 음수 불가, 복원은 차감분 이내
 - 대기열 입장 허가 없이 선점 API 진입 불가 (R3 활성 시)
 

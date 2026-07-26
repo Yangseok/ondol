@@ -238,6 +238,23 @@ async fn redis_store_honors_same_contract() {
     let helds = store.held_seats(slot).await.unwrap();
     assert_eq!(helds.len(), 2);
 
+    // 확정(유예 연장)이 **파생 인덱스도 함께 옮기는지** (D-154).
+    // 예전에는 hold 키 TTL 만 연장하고 1인 상한용 mine ZSet·좌석맵 helds 는 그대로 둬,
+    // 원래 TTL 이 지나면 확정 유예 중인 좌석이 상한 계산에서 사라져 우회가 가능했다.
+    let cslot = slot + 1;
+    assert_eq!(store.hold_seat(cslot, "B-1", "me", 1, 1).await.unwrap(), HoldOutcome::Acquired);
+    // 상한 1 — 확정 유예 중에는 다른 좌석을 더 잡을 수 없어야 한다.
+    assert!(store.confirm_hold(cslot, "B-1", "me", 60).await.unwrap());
+    ondol_core::tokio::time::sleep(std::time::Duration::from_millis(1500)).await; // 원래 TTL(1초) 경과
+    assert_eq!(
+        store.hold_seat(cslot, "B-2", "me", 60, 1).await.unwrap(),
+        HoldOutcome::CapExceeded,
+        "확정 유예 중인 좌석이 1인 상한에 계속 잡혀야 한다"
+    );
+    // 좌석맵에서도 사라지지 않는다(깜빡임 없음).
+    let helds = store.held_seats(cslot).await.unwrap();
+    assert!(helds.iter().any(|(seat, h)| seat == "B-1" && h == "me"), "확정 유예 좌석이 좌석맵에 유지: {helds:?}");
+
     // 재고: 시드 NX + 원자 차감/부족 거부/상한 복원 (Lua stock_decr/restore)
     store.ensure_stock(slot, 5).await.unwrap();
     store.ensure_stock(slot, 999).await.unwrap();

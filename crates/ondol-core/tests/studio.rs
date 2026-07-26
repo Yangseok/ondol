@@ -2211,3 +2211,64 @@ async fn outline_regenerate_requires_confirm_when_content_exists() {
     .unwrap();
     assert_eq!(jobs, 0, "거부됐으면 생성 잡도 없어야 한다");
 }
+
+/// 잠금은 **풀 밖 커넥션**으로, 그리고 **할 일이 있을 때만** 연다 (D-154).
+///
+/// 세션 advisory lock 은 잠근 커넥션을 붙잡고 있어야 유지되는데, 이 워커의 한 틱은
+/// LLM 왕복이 여러 번 들어가 수 분이 걸린다 — 공유 풀의 커넥션 하나가 그동안 요청 처리에서
+/// 빠진다. 여기서는 "언제 커넥션을 여는가"를 잘못된 URL 로 관찰한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn worker_opens_lock_connection_only_when_there_is_work() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 잔여 잡이 섞이지 않도록 정리
+    ondol_core::sqlx::query("DELETE FROM book_jobs").execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='pending' WHERE status IN ('generating','reviewing')")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    // 잠금 전용 커넥션만 이 URL 을 쓴다(나머지 조회는 공유 풀).
+    let mut broken = app.state.clone();
+    broken.config.database_url = "postgres://nobody:nobody@127.0.0.1:1/none".to_string();
+
+    // 대기 잡이 없으면 커넥션을 열지 않으므로 성공한다.
+    assert!(
+        ondol_core::book::process_queue(&broken).await.is_ok(),
+        "할 일이 없는 틱은 잠금 커넥션을 열지 않는다"
+    );
+
+    // 대기 잡이 생기면 잠금 커넥션을 연다 → 죽은 URL 이라 오류로 드러난다.
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "잠금QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let nid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,1,1,'section','절') RETURNING id",
+    )
+    .bind(pid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')")
+        .bind(pid)
+        .bind(nid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert!(
+        ondol_core::book::process_queue(&broken).await.is_err(),
+        "할 일이 있으면 잠금 커넥션을 연다(그래서 죽은 URL 은 실패한다)"
+    );
+
+    // 정상 URL 이면 그대로 처리된다(모델 미설정이라 잡은 실패하지만 틱 자체는 성공).
+    let _ = ondol_core::book::process_queue(&app.state).await;
+    let (left,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM book_jobs WHERE node_id=$1 AND status='pending'")
+            .bind(nid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, 0, "정상 경로에서는 잡이 집혀 처리(재시도/실패)된다");
+}
