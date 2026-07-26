@@ -28,6 +28,11 @@
 | CSRF | src/security/csrf.rs 미들웨어 (D-085 분해) | 전체 POST 검사 (D-016) |
 | 보안 헤더 | src/security/headers.rs `security_headers` (최외곽) | 모든 응답에 nosniff·X-Frame-Options·Referrer-Policy, HTTPS 시 HSTS, `SECURITY_CSP` 설정 시 CSP (D-122) |
 | WAF | src/security/waf.rs `waf_guard` (보안헤더 안쪽, 규칙은 D-085 캐시) | 봇/스캐너 차단 — 허니팟·UA·레이트리밋, `site_settings` 규칙, `waf_events` 로그 (D-040) |
+| 업로드 서빙 | `/uploads` ServeDir + `uploads_disposition` 레이어 | 미디어만 `inline`, 나머지는 **`attachment`** 강제. 업로드 시 실행 가능 확장자 거부(`media::is_dangerous_upload_ext`)와 **두 겹** Stored XSS 방어 (D-142) |
+| 패키지 서빙 | `/themes`·`/skins` ServeDir + `assets_only` 레이어 | `<id>/assets/**` 만 공개 — 매니페스트·템플릿·빌드 소스 비노출 (D-144) |
+| i18n | 코어 카탈로그(`include_dir!`) + **사이트 오버레이** | `SITE_I18N_DIR/<lang>.json` 이 키 단위로 덮어씀. 조회: 오버레이(요청 언어) → 코어(요청) → 오버레이(기본) → 코어(기본) → 키 원문 (D-093/D-146) |
+| 시간대 | `SITE_TIMEZONE`(IANA, 기본 Asia/Seoul) + chrono-tz | 표시(`date(timezone=tz)`)와 **업무일 계산**(`today_in`, 예약)이 같은 값을 쓴다. 해석 실패 시 서울로 폴백 (D-006/D-146) |
+| 감사 로그 | src/audit.rs + `admin_audit_log` | 권한·금전 조작 5종의 행위자 추적. best-effort 기록(본 작업을 막지 않되 실패는 로그) — `/admin/audit`(cap: Roles) (D-138) |
 | SEO | base.html 중앙 렌더 + seo.rs + 핸들러 og_*/jsonld | OG/Twitter/canonical 전 페이지 자동 + Article/Product/WebSite/Breadcrumb JSON-LD + robots/sitemap + 사적페이지 noindex + 검색엔진 인증 (D-041/D-042) |
 | GEO | domain/geo.rs(카탈로그·정책·분류 순수) + `/admin/geo` + feed.rs | AI 크롤러 차단 정책 → robots.txt + `/llms.txt` + WAF 강제 연동 + sameAs/FAQPage/TL;DR/`/post/{id}.md` + 접속자 AI 세그먼트·GEO 점검기 (D-110) |
 | 메일 | `Mailer` 트레이트(PSA) — SmtpMailer/LogMailer | AppState 주입, D-013/D-034 |
@@ -47,6 +52,9 @@
   → setup_guard    설치 마법사 대기 중이면 전 요청을 /setup으로 유도 (최초 기동 랜덤 비밀번호일 때만, 인메모리 플래그, D-124)
   → error_page     4xx/5xx 응답을 친절한 HTML 페이지로 변환(웹 한정, D-060)
   → handler (src/handlers/*)
+      ├ 정적 서빙에는 전용 레이어가 붙는다:
+      │   /uploads       → uploads_disposition (미디어 inline / 그 외 attachment, D-142)
+      │   /themes,/skins → assets_only        (<id>/assets/** 만 통과, D-144)
       └ 매칭 라우트 없음 → fallback not_found (웹=HTML 404 / API=JSON 404, D-060)
       ├─ auth::current_user(db, session)      세션의 user_id → CurrentUser
       ├─ handlers::page_context(state, user)  공통 컨텍스트: user/메뉴/테마/알림배지
@@ -77,17 +85,19 @@ src/
                    run()과 통합 테스트가 공유), core_router()(각 핸들러 모듈의
                    routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
                    AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트**/
-                   **ai_quota** 주입 — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 기본,
+                   **ai_quota** 주입 — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 +
+                   **기본 타임아웃 15초/연결 5초**(요청별 .timeout()이 우선, D-138) —
                    아웃바운드 호출은 새 Client 생성 금지·state.http 재사용),
-                   SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이,
-                   주요 의존성 재노출(axum/sea_orm/...)
+                   SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이 +
+                   **i18n 오버레이 적재**(SITE_I18N_DIR, D-146),
+                   주요 의존성 재노출(axum/sea_orm/chrono_tz/...)
   config.rs        .env/환경변수 → Config (D-015)
   db.rs            마이그레이션 러너(migrate) + pgvector best-effort + 시드 (D-073)
 migrations/        NNNN_*.sql — 버전드 스키마(include_dir 임베드). 0000_baseline=기준선 (D-073)
 i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/en/ja). 템플릿 {{ t(key,lang) }} (D-075)
   i18n.rs          translate(lang,key) 폴백 체인(lang→ko→키) + Tera t() + 카탈로그 키 동등성 테스트 (D-075/D-093)
                    언어 전환은 세션 기반 GET /lang/{code}(헤더 전환기) — 규약·커버리지는 docs/I18N.md (D-093)
-  auth.rs          CurrentUser, current_user()
+  auth.rs          CurrentUser, current_user() + 권한 판정 순수 함수(level_of/has_cap/is_board_admin, D-143 테스트)
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
   domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/profile/blog/wiki/waf/geo
                    (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040).
@@ -150,6 +160,10 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.
                    admission_tick(1초 워커) 포함. 원장은 PG bookings(부분 UNIQUE가 이중예매 최종 방어)
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
+  audit.rs         관리자 감사 로그 (D-138) — AuditAction 열거 + best-effort record().
+                   권한(is_admin/역할권한)·금전(포인트)·파괴(삭제/병합) 조작만 기록
+  demo.rs          파생 포트폴리오 데모 시드 헬퍼 (D-142) — 헤드리스 OAuth 클라이언트 멱등 시드.
+                   사이트 9벌에 복붙돼 있던 함수를 한 곳으로 (시크릿은 HEADLESS_DEMO_SECRET)
     admin/         관리자 — overview(대시보드/접속통계)·structure(게시판/그룹/메뉴)·
                    members(회원/RBAC/등업)·content(페이지/FAQ/설문/팝업·배너/신고/문의/글관리)·
                    settings(환경설정/메일/WAF)·shop(상품/주문). 공용(가드 매크로·헬퍼)은 mod.rs (D-080)
