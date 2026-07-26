@@ -1975,5 +1975,6 @@
   "err.not_found": "Not found",
   "err.image_deleted": "This image was deleted",
   "err.ip_blocked": "Your IP address is blocked.",
-  "err.ip_admin_denied": "This IP is not allowed to access the admin area."
+  "err.ip_admin_denied": "This IP is not allowed to access the admin area.",
+  "aim.msg.bad_endpoint": "That endpoint is not allowed (http/https only; cloud metadata addresses are blocked)."
 }

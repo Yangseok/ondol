@@ -100,6 +100,28 @@ pub fn solve_captcha(html: &str) -> String {
 
 impl TestApp {
     /// 서버를 임의 포트에 띄운다. DB 접속 불가면 None(테스트 skip).
+    /// DB 없이 돌 때 **조용히 통과하면 안 되는 환경**인가 (D-147).
+    ///
+    /// Rust 에는 런타임 skip 이 없어, `spawn()` 이 None 을 돌려주면 각 테스트가 그냥 `return` 하고
+    /// **passed 로 집계**된다. 로컬에서는 편의(DB 없이 단위 테스트만)지만 CI 에서는 재앙이다 —
+    /// DB 서비스가 죽으면 통합 테스트 254개가 **아무것도 검증하지 않고 초록**이 된다.
+    /// CI 는 `TEST_DATABASE_URL` 을 명시하므로, 그 변수가 있으면 skip 을 **하드 실패**로 바꾼다.
+    fn db_is_required() -> bool {
+        std::env::var("TEST_DATABASE_URL").is_ok() || std::env::var("CI").is_ok()
+    }
+
+    /// DB 를 쓸 수 없을 때의 처리 — 필수 환경이면 패닉, 아니면 skip(None).
+    fn bail_or_skip(reason: &str) -> Option<TestApp> {
+        if Self::db_is_required() {
+            panic!(
+                "통합 테스트에 DB 가 필요한데 사용할 수 없습니다: {reason}\n\
+                 (TEST_DATABASE_URL 또는 CI 가 설정된 환경에서는 skip 하지 않고 실패시킵니다 — D-147)"
+            );
+        }
+        eprintln!("[통합테스트 skip] {reason}");
+        None
+    }
+
     pub async fn spawn() -> Option<TestApp> {
         // 개발 DB와 분리된 전용 테스트 DB를 쓴다 (D-044). 없으면 자동 생성하므로
         // 별도 셋업 없이 동작한다. TEST_DATABASE_URL로 재정의 가능.
@@ -111,10 +133,7 @@ impl TestApp {
         opts.max_connections(5).sqlx_logging(false);
         let db = match Database::connect(opts).await {
             Ok(db) => db,
-            Err(e) => {
-                eprintln!("[통합테스트 skip] DB 접속 불가({database_url}): {e}");
-                return None;
-            }
+            Err(e) => return Self::bail_or_skip(&format!("DB 접속 불가({database_url}): {e}")),
         };
         let pool = db.get_postgres_connection_pool().clone();
 
@@ -125,7 +144,7 @@ impl TestApp {
                 let pool = pool.clone();
                 async move {
                     if let Err(e) = ondol_core::db::init(&db).await {
-                        eprintln!("[통합테스트 skip] db::init 실패: {e}");
+                        eprintln!("[통합테스트] db::init 실패: {e}");
                         return false;
                     }
                     // 도배 방지 간격은 끄고 테스트(한 세션에서 글→댓글 연속)
@@ -139,7 +158,7 @@ impl TestApp {
             })
             .await;
         if !ready {
-            return None;
+            return Self::bail_or_skip("스키마 부트스트랩(db::init) 실패");
         }
 
         let root = workspace_root();

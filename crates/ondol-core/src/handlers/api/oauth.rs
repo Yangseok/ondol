@@ -210,12 +210,15 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> ApiResult {
 }
 
 /// refresh_token → 새 access 토큰(refresh 유지).
+/// refresh 조회 결과: (client_db_id, user_id, scopes, client_id, secret_hash, secret_hash_prev)
+type RefreshRow = (i64, Option<i64>, String, String, String, Option<String>);
+
 async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
     let (Some(rt), Some(cid)) = (form.refresh_token.as_deref(), form.client_id.as_deref()) else {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "refresh_token and client_id are required."));
     };
-    let row: Option<(i64, Option<i64>, String, String)> = sqlx::query_as(
-        "SELECT t.client_id, t.user_id, t.scopes, c.client_id
+    let row: Option<RefreshRow> = sqlx::query_as(
+        "SELECT t.client_id, t.user_id, t.scopes, c.client_id, c.secret_hash, c.secret_hash_prev
          FROM api_tokens t JOIN api_clients c ON c.id = t.client_id
          WHERE t.refresh_hash = $1 AND NOT t.revoked AND t.refresh_expires_at > now()",
     )
@@ -223,48 +226,136 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
     .fetch_optional(&state.pool)
     .await
     .map_err(db_500)?;
-    let Some((client_db, user_id, scopes, cid_text)) = row else {
+    let Some((client_db, user_id, scopes, cid_text, secret_hash, secret_prev)) = row else {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid refresh_token."));
     };
     if cid_text != cid {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Client mismatch."));
     }
+    // 기밀 클라이언트는 **시크릿을 확인**한다 (D-147, RFC 6749 §6).
+    // 예전에는 client_id 일치만 봐서, refresh 토큰만 새면 누구든 access 토큰을 계속 찍어낼 수 있었다.
+    // 공개 클라이언트(PKCE, secret_hash 없음)는 시크릿을 보관하지 못하므로 면제한다.
+    if !secret_hash.is_empty() {
+        let Some(secret) = form.client_secret.as_deref() else {
+            return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "client_secret is required."));
+        };
+        if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
+            return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed."));
+        }
+    }
+
+    // **refresh 토큰 회전** (D-147) — 쓴 토큰은 즉시 무효화하고 새 것을 발급한다.
+    // 회전이 없으면 한 번 새어나간 refresh 토큰이 만료까지 계속 유효하다.
+    // 한 트랜잭션으로 묶어, 옛 토큰만 죽고 새 토큰이 없는 상태를 만들지 않는다.
     let access = rand_token("rbt");
-    sqlx::query("INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at) VALUES($1,$2,$3,$4,$5)")
-        .bind(sha256_hex(&access))
-        .bind(client_db)
-        .bind(user_id)
-        .bind(&scopes)
-        .bind(Utc::now() + chrono::Duration::hours(1))
-        .execute(&state.pool)
-        .await
-        .map_err(db_500)?;
-    Ok(Json(json!({ "access_token": access, "token_type": "Bearer", "expires_in": 3600, "scope": scopes })).into_response())
+    let refresh = rand_token("rbr");
+    let mut tx = state.pool.begin().await.map_err(db_500)?;
+    let revoked = sqlx::query(
+        "UPDATE api_tokens SET revoked = true WHERE refresh_hash = $1 AND NOT revoked",
+    )
+    .bind(sha256_hex(rt))
+    .execute(&mut *tx)
+    .await
+    .map_err(db_500)?
+    .rows_affected();
+    if revoked == 0 {
+        // 동시 사용(재생 공격 또는 경합) — 한쪽만 성공시킨다
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid refresh_token."));
+    }
+    sqlx::query(
+        "INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at, refresh_hash, refresh_expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(sha256_hex(&access))
+    .bind(client_db)
+    .bind(user_id)
+    .bind(&scopes)
+    .bind(Utc::now() + chrono::Duration::hours(1))
+    .bind(sha256_hex(&refresh))
+    .bind(Utc::now() + chrono::Duration::days(30))
+    .execute(&mut *tx)
+    .await
+    .map_err(db_500)?;
+    tx.commit().await.map_err(db_500)?;
+    Ok(Json(json!({
+        "access_token": access, "token_type": "Bearer", "expires_in": 3600,
+        "refresh_token": refresh, "scope": scopes
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]
 pub struct TokenOnlyForm {
     pub token: String,
+    /// RFC 7009/7662 는 **클라이언트 인증을 요구**한다 (D-147).
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub client_secret: Option<String>,
+}
+
+/// revoke·introspect 의 클라이언트 인증 (D-147).
+///
+/// 예전에는 두 엔드포인트가 **토큰만** 받았다. 그래서 누구든 토큰 문자열만 알면
+/// 남의 토큰을 철회하거나(서비스 거부) 유효성·스코프·소유자를 캐낼 수 있었다(정보 노출).
+/// 인증에 성공하면 **그 클라이언트의 토큰만** 대상으로 삼도록 client_db_id 를 돌려준다 —
+/// 인증만 하고 대상을 좁히지 않으면 A 앱이 B 앱 토큰을 철회할 수 있다.
+async fn authenticate_client(
+    state: &AppState,
+    form: &TokenOnlyForm,
+) -> std::result::Result<i64, Response> {
+    let (Some(cid), Some(secret)) = (form.client_id.as_deref(), form.client_secret.as_deref())
+    else {
+        return Err(err_json(
+            StatusCode::UNAUTHORIZED,
+            "invalid_client",
+            "client_id and client_secret are required.",
+        ));
+    };
+    let row: Option<(i64, String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT id, secret_hash, secret_hash_prev, is_active FROM api_clients WHERE client_id = $1",
+    )
+    .bind(cid)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let Some((cdb, hash, prev, active)) = row else {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed."));
+    };
+    if !active || !secret_ok(secret, &hash, prev.as_deref()).await {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed."));
+    }
+    Ok(cdb)
 }
 
 /// POST /api/oauth/revoke (RFC 7009) — **모르는 토큰이어도** 200 (토큰 존재 여부 노출 방지).
 /// 단 DB 오류까지 200으로 위장하면 클라이언트가 "철회 완료"로 오판하므로 500으로 구분한다.
 pub async fn oauth_revoke(State(state): State<AppState>, Form(form): Form<TokenOnlyForm>) -> ApiResult {
-    sqlx::query("UPDATE api_tokens SET revoked = true WHERE token_hash = $1 OR refresh_hash = $1")
-        .bind(sha256_hex(&form.token))
-        .execute(&state.pool)
-        .await
-        .map_err(db_500)?;
+    let cdb = authenticate_client(&state, &form).await?;
+    // **자기 클라이언트의 토큰만** 철회한다 (D-147) — 남의 토큰 철회는 서비스 거부다.
+    sqlx::query(
+        "UPDATE api_tokens SET revoked = true
+         WHERE client_id = $2 AND (token_hash = $1 OR refresh_hash = $1)",
+    )
+    .bind(sha256_hex(&form.token))
+    .bind(cdb)
+    .execute(&state.pool)
+    .await
+    .map_err(db_500)?;
     Ok(StatusCode::OK.into_response())
 }
 
 /// POST /api/oauth/introspect (RFC 7662) — 모르는/만료 토큰은 active:false (정상 응답).
 /// DB 오류를 active:false로 위장하면 리소스 서버가 유효 토큰을 철회된 것으로 오판하므로 500.
 pub async fn oauth_introspect(State(state): State<AppState>, Form(form): Form<TokenOnlyForm>) -> ApiResult {
+    let cdb = authenticate_client(&state, &form).await?;
+    // 자기 클라이언트의 토큰만 조회 — 남의 토큰 유효성·스코프·소유자를 캐낼 수 없게 한다 (D-147).
     let row: Option<(String, Option<i64>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT scopes, user_id, expires_at FROM api_tokens WHERE token_hash = $1 AND NOT revoked AND expires_at > now()",
+        "SELECT scopes, user_id, expires_at FROM api_tokens
+         WHERE token_hash = $1 AND client_id = $2 AND NOT revoked AND expires_at > now()",
     )
     .bind(sha256_hex(&form.token))
+    .bind(cdb)
     .fetch_optional(&state.pool)
     .await
     .map_err(db_500)?;

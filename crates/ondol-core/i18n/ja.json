@@ -1975,5 +1975,6 @@
   "err.not_found": "見つかりません",
   "err.image_deleted": "削除された画像です",
   "err.ip_blocked": "アクセスがブロックされたIPです。",
-  "err.ip_admin_denied": "管理者ページへのアクセスが許可されていないIPです。"
+  "err.ip_admin_denied": "管理者ページへのアクセスが許可されていないIPです。",
+  "aim.msg.bad_endpoint": "そのエンドポイントは使用できません（http/https のみ・クラウドメタデータ不可）。"
 }

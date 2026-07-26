@@ -111,6 +111,12 @@ pub async fn ai_preset_create(
         session.insert("ai_msg", "aim.msg.name_required").await?;
         return Ok(Redirect::to("/admin/ai"));
     }
+    // 엔드포인트 검증 (D-147) — 로컬 LLM 은 허용하되 비-http 스킴·클라우드 메타데이터는 거부
+    if let Some(why) = ai_endpoint_rejected(&form.base_url) {
+        tracing::warn!(url = %form.base_url.trim(), "AI 프리셋 엔드포인트 거부: {why}");
+        session.insert("ai_msg", "aim.msg.bad_endpoint").await?;
+        return Ok(Redirect::to("/admin/ai"));
+    }
     let key_enc = match crate::crypto::encrypt(&state.config.app_secret, form.key.trim()) {
         Ok(v) => v,
         Err(_) => {
@@ -153,6 +159,12 @@ pub async fn ai_preset_update(
     let name = form.name.trim();
     if name.is_empty() {
         session.insert("ai_msg", "aim.msg.name_required").await?;
+        return Ok(Redirect::to("/admin/ai"));
+    }
+    // 엔드포인트 검증 (D-147) — 로컬 LLM 은 허용하되 비-http 스킴·클라우드 메타데이터는 거부
+    if let Some(why) = ai_endpoint_rejected(&form.base_url) {
+        tracing::warn!(url = %form.base_url.trim(), "AI 프리셋 엔드포인트 거부: {why}");
+        session.insert("ai_msg", "aim.msg.bad_endpoint").await?;
         return Ok(Redirect::to("/admin/ai"));
     }
     let cw = form.context_window.unwrap_or(32000).clamp(1, 1_000_000);
@@ -295,4 +307,87 @@ pub async fn ai_autotag(
     crate::handlers::admin::upsert_setting(&state, "autotag", value).await?;
     session.insert("ai_msg", "aim.msg.classify_saved").await?;
     Ok(Redirect::to("/admin/ai"))
+}
+
+/// AI 프리셋 엔드포인트로 허용할 수 없는 URL인가 (D-147).
+///
+/// **웹훅(`webhook_url_is_safe`)과 기준이 다르다.** 웹훅은 사설망을 통째로 막지만,
+/// AI 프리셋은 **로컬 LLM(ollama 등)을 명시적으로 지원**하는 기능이라(D-064)
+/// 사설·루프백 주소가 정상 사용이다. 그래서 실제 위험만 겨냥한다:
+/// - http/https 가 아닌 스킴(`file:`·`gopher:` 등) — 파일 읽기·프로토콜 스머글링
+/// - 클라우드 인스턴스 **메타데이터 엔드포인트** — 자격증명 탈취의 전형적 표적
+///
+/// 이 설정은 관리자(AI 관리 권한)만 만질 수 있어 위험도가 낮지만,
+/// 관리자 계정이 탈취됐을 때 클라우드 자격증명까지 넘어가는 것은 막아야 한다.
+fn ai_endpoint_rejected(url: &str) -> Option<&'static str> {
+    let u = url.trim();
+    if u.is_empty() {
+        return None; // 빈 값 = 프로바이더 기본 엔드포인트 사용
+    }
+    let lower = u.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Some("http/https 만 허용됩니다");
+    }
+    // 호스트 추출 (스킴 뒤 ~ 첫 '/'·':' 앞)
+    let rest = lower.split_once("//").map(|x| x.1).unwrap_or("");
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@') // user:pass@host 형태 방어
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    const METADATA_HOSTS: &[&str] = &[
+        "169.254.169.254",          // AWS·Azure·OpenStack IMDS
+        "metadata.google.internal", // GCP
+        "metadata.goog",
+        "100.100.200.200", // Alibaba
+        "[fd00:ec2::254]",
+        "fd00:ec2::254",
+    ];
+    if METADATA_HOSTS.contains(&host) {
+        return Some("클라우드 메타데이터 주소는 사용할 수 없습니다");
+    }
+    None
+}
+
+#[cfg(test)]
+mod endpoint_guard_tests {
+    use super::ai_endpoint_rejected;
+
+    #[test]
+    fn allows_local_llm_and_public_endpoints() {
+        // 로컬 LLM 은 이 기능의 정상 사용 시나리오다 (D-064) — 막으면 안 된다
+        for u in [
+            "",
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434/v1",
+            "http://192.168.0.10:8000/v1",
+            "https://api.openai.com/v1",
+        ] {
+            assert!(ai_endpoint_rejected(u).is_none(), "{u} 는 허용돼야 한다");
+        }
+    }
+
+    #[test]
+    fn rejects_non_http_schemes() {
+        for u in ["file:///etc/passwd", "gopher://x/", "ftp://x/"] {
+            assert!(ai_endpoint_rejected(u).is_some(), "{u} 는 거부돼야 한다");
+        }
+    }
+
+    #[test]
+    fn rejects_cloud_metadata_endpoints() {
+        for u in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://metadata.google.internal/computeMetadata/v1/",
+            "http://user:pw@169.254.169.254/",
+            "HTTP://169.254.169.254:80/x",
+        ] {
+            assert!(ai_endpoint_rejected(u).is_some(), "{u} 는 거부돼야 한다");
+        }
+    }
 }

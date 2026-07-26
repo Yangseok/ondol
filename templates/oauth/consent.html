@@ -4,7 +4,10 @@
 {% block content %}
 <div class="auth-box">
   <h1>{{ t(key="oc.title", lang=lang) }}</h1>
-  <p class="desc">{{ t(key="oc.request_line", lang=lang) | replace(from="{app}", to="<strong>" ~ app_name ~ "</strong>") | replace(from="{user}", to="<strong>" ~ user.nickname ~ "</strong>") | safe }}</p>
+  {# 앱 이름·닉네임은 사용자 입력이다 (D-147). `| safe` 안에서 그대로 이어붙이면 XSS 가 되므로
+     escape 를 먼저 건 뒤 강조 태그로 감싼다 — 태그는 우리가 만든 것만 살아남는다. #}
+  {% set app_esc = app_name | escape %}{% set user_esc = user.nickname | escape %}
+  <p class="desc">{{ t(key="oc.request_line", lang=lang) | replace(from="{app}", to="<strong>" ~ app_esc ~ "</strong>") | replace(from="{user}", to="<strong>" ~ user_esc ~ "</strong>") | safe }}</p>
 
   {% if scopes | length > 0 %}
   <ul class="wiki-page-list">

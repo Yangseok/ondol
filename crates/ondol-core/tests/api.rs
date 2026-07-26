@@ -242,7 +242,8 @@ async fn authorization_code_flow_with_refresh_and_revoke() {
     // 4) introspect → active + user 귀속
     let res = c
         .post(format!("{}/api/oauth/introspect", app.base))
-        .form(&[("token", access.as_str())])
+        // D-147: 클라이언트 인증 필수 (RFC 7662)
+        .form(&[("token", access.as_str()), ("client_id", cid.as_str()), ("client_secret", secret.as_str())])
         .send()
         .await
         .unwrap();
@@ -257,6 +258,8 @@ async fn authorization_code_flow_with_refresh_and_revoke() {
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh.as_str()),
             ("client_id", cid.as_str()),
+            // D-147: 기밀 클라이언트는 시크릿 확인
+            ("client_secret", secret.as_str()),
         ])
         .send()
         .await
@@ -264,9 +267,20 @@ async fn authorization_code_flow_with_refresh_and_revoke() {
     assert_eq!(res.status(), 200, "refresh 200");
 
     // 6) revoke → 이후 introspect inactive
-    let res = c.post(format!("{}/api/oauth/revoke", app.base)).form(&[("token", access.as_str())]).send().await.unwrap();
+    let auth = [("client_id", cid.as_str()), ("client_secret", secret.as_str())];
+    let res = c
+        .post(format!("{}/api/oauth/revoke", app.base))
+        .form(&[("token", access.as_str()), auth[0], auth[1]])
+        .send()
+        .await
+        .unwrap();
     assert_eq!(res.status(), 200);
-    let res = c.post(format!("{}/api/oauth/introspect", app.base)).form(&[("token", access.as_str())]).send().await.unwrap();
+    let res = c
+        .post(format!("{}/api/oauth/introspect", app.base))
+        .form(&[("token", access.as_str()), auth[0], auth[1]])
+        .send()
+        .await
+        .unwrap();
     let j: Value = ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
     assert_eq!(j["active"], false, "폐기 후 inactive");
 }
@@ -986,4 +1000,126 @@ async fn api_post_detail_masks_secret_comment_content() {
         .unwrap();
     assert!(!body.contains("비밀내용XYZ"), "비밀댓글 내용이 노출되면 안 된다: {body}");
     assert!(body.contains("공개댓글"), "공개 댓글은 그대로 보여야 한다");
+}
+
+// ── D-147 회귀: OAuth 엔드포인트 인증 + refresh 회전 ─────────────────────────
+
+/// `revoke`·`introspect` 는 클라이언트 인증 없이는 동작하면 안 된다 (RFC 7009/7662).
+///
+/// 예전에는 **토큰만** 받아서, 토큰 문자열만 알면 누구든 남의 토큰을 철회하거나(서비스 거부)
+/// 유효성·스코프·소유자를 캐낼 수 있었다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoke_and_introspect_require_client_auth() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let tok = make_token(&app, None, "board:read").await;
+    let c = new_client();
+
+    for path in ["revoke", "introspect"] {
+        // 인증 없이
+        let res = c
+            .post(format!("{}/api/oauth/{path}", app.base))
+            .form(&[("token", tok.as_str())])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401, "{path}: 인증 없으면 401");
+
+        // 잘못된 시크릿
+        let res = c
+            .post(format!("{}/api/oauth/{path}", app.base))
+            .form(&[("token", tok.as_str()), ("client_id", "nope"), ("client_secret", "wrong")])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401, "{path}: 잘못된 자격은 401");
+    }
+
+    // 인증 실패했으니 토큰은 살아 있어야 한다
+    let alive: bool = ondol_core::sqlx::query_scalar(
+        "SELECT NOT revoked FROM api_tokens WHERE token_hash = $1",
+    )
+    .bind(ondol_core::handlers::api::sha256_hex(&tok))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(alive, "인증 실패한 요청이 토큰을 철회하면 안 된다");
+}
+
+/// refresh 토큰은 **1회용**이어야 한다 — 쓰면 회전되고 옛 것은 죽는다.
+///
+/// 회전이 없으면 한 번 새어나간 refresh 토큰이 만료까지 계속 access 토큰을 찍어낸다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_token_rotates_and_old_one_dies() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (cid, secret) = make_client(&app, "board:read").await;
+    let (cdb,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM api_clients WHERE client_id=$1")
+        .bind(&cid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    // refresh 를 가진 토큰을 직접 심는다(코드 교환 흐름은 위 테스트가 덮는다)
+    let refresh = format!("rbr_{}", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO api_tokens(token_hash, client_id, scopes, expires_at, refresh_hash, refresh_expires_at)
+         VALUES($1,$2,'board:read', now() + interval '1 hour', $3, now() + interval '30 days')",
+    )
+    .bind(ondol_core::handlers::api::sha256_hex(&format!("acc_{}", uniq())))
+    .bind(cdb)
+    .bind(ondol_core::handlers::api::sha256_hex(&refresh))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let c = new_client();
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("client_id", cid.as_str()),
+        ("client_secret", secret.as_str()),
+    ];
+    let res = c.post(format!("{}/api/oauth/token", app.base)).form(&form).send().await.unwrap();
+    assert_eq!(res.status(), 200, "첫 refresh 는 성공");
+    let j: ondol_core::serde_json::Value =
+        ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    let new_refresh = j["refresh_token"].as_str().expect("회전된 refresh 토큰을 돌려줘야 한다");
+    assert_ne!(new_refresh, refresh, "같은 refresh 를 다시 주면 회전이 아니다");
+
+    // 같은(옛) refresh 재사용 → 거부
+    let res = c.post(format!("{}/api/oauth/token", app.base)).form(&form).send().await.unwrap();
+    assert_eq!(res.status(), 400, "쓴 refresh 토큰은 재사용될 수 없다");
+}
+
+/// 기밀 클라이언트의 refresh 는 시크릿 없이 통과하면 안 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_requires_client_secret_for_confidential_client() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (cid, _secret) = make_client(&app, "board:read").await;
+    let (cdb,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM api_clients WHERE client_id=$1")
+        .bind(&cid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let refresh = format!("rbr_{}", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO api_tokens(token_hash, client_id, scopes, expires_at, refresh_hash, refresh_expires_at)
+         VALUES($1,$2,'board:read', now() + interval '1 hour', $3, now() + interval '30 days')",
+    )
+    .bind(ondol_core::handlers::api::sha256_hex(&format!("acc_{}", uniq())))
+    .bind(cdb)
+    .bind(ondol_core::handlers::api::sha256_hex(&refresh))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let res = new_client()
+        .post(format!("{}/api/oauth/token", app.base))
+        .form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh.as_str()),
+            ("client_id", cid.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401, "시크릿 없는 refresh 는 401");
 }
