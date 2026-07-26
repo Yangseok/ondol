@@ -1,4 +1,4 @@
-import { Browser, Page, expect } from '@playwright/test';
+import { Browser, Locator, Page, expect } from '@playwright/test';
 
 export const ADMIN_USER = process.env.ADMIN_USER ?? 'admin';
 export const ADMIN_PW = process.env.ADMIN_PW ?? 'admin123';
@@ -26,22 +26,42 @@ export function uniq(prefix = ''): string {
   return `${prefix}${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`;
 }
 
+/**
+ * 폼 제출 버튼을 눌러 **서버가 POST 를 처리한 뒤** 렌더가 끝날 때까지 기다린다 (D-138).
+ *
+ * 예전에는 `Promise.all([page.waitForLoadState('networkidle'), click()])` 을 썼는데,
+ * `waitForLoadState` 는 **현재 페이지 상태**를 보므로 클릭 시점에 이미 idle 이면
+ * 요청이 서버에 닿기도 전에 즉시 resolve 한다. 그래서 뒤따르는 단언이 갱신 전 화면을 보고
+ * 산발적으로 실패했다 — CI 가 초록이었던 것은 타이밍 운이었을 뿐이다.
+ *
+ * `waitForNavigation` 은 **호출 이후에 시작되는** 내비게이션을 기다리므로 이 문제가 없다.
+ * 폼 POST 든 링크 GET 든 동일하게 동작한다(로그아웃처럼 GET 인 곳도 있다).
+ */
+export async function submitForm(page: Page, locator: Locator) {
+  // 제출 방식이 두 가지다 — 폼 POST/링크 GET 은 **내비게이션**을, htmx 아일랜드(D-076)는
+  // 내비게이션 없이 **부분 갱신**을 한다. 둘 중 먼저 일어나는 쪽을 기다린다.
+  const settled = Promise.any([
+    page.waitForNavigation({ timeout: 15_000 }),
+    page.waitForResponse((r) => r.request().method() === 'POST', { timeout: 15_000 }),
+  ]).catch(() => undefined);
+  await locator.click();
+  await settled;
+  await page.waitForLoadState('networkidle');
+}
+
 /** 로그인. 성공 시 홈/이전 페이지로 이동한다. */
 export async function login(page: Page, user: string, pw: string) {
   await page.goto('/login', { waitUntil: 'networkidle' });
   await page.fill('input[name="username"]', user);
   await page.fill('input[name="password"]', pw);
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('button[type="submit"], input[type="submit"]').first().click(),
-  ]);
+  await submitForm(page, page.locator('button[type="submit"], input[type="submit"]').first());
 }
 
 export async function logout(page: Page) {
   // 헤더의 로그아웃 링크(폼 또는 링크)
   const link = page.locator('a[href="/logout"], form[action="/logout"] button').first();
   if (await link.count()) {
-    await Promise.all([page.waitForLoadState('networkidle'), link.click()]);
+    await submitForm(page, link);
   }
 }
 
@@ -101,10 +121,7 @@ export async function writePost(page: Page, boardSlug: string, title: string, bo
   await page.goto(`/board/${boardSlug}/write`, { waitUntil: 'networkidle' });
   await page.fill('input[name="title"]', title);
   await fillEditor(page, body);
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('#post-form button.btn-primary[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('#post-form button.btn-primary[type="submit"]'));
   return page.url();
 }
 
@@ -121,10 +138,7 @@ export async function ensureBoard(page: Page, slug: string, name: string, skin?:
   await page.fill('input[name="slug"]', slug);
   await page.fill('input[name="name"]', name);
   if (skin) await page.selectOption('select[name="skin"]', skin);
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('button.btn-primary[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('button.btn-primary[type="submit"]'));
 }
 
 /**

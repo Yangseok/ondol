@@ -832,3 +832,79 @@ async fn api_huge_page_does_not_error() {
         .unwrap();
     assert_eq!(res.status(), 200, "거대한 page 도 200 이어야 한다(빈 목록)");
 }
+
+// ── D-138 계약 대조: 라우터 ↔ openapi.json ↔ HTML 문서 ────────────────────────
+//
+// D-112(reserve·books) 때 HTML 문서를 빠뜨렸고, 재발 방지를 명문화(D-137 §6)했음에도
+// D-121(shop 후기)에서 **또 HTML 만 누락**됐다. 사람의 규율로는 막히지 않는다 —
+// 라우트를 추가하고 문서를 하나도 안 고쳐도 CI 가 초록이었던 것이 구조적 원인이다.
+// 이 테스트가 그 구멍을 막는다.
+
+/// `handlers/api/mod.rs` 의 `v1_routes` 에 등록된 `/api/v1/*` 경로 집합.
+fn registered_v1_paths() -> std::collections::BTreeSet<String> {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/handlers/api/mod.rs"
+    ))
+    .expect("api/mod.rs 읽기");
+    let mut out = std::collections::BTreeSet::new();
+    for line in src.lines() {
+        let Some(p) = line.find(".route(\"/api/v1") else { continue };
+        let rest = &line[p + ".route(\"".len()..]; // 여는 따옴표 다음부터
+        let Some(end) = rest.find('"') else { continue };
+        out.insert(rest[..end].to_string());
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn openapi_and_html_docs_cover_every_v1_route() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let routes = registered_v1_paths();
+    assert!(routes.len() >= 15, "라우트 추출 실패로 보인다: {routes:?}");
+
+    // ① openapi.json — paths 키는 `/api/v1` 접두사를 뺀 상대 경로다
+    let spec: ondol_core::serde_json::Value = new_client()
+        .get(format!("{}/api/openapi.json", app.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .expect("openapi.json 파싱");
+    let spec_paths: std::collections::BTreeSet<String> = spec["paths"]
+        .as_object()
+        .expect("openapi.paths")
+        .keys()
+        .map(|k| format!("/api/v1{k}"))
+        .collect();
+
+    let missing_in_spec: Vec<&String> = routes.difference(&spec_paths).collect();
+    assert!(
+        missing_in_spec.is_empty(),
+        "openapi.json 에 없는 라우트 {}건 — 구현과 같은 커밋에서 명세를 갱신하세요 (D-137 §6):\n{:#?}",
+        missing_in_spec.len(),
+        missing_in_spec
+    );
+    let stale_in_spec: Vec<&String> = spec_paths.difference(&routes).collect();
+    assert!(
+        stale_in_spec.is_empty(),
+        "구현에 없는데 openapi.json 에만 있는 경로 {}건 — 명세가 앞서갔거나 라우트가 지워졌습니다:\n{:#?}",
+        stale_in_spec.len(),
+        stale_in_spec
+    );
+
+    // ② 개발자 HTML 문서 — 실제 사람이 읽는 문서. 경로 문자열이 그대로 등장해야 한다.
+    let html = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../templates/developer/docs.html"
+    ))
+    .expect("developer/docs.html 읽기");
+    let missing_in_html: Vec<&String> = routes.iter().filter(|p| !html.contains(p.as_str())).collect();
+    assert!(
+        missing_in_html.is_empty(),
+        "HTML 개발자 문서에 없는 라우트 {}건 — D-112·D-121 에서 두 번 반복된 누락입니다 (D-137 §6):\n{:#?}",
+        missing_in_html.len(),
+        missing_in_html
+    );
+}

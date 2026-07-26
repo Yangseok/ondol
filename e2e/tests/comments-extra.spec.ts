@@ -1,5 +1,5 @@
 import { test, expect, Browser, Page } from '@playwright/test';
-import { registerUser, writePost, uniq } from '../helpers';
+import { registerUser, writePost, uniq, submitForm } from '../helpers';
 
 // 비밀댓글 접근제어 + 댓글 좋아요(본인 댓글 제외).
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -16,10 +16,7 @@ async function addComment(page: Page, postUrl: string, body: string, secret = fa
   await page.goto(postUrl, { waitUntil: 'networkidle' });
   await page.locator('#comment-form textarea[name="content"]').fill(body);
   if (secret) await page.locator('#comment-form input[name="is_secret"]').check();
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('#comment-form button[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('#comment-form button[type="submit"]'));
 }
 
 test('비밀댓글 — 글쓴이는 열람, 다른 회원은 내용 비노출', async ({ browser, baseURL }) => {

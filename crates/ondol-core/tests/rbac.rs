@@ -383,3 +383,42 @@ async fn audit_log_requires_roles_cap() {
     let admin = app.register_admin().await;
     assert_eq!(app.cget(&admin.client, "/admin/audit").await.status(), 200);
 }
+
+/// D-138: 감사 로그가 한 페이지를 넘어도 렌더된다.
+///
+/// `partials/pager.html`은 `pager.total_pages > 1`일 때만 `base_url`을 참조하므로,
+/// **기록이 한 페이지를 넘기 전까지는 base_url 누락이 드러나지 않는다**(데이터가 쌓인 뒤에야 500이 났다).
+/// 페이저가 실제로 그려지는 조건을 만들어 그 사각지대를 고정한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn audit_log_renders_with_pagination() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let aid = app.user_id(&admin.username).await;
+
+    // 한 페이지(ADMIN_PER_PAGE=30)를 넘기도록 채운다 — 페이저가 실제로 그려지는 조건
+    for i in 0..35 {
+        ondol_core::sqlx::query(
+            "INSERT INTO admin_audit_log (actor_id, actor_name, action, target_kind, target_id, target_name, detail, ip)
+             VALUES ($1, 'tester', 'point_adjust', 'member', $2, 'someone', $3, '127.0.0.1')",
+        )
+        .bind(aid)
+        .bind(aid)
+        .bind(format!("페이저 테스트 {i}"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    let res = app.cget(&admin.client, "/admin/audit").await;
+    assert_eq!(res.status(), 200, "페이저가 그려지는 상태에서도 200 이어야 한다");
+    let html = res.text().await.unwrap();
+    // Tera 자동 이스케이프가 '/' 를 &#x2F; 로 바꾸므로 슬래시 없는 조각으로 확인한다
+    assert!(
+        html.contains("audit?action="),
+        "페이저 링크가 base_url 로 생성돼야 한다(base_url 누락 시 링크가 숫자만 남는다)"
+    );
+
+    // 필터를 건 상태에서도(다른 쿼리 조합) 렌더된다
+    let res = app.cget(&admin.client, "/admin/audit?action=point_adjust").await;
+    assert_eq!(res.status(), 200);
+}

@@ -141,3 +141,42 @@ jobs:
           name: playwright-report
           path: e2e/playwright-report
           retention-days: 7
+
+  # 헤드리스 프런트(트랙 B) 게이트 (D-138) — 10앱 + lib + ui.
+  # 예전에는 ci.yml 에 fronts/ 를 보는 잡이 아예 없어, 어느 앱이 깨져도 CI 가 초록이었다
+  # (실측 당시 tsc 는 전부 clean 이었지만 회귀를 막을 장치가 없었다).
+  fronts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: fronts/pnpm-lock.yaml
+      - name: Install
+        working-directory: fronts
+        run: pnpm install --frozen-lockfile
+      # `next build` 가 타입체크를 포함하므로 빌드 하나로 게이트를 삼는다
+      # (공유 패키지 lib/ui 는 소스 전용이라 typescript 의존이 없어 별도 tsc 실행이 안 된다).
+      - name: Build
+        working-directory: fronts
+        run: pnpm -r build
+
+  # 이미지 빌드 게이트 (D-138) — PR 단계에는 Docker 빌드 검증이 없어서,
+  # Dockerfile 을 깨는 변경이 main 에 머지된 뒤에야(=배포 파이프라인이 멈춘 뒤에야) 드러났다.
+  # push 는 하지 않는다(배포는 deploy.yml 이 main 에서만 수행).
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

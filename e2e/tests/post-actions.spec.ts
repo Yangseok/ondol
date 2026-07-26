@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
-import { writePost, uniq } from '../helpers';
+import { writePost, uniq, submitForm } from '../helpers';
 
 test.use({ storageState: ADMIN_STATE });
 
@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
 async function deletePost(page, postUrl: string) {
   await page.goto(postUrl, { waitUntil: 'networkidle' });
   const del = page.locator('form[action^="/post/"][action$="/delete"] button[type="submit"]').first();
-  if (await del.count()) await Promise.all([page.waitForLoadState('networkidle'), del.click()]);
+  if (await del.count()) await submitForm(page, del);
 }
 
 test('추천 버튼 — 본인 글은 읽기전용(투표 게이팅)', async ({ page }) => {
@@ -27,18 +27,12 @@ test('스크랩 → /scraps 노출 → 스크랩 취소', async ({ page }) => {
   const title = `E2E스크랩 ${uniq()}`;
   const postUrl = await writePost(page, 'free', title);
   // 스크랩
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('form[action$="/scrap"] button[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('form[action$="/scrap"] button[type="submit"]'));
   await page.goto('/scraps', { waitUntil: 'networkidle' });
   await expect(page.getByText(title)).toBeVisible();
   // 취소(토글)
   await page.goto(postUrl, { waitUntil: 'networkidle' });
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('form[action$="/scrap"] button[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('form[action$="/scrap"] button[type="submit"]'));
   await page.goto('/scraps', { waitUntil: 'networkidle' });
   await expect(page.getByText(title)).toHaveCount(0);
   await deletePost(page, postUrl);
@@ -53,17 +47,11 @@ test('임시저장 → /drafts 노출 → 초안 삭제', async ({ page }) => {
   await body.click();
   await page.keyboard.type('초안 본문');
   // 임시저장 버튼(name=save_draft)
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('#post-form button[name="save_draft"]').click(),
-  ]);
+  await submitForm(page, page.locator('#post-form button[name="save_draft"]'));
   await page.goto('/drafts', { waitUntil: 'networkidle' });
   await expect(page.getByText(title)).toBeVisible();
   // 초안 삭제
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator(`tr:has-text("${title}") form[action$="/delete"] button, li:has-text("${title}") form[action$="/delete"] button`).first().click(),
-  ]);
+  await submitForm(page, page.locator(`tr:has-text("${title}") form[action$="/delete"] button, li:has-text("${title}") form[action$="/delete"] button`).first());
   await expect(page.getByText(title)).toHaveCount(0);
 });
 
@@ -72,22 +60,13 @@ test('대댓글(답글) 작성', async ({ page }) => {
   // 원댓글 (메인 댓글 폼 #comment-form 명시 — 댓글이 생기면 /comment/{id}/like·delete 폼도 생겨 혼동되므로)
   await page.goto(postUrl, { waitUntil: 'networkidle' });
   await page.locator('#comment-form textarea[name="content"]').fill('원댓글');
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('#comment-form button[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('#comment-form button[type="submit"]'));
   // 답글 링크 클릭(네비게이션) → 답글 모드(parent_id) → 작성
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('a.reply-link').first().click(),
-  ]);
+  await submitForm(page, page.locator('a.reply-link').first());
   await page.waitForTimeout(300);
   const reply = `E2E답글내용 ${uniq()}`;
   await page.locator('#comment-form textarea[name="content"]').fill(reply);
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('#comment-form button[type="submit"]').click(),
-  ]);
+  await submitForm(page, page.locator('#comment-form button[type="submit"]'));
   await expect(page.getByText(reply)).toBeVisible();
   await deletePost(page, postUrl);
 });
@@ -98,10 +77,7 @@ test('게시글 다른 게시판으로 복사', async ({ page }) => {
   // 복사 대상: 다른 게시판(qna) 선택 후 복사 버튼(formaction=/copy)
   const sel = page.locator('form.move-form select[name="board_id"]');
   await sel.selectOption({ label: '질문답변' }).catch(() => {});
-  await Promise.all([
-    page.waitForLoadState('networkidle'),
-    page.locator('form.move-form button[formaction$="/copy"]').click(),
-  ]);
+  await submitForm(page, page.locator('form.move-form button[formaction$="/copy"]'));
   // qna 게시판에 복사본 존재
   await page.goto('/board/qna', { waitUntil: 'networkidle' });
   await expect(page.getByText(title)).toBeVisible();

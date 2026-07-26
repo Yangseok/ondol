@@ -16,6 +16,9 @@
   <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
 </form>
 
+{# 페이저는 base_url(쿼리가 'page=' 로 끝나는 문자열)을 요구한다 — 필터를 유지한 채 이동 #}
+{% set base_url = "/admin/audit?action=" ~ action ~ "&page=" %}
+<div id="admin-list">
 {% if entries | length == 0 %}
 <p class="empty">{{ t(key="adm.audit_empty", lang=lang) }}</p>
 {% else %}
@@ -49,4 +52,5 @@
 </table>
 {% include "partials/pager_admin.html" %}
 {% endif %}
+</div>
 {% endblock content %}
