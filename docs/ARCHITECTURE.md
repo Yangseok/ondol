@@ -162,6 +162,10 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.
                    admission_tick(1초 워커) 포함. 원장은 PG bookings(부분 UNIQUE가 이중예매 최종 방어)
   maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
+  file_jobs.rs     파일 삭제 잡큐 (D-065) — 게시판/회원 삭제가 남긴 첨부·에디터 이미지를
+                   30초 주기로 물리 삭제(에디터 이미지는 미참조 시에만). 실패는 잡을 남겨
+                   재시도하되 5회 후 데드레터(status='failed') — 영구 실패가 배치 창을
+                   점유해 뒤의 정상 잡을 굶기지 않게 (D-150)
   audit.rs         관리자 감사 로그 (D-138) — AuditAction 열거 + best-effort record().
                    권한(is_admin/역할권한)·금전(포인트)·파괴(삭제/병합) 조작만 기록
   demo.rs          파생 포트폴리오 데모 시드 헬퍼 (D-142) — 헤드리스 OAuth 클라이언트 멱등 시드.

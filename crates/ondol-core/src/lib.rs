@@ -506,9 +506,18 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // 만료 세션 정리 (D-017): 저장소 자체가 1시간 주기 루프를 돈다
     let session_cleanup_store = PostgresStore::new(pool.clone());
     tokio::spawn(async move {
-        let _ = session_cleanup_store
-            .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
-            .await;
+        // 이 루프가 오류로 반환하면 만료 세션이 **영구히** 쌓인다 — 조용히 끝나지 않게
+        // 로그를 남기고 1분 뒤 다시 건다 (D-150).
+        loop {
+            if let Err(e) = session_cleanup_store
+                .clone()
+                .continuously_delete_expired(tokio::time::Duration::from_secs(3600))
+                .await
+            {
+                tracing::error!("[sessions] 만료 세션 정리 루프 중단 — 60초 후 재시작: {e}");
+            }
+            tokio::time::sleep(tokio::time::Duration::from_secs(60)).await;
+        }
     });
     // WAF 레이트리밋/로그인 스로틀 카운터 만료 청소 (D-040): 인메모리 누수 방지
     spawn_periodic("waf-cleanup", 60, state.clone(), |s| async move {
@@ -548,20 +557,85 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
 /// 주기 실행 백그라운드 워커 골격 — `interval.tick()`은 첫 호출이 즉시 반환되므로
 /// 기동 직후 1회 실행 후 N초 주기로 돈다. 오류는 로그만 남기고 다음 틱에 재시도(워커 불사).
 /// 다중 인스턴스 중복 방지(advisory lock)는 각 task 함수의 책임이다 (D-025).
+///
+/// **패닉도 다음 틱으로 넘긴다 (D-150)**: 예전에는 `Err`만 살아남고 패닉이면 루프째 죽어
+/// — 로그 한 줄 없이 — 프로세스 수명 내내 그 워커가 정지했다. 증상은 "메일이 안 나감"인데
+/// 로그에는 아무것도 없어 진단이 거의 불가능하다. 도달 가능한 패닉이 지금 없더라도,
+/// 앞으로 생길 패닉 하나가 영구 장애가 되는 구조 자체를 없앤다.
+///
+/// **밀린 틱은 몰아치지 않는다**: `MissedTickBehavior::Delay` — 한 틱이 주기보다 오래
+/// 걸렸다고 밀린 횟수만큼 연속 실행하면(기본 Burst), 느려진 원인 위에 부하를 더 얹는다.
 fn spawn_periodic<F, Fut>(name: &'static str, secs: u64, state: AppState, task: F)
 where
     F: Fn(AppState) -> Fut + Send + 'static,
-    Fut: Future<Output = anyhow::Result<()>> + Send,
+    Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
 {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            if let Err(e) = task(state.clone()).await {
-                tracing::error!("[{name}] 워커 오류: {e}");
-            }
+            run_tick(name, task(state.clone())).await;
         }
     });
+}
+
+/// 워커 한 틱 실행 — 실패를 **루프 밖으로 새지 않게** 흡수하고 로그로 드러낸다 (D-150).
+///
+/// 틱을 별도 태스크로 띄우는 이유는 격리다: 패닉이 여기서 멈추고 루프는 다음 틱을 계속한다.
+/// (`catch_unwind` 대신 `tokio::spawn` — 새 의존성 없이 같은 격리를 얻는다.)
+async fn run_tick<Fut>(name: &str, fut: Fut) -> TickOutcome
+where
+    Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
+{
+    match tokio::spawn(fut).await {
+        Ok(Ok(())) => TickOutcome::Ok,
+        Ok(Err(e)) => {
+            tracing::error!("[{name}] 워커 오류: {e}");
+            TickOutcome::Failed
+        }
+        Err(join) if join.is_panic() => {
+            tracing::error!("[{name}] 워커 패닉 — 다음 틱에 계속: {join}");
+            TickOutcome::Panicked
+        }
+        Err(join) => {
+            tracing::warn!("[{name}] 워커 태스크 취소: {join}");
+            TickOutcome::Cancelled
+        }
+    }
+}
+
+/// 한 틱의 결말 — 로그 외에 테스트가 관찰할 수 있는 표면.
+#[derive(Debug, PartialEq, Eq)]
+enum TickOutcome {
+    Ok,
+    Failed,
+    Panicked,
+    Cancelled,
+}
+
+#[cfg(test)]
+mod worker_tick_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn panic_is_contained_and_loop_can_continue() {
+        // 예전에는 패닉이 루프째 죽여 — 로그 한 줄 없이 — 그 워커가 영구 정지했다.
+        assert_eq!(
+            run_tick("t", async { panic!("워커 안에서 터짐") }).await,
+            TickOutcome::Panicked
+        );
+        // 패닉 이후에도 다음 틱은 정상 실행된다(호출부가 살아 있다는 뜻).
+        assert_eq!(run_tick("t", async { Ok(()) }).await, TickOutcome::Ok);
+    }
+
+    #[tokio::test]
+    async fn error_is_reported_but_not_fatal() {
+        assert_eq!(
+            run_tick("t", async { Err(anyhow::anyhow!("일시 오류")) }).await,
+            TickOutcome::Failed
+        );
+    }
 }
 
 /// 요청 지연 계측 미들웨어 (D-074, "측정 우선"). method/path/status/elapsed를 tracing으로 남긴다.

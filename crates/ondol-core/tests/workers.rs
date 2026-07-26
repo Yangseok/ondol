@@ -6,7 +6,7 @@
 mod common;
 use common::{uniq, TestApp};
 
-/// maintenance::run을 부르는 테스트는 이 바이너리 안에서 직렬화한다.
+/// **워커 run 을 부르는 테스트**(maintenance·file_jobs)는 이 바이너리 안에서 직렬화한다.
 /// 각 TestApp은 업로드 디렉터리가 서로 달라서, 병렬 실행 중 다른 인스턴스의 run이
 /// 내 고아 행을 먼저 집으면 자기 디렉터리엔 파일이 없어(NotFound=성공, D-082) 행만
 /// 지우고 파일이 남는다 — 운영에선 advisory lock+단일 업로드 루트라 없는 조합이다.
@@ -235,6 +235,7 @@ async fn maintenance_removes_orphan_editor_image_but_keeps_referenced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn file_jobs_worker_protects_shared_editor_image() {
+    let _serialize = MAINT_LOCK.lock().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "shr").await;
     let upload = std::path::Path::new(&app.state.config.upload_dir);
@@ -290,4 +291,71 @@ async fn file_jobs_worker_protects_shared_editor_image() {
     .await
     .unwrap();
     assert_eq!(tracked, 1, "추적 행 보존(이후 고아가 되면 D-028 정리가 처리)");
+}
+
+/// 영구 실패하는 잡이 배치 창을 막지 않는다 (D-150).
+///
+/// 예전에는 시도 횟수도 데드레터도 없어, 퍼미션·마운트 문제로 계속 실패하는 잡이 낮은 id 에
+/// 쌓이면 `ORDER BY id LIMIT 200` 창을 영구 점유하고 **뒤의 정상 잡이 전부 굶었다**.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn file_jobs_dead_letter_after_max_attempts_and_do_not_block_others() {
+    let _serialize = MAINT_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+    let upload = std::path::Path::new(&app.state.config.upload_dir);
+    tokio::fs::create_dir_all(upload.join("attach")).await.unwrap();
+
+    // 삭제가 반드시 실패하는 대상 — 같은 이름의 **디렉터리**(remove_file 는 디렉터리를 못 지운다).
+    let doomed = format!("attach/{}.bin", uniq());
+    tokio::fs::create_dir_all(upload.join(&doomed)).await.unwrap();
+    tokio::fs::write(upload.join(&doomed).join("inner"), b"x").await.unwrap();
+    let doomed_id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO file_delete_jobs (stored_name, kind) VALUES ($1, 'attachment') RETURNING id",
+    )
+    .bind(&doomed)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // 실패 잡보다 **뒤에** 적재된 정상 잡 — 같은 배치에서 처리돼야 한다.
+    let ok_name = format!("attach/{}.bin", uniq());
+    tokio::fs::write(upload.join(&ok_name), b"data").await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO file_delete_jobs (stored_name, kind) VALUES ($1, 'attachment')")
+        .bind(&ok_name)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    ondol_core::file_jobs::run(&app.state).await.unwrap();
+    assert!(!upload.join(&ok_name).exists(), "실패 잡 뒤의 정상 잡도 같은 배치에서 처리된다");
+    let (attempts, status): (i64, String) = ondol_core::sqlx::query_as(
+        "SELECT attempts, status FROM file_delete_jobs WHERE id=$1",
+    )
+    .bind(doomed_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((attempts, status.as_str()), (1, "pending"), "첫 실패는 재시도 대기");
+
+    // 상한까지 반복하면 데드레터로 내려가 대기 조회에서 빠진다.
+    for _ in 0..4 {
+        ondol_core::file_jobs::run(&app.state).await.unwrap();
+    }
+    let (attempts, status): (i64, String) = ondol_core::sqlx::query_as(
+        "SELECT attempts, status FROM file_delete_jobs WHERE id=$1",
+    )
+    .bind(doomed_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!((attempts, status.as_str()), (5, "failed"), "상한 도달 시 데드레터");
+    let (pending,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM file_delete_jobs WHERE id=$1 AND status='pending'",
+    )
+    .bind(doomed_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(pending, 0, "데드레터는 배치 창을 더 이상 점유하지 않는다");
+
+    let _ = tokio::fs::remove_dir_all(upload.join(&doomed)).await;
 }
