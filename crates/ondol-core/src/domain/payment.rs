@@ -77,3 +77,58 @@ mod tests {
         assert_eq!(resolve_method("", &enabled), None);
     }
 }
+
+// ── 환불 판정 (D-139) ─────────────────────────────────────────────────────────
+
+/// 취소 시 환불이 필요한가 / 가능한가에 대한 판정 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RefundPlan {
+    /// 환불 대상 없음 — 미결제(무통장 입금 전) 주문이라 그냥 취소하면 된다
+    NotNeeded,
+    /// 이 거래를 PG 에 취소 요청해야 한다
+    Required { tx_id: String, amount: i64 },
+    /// 결제는 됐는데 해당 게이트웨이가 취소를 지원하지 않는다 — 자동 취소 불가
+    Unsupported,
+}
+
+/// 결제 기록과 게이트웨이 능력으로 환불 계획을 세운다 (순수).
+///
+/// 취소는 **되돌릴 수 없고 돈이 걸린** 조작이라, "환불이 필요한데 할 수 없는" 경우를
+/// 성공으로 처리하면 안 된다 — 재고·포인트만 원복되고 **돈은 PG 에 남는다**.
+/// 그 구분을 이 함수가 만든다.
+pub fn plan_refund(
+    payment: Option<(&str, i64)>, // (tx_id, amount) — 승인된 결제 기록
+    gateway_supports_cancel: bool,
+) -> RefundPlan {
+    match payment {
+        None => RefundPlan::NotNeeded,
+        Some(_) if !gateway_supports_cancel => RefundPlan::Unsupported,
+        Some((tx_id, amount)) => RefundPlan::Required { tx_id: tx_id.to_string(), amount },
+    }
+}
+
+#[cfg(test)]
+mod refund_tests {
+    use super::*;
+
+    #[test]
+    fn unpaid_order_needs_no_refund() {
+        assert_eq!(plan_refund(None, true), RefundPlan::NotNeeded);
+        // 게이트웨이가 취소를 못해도 결제가 없으면 무관하다(무통장 입금 전 취소)
+        assert_eq!(plan_refund(None, false), RefundPlan::NotNeeded);
+    }
+
+    #[test]
+    fn paid_order_requires_refund_of_the_recorded_amount() {
+        assert_eq!(
+            plan_refund(Some(("tx_1", 12500)), true),
+            RefundPlan::Required { tx_id: "tx_1".into(), amount: 12500 }
+        );
+    }
+
+    #[test]
+    fn paid_order_on_gateway_without_cancel_is_unsupported() {
+        // 여기서 NotNeeded 를 돌려주면 재고·포인트만 원복되고 돈은 PG 에 남는다
+        assert_eq!(plan_refund(Some(("tx_1", 12500)), false), RefundPlan::Unsupported);
+    }
+}

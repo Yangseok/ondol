@@ -313,3 +313,85 @@ async fn checkout_rejects_disabled_method_and_snapshots_choice() {
     let html = app.cget_text(&buyer.client, &loc).await;
     assert!(html.contains("/shop/pay/mock/return"), "결제 페이지 렌더");
 }
+
+// ── D-139: PG 환불 경로 ───────────────────────────────────────────────────────
+// 예전에는 취소/환불 API 가 트레이트에 **아예 없어서**, paid 주문을 취소하면 재고·포인트만
+// 원복되고 **돈은 PG 에 그대로 남았다**. 이제 환불이 성공해야만 취소가 성립한다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_paid_order_refunds_and_records_ledger() {
+    std::env::set_var("PAY_MOCK", "1");
+    let _serial = SETTINGS_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+    enable_mock(&app).await;
+    let admin = app.register_admin().await;
+    let buyer = app.register().await;
+    let (oid, order_no) = seed_order(&app, &buyer.username, 5000, "mock").await;
+
+    // 결제 완료
+    let res = app
+        .cget(&buyer.client, &format!("/shop/pay/mock/return?order_no={order_no}&tx={order_no}-ok&amount=5000"))
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(order_status(&app, oid).await, "paid");
+
+    // 관리자가 취소 → 환불이 일어나고 원장에 취소 행이 남아야 한다
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/shop/orders/{oid}/status"),
+            "/admin/shop/orders",
+            &[("status", "cancelled")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(order_status(&app, oid).await, "cancelled", "환불 성공 시 취소 성립");
+
+    let canceled: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM shop_payments WHERE order_id=$1 AND status='canceled'",
+    )
+    .bind(oid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(canceled, 2, "환불 행 1건 + 승인 행이 canceled 로 전환 = 2");
+}
+
+/// 환불이 실패하면 취소가 성립하면 안 된다 — 돈은 PG 에 남고 주문만 취소되는 상태 방지.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_is_blocked_when_gateway_refund_fails() {
+    std::env::set_var("PAY_MOCK", "1");
+    let _serial = SETTINGS_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+    enable_mock(&app).await;
+    let admin = app.register_admin().await;
+    let buyer = app.register().await;
+    let (oid, order_no) = seed_order(&app, &buyer.username, 5000, "mock").await;
+
+    // mock 게이트웨이는 tx_id 에 'nocancel' 이 있으면 취소 실패를 흉내낸다
+    let res = app
+        .cget(&buyer.client, &format!("/shop/pay/mock/return?order_no={order_no}&tx={order_no}-nocancel&amount=5000"))
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(order_status(&app, oid).await, "paid");
+
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/shop/orders/{oid}/status"),
+            "/admin/shop/orders",
+            &[("status", "cancelled")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(order_status(&app, oid).await, "paid", "환불 실패 시 주문은 paid 로 남아야 한다");
+
+    let canceled: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM shop_payments WHERE order_id=$1 AND status='canceled'",
+    )
+    .bind(oid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(canceled, 0, "환불이 실패했으므로 원장에 취소 기록이 없어야 한다");
+}

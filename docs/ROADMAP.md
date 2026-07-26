@@ -243,7 +243,8 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] 2주차 — 권한 경계 5곳 일괄(is_admin·member_delete·role_caps·publish_wiki·publish_board·API 댓글·테마 zip) + API 페이지 상한
 - [x] 3주차 — 정원형 예약 DB 방어선 / 상태 CHECK / 목차 데이터 보호 / FK 인덱스 58개 / 감사 로그
 - [ ] 4주차 — 프로세스: ROADMAP 정합 · API 계약 대조 테스트 · CI 확대(fronts·포트폴리오 E2E·Docker) · i18n 게이트 확대 · E2E 경쟁조건
-- [ ] 후속 — 결제 완전 원자성(`OrderRepository` 트랜잭션 핸들) · 옵션 소프트삭제 · PG 환불 경로
+- [x] 후속 — **PG 환불 경로** (취소는 환불 성공 시에만 성립, 토스·포트원 구현) — D-139
+- [ ] 후속 — 결제 완전 원자성(`OrderRepository` 트랜잭션 핸들) · 옵션 소프트삭제 · 부분 환불
 
 ### 그 외 오픈 전 확인
 

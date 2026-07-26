@@ -240,10 +240,7 @@ async fn settle_paid(state: &AppState, order_id: i64) -> Result<()> {
         .await?
         .parse()
         .unwrap_or(1);
-    let service = ChangeOrderStatusService::new(SeaOrmOrderRepository::new(
-        state.db.clone(),
-        state.pool.clone(),
-    ));
+    let service = ChangeOrderStatusService::new(SeaOrmOrderRepository::new(state.clone()));
     service
         .change(ChangeStatusRequest {
             order_id,

@@ -62,6 +62,15 @@ pub struct PaymentConfirm {
     pub raw: serde_json::Value,
 }
 
+/// 결제 취소(환불) 결과 — PG 서버 응답에서만 만들어야 한다 (D-139).
+pub struct PaymentCancel {
+    /// 취소 거래 id. `shop_payments.tx_id UNIQUE` 에 들어가므로 승인 거래와 달라야 한다.
+    pub tx_id: String,
+    /// PG 가 확정한 환불 금액
+    pub amount: i64,
+    pub raw: serde_json::Value,
+}
+
 pub trait PaymentGateway: Send + Sync {
     /// 수단 id — site_settings 키·주문 스냅샷(payment_method)·라우트 경로에 쓰인다
     fn id(&self) -> &'static str;
@@ -77,6 +86,28 @@ pub trait PaymentGateway: Send + Sync {
     fn order_no_param(&self) -> &'static str {
         "order_no"
     }
+    /// 승인 취소(환불)를 지원하는가 (D-139).
+    ///
+    /// 기본 false — 무통장처럼 PG 취소가 없는 수단과, 아직 구현하지 않은 파생 사이트의
+    /// 커스텀 게이트웨이가 그대로 동작하도록 한다 (공개 API 추가 규약, D-081).
+    /// false 인 수단으로 결제된 주문은 **자동 취소되지 않고 운영자 안내로 빠진다** —
+    /// 돈이 PG 에 남은 채 주문만 취소되는 것을 막기 위해서다.
+    fn supports_cancel(&self) -> bool {
+        false
+    }
+
+    /// 승인된 거래를 취소(환불)한다 (D-139). `supports_cancel()` 이 true 인 구현만 재정의한다.
+    fn cancel<'a>(
+        &'a self,
+        _http: &'a reqwest::Client,
+        _keys: &'a HashMap<String, String>,
+        _tx_id: &'a str,
+        _amount: i64,
+        _reason: &'a str,
+    ) -> PayFuture<'a, PaymentCancel> {
+        Box::pin(async { anyhow::bail!("이 결제수단은 취소를 지원하지 않습니다") })
+    }
+
     /// 리턴 파라미터로 PG 서버 조회 → 확정 결과. 서명/상태 검증은 여기서 끝낸다.
     fn confirm<'a>(
         &'a self,
@@ -161,6 +192,22 @@ pub async fn active_gateway(
     Ok(active_gateways(state).await?.into_iter().find(|(g, _)| g.id() == id))
 }
 
+/// 활성 여부와 **무관하게** id 로 게이트웨이와 키를 찾는다 (D-139).
+///
+/// 환불은 과거 결제를 되돌리는 일이라, 그 사이 관리자가 해당 수단을 비활성화했더라도
+/// 취소는 되어야 한다 — 그래서 `active_gateway`(활성 목록 한정)와 구분한다.
+/// 키가 지워졌으면 게이트웨이 구현이 `cancel` 에서 실패를 돌려주고, 호출부가 취소를 막는다.
+pub async fn gateway_with_keys(
+    state: &crate::AppState,
+    id: &str,
+) -> crate::error::Result<Option<(Box<dyn PaymentGateway>, HashMap<String, String>)>> {
+    let Some(gw) = registry().into_iter().find(|g| g.id() == id) else {
+        return Ok(None);
+    };
+    let keys = gateway_keys(state, gw.as_ref()).await?;
+    Ok(Some((gw, keys)))
+}
+
 // ───────────────────────── 무통장 (현행 D-032/D-033) ─────────────────────────
 
 pub struct BankTransfer;
@@ -232,6 +279,60 @@ impl PaymentGateway for TossPayments {
             }),
         })
     }
+    fn supports_cancel(&self) -> bool {
+        true
+    }
+
+    /// 토스 승인 취소 — `POST /v1/payments/{paymentKey}/cancel` (D-139).
+    /// 취소 금액을 명시하지 않으면 전액 취소다. 여기서는 기록된 승인액을 그대로 보내
+    /// 부분 취소와 구분되게 한다(부분 환불은 후속 과제).
+    fn cancel<'a>(
+        &'a self,
+        http: &'a reqwest::Client,
+        keys: &'a HashMap<String, String>,
+        tx_id: &'a str,
+        amount: i64,
+        reason: &'a str,
+    ) -> PayFuture<'a, PaymentCancel> {
+        Box::pin(async move {
+            let secret = keys.get("secret_key").map(String::as_str).unwrap_or("");
+            anyhow::ensure!(!secret.is_empty(), "토스 시크릿 키 미설정");
+            // paymentKey 는 경로에 들어가므로 형식을 방어적으로 확인한다
+            anyhow::ensure!(
+                tx_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "paymentKey 형식 오류"
+            );
+            let res = http
+                .post(format!("https://api.tosspayments.com/v1/payments/{tx_id}/cancel"))
+                .header("Authorization", format!("Basic {}", B64.encode(format!("{secret}:"))))
+                .json(&serde_json::json!({ "cancelReason": reason, "cancelAmount": amount }))
+                .timeout(crate::HTTP_DEFAULT_TIMEOUT)
+                .send()
+                .await?;
+            let status = res.status();
+            let body: serde_json::Value = res.json().await?;
+            anyhow::ensure!(
+                status.is_success(),
+                "토스 취소 실패 {status}: {}",
+                body.get("message").and_then(|v| v.as_str()).unwrap_or("")
+            );
+            // 취소 내역의 마지막 항목이 이번 취소다. 취소 거래 id 가 없으면 승인 id 로 파생한다
+            // (`shop_payments.tx_id` UNIQUE 를 지키기 위해 승인 행과 달라야 한다).
+            let cancels = body.get("cancels").and_then(|v| v.as_array());
+            let last = cancels.and_then(|a| a.last());
+            let cancel_tx = last
+                .and_then(|c| c.get("transactionKey"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{tx_id}:cancel"));
+            let cancel_amount = last
+                .and_then(|c| c.get("cancelAmount"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(amount);
+            Ok(PaymentCancel { tx_id: cancel_tx, amount: cancel_amount, raw: body })
+        })
+    }
+
     fn confirm<'a>(
         &'a self,
         http: &'a reqwest::Client,
@@ -323,6 +424,54 @@ impl PaymentGateway for PortOne {
             }),
         })
     }
+    fn supports_cancel(&self) -> bool {
+        true
+    }
+
+    /// 포트원 결제 취소 — `POST /payments/{paymentId}/cancel` (D-139).
+    fn cancel<'a>(
+        &'a self,
+        http: &'a reqwest::Client,
+        keys: &'a HashMap<String, String>,
+        tx_id: &'a str,
+        amount: i64,
+        reason: &'a str,
+    ) -> PayFuture<'a, PaymentCancel> {
+        Box::pin(async move {
+            let secret = keys.get("api_secret").map(String::as_str).unwrap_or("");
+            anyhow::ensure!(!secret.is_empty(), "포트원 시크릿 미설정");
+            anyhow::ensure!(
+                tx_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "paymentId 형식 오류"
+            );
+            let res = http
+                .post(format!("https://api.portone.io/payments/{tx_id}/cancel"))
+                .header("Authorization", format!("PortOne {secret}"))
+                .json(&serde_json::json!({ "reason": reason, "amount": amount }))
+                .timeout(crate::HTTP_DEFAULT_TIMEOUT)
+                .send()
+                .await?;
+            let status = res.status();
+            let body: serde_json::Value = res.json().await?;
+            anyhow::ensure!(
+                status.is_success(),
+                "포트원 취소 실패 {status}: {}",
+                body.get("message").and_then(|v| v.as_str()).unwrap_or("")
+            );
+            let c = body.get("cancellation");
+            let cancel_tx = c
+                .and_then(|c| c.get("id"))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{tx_id}:cancel"));
+            let cancel_amount = c
+                .and_then(|c| c.get("totalAmount"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(amount);
+            Ok(PaymentCancel { tx_id: cancel_tx, amount: cancel_amount, raw: body })
+        })
+    }
+
     fn confirm<'a>(
         &'a self,
         http: &'a reqwest::Client,
@@ -401,6 +550,30 @@ impl PaymentGateway for MockGateway {
             params: serde_json::json!({ "order_no": ctx.order_no, "amount": ctx.total }),
         })
     }
+    fn supports_cancel(&self) -> bool {
+        true
+    }
+
+    /// 네트워크 없이 취소 성공을 흉내낸다 — 환불 경로(원장 기록·상태 전이)를 실 DB 로 검증하기 위해.
+    /// `tx_id` 에 `nocancel` 이 들어 있으면 실패를 흉내내, **환불 실패 시 취소가 막히는지**도 시험한다.
+    fn cancel<'a>(
+        &'a self,
+        _http: &'a reqwest::Client,
+        _keys: &'a HashMap<String, String>,
+        tx_id: &'a str,
+        amount: i64,
+        _reason: &'a str,
+    ) -> PayFuture<'a, PaymentCancel> {
+        Box::pin(async move {
+            anyhow::ensure!(!tx_id.contains("nocancel"), "mock 취소 실패(의도된 시나리오)");
+            Ok(PaymentCancel {
+                tx_id: format!("{tx_id}:cancel"),
+                amount,
+                raw: serde_json::json!({ "mock": true }),
+            })
+        })
+    }
+
     fn confirm<'a>(
         &'a self,
         _http: &'a reqwest::Client,

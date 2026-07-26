@@ -12,11 +12,13 @@ use crate::entities::notifications;
 pub struct SeaOrmOrderRepository {
     db: DatabaseConnection,
     pool: PgPool,
+    /// 환불(PG 취소)은 게이트웨이 레지스트리·키·공유 HTTP 클라이언트가 필요해 상태를 함께 받는다 (D-139).
+    state: crate::AppState,
 }
 
 impl SeaOrmOrderRepository {
-    pub fn new(db: DatabaseConnection, pool: PgPool) -> Self {
-        Self { db, pool }
+    pub fn new(state: crate::AppState) -> Self {
+        Self { db: state.db.clone(), pool: state.pool.clone(), state }
     }
 }
 
@@ -37,6 +39,86 @@ impl OrderRepository for SeaOrmOrderRepository {
             order_no,
             points_earned,
         }))
+    }
+
+    /// 결제된 주문이면 PG 취소를 시도하고 원장에 환불 행을 남긴다 (D-139).
+    ///
+    /// 반환 `false` = 취소를 진행하면 안 된다. 다음 두 경우다 —
+    /// (1) 결제 수단이 취소를 지원하지 않음, (2) PG 취소 호출이 실패함.
+    /// 둘 다 "돈은 PG 에 남았는데 주문만 취소되는" 상태를 만들므로 전이를 막는다.
+    async fn refund_if_paid(&self, order_id: i64) -> anyhow::Result<bool> {
+        use crate::domain::payment::{plan_refund, RefundPlan};
+
+        // 승인 기록만 본다(이미 취소된 건은 제외). 부분 취소는 미지원이라 최신 승인 1건이면 충분하다.
+        let approved: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT gateway, tx_id, amount FROM shop_payments
+             WHERE order_id = $1 AND status = 'approved'
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(order_id)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        let Some((gateway_id, tx_id, amount)) = approved else {
+            return Ok(true); // 미결제(무통장 입금 전 등) — 환불 대상 없음
+        };
+        // 주문 시점 수단이 그 사이 비활성화됐을 수 있으므로 레지스트리에서 직접 찾는다.
+        // AppError → anyhow 로 변환(포트 시그니처는 anyhow 계약)
+        let looked_up = crate::payments::gateway_with_keys(&self.state, &gateway_id)
+            .await
+            .map_err(|e| anyhow::anyhow!("결제수단 조회 실패: {:?}", e.source))?;
+        let Some((gw, keys)) = looked_up
+        else {
+            tracing::error!(order = order_id, gateway = %gateway_id, "환불 불가 — 결제수단을 찾을 수 없음");
+            return Ok(false);
+        };
+
+        match plan_refund(Some((&tx_id, amount)), gw.supports_cancel()) {
+            RefundPlan::NotNeeded => Ok(true),
+            RefundPlan::Unsupported => {
+                tracing::error!(
+                    order = order_id,
+                    gateway = %gateway_id,
+                    "환불 불가 — 이 결제수단은 취소를 지원하지 않는다. 수동 환불 후 취소하세요"
+                );
+                Ok(false)
+            }
+            RefundPlan::Required { tx_id, amount } => {
+                let reason = format!("주문 취소 (#{order_id})");
+                match gw.cancel(&self.state.http, &keys, &tx_id, amount, &reason).await {
+                    Ok(c) => {
+                        // 원장에 환불 행을 남기고 승인 행을 취소 처리 — 한 트랜잭션으로.
+                        let mut tx = self.pool.begin().await?;
+                        sqlx::query(
+                            "INSERT INTO shop_payments (order_id, gateway, tx_id, amount, status, raw)
+                             VALUES ($1,$2,$3,$4,'canceled',$5) ON CONFLICT (tx_id) DO NOTHING",
+                        )
+                        .bind(order_id)
+                        .bind(&gateway_id)
+                        .bind(&c.tx_id)
+                        .bind(c.amount)
+                        .bind(&c.raw)
+                        .execute(&mut *tx)
+                        .await?;
+                        sqlx::query(
+                            "UPDATE shop_payments SET status = 'canceled' WHERE order_id = $1 AND tx_id = $2",
+                        )
+                        .bind(order_id)
+                        .bind(&tx_id)
+                        .execute(&mut *tx)
+                        .await?;
+                        tx.commit().await?;
+                        tracing::info!(order = order_id, gateway = %gateway_id, amount = c.amount, "PG 환불 완료");
+                        Ok(true)
+                    }
+                    Err(e) => {
+                        // 실패를 삼키지 않는다 — 취소를 막고 운영자가 알 수 있게 남긴다 (D-101/D-102)
+                        tracing::error!(order = order_id, gateway = %gateway_id, "PG 환불 실패: {e:#}");
+                        Ok(false)
+                    }
+                }
+            }
+        }
     }
 
     async fn add_points_earned(&self, order_id: i64, delta: i64) -> anyhow::Result<()> {

@@ -2204,6 +2204,38 @@
   `base_url` 을 참조하므로 **기록이 한 페이지를 넘기 전까지 누락이 드러나지 않았다**(데이터가 쌓인 뒤 500).
   `base_url` 설정 + htmx 대상 `#admin-list` 래핑 + **페이저가 실제로 그려지는 조건**의 회귀 테스트 추가.
 
+## D-139: PG 환불 경로 — 취소는 환불이 성공해야 성립한다
+
+- **날짜**: 2026-07-26
+- **배경**: 14축 점검(D-138)에서 드러난 **가장 큰 결제 공백** — 취소/환불 API 가 `PaymentGateway`
+  트레이트에 **아예 없었다**. paid 주문을 취소하면 재고 복원·포인트 회수는 되는데
+  **돈은 PG 에 그대로 남는다.** 상점을 실제로 오픈하면 즉시 CS 사고가 되는 상태였다.
+  (예약은 결제 연결 자체가 없어 별건 — `bookings.payment_id` 미기록.)
+- **결정**:
+  - **트레이트 확장은 기본 구현으로**: `supports_cancel()`(기본 false) + `cancel()`(기본 "미지원" 오류).
+    파생 사이트의 커스텀 게이트웨이가 그대로 컴파일된다 (공개 API 추가 규약, D-081).
+    무통장처럼 PG 취소가 없는 수단도 자연히 false 로 남는다.
+  - **취소는 환불이 끝난 뒤에만 성립한다**: `ChangeOrderStatusService` 가 `Cancelled` 전이 **이전에**
+    `refund_if_paid` 포트를 호출하고, 실패하면 **전이 자체를 하지 않는다**.
+    재고·포인트만 원복되고 돈이 남는 상태를 구조적으로 막는다.
+    "환불 불가"는 두 경우 — 수단이 취소 미지원 / PG 호출 실패. 둘 다 `tracing::error!`로 남겨
+    운영자가 수동 환불 후 처리하도록 안내한다(삼키지 않음 — D-101/D-102).
+  - **판정은 도메인 순수 함수로**: `domain::payment::plan_refund` → `NotNeeded | Required | Unsupported`.
+    "결제 기록이 없으면 환불 불필요", "있는데 미지원이면 Unsupported"를 단위 테스트로 못박았다 —
+    여기서 `Unsupported`를 `NotNeeded`로 뭉개면 그게 곧 돈이 새는 버그다.
+  - **원장 기록**: 환불 성공 시 `shop_payments` 에 취소 행(`status='canceled'`)을 넣고 승인 행도
+    `canceled` 로 전환 — **한 트랜잭션**. `tx_id UNIQUE` 를 지키기 위해 PG 의 취소 거래 id 를 쓰고,
+    없으면 `{승인id}:cancel` 로 파생한다.
+  - **`gateway_with_keys` 신설**: 환불은 과거 결제를 되돌리는 일이라, 그 사이 관리자가 해당 수단을
+    **비활성화했더라도 취소는 되어야 한다** — 활성 목록 한정인 `active_gateway`와 구분한다.
+  - **리포지토리 시그니처 변경**: `SeaOrmOrderRepository::new(state)` — 환불에 게이트웨이 레지스트리·키·
+    공유 HTTP 클라이언트가 필요하다. 호출부 3곳.
+- **구현**: 토스 `POST /v1/payments/{key}/cancel`, 포트원 `POST /payments/{id}/cancel`.
+  둘 다 요청 경로이므로 `HTTP_DEFAULT_TIMEOUT`(D-138) 명시. mock 게이트웨이는 `nocancel` 이 든 tx_id 로
+  **실패 시나리오**를 재현해, "환불 실패 시 취소가 막히는가"를 실 DB 로 검증한다.
+- **미구현/후속**: 부분 환불(현재는 전액), 예약 결제 연동, 실 샌드박스 왕복 검증(가맹 키 확보 시 — D-117).
+- **검증**: 도메인 3 + 유스케이스 3 + 통합 2. 워크스페이스 633 전원 통과(625 → +8), clippy 클린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

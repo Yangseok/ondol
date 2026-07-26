@@ -716,7 +716,7 @@ pub async fn order_cancel(
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     // 본인 입금대기 주문만 취소 + 재고 복원은 유스케이스에 위임 (DDD, D-036)
-    CancelOrderService::new(SeaOrmOrderRepository::new(state.db.clone(), state.pool.clone()))
+    CancelOrderService::new(SeaOrmOrderRepository::new(state.clone()))
         .cancel(id, user.id)
         .await?;
     Ok(Redirect::to(&format!("/shop/order/{id}")))

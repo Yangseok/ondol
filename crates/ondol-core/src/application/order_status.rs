@@ -55,6 +55,13 @@ pub trait OrderRepository {
         reason: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
+    /// 결제된 주문이면 PG 취소(환불)를 시도한다 (D-139).
+    ///
+    /// 취소는 되돌릴 수 없고 돈이 걸린 조작이라, **환불이 필요한데 할 수 없으면 취소 자체를 막는다** —
+    /// 그러지 않으면 재고·포인트만 원복되고 돈은 PG 에 남는다.
+    /// 반환값: `Ok(true)` = 진행해도 됨(환불 불필요 또는 성공), `Ok(false)` = 취소를 중단해야 함.
+    fn refund_if_paid(&self, order_id: i64) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
     /// 주문의 적립 스냅샷에 변동분을 누적한다 (D-138).
     /// 실제 지급/회수와 같은 값을 기록해야 다음 전이가 올바른 기준을 본다.
     fn add_points_earned(
@@ -114,6 +121,11 @@ impl<R: OrderRepository> ChangeOrderStatusService<R> {
             // 관리자 드롭다운이 5개 상태를 상시 노출하므로 오조작이 정상 경로다.
             Err(_) => return Ok(()),
         };
+        // 취소는 **환불이 끝난 뒤에만** 성립한다 (D-139) — 전이보다 먼저 시도해서,
+        // 실패하면 주문을 그대로 둔다(돈은 PG 에 남았는데 주문만 취소되는 상태를 만들지 않는다).
+        if new == OrderStatus::Cancelled && !self.repo.refund_if_paid(req.order_id).await? {
+            return Ok(());
+        }
         // 조건부 전이 — 사용자 취소 등과 경합하면 한쪽만 성공
         if !self.repo.transition(req.order_id, old.as_str(), new.as_str()).await? {
             return Ok(());
@@ -178,11 +190,15 @@ mod tests {
         cancelled_owned: bool,
         /// 주문 적립 스냅샷에 누적된 변동분 (D-138)
         earned_delta: Option<i64>,
+        /// 환불이 시도됐는가 (D-139)
+        refund_attempted: bool,
     }
     struct FakeRepo {
         snap: Option<OrderSnapshot>,
         transition_ok: bool,
         cancel_ok: bool,
+        /// 환불 성공 여부 — false 면 "환불 불가"를 흉내낸다 (D-139)
+        refund_ok: bool,
         calls: Mutex<Calls>,
     }
     impl FakeRepo {
@@ -203,6 +219,7 @@ mod tests {
                 }),
                 transition_ok: true,
                 cancel_ok: true,
+                refund_ok: true,
                 calls: Mutex::new(Calls::default()),
             }
         }
@@ -236,6 +253,10 @@ mod tests {
         async fn give_points(&self, _u: i64, amount: i64, _r: &str) -> anyhow::Result<()> {
             self.calls.lock().unwrap().points = Some(amount);
             Ok(())
+        }
+        async fn refund_if_paid(&self, _id: i64) -> anyhow::Result<bool> {
+            self.calls.lock().unwrap().refund_attempted = true;
+            Ok(self.refund_ok)
         }
         async fn add_points_earned(&self, _id: i64, delta: i64) -> anyhow::Result<()> {
             self.calls.lock().unwrap().earned_delta = Some(delta);
@@ -329,6 +350,50 @@ mod tests {
         let c = svc.repo.calls.lock().unwrap();
         assert_eq!(c.points, Some(-400), "회수는 실지급 스냅샷을 따른다");
         assert_eq!(c.earned_delta, Some(-400), "스냅샷도 같은 값으로 상쇄된다");
+    }
+
+    // ── D-139 회귀: 환불이 안 되면 취소도 안 된다 ──────────────────────────
+
+    #[tokio::test]
+    async fn cancel_is_blocked_when_refund_fails() {
+        // 환불 불가인데 취소가 성립하면 재고·포인트만 원복되고 **돈은 PG 에 남는다**
+        let mut repo = FakeRepo::admin_with_earned("paid", 100);
+        repo.refund_ok = false;
+        let req = ChangeStatusRequest {
+            order_id: 1,
+            new_status: "cancelled".into(),
+            courier: String::new(),
+            tracking_no: String::new(),
+            point_rate: 1,
+        };
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert!(c.refund_attempted, "환불을 시도는 해야 한다");
+        assert!(c.transitioned.is_none(), "환불 실패 시 상태 전이가 일어나면 안 된다");
+        assert!(!c.restored, "재고도 원복되면 안 된다");
+        assert_eq!(c.points, None, "포인트도 건드리면 안 된다");
+    }
+
+    #[tokio::test]
+    async fn cancel_proceeds_when_refund_succeeds() {
+        let (repo, mut req) = change("paid", "cancelled");
+        req.new_status = "cancelled".into();
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert!(c.refund_attempted);
+        assert!(c.transitioned.is_some(), "환불 성공 시 취소가 성립해야 한다");
+        assert!(c.restored);
+    }
+
+    #[tokio::test]
+    async fn non_cancel_transitions_do_not_refund() {
+        let (repo, req) = change("pending", "paid");
+        let svc = ChangeOrderStatusService::new(repo);
+        svc.change(req).await.unwrap();
+        let c = svc.repo.calls.lock().unwrap();
+        assert!(!c.refund_attempted, "취소가 아닌 전이는 환불을 건드리지 않는다");
     }
 
     #[tokio::test]
