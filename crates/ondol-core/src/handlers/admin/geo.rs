@@ -193,12 +193,15 @@ pub async fn geo_audit(
     let Some((title, content, summary)) = row else {
         return Ok(jerr(StatusCode::NOT_FOUND, "geo.audit_err_no_post"));
     };
-    let writer = crate::ai::resolve_writer(
+    // D-149: 사용자 일일 예산은 writer 데코레이터가 호출 단위로 센다.
+    let writer = crate::ai::resolve_writer_metered(
         &state.pool,
         &state.config.app_secret,
         "admin_assist",
         &state.http,
         state.config.ai_timeout(),
+        user.id,
+        state.config.ai_daily_limit,
     )
     .await
     .ok()
@@ -206,15 +209,15 @@ pub async fn geo_audit(
     let Some(writer) = writer.filter(|w| w.is_enabled()) else {
         return Ok(jerr(StatusCode::SERVICE_UNAVAILABLE, "aj.err.no_model"));
     };
-    if !state.ai_quota.check_and_count(user.id, state.config.ai_daily_limit) {
-        return Ok(jerr(StatusCode::TOO_MANY_REQUESTS, "aj.err.quota"));
-    }
     // 태그 제거 본문(발췌 한도) — RSS 요약과 같은 방식(ammonia 전체 제거)
     let plain: String =
         ammonia::Builder::empty().clean(&content).to_string().chars().take(8000).collect();
     let (sys, prompt) = build_audit_prompt(&title, &plain, &summary, &ui);
     match writer.generate(&sys, &prompt, 2000).await {
         Ok(text) => Ok(Json(serde_json::json!({ "text": text })).into_response()),
+        Err(e) if crate::ai::is_quota_exceeded(&e) => {
+            Ok(jerr(StatusCode::TOO_MANY_REQUESTS, "aj.err.quota"))
+        }
         Err(e) => {
             tracing::warn!("[geo] 감사 생성 실패(post {}): {e}", form.post_id);
             Ok(jerr(StatusCode::BAD_GATEWAY, "aj.err.gen_fail"))

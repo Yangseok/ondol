@@ -25,6 +25,24 @@
   </div>
 </div>
 <div class="card">
+  <h3 style="margin:0 0 8px">📖 {{ t(key="st.reader_publish", lang=lang) }}</h3>
+  <p class="desc">{{ t(key="st.reader_publish_desc", lang=lang) }}</p>
+  <p class="desc">
+    {% if project.status == "published" %}✅ {{ t(key="st.reader_state_public", lang=lang) }}
+      — <a href="/books/{{ project.id }}">/books/{{ project.id }}</a>
+    {% else %}🔒 {{ t(key="st.reader_state_private", lang=lang) }}{% endif %}
+  </p>
+  <form method="post" action="/studio/{{ project.id }}/publish/reader" class="studio-form" style="max-width:420px">
+    {% include "partials/csrf.html" %}
+    <label class="f"><input type="checkbox" name="public" value="1"{% if project.status == "published" %} checked{% endif %}>
+      {{ t(key="st.reader_public", lang=lang) }}</label>
+    <label class="f">{{ t(key="st.reader_upto", lang=lang) }}</label>
+    <input type="number" name="upto" min="1" value="{% if project.published_upto %}{{ project.published_upto }}{% endif %}">
+    <p class="desc" style="font-size:11px;margin-top:4px">{{ t(key="st.reader_upto_hint", lang=lang) }}</p>
+    <div style="margin-top:12px"><button type="submit" class="btn btn-primary">{{ t(key="st.reader_save", lang=lang) }}</button></div>
+  </form>
+</div>
+<div class="card">
   <h3 style="margin:0 0 8px">{{ t(key="st.board_publish", lang=lang) }}</h3>
   <p class="desc">{{ t(key="st.board_publish_desc", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/publish/board" class="studio-form" style="max-width:420px">

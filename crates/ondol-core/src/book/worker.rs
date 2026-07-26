@@ -90,7 +90,9 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             }
             Err(e) => {
                 tracing::warn!("[studio] 목차 생성 실패(project {project_id}): {e}");
-                let failed = attempts + 1 >= MAX_ATTEMPTS;
+                // 예산 소진은 재시도로 풀리지 않는다 — 즉시 실패 처리하고 프로젝트를 멈춘다 (D-149).
+                let failed = pause_if_quota_exceeded(state, project_id, &e).await
+                    || attempts + 1 >= MAX_ATTEMPTS;
                 sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
                     .bind(job_id)
                     .bind(if failed { "failed" } else { "pending" })
@@ -158,7 +160,9 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             }
             Err(e) => {
                 tracing::warn!("{}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
-                let failed = attempts + 1 >= MAX_ATTEMPTS;
+                // 예산 소진이면 남은 잡 수백 개가 줄줄이 실패할 뿐이다 — 멈추고 내일 이어간다 (D-149).
+                let failed = pause_if_quota_exceeded(state, project_id, &e).await
+                    || attempts + 1 >= MAX_ATTEMPTS;
                 sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
                     .bind(job_id)
                     .bind(if failed { "failed" } else { "pending" })
@@ -277,7 +281,13 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
     let preset = studio_preset(state, "writer").await?;
-    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    // D-149: 절 하나가 최대 4회 호출로 퍼지므로 예산은 호출 단위로 소유자에게 청구한다.
+    let writer = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
+    )
+    .await;
     if !writer.is_enabled() {
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -580,7 +590,12 @@ async fn process_review(
 
     // D-072: 퇴고는 집필과 같은 studio_writer(없으면 studio) 프리셋 사용.
     let preset = studio_preset(state, "writer").await?;
-    let editor = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    let editor = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
+    )
+    .await; // D-149
     if !editor.is_enabled() {
         anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
     }
@@ -839,6 +854,28 @@ async fn pause_if_needs_review(
         tracing::info!("검토 필요 절(node {node_id}) 발생 — 프로젝트 {project_id} 자동 일시정지(pause_on_review)");
     }
     Ok(())
+}
+
+/// AI 일일 예산 소진이면 프로젝트를 멈추고 `true`(= 재시도 없이 실패 확정)를 돌려준다 (D-149).
+///
+/// 예산은 재시도로 회복되지 않는다. 멈추지 않으면 큐에 남은 절 수백 개가 각각 3번씩
+/// 실패하며 잡 테이블만 어지럽힌다 — 오늘치는 여기서 끝내고 내일 재개하는 편이 정직하다.
+async fn pause_if_quota_exceeded(state: &AppState, project_id: i64, e: &anyhow::Error) -> bool {
+    if !crate::ai::is_quota_exceeded(e) {
+        return false;
+    }
+    let res = sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1 AND NOT paused")
+        .bind(project_id)
+        .execute(&state.pool)
+        .await;
+    match res {
+        Ok(r) if r.rows_affected() > 0 => {
+            tracing::warn!("AI 일일 한도 소진 — 프로젝트 {project_id} 자동 일시정지(D-149)");
+        }
+        Err(e) => tracing::error!("예산 소진 일시정지 실패(project {project_id}): {e}"),
+        _ => {}
+    }
+    true
 }
 
 /// 품질 게이트 사유(프롬프트용 한국어 원문)를 i18n 카탈로그 키로 대응(D-105).

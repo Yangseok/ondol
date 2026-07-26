@@ -69,6 +69,7 @@ pub async fn outline(
     let err_key = q.err.as_deref().and_then(|e| match e {
         "ai" => Some("st.banner.err_ai"),
         "gen" => Some("st.banner.err_gen"),
+        "quota" => Some("st.banner.err_quota"), // D-149: 일일 예산 소진(모델 장애와 구분)
         "parse" => Some("st.banner.err_parse"),
         "busy" => Some("st.banner.err_busy"),
         "has_content" => Some("st.banner.has_content"),

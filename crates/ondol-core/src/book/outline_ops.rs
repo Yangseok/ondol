@@ -167,10 +167,53 @@ pub fn reset_plan(sections: &[(i64, bool)]) -> ResetPlan {
     }
 }
 
+/// 리더 접근 판정의 입력 — 서사 순서의 절 하나.
+pub struct ReaderSection {
+    pub id: i64,
+    pub has_body: bool,
+    /// `book_nodes.status` — pending|generating|drafted|reviewing|approved|needs_review|stale
+    pub status: String,
+}
+
+/// 대중에게 내보여도 되는 절 상태인가 (D-149).
+///
+/// 집필이 끝난 것(`drafted`/`approved`)과 퇴고 중인 것(`reviewing` — 본문은 이미 완성본)만
+/// 공개한다. `needs_review`(품질 게이트 탈락)·`stale`(목차 변경으로 어긋남)은 **본문이 있어도**
+/// 작가가 손봐야 하는 원고다 — 발행 한 번에 이런 절까지 익명 방문자에게 나가면 안 된다.
+pub fn is_publishable_status(status: &str) -> bool {
+    matches!(status, "drafted" | "approved" | "reviewing")
+}
+
 /// 리더(D-108)에서 뷰어에게 보이는 절 — **접근 범위의 단일 분기점**.
-/// 1단계: 작가/관리자 = 본문 있는 절 전부(집필 중 포함, 연재 따라읽기), 그 외 = 없음
-/// (공개 기능 전). 2단계(대중 공개)의 published_upto 경계 분기가 여기에 추가된다.
-/// 입력은 서사 순서의 `(절 id, 본문 있음)` — 반환도 서사 순서.
+///
+/// - 작가/관리자: 본문 있는 절 전부(상태 무관 — 집필 중 따라읽기).
+/// - 그 외(발행된 책의 익명 독자): 첫 절부터 이어지는 **완성 구간의 접두사**만.
+///   중간에 미완성·검토 필요 절이 나오면 거기서 끊는다 — 책은 앞에서 뒤로 읽는 것이라
+///   구멍을 건너뛰고 뒤를 보여주면 독자가 앞뒤를 잃는다 (D-149).
+/// - `published_upto`: 작가가 정한 공개 절 수(연재분). `None`이면 제한 없음.
+///
+/// 입력·반환 모두 서사 순서.
+pub fn readable_for_viewer(
+    sections: &[ReaderSection],
+    is_author: bool,
+    published_upto: Option<i64>,
+) -> Vec<i64> {
+    if is_author {
+        return sections.iter().filter(|s| s.has_body).map(|s| s.id).collect();
+    }
+    let prefix: Vec<i64> = sections
+        .iter()
+        .take_while(|s| s.has_body && is_publishable_status(&s.status))
+        .map(|s| s.id)
+        .collect();
+    match published_upto {
+        Some(n) if n >= 0 => prefix.into_iter().take(n as usize).collect(),
+        _ => prefix,
+    }
+}
+
+/// 구버전 시그니처 (D-108 1단계) — 상태·공개 경계를 표현하지 못한다.
+#[deprecated(since = "0.1.2", note = "readable_for_viewer 사용 (D-149)")]
 pub fn readable_sections(sections: &[(i64, bool)], is_author: bool) -> Vec<i64> {
     if !is_author {
         return Vec::new();
@@ -306,14 +349,62 @@ mod tests {
         assert!(p.keep.is_empty() && p.reset.is_empty() && p.islands.is_empty());
     }
 
+    fn rsec(id: i64, has_body: bool, status: &str) -> ReaderSection {
+        ReaderSection { id, has_body, status: status.into() }
+    }
+
     #[test]
-    fn readable_sections_gates_by_viewer_and_body() {
-        let secs = [(1, true), (2, false), (3, true)];
-        // 작가/관리자: 본문 있는 절만, 서사 순서 유지(집필 중 읽기 — 상태 무관).
-        assert_eq!(readable_sections(&secs, true), vec![1, 3]);
-        // 그 외 뷰어: 1단계엔 공개 기능이 없어 아무것도 못 본다(2단계에서 경계 분기 추가).
-        assert!(readable_sections(&secs, false).is_empty());
-        assert!(readable_sections(&[], true).is_empty());
+    fn author_reads_every_written_section_regardless_of_status() {
+        let secs = [
+            rsec(1, true, "drafted"),
+            rsec(2, false, "pending"),
+            rsec(3, true, "needs_review"),
+        ];
+        // 작가는 집필 중인 원고를 따라 읽는다 — 상태로 가리지 않는다.
+        assert_eq!(readable_for_viewer(&secs, true, None), vec![1, 3]);
+        assert!(readable_for_viewer(&[], true, None).is_empty());
+    }
+
+    #[test]
+    fn public_reader_stops_at_first_unfinished_section() {
+        // 발행했다고 검토 필요·미생성 절까지 익명 독자에게 나가면 안 된다 (D-149).
+        let secs = [
+            rsec(1, true, "drafted"),
+            rsec(2, true, "approved"),
+            rsec(3, true, "needs_review"), // 품질 게이트 탈락 — 여기서 끊긴다
+            rsec(4, true, "drafted"),      // 뒤에 완성 절이 있어도 건너뛰지 않는다
+        ];
+        assert_eq!(readable_for_viewer(&secs, false, None), vec![1, 2]);
+
+        // 본문이 없으면(생성 전) 당연히 끊긴다.
+        let secs = [rsec(1, true, "drafted"), rsec(2, false, "generating"), rsec(3, true, "drafted")];
+        assert_eq!(readable_for_viewer(&secs, false, None), vec![1]);
+
+        // 첫 절부터 미완성이면 아무것도 안 보인다.
+        assert!(readable_for_viewer(&[rsec(1, true, "stale")], false, None).is_empty());
+    }
+
+    #[test]
+    fn published_upto_limits_public_prefix_only() {
+        let secs = [rsec(1, true, "drafted"), rsec(2, true, "drafted"), rsec(3, true, "drafted")];
+        // 연재분 경계: 앞에서부터 n개만 공개.
+        assert_eq!(readable_for_viewer(&secs, false, Some(2)), vec![1, 2]);
+        // 경계가 완성 구간보다 크면 아무 영향 없다.
+        assert_eq!(readable_for_viewer(&secs, false, Some(99)), vec![1, 2, 3]);
+        // 0이면 표지만 공개(본문 없음).
+        assert!(readable_for_viewer(&secs, false, Some(0)).is_empty());
+        // 작가에게는 경계가 적용되지 않는다 — 자기 원고다.
+        assert_eq!(readable_for_viewer(&secs, true, Some(1)), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn publishable_status_excludes_work_in_progress() {
+        for s in ["drafted", "approved", "reviewing"] {
+            assert!(is_publishable_status(s), "{s} 는 공개 가능해야");
+        }
+        for s in ["pending", "generating", "needs_review", "stale", ""] {
+            assert!(!is_publishable_status(s), "{s} 는 공개되면 안 된다");
+        }
     }
 
     #[test]

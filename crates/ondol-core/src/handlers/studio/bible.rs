@@ -212,7 +212,7 @@ pub async fn bible_suggest(
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     };
-    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 캐논은 항상 컨텍스트로 — 제안이 확정 설정과 모순되지 않게, 추출 모드에선 원재료(D-107 후속).
     // (target이 canon일 땐 existing이 이미 캐논이라 중복 주입하지 않는다.)
@@ -285,7 +285,7 @@ pub async fn report_run(
     let report: String = match studio_preset_opt(&state, "planner").await {
         None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
         Some(preset) => {
-            let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+            let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
             let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
             let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
@@ -345,7 +345,7 @@ pub async fn plan_draft(
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     };
-    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
     let kind = if form.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 시드(아이디어)는 별도 입력. 비어 있으면 기존 시놉시스를 씨앗으로 사용.
     let seed = if form.seed.trim().is_empty() { form.synopsis.trim() } else { form.seed.trim() };

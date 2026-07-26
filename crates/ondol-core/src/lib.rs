@@ -93,8 +93,11 @@ pub struct AppState {
     /// 기본(SSRF 방어 — 웹훅/테마 설치 요구)이며, 타임아웃은 요청별 `.timeout()`으로 지정한다.
     /// 리다이렉트 추종이 꼭 필요한 새 용도는 별도 클라이언트를 만든다.
     pub http: reqwest::Client,
-    /// AI 보조 사용자별 일일 호출 카운터 (D-064/D-090) — 인메모리, 단일 서버 전제.
-    /// waf_rate/login_throttle과 동형의 주입 상태(전역 싱글턴 금지, DESIGN-PRINCIPLES §2.1).
+    /// **폐기 예정** (D-149) — AI 일일 예산은 `ai_usage_daily` DB 카운터로 옮겼다.
+    /// 인메모리 카운터는 워커 재기동으로 리셋되고 다중 인스턴스에서 각자 세어 비용 방어가 안 됐다.
+    /// 파생 사이트 호환을 위해 한 버전 유지한다(공개 필드 폐기 유예 — D-081). 신규 코드는
+    /// [`crate::ai::consume_quota`]/[`crate::ai::metered`]를 쓴다.
+    #[allow(deprecated)]
     pub ai_quota: Arc<handlers::ai::AiQuota>,
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
@@ -467,6 +470,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         rules_cache: Arc::new(security::RuleCache::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
         http: shared_http_client(),
+        #[allow(deprecated)]
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         book_progress: tokio::sync::broadcast::channel(256).0,
         reserve,

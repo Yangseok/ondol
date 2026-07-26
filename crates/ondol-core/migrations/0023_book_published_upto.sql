@@ -1,0 +1,12 @@
+-- 책 공개 범위 (D-149) — "발행"이 곧 "원고 전부 공개"가 되지 않게.
+--
+-- 배경: 발행은 `book_projects.status='published'` 하나만 세웠고, 리더는 발행된 책의
+-- **본문 있는 절 전부**를 익명 방문자에게 보여줬다. 품질 게이트에 걸린 절(needs_review),
+-- 목차 변경으로 어긋난 절(stale), 반만 생성된 절까지 포함이다.
+-- 게시판 발행은 글을 `is_draft=true`("검토 후 발행")로 만드는데, 같은 트랜잭션이
+-- 원본 책은 전면 공개하고 있었다 — 사용자 기대와 정반대다.
+--
+-- 공개 범위는 두 층으로 좁힌다:
+--   ① 상태 기반(코드): 완성 구간의 접두사만 — `book::readable_for_viewer`
+--   ② 작가 지정(이 컬럼): 연재분 경계. NULL = 제한 없음(①까지 공개), n = 앞에서 n개 절.
+ALTER TABLE book_projects ADD COLUMN IF NOT EXISTS published_upto BIGINT;

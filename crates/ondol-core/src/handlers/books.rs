@@ -106,13 +106,26 @@ struct FlatSection {
     part: String,
     part_id: Option<i64>,
     has_body: bool,
+    /// 절 상태 — 공개 독자에게 보일지 가르는 기준 (D-149).
+    status: String,
+}
+
+/// 편평 목록 → 리더 접근 판정 입력 (D-149).
+fn reader_sections(flat: &[FlatSection]) -> Vec<crate::book::ReaderSection> {
+    flat.iter()
+        .map(|s| crate::book::ReaderSection {
+            id: s.id,
+            has_body: s.has_body,
+            status: s.status.clone(),
+        })
+        .collect()
 }
 
 /// 책의 절들을 서사 순서로 편평하게 가져온다. 장/권 앞의 고아 절은 빈 제목으로 묶인다
 /// (outline 그룹핑과 동일 규칙 — 권은 구분자라 이후 절들의 소속 라벨만 바꾼다).
 async fn flat_sections(state: &AppState, project_id: i64) -> Result<Vec<FlatSection>> {
-    let nodes: Vec<(i64, String, String, bool)> = sqlx::query_as(
-        "SELECT id, kind, title, content <> '' FROM book_nodes
+    let nodes: Vec<(i64, String, String, bool, String)> = sqlx::query_as(
+        "SELECT id, kind, title, content <> '', status FROM book_nodes
          WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(project_id)
@@ -121,7 +134,7 @@ async fn flat_sections(state: &AppState, project_id: i64) -> Result<Vec<FlatSect
     let mut out = Vec::new();
     let mut chapter = (String::new(), None::<i64>);
     let mut part = (String::new(), None::<i64>);
-    for (id, kind, title, has_body) in nodes {
+    for (id, kind, title, has_body, status) in nodes {
         match kind.as_str() {
             "part" => {
                 part = (title, Some(id));
@@ -136,6 +149,7 @@ async fn flat_sections(state: &AppState, project_id: i64) -> Result<Vec<FlatSect
                 part: part.0.clone(),
                 part_id: part.1,
                 has_body,
+                status,
             }),
         }
     }
@@ -183,29 +197,31 @@ pub async fn cover(
         logline: String,
         created_by: Option<i64>,
         status: String,
+        /// 작가가 정한 공개 절 수 (D-149) — NULL = 완성 구간까지 전부.
+        published_upto: Option<i64>,
     }
     let project: Option<CoverProject> = sqlx::query_as(
-        "SELECT id, title, genre, kind, logline, created_by, status FROM book_projects WHERE id=$1",
+        "SELECT id, title, genre, kind, logline, created_by, status, published_upto
+         FROM book_projects WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some(CoverProject { id: pid, title, genre, kind, logline, created_by, status }) = project
+    let Some(CoverProject {
+        id: pid, title, genre, kind, logline, created_by, status, published_upto,
+    }) = project
     else {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     };
     let author = is_author(created_by, &user);
     // 공개 리더 (D-108 2단계, D-112): 발행된 책은 비작가도 읽을 수 있다.
-    let can_read = author || status == "published";
-    let flat = flat_sections(&state, pid).await?;
-    let readable = crate::book::readable_sections(
-        &flat.iter().map(|s| (s.id, s.has_body)).collect::<Vec<_>>(),
-        can_read,
-    );
-    // 볼 수 있는 절이 없으면(미발행·비작가) 책의 존재도 숨긴다.
-    if !can_read {
+    // 미발행 책은 작가 외에는 존재 자체를 숨긴다.
+    if !author && status != "published" {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     }
+    let flat = flat_sections(&state, pid).await?;
+    // 공개 독자에게는 완성 구간의 접두사만 — 발행이 곧 원고 전부 공개가 아니다 (D-149).
+    let readable = crate::book::readable_for_viewer(&reader_sections(&flat), author, published_upto);
     let readable_set: std::collections::HashSet<i64> = readable.iter().copied().collect();
     let (images, _audios) = media_maps(&state, pid).await?;
     // 권 › 장 아코디언 목차 — 서사 순서 그대로 묶음(권 없으면 무명 권 하나). 경계는 id 기준.
@@ -263,22 +279,23 @@ pub async fn section(
     Path((id, nid)): Path<(i64, i64)>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let project: Option<(String, Option<i64>, String)> =
-        sqlx::query_as("SELECT title, created_by, status FROM book_projects WHERE id=$1")
-            .bind(id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some((book_title, created_by, status)) = project else {
+    let project: Option<(String, Option<i64>, String, Option<i64>)> = sqlx::query_as(
+        "SELECT title, created_by, status, published_upto FROM book_projects WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((book_title, created_by, status, published_upto)) = project else {
         return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
     };
     let author = is_author(created_by, &user);
     // 공개 리더 (D-108 2단계, D-112): 발행된 책은 비작가도 읽을 수 있다.
-    let can_read = author || status == "published";
+    // 미발행 책은 작가 외에는 존재 자체를 숨긴다 — 절 판정보다 **먼저** 막는다 (D-149).
+    if !author && status != "published" {
+        return Ok(axum::http::StatusCode::NOT_FOUND.into_response());
+    }
     let flat = flat_sections(&state, id).await?;
-    let readable = crate::book::readable_sections(
-        &flat.iter().map(|s| (s.id, s.has_body)).collect::<Vec<_>>(),
-        can_read,
-    );
+    let readable = crate::book::readable_for_viewer(&reader_sections(&flat), author, published_upto);
     let Some(pos) = readable.iter().position(|sid| *sid == nid) else {
         // 볼 수 없는 절(미작성·권한 없음) — 비작가에겐 404, 작가는 표지로.
         if author {

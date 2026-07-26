@@ -85,7 +85,8 @@ src/
                    run()과 통합 테스트가 공유), core_router()(각 핸들러 모듈의
                    routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
                    AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트**/
-                   **ai_quota** 주입 — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 +
+                   **ai_quota**(폐기 예정 — 예산은 ai_usage_daily DB 카운터로, D-149) 주입
+                   — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 +
                    **기본 타임아웃 15초/연결 5초**(요청별 .timeout()이 우선, D-138) —
                    아웃바운드 호출은 새 Client 생성 금지·state.http 재사용),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이 +
@@ -126,6 +127,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    + render_template(시나리오별 mail_templates 템플릿 → {{변수}} 치환, D-068)
   ai.rs            AiWriter 트레이트(PSA) — OpenAiCompat(로컬 LLM 포함)/Anthropic/Disabled.
                    모델 설정은 DB(ai_presets/ai_assignments) — resolve_preset(purpose)로 로드, writer_from_preset로 생성 (D-071)
+                   MeteredWriter 데코레이터 = 사용자 일일 예산(ai_usage_daily DB 카운터) — generate 호출마다 차감, 소진 시 QuotaExceeded (D-149)
                    handlers/ai/: assist(/ai/assist task별 생성)·compose(묶음 작성기)·models(/admin/ai 프리셋·배정) (D-085 분해). 위젯은 static/ai-assist.js
   crypto.rs        민감정보(AI API 키) AES-256-GCM 암호화 — .env APP_SECRET 파생 (D-071)
                    (.ai-bar data 속성 → textarea/Toast 에디터). ai_enabled는 page_context 공통 주입
@@ -241,7 +243,7 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
 - `handlers/studio/`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행 (D-080 분해). 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 진입은 헤더/관리자 네비에서 **새 탭**.
-- `handlers/books.rs`: 책 리더 (D-108) — 서재(/books)·표지·절 읽기, 사이트 공통 레이아웃. 접근 범위는 `book::readable_sections` 순수 함수 단일 분기점(1단계 작가·관리자만, 2단계 공개 경계 예정).
+- `handlers/books.rs`: 책 리더 (D-108) — 서재(/books)·표지·절 읽기, 사이트 공통 레이아웃. 접근 범위는 `book::readable_for_viewer` 순수 함수 단일 분기점 — 작가·관리자는 본문 있는 절 전부, 공개 독자는 **완성 구간의 접두사 ∩ `published_upto` 연재 경계**(D-149). 헤드리스 `/api/v1/books/*` 도 같은 함수를 경유한다.
 - `src/book/`: 집필 엔진 (D-080에서 서브모듈 분할) — `mod.rs`(잡 적재=큐 재구성 D-106·토큰 예산·프리셋 해석) + `worker.rs`(백그라운드 워커: 10초·advisory lock 727005·heartbeat reclaim·paused 스킵, **서사 순서 처리**(order_index) D-106, 품질 게이트·RAG, needs_review 사유 저장·검토 정지 D-105, 목차 생성 잡 kind='outline' 틱당 1건 선처리 D-109) + `prompts.rs`(컨텍스트 조립 순수 함수 — `build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief, 응답 파싱) + `compile.rs`(책 컴파일: md/게시판 요약본) + `outline_ops.rs`(목차 편집 순수 함수 — 이동 `plan_move`, 완료 보존 초기화 `reset_plan`, D-105/D-106) + `outline_gen.rs`(목차 AI 생성 코어 D-109 — 핸들러는 잡 적재만, 워커가 `generate_outline` 실행·성공 시에만 목차 교체).
 - 모델은 **관리자 ▸ AI 모델 관리(/admin/ai)**에서 프리셋 등록 후 `studio` 용도에 배정한 단일 모델을 목차·본문·요약·퇴고에 공용(D-071, 프로젝트별·역할별 설정 폐지). 키는 DB에 암호화 저장. 발행은 md·인쇄HTML(PDF)·게시판(요약본 글 초안 + 전문 md 첨부, D-069 재사용).
 - 상세: `docs/BOOK-STUDIO.md`, 목업 `docs/BOOK-STUDIO-MOCKUP.html`.

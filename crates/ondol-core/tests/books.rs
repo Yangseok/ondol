@@ -86,8 +86,8 @@ async fn published_book_is_public_to_guests() {
     .await
     .unwrap();
     let sid: i64 = ondol_core::sqlx::query_scalar(
-        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count)
-         VALUES($1, 1, 0, 'section', '첫 절', '누구나 읽는 본문입니다.', 12) RETURNING id",
+        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count, status)
+         VALUES($1, 1, 0, 'section', '첫 절', '누구나 읽는 본문입니다.', 12, 'drafted') RETURNING id",
     )
     .bind(pid)
     .fetch_one(&app.pool)
@@ -107,4 +107,70 @@ async fn published_book_is_public_to_guests() {
     let res = guest.get(format!("{}/books/{pid}/{sid}", app.base)).send().await.unwrap();
     assert_eq!(res.status(), 200, "발행 책 절은 공개");
     assert!(res.text().await.unwrap().contains("누구나 읽는 본문"), "본문 렌더");
+}
+
+/// 발행 = 원고 전부 공개가 아니다 (D-149).
+///
+/// 예전에는 `status='published'` 하나로 **본문 있는 절 전부**가 익명 방문자에게 열렸다 —
+/// 품질 게이트에 걸린 절(needs_review)·목차 변경으로 어긋난 절(stale)·반만 쓴 절까지.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn published_book_hides_unfinished_sections_and_respects_upto() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let title = format!("연재책{}", common::uniq());
+    let pid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_projects(title, status) VALUES($1, 'published') RETURNING id",
+    )
+    .bind(&title)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let mk = |oi: i64, t: &'static str, status: &'static str| {
+        let app = &app;
+        async move {
+            ondol_core::sqlx::query_scalar::<_, i64>(
+                "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count, status)
+                 VALUES($1, $2, 0, 'section', $3, '본문이 있습니다.', 8, $4) RETURNING id",
+            )
+            .bind(pid).bind(oi).bind(t).bind(status)
+            .fetch_one(&app.pool).await.unwrap()
+        }
+    };
+    let s1 = mk(1, "1화", "drafted").await;
+    let s2 = mk(2, "2화", "approved").await;
+    let bad = mk(3, "3화", "needs_review").await; // 품질 게이트 탈락
+    let after = mk(4, "4화", "drafted").await; // 구멍 뒤 — 건너뛰지 않는다
+
+    let guest = new_client();
+    let html = guest
+        .get(format!("{}/books/{pid}", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains(&format!("/books/{pid}/{s1}")), "완성 절은 공개");
+    assert!(!html.contains(&format!("/books/{pid}/{bad}")), "검토 필요 절은 비공개");
+    assert!(!html.contains(&format!("/books/{pid}/{after}")), "미완성 절 뒤는 이어서 비공개");
+    for hidden in [bad, after] {
+        let res = guest.get(format!("{}/books/{pid}/{hidden}", app.base)).send().await.unwrap();
+        assert_eq!(res.status(), 404, "감춘 절의 본문 직접 접근도 404");
+    }
+
+    // 연재 경계: 1화만 공개
+    ondol_core::sqlx::query("UPDATE book_projects SET published_upto=1 WHERE id=$1")
+        .bind(pid).execute(&app.pool).await.unwrap();
+    let html = guest
+        .get(format!("{}/books/{pid}", app.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains(&format!("/books/{pid}/{s1}")), "경계 안 절은 공개");
+    assert!(!html.contains(&format!("/books/{pid}/{s2}")), "경계 밖 절은 비공개");
+    assert_eq!(
+        guest.get(format!("{}/books/{pid}/{s2}", app.base)).send().await.unwrap().status(),
+        404,
+        "경계 밖 절 본문도 404"
+    );
+
+    // 비공개로 되돌리면 책 자체가 사라진다(예전에는 되돌릴 수단이 없었다).
+    ondol_core::sqlx::query("UPDATE book_projects SET status='drafted' WHERE id=$1")
+        .bind(pid).execute(&app.pool).await.unwrap();
+    assert_eq!(
+        guest.get(format!("{}/books/{pid}", app.base)).send().await.unwrap().status(),
+        404,
+        "비공개 전환 후 표지 404"
+    );
 }

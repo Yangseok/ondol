@@ -1130,16 +1130,50 @@ pub async fn books_shelf(
         total: i64,
     }
     // 공개 조건은 리더(D-108 2단계)와 동일 — 발행(published)된 책만 노출한다.
-    let rows = sqlx::query_as::<_, B>(
-        "SELECT p.id, p.title, p.genre, p.logline,
-             (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section' AND n.content<>'') AS readable,
+    let mut rows = sqlx::query_as::<_, B>(
+        "SELECT p.id, p.title, p.genre, p.logline, 0::bigint AS readable,
              (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section') AS total
          FROM book_projects p WHERE p.status = 'published' ORDER BY p.id DESC",
     )
     .fetch_all(&state.pool)
     .await
     .map_err(db_500)?;
+    // 읽을 수 있는 절 수는 **리더와 같은 규칙**으로 센다 (D-149) — 예전에는 "본문 있는 절"을
+    // 그대로 세서, 검토 필요·미완성 절까지 공개분으로 광고했다.
+    for b in &mut rows {
+        b.readable = public_readable_nodes(&state, b.id).await?.len() as i64;
+    }
     Ok(Json(json!({ "data": rows })).into_response())
+}
+
+/// 익명 API 독자에게 공개되는 절 id 집합 — 리더(`/books/{id}`)와 **같은 규칙** (D-149).
+///
+/// 규칙을 두 번 적으면 한쪽만 고쳐진다. 판정은 도메인 함수 하나
+/// ([`crate::book::readable_for_viewer`])가 하고, 여기서는 입력만 모은다.
+async fn public_readable_nodes(
+    state: &AppState,
+    project_id: i64,
+) -> std::result::Result<std::collections::HashSet<i64>, Response> {
+    let upto: Option<i64> =
+        sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1")
+            .bind(project_id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(db_500)?
+            .flatten();
+    let rows: Vec<(i64, bool, String)> = sqlx::query_as(
+        "SELECT id, content <> '', status FROM book_nodes
+         WHERE project_id=$1 AND kind='section' ORDER BY order_index, id",
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let sections: Vec<crate::book::ReaderSection> = rows
+        .into_iter()
+        .map(|(id, has_body, status)| crate::book::ReaderSection { id, has_body, status })
+        .collect();
+    Ok(crate::book::readable_for_viewer(&sections, false, upto).into_iter().collect())
 }
 
 /// GET /api/v1/books/{id} — 표지 + 노드 트리(권/장/절).
@@ -1175,7 +1209,7 @@ pub async fn book_detail(
         depth: i64,
         has_content: bool,
     }
-    let nodes = sqlx::query_as::<_, N>(
+    let mut nodes = sqlx::query_as::<_, N>(
         "SELECT id, kind, title, depth, (content <> '') AS has_content
          FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id",
     )
@@ -1183,6 +1217,14 @@ pub async fn book_detail(
     .fetch_all(&state.pool)
     .await
     .map_err(db_500)?;
+    // 본문 유무는 **공개 규칙 기준**으로 답한다 (D-149) — 클라이언트는 이 값으로 링크를 그리므로
+    // 실제로는 404 가 나는 절을 "읽을 수 있음"으로 표시하면 안 된다.
+    let readable = public_readable_nodes(&state, id).await?;
+    for n in &mut nodes {
+        if n.kind == "section" {
+            n.has_content = readable.contains(&n.id);
+        }
+    }
     Ok(Json(json!({ "data": proj, "nodes": nodes })).into_response())
 }
 
@@ -1211,6 +1253,12 @@ pub async fn book_node(
     .fetch_optional(&state.pool)
     .await
     .map_err(db_500)?;
+    // 발행됐어도 **공개 구간 밖의 절**은 없는 것으로 답한다 (D-149).
+    if let Some(c) = &row {
+        if c.kind == "section" && !public_readable_nodes(&state, id).await?.contains(&c.id) {
+            return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Section not found."));
+        }
+    }
     match row {
         Some(c) => Ok(Json(json!({ "data": c })).into_response()),
         None => Err(err_json(StatusCode::NOT_FOUND, "not_found", "Node not found.")),

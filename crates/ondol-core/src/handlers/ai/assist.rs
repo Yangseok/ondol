@@ -117,12 +117,16 @@ pub async fn assist(
         return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "aj.err.admin_only")));
     }
     // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용 — 배정 없으면 비활성(.env 폴백은 폐지됨).
-    let writer = crate::ai::resolve_writer(
+    // D-149: 예산은 writer 에 붙는다 — `synthesize_long`은 LLM 을 N회 부르는데
+    // 핸들러 앞단에서 한 번만 세면 실제 비용과 카운트가 어긋난다.
+    let writer = crate::ai::resolve_writer_metered(
         &state.pool,
         &state.config.app_secret,
         "admin_assist",
         &state.http,
         state.config.ai_timeout(),
+        user.id,
+        state.config.ai_daily_limit,
     )
     .await
     .ok()
@@ -136,9 +140,6 @@ pub async fn assist(
     if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
         return Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "aj.err.empty_input")));
     }
-    if !state.ai_quota.check_and_count(user.id, state.config.ai_daily_limit) {
-        return Ok(err(StatusCode::TOO_MANY_REQUESTS, &crate::i18n::translate(&ui, "aj.err.quota")));
-    }
     // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
     let result = if form.task == "synthesize" && form.context.chars().count() > 6000 {
         synthesize_long(&writer, &form).await
@@ -148,6 +149,10 @@ pub async fn assist(
     };
     match result {
         Ok(text) => Ok(Json(json!({ "text": text })).into_response()),
+        // 예산 소진은 모델 장애가 아니다 — 429로 구분해야 사용자가 "내일 다시"를 안다 (D-149).
+        Err(e) if crate::ai::is_quota_exceeded(&e) => {
+            Ok(err(StatusCode::TOO_MANY_REQUESTS, &crate::i18n::translate(&ui, "aj.err.quota")))
+        }
         Err(e) => {
             tracing::warn!("[ai] 생성 실패(user {}): {e}", user.id);
             Ok(err(StatusCode::BAD_GATEWAY, &crate::i18n::translate(&ui, "aj.err.gen_fail")))

@@ -154,7 +154,12 @@ pub async fn generate_outline(
         anyhow::bail!("프로젝트 없음");
     };
     let preset = studio_preset(state, "planner").await?;
-    let writer = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    let writer = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
+    )
+    .await; // D-149
     // 절당 글자수(기본 2000) → 절 수·장 수 제약 문구를 동적으로 구성.
     let chars_per = params.chars_per.filter(|n| *n > 0).unwrap_or(2000).clamp(300, 20000);
     let ch_opt = params.chapters.filter(|n| *n > 0).map(|n| n.min(100));

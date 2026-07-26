@@ -104,7 +104,7 @@ pub async fn critique_run(
     let Some(preset) = studio_preset_opt(&state, "critic").await else {
         return Ok(Redirect::to(&format!("{outline_url}?err=ai")));
     };
-    let critic = crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout());
+    let critic = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
 
     let canon: Vec<String> =
         sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
@@ -145,6 +145,10 @@ pub async fn critique_run(
     });
     let raw = match critic.generate_json(&system, &prompt, preset.max_tokens().max(1500), schema).await {
         Ok(t) => t,
+        // 예산 소진은 모델 장애가 아니다 — 별도 안내로 구분한다 (D-149).
+        Err(e) if crate::ai::is_quota_exceeded(&e) => {
+            return Ok(Redirect::to(&format!("{outline_url}?err=quota")));
+        }
         Err(e) => {
             tracing::warn!("장 비평 호출 실패(project {id}, chapter {}): {e}", form.chapter);
             return Ok(Redirect::to(&format!("{outline_url}?err=gen")));

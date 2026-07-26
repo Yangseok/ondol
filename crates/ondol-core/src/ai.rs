@@ -177,6 +177,142 @@ pub async fn resolve_writer(
     Ok(resolve_preset(pool, app_secret, purpose).await?.map(|p| writer_from_preset(&p, http, timeout)))
 }
 
+// ───────────────────── 사용자 일일 예산 (D-149) ─────────────────────
+
+/// 예산 소진 — 호출부가 429/일시정지로 구분 처리할 수 있게 **타입으로** 구분한다
+/// (문자열 매칭은 메시지를 고치는 순간 조용히 깨진다).
+#[derive(Debug)]
+pub struct QuotaExceeded {
+    pub limit: u32,
+}
+
+impl std::fmt::Display for QuotaExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AI 일일 호출 한도({}회)를 초과했습니다", self.limit)
+    }
+}
+
+impl std::error::Error for QuotaExceeded {}
+
+/// 이 오류가 예산 소진인가 — 워커·핸들러가 "재시도해도 소용없음"을 판단하는 데 쓴다.
+pub fn is_quota_exceeded(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<QuotaExceeded>().is_some()
+}
+
+/// 오늘 이 사용자의 호출을 1건 차감한다. 한도를 넘으면 `Ok(false)`(차감하지 않음).
+///
+/// 조건부 UPSERT 한 방이라 **동시 호출에도 원자적**이다 — 여러 워커/요청이 같은 사용자를
+/// 동시에 세도 한도를 넘겨 통과시키지 않는다. 하루 경계는 UTC(저장 시각 기준, D-006).
+pub async fn consume_quota(pool: &sqlx::PgPool, user_id: i64, limit: u32) -> anyhow::Result<bool> {
+    if limit == 0 {
+        return Ok(false); // 한도 0 = 사용 금지(인메모리 카운터와 같은 의미)
+    }
+    let row: Option<(i32,)> = sqlx::query_as(
+        "INSERT INTO ai_usage_daily(user_id, day, calls)
+         VALUES($1, (now() AT TIME ZONE 'UTC')::date, 1)
+         ON CONFLICT (user_id, day) DO UPDATE SET calls = ai_usage_daily.calls + 1
+           WHERE ai_usage_daily.calls < $2
+         RETURNING calls",
+    )
+    .bind(user_id)
+    .bind(limit as i64)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// 차감 없이 오늘 사용량 조회 — 화면 표시용.
+pub async fn today_usage(pool: &sqlx::PgPool, user_id: i64) -> anyhow::Result<u32> {
+    let row: Option<(i32,)> = sqlx::query_as(
+        "SELECT calls FROM ai_usage_daily WHERE user_id=$1 AND day=(now() AT TIME ZONE 'UTC')::date",
+    )
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| r.0.max(0) as u32).unwrap_or(0))
+}
+
+/// 호출마다 사용자 예산을 차감하는 [`AiWriter`] 데코레이터 (D-149).
+///
+/// 예산 검사를 핸들러가 아니라 writer 에 붙이는 이유: 한 요청이 LLM 을 **몇 번 부르는지는
+/// 호출부마다 다르다**(스튜디오 한 절 = 최대 4회, `synthesize_long` = N회). 핸들러 앞단에서
+/// 한 번 세면 실제 비용과 카운트가 어긋난다 — 과금 단위인 `generate` 에서 센다.
+pub struct MeteredWriter {
+    inner: Arc<dyn AiWriter>,
+    pool: sqlx::PgPool,
+    user_id: i64,
+    limit: u32,
+}
+
+impl MeteredWriter {
+    async fn charge(&self) -> anyhow::Result<()> {
+        if consume_quota(&self.pool, self.user_id, self.limit).await? {
+            Ok(())
+        } else {
+            Err(QuotaExceeded { limit: self.limit }.into())
+        }
+    }
+}
+
+impl AiWriter for MeteredWriter {
+    fn is_enabled(&self) -> bool {
+        self.inner.is_enabled()
+    }
+
+    fn generate<'a>(&'a self, system: &'a str, user: &'a str, max_tokens: u32) -> AiFuture<'a> {
+        Box::pin(async move {
+            self.charge().await?;
+            self.inner.generate(system, user, max_tokens).await
+        })
+    }
+
+    fn generate_json<'a>(
+        &'a self,
+        system: &'a str,
+        user: &'a str,
+        max_tokens: u32,
+        schema: Value,
+    ) -> AiFuture<'a> {
+        Box::pin(async move {
+            self.charge().await?;
+            self.inner.generate_json(system, user, max_tokens, schema).await
+        })
+    }
+}
+
+/// writer 를 사용자 예산으로 감싼다. `user_id`가 없으면(시스템 작업) 그대로 둔다 (D-149).
+pub fn metered(
+    writer: Arc<dyn AiWriter>,
+    pool: &sqlx::PgPool,
+    user_id: Option<i64>,
+    limit: u32,
+) -> Arc<dyn AiWriter> {
+    match user_id {
+        Some(uid) => Arc::new(MeteredWriter {
+            inner: writer,
+            pool: pool.clone(),
+            user_id: uid,
+            limit,
+        }),
+        None => writer,
+    }
+}
+
+/// [`resolve_writer`] + 사용자 예산 (D-149) — 사람이 유발한 호출은 이 경로를 쓴다.
+pub async fn resolve_writer_metered(
+    pool: &sqlx::PgPool,
+    app_secret: &str,
+    purpose: &str,
+    http: &reqwest::Client,
+    timeout: Duration,
+    user_id: i64,
+    limit: u32,
+) -> anyhow::Result<Option<Arc<dyn AiWriter>>> {
+    Ok(resolve_writer(pool, app_secret, purpose, http, timeout)
+        .await?
+        .map(|w| metered(w, pool, Some(user_id), limit)))
+}
+
 /// 추론형 모델이 본문에 끼워 넣는 `<think>…</think>` 블록을 제거(여러 개·미닫힘 허용).
 fn strip_think_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());

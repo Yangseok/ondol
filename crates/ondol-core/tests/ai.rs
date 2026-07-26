@@ -262,3 +262,62 @@ async fn admin_ai_models_forbidden_for_non_admin() {
     let u = app.register().await; // 일반 회원
     assert_ne!(app.cget(&u.client, "/admin/ai").await.status(), 200, "권한 없으면 진입 불가");
 }
+
+/// AI 일일 예산은 DB 카운터가 정본이다 (D-149).
+///
+/// 인메모리 카운터는 워커 재기동으로 리셋되고 다중 인스턴스에서 각자 세어,
+/// 유료 API 비용 방어가 되지 않았다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_quota_counts_in_db_and_blocks_at_limit() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid = app.user_id(&u.username).await;
+
+    for i in 1..=3 {
+        assert!(
+            ondol_core::ai::consume_quota(&app.pool, uid, 3).await.unwrap(),
+            "{i}번째 호출은 한도 안"
+        );
+    }
+    assert!(
+        !ondol_core::ai::consume_quota(&app.pool, uid, 3).await.unwrap(),
+        "한도 초과 호출은 차단"
+    );
+    assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 3, "차단분은 세지 않는다");
+
+    // 한도 0 = 사용 금지 — 첫 호출부터 막힌다.
+    let v = app.register().await;
+    let vid = app.user_id(&v.username).await;
+    assert!(!ondol_core::ai::consume_quota(&app.pool, vid, 0).await.unwrap());
+    assert_eq!(ondol_core::ai::today_usage(&app.pool, vid).await.unwrap(), 0);
+}
+
+/// 계량 래퍼는 **호출마다** 센다 (D-149) — 한 요청이 LLM 을 여러 번 부르는 경로(스튜디오 집필,
+/// 묶기 2단계 reduce)에서 핸들러 앞단 카운트는 실제 비용과 어긋난다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn metered_writer_charges_per_call_and_reports_quota_error() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid = app.user_id(&u.username).await;
+
+    struct EchoWriter;
+    impl ondol_core::ai::AiWriter for EchoWriter {
+        fn is_enabled(&self) -> bool {
+            true
+        }
+        fn generate<'a>(&'a self, _s: &'a str, user: &'a str, _m: u32) -> ondol_core::ai::AiFuture<'a> {
+            Box::pin(async move { Ok(user.to_string()) })
+        }
+    }
+
+    let w = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, Some(uid), 2);
+    assert_eq!(w.generate("s", "1회", 100).await.unwrap(), "1회");
+    assert_eq!(w.generate("s", "2회", 100).await.unwrap(), "2회");
+    let e = w.generate("s", "3회", 100).await.unwrap_err();
+    assert!(ondol_core::ai::is_quota_exceeded(&e), "예산 소진은 타입으로 구분된다: {e}");
+    assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 2);
+
+    // 계량하지 않는 경로(시스템 작업)는 그대로 통과한다.
+    let sys = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, None, 0);
+    assert_eq!(sys.generate("s", "시스템", 100).await.unwrap(), "시스템");
+}

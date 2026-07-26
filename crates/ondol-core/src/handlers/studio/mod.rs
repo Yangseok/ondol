@@ -41,6 +41,8 @@ pub struct ProjectFull {
     pub created_by: Option<i64>,
     /// AI 집필 언어 (D-094) — 산출물 언어. UI 언어와 독립. ko|en|ja.
     pub writing_lang: String,
+    /// 리더 공개 절 수 (D-149) — None 이면 완성 구간까지 전부 공개.
+    pub published_upto: Option<i64>,
 }
 
 pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
@@ -50,7 +52,8 @@ pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
 pub(super) async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
     Ok(sqlx::query_as::<_, ProjectFull>(
         "SELECT id, title, kind, genre, seed, logline, synopsis, tone, audience, pov,
-                target_chars, status, paused, pause_on_review, created_by, writing_lang
+                target_chars, status, paused, pause_on_review, created_by, writing_lang,
+                published_upto
          FROM book_projects WHERE id = $1",
     )
     .bind(id)
@@ -72,6 +75,23 @@ pub(super) async fn studio_preset_opt(state: &AppState, role: &str) -> Option<cr
         }
     }
     None
+}
+
+/// 프리셋 writer + **사용자 일일 예산** (D-149).
+///
+/// 스튜디오는 한 번의 클릭이 LLM 을 여러 번 부르는 화면이 많아, 예산은 호출 단위로 세는
+/// 데코레이터에 맡긴다. 소진되면 `generate` 가 [`crate::ai::QuotaExceeded`] 로 실패한다.
+pub(super) fn studio_writer(
+    state: &AppState,
+    preset: &crate::ai::Preset,
+    user_id: i64,
+) -> std::sync::Arc<dyn crate::ai::AiWriter> {
+    crate::ai::metered(
+        crate::ai::writer_from_preset(preset, &state.http, state.config.ai_timeout()),
+        &state.pool,
+        Some(user_id),
+        state.config.ai_daily_limit,
+    )
 }
 
 /// POST /studio/{id}/outline/clear — 목차(장·절·본문) 전체 삭제. 프로젝트는 유지(planning으로).
@@ -177,6 +197,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/publish/board", post(publish_board))
         .route("/studio/{id}/publish/serial", post(publish_serial))
         .route("/studio/{id}/publish/wiki", post(publish_wiki))
+        .route("/studio/{id}/publish/reader", post(publish_reader))
         .route("/studio/{id}/export/pdf", get(export_pdf))
         .route("/studio/{id}/export/markdown", get(export_markdown))
         .route("/studio/{id}/export/print", get(export_print))

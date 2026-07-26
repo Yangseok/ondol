@@ -306,6 +306,50 @@ pub async fn publish_board(
     Ok(Redirect::to(&format!("/post/{post_id}/edit")))
 }
 
+#[derive(Deserialize)]
+pub struct ReaderForm {
+    /// 체크되면 리더 공개(status='published'), 없으면 비공개로 되돌린다.
+    #[serde(default)]
+    pub public: Option<String>,
+    /// 공개할 절 수(연재분). 비우면 제한 없음(완성 구간 전체).
+    #[serde(default)]
+    pub upto: String,
+}
+
+/// POST /studio/{id}/publish/reader — 리더(`/books/{id}`) 공개 여부·범위 설정 (D-149).
+///
+/// 발행 버튼(게시판/위키)이 곧 "원고 전부 공개"가 되던 것을 분리한다. 여기서 끄면
+/// 다시 비공개가 되고(예전에는 비공개로 되돌릴 수단이 아예 없었다), 연재분 경계도 정한다.
+pub async fn publish_reader(
+    State(state): State<AppState>,
+    session: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<ReaderForm>,
+) -> Result<Redirect> {
+    let Some(user) = gate(&state, &session).await? else {
+        return Ok(Redirect::to("/"));
+    };
+    let Some(project) = load_project(&state, id).await? else {
+        return Ok(Redirect::to("/studio"));
+    };
+    if !can_access(project.created_by, &user) {
+        return Ok(Redirect::to("/studio"));
+    }
+    let public = form.public.is_some();
+    // 빈 값·0 이하·숫자 아님 = 제한 없음(NULL). 사용자가 실수로 0을 넣어 "표지만 공개"가
+    // 되는 것보다, 명시적으로 비운 것과 같게 다루는 편이 덜 놀랍다.
+    let upto: Option<i64> = form.upto.trim().parse::<i64>().ok().filter(|n| *n > 0);
+    // 공개를 끌 때는 발행 상태만 되돌린다 — 원고(status='drafted')는 그대로 둔다.
+    let new_status = if public { "published" } else { "drafted" };
+    sqlx::query("UPDATE book_projects SET status=$2, published_upto=$3 WHERE id=$1")
+        .bind(id)
+        .bind(new_status)
+        .bind(upto)
+        .execute(&state.pool)
+        .await?;
+    Ok(Redirect::to(&format!("/studio/{id}/publish")))
+}
+
 /// 내보내기 이력(book_exports) 기록 — 실패해도 발행을 막지 않는다(best-effort, 이력일 뿐).
 /// 단 침묵하지 않고 로그로 드러낸다 (D-101 원칙).
 async fn record_export(state: &crate::AppState, project_id: i64, format: &str, r: &str) {

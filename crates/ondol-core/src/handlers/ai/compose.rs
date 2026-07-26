@@ -22,7 +22,9 @@ pub async fn compose_page(State(state): State<AppState>, session: Session) -> Re
     .bind(user.level)
     .fetch_all(&state.pool)
     .await?;
-    let (used, limit) = (state.ai_quota.peek(user.id), state.config.ai_daily_limit);
+    // D-149: 사용량은 DB 카운터가 정본(워커·다중 인스턴스가 함께 세므로 인메모리로는 안 맞는다).
+    let used = crate::ai::today_usage(&state.pool, user.id).await.unwrap_or(0);
+    let limit = state.config.ai_daily_limit;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     // ai_enabled는 page_context에서 공통 주입됨 (D-064)
     ctx.insert("boards", &boards);

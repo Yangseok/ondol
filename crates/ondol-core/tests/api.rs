@@ -626,9 +626,19 @@ async fn reserve_and_books_read_endpoints() {
     .fetch_one(&app.pool)
     .await
     .unwrap();
+    // 완성(drafted)된 절만 공개된다 (D-149) — 상태를 명시한다.
     let node_id: i64 = ondol_core::sqlx::query_scalar(
-        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count)
-         VALUES($1, 1, 0, 'section', '공개절', '공개 본문입니다.', 8) RETURNING id",
+        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count, status)
+         VALUES($1, 1, 0, 'section', '공개절', '공개 본문입니다.', 8, 'drafted') RETURNING id",
+    )
+    .bind(book_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    // 뒤따르는 절은 품질 게이트 탈락(needs_review) — 발행해도 독자에게 나가면 안 된다.
+    let hidden_node: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count, status)
+         VALUES($1, 2, 0, 'section', '검토필요절', '아직 손봐야 하는 원고.', 12, 'needs_review') RETURNING id",
     )
     .bind(book_id)
     .fetch_one(&app.pool)
@@ -714,6 +724,19 @@ async fn reserve_and_books_read_endpoints() {
         j["nodes"].as_array().unwrap().iter().any(|n| n["id"] == node_id && n["has_content"] == true),
         "본문 있는 절이 트리에 표시"
     );
+    // 검토 필요 절은 본문이 있어도 "읽을 수 있음"으로 광고하지 않는다 (D-149).
+    assert!(
+        j["nodes"].as_array().unwrap().iter().any(|n| n["id"] == hidden_node && n["has_content"] == false),
+        "검토 필요 절은 공개 대상이 아니다"
+    );
+    // 본문 직접 요청도 404 — 트리에서 감추고 본문은 내주면 감춘 의미가 없다.
+    let res = c
+        .get(format!("{}/api/v1/books/{book_id}/nodes/{hidden_node}", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404, "검토 필요 절 본문은 404");
     let j: Value = ondol_core::serde_json::from_str(
         &c.get(format!("{}/api/v1/books/{book_id}/nodes/{node_id}", app.base))
             .header("Authorization", &auth)

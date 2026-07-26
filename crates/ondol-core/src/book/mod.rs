@@ -18,9 +18,11 @@ pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
 pub use outline_gen::{extract_json, generate_outline, OutlineGenParams};
+#[allow(deprecated)] // readable_sections 는 폐기 유예 중 (D-149)
 pub use outline_ops::{
-    first_changed_pos, first_changed_section_pos, group_outline, plan_move, readable_sections, reset_plan, GroupedChapter,
-    GroupedVolume, NodeKind, OutlineItem, ResetPlan,
+    first_changed_pos, first_changed_section_pos, group_outline, is_publishable_status, plan_move,
+    readable_for_viewer, readable_sections, reset_plan, GroupedChapter, GroupedVolume, NodeKind,
+    OutlineItem, ReaderSection, ResetPlan,
 };
 pub use prompts::{
     build_critique_prompt, build_plan_prompt, build_postprocess_prompt, build_report_prompt,
@@ -40,6 +42,26 @@ pub struct ProgressEvent {
     pub node_id: i64,
     pub status: String,
     pub char_count: i64,
+}
+
+/// 프로젝트 소유자 앞으로 AI 호출을 계량하는 writer (D-149).
+///
+/// 잡을 처리하는 것은 워커지만 **비용을 유발한 사람은 프로젝트 소유자**다 —
+/// 집필 1회 지시가 절마다 최대 4회 LLM 호출로 퍼지므로, 계량은 호출 단위로 한다.
+/// 소유자가 없는 프로젝트(탈퇴로 `created_by`가 NULL)는 청구 대상이 없어 그대로 둔다.
+pub(crate) async fn owner_metered(
+    state: &AppState,
+    project_id: i64,
+    writer: std::sync::Arc<dyn crate::ai::AiWriter>,
+) -> std::sync::Arc<dyn crate::ai::AiWriter> {
+    let owner: Option<i64> =
+        sqlx::query_scalar("SELECT created_by FROM book_projects WHERE id=$1")
+            .bind(project_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    crate::ai::metered(writer, &state.pool, owner, state.config.ai_daily_limit)
 }
 
 /// 토큰(=대략 글자) 예산 — 모델 컨텍스트 크기에 맞춰 자동 분배(§7).

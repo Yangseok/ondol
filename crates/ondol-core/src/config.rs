@@ -64,7 +64,9 @@ pub struct Config {
     /// 기본 UI 언어 (.env DEFAULT_LANG, **미설정 시 "en"**) — 세션 미선택 방문자가 처음 보는 언어 (D-075/D-095).
     /// 파생 사이트가 국내향이면 `.env`에 `DEFAULT_LANG=ko`로 덮어쓴다. i18n/<lang>.json 카탈로그 존재 언어만 유효.
     pub default_lang: String,
-    /// AI 보조 사용자별 일일 호출 한도 (AI_DAILY_LIMIT, 기본 50) — D-064/D-090.
+    /// 사용자별 **일일 LLM 호출** 한도 (AI_DAILY_LIMIT, 기본 50) — D-064/D-090/D-149.
+    /// 관리자 보조·GEO·저작 스튜디오(집필·퇴고·목차·비평·바이블)에 모두 적용된다.
+    /// 세는 단위는 요청이 아니라 **generate 호출 1회**(`ai_usage_daily`). 0이면 사용 금지.
     pub ai_daily_limit: u32,
     /// AI 요청 타임아웃(초) (AI_TIMEOUT_SECS, 기본 300) — 로컬 LLM의 긴 출력 대비. D-090.
     pub ai_timeout_secs: u64,

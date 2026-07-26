@@ -35,12 +35,18 @@ const MIN_MAX_TOKENS: u32 = 200;
 const MAX_MAX_TOKENS: u32 = 8192;
 
 /// 사용자별 일일 호출 카운터 (인메모리, 단일 서버 전제 — RateLimiter/LoginThrottle와 동류).
-/// `AppState.ai_quota`로 주입된다 (전역 싱글턴 금지 — IoC/DI, D-090). 한도는 `Config.ai_daily_limit`.
+///
+/// **폐기 예정 (D-149)**: 워커는 재기동으로 카운터가 리셋되고 다중 인스턴스는 각자 세므로
+/// 유료 API 비용 방어로는 부족했다. 정본은 `ai_usage_daily` DB 카운터
+/// ([`crate::ai::consume_quota`] / [`crate::ai::metered`])다.
+/// 파생 사이트가 `AppState.ai_quota` 를 참조할 수 있어 한 버전 유지한다 (D-081).
+#[deprecated(since = "0.1.2", note = "crate::ai::consume_quota / crate::ai::metered 사용 (D-149)")]
 pub struct AiQuota {
     /// (오늘 날짜 "YYYY-MM-DD", 사용자별 카운트) — 날짜가 바뀌면 통째로 리셋.
     inner: Mutex<(String, HashMap<i64, u32>)>,
 }
 
+#[allow(deprecated)]
 impl AiQuota {
     pub fn new() -> Self {
         Self { inner: Mutex::new((String::new(), HashMap::new())) }
@@ -81,6 +87,7 @@ impl AiQuota {
     }
 }
 
+#[allow(deprecated)]
 impl Default for AiQuota {
     fn default() -> Self {
         Self::new()
@@ -113,6 +120,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // 폐기 예정 타입의 기존 동작 회귀 테스트 (D-149)
 mod tests {
     use super::AiQuota;
 
