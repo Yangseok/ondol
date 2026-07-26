@@ -120,39 +120,17 @@ async fn seed_member(db: &DatabaseConnection, username: &str, nickname: &str) ->
 /// 헤드리스 프런트용 고정 OAuth 클라이언트를 멱등 시드한다(없을 때만 생성).
 /// client_credentials 로 `board:read` 스코프 토큰을 받아 `/api/v1/*` 를 읽는다.
 async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    let exists = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            format!("SELECT 1 FROM api_clients WHERE client_id = '{DEMO_CLIENT_ID}'"),
-        ))
-        .await?
-        .is_some();
-    if exists {
-        // 기존 데모 DB에도 스코프 변경(D-126: search:read 추가)이 반영되도록 멱등 갱신.
-        db.execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE api_clients SET scopes = $2 WHERE client_id = $1",
-            [DEMO_CLIENT_ID.into(), "board:read search:read".into()],
-        ))
-        .await?;
-        return Ok(());
-    }
-    // secret 은 bcrypt 해시로 저장(코어 pwhash::verify 와 동일 방식).
-    let secret_hash = ondol_core::bcrypt::hash(DEMO_CLIENT_SECRET, ondol_core::bcrypt::DEFAULT_COST)?;
-    db.execute(Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        "INSERT INTO api_clients(client_id, secret_hash, name, description, scopes, write_mode, is_active, verified, is_test)
-         VALUES($1,$2,$3,$4,$5,'user',TRUE,TRUE,TRUE)",
-        [
-            DEMO_CLIENT_ID.into(),
-            secret_hash.into(),
-            "Community Headless Front".into(),
-            "포트폴리오 헤드리스 데모 클라이언트 (D-111)".into(),
-            "board:read search:read".into(),
-        ],
-    ))
-    .await?;
-    Ok(())
+    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
+    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
+    ondol_core::demo::seed_headless_api_client(
+        db,
+        DEMO_CLIENT_ID,
+        DEMO_CLIENT_SECRET,
+        "Community Headless Front",
+        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+        "board:read search:read",
+    )
+    .await
 }
 
 /// 갤러리 그룹 + 게시판 + 데모 글을 한 번만 시드한다.

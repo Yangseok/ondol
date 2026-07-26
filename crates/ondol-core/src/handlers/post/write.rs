@@ -93,6 +93,13 @@ async fn save_attachments(
     // stored_name에 상대경로로 저장되므로 과거 루트/attach/에 저장된 파일도 그대로 호환된다.
     let dir = format!("{board_slug}/attach");
     for (filename, data) in files {
+        // 실행 가능 확장자 거부 (D-142) — `/uploads` 는 확장자로 Content-Type 이 정해지므로
+        // `.html`/`.svg` 등은 **우리 출처에서 실행되는 문서**가 된다(Stored XSS).
+        // 조용히 건너뛰지 않고 남긴다 — 사용자는 첨부가 빠진 이유를 알 수 있어야 한다.
+        if crate::media::is_dangerous_upload_ext(filename) {
+            tracing::warn!(post = post_id, file = %filename, "실행 가능 확장자 첨부 거부");
+            continue;
+        }
         // 서버측 이미지 정규화 백스톱 (D-099): 큰 래스터 이미지는 긴 변 2048px로 축소 + JPEG 재인코딩.
         // 클라이언트(Canvas)가 대개 먼저 줄이지만 JS 미동작·원본 첨부를 위한 안전망. CPU 바운드라 blocking 풀.
         let normalized: Option<Vec<u8>> = if crate::media::is_raster(filename) {

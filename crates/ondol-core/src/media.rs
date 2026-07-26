@@ -105,3 +105,62 @@ mod tests {
         assert!(!is_raster("noext"));
     }
 }
+
+/// 업로드 저장 시 **위험한 확장자**인가 (D-142).
+///
+/// `/uploads` 는 `ServeDir` 로 서빙되고 Content-Type 을 확장자로 정하므로,
+/// `.html`·`.svg` 는 **우리 출처에서 실행되는 문서**가 된다 —
+/// 익명~일반 회원이 첨부만으로 임의 스크립트를 심을 수 있는 Stored XSS 경로다.
+/// 재인코딩 대상(jpg/png/webp, [`is_raster`])이 아닌 파일 중 이 목록에 걸리면 저장을 거부한다.
+///
+/// 화이트리스트가 아니라 **차단 목록**인 이유: 첨부는 임의 파일(zip·hwp·psd…)을 허용하는 기능이라
+/// 화이트리스트로는 정상 사용을 계속 막게 된다. 실행 위험이 있는 유형만 정확히 걷어낸다.
+/// (서빙 측 `Content-Disposition: attachment` 와 **두 겹**으로 방어한다.)
+pub fn is_dangerous_upload_ext(filename: &str) -> bool {
+    let ext = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        // 브라우저가 우리 출처의 문서로 실행하는 것들
+        "html" | "htm" | "xhtml" | "shtml" | "xml" | "svg" | "svgz" | "mhtml" | "mht"
+        // 스크립트·스타일 (직접 실행되진 않아도 다른 페이지에 끌어다 쓸 수 있다)
+        | "js" | "mjs" | "cjs" | "css"
+        // 서버가 실행할 수 있는 것들(파생 배포가 정적 서버를 앞에 두는 경우 대비)
+        | "php" | "phtml" | "php3" | "php4" | "php5" | "phar" | "jsp" | "jspx" | "asp" | "aspx" | "cgi" | "pl"
+        // 브라우저·OS 가 다루는 실행/설정 파일
+        | "swf" | "jar" | "hta" | "htaccess"
+    )
+}
+
+#[cfg(test)]
+mod dangerous_ext_tests {
+    use super::is_dangerous_upload_ext;
+
+    #[test]
+    fn blocks_documents_that_execute_in_our_origin() {
+        for f in ["a.html", "a.HTM", "a.svg", "a.xhtml", "a.js", "a.mjs", "a.css", "a.xml"] {
+            assert!(is_dangerous_upload_ext(f), "{f} 는 거부돼야 한다");
+        }
+    }
+
+    #[test]
+    fn blocks_server_executable_extensions() {
+        for f in ["a.php", "a.phtml", "a.jsp", "a.aspx", "a.cgi", "a.pl", "a.phar"] {
+            assert!(is_dangerous_upload_ext(f), "{f} 는 거부돼야 한다");
+        }
+    }
+
+    #[test]
+    fn allows_ordinary_attachments() {
+        for f in ["a.zip", "a.pdf", "a.hwp", "a.xlsx", "a.png", "a.txt", "a.mp4", "noext"] {
+            assert!(!is_dangerous_upload_ext(f), "{f} 는 허용돼야 한다");
+        }
+    }
+
+    #[test]
+    fn is_case_insensitive_and_uses_last_segment() {
+        assert!(is_dangerous_upload_ext("evil.PhP"));
+        // 이중 확장자는 마지막이 기준 — 서빙 Content-Type 을 정하는 것도 마지막이다
+        assert!(is_dangerous_upload_ext("report.pdf.html"));
+        assert!(!is_dangerous_upload_ext("report.html.pdf"));
+    }
+}

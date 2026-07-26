@@ -378,31 +378,17 @@ async fn seed_listings(db: &DatabaseConnection) -> anyhow::Result<()> {
 }
 
 async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    let exists = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            format!("SELECT 1 FROM api_clients WHERE client_id = '{DEMO_CLIENT_ID}'"),
-        ))
-        .await?
-        .is_some();
-    if exists {
-        return Ok(());
-    }
-    let secret_hash = ondol_core::bcrypt::hash(DEMO_CLIENT_SECRET, ondol_core::bcrypt::DEFAULT_COST)?;
-    db.execute(Statement::from_sql_and_values(
-        DatabaseBackend::Postgres,
-        "INSERT INTO api_clients(client_id, secret_hash, name, description, scopes, write_mode, is_active, verified, is_test)
-         VALUES($1,$2,$3,$4,$5,'user',TRUE,TRUE,TRUE)",
-        [
-            DEMO_CLIENT_ID.into(),
-            secret_hash.into(),
-            "Realestate Headless Front".into(),
-            "포트폴리오 헤드리스 데모 클라이언트 (D-111)".into(),
-            "board:read".into(),
-        ],
-    ))
-    .await?;
-    Ok(())
+    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
+    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
+    ondol_core::demo::seed_headless_api_client(
+        db,
+        DEMO_CLIENT_ID,
+        DEMO_CLIENT_SECRET,
+        "Realestate Headless Front",
+        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+        "board:read",
+    )
+    .await
 }
 
 #[ondol_core::tokio::main]

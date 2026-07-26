@@ -26,6 +26,7 @@ pub mod ai;
 pub mod config;
 pub mod crypto;
 pub mod db;
+pub mod demo;
 pub mod domain;
 pub mod entities;
 pub mod error;
@@ -603,9 +604,16 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로 돌려준다(본문 URL 미수정·엑박 방지, D-069).
         // fallback(not_found_service 아님)을 써야 플레이스홀더의 200을 보존한다
         // (not_found_service는 응답 코드를 404로 덮어씀 — 그러면 이미지가 안 뜬다).
+        // 업로드 파일 서빙에 `Content-Disposition` 을 붙인다 (D-142) — Stored XSS 2차 방어.
+        // 업로드 시 실행 가능 확장자를 거부하지만(`media::is_dangerous_upload_ext`), 그 목록을
+        // 우회하는 유형이 나와도 **브라우저가 문서로 렌더하지 않도록** 다운로드로 강제한다.
+        // 인라인 표시가 필요한 이미지/동영상만 예외로 둔다(본문 삽입·썸네일이 깨지면 안 된다).
         .nest_service(
             "/uploads",
-            ServeDir::new(&state.config.upload_dir).fallback(any(uploads_placeholder)),
+            axum::routing::any_service(
+                ServeDir::new(&state.config.upload_dir).fallback(any(uploads_placeholder)),
+            )
+            .layer(axum::middleware::from_fn(uploads_disposition)),
         )
         // 테마/스킨 패키지 자산 (D-066): /themes/<id>/assets/*, /skins/<id>/assets/*
         .nest_service("/themes", ServeDir::new(&state.config.themes_dir))
@@ -640,6 +648,34 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .layer(axum::middleware::from_fn_with_state(state.clone(), security::security_headers))
         .with_state(state);
     Ok(app)
+}
+
+/// 업로드 응답에 `Content-Disposition` 을 부여한다 (D-142).
+///
+/// 인라인이어야 하는 미디어(이미지·동영상·오디오)만 `inline`, 나머지는 **`attachment`** —
+/// 브라우저가 우리 출처의 문서로 렌더하지 못하게 한다. 업로드 차단(1차)과 두 겹이다.
+async fn uploads_disposition(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path().to_ascii_lowercase();
+    let inline = [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif", ".ico",
+        ".mp4", ".webm", ".ogg", ".mp3", ".wav", ".m4a", ".pdf",
+    ]
+    .iter()
+    .any(|ext| path.ends_with(ext));
+    let mut res = next.run(request).await;
+    // 이미 지정한 응답(플레이스홀더 등)은 존중한다
+    if !res.headers().contains_key(axum::http::header::CONTENT_DISPOSITION) {
+        let v = if inline {
+            axum::http::HeaderValue::from_static("inline")
+        } else {
+            axum::http::HeaderValue::from_static("attachment")
+        };
+        res.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, v);
+    }
+    res
 }
 
 /// `/uploads`의 ServeDir가 파일을 못 찾았을 때의 폴백 (D-069).

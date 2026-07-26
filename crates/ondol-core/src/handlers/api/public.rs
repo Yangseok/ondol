@@ -250,7 +250,12 @@ pub async fn post(
     #[derive(Serialize, sqlx::FromRow)]
     struct Comment { id: i64, author: String, content: String, created_at: DateTime<Utc> }
     let comments = sqlx::query_as::<_, Comment>(
-        "SELECT c.id, COALESCE(u.nickname, 'Guest') AS author, c.content, c.created_at
+        // 비밀댓글은 내용을 내리지 않는다 (D-142) — 웹 화면은 작성자·관리자에게만 보여주는데
+        // 공개 API 만 **마스킹 없이 반환**하고 있었다. 앱 토큰은 비로그인 주체(PUBLIC_LEVEL)이므로
+        // 열람 자격이 성립할 수 없어, 존재만 알리고 내용은 비운다(글 목록의 비밀글 제외와 같은 정책).
+        "SELECT c.id, COALESCE(u.nickname, 'Guest') AS author,
+                CASE WHEN c.is_secret THEN '' ELSE c.content END AS content,
+                c.created_at
          FROM comments c LEFT JOIN users u ON u.id=c.user_id WHERE c.post_id=$1 ORDER BY c.id",
     )
     .bind(id)

@@ -133,3 +133,76 @@ async fn non_admin_cannot_open_uploads_manager() {
     // 권한 없으면 홈으로 리다이렉트(303) — 200 관리 화면이 아님
     assert_ne!(res.status(), 200, "비관리자는 업로드 관리 화면 접근 불가");
 }
+
+// ── D-142 회귀: 첨부 Stored XSS 차단 ─────────────────────────────────────────
+// `/uploads` 는 ServeDir 로 서빙되고 Content-Type 을 확장자로 정하므로, `.html`/`.svg` 가
+// 저장되면 **우리 출처에서 실행되는 문서**가 된다. 익명~일반 회원이 첨부만으로 도달 가능한
+// 임의 스크립트 실행 경로였다(1차 보안 점검 H-1). 업로드 차단 + 서빙 헤더 두 겹으로 막는다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn executable_attachment_is_rejected_at_upload() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let csrf = app.csrf(&u.client, "/board/free/write").await;
+    let form = reqwest::multipart::Form::new()
+        .text("title", format!("XSS첨부{}", uniq()))
+        .text("content", "본문")
+        .text("category", "")
+        .part(
+            "files",
+            reqwest::multipart::Part::bytes(b"<script>alert(1)</script>".to_vec())
+                .file_name("evil.html")
+                .mime_str("text/html")
+                .unwrap(),
+        )
+        .part(
+            "files",
+            reqwest::multipart::Part::bytes(b"<svg onload=alert(1)>".to_vec())
+                .file_name("evil.svg")
+                .mime_str("image/svg+xml")
+                .unwrap(),
+        )
+        .part(
+            "files",
+            reqwest::multipart::Part::bytes(b"ok".to_vec())
+                .file_name("fine.txt")
+                .mime_str("text/plain")
+                .unwrap(),
+        );
+    let res = u
+        .client
+        .post(format!("{}/board/free/write?csrf_token={csrf}", app.base))
+        .multipart(form)
+        .send()
+        .await
+        .expect("글쓰기");
+    assert_eq!(res.status(), 303);
+    let pid: i64 = location(&res).trim_start_matches("/post/").parse().unwrap();
+
+    let names: Vec<String> =
+        ondol_core::sqlx::query_scalar("SELECT filename FROM attachments WHERE post_id = $1")
+            .bind(pid)
+            .fetch_all(&app.pool)
+            .await
+            .unwrap();
+    assert!(!names.iter().any(|n| n.ends_with(".html")), "html 첨부가 저장되면 안 된다: {names:?}");
+    assert!(!names.iter().any(|n| n.ends_with(".svg")), "svg 첨부가 저장되면 안 된다: {names:?}");
+    assert!(names.iter().any(|n| n.ends_with(".txt")), "정상 첨부는 저장돼야 한다: {names:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uploads_are_served_as_attachment_except_media() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let (_pid, _aid, stored) = post_with_attachment(&app, &u, "free").await;
+
+    // 일반 파일(.txt) → 다운로드로 강제되어 브라우저가 문서로 렌더하지 않는다
+    let res = app.cget(&u.client, &format!("/uploads/{stored}")).await;
+    assert_eq!(res.status(), 200);
+    let cd = res
+        .headers()
+        .get("content-disposition")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert_eq!(cd, "attachment", "일반 업로드는 attachment 여야 한다");
+}

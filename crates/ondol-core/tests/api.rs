@@ -908,3 +908,55 @@ async fn openapi_and_html_docs_cover_every_v1_route() {
         missing_in_html
     );
 }
+
+/// D-142 회귀: 공개 API 가 비밀댓글 **내용**을 반환하면 안 된다.
+///
+/// 웹 화면은 작성자·관리자에게만 내용을 보여주는데 공개 API 만 마스킹 없이 반환하고 있었다.
+/// 앱 토큰은 비로그인 주체(PUBLIC_LEVEL)라 열람 자격이 성립할 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn api_post_detail_masks_secret_comment_content() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let aid = app.user_id(&admin.username).await;
+    let slug = app.create_board_levels(1, 1, 1).await;
+    let (board_id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM boards WHERE slug=$1")
+        .bind(&slug)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let (post_id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO posts(board_id, user_id, title, content) VALUES($1,$2,'공개글','본문') RETURNING id",
+    )
+    .bind(board_id)
+    .bind(aid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO comments(post_id, user_id, content, is_secret) VALUES($1,$2,'비밀내용XYZ',true)",
+    )
+    .bind(post_id)
+    .bind(aid)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("INSERT INTO comments(post_id, user_id, content) VALUES($1,$2,'공개댓글')")
+        .bind(post_id)
+        .bind(aid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let tok = make_token(&app, None, "board:read").await;
+    let body = new_client()
+        .get(format!("{}/api/v1/posts/{post_id}", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!body.contains("비밀내용XYZ"), "비밀댓글 내용이 노출되면 안 된다: {body}");
+    assert!(body.contains("공개댓글"), "공개 댓글은 그대로 보여야 한다");
+}

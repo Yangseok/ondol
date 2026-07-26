@@ -61,6 +61,13 @@ pub async fn editor_image(
         return Ok(json_error(StatusCode::PAYLOAD_TOO_LARGE, &crate::i18n::translate(&ui, "upload.err.too_large")));
     }
 
+    // 실행 가능 확장자 거부 (D-142) — 에디터 업로드는 본문에 URL 로 박히므로,
+    // `.svg`/`.html` 이 통과하면 그 글을 보는 모든 사람에게 스크립트가 실행된다.
+    if crate::media::is_dangerous_upload_ext(&filename) {
+        tracing::warn!(file = %filename, "실행 가능 확장자 에디터 업로드 거부");
+        return Ok(json_error(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "upload.err.bad_type")));
+    }
+
     // 게시판 slug가 유효하면 uploads/<slug>/editor/, 아니면(위키 등) uploads/editor/ (D-065).
     // DB에 존재하는 slug만 폴더로 사용 → 경로 조작 방지(slug는 [a-z0-9-_]·불변).
     let board = q.board.trim();
