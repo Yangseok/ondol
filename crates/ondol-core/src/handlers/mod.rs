@@ -342,6 +342,9 @@ pub async fn page_context(
     // 현재 UI 언어 (D-075/D-093) — 템플릿에서 {{ t(key=..., lang=lang) }} 로 번역 조회.
     // 세션 선택(GET /lang/{code}) > 사이트 기본 언어. langs는 헤더 전환기 렌더용.
     ctx.insert("lang", &ui_lang(state, session).await);
+    // 표시 시간대 (D-146) — 템플릿의 `date(timezone=tz)` 가 쓴다. 예전에는 55곳에
+    // "Asia/Seoul" 이 리터럴로 박혀 있어 다른 시간대의 파생 사이트가 손댈 수 없었다.
+    ctx.insert("tz", &state.config.site_timezone);
     ctx.insert("langs", &crate::i18n::available());
 
     let (unread, unread_msg) = match user {
@@ -472,6 +475,7 @@ fn error_page_html(state: &AppState, code: StatusCode, message: &str) -> Respons
     let mut ctx = Context::new();
     ctx.insert("code", &code.as_u16());
     ctx.insert("lang", &state.config.default_lang); // 자기완결 — 사이트 기본 언어로 t() 렌더 (D-093)
+    ctx.insert("tz", &state.config.site_timezone);
     ctx.insert("title", &title);
     ctx.insert("message", msg);
     match state.tera.load().render("error.html", &ctx) {

@@ -11,8 +11,8 @@
     <form method="post" action="/admin/members/{{ member.id }}" class="form">
       {% include "partials/csrf.html" %}
       <label>{{ t(key="auth.username", lang=lang) }} <input type="text" value="{{ member.username }}" disabled></label>
-      <label>{{ t(key="adm.joined_at", lang=lang) }} <input type="text" value="{{ member.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}" disabled></label>
-      <label>{{ t(key="adm.last_login", lang=lang) }} <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}{{ t(key="adm.no_record", lang=lang) }}{% endif %}" disabled></label>
+      <label>{{ t(key="adm.joined_at", lang=lang) }} <input type="text" value="{{ member.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}" disabled></label>
+      <label>{{ t(key="adm.last_login", lang=lang) }} <input type="text" value="{% if member.last_login_at %}{{ member.last_login_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% if member.last_login_ip %} ({{ member.last_login_ip }}){% endif %}{% else %}{{ t(key="adm.no_record", lang=lang) }}{% endif %}" disabled></label>
       <label>{{ t(key="auth.nickname", lang=lang) }} <input type="text" name="nickname" required value="{{ member.nickname }}"></label>
       <label>{{ t(key="common.email", lang=lang) }} <input type="email" name="email" value="{{ member.email }}"></label>
       <p class="desc">{{ t(key="adm.perm_note", lang=lang) }}</p>
@@ -81,7 +81,7 @@
         <tr>
           <td>{{ h.note }} <span class="date">({{ h.group_name }})</span></td>
           <td>{% if h.kind == "auto" %}{{ t(key="adm.kind_auto", lang=lang) }}{% elif h.kind == "manual" %}{{ t(key="adm.kind_manual", lang=lang) }}{% else %}{{ t(key="adm.kind_demote", lang=lang) }}{% endif %}</td>
-          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -130,7 +130,7 @@
         <tr>
           <td>{{ humanize(raw=h.reason, lang=lang) }}</td>
           <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
-          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>
         {% endfor %}
       </tbody>

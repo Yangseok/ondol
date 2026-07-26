@@ -86,6 +86,8 @@ mod tests {
             metrics_enabled: false,
             template_dir: String::new(),
             site_template_dir: None,
+            site_i18n_dir: None,
+            site_timezone: "Asia/Seoul".into(),
             static_dir: String::new(),
             themes_dir: String::new(),
             skins_dir: String::new(),

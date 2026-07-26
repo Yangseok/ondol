@@ -24,13 +24,13 @@
     {% for b in bookings %}
     <tr>
       <td><code>{{ b.booking_no }}</code></td>
-      <td>{{ b.title }}{% if b.starts_at %} <span class="muted">({{ b.starts_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}</td>
+      <td>{{ b.title }}{% if b.starts_at %} <span class="muted">({{ b.starts_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }})</span>{% endif %}</td>
       <td>{% if b.seat_no %}{{ b.seat_no }}{% elif b.check_in %}{{ b.check_in }} ~ {{ b.check_out }}{% else %}{{ b.qty }}{{ t(key="rsv.qty_suffix", lang=lang) }}{% endif %}</td>
       <td>
         {% if b.status == "confirmed" %}<span class="badge">{{ t(key="rsv.status_confirmed", lang=lang) }}</span>
         {% else %}<span class="badge" style="opacity:.6">{{ t(key="rsv.status_canceled", lang=lang) }}</span>{% endif %}
       </td>
-      <td class="date">{{ b.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ b.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>
         {% if b.status == "confirmed" %}
         <form method="post" action="/reserve/booking/{{ b.id }}/cancel" style="display:inline"

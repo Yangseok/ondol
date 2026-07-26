@@ -18,7 +18,7 @@
         {{ p.title }}
         {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
       </div>
-      <div class="gallery-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
+      <div class="gallery-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
     </div>
   </a>
   {% endfor %}

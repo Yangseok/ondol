@@ -63,7 +63,7 @@
   {% for r in revs %}
   <div class="np-rev">
     <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% elif r.source == "ai_review" %}{{ t(key="st.src_review", lang=lang) }}{% else %}AI{% endif %}</span>
-    <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }} · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
+    <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }} · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span></span>
     <button type="button" class="btn btn-sm rev-view" data-rev="{{ r.id }}">{{ t(key="st.js.view", lang=lang) }}</button>
     {% if not loop.first %}
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="np-form"

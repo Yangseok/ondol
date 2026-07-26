@@ -16,7 +16,7 @@
       <td>{{ s.board_name }}</td>
       <td><a href="/post/{{ s.post_id }}">{{ s.title }}</a></td>
       <td>{{ s.nickname }}</td>
-      <td class="date">{{ s.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ s.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
     </tr>
     {% endfor %}
   </tbody>

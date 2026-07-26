@@ -21,7 +21,7 @@
           <a href="/post/{{ p.id }}">{% if p.category %}<span class="cat-badge">{{ p.category }}</span>{% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</a>
         </h2>
         {% if p.summary %}<p class="blog-excerpt">{{ p.summary }}</p>{% endif %}
-        <div class="blog-card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</div>
+        <div class="blog-card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</div>
       </div>
     </article>
     {% endfor %}

@@ -21,7 +21,7 @@
   <div class="role-head">
     <code>{{ h.url }}</code>
     {% if not h.is_active %}<span class="badge" style="background:var(--c-danger)">{{ t(key="dev.stopped", lang=lang) }}</span>{% endif %}
-    <span class="date">{{ h.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+    <span class="date">{{ h.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
   </div>
   <p>{% for e in h.events | split(pat=" ") %}<span class="badge">{{ e }}</span> {% endfor %}</p>
   <form method="post" action="/developer/webhooks/{{ h.id }}/delete" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_webhook_delete", lang=lang) }}');">

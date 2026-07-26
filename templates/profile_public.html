@@ -15,7 +15,7 @@
       <p class="muted">
         <span class="level-badge">{{ level_label }}</span>
         · {{ t(key="profile_public.joined", lang=lang) }}
-        {{ profile.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}
+        {{ profile.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}
         · {{ t(key="profile_public.posts", lang=lang) }} {{ post_count }}
       </p>
     </div>
@@ -34,7 +34,7 @@
         {% if p.comment_count > 0 %}<span class="pp-comments">[{{ p.comment_count }}]</span>{% endif %}
       </a>
       <span class="pp-meta muted">
-        {{ p.board_name }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}
+        {{ p.board_name }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}
         {% if p.likes > 0 %} · ♥ {{ p.likes }}{% endif %}
       </span>
     </li>

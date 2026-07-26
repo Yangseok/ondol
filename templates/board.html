@@ -19,7 +19,7 @@
         {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
       </td>
       <td>{% if p.user_id %}<a href="/user/{{ p.user_id }}" class="author-link">{{ p.nickname }}</a>{% else %}{{ p.nickname }}{% endif %}</td>
-      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td class="num">{{ p.hit }}</td>
     </tr>
     {% endfor %}
@@ -38,7 +38,7 @@
         {% if p.thumb %}<span class="has-file">📎</span>{% endif %}
       </td>
       <td>{% if p.user_id %}<a href="/user/{{ p.user_id }}" class="author-link">{{ p.nickname }}</a>{% else %}{{ p.nickname }}{% endif %}</td>
-      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td class="num">{{ p.hit }}</td>
     </tr>
     {% endfor %}

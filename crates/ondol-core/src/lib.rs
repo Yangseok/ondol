@@ -8,6 +8,8 @@ pub use anyhow;
 pub use axum;
 pub use bcrypt;
 pub use chrono;
+// 사이트 시간대 계산용 (D-146) — 파생 사이트가 코어와 같은 버전을 쓰도록 재노출.
+pub use chrono_tz;
 pub use sea_orm;
 pub use serde;
 pub use serde_json;
@@ -393,6 +395,11 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // 메트릭 recorder 전역 설치 (D-123) — request_timing이 기록, /metrics가 렌더(옵트인).
     observability::init();
     let config = config::Config::from_env();
+
+    // 사이트 i18n 오버레이 적재 (D-146) — 컴포지션 루트에서 1회. 번역 조회보다 먼저 와야 한다.
+    if let Some(dir) = config.site_i18n_dir.as_deref() {
+        i18n::load_site_overlay(dir);
+    }
 
     // 프로덕션 하드닝: APP_SECRET 미설정 경고. 비어 있으면 민감정보(AI 키·PG 키) 암호화가
     // 빈 키에서 파생돼 사실상 무방비다. HTTPS(SESSION_SECURE=1) 환경이면 더 강하게 경고.

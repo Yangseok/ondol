@@ -161,6 +161,8 @@ impl TestApp {
             metrics_enabled: false,
             template_dir: format!("{root}/templates"),
             site_template_dir: None,
+            site_i18n_dir: None,
+            site_timezone: "Asia/Seoul".into(),
             static_dir: format!("{root}/static"),
             themes_dir: format!("{root}/themes"),
             skins_dir: format!("{root}/skins"),

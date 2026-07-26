@@ -22,7 +22,7 @@
     <input type="checkbox" name="ids" value="{{ i.id }}" form="inquiry-bulk-del" onclick="event.stopPropagation()" aria-label="{{ t(key="common.select", lang=lang) }}">
     <strong>{{ i.title }}</strong>
     — {{ i.nickname }}({{ i.username }})
-    <span class="date">{{ i.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+    <span class="date">{{ i.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
     {% if i.answer %}<span class="badge">{{ t(key="inquiry.answered", lang=lang) }}</span>{% else %}<span class="cat-badge">{{ t(key="inquiry.pending", lang=lang) }}</span>{% endif %}
   </summary>
   <div class="comment-content" style="padding:10px 4px">{{ i.content }}</div>

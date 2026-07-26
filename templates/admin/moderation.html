@@ -21,7 +21,7 @@
     {% endif %}
     {% for e in events %}
     <tr {% if e.review != "pending" %}style="opacity:.55"{% endif %}>
-      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>
         {% if e.target_kind == "post" %}
         <a href="/post/{{ e.target_id }}">{{ t(key="adm.type_post", lang=lang) }} #{{ e.target_id }}</a>

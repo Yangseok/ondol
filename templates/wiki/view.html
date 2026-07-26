@@ -23,7 +23,7 @@
 
 {% if exists %}
 <article class="wiki-content post-content">{{ content_html | safe }}</article>
-<div class="wiki-meta">{{ t(key="wiki.last_edited", lang=lang) }}: {{ page.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</div>
+<div class="wiki-meta">{{ t(key="wiki.last_edited", lang=lang) }}: {{ page.updated_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</div>
 {% if backlinks | length > 0 %}
 <section class="wiki-backlinks">
   <h3>{{ t(key="wiki.backlinks", lang=lang) }}</h3>

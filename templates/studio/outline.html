@@ -225,7 +225,7 @@
         {% if ck in critiques %}{% set crit = critiques[ck] %}
         <details style="margin-top:6px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;padding:8px 10px" open>
           <summary style="cursor:pointer;font-size:13px"><b>🧐 {{ t(key="st.critique_heading", lang=lang) }}</b>
-            <span class="desc" style="font-size:12px">{{ crit.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></summary>
+            <span class="desc" style="font-size:12px">{{ crit.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span></summary>
           {% if crit.overall %}
           <p style="font-size:13px;margin:8px 0 4px"><b>{{ t(key="st.critique_overall", lang=lang) }}</b> — {{ crit.overall }}</p>
           {% endif %}

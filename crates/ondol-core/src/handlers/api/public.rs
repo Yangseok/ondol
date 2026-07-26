@@ -1119,7 +1119,7 @@ pub async fn reserve_days(
     else {
         return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Event not found."));
     };
-    let from = q.from.unwrap_or_else(crate::application::reserve_booking::today_kst);
+    let from = q.from.unwrap_or_else(|| crate::application::reserve_booking::today_in(state.config.timezone()));
     let to = q.to.unwrap_or(from + chrono::Duration::days(60));
     if to < from || (to - from).num_days() > 92 {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Range must be within 92 days."));

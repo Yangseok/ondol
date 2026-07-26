@@ -19,7 +19,7 @@
   <div class="message-item {% if box_type == 'inbox' and not m.is_read %}unread{% endif %}">
     <div class="message-meta">
       <span class="strong">{% if box_type == 'inbox' %}{{ t(key="msg.from", lang=lang) | replace(from="{nick}", to=m.other_nickname) }}{% else %}{{ t(key="msg.to", lang=lang) | replace(from="{nick}", to=m.other_nickname) }}{% endif %}</span>
-      <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+      <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
       {% if box_type == 'inbox' and not m.is_read %}
       <form method="post" action="/messages/{{ m.id }}/read" class="inline">
         {% include "partials/csrf.html" %}

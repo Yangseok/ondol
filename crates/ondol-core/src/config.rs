@@ -43,6 +43,12 @@ pub struct Config {
     pub template_dir: String,
     /// 사이트 템플릿 오버레이 디렉터리 (D-031) — 설정 시 같은 이름의 코어 템플릿을 덮어쓴다
     pub site_template_dir: Option<String>,
+    /// 파생 사이트 i18n 오버레이 디렉터리 (D-146) — `<lang>.json` 이 코어 카탈로그를 키 단위로 덮어쓴다.
+    /// 미설정이면 코어 문자열만 쓴다.
+    pub site_i18n_dir: Option<String>,
+    /// 사이트 시간대 (D-146) — IANA 이름. 표시(템플릿 `date` 필터)와 **업무일 계산**(예약 등)에 함께 쓴다.
+    /// 기본 `Asia/Seoul`(기존 동작 보존). 잘못된 이름이면 기동 시 경고하고 기본으로 폴백한다.
+    pub site_timezone: String,
     /// 정적 파일 디렉터리 (기본 "static")
     pub static_dir: String,
     /// 테마 패키지 디렉터리 (D-066, 기본 "themes") — `<themes_dir>/<id>/templates|assets`
@@ -121,6 +127,10 @@ impl Config {
             site_template_dir: std::env::var("SITE_TEMPLATE_DIR")
                 .ok()
                 .filter(|s| !s.trim().is_empty()),
+            site_i18n_dir: std::env::var("SITE_I18N_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty()),
+            site_timezone: env_or("SITE_TIMEZONE", "Asia/Seoul"),
             static_dir: env_or("STATIC_DIR", "static"),
             themes_dir: env_or("THEMES_DIR", "themes"),
             skins_dir: env_or("SKINS_DIR", "skins"),
@@ -178,5 +188,44 @@ impl Config {
     /// Turnstile 사용 가능 여부 — 사이트 키·시크릿이 둘 다 설정돼야 한다 (D-091).
     pub fn turnstile_enabled(&self) -> bool {
         !self.turnstile_site_key.is_empty() && !self.turnstile_secret_key.is_empty()
+    }
+}
+
+impl Config {
+    /// 설정된 시간대를 파싱한다 (D-146). 잘못된 이름이면 경고 후 `Asia/Seoul` 로 폴백한다 —
+    /// 시간대는 예약 업무일 계산에 쓰이므로 조용히 UTC 로 떨어지면 하루가 밀린다.
+    pub fn timezone(&self) -> chrono_tz::Tz {
+        self.site_timezone.parse::<chrono_tz::Tz>().unwrap_or_else(|_| {
+            tracing::warn!(
+                tz = %self.site_timezone,
+                "SITE_TIMEZONE 을 해석할 수 없어 Asia/Seoul 로 폴백합니다"
+            );
+            chrono_tz::Asia::Seoul
+        })
+    }
+}
+
+#[cfg(test)]
+mod tz_tests {
+    use super::*;
+
+    fn cfg(tz: &str) -> Config {
+        let mut c = Config::from_env();
+        c.site_timezone = tz.to_string();
+        c
+    }
+
+    #[test]
+    fn parses_iana_names() {
+        assert_eq!(cfg("Asia/Seoul").timezone(), chrono_tz::Asia::Seoul);
+        assert_eq!(cfg("America/New_York").timezone(), chrono_tz::America::New_York);
+        assert_eq!(cfg("UTC").timezone(), chrono_tz::UTC);
+    }
+
+    #[test]
+    fn falls_back_to_seoul_on_garbage() {
+        // 조용히 UTC 로 떨어지면 예약 업무일이 하루 밀린다 — 기존 동작(KST)으로 폴백한다.
+        assert_eq!(cfg("Not/AZone").timezone(), chrono_tz::Asia::Seoul);
+        assert_eq!(cfg("").timezone(), chrono_tz::Asia::Seoul);
     }
 }

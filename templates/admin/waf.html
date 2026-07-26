@@ -37,7 +37,7 @@
     {% for e in events %}
     <tr>
       <td>{{ e.id }}</td>
-      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M:%S", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ e.created_at | date(format="%Y-%m-%d %H:%M:%S", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>{{ e.ip }}</td>
       <td><span class="badge">{{ e.rule }}</span></td>
       <td>{{ e.path }}</td>

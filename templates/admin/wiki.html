@@ -15,7 +15,7 @@
       <td><a href="/wiki/{{ r.title }}">{{ r.title }}</a></td>
       <td>{{ r.editor_name }}</td>
       <td>{{ r.comment }}</td>
-      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td class="actions">
         <a href="/wiki/{{ r.title }}/rev/{{ r.id }}" class="btn btn-sm">{{ t(key="adm.preview", lang=lang) }}</a>
         <form method="post" action="/admin/wiki/rev/{{ r.id }}/approve" class="inline">

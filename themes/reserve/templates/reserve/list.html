@@ -38,7 +38,7 @@
     <div class="p-4">
       <div class="text-[17px] font-extrabold tracking-tight text-ink">{{ s.title }}</div>
       <div class="mt-0.5 text-[13px] text-muted">
-        {% if s.starts_at %}{{ s.starts_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}
+        {% if s.starts_at %}{{ s.starts_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
         {% if s.venue %} · {{ s.venue }}{% endif %}
       </div>
       <div class="mt-2.5 flex items-center gap-2 text-[13px]">
@@ -48,7 +48,7 @@
           <span class="text-muted">{{ t(key="rsv.remaining_label", lang=lang) }} {{ s.remaining }}/{{ s.total }}</span>
         {% elif s.state == "upcoming" %}
           <span class="badge">{{ t(key="rsv.badge_upcoming", lang=lang) }}</span>
-          <span class="text-muted">{{ s.open_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+          <span class="text-muted">{{ s.open_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
         {% elif s.state == "soldout" %}
           <span class="badge">{{ t(key="rsv.badge_soldout", lang=lang) }}</span>
         {% else %}

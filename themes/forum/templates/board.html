@@ -39,7 +39,7 @@
           {% if p.category and p.category != '해결됨' %}<span class="fcat">{{ p.category }}</span>{% endif %}
           <span class="fauthor">{{ p.nickname }}</span>
           <span class="fdot">·</span>
-          <span class="fdate">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+          <span class="fdate">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
           {% if p.comment_count > 0 %}<span class="fdot">·</span><span class="fcmt">💬 {{ p.comment_count }}</span>{% endif %}
         </div>
       </div>

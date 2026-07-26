@@ -25,7 +25,7 @@
     <table class="list-table">
       <tbody>
         <tr><th>{{ t(key="shop.order_no", lang=lang) }}</th><td>{{ order.order_no }}</td></tr>
-        <tr><th>{{ t(key="shop.order_date", lang=lang) }}</th><td>{{ order.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td></tr>
+        <tr><th>{{ t(key="shop.order_date", lang=lang) }}</th><td>{{ order.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td></tr>
         <tr><th>{{ t(key="shop.status", lang=lang) }}</th><td><strong>{{ order_status_label }}</strong></td></tr>
         <tr><th>{{ t(key="shop.product_total", lang=lang) }}</th><td>{{ order.total - order.ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}</td></tr>
         <tr><th>{{ t(key="shop.ship_fee", lang=lang) }}</th><td>{% if order.ship_fee > 0 %}{{ order.ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</td></tr>

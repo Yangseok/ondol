@@ -37,7 +37,7 @@
       </div>
       <div class="upl-body">
         <span class="fn">{{ a.filename }}</span>
-        <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+        <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
         <span class="meta">
           {% if a.post_title %}{{ t(key="adm.post_label", lang=lang) }}: <a href="/post/{{ a.post_id }}" target="_blank">{{ a.post_title }}</a>{% else %}{{ t(key="adm.post_label", lang=lang) }} #{{ a.post_id }}{% endif %}
         </span>
@@ -66,7 +66,7 @@
     <div class="upl-card">
       <div class="upl-thumb"><a href="/uploads/{{ im.stored_name }}" target="_blank"><img src="/uploads/{{ im.stored_name }}" alt="" loading="lazy"></a></div>
       <div class="upl-body">
-        <span class="meta">{{ im.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}{% if im.uploader %} · {{ im.uploader }}{% endif %}</span>
+        <span class="meta">{{ im.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}{% if im.uploader %} · {{ im.uploader }}{% endif %}</span>
         <span class="meta">
           {% if im.used_post_id %}{{ t(key="adm.in_use", lang=lang) }}: <a href="/post/{{ im.used_post_id }}" target="_blank">{{ im.used_post_title }}</a>
           {% else %}<span class="badge-del">{{ t(key="adm.unused", lang=lang) }}</span>{% endif %}

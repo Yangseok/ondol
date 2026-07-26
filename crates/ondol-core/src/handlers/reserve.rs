@@ -89,7 +89,7 @@ pub async fn enter(
     }
     if slot.is_stay() {
         // 기간형(숙박, D-113): 체크인/체크아웃 선택 + 이달 점유 달력
-        let today = app::today_kst();
+        let today = app::today_in(state.config.timezone());
         let until = today + chrono::Duration::days(60);
         let days = app::stay_days(&state, slot.id, today, until).await?;
         let (rooms_today, total) = app::availability(&state, &slot).await?;
@@ -404,11 +404,12 @@ pub struct NewSlotForm {
     pub csrf_token: Option<String>,
 }
 
-/// `datetime-local` 값("2026-07-25T20:00")을 KST로 해석해 UTC로 저장한다 (D-006).
-fn parse_kst(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+/// `datetime-local` 값("2026-07-25T20:00")을 **사이트 시간대**로 해석해 UTC로 저장한다 (D-006/D-146).
+/// 관리자가 입력하는 값은 화면에 보이는 시간대 기준이므로, 저장 해석도 같은 시간대여야 한다.
+fn parse_local(s: &str, tz: chrono_tz::Tz) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::TimeZone;
     let naive = chrono::NaiveDateTime::parse_from_str(s.trim(), "%Y-%m-%dT%H:%M").ok()?;
-    let kst = chrono::FixedOffset::east_opt(9 * 3600)?;
-    Some(naive.and_local_timezone(kst).single()?.with_timezone(&chrono::Utc))
+    Some(tz.from_local_datetime(&naive).single()?.with_timezone(&chrono::Utc))
 }
 
 /// 새 회차 등록 (+ 지정석이면 좌석 일괄 생성).
@@ -418,7 +419,7 @@ pub async fn admin_create(
     axum::Form(f): axum::Form<NewSlotForm>,
 ) -> Result<Redirect> {
     let title = f.title.trim();
-    let Some(open_at) = parse_kst(&f.open_at) else {
+    let Some(open_at) = parse_local(&f.open_at, state.config.timezone()) else {
         return Ok(Redirect::to("/admin/reservations"));
     };
     if title.is_empty() {
@@ -437,9 +438,9 @@ pub async fn admin_create(
     .bind(title)
     .bind(f.description.trim())
     .bind(f.venue.trim())
-    .bind(f.starts_at.as_deref().and_then(parse_kst))
+    .bind(f.starts_at.as_deref().and_then(|v| parse_local(v, state.config.timezone())))
     .bind(open_at)
-    .bind(f.close_at.as_deref().and_then(parse_kst))
+    .bind(f.close_at.as_deref().and_then(|v| parse_local(v, state.config.timezone())))
     .bind(capacity)
     .bind(f.price.max(0))
     .bind(f.queue_enabled.is_some())

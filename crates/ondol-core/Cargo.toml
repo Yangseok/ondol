@@ -18,6 +18,8 @@ tokio = { version = "1", features = ["full"] }
 sea-orm = { version = "1", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-chrono"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "chrono"] }
 chrono = { version = "0.4", features = ["serde"] }
+# 사이트 시간대(SITE_TIMEZONE)로 업무일을 계산한다 (D-146) — Tera date 필터가 이미 쓰는 크레이트.
+chrono-tz = "0.9"
 tera = "1"
 # 무중단 템플릿 핫스왑 (D-066 P2) — Arc<Tera>를 잠금 없이 원자적으로 교체
 arc-swap = "1"

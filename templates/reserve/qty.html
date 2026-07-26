@@ -3,7 +3,7 @@
 {% block content %}
 <h1>{{ slot.title }}</h1>
 <p class="muted">
-  {% if slot.starts_at %}{{ slot.starts_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}
+  {% if slot.starts_at %}{{ slot.starts_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
   {% if slot.venue %} · {{ slot.venue }}{% endif %}
   {% if slot.price > 0 %} · {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
 </p>

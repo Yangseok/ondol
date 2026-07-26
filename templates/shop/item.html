@@ -66,7 +66,7 @@
     <div class="comment-meta">
       <span class="strong">{{ r.nickname }}</span>
       <span>{% for i in range(start=0, end=r.rating) %}★{% endfor %}</span>
-      <span class="date">{{ r.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+      <span class="date">{{ r.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
       {% if user and (user.is_admin or user.id == r.user_id) %}
       <form method="post" action="/shop/review/{{ r.id }}/delete" class="inline" onsubmit="return confirm('{{ t(key="shop.confirm_review_delete", lang=lang) }}');">
         {% include "partials/csrf.html" %}

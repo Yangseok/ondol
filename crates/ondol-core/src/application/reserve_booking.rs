@@ -47,9 +47,13 @@ impl Slot {
 /// 기간형 최대 박수 (D-113) — 파생 사이트가 조정하려면 이 상수를 바꾼다.
 pub const MAX_STAY_NIGHTS: i64 = 30;
 
-/// KST 기준 오늘 날짜 — 체크인 "오늘부터" 판정용 (D-006: 표시 시간대와 일치, 고정 +9h).
-pub fn today_kst() -> chrono::NaiveDate {
-    (Utc::now() + chrono::Duration::hours(9)).date_naive()
+/// 사이트 시간대 기준 오늘 날짜 — 체크인 "오늘부터" 판정용 (D-006 표시 시간대와 일치).
+///
+/// 예전에는 KST(+9h)로 **고정**돼 있어, 다른 시간대의 파생 사이트에서 하루가 밀렸다.
+/// 표시만이 아니라 **업무일 판정**이라 틀리면 예약 가능일이 어긋난다 (D-146).
+/// DST 가 있는 지역도 있으므로 고정 오프셋이 아니라 IANA 시간대로 계산한다.
+pub fn today_in(tz: chrono_tz::Tz) -> chrono::NaiveDate {
+    Utc::now().with_timezone(&tz).date_naive()
 }
 
 /// 목록 표시용 — 잔여/판매 집계를 곁들인 회차.
@@ -140,7 +144,7 @@ pub async fn availability(state: &AppState, slot: &Slot) -> Result<(i64, i64)> {
     // (기간 재고는 날짜마다 다르므로 목록 카드에는 오늘 기준을 보여준다)
     if slot.is_stay() {
         let cap = slot.capacity.unwrap_or(0);
-        let today = today_kst();
+        let today = today_in(state.config.timezone());
         let (occupied,): (i64,) = sqlx::query_as(
             "SELECT COUNT(*) FROM bookings
              WHERE slot_id = $1 AND status = 'confirmed'
@@ -522,7 +526,7 @@ pub async fn book_stay(
     if !slot.is_stay() || slot.status(Utc::now()) != dom::SaleStatus::Open {
         return Ok(Err(dom::StayError::Full)); // 비판매 창구 — 폼에서 진입 불가하나 방어
     }
-    if let Err(e) = dom::validate_stay(check_in, check_out, today_kst(), MAX_STAY_NIGHTS) {
+    if let Err(e) = dom::validate_stay(check_in, check_out, today_in(state.config.timezone()), MAX_STAY_NIGHTS) {
         return Ok(Err(e));
     }
 

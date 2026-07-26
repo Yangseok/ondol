@@ -36,7 +36,7 @@
   <tbody>
     {% for e in entries %}
     <tr>
-      <td>{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td>{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>{{ e.actor_name }}</td>
       <td>{{ t(key="adm.audit_act." ~ e.action, lang=lang) }}</td>
       <td>

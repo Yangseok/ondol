@@ -30,7 +30,7 @@
       </td>
       <td>{{ r.reason }}</td>
       <td>{{ r.reporter }}</td>
-      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>{% if r.resolved %}{% if r.resolution == "spam" %}{{ t(key="adm.resolution_spam", lang=lang) }}{% elif r.resolution == "dismissed" %}{{ t(key="adm.resolution_dismissed", lang=lang) }}{% else %}{{ t(key="adm.resolved", lang=lang) }}{% endif %}{% else %}<span class="badge">{{ t(key="adm.pending_badge", lang=lang) }}</span>{% endif %}</td>
       <td class="actions">
         {% if not r.resolved %}

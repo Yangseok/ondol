@@ -18,7 +18,7 @@
       <td><a href="/wiki/{{ title }}/rev/{{ r.id }}">r{{ r.id }}</a></td>
       <td>{{ r.editor_name }}</td>
       <td>{{ r.comment }}</td>
-      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>
         <a href="/wiki/{{ title }}/rev/{{ r.id }}">{{ t(key="wiki.view", lang=lang) }}</a>
         {% if can_edit and not loop.first %}

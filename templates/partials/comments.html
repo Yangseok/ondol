@@ -7,7 +7,7 @@
     <div class="comment-meta">
       <span class="strong">{% if c.avatar %}<img class="avatar" src="/uploads/{{ c.avatar }}" alt="">{% endif %}{{ c.nickname }}</span>
       {% if c.is_secret %}<span title="{{ t(key="comment.secret_title", lang=lang) }}">🔒</span>{% endif %}
-      <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+      <span class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
       {% if user and (not c.user_id or user.id != c.user_id) %}
       <form method="post" action="/comment/{{ c.id }}/like" class="inline"
             hx-post="/comment/{{ c.id }}/like" hx-target="#comments" hx-select="#comments" hx-swap="outerHTML">

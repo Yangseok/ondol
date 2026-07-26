@@ -61,7 +61,7 @@
       <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)">
         <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% else %}AI{% endif %}</span>
         <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }}<br>
-          <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</span></span>
+          <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span></span>
         {% if not loop.first %}
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" style="display:inline"
               onsubmit="return confirm('{{ t(key="st.confirm_revert", lang=lang) }}');">

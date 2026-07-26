@@ -17,7 +17,7 @@
   {% for n in notifications %}
   <a href="/notifications/{{ n.id }}/go" class="notif-item {% if not n.is_read %}unread{% endif %}">
     <span class="notif-msg">{{ humanize(raw=n.message, lang=lang) }}</span>
-    <span class="date">{{ n.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
+    <span class="date">{{ n.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
   </a>
   {% endfor %}
 </div>

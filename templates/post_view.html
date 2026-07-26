@@ -18,8 +18,8 @@
   </h1>
   <div class="post-meta">
     <span>{% if post.avatar %}<img class="avatar" src="/uploads/{{ post.avatar }}" alt="">{% endif %}{% if post.user_id %}<a href="/user/{{ post.user_id }}" class="author-link">{{ post.nickname }}</a>{% else %}{{ post.nickname }}{% endif %}</span>
-    <span>{{ post.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</span>
-    {% if post.updated_at %}<span>({{ t(key="post.edited_prefix", lang=lang) }}{{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }})</span>{% endif %}
+    <span>{{ post.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
+    {% if post.updated_at %}<span>({{ t(key="post.edited_prefix", lang=lang) }}{{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }})</span>{% endif %}
     <span>{{ t(key="common.hits", lang=lang) }} {{ post.hit }}</span>
   </div>
   {% if post.summary and show_summary %}

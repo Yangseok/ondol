@@ -25,7 +25,7 @@
     <div class="gallery-body">
       <div class="gallery-title">{{ s.title }}</div>
       <div class="gallery-meta">
-        {% if s.starts_at %}{{ s.starts_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}
+        {% if s.starts_at %}{{ s.starts_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
         {% if s.venue %} · {{ s.venue }}{% endif %}
       </div>
       <div class="gallery-meta" style="margin-top:6px">
@@ -35,7 +35,7 @@
           · {{ t(key="rsv.remaining_label", lang=lang) }} {{ s.remaining }}/{{ s.total }}
         {% elif s.state == "upcoming" %}
           <span class="badge">{{ t(key="rsv.badge_upcoming", lang=lang) }}</span>
-          · {{ s.open_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}
+          · {{ s.open_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}
         {% elif s.state == "soldout" %}
           <span class="badge">{{ t(key="rsv.badge_soldout", lang=lang) }}</span>
         {% else %}

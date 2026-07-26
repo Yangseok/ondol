@@ -59,7 +59,7 @@
     {% if post.content %}<div class="pd-note">{{ post.content | safe }}</div>{% endif %}
     <div class="pd-meta">
       <span>{{ post.nickname }}</span>
-      <span>{{ post.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+      <span>{{ post.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
       <span>{{ t(key="common.hits", lang=lang) }} {{ post.hit }}</span>
     </div>
   </div>

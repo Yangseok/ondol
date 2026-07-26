@@ -14,7 +14,7 @@
     <tr>
       <td>{{ d.board_name }}</td>
       <td><a href="/post/{{ d.id }}/edit">{{ d.title }}</a></td>
-      <td class="date">{% if d.updated_at %}{{ d.updated_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% else %}{{ d.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}{% endif %}</td>
+      <td class="date">{% if d.updated_at %}{{ d.updated_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% else %}{{ d.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}</td>
       <td>
         <form method="post" action="/post/{{ d.id }}/delete" class="inline"
               onsubmit="return confirm('{{ t(key="drafts.confirm_delete", lang=lang) }}');">

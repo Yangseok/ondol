@@ -21,7 +21,7 @@
     <tr>
       <td><b>{{ r.title }}</b>{% if r.venue %} <span class="desc">{{ r.venue }}</span>{% endif %}
           <span class="desc">{% if r.capacity %}({{ t(key="rsv.adm_kind_capacity", lang=lang) }}){% else %}({{ t(key="rsv.adm_kind_seated", lang=lang) }}){% endif %}</span></td>
-      <td class="date">{{ r.open_at | date(format="%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ r.open_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td class="num">{{ r.remaining }}/{{ r.total }}</td>
       <td class="num">{% if r.queue_enabled %}{{ r.queue_len }}{% else %}–{% endif %}</td>
       <td>

@@ -26,7 +26,7 @@
   <div class="role-head">
     <strong>{{ a.name }}</strong>
     {% if not a.is_active %}<span class="badge" style="background:var(--c-danger)">{{ t(key="dev.suspended", lang=lang) }}</span>{% endif %}
-    <span class="date">{{ a.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</span>
+    <span class="date">{{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
   </div>
   {% if a.description %}<p class="desc">{{ a.description }}</p>{% endif %}
   <p><code>{{ a.client_id }}</code></p>

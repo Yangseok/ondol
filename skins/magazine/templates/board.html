@@ -21,7 +21,7 @@
     <article class="magazine-card">
       {% if p.cover_image %}<a href="/post/{{ p.id }}" class="magazine-thumb"><img src="{{ p.cover_image }}" alt=""></a>{% endif %}
       <h2><a href="/post/{{ p.id }}">{{ p.title }}</a></h2>
-      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
+      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
     </article>
     {% endfor %}
     {% if posts | length == 0 %}<p class="empty">{{ t(key="blog.no_posts", lang=lang) }}</p>{% endif %}

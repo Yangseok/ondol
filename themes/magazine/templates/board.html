@@ -25,7 +25,7 @@
     <span class="mag-kicker">{{ cover.category }}</span>
     <h2 class="mag-cover-title">{{ cover.title }}</h2>
     {% if cover.summary %}<p class="mag-cover-excerpt">{{ cover.summary }}</p>{% endif %}
-    <span class="mag-byline">{{ cover.nickname }} · {{ cover.created_at | date(format="%Y.%m.%d", timezone="Asia/Seoul") }}</span>
+    <span class="mag-byline">{{ cover.nickname }} · {{ cover.created_at | date(format="%Y.%m.%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
   </a>
   {% endif %}
 

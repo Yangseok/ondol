@@ -33,7 +33,7 @@
       <td>{{ p.id }}</td>
       <td><a href="/page/{{ p.slug }}">/page/{{ p.slug }}</a></td>
       <td>{{ p.title }}</td>
-      <td class="date">{{ p.updated_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ p.updated_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td class="actions">
         <a href="/admin/pages/{{ p.id }}/edit" class="btn btn-sm">{{ t(key="common.edit", lang=lang) }}</a>
         <form method="post" action="/admin/pages/{{ p.id }}/delete" class="inline"

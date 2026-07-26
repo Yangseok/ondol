@@ -72,7 +72,7 @@
       <td><a href="/board/{{ p.board_slug }}">{{ p.board_name }}</a></td>
       <td><a href="/post/{{ p.id }}">{{ p.title }}</a></td>
       <td>{{ p.nickname }}</td>
-      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}</td>
+      <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
     </tr>
     {% endfor %}
   </tbody>

@@ -2,7 +2,8 @@
 //! Tera 함수 `t(key, lang)`로 조회한다. 폴백 체인: 요청 lang → 기본(ko) → 키 원문(누락 가시화).
 //!
 //! - ko가 기본 카탈로그. 문자열은 **점진 추출**한다(프레임워크는 작게, 추출은 상시 — 빅뱅 금지).
-//! - 파생 사이트는 `i18n/`에 언어 파일을 추가/오버레이하는 방식으로 확장(후속).
+//! - **파생 사이트 오버레이 (D-146)**: `SITE_I18N_DIR/<lang>.json` 이 있으면 코어 카탈로그 위에
+//!   키 단위로 덮어쓴다(템플릿 오버레이 `SITE_TEMPLATE_DIR` 와 동형). 바꾸고 싶은 문구만 적으면 된다.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -14,6 +15,56 @@ pub const DEFAULT_LANG: &str = "ko";
 
 /// lang → (key → 번역) 카탈로그. 프로세스당 1회 로드.
 static CATALOGS: LazyLock<HashMap<String, HashMap<String, String>>> = LazyLock::new(load);
+
+/// 파생 사이트 오버레이 (D-146) — 코어 카탈로그보다 **먼저** 조회된다.
+///
+/// 코어 카탈로그는 `include_dir!` 로 바이너리에 박혀 있어 파생 사이트가 문자열 하나도
+/// 바꿀 수 없었다(뼈대로서 치명적 — 사이트마다 서비스명·안내 문구가 다르다).
+/// 기동 시 [`load_site_overlay`] 가 채우고, 이후 읽기 전용이다.
+static OVERLAY: LazyLock<std::sync::RwLock<HashMap<String, HashMap<String, String>>>> =
+    LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+
+/// 사이트 오버레이 카탈로그를 적재한다 (D-146) — 컴포지션 루트(`run`)에서 1회 호출.
+///
+/// `dir/<lang>.json` 형식은 코어와 동일한 플랫 맵이며, **적은 키만 덮어쓴다**
+/// (전체를 복사할 필요 없음). 파일이 없거나 파싱에 실패하면 조용히 넘어가지 않고 로그를 남긴다 —
+/// 오버레이가 안 먹는 이유를 모른 채 헤매지 않도록.
+pub fn load_site_overlay(dir: &str) {
+    let path = std::path::Path::new(dir);
+    if !path.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else { return };
+    let mut loaded: Vec<String> = Vec::new();
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(lang) = p.file_stem().and_then(|x| x.to_str()) else { continue };
+        let Ok(txt) = std::fs::read_to_string(&p) else { continue };
+        match serde_json::from_str::<HashMap<String, String>>(&txt) {
+            Ok(m) => {
+                let n = m.len();
+                if let Ok(mut w) = OVERLAY.write() {
+                    w.entry(lang.to_string()).or_default().extend(m);
+                }
+                loaded.push(format!("{lang}({n})"));
+            }
+            Err(e) => {
+                tracing::error!(target: "ondol_core::i18n", "사이트 오버레이 {}.json 파싱 실패: {e}", lang);
+            }
+        }
+    }
+    if !loaded.is_empty() {
+        tracing::info!(target: "ondol_core::i18n", "사이트 i18n 오버레이 적재: {}", loaded.join(", "));
+    }
+}
+
+/// 오버레이에서 먼저 찾는다(없으면 None).
+fn overlay_lookup(lang: &str, key: &str) -> Option<String> {
+    OVERLAY.read().ok()?.get(lang)?.get(key).cloned()
+}
 
 fn load() -> HashMap<String, HashMap<String, String>> {
     let mut out = HashMap::new();
@@ -40,11 +91,19 @@ fn load() -> HashMap<String, HashMap<String, String>> {
 /// `key`를 `lang`으로 번역. 없으면 기본 언어(ko), 그래도 없으면 **키 원문**을 반환한다
 /// (누락된 번역이 화면에 키로 드러나 눈에 띄게 — 조용한 빈 문자열보다 낫다).
 pub fn translate(lang: &str, key: &str) -> String {
+    // 사이트 오버레이 → 코어(요청 언어) → 코어(기본 언어) → 키 원문 (D-146).
+    // 오버레이도 언어별로 폴백해, 파생 사이트가 한 언어만 손봐도 나머지는 코어를 쓴다.
+    if let Some(v) = overlay_lookup(lang, key) {
+        return v;
+    }
     let cats = &*CATALOGS;
     if let Some(v) = cats.get(lang).and_then(|m| m.get(key)) {
         return v.clone();
     }
     if lang != DEFAULT_LANG {
+        if let Some(v) = overlay_lookup(DEFAULT_LANG, key) {
+            return v;
+        }
         if let Some(v) = cats.get(DEFAULT_LANG).and_then(|m| m.get(key)) {
             return v.clone();
         }
@@ -339,5 +398,38 @@ mod tests {
         };
         assert_eq!(keys("ko"), keys("en"), "ko↔en 키 불일치");
         assert_eq!(keys("ko"), keys("ja"), "ko↔ja 키 불일치");
+    }
+}
+
+#[cfg(test)]
+mod overlay_tests {
+    use super::*;
+
+    /// 오버레이 조회 우선순위 — 순수 함수 수준에서 못박는다 (D-146).
+    /// (전역 OVERLAY 는 프로세스 공유라 통합 테스트에서 건드리지 않는다.)
+    #[test]
+    fn overlay_is_consulted_before_core_catalog() {
+        // 오버레이가 비어 있으면 코어 값이 그대로 나온다
+        let core = translate("ko", "nav.home");
+        assert_ne!(core, "nav.home", "코어 카탈로그에 있는 키는 번역돼야 한다");
+
+        // 오버레이에 같은 키를 넣으면 그쪽이 이긴다
+        if let Ok(mut w) = OVERLAY.write() {
+            w.entry("ko".into()).or_default().insert("nav.home".into(), "우리집".into());
+        }
+        assert_eq!(translate("ko", "nav.home"), "우리집", "오버레이가 코어를 덮어써야 한다");
+
+        // 오버레이에 없는 키는 코어로 폴백
+        assert_eq!(translate("ko", "nav.login"), core_value("ko", "nav.login"));
+
+        // 정리 — 전역 상태를 남기지 않는다
+        if let Ok(mut w) = OVERLAY.write() {
+            w.clear();
+        }
+        assert_eq!(translate("ko", "nav.home"), core, "정리 후 코어 값으로 복귀");
+    }
+
+    fn core_value(lang: &str, key: &str) -> String {
+        CATALOGS.get(lang).and_then(|m| m.get(key)).cloned().unwrap_or_else(|| key.to_string())
     }
 }

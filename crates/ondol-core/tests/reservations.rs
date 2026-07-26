@@ -273,7 +273,7 @@ async fn stay_flow_overlap_capacity_and_cancel() {
     assert!(html.contains(r#"name="check_in""#), "체크인 입력 노출");
 
     // 내일부터 2박 예약 성공
-    let today = ondol_core::application::reserve_booking::today_kst();
+    let today = ondol_core::application::reserve_booking::today_in(ondol_core::chrono_tz::Asia::Seoul);
     let d = |off: i64| (today + ondol_core::chrono::Duration::days(off)).to_string();
     let r = app
         .post_form(&alice.client, &format!("/reserve/{slot}/stay"), "/profile",

@@ -39,7 +39,7 @@
       <li>
         <strong>{{ t(key="social." ~ i.provider, lang=lang) }}</strong>
         {% if i.email %}<span class="date">{{ i.email }}</span>{% endif %}
-        <span class="date">{{ i.created_at | date(format="%Y-%m-%d", timezone="Asia/Seoul") }}{{ t(key="profile.linked_at_suffix", lang=lang) }}</span>
+        <span class="date">{{ i.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}{{ t(key="profile.linked_at_suffix", lang=lang) }}</span>
         <form method="post" action="/auth/{{ i.provider }}/unlink" class="inline"
               onsubmit="return confirm('{{ t(key=`profile.confirm_unlink`, lang=lang) | replace(from=`{label}`, to=t(key=`social.` ~ i.provider, lang=lang)) }}')">
           {% include "partials/csrf.html" %}
@@ -91,7 +91,7 @@
         <tr>
           <td>{{ humanize(raw=h.reason, lang=lang) }}</td>
           <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
-          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+          <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>
         {% endfor %}
       </tbody>
