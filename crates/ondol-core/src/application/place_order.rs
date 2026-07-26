@@ -171,16 +171,36 @@ mod tests {
         assert_eq!(result, Ok(42), "주문 id 반환");
     }
 
+    /// 영속 계층에 넘어간 **총액**을 확인한다 (D-143).
+    ///
+    /// 예전에는 이 테스트에 단언이 하나도 없었다 — `FakeRepo` 가 `placed_with_total` 에
+    /// 기록해두는데 아무도 읽지 않아서, 금액 계산이 어떻게 틀어져도 통과했다.
+    /// 이름만 보면 금액 회귀를 막아줄 것 같은데 실제로는 "패닉만 안 나면 성공"이었다.
     #[tokio::test]
     async fn total_passed_to_repository_includes_shipping() {
-        let repo = FakeRepo::with(vec![sample_line()]); // 10000*2 = 20000
+        let repo = FakeRepo::with(vec![sample_line()]); // 10000 × 2 = 20000
         let svc = PlaceOrderService::new(
             repo,
             ShippingPolicy { fee: Money::new(3000).unwrap(), free_threshold: Some(Money::new(50000).unwrap()) },
         );
-        let _ = svc.place("u:1", orderer()).await.unwrap();
-        // 서비스가 도메인 합계(상품 20000 + 배송 3000)를 영속 계층에 넘겼는지 확인
-        // (repo는 FakeRepo가 내부에 기록) — 별도 인스턴스 필요 없이 동작만 확인
+        svc.place("u:1", orderer()).await.unwrap().expect("주문 성공");
+        let total = *svc.repo.placed_with_total.lock().unwrap();
+        assert_eq!(total, Some(23_000), "상품 20000 + 배송 3000 이 그대로 넘어가야 한다");
+    }
+
+    /// 무료배송 기준을 넘기면 배송비가 빠진다 — 경계값이 총액에 반영되는지 함께 못박는다.
+    #[tokio::test]
+    async fn total_drops_shipping_when_free_threshold_is_met() {
+        // 10000 × 6 = 60000 ≥ 기준 50000 → 배송비 0
+        let mut line = sample_line();
+        line.qty = Quantity::new(6).unwrap();
+        let svc = PlaceOrderService::new(
+            FakeRepo::with(vec![line]),
+            ShippingPolicy { fee: Money::new(3000).unwrap(), free_threshold: Some(Money::new(50000).unwrap()) },
+        );
+        svc.place("u:1", orderer()).await.unwrap().expect("주문 성공");
+        let total = *svc.repo.placed_with_total.lock().unwrap();
+        assert_eq!(total, Some(60_000), "무료배송 기준 충족 시 배송비가 붙으면 안 된다");
     }
 
     #[tokio::test]

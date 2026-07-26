@@ -43,6 +43,21 @@ pub fn resolution_value(is_spam: bool) -> &'static str {
     }
 }
 
+/// 자동 태깅 예측을 **채택할지** 판정한다 (D-136 F, 순수 — D-143 에서 추출).
+///
+/// 세 조건이 함께 걸린다:
+/// 1. 확률이 임계값 이상일 것 — 근거 없는 추측으로 카테고리를 오염시키지 않는다
+/// 2. 게시판이 실제로 가진 카테고리일 것 — 데모 라벨로 학습된 모델이 엉뚱한 값을 넣지 못하게
+/// 3. (호출부) 사용자가 카테고리를 고르지 않았을 것 — **수동 선택은 절대 덮지 않는다**
+///
+/// 이 판정이 느슨해지면 사용자의 선택을 모델이 밀어내거나, 존재하지 않는 카테고리가 저장된다.
+pub fn autotag_accepts(label: &str, prob: f32, allowed: &[String], min_prob: f32) -> bool {
+    prob >= min_prob && allowed.iter().any(|c| c == label)
+}
+
+/// 자동 태깅 채택 임계 확률 — 낮추면 오분류가 늘고 높이면 대부분 미채택이 된다.
+pub const AUTOTAG_MIN_PROB: f32 = 0.5;
+
 // ----- 아카이브 쓰기 (best-effort) -----
 
 /// 조정 이벤트 하나를 기록한다. 실패는 로그만 남기고 삼킨다(삭제 흐름을 막지 않음).
@@ -153,7 +168,7 @@ pub async fn suggest_tag(
     }
     let model = autotag_model(&state.config.ml_model_dir)?;
     let (label, p) = model.predict_top(&format!("{title}\n{body}"))?;
-    if p >= 0.5 && allowed.iter().any(|c| c == &label) {
+    if autotag_accepts(&label, p, allowed, AUTOTAG_MIN_PROB) {
         Some(label)
     } else {
         None
@@ -378,5 +393,62 @@ mod tests {
     fn resolution_column_values() {
         assert_eq!(resolution_value(true), "spam");
         assert_eq!(resolution_value(false), "dismissed");
+    }
+
+    // ── 자동 태깅 채택 규칙 (D-136 F / D-143) ─────────────────────────────
+    // D-136 이 ~380줄을 추가하는 동안 이 영역에 테스트가 없었다. 채택 규칙이 느슨해지면
+    // 모델이 사용자의 선택을 밀어내거나 존재하지 않는 카테고리를 저장한다.
+
+    fn cats() -> Vec<String> {
+        vec!["질문".into(), "후기".into(), "공지".into()]
+    }
+
+    #[test]
+    fn autotag_accepts_confident_and_known_label() {
+        assert!(autotag_accepts("질문", 0.9, &cats(), AUTOTAG_MIN_PROB));
+        assert!(autotag_accepts("질문", AUTOTAG_MIN_PROB, &cats(), AUTOTAG_MIN_PROB), "임계값과 같으면 채택");
+    }
+
+    #[test]
+    fn autotag_rejects_low_confidence() {
+        assert!(!autotag_accepts("질문", 0.49, &cats(), AUTOTAG_MIN_PROB));
+    }
+
+    #[test]
+    fn autotag_rejects_label_the_board_does_not_have() {
+        // 데모 라벨로 학습된 모델이 게시판에 없는 카테고리를 넣지 못하게 한다
+        assert!(!autotag_accepts("잡담", 0.99, &cats(), AUTOTAG_MIN_PROB));
+    }
+
+    #[test]
+    fn autotag_rejects_everything_when_board_has_no_categories() {
+        assert!(!autotag_accepts("질문", 1.0, &[], AUTOTAG_MIN_PROB));
+    }
+
+    // ── 라벨 규칙의 상호 정합 ─────────────────────────────────────────────
+
+    #[test]
+    fn every_delete_and_report_action_has_a_defined_polarity() {
+        // `is_negative_label` 이 판정하는 집합과 생성되는 action 문자열이 어긋나면
+        // 학습 라벨이 조용히 빠진다(정답이 없는 이벤트가 쌓인다).
+        assert!(is_negative_label(delete_action(false)), "관리자 삭제는 부정 라벨");
+        assert!(!is_negative_label(delete_action(true)), "본인 삭제는 부정 라벨 아님");
+        assert!(is_negative_label(report_resolution_action(true)), "스팸 확정은 부정 라벨");
+        assert!(!is_negative_label(report_resolution_action(false)), "기각은 부정 라벨 아님");
+    }
+
+    #[test]
+    fn resolution_value_pairs_with_report_action() {
+        // 같은 판정(is_spam)에서 나온 두 값이 서로 다른 방향을 가리키면 검토 화면과
+        // 재학습 SQL 이 어긋난다.
+        for is_spam in [true, false] {
+            let action = report_resolution_action(is_spam);
+            let value = resolution_value(is_spam);
+            assert_eq!(
+                is_negative_label(action),
+                value == "spam",
+                "is_spam={is_spam} 에서 action({action})과 resolution({value})의 방향이 달라졌다"
+            );
+        }
     }
 }

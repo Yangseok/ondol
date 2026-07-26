@@ -93,3 +93,125 @@ pub fn is_board_admin(user: &Option<CurrentUser>, board: &boards::Model) -> bool
         None => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 실제 필드 구성이 바뀌면 컴파일 에러로 드러나도록 `..Default::default()` 를 쓰지 않는다.
+    fn user(level: i64, is_admin: bool, caps: &[&str], managed: &[i64]) -> CurrentUser {
+        CurrentUser {
+            id: 1,
+            username: "u".into(),
+            nickname: "n".into(),
+            is_admin,
+            level,
+            caps: caps.iter().map(|s| s.to_string()).collect(),
+            managed_boards: managed.to_vec(),
+        }
+    }
+
+    fn board(id: i64) -> boards::Model {
+        boards::Model {
+            id,
+            slug: "free".into(),
+            name: "자유".into(),
+            description: String::new(),
+            group_id: None,
+            categories: String::new(),
+            skin: "list".into(),
+            skin_opts: String::new(),
+            list_level: 1,
+            read_level: 1,
+            write_level: 2,
+            comment_level: 2,
+            download_level: 2,
+            point_write: 0,
+            point_comment: 0,
+            point_download: 0,
+            manager_id: None,
+            created_at: chrono::Utc::now().into(),
+        }
+    }
+
+    // ── level_of ──────────────────────────────────────────────────────────
+    // 비로그인을 0이 아니라 1로 두는 것이 이 엔진의 규약이다 —
+    // 게시판 레벨 1("누구나")과 직접 비교되므로 0이면 공개 게시판이 닫힌다.
+
+    #[test]
+    fn anonymous_level_is_one_not_zero() {
+        assert_eq!(level_of(&None), 1);
+    }
+
+    #[test]
+    fn logged_in_level_is_the_effective_rank() {
+        assert_eq!(level_of(&Some(user(5, false, &[], &[]))), 5);
+    }
+
+    // ── has_cap ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn anonymous_has_no_capability() {
+        assert!(!has_cap(&None, Capability::Boards));
+        assert!(!has_cap(&None, Capability::SuperAdmin));
+    }
+
+    #[test]
+    fn granted_capability_is_recognized() {
+        let u = Some(user(2, false, &["boards"], &[]));
+        assert!(has_cap(&u, Capability::Boards));
+        assert!(!has_cap(&u, Capability::Shop), "부여하지 않은 권한은 없어야 한다");
+    }
+
+    #[test]
+    fn is_admin_implies_every_capability() {
+        // `is_admin` 이 모든 Capability 를 함의한다는 것이 권한 모델의 전제다 (D-048/D-138).
+        // 이 전제가 깨지면 "is_admin 부여 = 슈퍼관리자 승격"이라는 방어 논리도 함께 무너진다.
+        let admin = Some(user(10, true, &[], &[]));
+        for cap in [
+            Capability::SuperAdmin,
+            Capability::Members,
+            Capability::Boards,
+            Capability::Shop,
+            Capability::Roles,
+            Capability::Settings,
+        ] {
+            assert!(has_cap(&admin, cap), "관리자는 {cap:?} 를 가져야 한다");
+        }
+    }
+
+    #[test]
+    fn superadmin_capability_implies_the_rest() {
+        let su = Some(user(10, false, &["superadmin"], &[]));
+        assert!(has_cap(&su, Capability::Members));
+        assert!(has_cap(&su, Capability::Roles));
+    }
+
+    // ── is_board_admin ────────────────────────────────────────────────────
+
+    #[test]
+    fn anonymous_is_never_board_admin() {
+        assert!(!is_board_admin(&None, &board(7)));
+    }
+
+    #[test]
+    fn global_boards_capability_covers_every_board() {
+        let staff = Some(user(8, false, &["boards"], &[]));
+        assert!(is_board_admin(&staff, &board(7)));
+        assert!(is_board_admin(&staff, &board(99)));
+    }
+
+    #[test]
+    fn delegated_manager_covers_only_assigned_boards() {
+        // 게시판 다중 관리자(D-049)는 **자기 게시판에만** 권한이 있다 —
+        // 여기가 넓어지면 부관리자가 전 게시판을 관리하게 된다.
+        let manager = Some(user(2, false, &[], &[7]));
+        assert!(is_board_admin(&manager, &board(7)));
+        assert!(!is_board_admin(&manager, &board(8)), "배정되지 않은 게시판은 관리 불가");
+    }
+
+    #[test]
+    fn plain_member_is_not_board_admin() {
+        assert!(!is_board_admin(&Some(user(2, false, &[], &[])), &board(7)));
+    }
+}
