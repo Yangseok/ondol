@@ -1968,5 +1968,12 @@
   "adm.audit_act.member_delete": "会員削除",
   "adm.audit_act.member_merge": "アカウント統合",
   "adm.audit_act.point_adjust": "ポイント調整",
-  "adm.audit_act.role_caps_change": "グループ権限の変更"
+  "adm.audit_act.role_caps_change": "グループ権限の変更",
+  "err.server": "サーバーエラーが発生しました。",
+  "err.csrf": "不正なリクエストです（セキュリティトークン不一致）。前のページを再読み込みしてお試しください。",
+  "err.waf_blocked": "アクセスがブロックされました。",
+  "err.not_found": "見つかりません",
+  "err.image_deleted": "削除された画像です",
+  "err.ip_blocked": "アクセスがブロックされたIPです。",
+  "err.ip_admin_denied": "管理者ページへのアクセスが許可されていないIPです。"
 }

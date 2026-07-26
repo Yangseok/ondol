@@ -646,19 +646,30 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
 /// 이미지 확장자 요청이면 '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로,
 /// 그 외(첨부 등)는 평범한 404를 돌려준다. 본문에 박힌 이미지 URL을 고치지 않고도
 /// 관리자가 지운 에디터 이미지가 엑박 대신 안내 박스로 보이게 한다.
-async fn uploads_placeholder(uri: axum::http::Uri) -> axum::response::Response {
+async fn uploads_placeholder(
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
     use axum::response::IntoResponse;
+    // 삭제된 이미지가 있는 글은 **모든 방문자**가 본다 — 안내 문구를 표시 언어로 (D-138).
+    // 정적 경로라 세션이 없으므로 Accept-Language 를 본다.
+    let lang = i18n::lang_from_headers(&headers, i18n::DEFAULT_LANG);
     let path = uri.path().to_ascii_lowercase();
     let is_image = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif"]
         .iter()
         .any(|ext| path.ends_with(ext));
     if !is_image {
-        return (axum::http::StatusCode::NOT_FOUND, "찾을 수 없습니다").into_response();
+        return (axum::http::StatusCode::NOT_FOUND, i18n::translate(&lang, "err.not_found")).into_response();
     }
-    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+    // XML 이스케이프 — 카탈로그 문구는 평문이지만 번역이 추가될 때를 대비한 방어
+    let msg = i18n::translate(&lang, "err.image_deleted")
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let svg = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
 <rect width="320" height="180" fill="#f1f3f5" stroke="#ced4da" stroke-width="1"/>
-<text x="160" y="90" fill="#868e96" font-size="16" text-anchor="middle" dominant-baseline="middle" font-family="-apple-system,sans-serif">🚫 삭제된 이미지입니다</text>
-</svg>"##;
+<text x="160" y="90" fill="#868e96" font-size="16" text-anchor="middle" dominant-baseline="middle" font-family="-apple-system,sans-serif">🚫 {msg}</text>
+</svg>"##);
     (
         [
             (axum::http::header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),

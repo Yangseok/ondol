@@ -66,7 +66,11 @@ where
     fn from(err: E) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
-            message: "서버 오류가 발생했습니다.".to_string(),
+            // 메시지를 비운다 (D-138). 여기는 요청 컨텍스트가 없어 표시 언어를 알 수 없고,
+            // 예전에는 한국어 문장이 박혀 있어 **모든 미처리 `?` 전파 오류**가 언어와 무관하게
+            // 한국어로 나갔다. 빈 메시지는 `handlers::error_page_html`이
+            // 지역화된 상태 제목(`status_title`)으로 대체하므로, 오히려 번역이 붙는다.
+            message: String::new(),
             source: Some(err.into()),
         }
     }

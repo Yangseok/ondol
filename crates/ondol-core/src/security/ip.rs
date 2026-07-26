@@ -45,13 +45,15 @@ pub async fn ip_guard(
     let snap = state.rules_cache.get(&state.pool).await;
     let in_list = |csv: &str| ip_in_csv(csv, &ip);
 
+    // 차단 안내도 표시 언어로 (D-138) — 미들웨어라 세션 대신 요청 헤더를 본다
+    let lang = crate::i18n::lang_from_headers(request.headers(), &state.config.default_lang);
     if in_list(&snap.1.banned_ips) {
-        return (StatusCode::FORBIDDEN, "접근이 차단된 IP입니다.").into_response();
+        return (StatusCode::FORBIDDEN, crate::i18n::translate(&lang, "err.ip_blocked")).into_response();
     }
     if request.uri().path().starts_with("/admin") {
         let admin_ips = &snap.1.admin_ips;
         if !admin_ips.trim().is_empty() && !in_list(admin_ips) {
-            return (StatusCode::FORBIDDEN, "관리자 페이지 접근이 허용되지 않은 IP입니다.").into_response();
+            return (StatusCode::FORBIDDEN, crate::i18n::translate(&lang, "err.ip_admin_denied")).into_response();
         }
     }
     next.run(request).await

@@ -1968,5 +1968,12 @@
   "adm.audit_act.member_delete": "Member deleted",
   "adm.audit_act.member_merge": "Accounts merged",
   "adm.audit_act.point_adjust": "Points adjusted",
-  "adm.audit_act.role_caps_change": "Group permissions changed"
+  "adm.audit_act.role_caps_change": "Group permissions changed",
+  "err.server": "A server error occurred.",
+  "err.csrf": "Invalid request (security token mismatch). Please refresh the previous page and try again.",
+  "err.waf_blocked": "Access has been blocked.",
+  "err.not_found": "Not found",
+  "err.image_deleted": "This image was deleted",
+  "err.ip_blocked": "Your IP address is blocked.",
+  "err.ip_admin_denied": "This IP is not allowed to access the admin area."
 }

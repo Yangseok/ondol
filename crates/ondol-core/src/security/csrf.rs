@@ -8,12 +8,11 @@ pub const CSRF_KEY: &str = "csrf_token";
 /// urlencoded 본문 버퍼링 상한 (파일 업로드는 multipart라 여기 걸리지 않음)
 const FORM_BODY_LIMIT: usize = 1024 * 1024;
 
-fn forbidden() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        "잘못된 요청입니다 (보안 토큰 불일치). 이전 페이지를 새로고침한 뒤 다시 시도해 주세요.",
-    )
-        .into_response()
+/// CSRF 실패 응답 (D-138) — 표시 언어를 적용한다.
+/// 예전에는 한국어 문장이 박혀 있어 en/ja 사용자도 항상 한국어를 봤다.
+/// 세션에 `lang_detect`가 넣어둔 언어가 있으면 그것을, 없으면 요청 헤더를 본다.
+fn forbidden(lang: &str) -> Response {
+    (StatusCode::FORBIDDEN, crate::i18n::translate(lang, "err.csrf")).into_response()
 }
 
 fn contains_token(encoded: &[u8], expected: &str) -> bool {
@@ -28,10 +27,15 @@ pub async fn csrf_protect(session: Session, request: Request, next: Next) -> Res
     if request.method() != Method::POST {
         return next.run(request).await;
     }
+    // 응답 언어 (D-138) — 세션(lang_detect가 설정) 우선, 없으면 Accept-Language.
+    let lang = match session.get::<String>(crate::handlers::UI_LANG_KEY).await {
+        Ok(Some(l)) => l,
+        _ => crate::i18n::lang_from_headers(request.headers(), crate::i18n::DEFAULT_LANG),
+    };
     // 토큰이 발급된 적 없는 세션의 POST는 거부 (폼 페이지를 먼저 봐야 함)
     let expected = match session.get::<String>(CSRF_KEY).await {
         Ok(Some(t)) => t,
-        _ => return forbidden(),
+        _ => return forbidden(&lang),
     };
 
     let is_multipart = request
@@ -46,17 +50,17 @@ pub async fn csrf_protect(session: Session, request: Request, next: Next) -> Res
         if contains_token(query.as_bytes(), &expected) {
             next.run(request).await
         } else {
-            forbidden()
+            forbidden(&lang)
         }
     } else {
         let (parts, body) = request.into_parts();
         let Ok(bytes) = to_bytes(body, FORM_BODY_LIMIT).await else {
-            return forbidden();
+            return forbidden(&lang);
         };
         if contains_token(&bytes, &expected) {
             next.run(Request::from_parts(parts, Body::from(bytes))).await
         } else {
-            forbidden()
+            forbidden(&lang)
         }
     }
 }

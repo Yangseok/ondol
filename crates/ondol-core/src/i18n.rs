@@ -52,6 +52,20 @@ pub fn translate(lang: &str, key: &str) -> String {
     key.to_string()
 }
 
+/// 요청 헤더만으로 표시 언어를 고른다 (D-138).
+///
+/// 세션이 없거나(미들웨어·정적 경로) 세션을 읽을 수 없는 지점에서 쓴다 —
+/// CSRF 실패(403)·WAF 차단·업로드 플레이스홀더처럼 **세션 이전에 응답이 끝나는 경로**가 여기 해당한다.
+/// 이런 곳이 한국어로 고정돼 있어 en/ja 사용자가 항상 한국어를 봤다.
+/// 세션이 있는 일반 핸들러는 `handlers::ui_lang`(세션 우선)을 쓸 것.
+pub fn lang_from_headers(headers: &axum::http::HeaderMap, default: &str) -> String {
+    headers
+        .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|al| crate::handlers::pick_accept_language(al, default))
+        .unwrap_or_else(|| default.to_string())
+}
+
 /// 저장 시점 문자열(포인트 사유·알림 메시지)을 **표시 언어로 변환** (D-093 후속).
 ///
 /// DB에 발생 시점 언어로 굳는 걸 막기 위해, 생성 측은 렌더된 문장 대신
@@ -199,6 +213,52 @@ mod tests {
         }
     }
 
+    /// `<html lang>` 고정 게이트 (D-138).
+    ///
+    /// 한글 게이트는 **한글 코드포인트**만 보므로 ASCII 인 `lang="ko"` 를 못 잡는다.
+    /// 그래서 본문은 번역되는데 lang 속성만 ko 로 남아, 스크린리더가 영어 본문을 한국어로 읽었다
+    /// (헤드리스 트랙 B 는 `<html lang={lang}>` 로 이미 동적이었다 — 서버 렌더만 뒤처져 있었다).
+    #[test]
+    fn html_lang_attribute_is_not_hardcoded() {
+        let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+        let mut offenders: Vec<String> = Vec::new();
+        for dir in ["templates", "skins", "themes"] {
+            scan_html_lang(&format!("{root}/{dir}"), &mut offenders);
+        }
+        assert!(
+            offenders.is_empty(),
+            "`<html lang>` 이 고정된 템플릿 {}건 — `{{{{ lang }}}}` 로 렌더하세요:\n{}",
+            offenders.len(),
+            offenders.join("\n")
+        );
+    }
+
+    /// `<html lang="xx">` 처럼 **리터럴로 고정된** lang 속성을 찾는다(`{{ lang }}` 은 통과).
+    fn scan_html_lang(dir: &str, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                scan_html_lang(path.to_str().unwrap_or(""), out);
+                continue;
+            }
+            if path.extension().and_then(|x| x.to_str()) != Some("html") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            for (i, line) in text.lines().enumerate() {
+                let Some(p) = line.find("<html") else { continue };
+                let rest = &line[p..];
+                let Some(lp) = rest.find("lang=") else { continue };
+                let val = &rest[lp + 5..];
+                // 값이 템플릿 표현식이면 통과, 리터럴이면 위반
+                if !val.trim_start_matches(['"', '\'']).starts_with("{{") {
+                    out.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+                }
+            }
+        }
+    }
+
     /// 핸들러 한글 재유입 게이트 (D-093 후속) — 사용자 응답/플래시 싱크에 한글 리터럴이 남으면 실패.
     /// UI 문구는 카탈로그 키(`i18n::translate`)로만 낸다. 싱크 토큰(`.insert(`·`render_box`·
     /// `json_error`·`err(`·`StatusCode::`)이 있는 줄에 한글이 있으면 사용자에게 그대로 노출된다.
@@ -206,7 +266,11 @@ mod tests {
     /// 겹치지 않아 자연히 제외된다. 멀티라인 호출은 못 잡는 휴리스틱임 — 새 코드는 단일 줄로 쓸 것 (I18N.md).
     #[test]
     fn handler_response_sinks_have_no_hardcoded_korean() {
-        let root = format!("{}/src/handlers", env!("CARGO_MANIFEST_DIR"));
+        // 스캔 루트는 **src 전체** (D-138). 예전에는 `src/handlers`만 봐서
+        // `error.rs`(모든 미처리 `?` 전파) · `security/csrf.rs`(403) · `security/waf.rs`(차단) ·
+        // `lib.rs`(삭제 이미지 안내)의 한글이 **원천적으로 스캔 대상 밖**이었다.
+        // 하필 전부 사용자가 매일 보는 경로였다 — 게이트가 못 보는 곳에 결함이 모인다.
+        let root = format!("{}/src", env!("CARGO_MANIFEST_DIR"));
         let mut offenders: Vec<String> = Vec::new();
         scan_rs_sinks(&root, &mut offenders);
         assert!(

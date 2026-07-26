@@ -60,7 +60,9 @@ pub async fn waf_guard(
     if let Some(b) = block {
         log_waf_event(&state, &ip, &ua, &path, b).await;
         let status = StatusCode::from_u16(b.status()).unwrap_or(StatusCode::FORBIDDEN);
-        let mut resp = (status, "접근이 차단되었습니다.").into_response();
+        // 차단 안내도 표시 언어로 (D-138) — 미들웨어라 세션 대신 요청 헤더를 본다
+        let lang = crate::i18n::lang_from_headers(request.headers(), &state.config.default_lang);
+        let mut resp = (status, crate::i18n::translate(&lang, "err.waf_blocked")).into_response();
         if b == waf::Block::RateLimit {
             resp.headers_mut()
                 .insert("retry-after", axum::http::HeaderValue::from_static("60"));
