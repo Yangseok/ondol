@@ -907,6 +907,33 @@ async fn openapi_and_html_docs_cover_every_v1_route() {
         missing_in_html.len(),
         missing_in_html
     );
+
+    // ③ 응답 스키마 (D-145) — 예전에는 전 엔드포인트가 `{"200": {"description":"Success"}}` 뿐이고
+    // `components.schemas` 자체가 없어, 기계 가독 스펙에 **필드 계약이 존재하지 않았다**.
+    let schemas = spec["components"]["schemas"]
+        .as_object()
+        .expect("components.schemas 가 있어야 한다");
+    for name in ["Error", "Envelope", "Page", "CreatedId"] {
+        assert!(schemas.contains_key(name), "공통 스키마 {name} 누락: {:?}", schemas.keys());
+    }
+    // 모든 성공 응답이 스키마를 참조하는지 — 설명만 있는 응답이 남으면 계약이 다시 비어버린다
+    let mut bare: Vec<String> = Vec::new();
+    for (path, item) in spec["paths"].as_object().expect("paths").iter() {
+        for (method, op) in item.as_object().expect("operations").iter() {
+            for code in ["200", "201"] {
+                let Some(r) = op["responses"].get(code) else { continue };
+                if r.get("content").is_none() {
+                    bare.push(format!("{method} {path} → {code}"));
+                }
+            }
+        }
+    }
+    assert!(
+        bare.is_empty(),
+        "성공 응답에 스키마가 없는 오퍼레이션 {}건 — 스펙이 필드 계약을 담지 못합니다:\n{:#?}",
+        bare.len(),
+        bare
+    );
 }
 
 /// D-142 회귀: 공개 API 가 비밀댓글 **내용**을 반환하면 안 된다.

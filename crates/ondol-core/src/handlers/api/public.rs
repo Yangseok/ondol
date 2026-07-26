@@ -772,17 +772,40 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
     let idem = p("Idempotency-Key", "header", "string", false, "Idempotency key (arbitrary string). Repeating a request with the same key returns the original response.");
     let page = p("page", "query", "integer", false, "Page (default 1)");
     let per_page = p("per_page", "query", "integer", false, "Items per page (default 20, max 100)");
-    let r_get = json!({
-        "200": { "description": "Success" }, "401": { "description": "Invalid/missing token" },
-        "403": { "description": "Insufficient scope" }, "404": { "description": "Not found" },
-        "429": { "description": "Rate limit exceeded" }
-    });
-    let r_post = json!({
-        "201": { "description": "Created" }, "400": { "description": "Bad request" },
-        "401": { "description": "Invalid/missing token" }, "403": { "description": "Insufficient scope" },
-        "404": { "description": "Not found" }, "409": { "description": "Idempotency conflict / insufficient stock" },
-        "429": { "description": "Rate limit exceeded" }
-    });
+    // 오류 응답은 전 엔드포인트 공통 봉투다 — 한 번 정의하고 참조한다 (D-145).
+    let err_ref = |desc: &str| {
+        json!({ "description": desc, "content": { "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" } } } })
+    };
+    // 성공 응답에 **실제 구조**를 붙인다. 예전에는 `{"200": {"description": "Success"}}` 뿐이라
+    // 기계 가독 스펙에 필드 계약이 아예 없었고, 실질 문서가 HTML `<pre>` 예시 하나였다
+    // (그 예시는 게이트 밖이라 이미 틀려 있었다 — `days` 응답 3필드 오기).
+    let ok_ref = |schema: &str| {
+        json!({ "description": "Success", "content": { "application/json": {
+            "schema": { "$ref": format!("#/components/schemas/{schema}") } } } })
+    };
+    let r_get_of = |schema: &str| {
+        json!({
+            "200": ok_ref(schema),
+            "401": err_ref("Invalid/missing token"),
+            "403": err_ref("Insufficient scope"),
+            "404": err_ref("Not found"),
+            "429": err_ref("Rate limit exceeded")
+        })
+    };
+    let r_get = r_get_of("Envelope");
+    let r_post_of = |schema: &str| {
+        json!({
+            "201": ok_ref(schema),
+            "400": err_ref("Bad request"),
+            "401": err_ref("Invalid/missing token"),
+            "403": err_ref("Insufficient scope"),
+            "404": err_ref("Not found"),
+            "409": err_ref("Idempotency conflict / insufficient stock"),
+            "429": err_ref("Rate limit exceeded")
+        })
+    };
+    let r_post = r_post_of("CreatedId");
     let body = |required: serde_json::Value, props: serde_json::Value| {
         json!({ "required": true, "content": { "application/json": {
             "schema": { "type": "object", "required": required, "properties": props } } } })
@@ -818,6 +841,49 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             { "name": "Auth", "description": "OAuth2 token issuance/management" }
         ],
         "components": {
+            // 응답 스키마 (D-145) — 최소한 **봉투와 공통 오류**는 기계 가독이어야 한다.
+            // 엔드포인트별 상세 필드까지 전부 적는 것은 유지보수 비용이 크고 실제와 어긋나기 쉬워,
+            // 공통 구조 + 대표 객체만 정의하고 나머지는 `additionalProperties` 로 열어둔다.
+            "schemas": {
+                "Error": {
+                    "type": "object",
+                    "required": ["error"],
+                    "properties": { "error": {
+                        "type": "object",
+                        "required": ["code", "message"],
+                        "properties": {
+                            "code": { "type": "string", "description": "Machine-readable error code" },
+                            "message": { "type": "string" }
+                        }
+                    }}
+                },
+                "Page": {
+                    "type": "object",
+                    "properties": {
+                        "page": { "type": "integer" },
+                        "per_page": { "type": "integer" },
+                        "total": { "type": "integer", "description": "Omitted on endpoints without a count" }
+                    }
+                },
+                "Envelope": {
+                    "type": "object",
+                    "required": ["data"],
+                    "description": "All read endpoints wrap their payload in `data`; list endpoints add `page`.",
+                    "properties": {
+                        "data": { "description": "Object or array depending on the endpoint" },
+                        "page": { "$ref": "#/components/schemas/Page" }
+                    }
+                },
+                "CreatedId": {
+                    "type": "object",
+                    "required": ["data"],
+                    "properties": { "data": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": { "id": { "type": "integer" } }
+                    }}
+                }
+            },
             "securitySchemes": {
                 "oauth2": { "type": "oauth2", "flows": {
                     "clientCredentials": { "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes.clone() },

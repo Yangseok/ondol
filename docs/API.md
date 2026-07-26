@@ -5,7 +5,12 @@
 > 특정 서비스 가정 없이 설정·스코프로 제어한다. 성숙한 API 플랫폼(Stripe·GitHub·
 > 네이버·페북) 수준의 개발자 경험을 목표로 한다.
 
-상태: **Phase 1·2 구현 완료** (읽기·쓰기·주문·인증 3종·멱등). Phase 3(웹훅·OpenAPI·대시보드·샌드박스) 남음. 진행 상황은 DECISIONS D-057.
+상태: **Phase 1~3 구현 완료** (읽기·쓰기·주문·인증 3종·멱등·웹훅·OpenAPI·개발자 문서).
+D-112 에서 reserve·books 읽기가, D-126 에서 통합검색이 추가됐다. 진행 상황은 DECISIONS D-057.
+
+> 이 문서는 사람이 읽는 설계·규약 문서다. **엔드포인트의 정본은 `/api/openapi.json`** 이며,
+> 라우터·openapi·개발자 HTML 문서의 경로 집합은 통합 테스트가 대조한다 (D-138/D-145) —
+> 셋 중 하나만 빠뜨리면 CI 가 실패한다.
 
 ---
 
@@ -43,6 +48,8 @@
 | `wiki:read` | 위키 문서/검색 | 앱 토큰 |
 | `shop:read` | 상품/카테고리/재고 조회 | 앱 토큰 |
 | `search:read` | 통합검색 | 앱 토큰 |
+| `reserve:read` | 예약 회차·좌석 가용성·일자별 점유 조회 (D-112) | 앱 토큰 |
+| `book:read` | 발행된 책 서가·목차·본문 조회 (D-112) | 앱 토큰 |
 | `board:write` | 글·댓글 작성/수정/삭제 | 클라이언트 정책(app/user) · **관리자 승인** |
 | `shop:order` | 주문 생성/조회 | 클라이언트 정책(app/user) · **관리자 승인** |
 
@@ -59,7 +66,7 @@ POST /api/oauth/token
 
 ### 4.2 Authorization Code + PKCE (user 모드 쓰기·주문) — Phase 2
 ```
-1) GET /api/oauth/authorize?response_type=code&client_id=..&redirect_uri=..
+1) GET /oauth/authorize?response_type=code&client_id=..&redirect_uri=..   # 웹 로그인·동의 화면(브라우저) — /api 접두사 없음
         &scope=shop:order&state=..&code_challenge=..&code_challenge_method=S256
    → (미로그인 시 로그인) → 동의 화면 → redirect_uri?code=..&state=..
 2) POST /api/oauth/token
@@ -88,6 +95,15 @@ GET /api/v1/wiki/pages/{title}
 GET /api/v1/shop/products?category=&q=&page=
 GET /api/v1/shop/products/{id}
 GET /api/v1/search?q=
+```
+헤드리스 확장(D-112) — 파생 포트폴리오의 예약·책 화면이 쓰는 읽기 전용 API:
+```
+GET /api/v1/reserve/events                      # reserve:read — 회차 목록(판매 상태·잔여)
+GET /api/v1/reserve/events/{id}/seats           # reserve:read — 좌석 배치·점유
+GET /api/v1/reserve/events/{id}/days            # reserve:read — 일자별 점유 {day,dnum,booked}
+GET /api/v1/books                               # book:read    — 발행된 책 서가
+GET /api/v1/books/{id}                          # book:read    — 책 상세·목차
+GET /api/v1/books/{id}/nodes/{node}             # book:read    — 절 본문
 ```
 쓰기·주문(Phase 2, `Idempotency-Key` 헤더 지원):
 ```
@@ -119,8 +135,10 @@ GET  /api/v1/shop/orders/{id}
 ```jsonc
 { "error": { "code":"forbidden_scope", "message":"...", "request_id":"..." } }
 ```
-  코드 예: `invalid_token` 401, `forbidden_scope` 403, `rate_limited` 429, `idempotency_conflict` 409, `not_found` 404.
-- **페이지네이션**: 기본 offset(`page`/`per_page`) + 대용량용 **cursor**(`?cursor=`) 옵션, `next` 커서 반환.
+  코드 예: `invalid_token` 401, `forbidden_scope` 403, `rate_limited` 429, `not_found` 404,
+  `out_of_stock`·`unavailable` 409(D-138). `request_id` 는 **응답 헤더 `X-Request-Id`** 로만 나간다(본문 아님).
+- **페이지네이션**: offset 방식(`page`/`per_page`, per_page 최대 100 · page 최대 1,000,000 — D-138).
+  cursor 방식은 **미구현**(대용량 수요가 생기면 추가).
 
 ## 9. 보안
 
@@ -166,7 +184,7 @@ api_request_log(id, client_id, user_id NULL, method, path, status, request_id, i
 ## 12. 단계
 
 - **Phase 1 (토대 + 읽기)**: `api_clients`/`api_tokens`/`api_request_log`, 개발자 셀프서비스 등록(`/developer/apps`)·관리자 오버사이트(`/admin/api`), `/api/oauth/token`(client_credentials)·revoke·introspect, `/api/v1` 읽기 엔드포인트, 인증·스코프 미들웨어, **레이트리밋 헤더·X-Request-Id·일관 에러**, 시크릿 2개 로테이션, 앱별 CORS, 감사로그. (LIFECYCLE.html에 API 미들웨어 계층 반영 — D-039)
-- **Phase 2 (사용자 위임 + 쓰기/주문)**: `/api/oauth/authorize` + 동의 화면, **PKCE**, **refresh 토큰**, `api_auth_codes`, 관리자 **스코프 승인 큐**, `board:write`·`shop:order` 엔드포인트 + **멱등키**(`api_idempotency_keys`), 클라이언트별 `write_mode`.
+- **Phase 2 (사용자 위임 + 쓰기/주문)**: `/oauth/authorize` + 동의 화면, **PKCE**, **refresh 토큰**, `api_auth_codes`, 관리자 **스코프 승인 큐**, `board:write`·`shop:order` 엔드포인트 + **멱등키**(`api_idempotency_keys`), 클라이언트별 `write_mode`.
 - **Phase 3 (개발자 경험 + 웹훅)**: **웹훅**(이벤트·HMAC·재시도 워커·이력), **OpenAPI 스펙 + 개발자 문서 페이지**, **앱 대시보드 통계**, **샌드박스/테스트 모드**, 앱 검증 메타데이터.
 
 ## 13. 미해결 (구현 중 확정)

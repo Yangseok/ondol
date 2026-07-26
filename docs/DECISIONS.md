@@ -2379,6 +2379,32 @@
 - **검증**: 통합 2건(자산 외 경로 404 + 자산은 계속 200 / 깨진 테마 활성화 거부 시 설정 불변).
   워크스페이스 664 전원 통과(662 → +2), clippy 클린.
 
+## D-145: API 계약 정본화 — 응답 스키마 + 문서 정정
+
+- **날짜**: 2026-07-26
+- **배경**: D-138 에서 라우터↔openapi↔HTML **경로 집합** 대조는 붙였지만, 정작 `openapi.json` 에
+  **응답 스키마가 0개**였다(18개 전부 `{"200": {"description": "Success"}}`, `components.schemas` 부재).
+  그래서 실질 필드 계약이 `fronts/lib/index.ts`(TS)와 HTML `<pre>` 예시뿐이었고,
+  후자는 한글 게이트가 `<pre>` 를 정책 제외해 무검증이라 **이미 틀려 있었다**
+  (`days` 응답이 문서 `{date,occupied}` vs 실제 `{day,dnum,booked}` — 3필드 전부 오기).
+- **결정 — 공통 구조만 스키마로, 상세는 열어둔다**:
+  엔드포인트별 전체 필드를 스펙에 적으면 유지보수 비용이 크고 실제와 어긋나기 쉽다(지금 HTML 이 그렇다).
+  대신 **봉투와 공통 오류**를 스키마로 못박고 상세는 `additionalProperties` 로 연다 —
+  `Error`(code/message) · `Envelope`(data + page) · `Page` · `CreatedId`.
+  모든 성공 응답이 `$ref` 로 이 중 하나를 참조한다.
+- **계약 테스트 확장**: 경로 집합 대조에 더해 (a) 공통 스키마 4종 존재, (b) **모든 200/201 응답이
+  `content` 를 가질 것**을 강제한다. 설명만 있는 응답이 남으면 계약이 다시 비어버리므로,
+  새 엔드포인트를 추가하면서 스키마를 빠뜨리면 CI 가 실패한다.
+- **`docs/API.md` 정정** (1차 점검이 지적한 stale 4종):
+  - 상태 헤더 "Phase 3 남음" → 실제로는 웹훅·OpenAPI·개발자 문서 모두 구현 완료
+  - **reserve·books 6개 엔드포인트 + 스코프 2종**(`reserve:read`/`book:read`) 추가 — D-112 이후 미갱신이었다
+  - §4.2 경로 오기 `/api/oauth/authorize` → 실제 `/oauth/authorize`(브라우저 동의 화면, `/api` 접두사 없음)
+  - 미구현 3건 정정: cursor 페이지네이션(미구현 명시), `request_id` 는 **본문이 아니라 헤더**,
+    `X-RateLimit-Reset`·`idempotency_conflict` 표기 정리. 페이지 상한(D-138)도 반영
+  - 문서 머리에 **"엔드포인트의 정본은 `/api/openapi.json`"** 을 명시 — 사람이 읽는 문서와 기계 계약의
+    역할을 갈라, 이 문서가 다시 정본 행세를 하다 stale 되는 것을 막는다
+- **검증**: 계약 테스트가 스키마 부재를 잡는지 확인. 워크스페이스 664 전원 통과, clippy 클린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
