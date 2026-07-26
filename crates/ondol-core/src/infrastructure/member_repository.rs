@@ -21,6 +21,16 @@ impl SeaOrmMemberRepository {
 }
 
 impl MemberRepository for SeaOrmMemberRepository {
+    /// 이 이메일로 가입된 계정이 있는가 (D-147). 대소문자 무시 — 사용자는 같은 주소로 인식한다.
+    async fn email_taken(&self, email: &str) -> anyhow::Result<bool> {
+        let found: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM users WHERE lower(email) = lower($1) LIMIT 1")
+                .bind(email)
+                .fetch_optional(self.db.get_postgres_connection_pool())
+                .await?;
+        Ok(found.is_some())
+    }
+
     async fn exists(&self, username: &str, nickname: &str) -> anyhow::Result<bool> {
         let found = users::Entity::find()
             .filter(

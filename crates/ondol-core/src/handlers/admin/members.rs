@@ -235,7 +235,7 @@ pub async fn member_detail(
         _ => String::new(),
     };
     let error = match params.error.as_deref() {
-        Some(k @ ("merge_self" | "merge_target" | "merge_same" | "merge_staff")) => {
+        Some(k @ ("merge_self" | "merge_target" | "merge_same" | "merge_staff" | "email_taken")) => {
             crate::i18n::translate(&ui, &format!("adm.err.{k}"))
         }
         _ => String::new(),
@@ -261,9 +261,24 @@ pub async fn member_update(
     };
     let nickname = form.nickname.trim();
     if !nickname.is_empty() {
+        // 이메일 유일성 (D-147) — DB 부분 유니크 인덱스와 같은 기준(대소문자 무시, 빈 값 제외).
+        // 검사 없이 저장하면 제약 위반이 500 으로 튀어 관리자가 이유를 알 수 없다.
+        let email = form.email.trim();
+        if !email.is_empty() {
+            let taken: Option<(i64,)> = sqlx::query_as(
+                "SELECT id FROM users WHERE lower(email) = lower($1) AND id <> $2 LIMIT 1",
+            )
+            .bind(email)
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+            if taken.is_some() {
+                return Ok(Redirect::to(&format!("/admin/members/{id}?error=email_taken")));
+            }
+        }
         let mut am: users::ActiveModel = member.into();
         am.nickname = Set(nickname.to_string());
-        am.email = Set(form.email.trim().to_string());
+        am.email = Set(email.to_string());
         // 순위(레벨)는 그룹 배정으로 관리한다 (D-048) — 직접 입력 폐지
         // 본인의 관리자 권한 해제/차단 불가 (잠금 방지)
         if me.id != id {

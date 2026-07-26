@@ -315,6 +315,32 @@ impl TestApp {
         User { username, nickname, client: c }
     }
 
+    /// 이메일을 지정해 가입을 시도한다 (D-147 중복 검사 테스트용). 성공 여부만 돌려준다.
+    pub async fn register_with_email(&self, email: &str) -> bool {
+        let c = new_client();
+        let html = self.cget_text(&c, "/register").await;
+        let csrf = extract_csrf(&html);
+        let captcha = solve_captcha(&html);
+        let res = c
+            .post(self.url("/register"))
+            .form(&[
+                ("csrf_token", csrf.as_str()),
+                ("username", format!("u{}", uniq()).as_str()),
+                ("password", PW),
+                ("password2", PW),
+                ("nickname", format!("n{}", uniq()).as_str()),
+                ("email", email),
+                ("captcha", captcha.as_str()),
+                ("agree_terms", "on"),
+                ("agree_privacy", "on"),
+            ])
+            .send()
+            .await
+            .expect("가입 요청 실패");
+        // 성공은 303 리다이렉트, 실패는 폼 재렌더(200)
+        res.status() == 303
+    }
+
     /// 회원가입 후 관리자(is_admin, level 10)로 승격된 사용자
     pub async fn register_admin(&self) -> User {
         let u = self.register().await;

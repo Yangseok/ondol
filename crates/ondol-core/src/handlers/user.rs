@@ -254,6 +254,7 @@ pub(crate) fn reg_error_key(e: &crate::domain::member::RegError) -> &'static str
         PasswordMismatch => "auth.err.password_mismatch",
         EmptyNickname => "auth.err.nickname_empty",
         Duplicate => "auth.err.duplicate",
+        DuplicateEmail => "auth.err.duplicate_email",
     }
 }
 

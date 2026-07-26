@@ -15,6 +15,9 @@ pub trait MemberRepository {
     ) -> impl Future<Output = anyhow::Result<bool>> + Send;
 
     /// 회원 생성(비밀번호 해시 포함) + 가입 포인트 적립. 새 회원 id 반환.
+    /// 이 이메일로 이미 가입된 계정이 있는가 (D-147). 빈 이메일은 항상 false(선택 항목).
+    fn email_taken(&self, email: &str) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
     fn create(
         &self,
         new: &NewMember,
@@ -51,7 +54,13 @@ impl<R: MemberRepository> RegisterMemberService<R> {
         if self.repo.exists(new.username.as_str(), new.nickname.as_str()).await? {
             return Ok(Err(RegError::Duplicate));
         }
-        let id = self.repo.create(&new, req.email.trim(), req.email_verified).await?;
+        // 이메일 중복 차단 (D-147) — 이메일은 선택 항목이라 **빈 값은 검사하지 않는다**.
+        // 값이 있으면 계정 식별자로 쓰이므로(비밀번호 재설정·알림) 유일해야 한다.
+        let email = req.email.trim();
+        if !email.is_empty() && self.repo.email_taken(email).await? {
+            return Ok(Err(RegError::DuplicateEmail));
+        }
+        let id = self.repo.create(&new, email, req.email_verified).await?;
         Ok(Ok(id))
     }
 }
@@ -63,16 +72,25 @@ mod tests {
 
     struct FakeRepo {
         taken: bool,
+        /// 이메일 중복 시뮬레이션 (D-147)
+        email_dup: bool,
         created: Mutex<Option<(String, bool)>>, // (username, email_verified)
     }
     impl FakeRepo {
         fn new(taken: bool) -> Self {
-            Self { taken, created: Mutex::new(None) }
+            Self { taken, email_dup: false, created: Mutex::new(None) }
+        }
+        /// 이메일만 중복인 상황 (D-147)
+        fn with_email_taken() -> Self {
+            Self { taken: false, email_dup: true, created: Mutex::new(None) }
         }
     }
     impl MemberRepository for FakeRepo {
         async fn exists(&self, _u: &str, _n: &str) -> anyhow::Result<bool> {
             Ok(self.taken)
+        }
+        async fn email_taken(&self, _email: &str) -> anyhow::Result<bool> {
+            Ok(self.email_dup)
         }
         async fn create(&self, new: &NewMember, _email: &str, ev: bool) -> anyhow::Result<i64> {
             *self.created.lock().unwrap() = Some((new.username.as_str().to_string(), ev));
@@ -113,5 +131,42 @@ mod tests {
         let result = svc.register(req("ab", "secret1", "secret1", "길동")).await.unwrap();
         assert_eq!(result, Err(RegError::InvalidUsername));
         assert!(svc.repo.created.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn duplicate_email_is_rejected() {
+        // 이메일은 비밀번호 재설정·알림의 계정 식별자다 — 중복되면 어느 계정 것인지 모호해지고
+        // 한 사람이 같은 메일로 계정을 무한히 만드는 통로가 된다 (D-147).
+        let svc = RegisterMemberService::new(FakeRepo::with_email_taken());
+        let r = svc
+            .register(RegisterRequest {
+                username: "newbie".into(),
+                password: "secret1".into(),
+                password2: "secret1".into(),
+                nickname: "새내기".into(),
+                email: "dup@example.com".into(),
+                email_verified: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(r, Err(RegError::DuplicateEmail));
+    }
+
+    #[tokio::test]
+    async fn empty_email_is_not_checked_for_duplicates() {
+        // 이메일은 선택 항목이다 — 빈 값이 "중복"으로 막히면 가입 자체가 불가능해진다.
+        let svc = RegisterMemberService::new(FakeRepo::with_email_taken());
+        let r = svc
+            .register(RegisterRequest {
+                username: "newbie2".into(),
+                password: "secret1".into(),
+                password2: "secret1".into(),
+                nickname: "새내기2".into(),
+                email: "   ".into(),
+                email_verified: false,
+            })
+            .await
+            .unwrap();
+        assert!(r.is_ok(), "빈 이메일은 중복 검사 대상이 아니다: {r:?}");
     }
 }

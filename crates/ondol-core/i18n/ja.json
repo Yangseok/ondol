@@ -44,6 +44,7 @@
   "auth.err.password_mismatch": "パスワードが一致しません。",
   "auth.err.nickname_empty": "ニックネームを入力してください。",
   "auth.err.duplicate": "そのユーザー名またはニックネームは既に使用されています。",
+  "auth.err.duplicate_email": "すでに使用されているメールアドレスです。",
   "auth.err.throttled": "ログイン試行が多すぎます。しばらくして（約15分後）再度お試しください。",
   "auth.err.blocked": "ブロックされたアカウントです。管理者にお問い合わせください。",
   "auth.err.email_unverified": "メール認証が完了していないアカウントです。登録時に届いたメールのリンクをご確認ください。",
@@ -1976,5 +1977,6 @@
   "err.image_deleted": "削除された画像です",
   "err.ip_blocked": "アクセスがブロックされたIPです。",
   "err.ip_admin_denied": "管理者ページへのアクセスが許可されていないIPです。",
-  "aim.msg.bad_endpoint": "そのエンドポイントは使用できません（http/https のみ・クラウドメタデータ不可）。"
+  "aim.msg.bad_endpoint": "そのエンドポイントは使用できません（http/https のみ・クラウドメタデータ不可）。",
+  "adm.err.email_taken": "他の会員が既に使用しているメールアドレスです。"
 }

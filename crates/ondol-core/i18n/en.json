@@ -44,6 +44,7 @@
   "auth.err.password_mismatch": "Passwords do not match.",
   "auth.err.nickname_empty": "Please enter a nickname.",
   "auth.err.duplicate": "That username or nickname is already in use.",
+  "auth.err.duplicate_email": "That email address is already in use.",
   "auth.err.throttled": "Too many login attempts. Please try again later (about 15 minutes).",
   "auth.err.blocked": "This account is blocked. Please contact the administrator.",
   "auth.err.email_unverified": "This account's email is not verified. Please check the link in the signup email.",
@@ -1976,5 +1977,6 @@
   "err.image_deleted": "This image was deleted",
   "err.ip_blocked": "Your IP address is blocked.",
   "err.ip_admin_denied": "This IP is not allowed to access the admin area.",
-  "aim.msg.bad_endpoint": "That endpoint is not allowed (http/https only; cloud metadata addresses are blocked)."
+  "aim.msg.bad_endpoint": "That endpoint is not allowed (http/https only; cloud metadata addresses are blocked).",
+  "adm.err.email_taken": "That email is already used by another member."
 }

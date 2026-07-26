@@ -306,3 +306,36 @@ async fn social_unlink_from_profile_with_last_method_guard() {
             .unwrap();
     assert_eq!(left2, 0, "연결 해제됨");
 }
+
+/// D-147 회귀: 같은 이메일로 두 번 가입할 수 없다.
+///
+/// 이메일은 비밀번호 재설정·알림의 계정 식별자다. 예전에는 UNIQUE 도 중복 확인 코드도 없어
+/// 한 주소로 계정을 무한히 만들 수 있었고, 재설정 메일이 어느 계정 것인지 모호했다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn duplicate_email_registration_is_rejected() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let email = format!("dup{}@example.com", uniq());
+
+    assert!(app.register_with_email(&email).await, "첫 가입은 성공해야 한다");
+    // 같은 주소(대소문자만 다르게) 재가입 → 거부
+    assert!(
+        !app.register_with_email(&email.to_uppercase()).await,
+        "같은 이메일(대소문자 무시)로는 재가입할 수 없다"
+    );
+
+    let (n,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM users WHERE lower(email) = lower($1)")
+            .bind(&email)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(n, 1, "계정이 하나만 남아야 한다");
+}
+
+/// 이메일은 선택 항목이다 — 빈 값으로는 여러 명이 가입할 수 있어야 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn empty_email_still_allows_multiple_signups() {
+    let Some(app) = TestApp::spawn().await else { return };
+    assert!(app.register_with_email("").await);
+    assert!(app.register_with_email("").await, "빈 이메일은 유일성 대상이 아니다");
+}
