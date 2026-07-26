@@ -451,6 +451,26 @@ pub async fn delete(
     for f in &files {
         let _ = state.files.delete(&f.stored_name).await;
     }
+    // ML 라벨 보존 (D-136/D-155) — 삭제 직전 스냅샷. 이 경로는 본인 글뿐 아니라
+    // **전체 관리자·게시판 부관리자가 남의 글을 지울 때**도 쓰인다(`owned_post` 가 허용).
+    // 관리자가 지운 글은 스팸 분류의 최고 품질 라벨인데, 여기만 빠져 매일 증발하고 있었다
+    // (같은 상황의 댓글 경로는 처음부터 기록하고 있었다 — 대조군).
+    let actor = crate::auth::current_user(&state.db, &session).await?;
+    let is_author = post.user_id.is_some() && post.user_id == actor.as_ref().map(|u| u.id);
+    crate::moderation::record(
+        &state.db,
+        "post",
+        post.id,
+        crate::moderation::delete_action(is_author),
+        actor.as_ref().map(|u| u.id),
+        Some(post.board_id),
+        post.user_id,
+        "",
+        &post.title,
+        &post.content,
+        "",
+    )
+    .await;
     // 삭제 + 포인트 회수는 유스케이스에 위임 (DDD, D-036)
     DeletePostService::new(SeaOrmPostRepository::new(state.db.clone()))
         .delete(post.id, post.user_id)

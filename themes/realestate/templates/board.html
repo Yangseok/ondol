@@ -8,7 +8,7 @@
   <header class="re-head">
     <h1 class="re-title">{{ board.name }}</h1>
     {% if board.description %}<p class="re-desc">{{ board.description }}</p>{% endif %}
-    <div class="re-mapnote">🗺 지도 보기 (연동 예정)</div>
+    <div class="re-mapnote">{{ t(key="re.map_soon", lang=lang) }}</div>
   </header>
 
   {% include "partials/board_toolbar.html" %}

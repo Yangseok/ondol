@@ -66,7 +66,7 @@ pub async fn migrate(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
+pub async fn init(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
     // 스키마는 버전드 마이그레이션 러너로 적용한다(D-073). migrations/*.sql 참고.
     migrate(db).await?;
 
@@ -96,13 +96,13 @@ pub async fn init(db: &DatabaseConnection) -> anyhow::Result<()> {
         let _ = db.execute_unprepared(stmt).await;
     }
 
-    seed(db).await
+    seed(db, default_lang).await
 }
 
 /// 최초 기동 시드 — 관리자 계정(D-027)·기본 그룹/게시판/메뉴·약관 페이지·site_settings 기본값.
 /// 전부 멱등(비어 있을 때만/키 없을 때만 삽입)이라 재기동·다중 인스턴스 순차 기동에 안전하다.
 /// 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
-async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
+async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
         // 최초 1회만 콘솔에 출력한다 — 고정 비밀번호(admin123)가 배포본에 남는 것을 방지
@@ -250,16 +250,16 @@ async fn seed(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
 
-    // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다
+    // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다.
+    // 문구는 **사이트 기본 언어**로 시드한다 (D-155) — 예전에는 한국어 고정이라
+    // `DEFAULT_LANG=en` 으로 띄운 파생 사이트도 가입 화면이 한국어 약관으로 갔다.
+    // (이후 수정은 관리자 ▸ 페이지 관리. 시드는 최초 1회뿐이라 언어 변경을 따라가지 않는다.)
     if crate::entities::pages::Entity::find().count(db).await? == 0 {
-        for (slug, title, content) in [
-            ("terms", "이용약관", "<p>이용약관을 입력하세요. (관리자 → 페이지 관리에서 수정)</p>"),
-            ("privacy", "개인정보처리방침", "<p>개인정보처리방침을 입력하세요. (관리자 → 페이지 관리에서 수정)</p>"),
-        ] {
+        for slug in ["terms", "privacy"] {
             crate::entities::pages::ActiveModel {
                 slug: Set(slug.to_string()),
-                title: Set(title.to_string()),
-                content: Set(content.to_string()),
+                title: Set(crate::i18n::translate(default_lang, &format!("seed.{slug}.title"))),
+                content: Set(crate::i18n::translate(default_lang, &format!("seed.{slug}.body"))),
                 ..Default::default()
             }
             .insert(db)

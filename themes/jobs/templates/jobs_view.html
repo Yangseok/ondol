@@ -1,5 +1,8 @@
 {# 채용 공고 상세 + 지원 폼 (D-114) — jobs 사이트 라우트(/jobs/{id})가 렌더.
-   테마 패키지에 동봉(사이트=jobs 테마 고정). 데모 문구는 테마 정책상 ko(파생 소관). #}
+   테마 패키지에 동봉(사이트=jobs 테마 고정).
+   문구는 코어 카탈로그의 `jobs.*` 키를 쓴다 (D-155) — 헤더의 언어 스위처가 이 페이지에서도
+   동작하는데 본문만 ko 로 굳어 있으면 "10벌 전부 다국어"(D-111)가 성립하지 않는다.
+   파생 사이트는 SITE_I18N_DIR 오버레이로 키 단위 교체 (D-146). #}
 {% extends "base.html" %}
 {% block title %}{{ job_title }}{% endblock title %}
 {% block content %}
@@ -9,33 +12,34 @@
   <p class="job-meta-line" style="color:var(--c-primary-dark);font-weight:700">{{ job_meta }}</p>
 
   {% if applied == "1" %}
-  <p class="success">지원이 접수되었습니다. 지원 현황은 채용 담당자가 확인 후 연락드립니다.</p>
+  <p class="success">{{ t(key="jobs.applied_ok", lang=lang) }}</p>
   {% elif applied == "dup" %}
-  <p class="error">이미 지원한 공고입니다.</p>
+  <p class="error">{{ t(key="jobs.applied_dup", lang=lang) }}</p>
   {% endif %}
 
   <div style="white-space:pre-wrap;line-height:1.8;border-top:1px solid var(--c-border-light);margin-top:14px;padding-top:14px">{{ job_body }}</div>
 
   <div style="margin-top:22px;border-top:1px solid var(--c-border-light);padding-top:16px">
-    <p class="muted" style="font-size:13px">지금까지 {{ applicants }}명이 지원했습니다.</p>
+    {% set applicants_n = applicants ~ "" %}
+    <p class="muted" style="font-size:13px">{{ t(key="jobs.applicants_n", lang=lang) | replace(from="{n}", to=applicants_n) }}</p>
     {% if user %}
       {% if already_applied %}
-      <button class="btn" disabled>지원 완료</button>
+      <button class="btn" disabled>{{ t(key="jobs.apply_done", lang=lang) }}</button>
       {% else %}
       <form method="post" action="/jobs/apply/{{ job_id }}">
         {% include "partials/csrf.html" %}
         <label style="display:block;margin-bottom:8px">
-          자기소개 (선택)
-          <textarea name="message" rows="4" style="width:100%" placeholder="간단한 소개나 포트폴리오 링크를 남겨주세요"></textarea>
+          {{ t(key="jobs.intro_label", lang=lang) }}
+          <textarea name="message" rows="4" style="width:100%" placeholder="{{ t(key="jobs.intro_ph", lang=lang) }}"></textarea>
         </label>
-        <button type="submit" class="btn btn-primary">이 공고에 지원하기</button>
+        <button type="submit" class="btn btn-primary">{{ t(key="jobs.apply_btn", lang=lang) }}</button>
       </form>
       {% endif %}
     {% else %}
-    <a href="/login" class="btn btn-primary">로그인하고 지원하기</a>
+    <a href="/login" class="btn btn-primary">{{ t(key="jobs.login_to_apply", lang=lang) }}</a>
     {% endif %}
   </div>
 
-  <p style="margin-top:18px"><a href="/board/jobs" class="btn btn-sm">← 공고 목록</a></p>
+  <p style="margin-top:18px"><a href="/board/jobs" class="btn btn-sm">← {{ t(key="jobs.back_to_list", lang=lang) }}</a></p>
 </div>
 {% endblock content %}

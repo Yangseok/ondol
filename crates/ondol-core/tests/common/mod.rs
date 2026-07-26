@@ -145,7 +145,7 @@ impl TestApp {
                 let db = db.clone();
                 let pool = pool.clone();
                 async move {
-                    if let Err(e) = ondol_core::db::init(&db).await {
+                    if let Err(e) = ondol_core::db::init(&db, "ko").await {
                         eprintln!("[통합테스트] db::init 실패: {e}");
                         return false;
                     }

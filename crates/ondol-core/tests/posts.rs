@@ -424,3 +424,52 @@ async fn delete_refunds_snapshot_not_current_board_rate() {
         "인상된 요율이 아니라 지급액만큼만 회수"
     );
 }
+
+/// 글 삭제도 ML 라벨을 보존한다 (D-136 후속, D-155).
+///
+/// 관리자가 지운 글은 스팸 분류의 최고 품질 라벨인데, 이 경로만 기록이 빠져 매일 증발했다.
+/// (같은 상황의 댓글 경로는 처음부터 기록하고 있었다 — 본인/관리자 구분까지.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_post_archives_moderation_label() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+
+    // ① 본인 삭제 → author_delete (스팸 라벨 아님, 맥락만 보존)
+    let mine = app.write_post(&author, &slug, "내가지운글", "본문 A").await;
+    app.post_form(&author.client, &format!("/post/{mine}/delete"), &format!("/post/{mine}"), &[])
+        .await;
+    let (action, title): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT action, title FROM moderation_events WHERE target_kind='post' AND target_id=$1",
+    )
+    .bind(mine)
+    .fetch_one(&app.pool)
+    .await
+    .expect("본인 삭제도 기록된다");
+    assert_eq!(action, "author_delete");
+    assert_eq!(title, "내가지운글", "본문·제목 스냅샷이 남는다");
+
+    // ② 관리자가 남의 글 삭제 → admin_delete (스팸 라벨)
+    let theirs = app.write_post(&author, &slug, "관리자가지운글", "스팸 본문").await;
+    app.post_form(&admin.client, &format!("/post/{theirs}/delete"), &format!("/post/{theirs}"), &[])
+        .await;
+    let (action, body, author_id): (String, String, Option<i64>) = ondol_core::sqlx::query_as(
+        "SELECT action, body, author_id FROM moderation_events WHERE target_kind='post' AND target_id=$1",
+    )
+    .bind(theirs)
+    .fetch_one(&app.pool)
+    .await
+    .expect("관리자 삭제가 기록된다");
+    assert_eq!(action, "admin_delete", "관리자 삭제는 스팸 라벨로 구분된다");
+    assert!(body.contains("스팸 본문"), "본문 스냅샷 보존");
+    assert_eq!(author_id, Some(app.user_id(&author.username).await), "원작성자 귀속");
+
+    // 글 자체는 지워졌다(라벨만 남는다).
+    let (left,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM posts WHERE id=$1")
+        .bind(theirs)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}

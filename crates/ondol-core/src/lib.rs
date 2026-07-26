@@ -433,7 +433,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
             .bind(LOCK_DB_INIT)
             .execute(&mut *lock_conn)
             .await?;
-        let init_result = match db::init(&db).await {
+        let init_result = match db::init(&db, &config.default_lang).await {
             Ok(()) => site.init_db(&db).await,
             Err(e) => Err(e),
         };

@@ -143,3 +143,31 @@ async fn accept_language_sets_initial_language_on_first_visit() {
         .unwrap();
     assert!(html.contains("Log in"), "수동 선택(en)이 Accept-Language(ja)보다 우선");
 }
+
+/// 시드 법정 페이지는 **사이트 기본 언어**로 만들어진다 (D-155).
+///
+/// 예전에는 한국어 고정이라 `DEFAULT_LANG=en` 으로 띄운 파생 사이트도 가입 화면의
+/// 약관 링크가 한국어 문서로 갔다 — 뼈대(D-026)로서는 갭이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seeded_legal_pages_follow_default_lang() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 하네스는 'ko' 로 시드한다(공유 DB, 최초 1회) — 그 결과가 카탈로그 값과 같아야 한다.
+    let (title,): (String,) =
+        ondol_core::sqlx::query_as("SELECT title FROM pages WHERE slug = 'terms'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(title, ondol_core::i18n::translate("ko", "seed.terms.title"));
+    // 카탈로그 키가 없으면 translate 가 키 원문을 돌려준다 — 그 상태를 통과시키지 않는다.
+    assert!(!title.starts_with("seed."), "카탈로그 키 누락: {title}");
+
+    // 세 언어 모두 값이 있고 서로 다르다(파리티 테스트가 존재만 보므로 내용도 확인).
+    for slug in ["terms", "privacy"] {
+        let ko = ondol_core::i18n::translate("ko", &format!("seed.{slug}.title"));
+        let en = ondol_core::i18n::translate("en", &format!("seed.{slug}.title"));
+        let ja = ondol_core::i18n::translate("ja", &format!("seed.{slug}.title"));
+        assert!(!ko.is_empty() && !en.is_empty() && !ja.is_empty());
+        assert_ne!(ko, en, "{slug}: 언어별로 달라야 한다");
+        assert_ne!(en, ja, "{slug}: 언어별로 달라야 한다");
+    }
+}

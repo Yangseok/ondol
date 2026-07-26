@@ -199,7 +199,10 @@ mod tests {
     fn templates_have_no_hardcoded_korean() {
         let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
         let mut offenders: Vec<String> = Vec::new();
-        for dir in ["templates", "skins"] {
+        // 게이트 범위에 **themes/** 도 포함한다 (D-155) — 테마 패키지 템플릿도 사용자가 보는
+        // 화면이고 헤더의 언어 스위처가 함께 동작한다. 예전에는 여기만 빠져 있어
+        // `themes/jobs` 상세가 ko 로 굳어 있었다.
+        for dir in ["templates", "skins", "themes"] {
             scan_dir(&format!("{root}/{dir}"), &mut offenders);
         }
         assert!(
@@ -223,6 +226,9 @@ mod tests {
             }
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
             let mut in_block_comment = false; // {# .. #} / /* .. */ 블록 주석 추적(개행 포함)
+            // `i18n-ok:` 마커가 있는 줄은 정책 예외로 넘긴다 (D-155).
+            // **사유를 함께 적는 것이 규약** — 표시 문구가 아니라 시드 데이터와의 비교 등
+            // I18N.md 예외표에 해당하는 경우만. 마커는 원문(주석 포함)에서 찾는다.
             let mut in_pre = false; // <pre> 코드 예시(샘플 데이터)는 정책상 제외 (I18N.md)
             for (i, line) in text.lines().enumerate() {
                 let mut l = line.to_string();
@@ -264,6 +270,9 @@ mod tests {
                 // 라인 주석(// — JS) 이후 무시. URL(://)의 //는 제외.
                 if let Some(p) = l.find("//").filter(|p| *p == 0 || !l[..*p].ends_with(':')) {
                     l = l[..p].to_string();
+                }
+                if line.contains("i18n-ok") {
+                    continue;
                 }
                 if l.chars().any(|c| ('\u{ac00}'..='\u{d7a3}').contains(&c)) {
                     out.push(format!("{}:{}: {}", path.display(), i + 1, l.trim()));

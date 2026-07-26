@@ -29,14 +29,15 @@
     {% endif %}
 
     {% for p in posts %}
-    <li class="fthread{% if p.category == '해결됨' %} solved{% endif %}">
+    {% set solved = p.category == '해결됨' %}{# i18n-ok: 시드 데모 데이터(카테고리 값)와의 비교 — 표시 문구가 아니다 (I18N.md 예외표) #}
+    <li class="fthread{% if solved %} solved{% endif %}">
       <span class="favatar">{{ p.nickname | truncate(length=1, end="") }}</span>
       <div class="fmain">
         <a class="ftitle" href="/post/{{ p.id }}">
-          {% if p.category == '해결됨' %}<span class="fsolved" title="채택">✓</span> {% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}
+          {% if solved %}<span class="fsolved" title="{{ t(key="forum.solved", lang=lang) }}">✓</span> {% endif %}{% if p.is_secret %}🔒 {% endif %}{{ p.title }}
         </a>
         <div class="fmeta">
-          {% if p.category and p.category != '해결됨' %}<span class="fcat">{{ p.category }}</span>{% endif %}
+          {% if p.category and not solved %}<span class="fcat">{{ p.category }}</span>{% endif %}
           <span class="fauthor">{{ p.nickname }}</span>
           <span class="fdot">·</span>
           <span class="fdate">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
