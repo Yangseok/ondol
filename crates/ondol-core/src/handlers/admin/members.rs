@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use crate::application::register_member::{RegisterMemberService, RegisterRequest};
+use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::CurrentUser;
 use crate::domain::access::Capability;
 use crate::infrastructure::member_repository::SeaOrmMemberRepository;
@@ -282,11 +283,13 @@ pub async fn member_update(
 pub async fn member_point(
     State(state): State<AppState>,
     _session: Session,
-    _: RequireCap<caps::Members>,
+    RequireCap { user: me, .. }: RequireCap<caps::Members>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<i64>,
     Form(form): Form<PointForm>,
 ) -> Result<Redirect> {
-    if users::Entity::find_by_id(id).one(&state.db).await?.is_some() {
+    if let Some(target) = users::Entity::find_by_id(id).one(&state.db).await? {
         // 포인트 사유는 표시 시점 번역 인코딩(D-093): 자유 입력은 pt.admin_adjust의 파라미터로.
         let reason = if form.reason.trim().is_empty() {
             "pt.admin_grant".to_string()
@@ -294,6 +297,21 @@ pub async fn member_point(
             format!("pt.admin_adjust\u{1f}{}", form.reason.trim())
         };
         points::give(&state.db, id, form.amount, &reason).await?;
+        // 감사 (D-138) — 금전(포인트) 수동 증감은 행위자와 사유를 남긴다
+        let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+        audit::record(
+            &state,
+            &me,
+            AuditEntry {
+                action: AuditAction::PointAdjust,
+                target_kind: "member",
+                target_id: Some(id),
+                target_name: &target.username,
+                detail: &format!("{:+} / 사유: {}", form.amount, form.reason.trim()),
+                ip: &ip,
+            },
+        )
+        .await;
     }
     Ok(Redirect::to(&format!("/admin/members/{}", id)))
 }
@@ -302,6 +320,8 @@ pub async fn member_toggle_admin(
     State(state): State<AppState>,
     _session: Session,
     RequireCap { user: me, .. }: RequireCap<caps::Members>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     // `is_admin` 부여는 곧 슈퍼관리자 승격이다 — 슈퍼관리자만 (D-138).
@@ -309,9 +329,25 @@ pub async fn member_toggle_admin(
     if me.id != id && me.has(Capability::SuperAdmin) {
         if let Some(target) = users::Entity::find_by_id(id).one(&state.db).await? {
             let toggled = !target.is_admin;
+            let tname = target.username.clone();
             let mut am: users::ActiveModel = target.into();
             am.is_admin = Set(toggled);
             am.update(&state.db).await?;
+            // 감사 (D-138) — 되돌리기 어렵고 분쟁 소지가 큰 조작은 행위자를 남긴다
+            let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+            audit::record(
+                &state,
+                &me,
+                AuditEntry {
+                    action: if toggled { AuditAction::AdminGrant } else { AuditAction::AdminRevoke },
+                    target_kind: "member",
+                    target_id: Some(id),
+                    target_name: &tname,
+                    detail: if toggled { "관리자 권한 부여" } else { "관리자 권한 회수" },
+                    ip: &ip,
+                },
+            )
+            .await;
         }
     }
     Ok(Redirect::to("/admin/members"))
@@ -321,6 +357,8 @@ pub async fn member_delete(
     State(state): State<AppState>,
     _session: Session,
     RequireCap { user: me, .. }: RequireCap<caps::Members>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
     if me.id != id {
@@ -334,8 +372,27 @@ pub async fn member_delete(
         if target_is_admin && !me.has(Capability::SuperAdmin) {
             return Ok(Redirect::to(&format!("/admin/members/{id}")));
         }
+        let tname = users::Entity::find_by_id(id)
+            .one(&state.db)
+            .await?
+            .map(|u| u.username)
+            .unwrap_or_default();
         // 회원의 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제된다.
         users::Entity::delete_by_id(id).exec(&state.db).await?;
+        let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+        audit::record(
+            &state,
+            &me,
+            AuditEntry {
+                action: AuditAction::MemberDelete,
+                target_kind: "member",
+                target_id: Some(id),
+                target_name: &tname,
+                detail: "관리자 강제 삭제(연관 데이터 CASCADE)",
+                ip: &ip,
+            },
+        )
+        .await;
     }
     Ok(Redirect::to("/admin/members"))
 }
@@ -467,13 +524,34 @@ async fn write_role_caps(
     }
     to_write.sort();
     to_write.dedup();
-    for cap in to_write {
+    let audit_detail = format!("권한: [{}]", to_write.join(", "));
+    for cap in &to_write {
         sqlx::query("INSERT INTO member_group_caps (group_id, capability) VALUES ($1, $2) ON CONFLICT DO NOTHING")
             .bind(group_id)
-            .bind(&cap)
+            .bind(cap)
             .execute(&state.pool)
             .await?;
     }
+    // 감사 (D-138) — 그룹 권한 변경은 위임 관리의 근간이라 변경 결과를 남긴다.
+    // 두 호출부(생성/수정)가 공유하도록 여기서 기록한다.
+    let gname: String = sqlx::query_scalar("SELECT name FROM member_groups WHERE id = $1")
+        .bind(group_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or_default();
+    audit::record(
+        state,
+        actor,
+        AuditEntry {
+            action: AuditAction::RoleCapsChange,
+            target_kind: "group",
+            target_id: Some(group_id),
+            target_name: &gname,
+            detail: &audit_detail,
+            ip: "",
+        },
+    )
+    .await;
     Ok(())
 }
 
@@ -813,6 +891,23 @@ pub async fn member_merge(
                 "[merge] {}(#{id}) → #{target_id}: 글 {} 댓글 {} 포인트 {} (by {})",
                 summary.source_username, summary.posts, summary.comments, summary.points, actor.username
             );
+            // 감사 (D-138) — 병합은 원 계정이 사라지므로 되돌릴 수 없다
+            audit::record(
+                &state,
+                &actor,
+                AuditEntry {
+                    action: AuditAction::MemberMerge,
+                    target_kind: "member",
+                    target_id: Some(target_id),
+                    target_name: &summary.source_username,
+                    detail: &format!(
+                        "#{id}({}) → #{target_id} / 글 {} 댓글 {} 포인트 {}",
+                        summary.source_username, summary.posts, summary.comments, summary.points
+                    ),
+                    ip: "",
+                },
+            )
+            .await;
             Ok(Redirect::to(&format!("/admin/members/{target_id}?msg=merged")))
         }
         Err(MergeError::SameAccount) => Ok(back("merge_same")),
@@ -850,3 +945,74 @@ async fn grant_group(state: &AppState, actor: &CurrentUser, user_id: i64, group_
 
 // ----- FAQ 관리 (D-022) -----
 
+
+// ── 감사 로그 조회 (D-138) ────────────────────────────────────────────────────
+
+#[derive(Serialize, sqlx::FromRow)]
+struct AuditRow {
+    id: i64,
+    actor_name: String,
+    action: String,
+    target_kind: String,
+    target_id: Option<i64>,
+    target_name: String,
+    detail: String,
+    ip: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub struct AuditQuery {
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub page: Option<i64>,
+}
+
+/// GET /admin/audit — 권한·금전 조작 이력.
+///
+/// 기록만 있고 볼 수 없으면 감사가 아니다 — 목록·조작종류 필터·페이지네이션을 갖춘다.
+/// 열람은 `Roles`(권한 관리) 권한 — 감사 대상이 권한·금전이므로 회원관리보다 좁게 잡는다.
+pub async fn audit_log(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Roles>,
+    axum::extract::Query(q): axum::extract::Query<AuditQuery>,
+) -> Result<Response> {
+    let action = q.action.unwrap_or_default();
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM admin_audit_log WHERE ($1 = '' OR action = $1)",
+    )
+    .bind(&action)
+    .fetch_one(&state.pool)
+    .await?;
+    let pager = crate::handlers::paginate(q.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
+    let rows = sqlx::query_as::<_, AuditRow>(
+        "SELECT id, actor_name, action, target_kind, target_id, target_name, detail, ip, created_at
+         FROM admin_audit_log
+         WHERE ($1 = '' OR action = $1)
+         ORDER BY id DESC LIMIT $2 OFFSET $3",
+    )
+    .bind(&action)
+    .bind(pager.per_page)
+    .bind(pager.offset)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("entries", &rows);
+    ctx.insert("pager", &pager);
+    ctx.insert("action", &action);
+    ctx.insert(
+        "actions",
+        &[
+            "admin_grant",
+            "admin_revoke",
+            "member_delete",
+            "member_merge",
+            "point_adjust",
+            "role_caps_change",
+        ],
+    );
+    Ok(render(&state, "admin/audit.html", &ctx)?.into_response())
+}

@@ -1953,5 +1953,20 @@
   "rsv.search_date": "出発日",
   "rsv.search_guests": "人数",
   "rsv.search_btn": "検索",
-  "rsv.search_reset": "すべて表示"
+  "rsv.search_reset": "すべて表示",
+  "adm.audit_title": "監査ログ",
+  "adm.audit_desc": "権限・金銭操作の履歴です。誰がいつ何をしたかを記録します。",
+  "adm.audit_action": "操作",
+  "adm.audit_all": "すべて",
+  "adm.audit_when": "日時",
+  "adm.audit_actor": "実行者",
+  "adm.audit_target": "対象",
+  "adm.audit_detail": "詳細",
+  "adm.audit_empty": "記録がありません。",
+  "adm.audit_act.admin_grant": "管理者権限の付与",
+  "adm.audit_act.admin_revoke": "管理者権限の剥奪",
+  "adm.audit_act.member_delete": "会員削除",
+  "adm.audit_act.member_merge": "アカウント統合",
+  "adm.audit_act.point_adjust": "ポイント調整",
+  "adm.audit_act.role_caps_change": "グループ権限の変更"
 }

@@ -1,0 +1,52 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.audit_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.audit_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.audit_desc", lang=lang) }}</p>
+
+<form method="get" action="/admin/audit" class="form" style="display:flex;gap:8px;align-items:end;margin-bottom:12px">
+  <label>{{ t(key="adm.audit_action", lang=lang) }}
+    <select name="action">
+      <option value="">{{ t(key="adm.audit_all", lang=lang) }}</option>
+      {% for a in actions %}
+      <option value="{{ a }}"{% if a == action %} selected{% endif %}>{{ t(key="adm.audit_act." ~ a, lang=lang) }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+</form>
+
+{% if entries | length == 0 %}
+<p class="empty">{{ t(key="adm.audit_empty", lang=lang) }}</p>
+{% else %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>{{ t(key="adm.audit_when", lang=lang) }}</th>
+      <th>{{ t(key="adm.audit_actor", lang=lang) }}</th>
+      <th>{{ t(key="adm.audit_action", lang=lang) }}</th>
+      <th>{{ t(key="adm.audit_target", lang=lang) }}</th>
+      <th>{{ t(key="adm.audit_detail", lang=lang) }}</th>
+      <th>IP</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for e in entries %}
+    <tr>
+      <td>{{ e.created_at | date(format="%Y-%m-%d %H:%M", timezone="Asia/Seoul") }}</td>
+      <td>{{ e.actor_name }}</td>
+      <td>{{ t(key="adm.audit_act." ~ e.action, lang=lang) }}</td>
+      <td>
+        {% if e.target_kind == "member" and e.target_id %}
+        <a href="/admin/members/{{ e.target_id }}">{{ e.target_name }}</a>
+        {% else %}{{ e.target_name }}{% endif %}
+      </td>
+      <td>{{ e.detail }}</td>
+      <td class="desc">{{ e.ip }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% include "partials/pager_admin.html" %}
+{% endif %}
+{% endblock content %}

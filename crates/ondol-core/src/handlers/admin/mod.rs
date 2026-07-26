@@ -193,6 +193,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/members/{id}/toggle-admin", post(member_toggle_admin))
         .route("/admin/members/{id}/delete", post(member_delete))
         .route("/admin/members/{id}/merge", post(member_merge))
+        // 감사 로그 (D-138) — 권한·금전 조작 이력 열람
+        .route("/admin/audit", get(audit_log))
         // 페이지/FAQ/설문/팝업·배너
         .route("/admin/pages", get(pages_list))
         .route("/admin/pages/new", get(page_new_form).post(page_create))

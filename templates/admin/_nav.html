@@ -27,6 +27,7 @@
     <span class="admin-drop">
       {% if su or "members" in user.caps %}<a href="/admin/members">{{ t(key="adm.members", lang=lang) }}</a>{% endif %}
       {% if su or "roles" in user.caps %}<a href="/admin/roles">{{ t(key="adm.member_groups", lang=lang) }}</a>{% endif %}
+      {% if su or "roles" in user.caps %}<a href="/admin/audit">{{ t(key="adm.audit_title", lang=lang) }}</a>{% endif %}
       {% if su or "members" in user.caps %}<a href="/admin/promotions">{{ t(key="adm.promotions", lang=lang) }}</a>{% endif %}
       {% if su or "inquiries" in user.caps %}<a href="/admin/inquiries">{{ t(key="adm.inquiries", lang=lang) }}</a>{% endif %}
       {% if su or "reports" in user.caps %}<a href="/admin/reports">{{ t(key="adm.reports", lang=lang) }}</a>{% endif %}

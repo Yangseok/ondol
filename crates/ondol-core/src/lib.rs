@@ -20,6 +20,7 @@ pub use tower_sessions;
 pub use zip;
 
 pub mod application;
+pub mod audit;
 pub mod auth;
 pub mod ai;
 pub mod config;

@@ -1953,5 +1953,20 @@
   "rsv.search_date": "Departure",
   "rsv.search_guests": "Guests",
   "rsv.search_btn": "Search",
-  "rsv.search_reset": "Show all"
+  "rsv.search_reset": "Show all",
+  "adm.audit_title": "Audit log",
+  "adm.audit_desc": "History of permission and monetary actions — who did what, and when.",
+  "adm.audit_action": "Action",
+  "adm.audit_all": "All",
+  "adm.audit_when": "Time",
+  "adm.audit_actor": "Actor",
+  "adm.audit_target": "Target",
+  "adm.audit_detail": "Details",
+  "adm.audit_empty": "No entries yet.",
+  "adm.audit_act.admin_grant": "Admin granted",
+  "adm.audit_act.admin_revoke": "Admin revoked",
+  "adm.audit_act.member_delete": "Member deleted",
+  "adm.audit_act.member_merge": "Accounts merged",
+  "adm.audit_act.point_adjust": "Points adjusted",
+  "adm.audit_act.role_caps_change": "Group permissions changed"
 }

@@ -324,3 +324,62 @@ async fn members_staff_cannot_delete_admin_account() {
         .unwrap();
     assert_eq!(still, 1, "관리자 계정이 삭제되면 안 된다");
 }
+
+// ── D-138 감사 로그: 권한·금전 조작의 행위자 추적 ────────────────────────────
+// 권한 경계 수선이 "막는 층"이라면 감사 로그는 "사고 후 규명하는 층"이다.
+// 막았어도 누가 무엇을 했는지는 남아야 한다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_grant_and_point_adjust_are_audited() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let member = app.register().await;
+    let mid = app.user_id(&member.username).await;
+
+    // 관리자 승격 → admin_grant 기록
+    let res = app
+        .post_form(&admin.client, &format!("/admin/members/{mid}/toggle-admin"), &format!("/admin/members/{mid}"), &[])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    // 포인트 수동 조정 → point_adjust 기록
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/members/{mid}/point"),
+            &format!("/admin/members/{mid}"),
+            &[("amount", "500"), ("reason", "이벤트 보상")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let rows: Vec<(String, String, Option<i64>)> = ondol_core::sqlx::query_as(
+        "SELECT action, detail, target_id FROM admin_audit_log WHERE target_id = $1 ORDER BY id",
+    )
+    .bind(mid)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    let actions: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert!(actions.contains(&"admin_grant"), "관리자 승격이 기록돼야 한다: {actions:?}");
+    assert!(actions.contains(&"point_adjust"), "포인트 조정이 기록돼야 한다: {actions:?}");
+    let point_row = rows.iter().find(|r| r.0 == "point_adjust").unwrap();
+    assert!(point_row.1.contains("500"), "금액이 상세에 남아야 한다: {}", point_row.1);
+    assert!(point_row.1.contains("이벤트 보상"), "사유가 상세에 남아야 한다: {}", point_row.1);
+
+    // 조회 화면에서 실제로 보인다(기록만 있고 못 보면 감사가 아니다)
+    let html = app.cget_text(&admin.client, "/admin/audit").await;
+    assert!(html.contains("이벤트 보상"), "감사 화면에 기록이 보여야 한다");
+}
+
+/// 감사 로그 열람은 'roles' 권한자만.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn audit_log_requires_roles_cap() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let staff = app.register().await;
+    app.grant_caps(&staff.username, &["members"]).await;
+    assert_eq!(location(&app.cget(&staff.client, "/admin/audit").await), "/", "회원관리 권한만으로는 열람 불가");
+
+    let admin = app.register_admin().await;
+    assert_eq!(app.cget(&admin.client, "/admin/audit").await.status(), 200);
+}

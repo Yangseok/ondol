@@ -1953,5 +1953,20 @@
   "rsv.search_date": "출발일",
   "rsv.search_guests": "인원",
   "rsv.search_btn": "검색",
-  "rsv.search_reset": "전체 보기"
+  "rsv.search_reset": "전체 보기",
+  "adm.audit_title": "감사 로그",
+  "adm.audit_desc": "권한·금전 조작 이력입니다. 누가 언제 무엇을 했는지 남깁니다.",
+  "adm.audit_action": "조작",
+  "adm.audit_all": "전체",
+  "adm.audit_when": "시각",
+  "adm.audit_actor": "행위자",
+  "adm.audit_target": "대상",
+  "adm.audit_detail": "상세",
+  "adm.audit_empty": "기록이 없습니다.",
+  "adm.audit_act.admin_grant": "관리자 권한 부여",
+  "adm.audit_act.admin_revoke": "관리자 권한 회수",
+  "adm.audit_act.member_delete": "회원 삭제",
+  "adm.audit_act.member_merge": "계정 병합",
+  "adm.audit_act.point_adjust": "포인트 조정",
+  "adm.audit_act.role_caps_change": "그룹 권한 변경"
 }
