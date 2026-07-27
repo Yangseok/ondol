@@ -30,6 +30,12 @@ pub fn report_resolution_action(is_spam: bool) -> &'static str {
 }
 
 /// 이 action이 "악성" 부정 라벨인지. 학습 데이터 추출 시 정답(spam=1) 판정에 쓴다.
+///
+/// **아직 호출부가 없다** (D-136 Phase 0). 라벨을 *쌓는* 단계까지만 구현했고, 그걸 읽어
+/// 학습 데이터를 뽑는 추출기는 Phase 3다. 규칙을 지금 고정해 두는 이유는 `delete_action`·
+/// `report_resolution_action` 이 만드는 문자열 집합과 **어긋나면 아카이브가 통째로 무의미**해지기
+/// 때문이다 — 그 정합은 아래 테스트가 지킨다. 예전에는 `pub` 이라 dead_code 가 가려져 있었다 (D-161).
+#[allow(dead_code)]
 pub fn is_negative_label(action: &str) -> bool {
     matches!(action, "admin_delete" | "report_spam")
 }

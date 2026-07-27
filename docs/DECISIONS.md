@@ -2987,6 +2987,42 @@
   `book/prompts.rs`(1,144)는 그대로 둔다 — 2차 점검이 "분해 불필요, D-103 모범 사례"로 판정했다.
 - **검증**: 순수 이동이라 로직 변경 0. 전체 714건 통과, clippy 클린.
 
+## D-161: 공개 표면을 계약으로 — 컴파일러가 파생 계약을 강제하게
+
+- 2026-07-28
+- 사용자 결정(2026-07-27): 아키텍처 부채 캠페인(리팩터링 4차). 3단계.
+- **문제**: D-081 은 공개 API 를 좁게 정의했다(`SiteHooks`/`run()`/`build_app()`/재노출/
+  `routes()`/`AppState 공개 필드`). 그런데 코어에는 `pub` 이 **892개**, `pub(crate)` 는 60개였다.
+  **선언된 계약과 실제 결합면이 어긋나면 유예 정책이 작동할 수 없다** — 무엇을 바꿔도 되는지
+  아무도 모르기 때문이다. 파생 사이트가 어디에 붙었는지 추적할 수단도 없었다.
+- **먼저 측정했다**: `sites/*` 11벌이 실제로 임포트하는 것은 재노출 크레이트 10종 +
+  `AppState`·`SiteHooks`·`DefaultSite`·`run`·`entities`·`handlers::{guard, page_context, render}`·
+  `auth::current_user`·`error::Result`·`demo::seed_headless_api_client` — **10여 개**다.
+- **결정**:
+  1. **`tests/public_contract.rs` 신설이 핵심이다.** 통합 테스트는 코어를 외부 크레이트로
+     링크하므로, 거기서 쓸 수 있는 것 = 파생 사이트가 쓸 수 있는 것이다. 11벌이 쓰는 형태를
+     그대로 옮겨 놓았다. **이 파일이 깨지면 파생을 깨는 변경**(D-081 유예 절차), 안 깨지면
+     좁혀도 되는 내부 구현. 좁히기보다 이 판정 기준을 만든 것이 이 결정의 값이다.
+  2. 외부에서 전혀 쓰이지 않는 모듈 10개(`audit`·`crypto`·`infrastructure`·`media`·
+     `moderation`·`observability`·`payments`·`permissions`·`points`·`seo`)를 `pub(crate)` 로.
+  3. `handlers` 하위 30개 모듈을 `pub(crate)` 로. 파생이 쓰는 것은 재수출(`pub use`)뿐이라
+     모듈을 닫아도 `handlers::{page_context, render}` 경로는 그대로 산다. `guard`(추출기)와
+     통합 테스트가 경로로 참조하는 `ai`·`api` 만 공개 유지.
+  - **`domain` 은 공개로 남긴다.** 순수 계층은 파생 사이트가 재사용하라고 만든 것이라
+    (D-035/D-036) 좁히면 설계 의도와 어긋난다. 좁혔더니 dead_code 19건이 드러났는데,
+    그건 별도 판단거리이지 표면을 닫을 이유가 아니다.
+- **결과**: 밖에서 닿는 `pub` 항목 **1,336 → 743 (-44%)**. 텍스트상 `pub` 개수(892)는
+  거의 그대로다 — 항목을 하나씩 고친 게 아니라 **모듈 경계를 닫았기** 때문이고,
+  외부 도달 가능성이라는 실제 지표로 재야 의미가 있다.
+- **표면이 가리고 있던 것 2건** (이게 좁히기의 부수 소득이다):
+  - `moderation::is_negative_label` — 호출부가 없다. D-136 Phase 0(라벨 적재)까지만 구현했고
+    추출기는 Phase 3라 **의도된 선행 구현**이다. 지우지 않고 `#[allow(dead_code)]` + 이유를 적었다
+    (규칙이 `delete_action` 이 만드는 문자열과 어긋나면 아카이브가 통째로 무의미해진다).
+  - `handlers::reserve::MyQuery.err` — 파싱만 하고 **읽는 곳이 없었다**. 예약 실패는 전부
+    `/reserve/{id}?err=` 로 돌아가고 내 예매 목록으로는 오지 않는다. 잔재라 제거.
+- **검증**: 카나리(`entities` 를 `pub(crate)` 로) → 계약 테스트가 `E0603` 로 실패, 되돌림.
+  전체 715건 통과, clippy 클린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

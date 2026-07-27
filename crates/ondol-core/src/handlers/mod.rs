@@ -17,41 +17,44 @@
 //! 임포트 경로는 그대로 동작한다(D-081 유예 정책상 파괴적 변경 금지). 새 코드는 어느 쪽을
 //! 써도 되지만, 하위 모듈 경로가 어디에 무엇이 있는지 더 잘 드러낸다.
 
-pub mod admin;
+pub(crate) mod admin;
 pub mod ai;
 pub mod api;
-pub mod appearance;
-pub mod books;
-pub mod comment;
-pub mod faq;
-pub mod feed;
-pub mod files;
+pub(crate) mod appearance;
+pub(crate) mod books;
+pub(crate) mod comment;
+pub(crate) mod faq;
+pub(crate) mod feed;
+pub(crate) mod files;
 pub mod guard;
-pub mod home;
-pub mod inquiry;
-pub mod message;
-pub mod notification;
-pub mod page;
-pub mod pay;
-pub mod poll;
-pub mod reserve;
-pub mod post;
-pub mod search;
-pub mod setup;
-pub mod shop;
-pub mod social;
-pub mod studio;
-pub mod upload;
-pub mod user;
-pub mod wiki;
+pub(crate) mod home;
+pub(crate) mod inquiry;
+pub(crate) mod message;
+pub(crate) mod notification;
+pub(crate) mod page;
+pub(crate) mod pay;
+pub(crate) mod poll;
+pub(crate) mod reserve;
+pub(crate) mod post;
+pub(crate) mod search;
+pub(crate) mod setup;
+pub(crate) mod shop;
+pub(crate) mod social;
+pub(crate) mod studio;
+pub(crate) mod upload;
+pub(crate) mod user;
+pub(crate) mod wiki;
 
-// ── 공통 표현 설비 (D-159 분해) ──────────────────────────
-pub mod context;
-pub mod errors;
-pub mod middleware;
-pub mod ops;
-pub mod pager;
-pub mod render;
+// ── 공통 표현 설비 (D-160 분해) ──────────────────────────
+// 모듈 자체는 크레이트 내부용이다 (D-161). 파생 사이트가 쓰는 것은 **아래 재수출**뿐이며,
+// 그 목록이 곧 계약이다(`tests/public_contract.rs` 가 강제). 라우터가 부르는 핸들러 함수를
+// 일일이 공개하지 않아도 되게, 기능별 모듈도 같은 이유로 `pub(crate)` 로 내렸다.
+pub(crate) mod context;
+pub(crate) mod errors;
+pub(crate) mod middleware;
+pub(crate) mod ops;
+pub(crate) mod pager;
+pub(crate) mod render;
 
 // 기존 경로 호환 재수출 — 파생 사이트와 코어 110여 곳의 호출부가 이걸 쓴다.
 pub use context::{

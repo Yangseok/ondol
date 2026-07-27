@@ -315,10 +315,14 @@ pub async fn book_stay(
     }
 }
 
+/// 내 예매 목록의 쿼리 — 완료 배너용 건수뿐이다.
+///
+/// `err` 필드가 있었지만 **읽는 곳이 없었다** (D-161). 예약 실패는 전부
+/// `/reserve/{id}?err=` (진입 화면)로 돌아가고 여기로 오지 않는다 — 남아 있던 잔재라 지운다.
+/// 모듈이 `pub` 이던 시절엔 dead_code 가 이 필드를 짚어 주지 못했다.
 #[derive(Deserialize)]
 pub struct MyQuery {
     pub done: Option<u32>,
-    pub err: Option<String>,
 }
 
 /// 내 예매 목록 (+ 완료 배너).
