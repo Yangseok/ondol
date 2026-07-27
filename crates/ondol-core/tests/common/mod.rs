@@ -222,7 +222,9 @@ impl TestApp {
             http: ondol_core::shared_http_client(),
             #[allow(deprecated)] // D-149: 폐기 유예 중인 필드
             ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),
+            #[cfg(feature = "studio")]
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
+            #[cfg(feature = "reserve")]
             reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
             setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };

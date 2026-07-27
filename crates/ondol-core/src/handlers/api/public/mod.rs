@@ -6,17 +6,23 @@
 //!
 //! 재수출로 `api::public::*` 기존 경로는 그대로 동작한다.
 
+#[cfg(feature = "studio")]
 pub mod books;
 pub mod content;
 pub mod openapi;
+#[cfg(feature = "reserve")]
 pub mod reserve;
+#[cfg(feature = "shop")]
 pub mod shop;
 pub mod writes;
 
+#[cfg(feature = "studio")]
 pub use books::*;
 pub use content::*;
 pub use openapi::*;
+#[cfg(feature = "reserve")]
 pub use reserve::*;
+#[cfg(feature = "shop")]
 pub use shop::*;
 pub use writes::*;
 

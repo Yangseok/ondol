@@ -138,7 +138,7 @@ pub use media::*;
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::{get, post};
-    axum::Router::new()
+    let r = axum::Router::new()
         .route("/studio", get(home).post(create))
         .route("/studio/new", get(new_form))
         .route("/studio/{id}", get(dashboard))
@@ -197,9 +197,13 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/publish", get(publish))
         .route("/studio/{id}/publish/board", post(publish_board))
         .route("/studio/{id}/publish/serial", post(publish_serial))
-        .route("/studio/{id}/publish/wiki", post(publish_wiki))
         .route("/studio/{id}/publish/reader", post(publish_reader))
         .route("/studio/{id}/export/pdf", get(export_pdf))
         .route("/studio/{id}/export/markdown", get(export_markdown))
-        .route("/studio/{id}/export/print", get(export_print))
+        .route("/studio/{id}/export/print", get(export_print));
+
+    // 위키 발행은 위키 기능에 딸린 경로다 (D-163).
+    #[cfg(feature = "wiki")]
+    let r = r.route("/studio/{id}/publish/wiki", post(publish_wiki));
+    r
 }

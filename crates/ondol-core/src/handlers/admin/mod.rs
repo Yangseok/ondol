@@ -132,18 +132,22 @@ pub(super) async fn upsert_setting(state: &AppState, key: &str, value: &str) -> 
 
 mod content;
 mod geo;
+#[cfg(feature = "shop")]
 mod payments;
 mod members;
 mod overview;
 mod settings;
+#[cfg(feature = "shop")]
 mod shop;
 mod structure;
 pub use content::*;
+#[cfg(feature = "shop")]
 pub use payments::*;
 pub use geo::*;
 pub use members::*;
 pub use overview::*;
 pub use settings::*;
+#[cfg(feature = "shop")]
 pub use shop::*;
 pub use structure::*;
 
@@ -154,23 +158,9 @@ pub use structure::*;
 /// 업로드 관리(files.rs), API 오버사이트(api/mod.rs).
 pub fn routes() -> axum::Router<crate::AppState> {
     use axum::routing::{get, post};
-    axum::Router::new()
+    let r = axum::Router::new()
         .route("/admin", get(dashboard))
         .route("/admin/visitors", get(visitors_page))
-        // 상점 관리 (D-032)
-        .route("/admin/shop/products/bulk-delete", post(shop_products_bulk_delete))
-        .route("/admin/shop/products", get(shop_products))
-        .route("/admin/shop/products/new", get(shop_product_new_form).post(shop_product_create))
-        .route("/admin/shop/products/{id}/edit", get(shop_product_edit_form).post(shop_product_edit))
-        .route("/admin/shop/products/{id}/delete", post(shop_product_delete))
-        .route("/admin/shop/products/{id}/options", post(shop_option_create))
-        .route("/admin/shop/options/{id}/edit", post(shop_option_edit))
-        .route("/admin/shop/options/{id}/delete", post(shop_option_delete))
-        .route("/admin/shop/categories", post(shop_category_create))
-        .route("/admin/shop/categories/{id}/delete", post(shop_category_delete))
-        .route("/admin/shop/orders", get(shop_orders))
-        .route("/admin/payments", get(payments_form).post(payments_update))
-        .route("/admin/shop/orders/{id}/status", post(shop_order_status))
         // 게시판/그룹/메뉴
         .route("/admin/boards", get(boards))
         .route("/admin/boards/bulk-delete", post(boards_bulk_delete))
@@ -254,5 +244,23 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/geo/bots", post(geo_bots_update))
         .route("/admin/geo/llms", post(geo_llms_update))
         .route("/admin/geo/sameas", post(geo_sameas_update))
-        .route("/admin/geo/audit", post(geo_audit))
+        .route("/admin/geo/audit", post(geo_audit));
+
+    // 선택 도메인 관리 화면 (D-163) — 기능이 꺼지면 **라우트 자체가 없다**.
+    #[cfg(feature = "shop")]
+    let r = r
+        .route("/admin/shop/products/bulk-delete", post(shop_products_bulk_delete))
+        .route("/admin/shop/products", get(shop_products))
+        .route("/admin/shop/products/new", get(shop_product_new_form).post(shop_product_create))
+        .route("/admin/shop/products/{id}/edit", get(shop_product_edit_form).post(shop_product_edit))
+        .route("/admin/shop/products/{id}/delete", post(shop_product_delete))
+        .route("/admin/shop/products/{id}/options", post(shop_option_create))
+        .route("/admin/shop/options/{id}/edit", post(shop_option_edit))
+        .route("/admin/shop/options/{id}/delete", post(shop_option_delete))
+        .route("/admin/shop/categories", post(shop_category_create))
+        .route("/admin/shop/categories/{id}/delete", post(shop_category_delete))
+        .route("/admin/shop/orders", get(shop_orders))
+        .route("/admin/payments", get(payments_form).post(payments_update))
+        .route("/admin/shop/orders/{id}/status", post(shop_order_status));
+    r
 }

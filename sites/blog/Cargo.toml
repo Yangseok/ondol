@@ -6,6 +6,8 @@ license = "MIT"
 description = "Ondol 파생 포트폴리오 — 블로그(에디토리얼/단일 저자) 스타터 (D-111)"
 
 [dependencies]
-ondol-core = { path = "../../crates/ondol-core" }
+# 블로그는 상점·스튜디오·예약·위키가 필요 없다 (D-163) — 라우트·관리자 화면·백그라운드
+# 워커·**스키마 테이블**이 통째로 빠진다(80 → 53 테이블). 나중에 필요하면 여기서 켜면 된다.
+ondol-core = { path = "../../crates/ondol-core", default-features = false, features = ["redis"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"

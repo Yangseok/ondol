@@ -1,3 +1,6 @@
+//! `reserve` 기능이 켜져 있을 때만 도는 테스트 (D-163).
+#![cfg(feature = "reserve")]
+
 //! 예약·예매 통합 테스트 (D-104) — 회차 생성 → 대기열 → 선점 → 확정 → 취소 전 흐름.
 //! InMemory 스토어(공유 TestApp)로 검증한다. Redis 스토어의 Lua 의미는
 //! `TEST_REDIS_URL` 설정 시에만 도는 redis_* 테스트가 별도 검증(미설정 시 조용히 skip).
@@ -199,6 +202,8 @@ async fn queue_gates_seat_access_until_admitted() {
 
 // ── Redis 스토어 의미 검증 (TEST_REDIS_URL 설정 시에만) ─────────────────────
 // InMemory와 같은 계약을 Lua 구현이 지키는지 — 선점 1승자/상한/재고/대기열 순번.
+// Redis 스토어는 `redis` 기능이 켜져 있을 때만 존재한다 (D-104/D-163).
+#[cfg(feature = "redis")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn redis_store_honors_same_contract() {
     let Ok(url) = std::env::var("TEST_REDIS_URL") else {

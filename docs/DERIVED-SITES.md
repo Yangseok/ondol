@@ -119,3 +119,40 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 ```
+
+## 필요한 도메인만 켜기 (D-163)
+
+코어는 상점·저작 스튜디오·예약·위키를 다 갖고 있지만, **파생 사이트가 전부 떠안을 이유는 없다.**
+`Cargo.toml` 에서 필요한 것만 고른다:
+
+```toml
+# 블로그/게시판형 — 선택 도메인 전부 끔
+ondol-core = { path = "../../crates/ondol-core", default-features = false, features = ["redis"] }
+
+# 쇼핑몰형 — 상점만
+ondol-core = { path = "../../crates/ondol-core", default-features = false, features = ["redis", "shop"] }
+
+# 기본값(전부 켬) — 아무것도 안 적으면 이것
+ondol-core = { path = "../../crates/ondol-core" }
+```
+
+| feature | 켜면 딸려오는 것 |
+|---|---|
+| `shop` | `/shop`·`/pay` 라우트, 상점 관리 화면, 결제 게이트웨이, `shop_*` 8테이블, 로그인 시 장바구니 병합 |
+| `studio` | `/studio`·`/books` 라우트, 집필 워커(10초 주기), pgvector RAG, `book_*` 13테이블 |
+| `reserve` | `/reserve` 라우트, 대기열 입장 워커(1초 주기), `AppState.reserve` 스토어, 예약 3테이블 |
+| `wiki` | `/wiki` 라우트, 위키 메뉴 시드, 검색 인덱스, `wiki_*` 2테이블 |
+
+**끄면 라우트가 404가 되는 게 아니라 아예 없다** — 관리자 화면·백그라운드 작업·공격 표면이
+함께 사라지고, 스키마도 안 만들어진다(전부 끔 53테이블 / 전부 켬 80테이블).
+
+주의할 점 셋:
+
+1. **기본값은 전부 켬**이다. 기존 파생 사이트와 배포는 아무것도 안 바꿔도 그대로 동작한다.
+2. 절감은 **사이트를 단독 빌드할 때** 생긴다(`cargo build -p myblog`). cargo 는 워크스페이스
+   한 번의 빌드 안에서 feature 를 합집합하므로 `cargo build --workspace` 는 전부 켠 코어를 만든다.
+3. 나중에 기능을 켜면 그때 스키마가 적용된다 — 꺼진 동안 마이그레이션 이력을 남기지 않기 때문이다.
+   이미 테이블이 있는 DB 에서 켜도 전부 `IF NOT EXISTS` 라 안전하다.
+
+새 선택 도메인을 코어에 추가한다면 `crates/ondol-core/src/db.rs` 의 `required_feature()` 매니페스트에
+마이그레이션 파일명을 등록해야 스키마까지 갈린다.

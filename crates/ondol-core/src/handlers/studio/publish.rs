@@ -403,6 +403,10 @@ pub async fn publish_serial(
 }
 
 /// POST .../publish/wiki — 위키 발행: 색인 1개 + 장별 문서. 제목 충돌 시 갱신(자동 노출 X, 검토 후).
+///
+/// **위키 기능이 켜져 있을 때만 존재한다** (D-163) — 스튜디오가 위키를 아는 유일한 지점이다.
+/// 위키 없이 스튜디오만 쓰는 파생 사이트에서는 이 발행 경로 자체가 사라진다.
+#[cfg(feature = "wiki")]
 pub async fn publish_wiki(
     State(state): State<AppState>,
     session: Session,

@@ -135,6 +135,7 @@ fn signup_risk_model(dir: &str) -> Option<&'static crate::domain::classify::Line
     M.get_or_init(|| load_model_cached(dir, "signup_risk.json")).as_ref()
 }
 
+#[cfg(feature = "shop")]
 fn order_risk_model(dir: &str) -> Option<&'static crate::domain::classify::LinearModel> {
     static M: std::sync::OnceLock<Option<crate::domain::classify::LinearModel>> =
         std::sync::OnceLock::new();
@@ -232,6 +233,7 @@ pub async fn score_signup_and_record(
 
 /// 이상 주문(사기 의심) 점수를 매겨 **기록만** 한다. `risk_scoring`='on' + `models/order_risk.json` 시.
 /// 주문 시점 값을 조회해 특징 구성 → 플래그 시 target_kind='order', action='ml_risk'.
+#[cfg(feature = "shop")]
 pub async fn score_order_and_record(state: &crate::AppState, order_id: i64, user_id: i64) {
     if !risk_scoring_on(state).await {
         return;

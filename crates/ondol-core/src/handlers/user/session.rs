@@ -103,6 +103,9 @@ pub async fn login(
 /// 비회원 장바구니 병합(D-033) → 세션 고정 방지 cycle → user_id 기록 → 자동 등업 평가(D-058).
 pub(crate) async fn complete_login(state: &AppState, session: &Session, user_id: i64) -> Result<()> {
     // 장바구니 병합은 cycle_id 전에 세션의 visitor_id를 읽어야 한다
+    // 로그인 → 게스트 장바구니 병합 (D-033). 상점을 끄면 이 연결도 사라진다 (D-163).
+    // 코어의 로그인 경로가 상점을 아는 유일한 지점이라, 여기만 `#[cfg]` 로 끊으면 된다.
+    #[cfg(feature = "shop")]
     crate::handlers::shop::merge_guest_cart(state, session, user_id).await?;
     session.cycle_id().await?;
     session.insert("user_id", user_id).await?;

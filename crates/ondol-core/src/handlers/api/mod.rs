@@ -407,26 +407,37 @@ pub fn web_routes() -> axum::Router<AppState> {
 /// 통과시켜, /ss 같은 없는 페이지가 API 토큰 검사를 거치지 않고 404로 가게 한다.
 pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
     use axum::routing::{get, post as post_to};
-    axum::Router::new()
+    let r = axum::Router::new()
         .route("/api/v1/boards", get(boards))
         .route("/api/v1/boards/{slug}/posts", get(board_posts).post(create_post))
         .route("/api/v1/posts/{id}", get(self::post))
         .route("/api/v1/posts/{id}/comments", post_to(create_comment))
+        .route("/api/v1/search", get(search));
+
+    // 선택 도메인의 공개 API (D-163) — 기능이 꺼지면 엔드포인트가 **존재하지 않는다**.
+    // 스코프만 막는 것과 다르다: 스키마도 핸들러도 없으므로 오탐·오응답의 여지가 없다.
+    #[cfg(feature = "wiki")]
+    let r = r
         .route("/api/v1/wiki/pages", get(wiki_pages))
-        .route("/api/v1/wiki/pages/{title}", get(wiki_page))
+        .route("/api/v1/wiki/pages/{title}", get(wiki_page));
+    #[cfg(feature = "shop")]
+    let r = r
         .route("/api/v1/shop/products", get(products))
         .route("/api/v1/shop/products/{id}", get(product))
         .route("/api/v1/shop/orders", post_to(create_order))
-        .route("/api/v1/shop/orders/{id}", get(order_view))
-        .route("/api/v1/search", get(search))
-        // 헤드리스 읽기 확장 — reserve·books (D-112)
+        .route("/api/v1/shop/orders/{id}", get(order_view));
+    #[cfg(feature = "reserve")]
+    let r = r
         .route("/api/v1/reserve/events", get(reserve_events))
         .route("/api/v1/reserve/events/{id}/seats", get(reserve_seats))
-        .route("/api/v1/reserve/events/{id}/days", get(reserve_days))
+        .route("/api/v1/reserve/events/{id}/days", get(reserve_days));
+    #[cfg(feature = "studio")]
+    let r = r
         .route("/api/v1/books", get(books_shelf))
         .route("/api/v1/books/{id}", get(book_detail))
-        .route("/api/v1/books/{id}/nodes/{node}", get(book_node))
-        .route_layer(axum::middleware::from_fn_with_state(state, require_api))
+        .route("/api/v1/books/{id}/nodes/{node}", get(book_node));
+
+    r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
 }
 
 /// OAuth2 토큰 발급/철회/검사 + OpenAPI 명세 — client_id/secret로 인증하므로

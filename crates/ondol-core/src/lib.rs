@@ -38,14 +38,17 @@ pub(crate) mod infrastructure;
 pub mod mail;
 pub(crate) mod media;
 pub(crate) mod observability;
+#[cfg(feature = "studio")]
 pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
 pub(crate) mod moderation;
+#[cfg(feature = "shop")]
 pub(crate) mod payments;
 pub(crate) mod permissions;
 pub(crate) mod points;
 pub mod pwhash;
+#[cfg(feature = "reserve")]
 pub mod reserve;
 pub mod security;
 pub(crate) mod seo;
@@ -101,9 +104,11 @@ pub struct AppState {
     pub ai_quota: Arc<handlers::ai::AiQuota>,
     /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
+    #[cfg(feature = "studio")]
     pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
     /// 예약·예매 경합 중재 스토어 (PSA, D-104) — REDIS_URL 설정 시 Redis, 아니면 InMemory.
     /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
+    #[cfg(feature = "reserve")]
     pub reserve: Arc<dyn reserve::ReservationStore>,
     /// 설치 마법사 대기 플래그 (D-124) — 최초 기동(admin 비밀번호 랜덤 생성)에서만 true.
     /// `build_app`이 site_settings.setup_pending에서 1회 로드하고, 마법사 완료 시 false로
@@ -137,6 +142,7 @@ impl AppState {
         )
     }
 
+    #[cfg(feature = "reserve")]
     /// 예약·예매 유스케이스 조립 (D-159) — 컴포지션 루트가 sqlx 어댑터를 주입한다.
     ///
     /// 핸들러가 `state.bookings().slot(id)` 처럼 부른다. 유스케이스는 `AppState`도 sqlx도
@@ -506,6 +512,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // 메일 발송 구현체 주입 (PSA, D-034): SMTP 설정 유무에 따라 SmtpMailer/LogMailer 선택
     let mailer = mail::from_env();
     // 예약 스토어 주입 (PSA, D-104): REDIS_URL 유무에 따라 Redis/InMemory 선택
+    #[cfg(feature = "reserve")]
     let reserve = reserve::from_config(&config).await?;
     let state = AppState {
         db,
@@ -520,7 +527,9 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         http: shared_http_client(),
         #[allow(deprecated)]
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
+        #[cfg(feature = "studio")]
         book_progress: tokio::sync::broadcast::channel(256).0,
+        #[cfg(feature = "reserve")]
         reserve,
         setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
@@ -535,11 +544,13 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     spawn_periodic("file-jobs", 30, state.clone(), |s| async move {
         file_jobs::process_queue(&s).await
     });
+    #[cfg(feature = "studio")]
     spawn_periodic("book", 10, state.clone(), |s| async move {
         book::process_queue(&s).await
     });
     // 예매 대기열 입장 (D-104, R3) — 1초마다 queue_enabled 슬롯에 초당 k명 입장.
     // 대기열 운영 슬롯이 없으면 SELECT 1회로 끝나 평상시 비용은 무시할 수준.
+    #[cfg(feature = "reserve")]
     spawn_periodic("reserve-admit", 1, state.clone(), |s| async move {
         reserve::admission_tick(&s).await
     });
@@ -896,7 +907,10 @@ async fn uploads_placeholder(
 /// 라우트 정의는 핸들러와 같은 파일에 있어 응집도가 높고, 파생 사이트가 참조하기도 쉽다.
 /// 경로가 겹치면 axum이 기동/테스트 시 패닉하므로 중복은 즉시 드러난다.
 fn core_router() -> Router<AppState> {
-    Router::new()
+    // 선택 도메인(D-163)은 체이닝 중간에 `#[cfg]` 를 붙일 수 없어 뒤에서 조건부로 얹는다.
+    // 켜진 것만 마운트되므로, 꺼진 도메인은 **라우트 자체가 존재하지 않는다**
+    // (404 를 내는 게 아니라 없다 — 관리자 화면·공격 표면도 함께 사라진다).
+    let r = Router::new()
         .route("/", get(handlers::home::index))
         // LB 헬스체크 (D-025) — ip_guard에서 차단 검사 없이 통과
         .route("/health", get(handlers::health))
@@ -906,27 +920,31 @@ fn core_router() -> Router<AppState> {
         .merge(handlers::message::routes())
         .merge(handlers::post::routes())
         .merge(handlers::comment::routes())
-        .merge(handlers::wiki::routes())
-        .merge(handlers::books::routes())
         .merge(handlers::page::routes())
         .merge(handlers::search::routes())
         .merge(handlers::faq::routes())
         .merge(handlers::inquiry::routes())
         .merge(handlers::feed::routes())
         .merge(handlers::poll::routes())
-        .merge(handlers::reserve::routes())
         .merge(handlers::upload::routes())
         .merge(handlers::notification::routes())
-        .merge(handlers::shop::routes())
-        .merge(handlers::pay::routes())
         .merge(handlers::social::routes())
         .merge(handlers::ai::routes())
         .merge(handlers::appearance::routes())
         .merge(handlers::files::routes())
-        .merge(handlers::studio::routes())
         .merge(handlers::admin::routes())
         // 외부 연동 API의 웹 화면(개발자 콘솔·관리자 오버사이트·OAuth 동의) — D-057
-        .merge(handlers::api::web_routes())
+        .merge(handlers::api::web_routes());
+
+    #[cfg(feature = "wiki")]
+    let r = r.merge(handlers::wiki::routes());
+    #[cfg(feature = "studio")]
+    let r = r.merge(handlers::books::routes()).merge(handlers::studio::routes());
+    #[cfg(feature = "reserve")]
+    let r = r.merge(handlers::reserve::routes());
+    #[cfg(feature = "shop")]
+    let r = r.merge(handlers::shop::routes()).merge(handlers::pay::routes());
+    r
 }
 
 /// Ctrl+C(SIGINT) 또는 SIGTERM(systemd/k8s 종료 신호)을 기다린다

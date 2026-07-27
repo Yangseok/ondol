@@ -353,6 +353,10 @@ pub async fn edit(
 /// 스튜디오 발행(`studio::publish`)이 `wiki_pages`에 직접 upsert 하면서 리비전을 남기지 않던 것을
 /// 이 경로로 모은다 — **저장 규칙이 갈라지지 않게 하는 단일 진입점**.
 /// 권한·잠금·승인·금지어 검사는 호출자가 먼저 수행한다(경로마다 판정 시점이 달라서).
+/// 스튜디오의 위키 발행이 쓰는 저장 경로 (D-138) — 잠금·레벨·승인·금지어·리비전을
+/// 전부 거치게 하려고 뽑아 둔 것이다. 위키 자체 화면은 자기 핸들러에서 저장하므로,
+/// **스튜디오가 꺼져 있으면 호출부가 없다** (D-163).
+#[cfg(feature = "studio")]
 pub(crate) async fn save_via_service(
     state: &AppState,
     request: crate::application::wiki::SaveRequest,

@@ -6,10 +6,28 @@ license = "MIT"
 description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 뼈대 (D-026/D-031)"
 
 [features]
-# redis 기본 포함 — 뼈대는 "미리 만들어 두고 파생은 디자인만 교체" 방침(D-104).
-# 정말 가볍게 가고 싶은 파생 사이트는 default-features = false로 빼면 된다(InMemory로 동작).
-default = ["redis"]
+# 뼈대는 "미리 만들어 두고 파생은 필요한 것만 켠다" 방침 (D-026/D-163).
+# 기본값은 **전부 켬** — 기존 파생 사이트와 배포가 그대로 동작한다(비파괴, D-081).
+# 가벼운 파생은 `default-features = false` 후 필요한 것만 고른다:
+#
+#   ondol-core = { path = "...", default-features = false, features = ["blog"] }
+#
+# 끄면 사라지는 것: 라우트·관리자 화면·핸들러·백그라운드 작업·**스키마 테이블**.
+# 코어(회원·게시판·댓글·페이지·메뉴·알림·검색·설문·팝업·FAQ·문의·메일·권한)는 항상 있다.
+default = ["redis", "shop", "studio", "reserve", "wiki"]
 redis = ["dep:redis"]
+
+# 상점 + 결제 (D-032/D-033/D-117) — 상품·장바구니·주문·후기·PG
+shop = []
+# AI 장편 저작 스튜디오 (D-070) — 프로젝트·목차·집필 워커·리더
+studio = []
+# 예약·예매 (D-104/D-113) — 좌석형·정원형·기간형(숙박)
+reserve = []
+# 위키 (D-038) — 문서·리비전·승인 워크플로
+wiki = []
+
+# 서버 렌더만 쓰는 최소 구성 — 게시판/블로그형 파생 사이트용 별칭.
+blog = []
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart", "ws"] }

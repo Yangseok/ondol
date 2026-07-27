@@ -135,6 +135,7 @@ pub async fn post(
     Ok(Json(json!({ "data": p, "comments": comments })).into_response())
 }
 
+#[cfg(feature = "wiki")]
 pub async fn wiki_pages(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
@@ -160,6 +161,7 @@ pub async fn wiki_pages(
     Ok(Json(json!({ "data": rows, "page": { "page": page, "per_page": per } })).into_response())
 }
 
+#[cfg(feature = "wiki")]
 pub async fn wiki_page(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
@@ -179,6 +181,7 @@ pub async fn wiki_page(
     }
 }
 
+#[cfg(feature = "shop")]
 pub async fn products(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
@@ -215,6 +218,7 @@ pub async fn products(
     Ok(Json(json!({ "data": rows, "page": { "page": page, "per_page": per, "total": total } })).into_response())
 }
 
+#[cfg(feature = "shop")]
 pub async fn product(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,

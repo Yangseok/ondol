@@ -21,6 +21,7 @@ pub(crate) mod admin;
 pub mod ai;
 pub mod api;
 pub(crate) mod appearance;
+#[cfg(feature = "studio")]
 pub(crate) mod books;
 pub(crate) mod comment;
 pub(crate) mod faq;
@@ -32,17 +33,22 @@ pub(crate) mod inquiry;
 pub(crate) mod message;
 pub(crate) mod notification;
 pub(crate) mod page;
+#[cfg(feature = "shop")]
 pub(crate) mod pay;
 pub(crate) mod poll;
+#[cfg(feature = "reserve")]
 pub(crate) mod reserve;
 pub(crate) mod post;
 pub(crate) mod search;
 pub(crate) mod setup;
+#[cfg(feature = "shop")]
 pub(crate) mod shop;
 pub(crate) mod social;
+#[cfg(feature = "studio")]
 pub(crate) mod studio;
 pub(crate) mod upload;
 pub(crate) mod user;
+#[cfg(feature = "wiki")]
 pub(crate) mod wiki;
 
 // ── 공통 표현 설비 (D-160 분해) ──────────────────────────

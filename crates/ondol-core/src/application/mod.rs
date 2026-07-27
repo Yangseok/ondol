@@ -8,11 +8,15 @@ pub mod edit_post;
 pub mod login_member;
 pub mod manage_member;
 pub mod merge_member;
+#[cfg(feature = "shop")]
 pub mod order_status;
+#[cfg(feature = "shop")]
 pub mod place_order;
 pub mod promote_member;
 pub mod register_member;
+#[cfg(feature = "reserve")]
 pub mod reserve_booking;
+#[cfg(feature = "wiki")]
 pub mod wiki;
 pub mod write_comment;
 pub mod write_post;

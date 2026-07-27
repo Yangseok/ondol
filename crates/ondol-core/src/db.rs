@@ -9,6 +9,58 @@ use crate::entities::{board_groups, boards, menus, site_settings, users};
 static MIGRATIONS: include_dir::Dir<'_> =
     include_dir::include_dir!("$CARGO_MANIFEST_DIR/migrations");
 
+/// 마이그레이션 → 필요한 Cargo feature (D-163).
+///
+/// 선택 도메인의 스키마는 그 기능이 켜져 있을 때만 적용된다. 꺼져 있으면 **적용 이력도
+/// 남기지 않으므로**, 나중에 기능을 켜면 그때 만들어진다(건너뛴 게 아니라 아직 안 한 것).
+///
+/// 뼈대는 여러 서비스의 베이스다(D-026) — 블로그 하나 만드는 파생 사이트가 `book_plot_beats`·
+/// `shop_cart`·`reservation_seats` 를 강제로 떠안을 이유가 없다. 스키마 비용은 feature flag
+/// 만으로는 못 줄이고 **마이그레이션까지 갈라야** 준다.
+fn required_feature(version: &str) -> Option<&'static str> {
+    // 파일명 접두사로 판정한다 — 새 도메인 마이그레이션을 추가할 때 여기 한 줄만 늘리면 된다.
+    const MAP: &[(&str, &str)] = &[
+        ("0000a_shop", "shop"),
+        ("0000b_wiki", "wiki"),
+        ("0000c_studio", "studio"),
+        ("0016a_shop", "shop"),
+        ("0016b_reserve", "reserve"),
+        ("0017a_shop", "shop"),
+        ("0017c_studio", "studio"),
+        ("0017d_wiki", "wiki"),
+        // baseline 분리 이전에 도메인별로 추가돼 있던 것들
+        ("0002_writing_lang", "studio"),
+        ("0004_reservations", "reserve"),
+        ("0005_studio_lifecycle", "studio"),
+        ("0006_canon_provenance", "studio"),
+        ("0007_critiques", "studio"),
+        ("0008_book_media", "studio"),
+        ("0009_stay_reservations", "reserve"),
+        ("0010_payments", "shop"),
+        ("0011_grade_prices", "reserve"),
+        ("0015_order_points_snapshot", "shop"),
+        ("0019_option_soft_delete", "shop"),
+        ("0023_book_published_upto", "studio"),
+        ("0027_model_derived_guardrails", "studio"),
+    ];
+    MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
+}
+
+/// 이 빌드에서 해당 기능이 켜져 있는지.
+fn feature_enabled(feature: &str) -> bool {
+    match feature {
+        "shop" => cfg!(feature = "shop"),
+        "studio" => cfg!(feature = "studio"),
+        "reserve" => cfg!(feature = "reserve"),
+        "wiki" => cfg!(feature = "wiki"),
+        // 모르는 이름은 **켜진 것으로 본다** — 오타로 스키마가 조용히 빠지는 쪽이 더 위험하다.
+        other => {
+            tracing::warn!("마이그레이션 게이트에 알 수 없는 feature '{other}' — 적용을 강행한다");
+            true
+        }
+    }
+}
+
 /// 버전드 스키마 마이그레이션 러너 (D-073, 기존 raw DDL·D-004 대체).
 /// - `schema_migrations`에 적용 이력을 기록하고, 미적용 파일만 **트랜잭션 단위**로 실행한다.
 /// - 기준선 `0000_baseline.sql`은 전부 `IF NOT EXISTS`라 기존 배포 DB에 재실행돼도 무해
@@ -48,6 +100,14 @@ pub async fn migrate(db: &DatabaseConnection) -> anyhow::Result<()> {
         if already.is_some() {
             continue;
         }
+        // 꺼진 도메인의 스키마는 만들지 않는다 (D-163). 이력도 남기지 않아, 나중에
+        // 기능을 켜면 그때 적용된다.
+        if let Some(f) = required_feature(&version) {
+            if !feature_enabled(f) {
+                tracing::debug!("마이그레이션 {version} 건너뜀 — feature '{f}' 꺼짐");
+                continue;
+            }
+        }
         let sql = f
             .contents_utf8()
             .ok_or_else(|| anyhow::anyhow!("migration {version}: UTF-8 아님"))?;
@@ -73,7 +133,9 @@ pub async fn init(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result
     // pgvector(임베딩 RAG, D-070 §6 2차) — **있을 때만** 활성. alpine 등 미설치 환경에선
     // 확장 생성이 실패하므로 별도로 실행하고 오류를 무시한다(키워드 RAG로 폴백, 기동은 정상).
     // 차원 768 = nomic-embed-text 기준. 다른 임베더면 파생 시 조정.
+    #[cfg(feature = "studio")]
     let _ = db.execute_unprepared("CREATE EXTENSION IF NOT EXISTS vector").await;
+    #[cfg(feature = "studio")]
     let _ = db
         .execute_unprepared(
             "CREATE TABLE IF NOT EXISTS book_embeddings (
@@ -90,6 +152,11 @@ pub async fn init(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result
     for stmt in [
         "CREATE INDEX IF NOT EXISTS idx_posts_title_trgm ON posts USING gin (title gin_trgm_ops)",
         "CREATE INDEX IF NOT EXISTS idx_posts_content_trgm ON posts USING gin (content gin_trgm_ops)",
+    ] {
+        let _ = db.execute_unprepared(stmt).await;
+    }
+    #[cfg(feature = "wiki")]
+    for stmt in [
         "CREATE INDEX IF NOT EXISTS idx_wiki_pages_title_trgm ON wiki_pages USING gin (title gin_trgm_ops)",
         "CREATE INDEX IF NOT EXISTS idx_wiki_pages_content_trgm ON wiki_pages USING gin (content gin_trgm_ops)",
     ] {
@@ -214,6 +281,8 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
 
     // 위키 메뉴 1회 보강 (D-045): 위키(D-038)는 초기 메뉴 시드 이후 추가돼 진입점이 없었다.
     // 기존 설치/파생 사이트에도 한 번만 추가하고 플래그를 남겨, 관리자가 이후 삭제해도 되살리지 않는다.
+    // 위키 메뉴는 그 기능이 켜져 있을 때만 심는다 (D-163) — 없는 화면으로 가는 메뉴는 링크가 아니라 404다.
+    #[cfg(feature = "wiki")]
     if site_settings::Entity::find_by_id("seeded_wiki_menu".to_string()).one(db).await?.is_none() {
         menus::ActiveModel {
             title: Set("위키".to_string()),
@@ -233,6 +302,8 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
 
     // 서재 메뉴 1회 보강 (D-108): 책 리더(/books)는 리더 도입 이후 추가돼 진입점이 없었다.
     // 위키 메뉴 보강(D-045)과 동일 패턴 — 한 번만 추가하고 플래그를 남겨, 삭제해도 되살리지 않는다.
+    // 서재 메뉴는 그 기능이 켜져 있을 때만 심는다 (D-163) — 없는 화면으로 가는 메뉴는 링크가 아니라 404다.
+    #[cfg(feature = "studio")]
     if site_settings::Entity::find_by_id("seeded_books_menu".to_string()).one(db).await?.is_none() {
         menus::ActiveModel {
             title: Set("서재".to_string()),
