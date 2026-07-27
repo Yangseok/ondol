@@ -782,6 +782,24 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
 }
 
 
+/// 품질 게이트 사유 → **교정 재생성 프롬프트에 넣을 문구** (D-162).
+///
+/// 화면 표시용 i18n 키(`QualityIssue::i18n_key`)와 갈라져 있다. 예전에는 둘 다 같은
+/// 한국어 문자열을 매칭했는데, 그 문자열은 **AI 에게 주는 지시문**이자 **사용자에게 보일
+/// 사유**라는 두 역할을 겸했다. 역할이 다르면 문구도 따로 진화해야 한다 —
+/// 프롬프트는 모델이 알아듣게, 표시는 사용자 언어로.
+pub fn quality_issue_phrase(issue: crate::domain::writing::QualityIssue) -> &'static str {
+    use crate::domain::writing::QualityIssue as Q;
+    match issue {
+        Q::TooShort => "분량 부족",
+        Q::OffTopic => "주제 이탈(brief 키워드 미반영)",
+        Q::DuplicatePrev => "직전 절과 중복 과다",
+        Q::SelfRepeat => "절 안에서 같은 문장 반복",
+        Q::PhraseRepeat => "같은 표현 반복 과다",
+        Q::DuplicatePrior => "앞선 절들과 중복 과다",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

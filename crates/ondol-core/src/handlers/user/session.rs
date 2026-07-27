@@ -1,0 +1,129 @@
+//! 로그인 세션 (D-162 분해) — 로그인·로그아웃·표시 언어 전환.
+//!
+//! 로그인만의 규칙: 무차별 대입 스로틀(`LoginThrottle`, D-059/D-152)이 비밀번호 검증보다
+//! **앞선다**. `complete_login` 은 세션 고정 방지(cycle_id)·자동 로그인·장바구니 병합을
+//! 한 곳에 모은 단일 경로라 소셜 로그인(D-087)과 설치 마법사(D-124)도 이걸 지난다.
+//! 언어 전환이 여기 있는 이유는 세션에 쓰는 일이라서다 (D-093).
+
+use axum::extract::State;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::Form;
+use tower_sessions::Session;
+
+use crate::auth::current_user;
+use crate::error::Result;
+use crate::handlers::{page_context, render, ui_lang};
+use crate::infrastructure::member_repository::SeaOrmMemberRepository;
+use crate::AppState;
+
+use super::{safe_back_path, LoginForm};
+use crate::application::login_member::LoginService;
+
+/// GET /lang/{code} — UI 언어 전환 (D-093). 카탈로그가 있는 언어만 세션에 저장하고
+/// 보던 페이지(Referer의 경로)로 돌아간다. 게스트 포함 세션 단위로 유지된다.
+pub async fn switch_lang(
+    session: Session,
+    axum::extract::Path(code): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Redirect> {
+    if crate::i18n::available().contains(&code) {
+        session.insert(crate::handlers::UI_LANG_KEY, &code).await?;
+    }
+    let back = safe_back_path(
+        headers
+            .get(axum::http::header::REFERER)
+            .and_then(|v| v.to_str().ok()),
+    );
+    Ok(Redirect::to(&back))
+}
+
+pub async fn login_form(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
+    let user = current_user(&state.db, &session).await?;
+    let mut ctx = page_context(&state, &session, &user).await?;
+    // 소셜 로그인 버튼 (D-087) — 설정된 제공자만 노출
+    ctx.insert("social_providers", &crate::handlers::social::enabled_providers(&state));
+    render(&state, "login.html", &ctx)
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Result<Response> {
+    // 실 클라이언트 IP는 요청 단계에서만 얻을 수 있어 컨트롤러가 계산해 넘긴다 (D-028)
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+
+    // 무차별 대입 완화 (보안 D-059): (IP,아이디)별 실패 누적이 임계 초과면 시도 거부
+    let throttle_key = format!("{}|{}", ip, form.username.trim().to_lowercase());
+    if state.login_throttle.is_locked(&throttle_key) {
+        let user = current_user(&state.db, &session).await?;
+        let mut ctx = page_context(&state, &session, &user).await?;
+        ctx.insert(
+            "error",
+            &crate::i18n::translate(&ui_lang(&state, &session).await, "auth.err.throttled"),
+        );
+        return Ok(render(&state, "login.html", &ctx)?.into_response());
+    }
+
+    // 인증 판정/로그인 기록은 유스케이스에 위임 (DDD, D-036)
+    let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    match service.authenticate(form.username.trim(), &form.password, &ip).await? {
+        Ok(grant) => {
+            state.login_throttle.reset(&throttle_key);
+            complete_login(&state, &session, grant.user_id).await?;
+            // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
+            if form.remember.is_some() {
+                session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(
+                    tower_sessions::cookie::time::Duration::days(30),
+                )));
+            }
+            // OAuth 동의 화면에서 왔다면 그리로 복귀 (D-057) — 로컬 authorize 경로만 허용
+            let dest = match session.remove::<String>("oauth_return").await {
+                Ok(Some(r)) if r.starts_with("/oauth/authorize") => r,
+                _ => "/".to_string(),
+            };
+            Ok(Redirect::to(&dest).into_response())
+        }
+        Err(e) => {
+            state.login_throttle.note_failure(&throttle_key);
+            let user = current_user(&state.db, &session).await?;
+            let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert(
+                "error",
+                &crate::i18n::translate(&ui_lang(&state, &session).await, login_error_key(&e)),
+            );
+            Ok(render(&state, "login.html", &ctx)?.into_response())
+        }
+    }
+}
+
+/// 인증 통과 후 공통 세션 확립 — 일반 로그인과 소셜 로그인(D-087)이 공유한다.
+/// 비회원 장바구니 병합(D-033) → 세션 고정 방지 cycle → user_id 기록 → 자동 등업 평가(D-058).
+pub(crate) async fn complete_login(state: &AppState, session: &Session, user_id: i64) -> Result<()> {
+    // 장바구니 병합은 cycle_id 전에 세션의 visitor_id를 읽어야 한다
+    crate::handlers::shop::merge_guest_cart(state, session, user_id).await?;
+    session.cycle_id().await?;
+    session.insert("user_id", user_id).await?;
+    // 자동 등업 평가 — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
+    if let Err(e) = state.promotions().evaluate(user_id).await {
+        tracing::warn!("[promotion] 평가 실패(user {}): {}", user_id, e.message);
+    }
+    Ok(())
+}
+
+/// 도메인 로그인 오류 → 카탈로그 키 (문구는 i18n/<lang>.json, D-093)
+fn login_error_key(e: &crate::domain::member::LoginError) -> &'static str {
+    use crate::domain::member::LoginError::*;
+    match e {
+        Blocked => "auth.err.blocked",
+        EmailUnverified => "auth.err.email_unverified",
+        BadCredentials => "auth.err.bad_credentials",
+    }
+}
+
+pub async fn logout(session: Session) -> Result<Redirect> {
+    session.flush().await?;
+    Ok(Redirect::to("/"))
+}
