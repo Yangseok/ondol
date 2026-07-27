@@ -55,6 +55,77 @@ impl SiteHooks for ContractSite {
     async fn hourly(&self, _state: &AppState) -> anyhow::Result<()> {
         Ok(())
     }
+
+    // ── 확장점 3종 (D-164) — 코어 수정 없이 결제·소셜·권한을 늘리는 통로 ──
+    fn payment_gateways(&self) -> Vec<Box<dyn ondol_core::payments::PaymentGateway>> {
+        vec![Box::new(ContractGateway)]
+    }
+
+    fn oauth_providers(&self) -> Vec<Box<dyn ondol_core::handlers::social::OauthProvider>> {
+        vec![Box::new(ContractProvider)]
+    }
+
+    fn extra_capabilities(&self) -> &'static [&'static str] {
+        &["contract_cap"]
+    }
+}
+
+/// 파생 사이트가 자기 PG 를 붙이는 형태 — 이게 컴파일되면 코어 수정 없이 확장 가능하다.
+struct ContractGateway;
+
+impl ondol_core::payments::PaymentGateway for ContractGateway {
+    fn id(&self) -> &'static str {
+        "contract"
+    }
+    fn label(&self) -> &'static str {
+        "계약 확인용 PG"
+    }
+    fn key_fields(&self) -> &'static [ondol_core::payments::KeyField] {
+        &[]
+    }
+    fn ready(&self, _keys: &std::collections::HashMap<String, String>) -> bool {
+        true
+    }
+    fn init(
+        &self,
+        _keys: &std::collections::HashMap<String, String>,
+        _ctx: &ondol_core::payments::PayContext,
+    ) -> anyhow::Result<ondol_core::payments::PaymentInit> {
+        anyhow::bail!("계약 확인용 — 호출되지 않는다")
+    }
+    fn confirm<'a>(
+        &'a self,
+        _http: &'a ondol_core::reqwest::Client,
+        _keys: &'a std::collections::HashMap<String, String>,
+        _ctx: &'a ondol_core::payments::PayContext,
+        _params: &'a std::collections::HashMap<String, String>,
+    ) -> ondol_core::payments::PayFuture<'a, ondol_core::payments::PaymentConfirm> {
+        Box::pin(async { anyhow::bail!("계약 확인용 — 호출되지 않는다") })
+    }
+}
+
+/// 파생 사이트가 자기 소셜 로그인을 붙이는 형태.
+struct ContractProvider;
+
+impl ondol_core::handlers::social::OauthProvider for ContractProvider {
+    fn id(&self) -> &'static str {
+        "contract"
+    }
+    fn label(&self) -> &'static str {
+        "계약 확인용"
+    }
+    fn authorize_url(&self) -> &'static str {
+        "https://example.test/authorize"
+    }
+    fn token_url(&self) -> &'static str {
+        "https://example.test/token"
+    }
+    fn userinfo_url(&self) -> &'static str {
+        "https://example.test/userinfo"
+    }
+    fn parse_userinfo(&self, v: &serde_json::Value) -> Option<(String, String, String)> {
+        Some((v.get("id")?.as_str()?.to_string(), String::new(), String::new()))
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -121,6 +192,28 @@ async fn main_shape(db: &DatabaseConnection) -> anyhow::Result<()> {
     )
     .await?;
     ondol_core::run(ContractSite).await
+}
+
+/// 확장점이 실제로 "코어 목록 + 사이트 분"으로 합쳐지는가 (D-164).
+#[test]
+fn site_extensions_join_core_registries() {
+    use ondol_core::domain::access::Capability;
+
+    let gws = ContractSite.payment_gateways();
+    assert_eq!(gws.len(), 1, "사이트가 PG 를 더할 수 있다");
+    assert_eq!(gws[0].id(), "contract");
+
+    let ps = ContractSite.oauth_providers();
+    assert_eq!(ps[0].id(), "contract");
+    assert_eq!(
+        ps[0].parse_userinfo(&serde_json::json!({"id": "u-1"})).unwrap().0,
+        "u-1",
+        "제공자마다 다른 userinfo 형태를 사이트가 직접 해석한다"
+    );
+
+    let caps = ondol_core::domain::access::all(ContractSite.extra_capabilities());
+    assert!(caps.contains(&Capability::Site("contract_cap")));
+    assert!(caps.contains(&Capability::Members), "코어 권한도 그대로 남는다");
 }
 
 #[tokio::test]

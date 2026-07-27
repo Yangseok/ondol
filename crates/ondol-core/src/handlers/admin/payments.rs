@@ -37,7 +37,7 @@ pub async fn payments_form(
 ) -> Result<Response> {
     let enabled = payments::enabled_ids(&state).await?;
     let mut rows = Vec::new();
-    for gw in payments::registry() {
+    for gw in state.payment_gateways.iter().map(|b| &**b) {
         if gw.id() == "mock" {
             continue; // 테스트 전용 — 관리자 화면 비노출
         }
@@ -56,7 +56,7 @@ pub async fn payments_form(
                 "value": value, "is_set": is_set,
             }));
         }
-        let keys = payments::gateway_keys(&state, gw.as_ref()).await?;
+        let keys = payments::gateway_keys(&state, gw).await?;
         rows.push(serde_json::json!({
             "id": gw.id(),
             "label": gw.label(),
@@ -80,7 +80,7 @@ pub async fn payments_update(
     axum::Form(form): axum::Form<HashMap<String, String>>,
 ) -> Result<Redirect> {
     let mut enabled = Vec::new();
-    for gw in payments::registry() {
+    for gw in state.payment_gateways.iter().map(|b| &**b) {
         if gw.id() == "mock" {
             continue;
         }

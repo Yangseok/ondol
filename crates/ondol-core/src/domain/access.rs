@@ -32,6 +32,12 @@ pub enum Capability {
     Studio,
     /// 예약·예매 관리 (D-104) — 회차/좌석/대기열 운영.
     Reservations,
+    /// **파생 사이트가 정의한 권한** (D-164) — 코어를 수정하지 않고 관리 권한을 늘리는 통로.
+    ///
+    /// 사이트는 `SiteHooks::extra_capabilities()` 로 키를 선언하고, 표시명은 i18n 오버레이
+    /// (`SITE_I18N_DIR`, D-146)에 `cap.<키>` 로 넣는다. 코어는 그 키를 **문자열로만** 알고
+    /// 의미는 사이트가 갖는다 — 그래서 열거형에 팔을 늘리지 않고도 확장이 성립한다.
+    Site(&'static str),
 }
 
 impl Capability {
@@ -57,38 +63,22 @@ impl Capability {
             Capability::Api => "api",
             Capability::Studio => "studio",
             Capability::Reservations => "reservations",
+            Capability::Site(key) => key,
         }
     }
 
-
-    /// 관리 화면 표시용 한글 라벨
-    pub fn label(self) -> &'static str {
-        match self {
-            Capability::SuperAdmin => "전체 관리(슈퍼관리자)",
-            Capability::Members => "회원 관리",
-            Capability::Boards => "게시판 관리",
-            Capability::Shop => "상점 관리",
-            Capability::Wiki => "위키 관리",
-            Capability::Pages => "페이지 관리",
-            Capability::Promo => "팝업/배너 관리",
-            Capability::Polls => "설문 관리",
-            Capability::Faqs => "FAQ 관리",
-            Capability::Inquiries => "문의 관리",
-            Capability::Reports => "신고 관리",
-            Capability::Mail => "메일 발송",
-            Capability::Stats => "접속 통계",
-            Capability::Waf => "WAF 관리",
-            Capability::Settings => "환경설정",
-            Capability::Roles => "그룹/권한 관리",
-            Capability::Api => "API 연동 관리",
-            Capability::Studio => "AI 저작 스튜디오",
-            Capability::Reservations => "예약/예매 관리",
-        }
+    /// 표시명 i18n 키 (D-093/D-164) — 카탈로그 `cap.<id>`.
+    ///
+    /// 예전에는 `label()` 이 **도메인 층에 한국어 19개**를 들고 있었다(D-093 사각지대).
+    /// 화면은 이미 `cap.<id>` 카탈로그를 쓰고 있었으므로 그쪽이 정본이고, 이건 잔재였다.
+    /// 사이트 권한은 자기 i18n 오버레이(D-146)에 `cap.<키>` 를 넣으면 같은 방식으로 표시된다.
+    pub fn i18n_key(self) -> String {
+        format!("cap.{}", self.as_str())
     }
 }
 
-/// 전체 권한 목록 (UI 체크박스·파싱에 사용)
-pub const ALL: [Capability; 19] = [
+/// 코어가 정의하는 권한 (D-164). 파생 사이트분은 [`all`] 로 합친다.
+pub const CORE: [Capability; 19] = [
     Capability::SuperAdmin,
     Capability::Members,
     Capability::Boards,
@@ -113,30 +103,37 @@ pub const ALL: [Capability; 19] = [
 /// 회원의 실효 권한 — 그룹들의 합집합으로 만든 값 객체.
 #[derive(Debug, Clone, Default)]
 pub struct Access {
-    caps: HashSet<Capability>,
+    /// 보유 권한 **키 문자열** (D-164).
+    ///
+    /// 예전에는 `HashSet<Capability>` 였는데, 사이트 정의 권한(`Capability::Site`)이 생기면서
+    /// DB 의 `String` 을 `&'static str` 로 되돌릴 수 없어 파싱이 성립하지 않았다.
+    /// 판정은 어차피 키 비교라, **키를 그대로 담는 편이 맞다** — 코어가 모르는 권한도
+    /// 그대로 보존되고, `has()` 는 `Capability` 를 받아 타입 안전을 유지한다.
+    caps: HashSet<String>,
     /// 콘텐츠 접근용 순위 (그룹 rank 최댓값). 비로그인/미배정은 1(누구나).
     pub rank: i64,
 }
 
 impl Access {
     /// is_admin(슈퍼관리자 단축) + 그룹 권한 문자열 + 순위로 구성.
-    /// 알 수 없는 권한 문자열은 무시한다.
+    /// **모르는 키도 버리지 않는다** — 사이트 정의 권한(D-164)이 코어에는 미지의 문자열이고,
+    /// 버리면 그 사이트의 가드가 통째로 무력화된다.
     pub fn build<I, S>(is_admin: bool, cap_strs: I, rank: i64) -> Self
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let mut caps: HashSet<Capability> =
-            cap_strs.into_iter().filter_map(|s| s.as_ref().parse::<Capability>().ok()).collect();
+        let mut caps: HashSet<String> =
+            cap_strs.into_iter().map(|s| s.as_ref().to_string()).collect();
         if is_admin {
-            caps.insert(Capability::SuperAdmin);
+            caps.insert(Capability::SuperAdmin.as_str().to_string());
         }
         Access { caps, rank: rank.max(if is_admin { 10 } else { 1 }) }
     }
 
     /// 특정 관리 권한 보유 여부 — SuperAdmin은 전부 허용.
     pub fn has(&self, cap: Capability) -> bool {
-        self.caps.contains(&Capability::SuperAdmin) || self.caps.contains(&cap)
+        self.caps.contains(Capability::SuperAdmin.as_str()) || self.caps.contains(cap.as_str())
     }
 
     /// 관리 영역(권한 하나라도 보유)에 들어갈 수 있는가 — 관리 네비 노출 판단용.
@@ -149,18 +146,26 @@ impl Access {
         self.rank >= required
     }
 
-    /// 보유 권한 목록(정렬은 ALL 순서) — 표시용.
+    /// 보유 권한 목록(정렬은 CORE 순서) — 표시용. 사이트 권한은 뒤에 붙는다.
     pub fn capabilities(&self) -> Vec<Capability> {
-        ALL.iter().copied().filter(|c| self.caps.contains(c)).collect()
+        CORE.iter().copied().filter(|c| self.caps.contains(c.as_str())).collect()
     }
 }
 
-/// 문자열 → Capability (DB의 capability 문자열 파싱). 표준 트레이트라 `s.parse()`로 쓴다.
-impl std::str::FromStr for Capability {
-    type Err = ();
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        ALL.iter().copied().find(|c| c.as_str() == s).ok_or(())
-    }
+/// 코어 + 사이트 권한 전체 목록 (D-164) — 관리 화면 체크박스와 파싱의 기준.
+pub fn all(extra: &[&'static str]) -> Vec<Capability> {
+    let mut v: Vec<Capability> = CORE.to_vec();
+    v.extend(extra.iter().copied().map(Capability::Site));
+    v
+}
+
+/// 문자열 → Capability. **알려진 목록을 넘겨야 한다** (D-164).
+///
+/// 예전에는 `FromStr` 이었는데, 사이트 권한이 생기면서 "코어가 아는 것"만으로는 파싱이
+/// 불완전해졌다. 표준 트레이트로 두면 호출부가 목록을 안 넘기고도 컴파일돼 **사이트 권한이
+/// 조용히 무시**된다 — 그래서 일부러 명시적 함수로 바꿨다.
+pub fn parse(known: &[Capability], s: &str) -> Option<Capability> {
+    known.iter().copied().find(|c| c.as_str() == s)
 }
 
 #[cfg(test)]
@@ -208,9 +213,41 @@ mod tests {
 
     #[test]
     fn capability_str_roundtrip() {
-        for c in ALL {
-            assert_eq!(c.as_str().parse::<Capability>(), Ok(c));
+        let known = all(&[]);
+        for c in CORE {
+            assert_eq!(parse(&known, c.as_str()), Some(c));
         }
-        assert!("nonsense".parse::<Capability>().is_err());
+        assert_eq!(parse(&known, "nonsense"), None);
+    }
+
+    /// 사이트 정의 권한 (D-164) — 코어를 고치지 않고 관리 권한을 늘리는 통로.
+    #[test]
+    fn site_capabilities_join_the_core_list() {
+        let known = all(&["newsletter", "crm"]);
+        assert_eq!(known.len(), CORE.len() + 2);
+        // 문자열 왕복이 코어 것과 동일하게 성립한다
+        assert_eq!(parse(&known, "newsletter"), Some(Capability::Site("newsletter")));
+        // 선언하지 않은 키는 여전히 미지 — 오타가 조용히 통과하지 않는다
+        assert_eq!(parse(&known, "newsleter"), None);
+        // 표시명은 사이트가 i18n 오버레이에 `cap.newsletter` 로 넣는다
+        assert_eq!(Capability::Site("newsletter").i18n_key(), "cap.newsletter");
+    }
+
+    /// **코어가 모르는 권한도 버리지 않는다** — 버리면 그 사이트의 가드가 무력화된다.
+    #[test]
+    fn unknown_capability_keys_are_preserved_not_dropped() {
+        let a = Access::build(false, ["newsletter", "boards"], 3);
+        assert!(a.has(Capability::Site("newsletter")), "사이트 권한 판정이 성립해야 한다");
+        assert!(a.has(Capability::Boards));
+        assert!(!a.has(Capability::Shop));
+        // 표시용 목록은 코어분만 — 사이트 권한 표시는 사이트 화면의 몫이다
+        assert_eq!(a.capabilities(), vec![Capability::Boards]);
+    }
+
+    /// 슈퍼관리자는 사이트 정의 권한까지 함의한다.
+    #[test]
+    fn superadmin_implies_site_capabilities_too() {
+        let a = Access::build(true, Vec::<String>::new(), 1);
+        assert!(a.has(Capability::Site("anything")));
     }
 }

@@ -2,9 +2,10 @@
 //!
 //! ## 구조
 //! - [`PaymentGateway`] 트레이트: 결제 페이지 초기화(`init`) + 서버-서버 확정(`confirm`).
-//! - [`registry()`]: 코어가 아는 전체 게이트웨이. **새 PG 추가 = 이 파일에 구현체 1개 +
-//!   `registry()` 등록 + `templates/shop/pay.html` 분기 1개** — 나머지(관리자 설정 화면의
-//!   키 입력란, 체크아웃 선택지, 리턴 라우트)는 `key_fields()` 메타데이터로 자동 유도된다.
+//! - [`core_registry()`]: 코어가 기본 제공하는 게이트웨이(무통장·토스·포트원).
+//!   **파생 사이트는 `SiteHooks::payment_gateways()` 로 자기 PG 를 더한다 — 코어 수정 불요**
+//!   (D-164). 관리자 설정 화면의 키 입력란·체크아웃 선택지·리턴 라우트는 `key_fields()`
+//!   메타데이터에서 자동 유도되므로, 구현체 1개만 있으면 나머지는 따라온다.
 //! - 활성/키는 **관리자 설정**(site_settings, 사용자 요구): `pay_enabled` CSV +
 //!   `pay_<gw>_<field>`(비밀 필드는 D-071 crypto 로 at-rest 암호화).
 //!
@@ -120,10 +121,17 @@ pub trait PaymentGateway: Send + Sync {
 
 /// 코어가 아는 전체 게이트웨이 (순서 = 체크아웃 표시 순서).
 /// `mock` 은 통합 테스트 전용 — `PAY_MOCK=1` 환경에서만 등록되고 관리자 화면에는 나오지 않는다.
-pub fn registry() -> Vec<Box<dyn PaymentGateway>> {
+/// 코어가 기본 제공하는 게이트웨이 (D-164).
+///
+/// **여기 없는 PG 는 파생 사이트가 `SiteHooks::payment_gateways()` 로 더한다** — 코어를
+/// 수정할 필요가 없다. 예전에는 이 목록이 유일해서 새 PG 를 붙이려면 코어 파일 3곳을
+/// 고쳐야 했고(D-030 "코어 수정 금지"와 충돌), 결국 fork 로 이어졌다.
+///
+/// 조립은 컴포지션 루트에서 1회 — 요청 경로에서 env 를 읽지 않는다(D-090).
+pub fn core_registry(config: &crate::config::Config) -> Vec<Box<dyn PaymentGateway>> {
     let mut v: Vec<Box<dyn PaymentGateway>> =
         vec![Box::new(BankTransfer), Box::new(TossPayments), Box::new(PortOne)];
-    if std::env::var("PAY_MOCK").is_ok_and(|s| s == "1") {
+    if config.pay_mock {
         v.push(Box::new(MockGateway));
     }
     v
@@ -169,14 +177,15 @@ pub async fn gateway_keys(
 /// 체크아웃/결제에 실제로 노출할 게이트웨이: 관리자 활성(enabled) ∩ 키 완비(ready).
 pub async fn active_gateways(
     state: &crate::AppState,
-) -> crate::error::Result<Vec<(Box<dyn PaymentGateway>, HashMap<String, String>)>> {
+) -> crate::error::Result<Vec<(&dyn PaymentGateway, HashMap<String, String>)>> {
     let enabled = enabled_ids(state).await?;
     let mut out = Vec::new();
-    for gw in registry() {
+    // 레지스트리는 기동 시 조립돼 `AppState` 에 산다 (D-164) — 여기서 만들지 않는다.
+    for gw in state.payment_gateways.iter().map(|b| &**b) {
         if !enabled.iter().any(|id| id == gw.id()) {
             continue;
         }
-        let keys = gateway_keys(state, gw.as_ref()).await?;
+        let keys = gateway_keys(state, gw).await?;
         if gw.ready(&keys) {
             out.push((gw, keys));
         }
@@ -185,10 +194,10 @@ pub async fn active_gateways(
 }
 
 /// id 로 게이트웨이 1개 조회 (활성 목록 안에서 — 비활성 수단 위조 요청은 None).
-pub async fn active_gateway(
-    state: &crate::AppState,
+pub async fn active_gateway<'a>(
+    state: &'a crate::AppState,
     id: &str,
-) -> crate::error::Result<Option<(Box<dyn PaymentGateway>, HashMap<String, String>)>> {
+) -> crate::error::Result<Option<(&'a dyn PaymentGateway, HashMap<String, String>)>> {
     Ok(active_gateways(state).await?.into_iter().find(|(g, _)| g.id() == id))
 }
 
@@ -197,14 +206,14 @@ pub async fn active_gateway(
 /// 환불은 과거 결제를 되돌리는 일이라, 그 사이 관리자가 해당 수단을 비활성화했더라도
 /// 취소는 되어야 한다 — 그래서 `active_gateway`(활성 목록 한정)와 구분한다.
 /// 키가 지워졌으면 게이트웨이 구현이 `cancel` 에서 실패를 돌려주고, 호출부가 취소를 막는다.
-pub async fn gateway_with_keys(
-    state: &crate::AppState,
+pub async fn gateway_with_keys<'a>(
+    state: &'a crate::AppState,
     id: &str,
-) -> crate::error::Result<Option<(Box<dyn PaymentGateway>, HashMap<String, String>)>> {
-    let Some(gw) = registry().into_iter().find(|g| g.id() == id) else {
+) -> crate::error::Result<Option<(&'a dyn PaymentGateway, HashMap<String, String>)>> {
+    let Some(gw) = state.payment_gateways.iter().map(|b| &**b).find(|g| g.id() == id) else {
         return Ok(None);
     };
-    let keys = gateway_keys(state, gw.as_ref()).await?;
+    let keys = gateway_keys(state, gw).await?;
     Ok(Some((gw, keys)))
 }
 

@@ -83,6 +83,10 @@ pub struct Config {
     /// 스토어로 동작한다(단일 서버 R1). 설정 시 접속 실패는 기동 실패(조용한 강등 금지).
     pub redis_url: String,
     /// 좌석 선점 유효시간(초) (RESERVE_HOLD_TTL_SECS, 기본 120) — TTL 만료 = 좌석 자동 복귀.
+    /// 결제 목 게이트웨이 등록 여부 (통합 테스트 전용, D-164).
+    /// 예전에는 `registry()` 가 **요청마다** `std::env::var("PAY_MOCK")` 를 읽어
+    /// D-090("env 읽기는 config 와 컴포지션 루트에만")이 깨져 있었다.
+    pub pay_mock: bool,
     pub reserve_hold_ttl_secs: u64,
     /// 대기열 초당 입장 허가 수 (RESERVE_ADMIT_PER_SEC, 기본 50) — admission 워커의 유량.
     pub reserve_admit_per_sec: u32,
@@ -166,6 +170,7 @@ impl Config {
             turnstile_site_key: env_or("TURNSTILE_SITE_KEY", "").trim().to_string(),
             turnstile_secret_key: env_or("TURNSTILE_SECRET_KEY", "").trim().to_string(),
             redis_url: env_or("REDIS_URL", "").trim().to_string(),
+            pay_mock: env_or("PAY_MOCK", "0") == "1",
             reserve_hold_ttl_secs: env_or("RESERVE_HOLD_TTL_SECS", "120").parse().unwrap_or(120),
             reserve_admit_per_sec: env_or("RESERVE_ADMIT_PER_SEC", "50").parse().unwrap_or(50),
             reserve_admission_ttl_secs: env_or("RESERVE_ADMISSION_TTL_SECS", "600")

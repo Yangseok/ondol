@@ -130,7 +130,7 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     .await?
     .into_iter()
     .map(|i| IdentityView {
-        label: crate::handlers::social::provider_label(&i.provider)
+        label: crate::handlers::social::provider_label(state, &i.provider)
             .map(str::to_string)
             .unwrap_or_else(|| i.provider.clone()),
         provider: i.provider,

@@ -14,6 +14,9 @@ pub use sea_orm;
 pub use serde;
 pub use serde_json;
 pub use arc_swap;
+/// 아웃바운드 HTTP 클라이언트 (D-164 재노출) — `PaymentGateway::confirm` 시그니처에 나오므로
+/// 파생 사이트가 자기 PG 를 구현하려면 이 타입을 이름 지을 수 있어야 한다.
+pub use reqwest;
 pub use sqlx;
 pub use tera;
 pub use tokio;
@@ -43,8 +46,10 @@ pub mod book;
 pub mod file_jobs;
 pub mod maintenance;
 pub(crate) mod moderation;
+/// PG 결제 게이트웨이 (D-092/D-117). **공개 확장점** — `SiteHooks::payment_gateways()` 가
+/// 여기 트레이트를 돌려주므로 파생 사이트가 타입을 볼 수 있어야 한다 (D-164).
 #[cfg(feature = "shop")]
-pub(crate) mod payments;
+pub mod payments;
 pub(crate) mod permissions;
 pub(crate) mod points;
 pub mod pwhash;
@@ -110,6 +115,14 @@ pub struct AppState {
     /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
     #[cfg(feature = "reserve")]
     pub reserve: Arc<dyn reserve::ReservationStore>,
+    /// 결제 게이트웨이 레지스트리 (D-164) — 코어 기본 + 사이트 추가분, 기동 시 1회 조립.
+    /// 요청 경로는 이 목록만 본다(예전엔 `registry()` 가 매 요청 env 를 읽었다 — D-090 회귀).
+    #[cfg(feature = "shop")]
+    pub payment_gateways: Arc<Vec<Box<dyn payments::PaymentGateway>>>,
+    /// 소셜 로그인 제공자 레지스트리 (D-164) — 코어 기본 + 사이트 추가분.
+    pub oauth_providers: Arc<Vec<Box<dyn handlers::social::OauthProvider>>>,
+    /// 관리 권한 전체 목록 (D-164) — 코어 19종 + 사이트 선언분. 파싱·체크박스의 기준.
+    pub capabilities: Arc<Vec<domain::access::Capability>>,
     /// 설치 마법사 대기 플래그 (D-124) — 최초 기동(admin 비밀번호 랜덤 생성)에서만 true.
     /// `build_app`이 site_settings.setup_pending에서 1회 로드하고, 마법사 완료 시 false로
     /// 전환한다(요청 경로에서 DB 재조회 없음 — setup_guard가 이 원자만 본다).
@@ -215,6 +228,38 @@ pub trait SiteHooks: Send + Sync + Sized + 'static {
     /// (다중 인스턴스에서도 1개 인스턴스만 실행됨)
     fn hourly(&self, _state: &AppState) -> impl Future<Output = anyhow::Result<()>> + Send {
         async { Ok(()) }
+    }
+
+    /// 사이트가 추가하는 결제 게이트웨이 (D-164) — 코어 목록 뒤에 이어 붙는다.
+    ///
+    /// 코어는 무통장·토스·포트원을 안다. 다른 PG(해외 결제, 자체 정산 등)를 쓰려면
+    /// [`crate::payments::PaymentGateway`] 를 구현해 여기서 돌려주면 된다 — **코어 수정 불요**.
+    /// 관리자 설정 화면의 키 입력란·체크아웃 선택지·리턴 라우트는 `key_fields()` 에서
+    /// 자동 유도되므로 구현체 하나면 나머지가 따라온다.
+    ///
+    /// 같은 `id()` 를 코어와 겹치게 돌려주면 **사이트 것이 이긴다**(덮어쓰기) — 코어 구현의
+    /// 동작만 바꾸고 싶을 때 쓰라는 뜻이다.
+    #[cfg(feature = "shop")]
+    fn payment_gateways(&self) -> Vec<Box<dyn payments::PaymentGateway>> {
+        Vec::new()
+    }
+
+    /// 사이트가 추가하는 소셜 로그인 제공자 (D-164) — 코어 목록 뒤에 이어 붙는다.
+    ///
+    /// 코어는 카카오·네이버·구글을 안다. 제공자마다 **userinfo 응답 형태가 달라**
+    /// 메타데이터만으로는 부족하므로, [`crate::handlers::social::OauthProvider`] 트레이트로
+    /// 파싱까지 함께 제공한다. 같은 `id()` 는 사이트 것이 이긴다.
+    fn oauth_providers(&self) -> Vec<Box<dyn handlers::social::OauthProvider>> {
+        Vec::new()
+    }
+
+    /// 사이트가 정의하는 관리 권한 키 (D-164) — 코어 19종 뒤에 붙는다.
+    ///
+    /// 표시명은 i18n 오버레이(D-146)에 `cap.<키>` 로 넣는다. 그룹/권한 관리 화면의
+    /// 체크박스 목록에 자동으로 나타나고, 사이트 라우트는 `RequireCap` 로 가드하면 된다.
+    /// 코어는 이 키를 **문자열로만** 알고 의미는 사이트가 갖는다.
+    fn extra_capabilities(&self) -> &'static [&'static str] {
+        &[]
     }
 }
 
@@ -444,6 +489,36 @@ pub fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
     guard
 }
 
+/// 코어 기본 + 사이트 추가 게이트웨이를 합친다 (D-164).
+/// 같은 `id()` 는 **사이트 것이 이긴다** — 코어 구현의 동작만 바꾸고 싶을 때를 위해.
+#[cfg(feature = "shop")]
+fn compose_gateways<S: SiteHooks>(
+    config: &config::Config,
+    site: &S,
+) -> Vec<Box<dyn payments::PaymentGateway>> {
+    let extra = site.payment_gateways();
+    let overridden: Vec<&'static str> = extra.iter().map(|g| g.id()).collect();
+    let mut v: Vec<Box<dyn payments::PaymentGateway>> = payments::core_registry(config)
+        .into_iter()
+        .filter(|g| !overridden.contains(&g.id()))
+        .collect();
+    v.extend(extra);
+    v
+}
+
+/// 코어 기본 + 사이트 추가 소셜 제공자 (D-164). 덮어쓰기 규칙은 게이트웨이와 동일.
+fn compose_oauth<S: SiteHooks>(site: &S) -> Vec<Box<dyn handlers::social::OauthProvider>> {
+    let extra = site.oauth_providers();
+    let overridden: Vec<&'static str> = extra.iter().map(|p| p.id()).collect();
+    let mut v: Vec<Box<dyn handlers::social::OauthProvider>> =
+        handlers::social::core_providers()
+            .into_iter()
+            .filter(|p| !overridden.contains(&p.id()))
+            .collect();
+    v.extend(extra);
+    v
+}
+
 pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // .env 파일을 프로세스 환경변수로 로드 (파일이 없으면 시스템 환경변수만 사용)
     dotenvy::dotenv().ok();
@@ -531,6 +606,10 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         book_progress: tokio::sync::broadcast::channel(256).0,
         #[cfg(feature = "reserve")]
         reserve,
+        #[cfg(feature = "shop")]
+        payment_gateways: Arc::new(compose_gateways(&config, &site)),
+        oauth_providers: Arc::new(compose_oauth(&site)),
+        capabilities: Arc::new(domain::access::all(site.extra_capabilities())),
         setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
     let site = Arc::new(site);

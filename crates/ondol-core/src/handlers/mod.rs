@@ -43,7 +43,9 @@ pub(crate) mod search;
 pub(crate) mod setup;
 #[cfg(feature = "shop")]
 pub(crate) mod shop;
-pub(crate) mod social;
+/// 소셜 로그인 (D-087). **공개 확장점** — `SiteHooks::oauth_providers()` 가 여기
+/// `OauthProvider` 트레이트를 돌려준다 (D-164).
+pub mod social;
 #[cfg(feature = "studio")]
 pub(crate) mod studio;
 pub(crate) mod upload;

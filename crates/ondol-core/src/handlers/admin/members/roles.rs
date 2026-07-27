@@ -30,8 +30,9 @@ struct GroupView {
 }
 
 /// 권한 (id, 표시명) — 표시명은 카탈로그 `cap.<id>` (D-093, 도메인 label()은 ko 폴백 참고용)
-fn all_caps(lang: &str) -> Vec<(String, String)> {
-    crate::domain::access::ALL
+fn all_caps(state: &AppState, lang: &str) -> Vec<(String, String)> {
+    state
+        .capabilities
         .iter()
         .map(|c| {
             let key = format!("cap.{}", c.as_str());
@@ -66,7 +67,7 @@ pub async fn roles_page(State(state): State<AppState>, session: Session, Require
             caps: cap_rows
                 .iter()
                 .filter(|(gid, _)| *gid == g.id)
-                .filter_map(|(_, c)| c.parse::<Capability>().ok().map(|c| c.as_str().to_string()))
+                .filter_map(|(_, c)| crate::domain::access::parse(&state.capabilities, c).map(|c| c.as_str().to_string()))
                 .collect(),
             id: g.id,
             name: g.name,
@@ -78,7 +79,7 @@ pub async fn roles_page(State(state): State<AppState>, session: Session, Require
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     let ui = crate::handlers::ui_lang(&state, &session).await;
     ctx.insert("groups", &groups);
-    ctx.insert("all_caps", &all_caps(&ui));
+    ctx.insert("all_caps", &all_caps(&state, &ui));
     Ok(render(&state, "admin/roles.html", &ctx)?.into_response())
 }
 
@@ -118,7 +119,7 @@ async fn write_role_caps(
     } else {
         existing
             .into_iter()
-            .filter(|c| c.parse::<Capability>().map(|cap| !actor.has(cap)).unwrap_or(true))
+            .filter(|c| crate::domain::access::parse(&state.capabilities, c).map(|cap| !actor.has(cap)).unwrap_or(true))
             .collect()
     };
 
@@ -127,7 +128,7 @@ async fn write_role_caps(
         .execute(&state.pool)
         .await?;
 
-    let submitted = caps.iter().filter_map(|c| c.parse::<Capability>().ok());
+    let submitted = caps.iter().filter_map(|c| crate::domain::access::parse(&state.capabilities, c));
     let mut to_write: Vec<String> = preserved;
     for c in submitted {
         // 액터가 보유하지 않은 권한은 조용히 버린다(슈퍼관리자는 전부 허용)
@@ -292,5 +293,5 @@ pub(super) async fn actor_may_grant_group(state: &AppState, actor: &CurrentUser,
             .await?;
     Ok(caps
         .iter()
-        .all(|c| c.parse::<Capability>().map(|cap| actor.has(cap)).unwrap_or(true)))
+        .all(|c| crate::domain::access::parse(&state.capabilities, c).map(|cap| actor.has(cap)).unwrap_or(true)))
 }

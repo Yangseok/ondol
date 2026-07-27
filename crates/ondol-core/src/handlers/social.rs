@@ -22,39 +22,136 @@ use crate::infrastructure::member_repository::SeaOrmMemberRepository;
 use crate::AppState;
 
 /// 제공자 OAuth2 엔드포인트 메타(공개 표준값).
-struct ProviderMeta {
-    label: &'static str,
-    authorize_url: &'static str,
-    token_url: &'static str,
-    userinfo_url: &'static str,
-    scope: &'static str,
+/// 소셜 로그인 제공자 (D-164) — **파생 사이트의 확장점**.
+///
+/// 예전에는 `meta()`/`parse_userinfo()` 두 개의 `match` 팔이 전부였고, 제공자를 하나 더
+/// 붙이려면 코어 파일을 고쳐야 했다(D-030 "코어 수정 금지"와 충돌). 메타데이터만으로는
+/// 부족한 이유는 **userinfo 응답 형태가 제공자마다 다르기 때문**이다 — 카카오는
+/// `kakao_account.profile.nickname`, 네이버는 `response.nickname`, 구글은 `name`.
+/// 그래서 데이터가 아니라 트레이트다.
+pub trait OauthProvider: Send + Sync {
+    /// 제공자 id — 라우트(`/auth/{id}`)·`user_identities.provider`·설정 키에 쓰인다.
+    fn id(&self) -> &'static str;
+    /// 로그인 버튼 표시명 (브랜드 고유명사라 번역하지 않는다)
+    fn label(&self) -> &'static str;
+    fn authorize_url(&self) -> &'static str;
+    fn token_url(&self) -> &'static str;
+    fn userinfo_url(&self) -> &'static str;
+    /// 권한 범위 — 빈 문자열이면 파라미터를 붙이지 않는다.
+    fn scope(&self) -> &'static str {
+        ""
+    }
+    /// userinfo 응답에서 (고유 id, 닉네임, 이메일) 추출.
+    /// 닉네임·이메일은 동의 항목에 따라 없을 수 있다(빈 문자열). 고유 id 가 없으면 `None`.
+    fn parse_userinfo(&self, v: &serde_json::Value) -> Option<(String, String, String)>;
 }
 
-fn meta(provider: &str) -> Option<ProviderMeta> {
-    Some(match provider {
-        "kakao" => ProviderMeta {
-            label: "카카오",
-            authorize_url: "https://kauth.kakao.com/oauth/authorize",
-            token_url: "https://kauth.kakao.com/oauth/token",
-            userinfo_url: "https://kapi.kakao.com/v2/user/me",
-            scope: "",
-        },
-        "naver" => ProviderMeta {
-            label: "네이버",
-            authorize_url: "https://nid.naver.com/oauth2.0/authorize",
-            token_url: "https://nid.naver.com/oauth2.0/token",
-            userinfo_url: "https://openapi.naver.com/v1/nid/me",
-            scope: "",
-        },
-        "google" => ProviderMeta {
-            label: "구글",
-            authorize_url: "https://accounts.google.com/o/oauth2/v2/auth",
-            token_url: "https://oauth2.googleapis.com/token",
-            userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
-            scope: "openid email profile",
-        },
-        _ => return None,
-    })
+/// 코어가 기본 제공하는 제공자 (D-164) — 파생 사이트는 `SiteHooks::oauth_providers()` 로 더한다.
+pub fn core_providers() -> Vec<Box<dyn OauthProvider>> {
+    vec![Box::new(Kakao), Box::new(Naver), Box::new(Google)]
+}
+
+pub struct Kakao;
+impl OauthProvider for Kakao {
+    fn id(&self) -> &'static str {
+        "kakao"
+    }
+    fn label(&self) -> &'static str {
+        "카카오" // i18n-ok: 브랜드 고유명사
+    }
+    fn authorize_url(&self) -> &'static str {
+        "https://kauth.kakao.com/oauth/authorize"
+    }
+    fn token_url(&self) -> &'static str {
+        "https://kauth.kakao.com/oauth/token"
+    }
+    fn userinfo_url(&self) -> &'static str {
+        "https://kapi.kakao.com/v2/user/me"
+    }
+    fn parse_userinfo(&self, v: &serde_json::Value) -> Option<(String, String, String)> {
+        let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let uid = v.get("id")?.as_i64()?.to_string();
+        let account = v.get("kakao_account").cloned().unwrap_or_default();
+        let nickname = account
+            .pointer("/profile/nickname")
+            .map(s)
+            .filter(|n| !n.is_empty())
+            .or_else(|| v.pointer("/properties/nickname").map(s))
+            .unwrap_or_default();
+        let email = account.get("email").map(s).unwrap_or_default();
+        Some((uid, nickname, email))
+    }
+}
+
+pub struct Naver;
+impl OauthProvider for Naver {
+    fn id(&self) -> &'static str {
+        "naver"
+    }
+    fn label(&self) -> &'static str {
+        "네이버" // i18n-ok: 브랜드 고유명사
+    }
+    fn authorize_url(&self) -> &'static str {
+        "https://nid.naver.com/oauth2.0/authorize"
+    }
+    fn token_url(&self) -> &'static str {
+        "https://nid.naver.com/oauth2.0/token"
+    }
+    fn userinfo_url(&self) -> &'static str {
+        "https://openapi.naver.com/v1/nid/me"
+    }
+    fn parse_userinfo(&self, v: &serde_json::Value) -> Option<(String, String, String)> {
+        let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let r = v.get("response")?;
+        let uid = s(r.get("id")?);
+        if uid.is_empty() {
+            return None;
+        }
+        Some((
+            uid,
+            r.get("nickname").map(s).unwrap_or_default(),
+            r.get("email").map(s).unwrap_or_default(),
+        ))
+    }
+}
+
+pub struct Google;
+impl OauthProvider for Google {
+    fn id(&self) -> &'static str {
+        "google"
+    }
+    fn label(&self) -> &'static str {
+        "구글" // i18n-ok: 브랜드 고유명사
+    }
+    fn authorize_url(&self) -> &'static str {
+        "https://accounts.google.com/o/oauth2/v2/auth"
+    }
+    fn token_url(&self) -> &'static str {
+        "https://oauth2.googleapis.com/token"
+    }
+    fn userinfo_url(&self) -> &'static str {
+        "https://openidconnect.googleapis.com/v1/userinfo"
+    }
+    fn scope(&self) -> &'static str {
+        "openid email profile"
+    }
+    fn parse_userinfo(&self, v: &serde_json::Value) -> Option<(String, String, String)> {
+        let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
+        let uid = s(v.get("sub")?);
+        if uid.is_empty() {
+            return None;
+        }
+        Some((
+            uid,
+            v.get("name").map(s).unwrap_or_default(),
+            v.get("email").map(s).unwrap_or_default(),
+        ))
+    }
+}
+
+/// 주입된 레지스트리에서 제공자를 찾는다 (D-164).
+fn provider_of<'a>(state: &'a AppState, id: &str) -> Option<&'a dyn OauthProvider> {
+    state.oauth_providers.iter().find(|p| p.id() == id).map(|b| &**b)
 }
 
 fn provider_cfg<'a>(state: &'a AppState, provider: &str) -> Option<&'a OauthProviderCfg> {
@@ -67,7 +164,7 @@ pub(crate) fn enabled_providers(state: &AppState) -> Vec<(String, &'static str)>
         .config
         .oauth
         .iter()
-        .filter_map(|c| meta(&c.provider).map(|m| (c.provider.clone(), m.label)))
+        .filter_map(|c| provider_of(state, &c.provider).map(|m| (c.provider.clone(), m.label())))
         .collect()
 }
 
@@ -76,58 +173,22 @@ fn redirect_uri(state: &AppState, provider: &str) -> String {
 }
 
 /// 인가 요청 URL 조립 (순수 — 단위 테스트 대상).
-fn authorize_url(m: &ProviderMeta, client_id: &str, redirect: &str, state_token: &str) -> String {
+fn authorize_url(m: &dyn OauthProvider, client_id: &str, redirect: &str, state_token: &str) -> String {
     let mut url = format!(
         "{}?response_type=code&client_id={}&redirect_uri={}&state={}",
-        m.authorize_url,
+        m.authorize_url(),
         urlencode(client_id),
         urlencode(redirect),
         urlencode(state_token),
     );
-    if !m.scope.is_empty() {
-        url.push_str(&format!("&scope={}", urlencode(m.scope)));
+    if !m.scope().is_empty() {
+        url.push_str(&format!("&scope={}", urlencode(m.scope())));
     }
     url
 }
 
 fn urlencode(s: &str) -> String {
     percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string()
-}
-
-/// 제공자 userinfo 응답에서 (고유 id, 닉네임, 이메일) 추출 (순수 — 단위 테스트 대상).
-/// 닉네임/이메일은 제공자·동의 항목에 따라 없을 수 있다(빈 문자열).
-fn parse_userinfo(provider: &str, v: &serde_json::Value) -> Option<(String, String, String)> {
-    let s = |v: &serde_json::Value| v.as_str().unwrap_or("").to_string();
-    match provider {
-        "kakao" => {
-            let uid = v.get("id")?.as_i64()?.to_string();
-            let account = v.get("kakao_account").cloned().unwrap_or_default();
-            let nickname = account
-                .pointer("/profile/nickname")
-                .map(s)
-                .filter(|n| !n.is_empty())
-                .or_else(|| v.pointer("/properties/nickname").map(s))
-                .unwrap_or_default();
-            let email = account.get("email").map(s).unwrap_or_default();
-            Some((uid, nickname, email))
-        }
-        "naver" => {
-            let r = v.get("response")?;
-            let uid = s(r.get("id")?);
-            if uid.is_empty() {
-                return None;
-            }
-            Some((uid, r.get("nickname").map(s).unwrap_or_default(), r.get("email").map(s).unwrap_or_default()))
-        }
-        "google" => {
-            let uid = s(v.get("sub")?);
-            if uid.is_empty() {
-                return None;
-            }
-            Some((uid, v.get("name").map(s).unwrap_or_default(), v.get("email").map(s).unwrap_or_default()))
-        }
-        _ => None,
-    }
 }
 
 /// 콜백 처리 방침 (순수) — 로그인 상태와 기존 연결 여부로 결정.
@@ -179,8 +240,8 @@ async fn link_identity(
 }
 
 /// 제공자 id → 표시명 (프로필 연결 목록 등 화면용). 미지원 id는 None.
-pub(crate) fn provider_label(provider: &str) -> Option<&'static str> {
-    meta(provider).map(|m| m.label)
+pub(crate) fn provider_label(state: &AppState, provider: &str) -> Option<&'static str> {
+    provider_of(state, provider).map(|m| m.label())
 }
 
 const SESSION_KEY: &str = "social_state";
@@ -193,12 +254,12 @@ pub async fn start(
     session: Session,
     Path(provider): Path<String>,
 ) -> Result<Redirect> {
-    let (Some(m), Some(cfg)) = (meta(&provider), provider_cfg(&state, &provider)) else {
+    let (Some(m), Some(cfg)) = (provider_of(&state, &provider), provider_cfg(&state, &provider)) else {
         return Ok(Redirect::to("/login?error=social_unavailable"));
     };
     let state_token = uuid::Uuid::new_v4().simple().to_string();
     session.insert(SESSION_KEY, (provider.clone(), state_token.clone())).await?;
-    Ok(Redirect::to(&authorize_url(&m, &cfg.client_id, &redirect_uri(&state, &provider), &state_token)))
+    Ok(Redirect::to(&authorize_url(m, &cfg.client_id, &redirect_uri(&state, &provider), &state_token)))
 }
 
 #[derive(Deserialize)]
@@ -228,7 +289,7 @@ pub async fn callback(
     if sp != provider || stok != q.state || q.code.is_empty() || !q.error.is_empty() {
         return Ok(fail("social"));
     }
-    let (Some(m), Some(cfg)) = (meta(&provider), provider_cfg(&state, &provider)) else {
+    let (Some(m), Some(cfg)) = (provider_of(&state, &provider), provider_cfg(&state, &provider)) else {
         return Ok(fail("social_unavailable"));
     };
 
@@ -236,7 +297,7 @@ pub async fn callback(
     // 공유 클라이언트(D-090) — 커넥션 재사용, 타임아웃은 요청별 10초.
     let client = &state.http;
     let token_res: Option<serde_json::Value> = match client
-        .post(m.token_url)
+        .post(m.token_url())
         .timeout(std::time::Duration::from_secs(10))
         .form(&[
             ("grant_type", "authorization_code"),
@@ -266,7 +327,7 @@ pub async fn callback(
 
     // 프로필 조회 → (uid, 닉네임, 이메일)
     let info: Option<serde_json::Value> = match client
-        .get(m.userinfo_url)
+        .get(m.userinfo_url())
         .timeout(std::time::Duration::from_secs(10))
         .bearer_auth(&access_token)
         .send()
@@ -277,7 +338,7 @@ pub async fn callback(
         }
         _ => None,
     };
-    let Some((uid, nickname, email)) = info.as_ref().and_then(|v| parse_userinfo(&provider, v))
+    let Some((uid, nickname, email)) = info.as_ref().and_then(|v| m.parse_userinfo(v))
     else {
         tracing::warn!("[social] {provider} 프로필 파싱 실패");
         return Ok(fail("social"));
@@ -346,7 +407,7 @@ pub async fn confirm_page(
     else {
         return Ok(Redirect::to("/login?error=social").into_response());
     };
-    let Some(m) = meta(&provider) else {
+    let Some(m) = provider_of(&state, &provider) else {
         return Ok(Redirect::to("/login?error=social").into_response());
     };
     // 이메일이 같은 기존 계정 안내 (#2) — 로그인시켜 주지는 않는다(계정 탈취 벡터 차단)
@@ -361,7 +422,7 @@ pub async fn confirm_page(
     };
     let user = current_user(&state.db, &session).await?;
     let mut ctx = crate::handlers::page_context(&state, &session, &user).await?;
-    ctx.insert("provider_label", m.label);
+    ctx.insert("provider_label", m.label());
     ctx.insert("provider", &provider); // 템플릿이 t("social." ~ provider)로 표시명을 번역 (D-093)
     ctx.insert("social_nickname", &nickname);
     ctx.insert("social_email", &email);
@@ -387,7 +448,7 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     else {
         return Ok(Redirect::to("/login?error=social"));
     };
-    let Some(m) = meta(&provider) else {
+    let Some(m) = provider_of(&state, &provider) else {
         return Ok(Redirect::to("/login?error=social"));
     };
     let base_username: String = format!(
@@ -396,7 +457,7 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
         uid.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>().to_lowercase()
     );
     let base_nickname = if nickname.trim().is_empty() {
-        format!("{}회원", m.label)
+        format!("{}회원", m.label())
     } else {
         nickname.trim().chars().take(20).collect::<String>()
     };
@@ -530,8 +591,7 @@ mod tests {
 
     #[test]
     fn authorize_url_contains_client_redirect_state_scope() {
-        let m = meta("google").unwrap();
-        let url = authorize_url(&m, "cid-123", "https://ex.am/auth/google/callback", "st-9");
+        let url = authorize_url(&Google, "cid-123", "https://ex.am/auth/google/callback", "st-9");
         assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?response_type=code"));
         assert!(url.contains("client_id=cid%2D123") || url.contains("client_id=cid-123"));
         assert!(url.contains("redirect_uri=https%3A%2F%2Fex%2Eam%2Fauth%2Fgoogle%2Fcallback")
@@ -539,8 +599,7 @@ mod tests {
         assert!(url.contains("state=st%2D9") || url.contains("state=st-9"));
         assert!(url.contains("scope=openid%20email%20profile"));
         // 스코프 없는 제공자는 scope 파라미터 자체가 없다
-        let k = meta("kakao").unwrap();
-        assert!(!authorize_url(&k, "c", "r", "s").contains("scope="));
+        assert!(!authorize_url(&Kakao, "c", "r", "s").contains("scope="));
     }
 
     #[test]
@@ -567,23 +626,31 @@ mod tests {
             "properties": {"nickname": "프로필닉"},
             "kakao_account": {"email": "a@b.c", "profile": {"nickname": "카카오닉"}}
         });
-        let (uid, nick, email) = parse_userinfo("kakao", &v).unwrap();
+        let (uid, nick, email) = Kakao.parse_userinfo(&v).unwrap();
         assert_eq!((uid.as_str(), nick.as_str(), email.as_str()), ("12345", "카카오닉", "a@b.c"));
         // 프로필 동의 없으면 properties 폴백, 이메일 없으면 빈 값
         let v2 = serde_json::json!({"id": 7, "properties": {"nickname": "속성닉"}});
-        let (_, nick2, email2) = parse_userinfo("kakao", &v2).unwrap();
+        let (_, nick2, email2) = Kakao.parse_userinfo(&v2).unwrap();
         assert_eq!((nick2.as_str(), email2.as_str()), ("속성닉", ""));
     }
 
     #[test]
     fn parses_naver_and_google_userinfo() {
         let n = serde_json::json!({"resultcode": "00", "response": {"id": "N-1", "nickname": "네이버닉", "email": "n@v.er"}});
-        assert_eq!(parse_userinfo("naver", &n).unwrap().0, "N-1");
+        assert_eq!(Naver.parse_userinfo(&n).unwrap().0, "N-1");
         let g = serde_json::json!({"sub": "G-1", "name": "구글이름", "email": "g@g.le"});
-        let (uid, nick, email) = parse_userinfo("google", &g).unwrap();
+        let (uid, nick, email) = Google.parse_userinfo(&g).unwrap();
         assert_eq!((uid.as_str(), nick.as_str(), email.as_str()), ("G-1", "구글이름", "g@g.le"));
-        // 알 수 없는 제공자/uid 없음 → None
-        assert!(parse_userinfo("github", &g).is_none());
-        assert!(parse_userinfo("naver", &serde_json::json!({"response": {}})).is_none());
+        // uid 없음 → None
+        assert!(Naver.parse_userinfo(&serde_json::json!({"response": {}})).is_none());
+    }
+
+    /// 코어 제공자 목록이 곧 확장의 기준선이다 (D-164) — 사이트가 같은 id 를 주면 덮어쓴다.
+    #[test]
+    fn core_providers_are_the_three_known_ones() {
+        let ids: Vec<&str> = core_providers().iter().map(|p| p.id()).collect();
+        assert_eq!(ids, ["kakao", "naver", "google"]);
+        // 트레이트로 뽑았으므로 파생 사이트가 같은 형태로 하나 더 만들 수 있다.
+        assert!(core_providers().iter().all(|p| !p.authorize_url().is_empty()));
     }
 }

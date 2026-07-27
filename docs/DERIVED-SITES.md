@@ -156,3 +156,38 @@ ondol-core = { path = "../../crates/ondol-core" }
 
 새 선택 도메인을 코어에 추가한다면 `crates/ondol-core/src/db.rs` 의 `required_feature()` 매니페스트에
 마이그레이션 파일명을 등록해야 스키마까지 갈린다.
+
+## 코어를 고치지 않고 늘리는 것 (D-164)
+
+`SiteHooks` 에 확장점이 셋 있다. 전부 기본 구현이 있으므로 필요한 것만 덮어쓰면 된다.
+
+```rust
+impl SiteHooks for MySite {
+    // ① 자체 결제 게이트웨이 — 코어(무통장·토스·포트원) 뒤에 붙는다
+    fn payment_gateways(&self) -> Vec<Box<dyn ondol_core::payments::PaymentGateway>> {
+        vec![Box::new(MyPg)]
+    }
+
+    // ② 자체 소셜 로그인 — 코어(카카오·네이버·구글) 뒤에 붙는다
+    fn oauth_providers(&self) -> Vec<Box<dyn ondol_core::handlers::social::OauthProvider>> {
+        vec![Box::new(MyOauth)]
+    }
+
+    // ③ 자체 관리 권한 — 표시명은 SITE_I18N_DIR 오버레이에 `cap.newsletter` 로
+    fn extra_capabilities(&self) -> &'static [&'static str] {
+        &["newsletter"]
+    }
+}
+```
+
+- **같은 `id()` 를 코어와 겹치면 사이트 것이 이긴다** — 코어 구현의 동작만 바꾸고 싶을 때 쓴다.
+- 결제는 `key_fields()` 메타데이터만 채우면 관리자 설정 화면의 입력란·체크아웃 선택지·리턴
+  라우트가 자동으로 따라온다. 구현체 하나면 된다.
+- 소셜 로그인이 **데이터가 아니라 트레이트**인 이유는 userinfo 응답 형태가 제공자마다 다르기
+  때문이다 — 파싱까지 사이트가 제공한다.
+- 자체 권한은 그룹/권한 관리 화면 체크박스에 자동으로 나타나고, 사이트 라우트는
+  `RequireCap` 로 가드하면 된다. 다만 **코어 관리자 네비에는 자동으로 안 나온다**
+  (네비가 코어 권한 키로 분기한다) — 사이트 자기 템플릿에서 렌더할 것.
+
+무엇이 확장 가능한지의 정본은 `crates/ondol-core/tests/public_contract.rs` 다 (D-161).
+거기에 세 확장점이 **실제로 구현돼 있고**, 그 파일이 컴파일된다는 것이 곧 계약의 증명이다.

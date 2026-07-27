@@ -170,6 +170,9 @@ impl TestApp {
             .to_string();
 
         let config = Config {
+            // 실서비스와 같은 의미로 읽는다 (D-164) — 결제 테스트가 spawn 전에 이 env 를 켠다.
+            // 예전에는 `registry()` 가 요청마다 읽어서 아무 때나 켤 수 있었다(D-090 위반).
+            pay_mock: std::env::var("PAY_MOCK").is_ok_and(|v| v == "1"),
             database_url,
             bind_addr: "127.0.0.1:0".to_string(),
             max_upload_mb: 20,
@@ -213,6 +216,8 @@ impl TestApp {
             db,
             pool: pool.clone(),
             tera: Arc::new(ondol_core::arc_swap::ArcSwap::from_pointee(tera)),
+            #[cfg(feature = "shop")]
+            payment_gateways: Arc::new(ondol_core::payments::core_registry(&config)),
             config,
             mailer: ondol_core::mail::from_env(),
             files,
@@ -226,6 +231,9 @@ impl TestApp {
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
             #[cfg(feature = "reserve")]
             reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
+            // 확장 레지스트리 (D-164) — 테스트 하네스는 코어 기본만 조립한다.
+            oauth_providers: Arc::new(ondol_core::handlers::social::core_providers()),
+            capabilities: Arc::new(ondol_core::domain::access::all(&[])),
             setup_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 

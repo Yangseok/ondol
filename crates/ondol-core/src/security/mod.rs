@@ -74,6 +74,7 @@ mod tests {
             })
             .collect();
         Config {
+            pay_mock: false,
             database_url: String::new(),
             bind_addr: String::new(),
             max_upload_mb: 20,

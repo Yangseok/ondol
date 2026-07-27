@@ -302,6 +302,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
 - **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
+- **코어의 확장점은 `SiteHooks` 다 (D-164)**: 결제 게이트웨이·소셜 로그인 제공자·관리 권한은 파생 사이트가 코어 수정 없이 추가한다(`payment_gateways()`/`oauth_providers()`/`extra_capabilities()`). 코어 목록 뒤에 붙고, 같은 id 는 사이트가 이긴다. 레지스트리는 기동 시 1회 조립해 `AppState` 에 싣는다 — 요청 경로에서 만들지 않는다
 - **선택 도메인은 Cargo feature 로 켠다 (D-163)**: `shop`/`studio`/`reserve`/`wiki`. 기본은 전부 켬(기존 배포 무변경). 파생 사이트는 `default-features = false` 후 필요한 것만 고른다 — 라우트·관리자 화면·워커·**스키마 테이블**이 함께 빠진다(80 → 53). 새 도메인 스키마를 추가하면 `db.rs`의 `required_feature()` 매니페스트에 한 줄 등록한다. 절감은 사이트 단독 빌드(`cargo build -p <site>`)에서 생긴다 — 워크스페이스 빌드는 feature 를 합집합한다
 - **공개 표면은 `tests/public_contract.rs` 가 정의한다 (D-161)**: 파생 사이트가 쓸 수 있는 것 = 그 파일이 임포트하는 것. 새 심볼이 파생에 필요하면 **거기에 먼저 추가**한다. 그 파일이 깨지는 변경은 파생을 깨는 변경이므로 D-081 유예 절차를 따르고, 안 깨지면 좁혀도 되는 내부 구현이다. 새 모듈은 기본을 `pub(crate)` 로 두고 필요할 때만 연다
 - **`application/`에 sqlx·`AppState`를 쓰지 않는다 (D-159)**: 유스케이스가 DB를 알면 테스트에 실 PostgreSQL이 필요해지고, 오케스트레이션 규칙(보상·분기·스냅샷)이 통합 테스트로만 지켜진다. 새 유스케이스는 포트 트레이트를 먼저 정의하고 `infrastructure/`에 어댑터를 두며, 조립은 `AppState`의 접근자 메서드 한 곳에서 한다
