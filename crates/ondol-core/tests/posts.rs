@@ -473,3 +473,31 @@ async fn deleting_post_archives_moderation_label() {
         .unwrap();
     assert_eq!(left, 0);
 }
+
+/// 너무 큰 폼 전송은 **크기 안내**로 거절한다 (D-156).
+///
+/// 예전에는 CSRF 미들웨어가 본문 버퍼링(1MB)에 실패하면 "보안 토큰 불일치, 새로고침하세요"를
+/// 돌려줬다 — 새로고침해도 같은 크기면 같은 오류라 사용자가 원인을 영영 못 찾는다.
+/// (한글은 URL 인코딩에서 3배가 되어 체감보다 훨씬 빨리 걸린다: 1MB ≈ 한글 11만 자.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oversized_form_body_reports_size_not_csrf() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let author = app.register().await;
+    let slug = app.create_board().await;
+    let csrf = app.csrf(&author.client, &format!("/board/{slug}/write")).await;
+
+    // URL 인코딩 후 1MB 를 넘되 **삼키기 창(2MB) 안**이 되도록: 한글 16만 자 ≈ 1.4MB
+    // (창을 넘으면 서버가 응답을 보내고 끊어도 클라이언트는 연결 리셋을 본다 — D-098과 같은 정책)
+    let huge = "가".repeat(160_000);
+    let res = author
+        .client
+        .post(format!("{}/board/{slug}/write", app.base))
+        .form(&[("csrf_token", csrf.as_str()), ("title", "큰 글"), ("content", huge.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 413, "크기 초과는 413");
+    let body = res.text().await.unwrap();
+    assert!(body.contains("너무 큽니다"), "크기 안내가 나와야 한다: {}", &body[..200.min(body.len())]);
+    assert!(!body.contains("보안 토큰"), "CSRF 실패로 오인시키지 않는다");
+}

@@ -62,10 +62,18 @@ fn humanized_reason(ui: &str, status: &str, raw: &str) -> Option<String> {
     (status == "needs_review" && !raw.is_empty()).then(|| crate::i18n::humanize(ui, raw))
 }
 
+#[derive(Deserialize, Default)]
+pub struct NodeViewQuery {
+    /// 직전 동작의 실패 사유 (D-156) — 현재는 `busy` 하나.
+    #[serde(default)]
+    pub err: Option<String>,
+}
+
 pub async fn node_view(
     State(state): State<AppState>,
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
+    axum::extract::Query(q): axum::extract::Query<NodeViewQuery>,
 ) -> Result<Response> {
     let Some(user) = gate(&state, &session).await? else {
         return Ok(Redirect::to("/").into_response());
@@ -102,6 +110,10 @@ pub async fn node_view(
     ctx.insert("node", &node);
     ctx.insert("revs", &revs);
     ctx.insert("review_reason_h", &reason_h);
+    // 진행 중이라 거부된 동작을 알린다 (D-156) — 조용히 무시하면 "저장했는데 안 됐다"가 된다.
+    if q.err.as_deref() == Some("busy") {
+        ctx.insert("err_msg", &crate::i18n::translate(&ui, "st.banner.node_busy"));
+    }
     ctx.insert("studio_screen", "node");
     Ok(render(&state, "studio/node.html", &ctx)?.into_response())
 }
@@ -173,6 +185,24 @@ async fn node_order(state: &AppState, id: i64, nid: i64) -> Result<Option<i64>> 
         .await?)
 }
 
+/// **이 절**이 워커 손에 있는가 (D-156).
+///
+/// 프로젝트 단위 `project_busy` 는 다른 절을 쓰는 중에도 참이라 편집을 과하게 막는다.
+/// 여기서 막아야 하는 것은 "지금 이 절을 쓰고 있는 중"뿐이다 —
+/// 노드 상태가 생성/퇴고 중이거나, 이 절의 잡이 실행 중일 때.
+async fn node_busy(state: &AppState, project_id: i64, node_id: i64) -> Result<bool> {
+    let (busy,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1 FROM book_nodes
+                       WHERE id=$2 AND project_id=$1 AND status IN ('generating','reviewing'))
+             OR EXISTS(SELECT 1 FROM book_jobs WHERE node_id=$2 AND status='running')",
+    )
+    .bind(project_id)
+    .bind(node_id)
+    .fetch_one(&state.pool)
+    .await?;
+    Ok(busy)
+}
+
 #[derive(Deserialize)]
 pub struct NodeContent {
     #[serde(default)]
@@ -189,6 +219,12 @@ pub async fn node_edit(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 워커가 **이 절을 쓰는 중**이면 저장을 거부한다 (D-156).
+                // 예전에는 그대로 저장했다가 LLM 응답이 도착하면 사람의 수정이 덮여 사라졌다
+                // (리비전에 남아 복구는 되지만 화면상 "저장했는데 되돌아갔다"로 보인다).
+                if node_busy(&state, id, nid).await? {
+                    return Ok(Redirect::to(&format!("/studio/{id}/node/{nid}?err=busy")));
+                }
                 if let Some(oi) = node_order(&state, id, nid).await? {
                     let content = form.content.trim();
                     let cc = content.chars().count() as i64;
@@ -225,6 +261,15 @@ pub async fn node_regenerate(
     if let Some(user) = gate(&state, &session).await? {
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
+                // 이미 이 절의 잡이 도는 중이면 새 잡이 들어가지 않는다 — 예전에는 상태만
+                // pending 으로 바꿔 놓고 조용히 아무 일도 일어나지 않았다(버튼 무효화, D-156).
+                if node_busy(&state, id, nid).await? {
+                    let back = match form.from.as_deref() {
+                        Some("outline") => format!("/studio/{id}/outline?err=busy"),
+                        _ => format!("/studio/{id}/node/{nid}?err=busy"),
+                    };
+                    return Ok(Redirect::to(&back));
+                }
                 if let Some(oi) = node_order(&state, id, nid).await? {
                     sqlx::query("UPDATE book_nodes SET status='pending', review_reason='' WHERE id=$1 AND project_id=$2")
                         .bind(nid).bind(id).execute(&state.pool).await?;

@@ -710,7 +710,8 @@
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         CREATE INDEX IF NOT EXISTS idx_book_node_rev ON book_node_revisions(node_id, id DESC);
-        -- 비동기 생성 잡(전용 워커, heartbeat reclaim §E)
+        -- 비동기 생성 잡(전용 워커). 고아 회수는 heartbeat 타임아웃이 아니라
+        -- **워커 진입 시 일괄 회수**다(advisory lock 이 유일 처리자를 보장 — D-156에서 정정).
         CREATE TABLE IF NOT EXISTS book_jobs (
             id BIGSERIAL PRIMARY KEY,
             project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
@@ -720,7 +721,7 @@
             attempts BIGINT NOT NULL DEFAULT 0,
             last_error TEXT NOT NULL DEFAULT '',
             directive TEXT NOT NULL DEFAULT '',             -- 퇴고 시 작가의 추가 지시(방향성)
-            heartbeat_at TIMESTAMPTZ,
+            heartbeat_at TIMESTAMPTZ,   -- 마지막 시작 시각(운영 관찰용). 회수 판정에는 쓰지 않는다
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
         ALTER TABLE book_jobs ADD COLUMN IF NOT EXISTS directive TEXT NOT NULL DEFAULT '';

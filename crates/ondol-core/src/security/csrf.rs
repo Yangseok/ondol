@@ -54,8 +54,24 @@ pub async fn csrf_protect(session: Session, request: Request, next: Next) -> Res
         }
     } else {
         let (parts, body) = request.into_parts();
-        let Ok(bytes) = to_bytes(body, FORM_BODY_LIMIT).await else {
-            return forbidden(&lang);
+        // 상한을 넘으면 **413 + 크기 안내**로 답한다 (D-156). 예전에는 여기서도 CSRF 실패로
+        // 처리해 "보안 토큰 불일치, 새로고침하세요"가 나갔다 — 새로고침해도 같은 크기면
+        // 같은 오류라 사용자가 원인을 영영 못 찾는다(한글은 URL 인코딩에서 3배가 되어
+        // 체감보다 훨씬 빨리 걸린다: 1MB ≈ 한글 11만 자).
+        //
+        // 읽기는 **상한의 2배까지** 시도한다(업로드 가드 D-098과 같은 삼키기 창):
+        // 넘친 즉시 응답하고 끊으면 클라이언트가 응답 대신 연결 리셋을 본다 — 안내가 전달되지 않는다.
+        // 그 창마저 넘는 요청은 리셋을 감수한다(악용 방어).
+        let bytes = match to_bytes(body, FORM_BODY_LIMIT.saturating_mul(2)).await {
+            Ok(b) if b.len() <= FORM_BODY_LIMIT => b,
+            _ => {
+                return (
+                    axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                    crate::i18n::translate(&lang, "common.err.form_too_large")
+                        .replace("{mb}", &(FORM_BODY_LIMIT / (1024 * 1024)).to_string()),
+                )
+                    .into_response();
+            }
         };
         if contains_token(&bytes, &expected) {
             next.run(Request::from_parts(parts, Body::from(bytes))).await

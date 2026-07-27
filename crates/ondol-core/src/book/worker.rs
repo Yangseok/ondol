@@ -73,7 +73,8 @@ async fn has_pending_work(state: &AppState) -> anyhow::Result<bool> {
 }
 
 async fn run(state: &AppState) -> anyhow::Result<()> {
-    // 고아 상태 회수(§E). advisory lock을 쥔 채 진입했으므로 이 인스턴스가 유일한 처리자다 →
+    // 고아 상태 회수. **heartbeat 타임아웃 방식이 아니다** (D-156에서 문서·주석 정정):
+    // advisory lock 을 쥔 채 진입했으므로 이 인스턴스가 유일한 처리자다 →
     // 남아 있는 'running' 잡은 모두 이전(중단된) 프로세스가 남긴 고아이니 즉시 되돌린다(서버
     // 재시작 시 다음 처리에 바로 포함 — 300초를 기다릴 필요 없음). 진행 중이던 노드 상태도
     // 복구해 "이어가기"·표시·재처리가 막히지 않게 한다. (워커는 틱마다 순차 실행되어 진입 시점에

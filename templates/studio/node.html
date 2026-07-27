@@ -12,6 +12,9 @@
 </h1>
 <p class="desc">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars }}{{ t(key="st.chars_unit", lang=lang) }} · brief: {{ node.brief }}</p>
 
+{% if err_msg %}
+<div class="card" style="border-color:#fca5a5;background:#fff5f5">⏳ {{ err_msg }}</div>
+{% endif %}
 {% if node.status == "stale" %}
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
   ⚠️ {{ t(key="st.stale_warn", lang=lang) }}

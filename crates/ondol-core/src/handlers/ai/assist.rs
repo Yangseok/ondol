@@ -116,6 +116,23 @@ pub async fn assist(
     if !user.is_admin {
         return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "aj.err.admin_only")));
     }
+    if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
+        return Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "aj.err.empty_input")));
+    }
+    // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
+    let long_synthesis = form.task == "synthesize" && form.context.chars().count() > 6000;
+    let groups = long_synthesis.then(|| synthesis_groups(&form.context));
+    // 크기 거절은 **모델 설정과 무관**하다 — 모델을 찾기도 전에 답하는 편이 정직하고,
+    // 배정이 없을 때 "AI 미설정(503)"으로 뭉뚱그려지지도 않는다 (D-156).
+    if let Some(g) = &groups {
+        if g.len() > MAX_SYNTHESIS_GROUPS {
+            return Ok(err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &crate::i18n::translate(&ui, "aj.err.too_long")
+                    .replace("{max}", &MAX_SYNTHESIS_GROUPS.to_string()),
+            ));
+        }
+    }
     // D-071: 관리자 보조는 'admin_assist' 배정 프리셋 사용 — 배정 없으면 비활성(.env 폴백은 폐지됨).
     // D-149: 예산은 writer 에 붙는다 — `synthesize_long`은 LLM 을 N회 부르는데
     // 핸들러 앞단에서 한 번만 세면 실제 비용과 카운트가 어긋난다.
@@ -137,12 +154,8 @@ pub async fn assist(
             &crate::i18n::translate(&ui, "aj.err.no_model"),
         ));
     };
-    if form.context.trim().is_empty() && form.instruction.trim().is_empty() {
-        return Ok(err(StatusCode::BAD_REQUEST, &crate::i18n::translate(&ui, "aj.err.empty_input")));
-    }
-    // 묶기 입력이 한 번에 넣기엔 크면 2단계 reduce(그룹 중간합성 → 최종합성)로 토큰 한도 흡수.
-    let result = if form.task == "synthesize" && form.context.chars().count() > 6000 {
-        synthesize_long(&writer, &form).await
+    let result = if let Some(groups) = groups {
+        synthesize_long(&writer, &form, groups).await
     } else {
         let (system, prompt) = build_prompt(&form);
         writer.generate(&system, &prompt, effective_max_tokens(&form)).await
@@ -153,6 +166,12 @@ pub async fn assist(
         Err(e) if crate::ai::is_quota_exceeded(&e) => {
             Ok(err(StatusCode::TOO_MANY_REQUESTS, &crate::i18n::translate(&ui, "aj.err.quota")))
         }
+        // 입력이 너무 커서 시작조차 하지 않은 경우 (D-156) — 사용자가 나눠 넣으면 된다.
+        Err(e) if e.downcast_ref::<SynthesisTooLarge>().is_some() => Ok(err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &crate::i18n::translate(&ui, "aj.err.too_long")
+                .replace("{max}", &MAX_SYNTHESIS_GROUPS.to_string()),
+        )),
         Err(e) => {
             tracing::warn!("[ai] 생성 실패(user {}): {e}", user.id);
             Ok(err(StatusCode::BAD_GATEWAY, &crate::i18n::translate(&ui, "aj.err.gen_fail")))
@@ -161,19 +180,35 @@ pub async fn assist(
 }
 
 /// 2단계 reduce: 요약 블록([1]...[2]...)을 글자수 예산으로 그룹핑 → 그룹별 중간 합성 →
-/// 그 결과들을 최종 합성. 입력이 토큰 한도를 넘어도 안정적으로 묶는다(요청 1회로 과금).
-async fn synthesize_long(
-    writer: &std::sync::Arc<dyn crate::ai::AiWriter>,
-    form: &AssistForm,
-) -> anyhow::Result<String> {
+/// 그 결과들을 최종 합성. 입력이 토큰 한도를 넘어도 안정적으로 묶는다.
+///
+/// 호출 수는 **그룹 수 + 1** 이다. 예산은 호출 단위로 차감되므로(D-149) 과금은 이미 정확하지만,
+/// 그룹 수 자체에 상한이 없으면 대용량 붙여넣기 한 번이 수천 회 호출로 번져 **일일 한도를
+/// 통째로 태우고 프로세스를 몇 시간 점유**한다(본문 한도가 기본 40MB). 실수 한 번의 대가가
+/// 지나치게 크므로, 상한을 넘으면 **아예 시작하지 않고** 안내한다 — 앞부분만 조용히 묶어
+/// 돌려주면 사용자는 나머지가 사라진 줄 모른다 (D-156).
+const MAX_SYNTHESIS_GROUPS: usize = 20;
+
+/// 묶기 입력이 상한을 넘었다 — 모델 장애와 구분해 안내하기 위한 타입 (D-156).
+#[derive(Debug)]
+pub struct SynthesisTooLarge {
+    pub groups: usize,
+    pub max: usize,
+}
+
+impl std::fmt::Display for SynthesisTooLarge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "묶기 입력이 너무 큽니다({}그룹 > 상한 {})", self.groups, self.max)
+    }
+}
+
+impl std::error::Error for SynthesisTooLarge {}
+
+/// 묶기 입력을 글자수 예산 단위 그룹으로 나눈다 — 순수 함수(D-035).
+/// 호출 수 = 그룹 수 + 1 이므로, 이 개수가 곧 비용이자 소요 시간이다.
+fn synthesis_groups(context: &str) -> Vec<String> {
     const BUDGET: usize = 5000;
-    let blocks: Vec<&str> = form
-        .context
-        .split("\n\n")
-        .map(str::trim)
-        .filter(|b| !b.is_empty())
-        .collect();
-    // 예산 단위로 그룹 묶기
+    let blocks: Vec<&str> = context.split("\n\n").map(str::trim).filter(|b| !b.is_empty()).collect();
     let mut groups: Vec<String> = Vec::new();
     let mut cur = String::new();
     for b in blocks {
@@ -188,6 +223,14 @@ async fn synthesize_long(
     if !cur.is_empty() {
         groups.push(cur);
     }
+    groups
+}
+
+async fn synthesize_long(
+    writer: &std::sync::Arc<dyn crate::ai::AiWriter>,
+    form: &AssistForm,
+    groups: Vec<String>,
+) -> anyhow::Result<String> {
     let (system, _) = build_prompt(form);
     // 그룹별 중간 합성 — 원문이 들어올 수 있어 핵심 보존을 명시하고 토큰도 넉넉히.
     let mut partials = Vec::new();
@@ -218,6 +261,18 @@ async fn synthesize_long(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synthesis_groups_split_by_budget_and_drop_blanks() {
+        // 호출 수 = 그룹 수 + 1 이므로, 이 계산이 곧 비용이자 소요 시간이다 (D-156).
+        let one = "a".repeat(100);
+        assert_eq!(synthesis_groups(&one).len(), 1);
+        // 5,000자 예산 — 4,000자 블록 두 개는 서로 다른 그룹으로 나뉜다.
+        let two = format!("{}\n\n{}", "a".repeat(4000), "b".repeat(4000));
+        assert_eq!(synthesis_groups(&two).len(), 2);
+        // 빈 블록·공백만 있는 블록은 호출을 만들지 않는다.
+        assert!(synthesis_groups("\n\n   \n\n").is_empty());
+    }
 
     fn form(task: &str, context: &str, instruction: &str) -> AssistForm {
         AssistForm {

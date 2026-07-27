@@ -479,7 +479,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     let site = Arc::new(site);
 
     // 도메인 백그라운드 워커들 — 전부 "N초 주기 + advisory lock으로 1개 인스턴스만 처리" 골격.
-    // 메일 큐(D-027) / 파일 삭제 잡큐(D-065) / 저작 스튜디오 집필(D-070, paused 스킵·heartbeat
+    // 메일 큐(D-027) / 파일 삭제 잡큐(D-065) / 저작 스튜디오 집필(D-070, paused 스킵·진입 시 고아
     // reclaim) / 유지보수(D-023, 기동 직후 1회 + 1시간 주기 — 사이트 hourly 훅 포함 D-031).
     spawn_periodic("mail-queue", 60, state.clone(), |s| async move {
         mail::process_queue(&s).await

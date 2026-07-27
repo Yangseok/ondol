@@ -321,3 +321,43 @@ async fn metered_writer_charges_per_call_and_reports_quota_error() {
     let sys = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, None, 0);
     assert_eq!(sys.generate("s", "시스템", 100).await.unwrap(), "시스템");
 }
+
+/// 묶기 입력에 상한이 있다 (D-156).
+///
+/// 예산은 호출 단위로 세지만(D-149), 그룹 수 자체에 상한이 없으면 대용량 붙여넣기 한 번이
+/// 수천 회 호출로 번져 일일 한도를 통째로 태우고 프로세스를 몇 시간 점유한다.
+/// 앞부분만 조용히 묶어 돌려주지 않고 **시작 전에 막고 안내**한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn synthesize_rejects_oversized_input_before_calling_the_model() {
+    /// 코어의 `MAX_SYNTHESIS_GROUPS` 와 같은 값(비공개 상수라 여기서 다시 적는다).
+    const MAX_GROUPS: usize = 20;
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 모델 배정을 만들지 않는다 — 크기 거절은 모델 설정과 무관해야 한다(D-156).
+    // (공유 테스트 DB 에 전역 배정을 남기면 "AI 미설정" 테스트들이 함께 깨진다.)
+
+    // 5,000자 예산 × 21그룹 이상이 되도록 블록을 만든다(빈 줄 두 개로 분리).
+    // ASCII 로 만든다 — 한글은 URL 인코딩에서 3배가 되어 CSRF 본문 상한(1MB)에 먼저 걸린다.
+    let block = "a".repeat(4000);
+    let context = (0..30).map(|_| block.as_str()).collect::<Vec<_>>().join("\n\n");
+    let res = app
+        .post_form(
+            &admin.client,
+            "/ai/assist",
+            "/profile",
+            &[("task", "synthesize"), ("context", &context)],
+        )
+        .await;
+    assert_eq!(res.status(), 413, "상한 초과는 413으로 구분 안내");
+    let body = res.text().await.unwrap();
+    assert!(!body.contains("aj.err.too_long"), "카탈로그 키가 그대로 노출되면 안 된다");
+    // 폼 크기 상한(CSRF 버퍼)이 아니라 **묶기 그룹 상한**에서 걸렸는지 구분한다.
+    assert!(
+        body.contains("묶을 내용이") && body.contains(&MAX_GROUPS.to_string()),
+        "그룹 상한 안내가 나와야 한다: {body}"
+    );
+
+    // 사용량은 늘지 않는다 — 모델을 부르기 전에 막았다는 뜻.
+    let uid = app.user_id(&admin.username).await;
+    assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 0);
+}

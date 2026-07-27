@@ -953,7 +953,8 @@ async fn review_one_section_with_directive() {
 }
 
 /// 집필 중 프로세스 중단 후 재시작 시, 고아 상태(running 잡 + generating 노드)가
-/// 다음 워커 틱에 즉시 회수되어 재처리되는지 검증(heartbeat 300초 대기 없이).
+/// 다음 워커 틱에 즉시 회수되어 재처리되는지 검증.
+/// (회수는 진입 시 일괄 — 존재하지 않는 heartbeat 타임아웃을 전제하던 주석을 정정, D-156)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn orphaned_inprogress_recovers_on_next_tick() {
@@ -966,7 +967,7 @@ async fn orphaned_inprogress_recovers_on_next_tick() {
     let chap: i64 = ondol_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
     ).bind(pid).fetch_one(&app.pool).await.unwrap();
-    // 집필 도중 죽은 상태를 모사: 노드 generating + 잡 running(heartbeat 방금 — 300초 안 지남)
+    // 집필 도중 죽은 상태를 모사: 노드 generating + 잡 running(heartbeat_at 은 관찰용일 뿐)
     let nid: i64 = ondol_core::sqlx::query_scalar(
         "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,1,1,'section','진행중절','generating') RETURNING id",
     ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
@@ -2271,4 +2272,80 @@ async fn worker_opens_lock_connection_only_when_there_is_work() {
             .await
             .unwrap();
     assert_eq!(left, 0, "정상 경로에서는 잡이 집혀 처리(재시도/실패)된다");
+}
+
+/// 워커가 쓰는 중인 절은 저장·재집필을 막고 **이유를 알린다** (D-156).
+///
+/// 예전에는 `node_edit` 이 그대로 저장했다가 LLM 응답이 도착하면 사람의 수정이 덮여 사라졌고
+/// (화면상 "저장했는데 되돌아갔다"), `node_regenerate` 는 이미 도는 잡 때문에 새 잡이 안 들어가
+/// **조용히 무효화**됐다(피드백 0). 이웃 핸들러(clear/delete/move)는 전부 가드가 있었다.
+#[serial_test::serial] // 워커 상태(잡·노드)를 공유 DB 에서 손대므로 직렬화 (D-156)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_a_section_the_worker_is_writing_is_refused_with_notice() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "가드QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let chap: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let nid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,content,status)
+         VALUES ($1,$2,1,1,'section','작업중절','기존 본문','generating') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
+
+    // ① 저장 거부 + 안내
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/node/{nid}/edit"),
+            &format!("/studio/{pid}/node/{nid}"),
+            &[("content", "사람이 고친 본문")],
+        )
+        .await;
+    assert_eq!(location(&res), format!("/studio/{pid}/node/{nid}?err=busy"), "진행 중이면 거부");
+    let (body,): (String,) = ondol_core::sqlx::query_as("SELECT content FROM book_nodes WHERE id=$1")
+        .bind(nid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(body, "기존 본문", "덮어쓰지 않는다(사람 수정이 사라지는 대신 거부)");
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}?err=busy")).await;
+    assert!(!html.contains("st.banner.node_busy"), "카탈로그 키가 그대로 노출되면 안 된다");
+
+    // ② 재집필도 조용히 무효화되지 않고 안내로 끝난다
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,status) VALUES ($1,$2,'section','running')")
+        .bind(pid)
+        .bind(nid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/studio/{pid}/node/{nid}/regenerate"),
+            &format!("/studio/{pid}/node/{nid}"),
+            &[],
+        )
+        .await;
+    assert_eq!(location(&res), format!("/studio/{pid}/node/{nid}?err=busy"), "재집필도 안내로");
+
+    // ③ 작업이 끝난 뒤에는 정상 저장된다
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_jobs SET status='done' WHERE node_id=$1").bind(nid).execute(&app.pool).await.unwrap();
+    app.post_form(
+        &admin.client,
+        &format!("/studio/{pid}/node/{nid}/edit"),
+        &format!("/studio/{pid}/node/{nid}"),
+        &[("content", "사람이 고친 본문")],
+    )
+    .await;
+    let (body,): (String,) = ondol_core::sqlx::query_as("SELECT content FROM book_nodes WHERE id=$1")
+        .bind(nid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(body, "사람이 고친 본문", "완료 후에는 저장된다");
 }
