@@ -157,10 +157,12 @@ pub async fn enqueue_reviews(
     project_id: i64,
     chapter_id: Option<i64>,
     directive: &str,
+    // 지시문 출처 — "human"(작가) | "model"(비평 등 LLM 산출). D-158.
+    origin: &str,
 ) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive)
-           SELECT n.project_id, n.id, 'review', $3 FROM book_nodes n
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin)
+           SELECT n.project_id, n.id, 'review', $3, $4 FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
              AND ($2::bigint IS NULL OR n.parent_id = $2)
              AND n.status IN ('drafted','approved') AND n.content <> ''
@@ -171,6 +173,7 @@ pub async fn enqueue_reviews(
     .bind(project_id)
     .bind(chapter_id)
     .bind(directive.trim())
+    .bind(origin)
     .execute(pool)
     .await?;
     // 워커가 처리하도록 일시정지만 해제(집필처럼 status를 writing으로 바꾸진 않음).
@@ -188,10 +191,12 @@ pub async fn enqueue_review_one(
     project_id: i64,
     node_id: i64,
     directive: &str,
+    // 지시문 출처 — "human" | "model" (D-158).
+    origin: &str,
 ) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive)
-           SELECT $1, $2, 'review', $3
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin)
+           SELECT $1, $2, 'review', $3, $4
            WHERE EXISTS (SELECT 1 FROM book_nodes WHERE id=$2 AND project_id=$1 AND kind='section'
                          AND status IN ('drafted','approved') AND content <> '')
              AND NOT EXISTS (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))"#,
@@ -199,6 +204,7 @@ pub async fn enqueue_review_one(
     .bind(project_id)
     .bind(node_id)
     .bind(directive.trim())
+    .bind(origin)
     .execute(pool)
     .await?;
     sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")

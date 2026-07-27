@@ -8,6 +8,7 @@
 <div class="card">
   <h3>📌 {{ t(key="st.canon", lang=lang) }} <span class="studio-help" title="{{ t(key="st.canon_tip", lang=lang) }}">?</span>{{ t(key="st.canon_heading_suffix", lang=lang) }}</h3>
   <p class="desc" style="font-size:12px">{{ t(key="st.canon_desc", lang=lang) }}</p>
+  <p class="desc" style="font-size:12px">{{ t(key="st.canon_pending_note", lang=lang) }}</p>
   <form method="post" action="/studio/{{ project.id }}/bible/canon/add" class="studio-form" style="display:flex;gap:6px;align-items:center;margin:10px 0 4px">
     {% include "partials/csrf.html" %}
     <input type="text" name="statement" placeholder="{{ t(key="st.canon_ph", lang=lang) }}" style="flex:1" required>
@@ -18,8 +19,11 @@
   {% for c in canon %}
   <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
-      <span style="flex:1">{{ c.statement }}</span>
+      <span style="flex:1">{% if c.status == "pending" %}<span class="badge" style="background:#fff3bf;color:#8a6d00;padding:1px 6px;border-radius:8px;font-size:11px">{{ t(key="st.canon_pending", lang=lang) }}</span> {% endif %}{{ c.statement }}</span>
       <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
+        {% if c.status == "pending" %}
+        <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/approve" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-sm btn-primary">{{ t(key="st.canon_approve", lang=lang) }}</button></form>
+        {% endif %}
         <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
     </summary>

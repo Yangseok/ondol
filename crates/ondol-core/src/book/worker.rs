@@ -133,8 +133,8 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         // 처리 순서는 잡 등록순(j.id)이 아니라 **현재 목차의 서사 순서**(order_index) —
         // 책은 앞→뒤로 이어 써야 하므로, 비우거나 실패해 재적재된 절도 항상 제 위치에서
         // 먼저 처리된다(등록순이면 큐 꼬리로 밀려 뒤 절이 빈 문맥 위에 쓰인다, D-106).
-        let job: Option<(i64, i64, i64, i64, String, String)> = sqlx::query_as(
-            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive
+        let job: Option<(i64, i64, i64, i64, String, String, String)> = sqlx::query_as(
+            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive, j.directive_origin
                FROM book_jobs j
                JOIN book_projects p ON p.id = j.project_id
                JOIN book_nodes n ON n.id = j.node_id
@@ -143,7 +143,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         )
         .fetch_optional(&state.pool)
         .await?;
-        let Some((job_id, project_id, node_id, attempts, kind, directive)) = job else {
+        let Some((job_id, project_id, node_id, attempts, kind, directive, directive_origin)) = job else {
             break;
         };
         let is_review = kind == "review";
@@ -167,7 +167,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         emit_node(state, project_id, node_id).await;
 
         let result = if is_review {
-            process_review(state, project_id, node_id, &directive).await
+            process_review(state, project_id, node_id, &directive, &directive_origin).await
         } else {
             process_one(state, project_id, node_id).await
         };
@@ -319,7 +319,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // 캐논(불변 원문) — 항상 그대로 주입.
     let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
             .bind(project_id)
             .fetch_all(&state.pool)
             .await?;
@@ -514,8 +514,10 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     .execute(&state.pool)
     .await?;
 
-    // B-1 캐논 자동 승격: 새로 확정된 불변 사실을 book_canon(source='writing')으로. 기존과 중복 제외.
-    // (오탐 대비 source로 구분·바이블 UI에서 삭제 가능.)
+    // B-1 캐논 자동 승격: 새로 확정된 불변 사실을 book_canon 으로. 기존과 중복 제외.
+    // **status='pending' 으로 저장한다** (D-158) — 모델이 뽑은 문장이 사람 검토 없이
+    // "절대 지켜야 할 설정(불변)"으로 다음 집필에 주입되면, 잘못된 설정이 자기강화된다.
+    // 작가가 바이블에서 승인해야 주입 대상이 된다(오탐은 그 자리에서 삭제).
     for fact in &pp.canon {
         let f = fact.trim();
         if f.is_empty() || canon.iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
@@ -523,7 +525,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         }
         // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
         // 출처 절(node_id) 기록 — 완료 보존 초기화가 리셋 본문 출신 캐논만 걷어내게(D-106).
-        if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked, node_id) VALUES ($1,$2,'writing',false,$3)")
+        if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked, node_id, status) VALUES ($1,$2,'writing',false,$3,'pending')")
             .bind(project_id)
             .bind(f)
             .bind(node_id)
@@ -596,6 +598,8 @@ async fn process_review(
     project_id: i64,
     node_id: i64,
     directive: &str,
+    // 지시문 출처 — 'model'이면 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
+    directive_origin: &str,
 ) -> anyhow::Result<()> {
     let (title, content, summary, order_index, target_chars): (String, String, String, i64, i64) =
         sqlx::query_as(
@@ -627,7 +631,7 @@ async fn process_review(
 
     // 캐논(불변 원문) + 전체 줄거리 요약(앞뒤 일관성) + 직전 꼬리/직후 머리(연속성).
     let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
             .bind(project_id)
             .fetch_all(&state.pool)
             .await?;
@@ -650,6 +654,7 @@ async fn process_review(
     let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
 
     let input = ReviewInput {
+        directive_from_model: directive_origin == "model",
         title: &title,
         kind: &pkind,
         tone: &tone,

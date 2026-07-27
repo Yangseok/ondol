@@ -355,7 +355,7 @@ pub async fn node_review(
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
                 let directive = form.directive.as_deref().unwrap_or("");
-                crate::book::enqueue_review_one(&state.pool, id, nid, directive).await?;
+                crate::book::enqueue_review_one(&state.pool, id, nid, directive, "human").await?;
             }
         }
     }
@@ -507,7 +507,7 @@ pub async fn review_start(
         if let Some(project) = load_project(&state, id).await? {
             if can_access(project.created_by, &user) {
                 let directive = form.directive.as_deref().unwrap_or("");
-                started = crate::book::enqueue_reviews(&state.pool, id, form.chapter, directive).await? as i64;
+                started = crate::book::enqueue_reviews(&state.pool, id, form.chapter, directive, "human").await? as i64;
             }
         }
     }

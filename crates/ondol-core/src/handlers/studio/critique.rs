@@ -107,7 +107,7 @@ pub async fn critique_run(
     let critic = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
 
     let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
@@ -210,7 +210,7 @@ pub async fn critique_apply(
                         // 장 전체 소견 → 그 장의 완료 절 전부에 같은 지시문(문체처럼 전 절 공통 문제).
                         if !overall.trim().is_empty() {
                             started =
-                                crate::book::enqueue_reviews(&state.pool, id, Some(chapter_id), overall.trim())
+                                crate::book::enqueue_reviews(&state.pool, id, Some(chapter_id), overall.trim(), "model")
                                     .await?;
                         }
                     } else {
@@ -223,7 +223,8 @@ pub async fn critique_apply(
                             } else {
                                 format!("{} — {}", f.issue, f.suggestion)
                             };
-                            started += crate::book::enqueue_review_one(&state.pool, id, f.node_id, &directive)
+                            // 비평은 **모델 산출물** — 퇴고 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
+                            started += crate::book::enqueue_review_one(&state.pool, id, f.node_id, &directive, "model")
                                 .await?;
                         }
                     }

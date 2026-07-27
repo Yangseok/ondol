@@ -12,7 +12,7 @@ use super::*;
 // ── /studio/{id}/bible — 작품 바이블(캐논·캐릭터·세계관·플롯비트) (D-070 §1) ──────────
 // 여기 등록한 설정은 집필·퇴고 프롬프트에 주입돼 장편 일관성을 유지한다.
 #[derive(Serialize, sqlx::FromRow)]
-struct CanonRow { id: i64, statement: String }
+struct CanonRow { id: i64, statement: String, status: String, source: String }
 #[derive(Serialize, sqlx::FromRow)]
 struct CharacterRow {
     id: i64, name: String, role: String, appearance: String, personality: String,
@@ -37,7 +37,11 @@ pub async fn bible_page(
     if !can_access(project.created_by, &user) {
         return Ok(Redirect::to("/studio").into_response());
     }
-    let canon = sqlx::query_as::<_, CanonRow>("SELECT id, statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+    // 대기(모델 제안) 캐논을 먼저 보여준다 — 승인 전에는 프롬프트에 주입되지 않는다 (D-158).
+    let canon = sqlx::query_as::<_, CanonRow>(
+        "SELECT id, statement, status, source FROM book_canon WHERE project_id=$1
+         ORDER BY (status = 'pending') DESC, id",
+    ).bind(id).fetch_all(&state.pool).await?;
     let characters = sqlx::query_as::<_, CharacterRow>(
         "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?;
     let lore = sqlx::query_as::<_, LoreRow>(r#"SELECT id, kind, "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?;
@@ -60,6 +64,25 @@ async fn bible_guard(state: &AppState, session: &Session, id: i64) -> Result<boo
         }
     }
     Ok(false)
+}
+
+/// POST .../bible/canon/{item}/approve — 모델이 제안한 캐논을 승인한다 (D-158).
+///
+/// 승인 전에는 프롬프트에 주입되지 않는다. "삭제" 대신 "승인"을 기본 동작으로 둔 이유 —
+/// 자동 승격은 오탐이 섞이므로, 사람이 한 번 읽고 통과시킨 것만 불변 설정이 되어야 한다.
+pub async fn canon_approve(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, item)): Path<(i64, i64)>,
+) -> Result<Redirect> {
+    if bible_guard(&state, &session, id).await? {
+        sqlx::query("UPDATE book_canon SET status='approved' WHERE id=$2 AND project_id=$1")
+            .bind(id)
+            .bind(item)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
 #[derive(Deserialize)]
@@ -206,7 +229,7 @@ pub async fn bible_suggest(
         "lore" => sqlx::query_scalar(r#"SELECT "key" FROM book_lore WHERE project_id=$1 ORDER BY id"#).bind(id).fetch_all(&state.pool).await?,
         "beat" => sqlx::query_scalar("SELECT label FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
         "thread" => sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
-        "canon" => sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
+        "canon" => sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id").bind(id).fetch_all(&state.pool).await?,
         _ => return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response()),
     };
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
@@ -219,7 +242,7 @@ pub async fn bible_suggest(
     let canon: Vec<String> = if target == "canon" {
         Vec::new()
     } else {
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id")
+        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
             .bind(id)
             .fetch_all(&state.pool)
             .await?
@@ -286,7 +309,7 @@ pub async fn report_run(
         None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
         Some(preset) => {
             let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
-            let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+            let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id").bind(id).fetch_all(&state.pool).await?;
             let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
                 "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
             ).bind(id).fetch_all(&state.pool).await?

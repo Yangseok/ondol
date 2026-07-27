@@ -599,7 +599,7 @@ async fn review_enqueues_completed_only_and_worker_marks_reviewing() {
     ).bind(pid).bind(chap).execute(&app.pool).await.unwrap();
 
     // 퇴고 적재: 완성 절 1개만
-    let n = ondol_core::book::enqueue_reviews(&app.pool, pid, None, "").await.unwrap();
+    let n = ondol_core::book::enqueue_reviews(&app.pool, pid, None, "", "human").await.unwrap();
     assert_eq!(n, 1, "완료된 절만 퇴고 적재");
     let queued: Vec<(i64, String)> = ondol_core::sqlx::query_as(
         "SELECT node_id, kind FROM book_jobs WHERE project_id=$1 AND status='pending'",
@@ -937,7 +937,7 @@ async fn review_one_section_with_directive() {
     ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
 
     // 완성 절: 절별 퇴고 적재(지시 포함)
-    let n = ondol_core::book::enqueue_review_one(&app.pool, pid, done, "더 어둡게").await.unwrap();
+    let n = ondol_core::book::enqueue_review_one(&app.pool, pid, done, "더 어둡게", "human").await.unwrap();
     assert_eq!(n, 1, "완성 절 1개만 적재");
     let (kind, directive): (String, String) = ondol_core::sqlx::query_as(
         "SELECT kind, directive FROM book_jobs WHERE node_id=$1", ).bind(done).fetch_one(&app.pool).await.unwrap();
@@ -945,10 +945,10 @@ async fn review_one_section_with_directive() {
     assert_eq!(directive, "더 어둡게", "절별 지시 보존");
 
     // 미완성(pending) 절: 적재 안 됨
-    let n2 = ondol_core::book::enqueue_review_one(&app.pool, pid, pending, "").await.unwrap();
+    let n2 = ondol_core::book::enqueue_review_one(&app.pool, pid, pending, "", "human").await.unwrap();
     assert_eq!(n2, 0, "미완성 절은 퇴고 적재 안 됨");
     // 중복 방지: 같은 절 또 호출해도 0
-    let n3 = ondol_core::book::enqueue_review_one(&app.pool, pid, done, "다른 지시").await.unwrap();
+    let n3 = ondol_core::book::enqueue_review_one(&app.pool, pid, done, "다른 지시", "human").await.unwrap();
     assert_eq!(n3, 0, "이미 대기 잡 있으면 중복 적재 안 됨");
 }
 
@@ -2348,4 +2348,53 @@ async fn editing_a_section_the_worker_is_writing_is_refused_with_notice() {
         .await
         .unwrap();
     assert_eq!(body, "사람이 고친 본문", "완료 후에는 저장된다");
+}
+
+/// 모델 유래 텍스트는 최우선 지시로 승격되지 않고, 캐논은 승인 전까지 주입되지 않는다 (D-158).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial] // 워커 상태(잡)를 공유 DB 에서 손댄다
+async fn model_derived_text_stays_out_of_system_prompt_and_canon_needs_approval() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let res = app
+        .post_form(&admin.client, "/studio", "/studio/new", &[("title", "경계QA"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    let nid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title,content,status)
+         VALUES ($1,1,1,'section','절','본문이 있습니다.','drafted') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+
+    // ① 비평(모델 산출) 지시는 origin='model' 로 적재된다
+    ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "더 어둡게", "model").await.unwrap();
+    let (origin,): (String,) = ondol_core::sqlx::query_as(
+        "SELECT directive_origin FROM book_jobs WHERE node_id=$1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(nid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(origin, "model", "비평 유래 지시는 모델 출처로 기록");
+
+    // ② 자동 승격 캐논은 승인 대기로 들어오고, 승인 전에는 바이블에 '승인' 버튼이 보인다
+    let cid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_canon (project_id, statement, source, status) VALUES ($1,'모델이 뽑은 설정','writing','pending') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/bible")).await;
+    assert!(html.contains(&format!("/bible/canon/{cid}/approve")), "승인 버튼 노출");
+
+    // ③ 승인하면 상태가 바뀐다 — 이후 집필·퇴고 프롬프트의 주입 대상이 된다
+    app.post_form(
+        &admin.client,
+        &format!("/studio/{pid}/bible/canon/{cid}/approve"),
+        &format!("/studio/{pid}/bible"),
+        &[],
+    )
+    .await;
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM book_canon WHERE id=$1")
+        .bind(cid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "approved");
 }
