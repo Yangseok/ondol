@@ -37,6 +37,48 @@ pub(super) fn err_json(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": msg } }))).into_response()
 }
 
+/// 추출기가 낸 평문 거부 응답을 JSON 봉투로 감싼다 (D-165).
+///
+/// axum 의 기본 rejection(잘못된 쿼리·경로·본문·Content-Type)은 `text/plain` 으로 나간다.
+/// 핸들러가 내는 오류는 전부 `err_json` 을 지나는데 **추출기 단계에서 거부되면 그 봉투를
+/// 우회**해, 같은 엔드포인트가 상황에 따라 다른 형태로 실패했다 — 클라이언트가 오류를
+/// 한 가지 방법으로 다룰 수 없다.
+///
+/// 이미 JSON 인 응답과 성공은 그대로 통과시킨다.
+async fn api_error_envelope(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    use axum::http::header;
+    let res = next.run(request).await;
+    let status = res.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return res;
+    }
+    let is_json = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|c| c.contains("application/json"));
+    if is_json {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 8 * 1024).await.unwrap_or_default();
+    let msg = String::from_utf8_lossy(&bytes).trim().to_string();
+    // 상태코드에서 기계 판독 코드를 유도한다 — 추출기는 코드를 주지 않는다.
+    let code = match parts.status {
+        StatusCode::BAD_REQUEST => "bad_request",
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => "unsupported_media_type",
+        StatusCode::UNPROCESSABLE_ENTITY => "unprocessable_entity",
+        StatusCode::METHOD_NOT_ALLOWED => "method_not_allowed",
+        s if s.is_server_error() => "server_error",
+        _ => "error",
+    };
+    let msg = if msg.is_empty() { code.to_string() } else { msg };
+    err_json(parts.status, code, &msg)
+}
+
 /// API 핸들러 반환 타입 — Err에도 완성된 JSON 오류 응답(err_json)을 담아 `?`로 조기 반환한다.
 /// `error_page` 미들웨어가 `/api/*`를 통과시키므로 오류 형식({"error":{..}})은 이 계층이 책임진다.
 #[allow(clippy::result_large_err)]
@@ -438,6 +480,8 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/v1/books/{id}/nodes/{node}", get(book_node));
 
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
+        // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.
+        .layer(axum::middleware::from_fn(api_error_envelope))
 }
 
 /// OAuth2 토큰 발급/철회/검사 + OpenAPI 명세 — client_id/secret로 인증하므로

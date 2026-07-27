@@ -600,6 +600,26 @@ pub async fn shop_option_delete(
     }))
 }
 
+/// POST /admin/shop/categories/{id}/edit — 카테고리 수정 (D-165).
+/// 수정 라우트가 없어 이름 오타를 고치려면 삭제해야 했고, 삭제는 상품 연결을 끊는다.
+pub async fn shop_category_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Shop>,
+    Path(id): Path<i64>,
+    Form(form): Form<ShopCategoryForm>,
+) -> Result<Redirect> {
+    if !form.name.trim().is_empty() {
+        sqlx::query("UPDATE shop_categories SET name = $2, sort_order = $3 WHERE id = $1")
+            .bind(id)
+            .bind(form.name.trim())
+            .bind(form.sort_order.unwrap_or(0))
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/shop/products"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::overview::parse_user_agent;

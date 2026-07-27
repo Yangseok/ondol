@@ -106,14 +106,22 @@ impl BookingRepository for SqlxBookingRepository {
         Ok(rows.into_iter().map(Slot::from).collect())
     }
 
-    async fn all_slots(&self, limit: i64) -> anyhow::Result<Vec<Slot>> {
+    async fn all_slots(&self, limit: i64, offset: i64) -> anyhow::Result<Vec<Slot>> {
         let rows: Vec<SlotRow> = sqlx::query_as(
-            "SELECT * FROM reservation_slots ORDER BY open_at DESC, id DESC LIMIT $1",
+            "SELECT * FROM reservation_slots ORDER BY open_at DESC, id DESC LIMIT $1 OFFSET $2",
         )
         .bind(limit)
+        .bind(offset)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(Slot::from).collect())
+    }
+
+    async fn count_slots(&self) -> anyhow::Result<i64> {
+        let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM reservation_slots")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(n)
     }
 
     async fn stay_occupied_on(&self, slot_id: i64, day: NaiveDate) -> anyhow::Result<i64> {

@@ -122,8 +122,14 @@ pub struct CanceledBooking {
 pub trait BookingRepository: Send + Sync {
     fn find_slot(&self, id: i64) -> impl Future<Output = anyhow::Result<Option<Slot>>> + Send;
     fn active_slots(&self) -> impl Future<Output = anyhow::Result<Vec<Slot>>> + Send;
-    /// 관리자 목록 — 비활성 포함 전부(최근순 `limit`건).
-    fn all_slots(&self, limit: i64) -> impl Future<Output = anyhow::Result<Vec<Slot>>> + Send;
+    /// 관리자 목록 — 비활성 포함(최근순 `limit`건, `offset`부터).
+    fn all_slots(
+        &self,
+        limit: i64,
+        offset: i64,
+    ) -> impl Future<Output = anyhow::Result<Vec<Slot>>> + Send;
+    /// 관리자 목록 총 건수 — 페이저 계산용.
+    fn count_slots(&self) -> impl Future<Output = anyhow::Result<i64>> + Send;
 
     /// 그날 밤 점유 객실 수 (기간형 잔여 산출, D-113)
     fn stay_occupied_on(
@@ -341,8 +347,14 @@ impl<R: BookingRepository> BookingService<R> {
     }
 
     /// 관리자 회차 목록 — 비활성/마감 포함(운영 화면은 전부 보여야 한다).
-    pub async fn all_slots(&self, limit: i64) -> Result<Vec<Slot>> {
-        Ok(self.repo.all_slots(limit).await?)
+    pub async fn all_slots(&self, limit: i64, offset: i64) -> Result<Vec<Slot>> {
+        Ok(self.repo.all_slots(limit, offset).await?)
+    }
+
+    /// 관리자 목록 총 건수 (D-165) — 예전엔 `LIMIT 200` 고정이라 201번째부터
+    /// **에러도 없이 화면에서 사라졌다**. 무페이지네이션보다 나쁜 실패 모드다.
+    pub async fn count_slots(&self) -> Result<i64> {
+        Ok(self.repo.count_slots().await?)
     }
 
     /// 공개 목록 — 활성 회차 전부(마감 포함: 매진/마감 표시도 정보다).
@@ -710,8 +722,11 @@ mod service_tests {
         async fn active_slots(&self) -> anyhow::Result<Vec<Slot>> {
             Ok(vec![])
         }
-        async fn all_slots(&self, _limit: i64) -> anyhow::Result<Vec<Slot>> {
+        async fn all_slots(&self, _limit: i64, _offset: i64) -> anyhow::Result<Vec<Slot>> {
             Ok(vec![])
+        }
+        async fn count_slots(&self) -> anyhow::Result<i64> {
+            Ok(0)
         }
         async fn stay_occupied_on(&self, _s: i64, _d: NaiveDate) -> anyhow::Result<i64> {
             Ok(0)

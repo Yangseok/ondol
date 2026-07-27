@@ -709,6 +709,19 @@ where
     Fut: Future<Output = anyhow::Result<()>> + Send + 'static,
 {
     tokio::spawn(async move {
+        // 기동 지터 (D-165) — 예전에는 워커 7종이 **기동 즉시 동시에** 첫 틱을 돌려,
+        // 재시작 순간마다 DB 커넥션과 advisory lock 경합이 한 점에 몰렸다.
+        // 주기의 절반 안에서 워커 이름으로 결정적 오프셋을 준다: 무작위가 아니라
+        // 결정적이라 같은 배포에서 같은 배치가 되고, 재현·설명이 가능하다.
+        let jitter = startup_jitter(name, secs);
+        if !jitter.is_zero() {
+            tokio::time::sleep(jitter).await;
+        }
+        tracing::info!(
+            target: "ondol_core::worker",
+            "[{name}] 워커 시작 — 주기 {secs}초, 기동 지연 {}ms",
+            jitter.as_millis()
+        );
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(secs));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -716,6 +729,18 @@ where
             run_tick(name, task(state.clone())).await;
         }
     });
+}
+
+/// 워커 기동 지터 — 이름 해시로 `[0, 주기/2)` 안의 결정적 오프셋 (D-165).
+///
+/// 1초 주기 워커(예매 입장)까지 지연시키면 체감 반응이 나빠지므로 **2초 미만 주기는 지연 없음**.
+fn startup_jitter(name: &str, secs: u64) -> std::time::Duration {
+    if secs < 2 {
+        return std::time::Duration::ZERO;
+    }
+    let h = name.bytes().fold(0u64, |a, b| a.wrapping_mul(31).wrapping_add(b as u64));
+    let span_ms = secs.saturating_mul(500).max(1); // 주기의 절반(ms)
+    std::time::Duration::from_millis(h % span_ms)
 }
 
 /// 워커 한 틱 실행 — 실패를 **루프 밖으로 새지 않게** 흡수하고 로그로 드러낸다 (D-150).
@@ -754,6 +779,26 @@ enum TickOutcome {
 
 #[cfg(test)]
 mod worker_tick_tests {
+    use super::startup_jitter;
+
+    /// 워커 7종이 기동 즉시 동시에 첫 틱을 돌던 문제 (D-165).
+    #[test]
+    fn startup_jitter_spreads_workers_within_half_a_period() {
+        // 같은 이름 → 항상 같은 값(결정적) — 재현·설명이 가능해야 한다.
+        assert_eq!(startup_jitter("mail-queue", 60), startup_jitter("mail-queue", 60));
+        // 주기의 절반을 넘지 않는다 — 첫 틱이 한 주기를 통째로 밀리면 안 된다.
+        for name in ["mail-queue", "file-jobs", "book", "maintenance", "session-cleanup"] {
+            let d = startup_jitter(name, 60);
+            assert!(d.as_millis() < 30_000, "{name}: {d:?} 가 주기 절반을 넘었다");
+        }
+        // 서로 다른 워커가 한 점에 몰리지 않는다
+        let a = startup_jitter("mail-queue", 60);
+        let b = startup_jitter("file-jobs", 60);
+        assert_ne!(a, b, "이름이 다르면 오프셋도 달라야 흩어진다");
+        // 1초 주기(예매 입장)는 지연 없음 — 체감 반응이 우선이다
+        assert!(startup_jitter("reserve-admit", 1).is_zero());
+    }
+
     use super::*;
 
     #[tokio::test]
@@ -835,7 +880,14 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // OAuth2 토큰 발급/철회/검사(토큰 미들웨어 밖) + Bearer 토큰 API(/api/v1/*)
         .merge(handlers::api::oauth_endpoints())
         .merge(handlers::api::v1_routes(state.clone()))
-        .nest_service("/static", ServeDir::new(&state.config.static_dir))
+        // 정적 자산 캐시 (D-165) — URL 에 `?v=` 캐시버스팅(D-051)이 붙어 있는데
+        // `Cache-Control` 이 없어 **브라우저가 매번 재검증**했다. 버전이 바뀌면 URL 이 바뀌므로
+        // 길게 캐시해도 안전하다 — 캐시버스팅을 해 놓고 캐시를 안 시키면 반쪽이다.
+        .nest_service(
+            "/static",
+            axum::routing::any_service(ServeDir::new(&state.config.static_dir))
+                .layer(axum::middleware::from_fn(static_cache_headers)),
+        )
         // 업로드 파일이 없을 때(관리자가 삭제한 에디터 이미지 등): 이미지 요청이면
         // '삭제된 이미지입니다' 플레이스홀더 SVG를 200으로 돌려준다(본문 URL 미수정·엑박 방지, D-069).
         // fallback(not_found_service 아님)을 써야 플레이스홀더의 200을 보존한다
@@ -857,11 +909,13 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         .nest_service(
             "/themes",
             axum::routing::any_service(ServeDir::new(&state.config.themes_dir))
+                .layer(axum::middleware::from_fn(static_cache_headers))
                 .layer(axum::middleware::from_fn(assets_only)),
         )
         .nest_service(
             "/skins",
             axum::routing::any_service(ServeDir::new(&state.config.skins_dir))
+                .layer(axum::middleware::from_fn(static_cache_headers))
                 .layer(axum::middleware::from_fn(assets_only)),
         )
         // 매칭되는 라우트가 없으면 404 (웹=HTML 페이지 / API=JSON)
@@ -940,6 +994,25 @@ async fn uploads_disposition(
             axum::http::HeaderValue::from_static("attachment")
         };
         res.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, v);
+    }
+    res
+}
+
+/// 정적 자산에 `Cache-Control` 을 붙인다 (D-165).
+///
+/// CSS/JS 는 `?v={asset_version}`(프로세스 기동 시각, D-051)으로 캐시버스팅되므로,
+/// 내용이 바뀌면 URL 이 바뀐다 → 길게 캐시해도 낡은 자산을 보지 않는다.
+/// 성공 응답에만 붙인다 — 404/5xx 를 캐시시키면 배포 직후 오류가 오래 남는다.
+async fn static_cache_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let mut res = next.run(request).await;
+    if res.status().is_success() {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("public, max-age=31536000"),
+        );
     }
     res
 }

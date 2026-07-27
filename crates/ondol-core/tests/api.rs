@@ -886,7 +886,13 @@ fn registered_v1_paths() -> std::collections::BTreeSet<String> {
     .expect("api/mod.rs 읽기");
     let mut out = std::collections::BTreeSet::new();
     for line in src.lines() {
-        let Some(p) = line.find(".route(\"/api/v1") else { continue };
+        // `/api/v1/*` 과 함께, 명세가 다루는 `/api/v1` 밖 공개 엔드포인트도 센다 (D-165).
+        let Some(p) = line
+            .find(".route(\"/api/v1")
+            .or_else(|| line.find(".route(\"/api/site"))
+        else {
+            continue;
+        };
         let rest = &line[p + ".route(\"".len()..]; // 여는 따옴표 다음부터
         let Some(end) = rest.find('"') else { continue };
         out.insert(rest[..end].to_string());
@@ -900,7 +906,9 @@ async fn openapi_and_html_docs_cover_every_v1_route() {
     let routes = registered_v1_paths();
     assert!(routes.len() >= 15, "라우트 추출 실패로 보인다: {routes:?}");
 
-    // ① openapi.json — paths 키는 `/api/v1` 접두사를 뺀 상대 경로다
+    // ① openapi.json — paths 키는 기본 서버(`/api/v1`) 기준 상대 경로다.
+    //    다만 **경로 단위 `servers` 오버라이드**가 있으면 그 서버가 기준이다 (OpenAPI 3 규격) —
+    //    `/api/site` 처럼 `/api/v1` 밖에 있는 공개 엔드포인트가 그 경우다 (D-165).
     let spec: ondol_core::serde_json::Value = new_client()
         .get(format!("{}/api/openapi.json", app.base))
         .send()
@@ -912,8 +920,19 @@ async fn openapi_and_html_docs_cover_every_v1_route() {
     let spec_paths: std::collections::BTreeSet<String> = spec["paths"]
         .as_object()
         .expect("openapi.paths")
-        .keys()
-        .map(|k| format!("/api/v1{k}"))
+        .iter()
+        .map(|(k, v)| {
+            // 경로가 자기 `servers` 를 선언했으면 그 url 의 경로 부분을 접두사로 쓴다.
+            let prefix = v
+                .get("servers")
+                .and_then(|s| s.get(0))
+                .and_then(|s| s.get("url"))
+                .and_then(|u| u.as_str())
+                .and_then(|u| u.rsplit_once("://").map(|(_, rest)| rest.to_string()))
+                .and_then(|rest| rest.split_once('/').map(|(_, path)| format!("/{path}")))
+                .unwrap_or_else(|| "/api/v1".to_string());
+            format!("{prefix}{k}")
+        })
         .collect();
 
     let missing_in_spec: Vec<&String> = routes.difference(&spec_paths).collect();

@@ -30,7 +30,15 @@
     <tr>
       <td><input type="checkbox" name="ids" value="{{ p.id }}" form="popup-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ p.id }}</td>
-      <td>{{ p.title }}</td>
+      {# 인라인 수정 (D-165) — 예전엔 지우고 다시 만드는 것이 유일한 방법이었다 #}
+      <td>
+        <form method="post" action="/admin/promo/popup/{{ p.id }}/edit" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="title" value="{{ p.title }}" style="width:14rem" required>
+          <input type="hidden" name="content" value="{{ p.content | default(value="") }}">
+          <button type="submit" class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+      </td>
       <td>{% if p.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}</td>
       <td class="actions">
         <form method="post" action="/admin/promo/popup/{{ p.id }}/toggle" class="inline">
@@ -76,7 +84,16 @@
     <tr>
       <td><input type="checkbox" name="ids" value="{{ b.id }}" form="banner-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ b.id }}</td>
-      <td>{{ b.title }}</td>
+      <td>
+        <form method="post" action="/admin/promo/banner/{{ b.id }}/edit" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="title" value="{{ b.title }}" style="width:10rem" required>
+          <input type="hidden" name="image_url" value="{{ b.image_url }}">
+          <input type="hidden" name="link_url" value="{{ b.link_url | default(value="") }}">
+          <input type="hidden" name="sort_order" value="{{ b.sort_order | default(value=0) }}">
+          <button type="submit" class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+      </td>
       <td><img src="{{ b.image_url }}" alt="" style="height:32px"></td>
       <td>{{ b.link_url }}</td>
       <td class="num">{{ b.sort_order }}</td>

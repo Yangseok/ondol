@@ -156,6 +156,20 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         },
         "security": [{ "oauth2": [] }],
         "paths": {
+            // `/api/site` 는 `/api/v1` 밖의 **무인증 공개** 엔드포인트다 (D-165).
+            // 프런트 10벌이 매 요청 호출하는데 세 문서 어디에도 없었다 — 문서에 없는 공개
+            // 엔드포인트는 "바꿔도 되는 줄 알고" 바뀌기 쉽다.
+            "/site": {
+              // `servers` 는 **경로(Path Item) 레벨**에 둔다 — "이 경로 전체가 다른 서버에
+              // 산다"는 뜻이라 오퍼레이션이 아니라 경로의 성질이다.
+              "servers": [{ "url": format!("{site}/api") }],
+              "get": {
+                "tags": ["Read"], "summary": "Site metadata (public, no token)",
+                "description": "Site name/description, navigation menu tree, active theme design tokens, and render mode. Used by headless front-ends to draw the site chrome. No authentication; CORS is permissive. (D-066 P3)",
+                "security": [],
+                "responses": r_get
+              }
+            },
             "/boards": { "get": {
                 "tags": ["Read"], "summary": "Board list", "description": "List of public (list level 1) boards.",
                 "security": [{ "oauth2": ["board:read"] }], "responses": r_get
@@ -236,7 +250,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/reserve/events": { "get": {
                 "tags": ["Read"], "summary": "List reservation events",
-                "description": "Active events with state (open/upcoming/soldout/closed), remaining/total. (D-112)",
+                "description": "Active events. Response fields: id, title, venue, kind, starts_at, price, capacity, state (open/upcoming/soldout/closed), remaining, total. Internal operational fields (queue_enabled, is_active) are not exposed. (D-112/D-165)",
                 "security": [{ "oauth2": ["reserve:read"] }], "responses": r_get
             }},
             "/reserve/events/{id}/seats": { "get": {

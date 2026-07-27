@@ -595,7 +595,11 @@ pub async fn revert(
 // ----- 관리자 승인 큐 (D-047) -----
 
 /// GET /admin/wiki — 승인 대기 편집 + 잠긴 문서 (관리자 전용)
-pub async fn admin_queue(State(state): State<AppState>, session: Session) -> Result<Response> {
+pub async fn admin_queue(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     if !can_manage_wiki(&user) {
         return Ok(Redirect::to("/").into_response());
@@ -608,11 +612,23 @@ pub async fn admin_queue(State(state): State<AppState>, session: Session) -> Res
         comment: String,
         created_at: chrono::DateTime<chrono::Utc>,
     }
+    // 예전에는 `LIMIT 200` 고정이라 대기가 몰리면 201번째부터 **에러 없이 사라졌다** (D-165).
+    let (total,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM wiki_revisions WHERE pending")
+            .fetch_one(&state.pool)
+            .await?;
+    let pager = crate::handlers::paginate(
+        params.page.unwrap_or(1),
+        total,
+        crate::handlers::ADMIN_PER_PAGE,
+    );
     let pending: Vec<Pending> = sqlx::query_as(
         r#"SELECT r.id, p.title, r.editor_name, r.comment, r.created_at
            FROM wiki_revisions r JOIN wiki_pages p ON p.id = r.page_id
-           WHERE r.pending ORDER BY r.id DESC LIMIT 200"#,
+           WHERE r.pending ORDER BY r.id DESC LIMIT $1 OFFSET $2"#,
     )
+    .bind(pager.per_page)
+    .bind(pager.offset)
     .fetch_all(&state.pool)
     .await?;
     let locked: Vec<String> =
@@ -621,6 +637,7 @@ pub async fn admin_queue(State(state): State<AppState>, session: Session) -> Res
             .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("pending", &pending);
+    ctx.insert("pager", &pager);
     ctx.insert("locked", &locked);
     Ok(render(&state, "admin/wiki.html", &ctx)?.into_response())
 }

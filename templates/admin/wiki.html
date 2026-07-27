@@ -39,4 +39,8 @@
   {% if locked | length == 0 %}<li class="empty">{{ t(key="adm.no_locked", lang=lang) }}</li>{% endif %}
   {% for t in locked %}<li><a href="/wiki/{{ t }}">{{ t }}</a></li>{% endfor %}
 </ul>
+{# 200건 고정 잘림을 페이저로 교체 (D-165) — pager.html 은 base_url 을 요구한다 #}
+{% set base_url = "/admin/wiki?page=" %}
+{% include "partials/pager_admin.html" %}
+
 {% endblock content %}

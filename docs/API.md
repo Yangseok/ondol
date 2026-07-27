@@ -98,7 +98,10 @@ GET /api/v1/search?q=
 ```
 헤드리스 확장(D-112) — 파생 포트폴리오의 예약·책 화면이 쓰는 읽기 전용 API:
 ```
-GET /api/v1/reserve/events                      # reserve:read — 회차 목록(판매 상태·잔여)
+GET /api/v1/reserve/events                      # reserve:read — 회차 목록
+                                                #   {id,title,venue,kind,starts_at,price,capacity,
+                                                #    state,remaining,total} — 내부 필드(queue_enabled·
+                                                #    is_active)는 노출하지 않는다 (D-165)
 GET /api/v1/reserve/events/{id}/seats           # reserve:read — 좌석 배치·점유
 GET /api/v1/reserve/events/{id}/days            # reserve:read — 일자별 점유 {day,dnum,booked}
 GET /api/v1/books                               # book:read    — 발행된 책 서가
@@ -210,3 +213,29 @@ api_request_log(id, client_id, user_id NULL, method, path, status, request_id, i
   - 확장 지점: 감사 로그를 분석 파이프라인으로 내보내기(배치) + 차단 룰 피드백. 초기엔 단순 임계치 규칙으로 시작 가능.
 
 > 원칙: 이 셋은 **데이터 모델(감사 로그·앱 메타)을 처음부터 깔아두면** 나중에 위에 얹기 쉽다. 그래서 Phase 1의 `api_request_log`·앱 메타에 충분한 필드를 확보한다.
+
+## `GET /api/site` — 사이트 메타 (무인증 공개)
+
+`/api/v1` **밖**에 있는 공개 엔드포인트다. 토큰이 필요 없고 CORS 가 열려 있으며,
+헤드리스 프런트가 사이트 크롬(이름·메뉴·테마 토큰)을 그리는 데 쓴다 (D-066 P3).
+
+```
+GET /api/site        # 토큰 불필요
+```
+
+```json
+{
+  "name": "Ondol",
+  "description": "...",
+  "menus": [{ "id": 1, "title": "게시판", "url": "/board/free", "children": [] }],
+  "theme": "default",
+  "tokens": { "color-primary": "#..." },
+  "render_mode": "server"
+}
+```
+
+- `render_mode` 는 **프런트 렌더 신호**다 — 이 값을 바꿔도 서버 렌더는 그대로 동작한다 (D-157).
+- `tokens` 는 활성 테마 `theme.toml` 의 `[tokens]` 섹션이다. 테마를 바꾸면 값이 바뀐다.
+
+> 프런트 10벌이 매 요청 호출하는데 **세 문서 어디에도 없었다** (D-165).
+> 문서에 없는 공개 엔드포인트는 "바꿔도 되는 줄 알고" 바뀌기 쉽다.

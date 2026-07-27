@@ -228,8 +228,31 @@ fn is_protected_template(rel: &str) -> bool {
 }
 
 /// zip 바이트를 검증해 themes|skins/<id>/ 에 푼다. 매니페스트(theme.toml/skin.toml)가 있어야 한다.
+/// 패키지 zip 상한 (D-165) — zip 폭탄(작은 압축 → 거대한 전개) 방어.
+///
+/// 압축 파일 자체는 업로드 상한(`MAX_UPLOAD_MB`)이 막지만, **푼 뒤 크기는 아무도 안 봤다**.
+/// 관리자 전용 경로라 악의보다 사고(잘못된 zip)가 현실적인 위험이지만, 어느 쪽이든
+/// 디스크를 채우면 사이트 전체가 멈춘다. 엔트리 수도 함께 제한한다.
+const MAX_UNPACKED_BYTES: u64 = 200 * 1024 * 1024;
+const MAX_ENTRIES: usize = 5_000;
+
 fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+    anyhow::ensure!(
+        zip.len() <= MAX_ENTRIES,
+        "패키지 항목이 너무 많습니다({} > {MAX_ENTRIES})",
+        zip.len()
+    );
+    // 전개 후 총 크기를 **쓰기 전에** 확인한다 — 다 풀고 나서 재는 건 방어가 아니다.
+    let declared: u64 = (0..zip.len())
+        .map(|i| zip.by_index(i).map(|f| f.size()).unwrap_or(0))
+        .sum();
+    anyhow::ensure!(
+        declared <= MAX_UNPACKED_BYTES,
+        "패키지 전개 크기가 상한을 넘습니다({}MB > {}MB)",
+        declared / (1024 * 1024),
+        MAX_UNPACKED_BYTES / (1024 * 1024)
+    );
     // 매니페스트 위치 탐색 (루트 또는 단일 상위 폴더 아래)
     let mut manifest: Option<(String, String)> = None; // (kind, base prefix)
     for i in 0..zip.len() {

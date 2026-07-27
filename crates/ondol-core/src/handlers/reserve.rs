@@ -365,8 +365,16 @@ pub async fn admin_page(
     State(state): State<AppState>,
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Reservations>,
+    axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let slots = state.bookings().all_slots(200).await?;
+    // 예전에는 `LIMIT 200` 고정이라 201번째 회차부터 **조용히 안 보였다** (D-165).
+    let total = state.bookings().count_slots().await?;
+    let pager = crate::handlers::paginate(
+        params.page.unwrap_or(1),
+        total,
+        crate::handlers::ADMIN_PER_PAGE,
+    );
+    let slots = state.bookings().all_slots(pager.per_page, pager.offset).await?;
     let mut rows = Vec::with_capacity(slots.len());
     for s in slots {
         let (remaining, total) = state.bookings().availability(&s).await?;
@@ -375,6 +383,7 @@ pub async fn admin_page(
     }
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("rows", &rows);
+    ctx.insert("pager", &pager);
     ctx.insert("admit_per_sec", &state.config.reserve_admit_per_sec);
     ctx.insert("hold_ttl", &state.config.reserve_hold_ttl_secs);
     Ok(render(&state, "admin/reservations.html", &ctx)?.into_response())
@@ -513,4 +522,66 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/reserve/booking/{id}/cancel", post(cancel))
         .route("/admin/reservations", get(admin_page).post(admin_create))
         .route("/admin/reservations/{id}/toggle", post(admin_toggle))
+        // 회차 수정 (D-165) — 판매 구조(정원·좌석)는 제외한 안전한 필드만
+        .route("/admin/reservations/{id}/edit", post(admin_slot_edit))
+}
+
+/// 회차 수정 폼 (D-165) — **판매 구조를 바꾸는 필드는 없다.**
+///
+/// `kind`·`capacity`·좌석 구성은 일부러 뺐다. 이미 팔린 예매가 있는 회차의 정원을 줄이면
+/// "정원 초과 판매"가 소급해서 생기고, 좌석 배치를 바꾸면 발권된 좌석이 사라진다 —
+/// 수정 화면에서 조용히 일어나면 안 되는 종류다. 그런 변경은 새 회차를 여는 게 맞다.
+#[derive(Deserialize)]
+pub struct EditSlotForm {
+    pub title: String,
+    #[serde(default)]
+    pub venue: String,
+    #[serde(default)]
+    pub description: String,
+    pub close_at: Option<String>,
+    #[serde(default)]
+    pub price: i64,
+    pub queue_enabled: Option<String>,
+    pub is_active: Option<String>,
+    #[allow(dead_code)]
+    pub csrf_token: Option<String>,
+}
+
+/// POST /admin/reservations/{id}/edit — 회차 수정 (D-165).
+/// 예전에는 수정 라우트가 없어 오타 하나에도 회차를 지우고 다시 만들어야 했다 —
+/// 그러면 그 회차의 예매 이력이 CASCADE 로 함께 사라진다.
+pub async fn admin_slot_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Reservations>,
+    Path(id): Path<i64>,
+    axum::Form(form): axum::Form<EditSlotForm>,
+) -> Result<Redirect> {
+    let title = form.title.trim();
+    if title.is_empty() {
+        return Ok(Redirect::to("/admin/reservations"));
+    }
+    let close_at = form
+        .close_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|v| parse_local(v, state.config.timezone()));
+    sqlx::query(
+        "UPDATE reservation_slots
+            SET title = $2, venue = $3, description = $4, close_at = $5,
+                price = $6, queue_enabled = $7, is_active = $8
+          WHERE id = $1",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(form.venue.trim())
+    .bind(form.description.trim())
+    .bind(close_at)
+    .bind(form.price.max(0))
+    .bind(form.queue_enabled.is_some())
+    .bind(form.is_active.is_some())
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to("/admin/reservations"))
 }

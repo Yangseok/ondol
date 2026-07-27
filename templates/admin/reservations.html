@@ -82,4 +82,8 @@
     document.getElementById('rsv-capacity').style.display = seated ? 'none' : '';
   });
 </script>
+{# 200건 고정 잘림을 페이저로 교체 (D-165) — pager.html 은 base_url 을 요구한다 #}
+{% set base_url = "/admin/reservations?page=" %}
+{% include "partials/pager_admin.html" %}
+
 {% endblock content %}

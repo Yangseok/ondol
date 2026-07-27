@@ -75,6 +75,16 @@
   </nav>
   <div class="api-main">
 
+    {# `/api/site` 는 `/api/v1` 밖의 무인증 공개 엔드포인트다 (D-165).
+       프런트 10벌이 매 요청 호출하는데 세 문서 어디에도 없었다. #}
+    <section class="api-ep" id="ep-site">
+      <h3>{{ t(key="dv.ep_site", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/site</span><span class="badge">{{ t(key="dv.no_token", lang=lang) }}</span></div>
+      <p class="desc">{{ t(key="dv.ep_site_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/site</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "name": "Ondol", "description": "", "menus": [ { "id": 1, "title": "게시판", "url": "/board/free", "children": [] } ], "theme": "default", "tokens": { "color-primary": "#1f2937" }, "render_mode": "server" }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-boards">
       <h3>{{ t(key="dv.ep_boards", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/boards</span><span class="badge">board:read</span></div>

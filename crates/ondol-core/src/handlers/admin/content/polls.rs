@@ -132,3 +132,55 @@ pub async fn poll_delete(
     crate::entities::polls::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/polls"))
 }
+
+#[derive(Deserialize)]
+pub struct PollQuestionForm {
+    pub question: String,
+}
+
+/// POST /admin/polls/{id}/edit — 설문 질문 수정 (D-165).
+///
+/// 수정 라우트가 없어 **지우고 다시 만들어야 했고, 그러면 응답(득표)까지 사라졌다**.
+/// 질문 문구 하나 고치는 일이 데이터 손실을 동반해서는 안 된다.
+/// 항목 추가·삭제는 여전히 막는다 — 이미 던져진 표의 의미가 바뀌기 때문이다.
+pub async fn poll_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Polls>,
+    Path(id): Path<i64>,
+    Form(form): Form<PollQuestionForm>,
+) -> Result<Redirect> {
+    let q = form.question.trim();
+    if !q.is_empty() {
+        sqlx::query("UPDATE polls SET question = $2 WHERE id = $1")
+            .bind(id)
+            .bind(q)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/polls"))
+}
+
+#[derive(Deserialize)]
+pub struct PollItemForm {
+    pub title: String,
+}
+
+/// POST /admin/polls/items/{id}/edit — 설문 항목 제목 수정 (D-165). 득표수는 건드리지 않는다.
+pub async fn poll_item_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Polls>,
+    Path(id): Path<i64>,
+    Form(form): Form<PollItemForm>,
+) -> Result<Redirect> {
+    let t = form.title.trim();
+    if !t.is_empty() {
+        sqlx::query("UPDATE poll_items SET title = $2 WHERE id = $1")
+            .bind(id)
+            .bind(t)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/polls"))
+}

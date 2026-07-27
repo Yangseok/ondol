@@ -211,3 +211,50 @@ pub async fn banner_delete(
     crate::entities::banners::Entity::delete_by_id(id).exec(&state.db).await?;
     Ok(Redirect::to("/admin/promo"))
 }
+
+/// POST /admin/promo/popup/{id}/edit — 팝업 수정 (D-165).
+///
+/// 예전에는 수정 라우트가 없어 **지우고 다시 만드는 것이 유일한 방법**이었다.
+/// 오타 하나 고치자고 삭제를 거치면 되돌릴 수 없는 실수의 여지가 생긴다.
+pub async fn popup_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
+    Path(id): Path<i64>,
+    Form(form): Form<PopupForm>,
+) -> Result<Redirect> {
+    let title = form.title.trim();
+    if !title.is_empty() {
+        sqlx::query("UPDATE popups SET title = $2, content = $3 WHERE id = $1")
+            .bind(id)
+            .bind(title)
+            .bind(form.content.trim())
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(Redirect::to("/admin/promo"))
+}
+
+/// POST /admin/promo/banner/{id}/edit — 배너 수정 (D-165).
+pub async fn banner_edit(
+    State(state): State<AppState>,
+    _session: Session,
+    _: RequireCap<caps::Promo>,
+    Path(id): Path<i64>,
+    Form(form): Form<BannerForm>,
+) -> Result<Redirect> {
+    let title = form.title.trim();
+    if !title.is_empty() {
+        sqlx::query(
+            "UPDATE banners SET title = $2, image_url = $3, link_url = $4, sort_order = $5 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(title)
+        .bind(form.image_url.trim())
+        .bind(form.link_url.trim())
+        .bind(form.sort_order.unwrap_or(0))
+        .execute(&state.pool)
+        .await?;
+    }
+    Ok(Redirect::to("/admin/promo"))
+}

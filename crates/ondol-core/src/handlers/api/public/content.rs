@@ -255,10 +255,18 @@ pub async fn product(
             .fetch_one(&state.pool)
             .await
             .map_err(db_500)?;
+    // 예전에는 `reviews.len()`(= LIMIT 30 으로 잘린 **페이지 길이**)이었다 (D-165).
+    // 후기가 30개를 넘는 순간 "30개"에서 멈춰, 클라이언트가 페이지네이션 여부를 판단할 수 없었다.
+    let (review_count,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM shop_reviews WHERE product_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(db_500)?;
     Ok(Json(json!({
         "data": p,
         "rating": rating,
-        "review_count": reviews.len(),
+        "review_count": review_count,
         "reviews": reviews,
     }))
     .into_response())

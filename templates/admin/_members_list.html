@@ -29,7 +29,11 @@
         <td class="actions">
           <a href="/admin/members/{{ m.id }}" class="btn btn-sm">{{ t(key="adm.detail", lang=lang) }}</a>
           {% if user.id != m.id %}
-          <form method="post" action="/admin/members/{{ m.id }}/toggle-admin" class="inline">
+          {# 슈퍼관리자 승격/강등은 되돌릴 수는 있지만 **한 번의 오클릭으로 즉시 일어난다**.
+             목록의 인라인 버튼이라 실수 여지가 크고, 다른 파괴적 버튼엔 전부 있던 확인창이
+             여기만 없었다 (D-165). #}
+          <form method="post" action="/admin/members/{{ m.id }}/toggle-admin" class="inline"
+                onsubmit="return confirm('{% if m.is_admin %}{{ t(key="adm.unset_admin_confirm", lang=lang) }}{% else %}{{ t(key="adm.set_admin_confirm", lang=lang) }}{% endif %}');">
             {% include "partials/csrf.html" %}
             <button type="submit" class="btn btn-sm">
               {% if m.is_admin %}{{ t(key="adm.unset_admin", lang=lang) }}{% else %}{{ t(key="adm.set_admin", lang=lang) }}{% endif %}

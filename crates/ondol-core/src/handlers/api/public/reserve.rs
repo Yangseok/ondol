@@ -43,7 +43,30 @@ pub async fn reserve_events(
         f.date,
         f.guests.unwrap_or(1).max(1),
     );
-    Ok(Json(json!({ "data": cards })).into_response())
+    // 공개 응답은 **전용 DTO 로 좁힌다** (D-165).
+    //
+    // 예전에는 `SlotCard` 를 그대로 직렬화했는데, `#[serde(flatten)] slot: Slot` 이라
+    // `queue_enabled`·`is_active` 같은 **내부 운영 필드까지 통째로** 나갔다. 더 나쁜 건
+    // `Slot` 이 서버 렌더 템플릿과 공유하는 애플리케이션 타입이라는 점이다 —
+    // 필드를 하나 추가하면 공개 API 응답이 **조용히 바뀐다**. 계약이 타입에 없었다.
+    let data: Vec<serde_json::Value> = cards
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.slot.id,
+                "title": c.slot.title,
+                "venue": c.slot.venue,
+                "kind": c.slot.kind,
+                "starts_at": c.slot.starts_at,
+                "price": c.slot.price,
+                "capacity": c.slot.capacity,
+                "state": c.state,
+                "remaining": c.remaining,
+                "total": c.total,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "data": data })).into_response())
 }
 
 /// GET /api/v1/reserve/events/{id}/seats — 좌석 목록 + 예매여부(공개 가용성).

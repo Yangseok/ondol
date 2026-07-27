@@ -27,7 +27,14 @@
     <tr>
       <td><input type="checkbox" name="ids" value="{{ p.id }}" form="poll-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ p.id }}</td>
-      <td>{{ p.question }}</td>
+      {# 질문 인라인 수정 (D-165) — 예전엔 삭제 후 재등록뿐이라 **득표까지 사라졌다** #}
+      <td>
+        <form method="post" action="/admin/polls/{{ p.id }}/edit" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="text" name="question" value="{{ p.question }}" style="width:18rem" required>
+          <button type="submit" class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+      </td>
       <td class="num">{{ p.total_votes }}</td>
       <td>{% if p.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>{% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}</td>
       <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>

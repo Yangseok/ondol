@@ -46,24 +46,39 @@ pub async fn audit_log(
     axum::extract::Query(q): axum::extract::Query<AuditQuery>,
 ) -> Result<Response> {
     let action = q.action.unwrap_or_default();
-    let (total,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM admin_audit_log WHERE ($1 = '' OR action = $1)",
-    )
-    .bind(&action)
-    .fetch_one(&state.pool)
-    .await?;
+    // `($1 = '' OR action = $1)` 은 플랜 시점에 $1 을 몰라 **인덱스를 못 쓴다** (D-165).
+    // 필터가 있을 때만 조건을 붙여 `idx_admin_audit_log_action` 이 실제로 쓰이게 한다.
+    let (total,): (i64,) = if action.is_empty() {
+        sqlx::query_as("SELECT COUNT(*) FROM admin_audit_log")
+            .fetch_one(&state.pool)
+            .await?
+    } else {
+        sqlx::query_as("SELECT COUNT(*) FROM admin_audit_log WHERE action = $1")
+            .bind(&action)
+            .fetch_one(&state.pool)
+            .await?
+    };
     let pager = crate::handlers::paginate(q.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
-    let rows = sqlx::query_as::<_, AuditRow>(
-        "SELECT id, actor_name, action, target_kind, target_id, target_name, detail, ip, created_at
-         FROM admin_audit_log
-         WHERE ($1 = '' OR action = $1)
-         ORDER BY id DESC LIMIT $2 OFFSET $3",
-    )
-    .bind(&action)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
-    .await?;
+    const COLS: &str =
+        "id, actor_name, action, target_kind, target_id, target_name, detail, ip, created_at";
+    let rows = if action.is_empty() {
+        sqlx::query_as::<_, AuditRow>(&format!(
+            "SELECT {COLS} FROM admin_audit_log ORDER BY id DESC LIMIT $1 OFFSET $2"
+        ))
+        .bind(pager.per_page)
+        .bind(pager.offset)
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        sqlx::query_as::<_, AuditRow>(&format!(
+            "SELECT {COLS} FROM admin_audit_log WHERE action = $1 ORDER BY id DESC LIMIT $2 OFFSET $3"
+        ))
+        .bind(&action)
+        .bind(pager.per_page)
+        .bind(pager.offset)
+        .fetch_all(&state.pool)
+        .await?
+    };
 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("entries", &rows);

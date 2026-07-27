@@ -59,7 +59,10 @@
       {% if su or "mail" in user.caps %}<a href="/admin/mail/templates">{{ t(key="adm.mail_templates", lang=lang) }}</a>{% endif %}
       {% if su or "api" in user.caps %}<a href="/admin/api">{{ t(key="adm.api", lang=lang) }}</a>{% endif %}
       {% if su or "stats" in user.caps %}<a href="/admin/visitors">{{ t(key="adm.visitors", lang=lang) }}</a>{% endif %}
-      {% if ai_enabled %}<a href="/admin/compose">{{ t(key="post.ai_button", lang=lang) }}</a>{% endif %}
+      {# 컴포저 핸들러는 `is_admin` 만 검사한다 — 노출도 그에 맞춘다 (D-165).
+         예전에는 캡 조건이 없어 "FAQ 관리"만 가진 위임 스태프에게도 링크가 보이고,
+         누르면 `/` 로 튕겼다. "보이는 메뉴 = 쓸 수 있는 메뉴"(D-048)가 깨진 유일한 지점이었다. #}
+      {% if ai_enabled and su %}<a href="/admin/compose">{{ t(key="post.ai_button", lang=lang) }}</a>{% endif %}
       {% if su or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">{{ t(key="nav.studio", lang=lang) }} ↗</a>{% endif %}
     </span>
   </span>
