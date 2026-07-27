@@ -105,7 +105,9 @@ CREATE TABLE installed_themes (
   installed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- 활성 테마는 site_settings('active_theme'), 활성 스킨은 board.skin = 패키지 id.
--- 렌더 모드: site_settings('render_mode')=classic|headless, boards에 render_mode 컬럼(선택).
+-- 렌더 신호: site_settings('render_mode')=classic|headless — **프런트에 알리는 값**이며
+-- 서버 렌더를 끄지 않는다(/api/site 로 전달, 헤드리스 앱이 분기). D-157에서 라벨 정정.
+-- (`boards.render_mode` 컬럼은 기획에만 있고 구현되지 않았다 — 마이그레이션에 없음.)
 ```
 
 ## 8. 헤드리스 API — P3

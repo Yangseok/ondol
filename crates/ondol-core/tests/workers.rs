@@ -359,3 +359,115 @@ async fn file_jobs_dead_letter_after_max_attempts_and_do_not_block_others() {
 
     let _ = tokio::fs::remove_dir_all(upload.join(&doomed)).await;
 }
+
+/// 로그성 테이블은 보존기간이 지나면 정리된다 (D-157).
+///
+/// 예전에는 이 8개 테이블에 **삭제 문이 한 건도 없어** 방문·API 호출·차단·검색마다
+/// 한 행씩 영구히 쌓였다(공격받을수록 빨리 커지는 것도 있다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn maintenance_purges_logs_past_retention() {
+    let _serialize = MAINT_LOCK.lock().await;
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // 오래된 행(200일 전)과 최근 행을 각각 심는다.
+    ondol_core::sqlx::query(
+        "INSERT INTO visitor_log(visit_date, visitor_key) VALUES (CURRENT_DATE - 200, $1), (CURRENT_DATE, $2)",
+    )
+    .bind(format!("old{}", uniq()))
+    .bind(format!("new{}", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO search_log(keyword, created_at) VALUES ('오래된검색', now() - interval '200 days'), ('최근검색', now())",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    // 실패한 웹훅은 **지우지 않는다**(원인 추적이 남아야 한다).
+    let wid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO api_webhooks(client_id, url, secret) SELECT id, 'http://x', 's' FROM api_clients LIMIT 1 RETURNING id",
+    )
+    .fetch_optional(&app.pool)
+    .await
+    .unwrap()
+    .unwrap_or(0);
+    if wid > 0 {
+        ondol_core::sqlx::query(
+            "INSERT INTO api_webhook_deliveries(webhook_id, event_type, event_id, payload, status, created_at)
+             VALUES ($1,'t','e1','{}','delivered', now() - interval '200 days'),
+                    ($1,'t','e2','{}','failed', now() - interval '200 days')",
+        )
+        .bind(wid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    ondol_core::maintenance::run(&app.state).await.unwrap();
+
+    let (old_visits,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM visitor_log WHERE visit_date < CURRENT_DATE - 100",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(old_visits, 0, "보존기간 지난 방문로그는 정리된다");
+    let (recent,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM visitor_log WHERE visit_date = CURRENT_DATE",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(recent >= 1, "최근 행은 남는다");
+    let (old_search,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM search_log WHERE created_at < now() - interval '100 days'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(old_search, 0, "오래된 검색로그 정리");
+
+    if wid > 0 {
+        let (delivered, failed): (i64, i64) = ondol_core::sqlx::query_as(
+            "SELECT COUNT(*) FILTER (WHERE status='delivered'), COUNT(*) FILTER (WHERE status='failed')
+             FROM api_webhook_deliveries WHERE webhook_id=$1",
+        )
+        .bind(wid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(delivered, 0, "성공한 배달 이력은 정리");
+        assert_eq!(failed, 1, "실패 이력은 남긴다(원인 추적)");
+    }
+
+    // 0 = 보존(정리 안 함) 탈출구가 동작하는지.
+    ondol_core::sqlx::query(
+        "INSERT INTO site_settings(key, value) VALUES ('retain_search_log_days','0')
+         ON CONFLICT (key) DO UPDATE SET value='0'",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO search_log(keyword, created_at) VALUES ('보존대상', now() - interval '200 days')",
+    )
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::maintenance::run(&app.state).await.unwrap();
+    let (kept,): (i64,) =
+        ondol_core::sqlx::query_as("SELECT COUNT(*) FROM search_log WHERE keyword='보존대상'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 1, "0이면 정리하지 않는다(규제 환경 탈출구)");
+    ondol_core::sqlx::query("DELETE FROM site_settings WHERE key='retain_search_log_days'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query("DELETE FROM search_log WHERE keyword='보존대상'")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+}

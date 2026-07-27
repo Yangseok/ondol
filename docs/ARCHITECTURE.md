@@ -166,7 +166,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   reserve.rs       ReservationStore PSA (D-104) — InMemory(기본)/Redis(REDIS_URL) 경합 중재:
                    대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.
                    admission_tick(1초 워커) 포함. 원장은 PG bookings(부분 UNIQUE가 이중예매 최종 방어)
-  maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023)
+  maintenance.rs   백그라운드 유지보수 (휴면/탈퇴유예/토큰 정리, D-023) +
+                   로그성 테이블 보존정리(D-157 — 기간은 site_settings `retain_*_days`, 0=보존)
   file_jobs.rs     파일 삭제 잡큐 (D-065) — 게시판/회원 삭제가 남긴 첨부·에디터 이미지를
                    30초 주기로 물리 삭제(에디터 이미지는 미참조 시에만). 실패는 잡을 남겨
                    재시도하되 5회 후 데드레터(status='failed') — 영구 실패가 배치 창을

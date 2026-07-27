@@ -22,6 +22,7 @@
       <option value="classic" {% if render_mode == "classic" %}selected{% endif %}>{{ t(key="adm.render_classic", lang=lang) }}</option>
       <option value="headless" {% if render_mode == "headless" %}selected{% endif %}>{{ t(key="adm.render_headless", lang=lang) }}</option>
     </select>
+    <span class="desc" style="font-size:12px">{{ t(key="adm.render_mode_note", lang=lang) }}</span>
   </label>
 
   <h2>{{ t(key="adm.wiki_perms", lang=lang) }}</h2>

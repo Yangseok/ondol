@@ -39,9 +39,16 @@ pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(us
     )
     .fetch_one(&state.pool)
     .await?;
-    let visitors_total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM visitor_log")
-        .fetch_one(&state.pool)
-        .await?;
+    // 누적 방문자는 **추정치**로 읽는다 (D-157) — 매 대시보드 로드마다 무제한 테이블을
+    // 전체 COUNT 하면 행이 쌓일수록 선형으로 느려진다. 통계 카드 한 칸에 그 비용은 과하다.
+    // `reltuples` 는 ANALYZE 시점의 추정이라 오차가 있지만, 정확한 값이 필요한 자리가 아니다.
+    // (보존정리 D-157 로 이 테이블은 90일 창을 유지한다.)
+    let visitors_total: i64 = sqlx::query_scalar(
+        "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = 'visitor_log'",
+    )
+    .fetch_optional(&state.pool)
+    .await?
+    .unwrap_or(0);
     let visitors_week = sqlx::query_as::<_, DayCount>(
         r#"SELECT visit_date::text AS day, COUNT(*) AS cnt
            FROM visitor_log WHERE visit_date > CURRENT_DATE - 7

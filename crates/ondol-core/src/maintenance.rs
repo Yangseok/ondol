@@ -120,5 +120,70 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
     if !orphans.is_empty() {
         tracing::info!("[maintenance] 에디터 고아 이미지 {}건 정리", orphans.len());
     }
+
+    // 5. 로그성 테이블 보존기간 정리 (D-157)
+    purge_logs(state).await?;
+    Ok(())
+}
+
+/// 보존기간이 지난 로그성 행을 지운다 (D-157).
+///
+/// 이 8개 테이블에는 **삭제 문이 한 건도 없었다** — 방문·API 호출·차단·검색마다 한 행씩
+/// 영구히 쌓인다. 공격받을수록 빨리 커지는 것도 있고(`waf_events`), 응답 전문을 통째로
+/// 들고 있는 것도 있다(`api_idempotency_keys.response_json`, 웹훅 payload).
+/// 운영자가 아무것도 하지 않아도 디스크가 터지지 않는 것이 기본값이어야 한다.
+///
+/// 기간은 `site_settings`(관리자 조정 가능)에서 읽고, **0이면 그 테이블은 정리하지 않는다**
+/// (보존이 필요한 규제 환경의 탈출구). 기본값 선정 기준:
+/// - 방문·요청·검색·차단 로그(90일): 통계·사고 조사에 쓰는 창. 그 이상은 집계로 충분하다.
+/// - 멱등키(7일): 재시도 창구의 수명. 이보다 오래된 키로 재시도하는 클라이언트는 없다.
+/// - 발송 완료 메일·웹훅(30일): 배달 확인용. 실패 건은 **지우지 않는다**(원인 추적이 남아야 한다).
+/// - `moderation_events`·`admin_audit_log`는 **정리 대상이 아니다** — ML 라벨(D-136)과
+///   감사 증적(D-138)은 오래될수록 가치가 있고, 조용히 사라지면 안 된다.
+async fn purge_logs(state: &AppState) -> anyhow::Result<()> {
+    // (설정 키, 기본 일수, 테이블, 시각 컬럼, 추가 조건)
+    let rules: [(&str, i64, &str, &str, &str); 6] = [
+        // visitor_log 는 `created_at` 이 없다 — 일자 단위 집계 테이블이라 `visit_date`(DATE) 기준.
+        ("retain_visitor_log_days", 90, "visitor_log", "visit_date", ""),
+        ("retain_api_request_log_days", 90, "api_request_log", "created_at", ""),
+        ("retain_waf_events_days", 90, "waf_events", "created_at", ""),
+        ("retain_search_log_days", 90, "search_log", "created_at", ""),
+        ("retain_idempotency_days", 7, "api_idempotency_keys", "created_at", ""),
+        ("retain_sent_mail_days", 30, "mail_queue", "created_at", "AND status = 'sent'"),
+    ];
+    let mut purged = 0u64;
+    for (key, default_days, table, ts_col, extra) in rules {
+        let days = setting_i64(state, key, default_days).await;
+        if days <= 0 {
+            continue; // 0 = 보존(정리 안 함)
+        }
+        // 테이블·컬럼명은 코드 상수라 바인딩 대상이 아니다(값만 $1로 바인딩).
+        let sql = format!(
+            "DELETE FROM {table} WHERE {ts_col} < now() - ($1 || ' days')::interval {extra}"
+        );
+        match sqlx::query(&sql).bind(days.to_string()).execute(&state.pool).await {
+            Ok(r) => purged += r.rows_affected(),
+            // 한 테이블이 실패해도 나머지는 정리한다(예: 파생 사이트가 테이블을 안 쓸 수 있다).
+            Err(e) => tracing::error!("[maintenance] {table} 보존정리 실패: {e}"),
+        }
+    }
+    // 배달 이력은 성공 건만 — 실패 건은 원인 추적이 남아야 한다.
+    let wh_days = setting_i64(state, "retain_webhook_delivery_days", 30).await;
+    if wh_days > 0 {
+        match sqlx::query(
+            "DELETE FROM api_webhook_deliveries
+             WHERE status = 'delivered' AND created_at < now() - ($1 || ' days')::interval",
+        )
+        .bind(wh_days.to_string())
+        .execute(&state.pool)
+        .await
+        {
+            Ok(r) => purged += r.rows_affected(),
+            Err(e) => tracing::error!("[maintenance] api_webhook_deliveries 보존정리 실패: {e}"),
+        }
+    }
+    if purged > 0 {
+        tracing::info!("[maintenance] 로그 보존정리 {purged}행 삭제");
+    }
     Ok(())
 }

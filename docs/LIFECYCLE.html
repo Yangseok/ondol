@@ -68,7 +68,7 @@
 <div class="wrap">
   <h1>Ondol 시스템 라이프사이클</h1>
   <p class="sub">Axum + PostgreSQL + SeaORM/sqlx + Tera · 기동 → 요청 처리 → 백그라운드 → 종료</p>
-  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-27(집필 워커 잠금을 풀 밖 커넥션으로 D-154, 워커 패닉 격리·데드레터·밀린 틱 D-150, 집필 워커 예산 차감·소진 시 자동 일시정지 D-149, 업로드·패키지 서빙 레이어 D-142/D-144, 공유 http 기본 타임아웃 D-138) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
+  <p class="meta">출처: <code>crates/ondol-core/src/lib.rs</code>, <code>security.rs</code> · 최종 갱신 2026-07-27(로그 보존정리 D-157, 집필 워커 잠금을 풀 밖 커넥션으로 D-154, 워커 패닉 격리·데드레터·밀린 틱 D-150, 집필 워커 예산 차감·소진 시 자동 일시정지 D-149, 업로드·패키지 서빙 레이어 D-142/D-144, 공유 http 기본 타임아웃 D-138) · 라이프사이클 변경 시 이 문서를 함께 수정 (D-039)</p>
 
   <!-- PHASE 1 : STARTUP -->
   <section class="phase">
@@ -154,7 +154,7 @@
     <p class="meta">공통 골격(<code>spawn_periodic</code>): 틱마다 <b>별도 태스크로 격리 실행</b> — 오류는 물론 <b>패닉도 로그로 드러내고 다음 틱을 계속</b>한다(예전에는 패닉이 루프째 죽여 로그 없이 영구 정지). 밀린 틱은 몰아치지 않는다(<code>MissedTickBehavior::Delay</code>). D-150</p>
     <div class="grid3">
       <div class="worker"><div class="wt">📧 메일 큐 워커</div><div class="wd">60초 주기 배치 발송 (D-027). <code>run()</code>에서 spawn.</div></div>
-      <div class="worker"><div class="wt">🧹 유지보수 스케줄러</div><div class="wd">1시간 주기 — 휴면/탈퇴 유예/토큰 정리 + <code>site.hourly()</code> (D-023). 탈퇴 회원 첨부파일은 파일 삭제 잡큐로 적재(재시도 보장, D-101). advisory lock으로 1개 인스턴스만 (D-025).</div></div>
+      <div class="worker"><div class="wt">🧹 유지보수 스케줄러</div><div class="wd">1시간 주기 — 휴면/탈퇴 유예/토큰 정리 + <b>로그성 테이블 보존정리</b>(방문·API요청·WAF·검색 90일 / 멱등키 7일 / 발송완료 메일·웹훅 30일, 0이면 보존 — 실패 웹훅과 조정 이벤트·감사 로그는 정리 대상 아님, D-157) + <code>site.hourly()</code> (D-023). 탈퇴 회원 첨부파일은 파일 삭제 잡큐로 적재(재시도 보장, D-101). advisory lock으로 1개 인스턴스만 (D-025).</div></div>
       <div class="worker"><div class="wt">🗑 만료 세션 정리</div><div class="wd">1시간 주기 (tower-sessions). <code>run()</code>에서 spawn (D-100 — build_app은 워커를 만들지 않는다). 루프가 오류로 끝나면 로그 후 60초 뒤 재시작 — 조용히 멈추면 세션 테이블이 영구히 증가한다 (D-150).</div></div>
       <div class="worker"><div class="wt">🛡 WAF 레이트 카운터 청소</div><div class="wd">60초 주기 — 인메모리 IP 카운터 + 로그인 실패 잠금(<code>LoginThrottle</code>) 만료 항목 제거 (D-040/D-059). <code>run()</code>에서 spawn (D-100).</div></div>
       <div class="worker"><div class="wt">🔔 웹훅 전송 워커</div><div class="wd">20초 주기 — 대기 중인 웹훅(<code>api_webhook_deliveries</code>)을 HMAC 서명해 외부 URL로 POST, 실패 시 지수 백오프 재시도 (D-057). <code>run()</code>에서 spawn (D-100) — 공유 http 클라이언트(<code>state.http</code>, 리다이렉트 추종 금지 + 기본 타임아웃 15초·연결 5초) 사용 (D-090/D-138).</div></div>
