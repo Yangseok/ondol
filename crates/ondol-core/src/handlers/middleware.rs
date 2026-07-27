@@ -1,0 +1,208 @@
+//! 요청 파이프라인 미들웨어 (D-159 분해) — `handlers/mod.rs`에서 갈라져 나왔다.
+//!
+//! 방문 기록(D-021/D-029) · 언어 자동 감지(D-096) · 업로드 총량 가드(D-098).
+//! 셋 다 **핸들러 이전 단계**에서만 얻을 수 있는 것(헤더·접속 주소·본문 크기)을 다룬다 —
+//! `page_context` 가 아니라 미들웨어인 이유가 그것이다.
+//! 계층 순서와 각 계층의 역할은 `docs/LIFECYCLE.html` 참고.
+
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use tower_sessions::Session;
+
+use crate::error::Result;
+use crate::AppState;
+
+use super::context::UI_LANG_KEY;
+use super::errors::error_page_html;
+
+/// 방문자 기록 미들웨어 (D-021, 상세 기록은 D-029): 세션당 하루 1회,
+/// IP(신뢰 프록시면 XFF 복원)/브라우저(User-Agent)/유입경로(Referer)를 함께 남긴다.
+/// page_context가 아닌 미들웨어인 이유: 헤더와 접속 주소는 요청 단계에서만 접근 가능.
+pub async fn visitor_track(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    session: Session,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path();
+    let is_page = request.method() == axum::http::Method::GET
+        && !["/static", "/uploads", "/health", "/metrics", "/favicon", "/rss", "/sitemap"]
+            .iter()
+            .any(|p| path.starts_with(p));
+    if is_page {
+        // 기록 실패가 페이지 응답을 막으면 안 되므로 오류는 무시
+        let _ = record_visit(&state, &session, addr.ip(), request.headers()).await;
+    }
+    next.run(request).await
+}
+
+/// Accept-Language 자동 감지 (D-096) — 세션에 언어 선택이 없는 **첫 방문**에만, 브라우저
+/// 선호 언어가 지원 언어(사이트 기본과 다른)면 세션에 고정한다. 이후 요청은 세션이 언어를
+/// 몰기 때문에 캐시 안전(쿠키로 구분)하고, 수동 전환(`/lang/{code}`)이 항상 우선한다.
+/// 정적/헬스/전환 경로는 건너뛴다(불필요한 세션 생성 방지). 세션 레이어 안쪽에 배치.
+pub async fn detect_lang(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    session: Session,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path();
+    let skip = ["/static", "/uploads", "/health", "/metrics", "/favicon", "/lang/", "/api/"]
+        .iter()
+        .any(|p| path.starts_with(p));
+    if !skip
+        && session.get::<String>(UI_LANG_KEY).await.ok().flatten().is_none()
+    {
+        if let Some(al) = request
+            .headers()
+            .get(axum::http::header::ACCEPT_LANGUAGE)
+            .and_then(|v| v.to_str().ok())
+        {
+            if let Some(lang) = pick_accept_language(al, &state.config.default_lang) {
+                let _ = session.insert(UI_LANG_KEY, &lang).await;
+            }
+        }
+    }
+    next.run(request).await
+}
+
+/// Accept-Language 헤더에서 **지원하며 사이트 기본과 다른** 최우선 언어를 고른다 (D-096).
+/// 기본과 같거나 지원 밖이면 None(세션 쓰기 불필요 — `ui_lang`이 기본으로 폴백). q 가중치 내림차순,
+/// 동률은 헤더 표기 순서. `en-US` 같은 지역 태그는 기본 서브태그(`en`)로 매칭.
+pub fn pick_accept_language(header: &str, default: &str) -> Option<String> {
+    let avail = crate::i18n::available();
+    let mut items: Vec<(f32, usize, String)> = header
+        .split(',')
+        .enumerate()
+        .filter_map(|(i, part)| {
+            let mut it = part.split(';');
+            let tag = it.next()?.trim().to_lowercase();
+            if tag.is_empty() || tag == "*" {
+                return None;
+            }
+            let base = tag.split('-').next().unwrap_or(&tag).to_string();
+            let q = it
+                .find_map(|p| p.trim().strip_prefix("q=").and_then(|v| v.parse::<f32>().ok()))
+                .unwrap_or(1.0);
+            Some((q, i, base))
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        b.0.partial_cmp(&a.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.cmp(&b.1))
+    });
+    items
+        .into_iter()
+        .map(|(_, _, base)| base)
+        .find(|base| base != default && avail.contains(base))
+}
+
+async fn record_visit(
+    state: &AppState,
+    session: &Session,
+    peer: std::net::IpAddr,
+    headers: &axum::http::HeaderMap,
+) -> Result<()> {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let marked: Option<String> = session.get("visit_mark").await?;
+    if marked.as_deref() == Some(today.as_str()) {
+        return Ok(());
+    }
+    let visitor_id: String = match session.get::<String>("visitor_id").await? {
+        Some(v) => v,
+        None => {
+            let v = uuid::Uuid::new_v4().to_string();
+            session.insert("visitor_id", &v).await?;
+            v
+        }
+    };
+    let header_str = |name: axum::http::header::HeaderName| -> String {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .chars()
+            .take(300)
+            .collect()
+    };
+    let ip = crate::security::client_ip(&state.config, peer, headers).to_string();
+    sqlx::query(
+        r#"INSERT INTO visitor_log (visit_date, visitor_key, ip, user_agent, referer)
+           VALUES (CURRENT_DATE, $1, $2, $3, $4) ON CONFLICT DO NOTHING"#,
+    )
+    .bind(&visitor_id)
+    .bind(&ip)
+    .bind(header_str(axum::http::header::USER_AGENT))
+    .bind(header_str(axum::http::header::REFERER))
+    .execute(&state.pool)
+    .await?;
+    session.insert("visit_mark", &today).await?;
+    Ok(())
+}
+
+/// 업로드 총 용량 초과를 **전역에서 우아하게** 처리 (D-098) — 톰캣 maxSwallowSize + @ControllerAdvice 대응.
+/// Content-Length가 한도를 넘으면 남은 본문을 **한도의 2배까지 삼켜(drain)** 연결을 정상 종료한 뒤
+/// 친절한 413 안내를 준다(연결 리셋 방지). 그 이상은 부분 소비 후 응답(abuse — 리셋 감수).
+/// 실제 허용 한도는 여전히 `MAX_UPLOAD_MB` — 2배는 "우아하게 거부하려 읽는" 창(swallow)일 뿐 허용치가 아니다.
+/// 브라우저 실사용은 base.html 전역 클라이언트 가드가 먼저 막고, 이건 JS 미동작·API 클라이언트용 backstop.
+pub async fn upload_limit_guard(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let limit = state.config.max_body_bytes();
+    let over = request
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok())
+        .map(|cl| cl > limit)
+        .unwrap_or(false);
+    if !over {
+        return next.run(request).await;
+    }
+    let is_api = request.uri().path().starts_with("/api/");
+    // 남은 본문을 한도의 2배까지 삼켜 연결을 정상 종료 → 클라이언트가 리셋 대신 응답을 받는다.
+    let _ = axum::body::to_bytes(request.into_body(), limit.saturating_mul(2)).await;
+    let mb = state.config.max_upload_mb;
+    if is_api {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            axum::Json(serde_json::json!({
+                "error": { "code": "payload_too_large", "message": format!("Upload too large — up to {mb} MB.") }
+            })),
+        )
+            .into_response();
+    }
+    let msg = crate::i18n::translate(&state.config.default_lang, "post.total_too_big")
+        .replace("{mb}", &mb.to_string());
+    error_page_html(&state, StatusCode::PAYLOAD_TOO_LARGE, &msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_accept_language;
+
+    #[test]
+    fn accept_language_picks_supported_non_default() {
+        // 기본 en일 때: 브라우저가 ja 최우선 → ja 선택.
+        assert_eq!(pick_accept_language("ja,en-US;q=0.9,en;q=0.8", "en"), Some("ja".into()));
+        // 지역 태그(ko-KR)도 기본 서브태그(ko)로 매칭.
+        assert_eq!(pick_accept_language("ko-KR,ko;q=0.9", "en"), Some("ko".into()));
+        // 최우선이 미지원(fr)이면 다음 지원 언어(ja)로.
+        assert_eq!(pick_accept_language("fr,ja;q=0.7", "en"), Some("ja".into()));
+        // q 가중치 내림차순: en이 q=1이라도 기본과 같으면 건너뛰고 ja 선택.
+        assert_eq!(pick_accept_language("en;q=1.0,ja;q=0.5", "en"), Some("ja".into()));
+        // 선호가 기본과 같으면 None(세션 쓰기 불필요, ui_lang이 기본으로 폴백).
+        assert_eq!(pick_accept_language("en-US,en;q=0.9", "en"), None);
+        // 지원 언어 없음 → None.
+        assert_eq!(pick_accept_language("fr,de;q=0.8", "en"), None);
+        // 빈/와일드카드 → None.
+        assert_eq!(pick_accept_language("*", "en"), None);
+        assert_eq!(pick_accept_language("", "en"), None);
+    }
+
+    // 금칙어 매처 테스트는 domain/classify.rs로 이전(D-136 Phase 1).
+}

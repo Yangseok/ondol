@@ -1,0 +1,89 @@
+//! 관리자 목록 공통 페이지네이션 (D-043, D-159 분해).
+//!
+//! 계산은 순수 함수 하나(`paginate`)로 모으고 템플릿 `partials/pager.html` 이 그대로 받는다.
+
+use serde::Serialize;
+
+// ----- 관리자 목록 공통 페이지네이션 (D-043) -----
+
+/// 관리자 목록 1쪽당 항목 수
+pub const ADMIN_PER_PAGE: i64 = 30;
+
+/// 페이지네이션 계산 결과 (템플릿 partials/pager.html에 그대로 전달)
+#[derive(Serialize)]
+pub struct Pager {
+    pub page: i64,
+    pub per_page: i64,
+    pub total: i64,
+    pub total_pages: i64,
+    pub offset: i64,
+    pub has_prev: bool,
+    pub has_next: bool,
+    pub prev: i64,
+    pub next: i64,
+    /// 현재 페이지 주변 번호 윈도(최대 5개) — 1,2,3,4,5 식 직접 이동용
+    pub pages: Vec<i64>,
+}
+
+/// page는 1부터. 범위를 벗어나면 보정한다. SQL은 `LIMIT per_page OFFSET offset`로 사용.
+pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
+    let total_pages = ((total + per_page - 1) / per_page).max(1);
+    let page = page.clamp(1, total_pages);
+    // 현재 페이지 중심 최대 5개 윈도 (끝에 닿으면 반대쪽으로 채워 항상 5개 유지)
+    const WINDOW: i64 = 5;
+    let end = (page + WINDOW / 2).min(total_pages);
+    let start = (end - WINDOW + 1).max(1);
+    let end = (start + WINDOW - 1).min(total_pages);
+    Pager {
+        page,
+        per_page,
+        total,
+        total_pages,
+        offset: (page - 1) * per_page,
+        has_prev: page > 1,
+        has_next: page < total_pages,
+        prev: page - 1,
+        next: page + 1,
+        pages: (start..=end).collect(),
+    }
+}
+
+/// 관리자 목록 공용 쿼리 파라미터 (페이지 + 키워드 검색)
+#[derive(serde::Deserialize)]
+pub struct ListQuery {
+    pub page: Option<i64>,
+    pub q: Option<String>,
+}
+
+#[cfg(test)]
+mod pager_tests {
+    use super::paginate;
+
+    #[test]
+    fn empty_is_single_page() {
+        let p = paginate(1, 0, 30);
+        assert_eq!((p.total_pages, p.offset, p.has_next, p.has_prev), (1, 0, false, false));
+    }
+
+    #[test]
+    fn splits_and_clamps() {
+        let p = paginate(1, 35, 30);
+        assert_eq!((p.total_pages, p.offset, p.has_next), (2, 0, true));
+        let p2 = paginate(2, 35, 30);
+        assert_eq!((p2.offset, p2.has_prev, p2.has_next), (30, true, false));
+        // 범위를 벗어난 page는 보정된다
+        assert_eq!(paginate(99, 35, 30).page, 2);
+        assert_eq!(paginate(0, 35, 30).page, 1);
+    }
+
+    #[test]
+    fn number_window_is_at_most_five_and_slides() {
+        // 총 10쪽: 3쪽 보면 1..5, 8쪽 보면 6..10, 끝에서도 5개 유지
+        assert_eq!(paginate(1, 300, 30).pages, vec![1, 2, 3, 4, 5]);
+        assert_eq!(paginate(3, 300, 30).pages, vec![1, 2, 3, 4, 5]);
+        assert_eq!(paginate(8, 300, 30).pages, vec![6, 7, 8, 9, 10]);
+        assert_eq!(paginate(10, 300, 30).pages, vec![6, 7, 8, 9, 10]);
+        // 페이지가 5개 미만이면 있는 만큼만
+        assert_eq!(paginate(1, 60, 30).pages, vec![1, 2]);
+    }
+}

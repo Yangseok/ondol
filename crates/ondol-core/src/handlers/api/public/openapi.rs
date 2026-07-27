@@ -1,0 +1,275 @@
+//! OpenAPI 3 스펙 (D-145, D-160 분해) — `GET /api/openapi.json`.
+//!
+//! **이 파일이 API 계약의 정본이다** (D-145). 응답 스키마는 공통 4종을 `$ref` 로 참조하며,
+//! 계약 테스트가 실제 응답과의 일치를 강제한다. HTML 문서는 여기서 파생된 설명일 뿐이다.
+
+use axum::extract::State;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
+
+use crate::AppState;
+
+// ───────────────────── 개발자 경험: OpenAPI + 문서 (Phase 3b) ─────────────────────
+
+/// GET /api/openapi.json — 기계 가독 OpenAPI 3 스펙 (공개). Redoc가 이걸 렌더한다.
+pub async fn openapi(State(state): State<AppState>) -> Response {
+    let site = &state.config.site_url;
+    let scopes = json!({
+        "board:read": "Read boards/posts/comments",
+        "wiki:read": "Wiki pages/search",
+        "shop:read": "Products/categories",
+        "search:read": "Unified search",
+        "reserve:read": "Reservation events / seat availability",
+        "book:read": "Published books (shelf/TOC/section)",
+        "board:write": "Create posts/comments (approval required)",
+        "shop:order": "Create/read orders (approval required)"
+    });
+
+    // 파라미터/응답/본문 헬퍼 — 반복 줄이기
+    let p = |name: &str, loc: &str, typ: &str, req: bool, d: &str| {
+        json!({ "name": name, "in": loc, "required": req, "description": d, "schema": { "type": typ } })
+    };
+    let idem = p("Idempotency-Key", "header", "string", false, "Idempotency key (arbitrary string). Repeating a request with the same key returns the original response.");
+    let page = p("page", "query", "integer", false, "Page (default 1)");
+    let per_page = p("per_page", "query", "integer", false, "Items per page (default 20, max 100)");
+    // 오류 응답은 전 엔드포인트 공통 봉투다 — 한 번 정의하고 참조한다 (D-145).
+    let err_ref = |desc: &str| {
+        json!({ "description": desc, "content": { "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" } } } })
+    };
+    // 성공 응답에 **실제 구조**를 붙인다. 예전에는 `{"200": {"description": "Success"}}` 뿐이라
+    // 기계 가독 스펙에 필드 계약이 아예 없었고, 실질 문서가 HTML `<pre>` 예시 하나였다
+    // (그 예시는 게이트 밖이라 이미 틀려 있었다 — `days` 응답 3필드 오기).
+    let ok_ref = |schema: &str| {
+        json!({ "description": "Success", "content": { "application/json": {
+            "schema": { "$ref": format!("#/components/schemas/{schema}") } } } })
+    };
+    let r_get_of = |schema: &str| {
+        json!({
+            "200": ok_ref(schema),
+            "401": err_ref("Invalid/missing token"),
+            "403": err_ref("Insufficient scope"),
+            "404": err_ref("Not found"),
+            "429": err_ref("Rate limit exceeded")
+        })
+    };
+    let r_get = r_get_of("Envelope");
+    let r_post_of = |schema: &str| {
+        json!({
+            "201": ok_ref(schema),
+            "400": err_ref("Bad request"),
+            "401": err_ref("Invalid/missing token"),
+            "403": err_ref("Insufficient scope"),
+            "404": err_ref("Not found"),
+            "409": err_ref("Idempotency conflict / insufficient stock"),
+            "429": err_ref("Rate limit exceeded")
+        })
+    };
+    let r_post = r_post_of("CreatedId");
+    let body = |required: serde_json::Value, props: serde_json::Value| {
+        json!({ "required": true, "content": { "application/json": {
+            "schema": { "type": "object", "required": required, "properties": props } } } })
+    };
+
+    let description = format!(
+        "# Ondol API\n\n\
+외부 프로그램이 Ondol 콘텐츠를 가져다 쓰고(읽기), 허용된 경우 글쓰기·주문까지 하는 OAuth2 API입니다.\n\n\
+## 인증과 스코프\n\n\
+모든 `/api/v1/*` 호출에는 `Authorization: Bearer <토큰>` 헤더가 필요합니다.\n\n\
+**스코프(scope)** 는 토큰이 할 수 있는 일의 범위(권한)입니다. 앱을 만들 때 필요한 스코프를 요청하고, \
+발급된 토큰은 그 스코프만큼만 동작합니다. 엔드포인트마다 **필요 스코프**가 표시되며, 없으면 `403 forbidden_scope`가 납니다.\n\n\
+- `board:read` 게시판/글/댓글 조회\n- `wiki:read` 위키 문서/검색\n- `shop:read` 상품/카테고리 조회\n\
+- `search:read` 통합검색\n- `reserve:read` 예약 회차/좌석 가용성 조회 (D-112)\n- `book:read` 발행된 책 서가/목차/본문 조회 (D-112)\n\
+- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\n\
+## 토큰 발급 (앱 토큰 · 읽기)\n\n\
+```\ncurl -X POST {site}/api/oauth/token \\\n  -d grant_type=client_credentials \\\n  \
+-d client_id=발급ID -d client_secret=발급SECRET \\\n  -d \"scope=board:read shop:read\"\n```\n\n\
+응답의 `access_token`을 Bearer 헤더로 보냅니다. 쓰기·주문(사용자 명의)은 `{site}/oauth/authorize`로 \
+로그인·동의(authorization code + PKCE) 후 코드를 토큰으로 교환합니다.\n\n\
+## 오류 / 레이트리밋\n\n\
+에러는 `{{ \"error\": {{ \"code\", \"message\" }} }}` 형식이며 모든 응답에 `X-Request-Id`가 붙습니다. \
+키별 분당 한도가 있고 초과 시 `429`와 `X-RateLimit-*`·`Retry-After`를 반환합니다."
+    );
+
+    let spec = json!({
+        "openapi": "3.0.3",
+        "info": { "title": "Ondol API", "version": "1.0.0", "description": description },
+        "servers": [{ "url": format!("{site}/api/v1") }],
+        "tags": [
+            { "name": "Read", "description": "Read public content" },
+            { "name": "Write/order", "description": "JSON body · Idempotency-Key recommended" },
+            { "name": "Auth", "description": "OAuth2 token issuance/management" }
+        ],
+        "components": {
+            // 응답 스키마 (D-145) — 최소한 **봉투와 공통 오류**는 기계 가독이어야 한다.
+            // 엔드포인트별 상세 필드까지 전부 적는 것은 유지보수 비용이 크고 실제와 어긋나기 쉬워,
+            // 공통 구조 + 대표 객체만 정의하고 나머지는 `additionalProperties` 로 열어둔다.
+            "schemas": {
+                "Error": {
+                    "type": "object",
+                    "required": ["error"],
+                    "properties": { "error": {
+                        "type": "object",
+                        "required": ["code", "message"],
+                        "properties": {
+                            "code": { "type": "string", "description": "Machine-readable error code" },
+                            "message": { "type": "string" }
+                        }
+                    }}
+                },
+                "Page": {
+                    "type": "object",
+                    "properties": {
+                        "page": { "type": "integer" },
+                        "per_page": { "type": "integer" },
+                        "total": { "type": "integer", "description": "Omitted on endpoints without a count" }
+                    }
+                },
+                "Envelope": {
+                    "type": "object",
+                    "required": ["data"],
+                    "description": "All read endpoints wrap their payload in `data`; list endpoints add `page`.",
+                    "properties": {
+                        "data": { "description": "Object or array depending on the endpoint" },
+                        "page": { "$ref": "#/components/schemas/Page" }
+                    }
+                },
+                "CreatedId": {
+                    "type": "object",
+                    "required": ["data"],
+                    "properties": { "data": {
+                        "type": "object",
+                        "required": ["id"],
+                        "properties": { "id": { "type": "integer" } }
+                    }}
+                }
+            },
+            "securitySchemes": {
+                "oauth2": { "type": "oauth2", "flows": {
+                    "clientCredentials": { "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes.clone() },
+                    "authorizationCode": {
+                        "authorizationUrl": format!("{site}/oauth/authorize"),
+                        "tokenUrl": format!("{site}/api/oauth/token"), "scopes": scopes }
+                }}
+            }
+        },
+        "security": [{ "oauth2": [] }],
+        "paths": {
+            "/boards": { "get": {
+                "tags": ["Read"], "summary": "Board list", "description": "List of public (list level 1) boards.",
+                "security": [{ "oauth2": ["board:read"] }], "responses": r_get
+            }},
+            "/boards/{slug}/posts": {
+                "get": {
+                    "tags": ["Read"], "summary": "Board post list",
+                    "security": [{ "oauth2": ["board:read"] }],
+                    "parameters": [ p("slug","path","string",true,"Board slug"), page.clone(), per_page.clone(), p("q","query","string",false,"Title search query"), p("cat","query","string",false,"Exact category filter (D-114)") ],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Create post", "description": "The author is the token subject (user/service member).",
+                    "security": [{ "oauth2": ["board:write"] }],
+                    "parameters": [ p("slug","path","string",true,"Board slug"), idem.clone() ],
+                    "requestBody": body(json!(["title","content"]), json!({ "title": {"type":"string"}, "content": {"type":"string","description":"HTML (sanitized server-side)"} })),
+                    "responses": r_post
+                }
+            },
+            "/posts/{id}": { "get": {
+                "tags": ["Read"], "summary": "Post detail (+comments)",
+                "security": [{ "oauth2": ["board:read"] }],
+                "parameters": [ p("id","path","integer",true,"Post ID") ], "responses": r_get
+            }},
+            "/posts/{id}/comments": { "post": {
+                "tags": ["Write/order"], "summary": "Create comment",
+                "security": [{ "oauth2": ["board:write"] }],
+                "parameters": [ p("id","path","integer",true,"Post ID"), idem.clone() ],
+                "requestBody": body(json!(["content"]), json!({ "content": {"type":"string"} })),
+                "responses": r_post
+            }},
+            "/wiki/pages": { "get": {
+                "tags": ["Read"], "summary": "Wiki page list/search",
+                "security": [{ "oauth2": ["wiki:read"] }],
+                "parameters": [ p("q","query","string",false,"Title/body search query"), page.clone(), per_page.clone() ], "responses": r_get
+            }},
+            "/wiki/pages/{title}": { "get": {
+                "tags": ["Read"], "summary": "Wiki page",
+                "security": [{ "oauth2": ["wiki:read"] }],
+                "parameters": [ p("title","path","string",true,"Page title") ], "responses": r_get
+            }},
+            "/shop/products": { "get": {
+                "tags": ["Read"], "summary": "Product list",
+                "security": [{ "oauth2": ["shop:read"] }],
+                "parameters": [ p("q","query","string",false,"Product name search"), p("category","query","integer",false,"Category ID"), page.clone(), per_page.clone() ], "responses": r_get
+            }},
+            "/shop/products/{id}": { "get": {
+                "tags": ["Read"], "summary": "Product detail",
+                "description": "Response is { data (product), rating (avg star 1-5 as float, null if none), review_count, reviews[] }. Each review has id, author, rating, content, created_at.",
+                "security": [{ "oauth2": ["shop:read"] }],
+                "parameters": [ p("id","path","integer",true,"Product ID") ], "responses": r_get
+            }},
+            "/shop/orders": { "post": {
+                "tags": ["Write/order"], "summary": "Create order", "description": "Products without options. Stock is deducted in a transaction.",
+                "security": [{ "oauth2": ["shop:order"] }],
+                "parameters": [ idem.clone() ],
+                "requestBody": body(
+                    json!(["items","orderer_name","phone","address"]),
+                    json!({
+                        "items": { "type":"array", "description":"Order items", "items": { "type":"object", "required":["product_id","qty"], "properties": { "product_id": {"type":"integer"}, "qty": {"type":"integer","description":"1 or more"} } } },
+                        "orderer_name": {"type":"string","description":"Recipient"},
+                        "phone": {"type":"string"}, "address": {"type":"string"},
+                        "memo": {"type":"string","description":"Delivery request (optional)"},
+                        "depositor_name": {"type":"string","description":"Depositor name (defaults to recipient)"}
+                    })
+                ),
+                "responses": r_post
+            }},
+            "/shop/orders/{id}": { "get": {
+                "tags": ["Read"], "summary": "Read order (own)",
+                "security": [{ "oauth2": ["shop:order"] }],
+                "parameters": [ p("id","path","integer",true,"Order ID") ], "responses": r_get
+            }},
+            "/search": { "get": {
+                "tags": ["Read"], "summary": "Unified search", "description": "Response is { posts, wiki }.",
+                "security": [{ "oauth2": ["search:read"] }],
+                "parameters": [ p("q","query","string",true,"Search query") ], "responses": r_get
+            }},
+            "/reserve/events": { "get": {
+                "tags": ["Read"], "summary": "List reservation events",
+                "description": "Active events with state (open/upcoming/soldout/closed), remaining/total. (D-112)",
+                "security": [{ "oauth2": ["reserve:read"] }], "responses": r_get
+            }},
+            "/reserve/events/{id}/seats": { "get": {
+                "tags": ["Read"], "summary": "Seat availability",
+                "description": "Seats with confirmed-booking flags. Transient holds are not exposed.",
+                "security": [{ "oauth2": ["reserve:read"] }],
+                "parameters": [ p("id","path","integer",true,"Event (slot) ID") ], "responses": r_get
+            }},
+            "/reserve/events/{id}/days": { "get": {
+                "tags": ["Read"], "summary": "Per-day occupancy (stay events)",
+                "description": "Daily confirmed occupancy for calendar UIs. Range <= 92 days. (D-113)",
+                "security": [{ "oauth2": ["reserve:read"] }],
+                "parameters": [ p("id","path","integer",true,"Event (slot) ID"),
+                                p("from","query","string",false,"Start date (YYYY-MM-DD, default today)"),
+                                p("to","query","string",false,"End date (default from+60d)") ],
+                "responses": r_get
+            }},
+            "/books": { "get": {
+                "tags": ["Read"], "summary": "Published books shelf",
+                "security": [{ "oauth2": ["book:read"] }], "responses": r_get
+            }},
+            "/books/{id}": { "get": {
+                "tags": ["Read"], "summary": "Book cover + node tree (part/chapter/section)",
+                "security": [{ "oauth2": ["book:read"] }],
+                "parameters": [ p("id","path","integer",true,"Book ID") ], "responses": r_get
+            }},
+            "/books/{id}/nodes/{node}": { "get": {
+                "tags": ["Read"], "summary": "Section content",
+                "security": [{ "oauth2": ["book:read"] }],
+                "parameters": [ p("id","path","integer",true,"Book ID"), p("node","path","integer",true,"Node ID") ],
+                "responses": r_get
+            }}
+        }
+    });
+    Json(spec).into_response()
+}

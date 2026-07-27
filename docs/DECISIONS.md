@@ -2956,6 +2956,37 @@
   재기록**하므로(`promotion_allow_demote` 포함), 병렬 러너로 바꾸면 즉시 깨진다.
   이 테스트가 92초인 것도 별개 문제다 — 재평가가 공유 테스트 DB 의 **전 회원**을 순회한다.
 
+## D-160: 갓 파일 분해 — 파일이 아니라 **책임**으로 자른다
+
+- 2026-07-27
+- 사용자 결정(2026-07-27): 아키텍처 부채 캠페인(리팩터링 4차). 2단계.
+- **문제**: 300줄 초과 41개 중 상위 4개가 각각 1,000줄 안팎이었다. 줄 수 자체보다,
+  **한 파일 안에서 규칙이 서로 다른데 그게 안 보이는 것**이 문제였다:
+  - `handlers/mod.rs`(738) — 미들웨어·렌더·페이저·메뉴·i18n·설정·헬스까지 **6개 책임**.
+    하필 파생 사이트가 `handlers::{guard, page_context, render}` 로 임포트하는 지점이라,
+    여기가 뚱뚱하면 "코어가 무엇을 제공하는가" 자체가 안 읽힌다.
+  - `handlers/api/public.rs`(1,279) — `openapi` 하나가 263줄이고 게시판·상점·예약·책이 섞여
+    "이 엔드포인트가 어떤 스코프를 요구하는가"를 보려면 파일 전체를 훑어야 했다.
+  - `handlers/admin/members.rs`(1,033) — 계정·RBAC·등업·감사가 **각기 다른 권한 규칙**을 쓰는데
+    한 파일이라 그 차이가 드러나지 않았다.
+  - `handlers/admin/content.rs`(992) — 공통점이 "관리자가 본다"뿐, 요구 권한이 8종.
+- **결정**: 기능 변화 0으로 책임별 분해. 기존 임포트 경로는 **재수출로 전부 보존**한다
+  (D-081 — 파생 사이트가 쓰는 경로를 깨지 않는다).
+  - `handlers/` → `middleware` / `context` / `render` / `errors` / `pager` / `ops` (mod.rs 738 → 65줄)
+  - `api/public.rs` → `content` / `writes` / `shop` / `openapi` / `reserve` / `books` (+ 공용 페이징만 mod.rs)
+  - `admin/members.rs` → `accounts` / `roles` / `promotion` / `audit_view`
+  - `admin/content.rs` → `pages` / `reports` / `moderation` / `faq` / `inquiry` / `polls` / `promo` / `posts_bulk`
+- **분해가 드러낸 것 2가지** (이게 분해의 값이다):
+  - `actor_may_grant_group`(권한상승 차단선)이 역할 화면과 등업 화면 **양쪽에서 필요**했다.
+    한 파일일 땐 그냥 private 함수였는데, 가르고 나니 "두 화면이 공유하는 보안 판정"임이 드러나
+    `pub(super)` + 이유 주석으로 명시했다. 각자 판정하면 한쪽만 느슨해진다.
+  - `admin/content.rs` 의 구역 주석 `// ----- WAF 관리 (D-040) -----` 아래에 있던 것은
+    **FAQ 관리**였다(WAF 는 `admin/settings.rs`). 주석이 거짓말을 하고 있었다 — 사실로 고쳤다.
+- **수치의 정직한 보고**: "300줄 초과 41개"는 **44개로 늘었다**. 1,000줄짜리 4개를 24개로 갈랐고
+  그중 몇은 여전히 300줄대이기 때문이다. 줄인 것은 **최대 파일 크기와 응집도**이지 파일 개수가 아니다.
+  `book/prompts.rs`(1,144)는 그대로 둔다 — 2차 점검이 "분해 불필요, D-103 모범 사례"로 판정했다.
+- **검증**: 순수 이동이라 로직 변경 0. 전체 714건 통과, clippy 클린.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
