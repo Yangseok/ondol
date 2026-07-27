@@ -3,9 +3,12 @@
 //! sqlx/SeaORM 같은 영속 기술은 여기에만 둔다. 응용/도메인 층은 이 모듈을 모르고,
 //! 합성 시점(핸들러)에 구현체가 주입된다(포트/어댑터).
 
+pub mod booking_repository;
 pub mod comment_repository;
 pub mod member_repository;
+pub mod merge_repository;
 pub mod order_repository;
 pub mod post_repository;
+pub mod promotion_repository;
 pub mod shop_repository;
 pub mod wiki_repository;

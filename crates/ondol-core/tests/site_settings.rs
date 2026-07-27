@@ -2,6 +2,10 @@
 //!
 //! 이 테스트들은 공유 `site_settings`(전역 싱글톤)를 바꾸므로 **바이너리 안에서 직렬화**한다
 //! (GATE 뮤텍스). cargo는 테스트 바이너리를 순차 실행하므로 다른 파일과는 겹치지 않는다.
+//!
+//! ⚠ 설정 폼 POST 는 **체크박스 미포함 필드를 전부 "0" 으로 재기록**한다
+//! (`promotion_allow_demote` 등). 병렬 러너(nextest 등)로 바꾸면 다른 파일의 토글 의존
+//! 테스트가 깨진다 — 그때는 DB advisory lock 이 필요하다.
 
 mod common;
 use common::{location, uniq, TestApp};

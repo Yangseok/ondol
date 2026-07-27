@@ -1030,7 +1030,7 @@ pub async fn reserve_events(
     Query(f): Query<EventsQuery>,
 ) -> ApiResult {
     require_scope(&auth, "reserve:read")?;
-    let cards = crate::application::reserve_booking::list_slots(&state)
+    let cards = state.bookings().list_slots()
         .await
         .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to list events."))?;
     let cards = crate::application::reserve_booking::filter_cards(
@@ -1109,18 +1109,18 @@ pub async fn reserve_days(
     Query(q): Query<DaysQuery>,
 ) -> ApiResult {
     require_scope(&auth, "reserve:read")?;
-    let Some(slot) = crate::application::reserve_booking::slot(&state, id)
+    let Some(slot) = state.bookings().slot(id)
         .await
         .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to load event."))?
     else {
         return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Event not found."));
     };
-    let from = q.from.unwrap_or_else(|| crate::application::reserve_booking::today_in(state.config.timezone()));
+    let from = q.from.unwrap_or_else(|| state.bookings().today());
     let to = q.to.unwrap_or(from + chrono::Duration::days(60));
     if to < from || (to - from).num_days() > 92 {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Range must be within 92 days."));
     }
-    let days = crate::application::reserve_booking::stay_days(&state, slot.id, from, to)
+    let days = state.bookings().stay_days(slot.id, from, to)
         .await
         .map_err(|_| err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Failed to load days."))?;
     Ok(Json(json!({ "data": days, "capacity": slot.capacity, "kind": slot.kind })).into_response())

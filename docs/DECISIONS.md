@@ -2916,6 +2916,46 @@
   작가 지시는 예전대로 승격) + 통합 1(origin 기록·승인 버튼 노출·승인 전이).
   카나리(출처 분기 제거)로 확인했다.
 
+## D-159: 응용 층을 포트 뒤로 — 유스케이스는 DB를 몰라야 테스트가 붙는다
+
+- 2026-07-27
+- 사용자 결정(2026-07-27): **아키텍처 부채 캠페인 지금 진행**(리팩터링 4차). 1단계.
+- **문제**: `application/mod.rs` 주석은 *"도메인 포트에만 의존하고 구체 DB는 모른다"* 고 적혀 있는데,
+  12개 파일 중 3개가 반례였다 — `reserve_booking.rs`(697줄, sqlx 25) / `promote_member.rs`(302줄, sqlx 13)
+  / `merge_member.rs`(233줄, sqlx 12). **1,232줄 = 응용 층의 41.6%.**
+  D-090 은 merge/promote 를 "D-088 명시 예외"로 판정했지만, 그 뒤 D-104 의 `reserve_booking.rs` 가
+  **같은 패턴으로 새로 들어왔다** — 예외가 규범이 되는 중이었다.
+- **비용은 문서 부정합이 아니라 테스트였다**: `AppState` 가 있어야 한 줄도 실행되지 않아,
+  재고 보상·강등 분기·가격 스냅샷 같은 **오케스트레이션 규칙**이 전부 실 PostgreSQL 통합 테스트로만
+  지켜졌다. 느리고, 실패해도 어디가 틀렸는지 좁혀지지 않는다.
+- **결정**: 세 파일을 포트/어댑터로 뒤집는다. 기존 `place_order`/`write_post` 와 **같은 형태**를 쓴다
+  (트레이트는 `application/`, 구현은 `infrastructure/`, 조립은 컴포지션 루트).
+  - `BookingRepository` + `SqlxBookingRepository` — 트랜잭션·advisory lock 은 어댑터로.
+    유스케이스는 "정원을 넘으면 안 된다"만 알고 지키는 수단(잠금)은 모른다.
+  - `PromotionRepository` + `SqlxPromotionRepository` — 설정 조회·포인트 지급도 포트 뒤로.
+    예전에는 `crate::handlers::setting_value`(**표현 층!**)를 불러 응용 → 표현 역전까지 있었다.
+  - `MergeRepository` + `SqlxMergeRepository` — 이관 테이블 목록은 도메인 규칙이 아니라
+    스키마의 사실이라 어댑터에 둔다(새 테이블이 생기면 거기만 본다).
+  - 조립은 `AppState::bookings()`/`promotions()`/`merges()` — **AppState 가 유일한 접합점**이다.
+    핸들러는 `state.bookings().slot(id)` 로 부른다.
+  - `Slot`/`StayDay`/`MyBooking` 에서 `sqlx::FromRow` 를 뗐다(행 매핑은 어댑터의 매핑 전용 타입으로).
+    `Serialize` 는 남긴다 — 템플릿·JSON 응답이 쓰는 표현 계약이고, 스키마와 달리 이 층의 것이다.
+- **덤으로 닫힌 것**: 등업 이력 사유가 한국어 하드코딩이었다(`"자동 등업: {}"`, `'관리자 수동 강등'` —
+  응용 층은 D-093 게이트의 사각지대). `ph.*` 네임스페이스로 옮기고 `humanize` 화이트리스트에 추가,
+  회원 상세 화면이 **보는 시점 언어**로 렌더한다. 관리자가 직접 쓴 메모는 키가 아니라 원문 유지.
+- **검증**: 새 단위 테스트 5건이 **DB·Redis 없이** 돈다 — 카운터 드리프트 보상 / 성공분 미복원 /
+  1인 상한 조기 거절 / 취소 복원이 event·stay 로 갈림 / 등급가 스냅샷.
+  카나리 3종(보상 제거·stay 분기 제거·등급가 무시)으로 전부 실패를 확인했다.
+  `AppError` 에 `Debug` 를 붙였다(테스트가 `unwrap()` 으로 원인을 보게 — 응답 경로는 `IntoResponse` 만 쓴다).
+  전체 스위트 714건 통과.
+- **미해결로 남긴 것**: `promotion::auto_demote_on_reevaluate_when_toggle_on` 이 **간헐 실패**한다
+  (전체 2회 중 1회, 표적 3회 중 1회). 이 변경 이전 HEAD 에서도 재현을 시도했으나 확정하지 못했고,
+  `db`/`pool` 이 같은 풀이라(`lib.rs:472`) 풀 이동 가설도 성립하지 않는다 — **원인 미규명**.
+  추정 후보를 검증 없이 고치는 대신(advisory lock 을 넣었다가 되돌렸다) 사실만 남긴다.
+  확인된 인접 위험 하나는 기록해 뒀다: 관리자 설정 폼 POST 가 **체크박스 미포함 필드를 전부 "0" 으로
+  재기록**하므로(`promotion_allow_demote` 포함), 병렬 러너로 바꾸면 즉시 깨진다.
+  이 테스트가 92초인 것도 별개 문제다 — 재평가가 공유 테스트 DB 의 **전 회원**을 순회한다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

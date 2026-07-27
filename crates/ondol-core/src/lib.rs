@@ -111,6 +111,54 @@ pub struct AppState {
     pub setup_pending: Arc<std::sync::atomic::AtomicBool>,
 }
 
+impl AppState {
+    /// 계정 병합 유스케이스 조립 (D-159).
+    pub fn merges(
+        &self,
+    ) -> application::merge_member::MergeService<
+        infrastructure::merge_repository::SqlxMergeRepository,
+    > {
+        application::merge_member::MergeService::new(
+            infrastructure::merge_repository::SqlxMergeRepository::new(self.pool.clone()),
+        )
+    }
+
+    /// 자동 등업 유스케이스 조립 (D-159) — sqlx 풀과 SeaORM 커넥션을 어댑터에 넘긴다.
+    pub fn promotions(
+        &self,
+    ) -> application::promote_member::PromotionService<
+        infrastructure::promotion_repository::SqlxPromotionRepository,
+    > {
+        application::promote_member::PromotionService::new(
+            infrastructure::promotion_repository::SqlxPromotionRepository::new(
+                self.pool.clone(),
+                self.db.clone(),
+            ),
+        )
+    }
+
+    /// 예약·예매 유스케이스 조립 (D-159) — 컴포지션 루트가 sqlx 어댑터를 주입한다.
+    ///
+    /// 핸들러가 `state.bookings().slot(id)` 처럼 부른다. 유스케이스는 `AppState`도 sqlx도
+    /// 모르고, 여기가 그 둘을 잇는 **유일한 지점**이다. 어댑터 생성 비용은 풀 핸들 clone
+    /// (Arc) 하나라 요청마다 만들어도 무해하다 — 상점(`SqlxShopRepository`)과 같은 방식.
+    pub fn bookings(
+        &self,
+    ) -> application::reserve_booking::BookingService<
+        infrastructure::booking_repository::SqlxBookingRepository,
+    > {
+        application::reserve_booking::BookingService::new(
+            infrastructure::booking_repository::SqlxBookingRepository::new(self.pool.clone()),
+            self.reserve.clone(),
+            application::reserve_booking::BookingPolicy {
+                hold_ttl_secs: self.config.reserve_hold_ttl_secs,
+                max_holds_per_user: self.config.reserve_max_holds_per_user,
+                timezone: self.config.timezone(),
+            },
+        )
+    }
+}
+
 /// 공유 아웃바운드 HTTP 클라이언트의 기본 응답 타임아웃 (D-138).
 /// 요청별 `.timeout()`이 있으면 그쪽이 우선한다(AI 300초 등) — 이 값은 **바닥(floor)**이라,
 /// 개별 지정을 빠뜨린 호출이 무한 대기하는 것을 막는다.

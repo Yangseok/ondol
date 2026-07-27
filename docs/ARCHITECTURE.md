@@ -103,8 +103,11 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/profile/blog/wiki/waf/geo
                    (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040).
                    geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
-  application/     유스케이스 — place_order.rs: ShopRepository 포트 + PlaceOrderService
-  infrastructure/  어댑터 — shop_repository.rs: SqlxShopRepository(포트 구현, 주문 트랜잭션)
+  application/     유스케이스 — 리포지토리 **포트(트레이트) + 서비스**. sqlx·AppState 무의존 (D-159 전수 적용)
+                   place_order(ShopRepository) / reserve_booking(BookingRepository) /
+                   promote_member(PromotionRepository) / merge_member(MergeRepository) 등 13벌
+  infrastructure/  어댑터 — 포트별 Sqlx*Repository. 트랜잭션·advisory lock·행 매핑이 여기 산다.
+                   조립은 `AppState::bookings()/promotions()/merges()` 등 컴포지션 루트 한 곳
   points.rs        포인트 적립/차감 단일 경로 (D-012) — give(잔액+원장을 한 트랜잭션) /
                    spend(잔액 충분할 때만 차감, 검사·차감을 한 UPDATE 로 — TOCTOU 차단). D-152
                    회수액은 지급 시점 스냅샷 기준(posts/comments.points_earned)
@@ -299,6 +302,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 글 본문 저장 전 반드시 `post::sanitize_html()` 통과, 출력은 `| safe`
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
 - **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
+- **`application/`에 sqlx·`AppState`를 쓰지 않는다 (D-159)**: 유스케이스가 DB를 알면 테스트에 실 PostgreSQL이 필요해지고, 오케스트레이션 규칙(보상·분기·스냅샷)이 통합 테스트로만 지켜진다. 새 유스케이스는 포트 트레이트를 먼저 정의하고 `infrastructure/`에 어댑터를 두며, 조립은 `AppState`의 접근자 메서드 한 곳에서 한다
 - 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지
 - 업로드 파일 I/O는 반드시 주입된 `state.files`(save/read/delete/copy, PSA D-082) 사용 — `tokio::fs` + `config.upload_dir` 직접 조작 금지 (경로는 DB `stored_name`과 같은 상대 경로). 테마/스킨 설치 등 업로드가 아닌 서버 파일은 예외
 - 아웃바운드 HTTP는 반드시 공유 `state.http` 사용 — 호출 지점에서 `reqwest::Client` 새로 만들지 말 것(커넥션 재사용, D-090). 타임아웃은 요청별 `.timeout()`. 공유 클라이언트는 리다이렉트 추종 금지가 기본(SSRF 방어) — 추종이 꼭 필요한 새 용도만 별도 클라이언트

@@ -135,7 +135,13 @@ pub fn lang_from_headers(headers: &axum::http::HeaderMap, default: &str) -> Stri
 pub fn humanize(lang: &str, raw: &str) -> String {
     let mut parts = raw.split('\u{1f}');
     let key = parts.next().unwrap_or("");
-    if !(key.starts_with("pt.") || key.starts_with("nt.") || key.starts_with("st.")) {
+    // 저장된 표시 문구의 접두사 화이트리스트 — 관리자가 자유 입력한 사유(등업 메모 등)가
+    // 우연히 카탈로그 키와 겹쳐 번역되는 일이 없도록 좁게 유지한다.
+    if !(key.starts_with("pt.")
+        || key.starts_with("nt.")
+        || key.starts_with("st.")
+        || key.starts_with("ph."))
+    {
         return raw.to_string();
     }
     let mut s = translate(lang, key);

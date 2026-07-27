@@ -331,7 +331,7 @@ pub(crate) async fn complete_login(state: &AppState, session: &Session, user_id:
     session.cycle_id().await?;
     session.insert("user_id", user_id).await?;
     // 자동 등업 평가 — 가입 경과일 같은 시간 조건을 로그인 시 따라잡는다. best-effort.
-    if let Err(e) = crate::application::promote_member::evaluate(state, user_id).await {
+    if let Err(e) = state.promotions().evaluate(user_id).await {
         tracing::warn!("[promotion] 평가 실패(user {}): {}", user_id, e.message);
     }
     Ok(())
@@ -433,7 +433,7 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     let cu = current_user_view(&me);
     // 다음 등급까지 진행 현황 (D-058)
     let ui = super::ui_lang(state, session).await;
-    let promo_progress = crate::application::promote_member::member_progress(state, me.id, &ui).await?;
+    let promo_progress = state.promotions().member_progress(me.id, &ui).await?;
     // 소셜 로그인 연결 현황 (D-087 #3): 연결 목록 + 아직 연결 안 한 활성 제공자
     #[derive(serde::Serialize, sqlx::FromRow)]
     struct IdentityRow {

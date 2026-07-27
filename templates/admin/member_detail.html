@@ -79,7 +79,9 @@
       <tbody>
         {% for h in promo_history %}
         <tr>
-          <td>{{ h.note }} <span class="date">({{ h.group_name }})</span></td>
+          {# 이력 사유는 저장 시점이 아니라 **보는 시점** 언어로 (D-093/D-159).
+             관리자가 직접 입력한 메모는 키가 아니므로 humanize 가 원문 그대로 돌려준다. #}
+          <td>{{ humanize(raw=h.note, lang=lang) }} <span class="date">({{ h.group_name }})</span></td>
           <td>{% if h.kind == "auto" %}{{ t(key="adm.kind_auto", lang=lang) }}{% elif h.kind == "manual" %}{{ t(key="adm.kind_manual", lang=lang) }}{% else %}{{ t(key="adm.kind_demote", lang=lang) }}{% endif %}</td>
           <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>

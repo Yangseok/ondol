@@ -37,7 +37,7 @@ pub async fn list(
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
     let guests = f.guests.unwrap_or(1).max(1);
-    let cards = app::filter_cards(app::list_slots(&state).await?, &f.q, f.date, guests);
+    let cards = app::filter_cards(state.bookings().list_slots().await?, &f.q, f.date, guests);
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("slots", &cards);
     ctx.insert("f_q", &f.q);
@@ -68,7 +68,7 @@ pub async fn enter(
     Path(id): Path<i64>,
     axum::extract::Query(q): axum::extract::Query<EnterQuery>,
 ) -> Result<Response> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Redirect::to("/reserve").into_response());
     };
     if slot.status(chrono::Utc::now()) != crate::domain::reservation::SaleStatus::Open {
@@ -81,18 +81,18 @@ pub async fn enter(
         let lang = ui_lang(&state, &session).await;
         ctx.insert("err_msg", &translate(&lang, err));
     }
-    if app::gate(&state, &slot, user.id).await? == app::Gate::Wait {
-        let pos = app::queue_status(&state, &slot, user.id).await?;
+    if state.bookings().gate(&slot, user.id).await? == app::Gate::Wait {
+        let pos = state.bookings().queue_status(&slot, user.id).await?;
         ctx.insert("pos", &pos);
         ctx.insert("admit_per_sec", &state.config.reserve_admit_per_sec);
         return Ok(render(&state, "reserve/wait.html", &ctx)?.into_response());
     }
     if slot.is_stay() {
         // 기간형(숙박, D-113): 체크인/체크아웃 선택 + 이달 점유 달력
-        let today = app::today_in(state.config.timezone());
+        let today = state.bookings().today();
         let until = today + chrono::Duration::days(60);
-        let days = app::stay_days(&state, slot.id, today, until).await?;
-        let (rooms_today, total) = app::availability(&state, &slot).await?;
+        let days = state.bookings().stay_days(slot.id, today, until).await?;
+        let (rooms_today, total) = state.bookings().availability(&slot).await?;
         ctx.insert("days", &days);
         ctx.insert("today", &today);
         ctx.insert("prefill_in", &q.check_in.unwrap_or(today));
@@ -103,15 +103,15 @@ pub async fn enter(
         return Ok(render(&state, "reserve/stay.html", &ctx)?.into_response());
     }
     if slot.is_seated() {
-        let seats = app::seat_map(&state, &slot, user.id).await?;
+        let seats = state.bookings().seat_map(&slot, user.id).await?;
         ctx.insert("seats", &seats);
         // 등급별 가격 (D-118) — 좌석맵 범례·선택 합계 표시용 (없으면 빈 맵 = 단일가)
-        ctx.insert("grades", &app::grade_prices(&state, slot.id).await?);
+        ctx.insert("grades", &state.bookings().grade_prices(slot.id).await?);
         ctx.insert("hold_ttl", &state.config.reserve_hold_ttl_secs);
         ctx.insert("max_holds", &state.config.reserve_max_holds_per_user);
         Ok(render(&state, "reserve/seats.html", &ctx)?.into_response())
     } else {
-        let (remaining, total) = app::availability(&state, &slot).await?;
+        let (remaining, total) = state.bookings().availability(&slot).await?;
         // 카운터가 시드돼 있으면(다른 인스턴스 판매 반영) 그 값을 우선
         let remaining = state.reserve.remaining(slot.id).await?.unwrap_or(remaining);
         ctx.insert("remaining", &remaining);
@@ -135,10 +135,10 @@ pub async fn queue_status(
     guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Redirect::to("/reserve").into_response());
     };
-    let body = match app::queue_status(&state, &slot, user.id).await? {
+    let body = match state.bookings().queue_status(&slot, user.id).await? {
         None => QueueStatus { admitted: true, ahead: 0, total: 0, eta_secs: Some(0) },
         Some(p) => QueueStatus {
             admitted: false,
@@ -156,10 +156,10 @@ pub async fn seats_json(
     guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Json(Vec::<(String, String)>::new()).into_response());
     };
-    let seats = app::seat_map(&state, &slot, user.id).await?;
+    let seats = state.bookings().seat_map(&slot, user.id).await?;
     Ok(Json(seats).into_response())
 }
 
@@ -197,11 +197,11 @@ pub async fn hold(
     Path(id): Path<i64>,
     axum::Form(form): axum::Form<SeatForm>,
 ) -> Result<Response> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Json(ActionReply { ok: false, message: None }).into_response());
     };
     let lang = ui_lang(&state, &session).await;
-    let reply = match app::try_hold(&state, &slot, form.seat.trim(), user.id).await? {
+    let reply = match state.bookings().try_hold(&slot, form.seat.trim(), user.id).await? {
         Ok(()) => ActionReply { ok: true, message: None },
         Err(e) => ActionReply { ok: false, message: Some(translate(&lang, hold_error_key(&e))) },
     };
@@ -215,7 +215,7 @@ pub async fn release(
     Path(id): Path<i64>,
     axum::Form(form): axum::Form<SeatForm>,
 ) -> Result<Response> {
-    let ok = app::release(&state, id, form.seat.trim(), user.id).await?;
+    let ok = state.bookings().release(id, form.seat.trim(), user.id).await?;
     Ok(Json(ActionReply { ok, message: None }).into_response())
 }
 
@@ -235,10 +235,10 @@ pub async fn checkout(
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<CheckoutForm>,
 ) -> Result<Redirect> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Redirect::to("/reserve"));
     };
-    match app::confirm_seats(&state, &slot, &form.seats, user.id).await? {
+    match state.bookings().confirm_seats(&slot, &form.seats, user.id).await? {
         Ok(nos) => Ok(Redirect::to(&format!("/reserve/my?done={}", nos.len()))),
         Err(e) => {
             let key = match e {
@@ -266,10 +266,10 @@ pub async fn book_qty(
     Path(id): Path<i64>,
     axum::Form(form): axum::Form<QtyForm>,
 ) -> Result<Redirect> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Redirect::to("/reserve"));
     };
-    match app::book_qty(&state, &slot, form.qty, user.id).await? {
+    match state.bookings().book_qty(&slot, form.qty, user.id).await? {
         Ok(_no) => Ok(Redirect::to("/reserve/my?done=1")),
         Err(e) => {
             let key = match e {
@@ -298,10 +298,10 @@ pub async fn book_stay(
     Path(id): Path<i64>,
     axum::Form(form): axum::Form<StayForm>,
 ) -> Result<Redirect> {
-    let Some(slot) = app::slot(&state, id).await? else {
+    let Some(slot) = state.bookings().slot(id).await? else {
         return Ok(Redirect::to("/reserve"));
     };
-    match app::book_stay(&state, &slot, form.check_in, form.check_out, user.id).await? {
+    match state.bookings().book_stay(&slot, form.check_in, form.check_out, user.id).await? {
         Ok(_no) => Ok(Redirect::to("/reserve/my?done=1")),
         Err(e) => {
             let key = match e {
@@ -328,7 +328,7 @@ pub async fn my_bookings(
     guard::Member(user): guard::Member,
     axum::extract::Query(q): axum::extract::Query<MyQuery>,
 ) -> Result<Response> {
-    let rows = app::my_bookings(&state, user.id).await?;
+    let rows = state.bookings().my_bookings(user.id).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("bookings", &rows);
     ctx.insert("done", &q.done);
@@ -341,7 +341,7 @@ pub async fn cancel(
     guard::Member(user): guard::Member,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    app::cancel(&state, id, user.id).await?;
+    state.bookings().cancel(id, user.id).await?;
     Ok(Redirect::to("/reserve/my"))
 }
 
@@ -362,14 +362,10 @@ pub async fn admin_page(
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Reservations>,
 ) -> Result<Response> {
-    let slots: Vec<app::Slot> = sqlx::query_as(
-        "SELECT * FROM reservation_slots ORDER BY open_at DESC, id DESC LIMIT 200",
-    )
-    .fetch_all(&state.pool)
-    .await?;
+    let slots = state.bookings().all_slots(200).await?;
     let mut rows = Vec::with_capacity(slots.len());
     for s in slots {
-        let (remaining, total) = app::availability(&state, &s).await?;
+        let (remaining, total) = state.bookings().availability(&s).await?;
         let queue_len = if s.queue_enabled { state.reserve.queue_len(s.id).await? } else { 0 };
         rows.push(AdminSlotRow { slot: s, remaining, total, queue_len });
     }

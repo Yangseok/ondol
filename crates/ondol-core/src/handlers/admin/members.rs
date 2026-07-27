@@ -202,7 +202,7 @@ pub async fn member_detail(
 
     // 등업 진행 현황 + 이력 (D-058)
     let ui = crate::handlers::ui_lang(&state, &session).await;
-    let progress = crate::application::promote_member::member_progress(&state, id, &ui).await?;
+    let progress = state.promotions().member_progress(id, &ui).await?;
     #[derive(Serialize, sqlx::FromRow)]
     struct PromoHist {
         kind: String,
@@ -837,7 +837,7 @@ pub async fn promotion_reevaluate(
         .fetch_all(&state.pool)
         .await?;
     for uid in ids {
-        if let Err(e) = crate::application::promote_member::evaluate(&state, uid).await {
+        if let Err(e) = state.promotions().evaluate(uid).await {
             tracing::warn!("[promotion] 재평가 실패(user {}): {}", uid, e.message);
         }
     }
@@ -899,8 +899,8 @@ pub async fn member_merge(
     let Some((target_id,)) = target else {
         return Ok(back("merge_target"));
     };
-    use crate::application::merge_member::{merge, MergeError};
-    match merge(&state, id, target_id).await? {
+    use crate::application::merge_member::MergeError;
+    match state.merges().merge(id, target_id).await? {
         Ok(summary) => {
             tracing::info!(
                 "[merge] {}(#{id}) → #{target_id}: 글 {} 댓글 {} 포인트 {} (by {})",
@@ -944,7 +944,7 @@ pub async fn member_demote(
         return Ok(Redirect::to(&format!("/admin/members/{id}")));
     }
     // 시스템 그룹이라도 회원에서 제거는 허용(그룹 자체 삭제와 다름) — 기록 규칙은 유스케이스에
-    crate::application::promote_member::revoke_manual(&state, id, form.group_id).await?;
+    state.promotions().revoke_manual(id, form.group_id).await?;
     Ok(Redirect::to(&format!("/admin/members/{id}")))
 }
 
@@ -954,7 +954,7 @@ async fn grant_group(state: &AppState, actor: &CurrentUser, user_id: i64, group_
     if !actor_may_grant_group(state, actor, group_id).await? {
         return Ok(());
     }
-    crate::application::promote_member::grant_manual(state, user_id, group_id, note).await?;
+    state.promotions().grant_manual(user_id, group_id, note).await?;
     Ok(())
 }
 

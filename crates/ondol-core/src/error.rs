@@ -9,6 +9,9 @@
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
+/// `Debug`는 **테스트가 `unwrap()`으로 실패 원인을 볼 수 있게** 붙인다 (D-159).
+/// 응답 경로는 [`IntoResponse`]만 쓰므로 이 표현이 사용자에게 나가는 일은 없다.
+#[derive(Debug)]
 pub struct AppError {
     pub status: StatusCode,
     /// 사용자에게 보여줄 안전한 메시지 (내부 오류 상세는 노출하지 않는다)

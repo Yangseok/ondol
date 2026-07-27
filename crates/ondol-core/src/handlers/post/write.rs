@@ -321,7 +321,7 @@ pub async fn write(
     .await;
     // 자동 등업 평가 (D-058) — 회원 글 작성으로 포인트/글수가 올랐으니 점검. best-effort.
     if let Some(u) = &user {
-        if let Err(e) = crate::application::promote_member::evaluate(&state, u.id).await {
+        if let Err(e) = state.promotions().evaluate(u.id).await {
             tracing::warn!("[promotion] 평가 실패(user {}): {}", u.id, e.message);
         }
     }
