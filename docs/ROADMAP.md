@@ -419,11 +419,13 @@ D-169)라 **인스턴스를 늘려도 그대로 돈다**. 상태를 DB로 민 �
 
 > 착수 시 각 항목의 선택(구현체·전파 방식)은 `DECISIONS.md`에 D-번호로 기록한다.
 
-**A. 오브젝트 스토리지 `FileStore` 구현 — 1순위**
-- [ ] `S3FileStore`(S3 호환) 추가 — `reserve`/`realtime`과 같은 `from_config` 패턴, 미설정 시 로컬
-- **왜 1순위인가**: `FileStore` 트레이트(D-082)는 있는데 **구현이 `LocalFileStore` 하나뿐**(`storage.rs`)이라
-  지금은 EFS/Filestore 같은 **NFS 마운트를 강제**한다. 파일시스템 마운트가 까다로운 런타임
-  (Cloud Run 등)은 사실상 배포 선택지에서 빠진다 — 트레이트가 이미 있으니 구현 하나를 더하는 일이다
+**A. 오브젝트 스토리지 `FileStore` 구현 — ✅ 완료 (D-173)**
+- [x] `ObjectFileStore`(`object_store`, feature `objectstore`) — S3 및 S3 호환(R2·MinIO·Wasabi·Ceph).
+      `storage::from_config`가 `STORAGE_BACKEND`로 고르고, feature 없이 `s3`면 **기동 실패**
+- [x] **서빙까지 전환** — `/uploads`가 로컬 디스크 전용이었다. 공개 base URL이 있으면 302,
+      없으면 앱이 읽어 스트리밍. `Content-Disposition`(D-142)·삭제 플레이스홀더(D-069) 유지
+- [x] `media::content_type_for` — 원격 경로에서는 `ServeDir`가 없으므로 우리가 정한다
+- [ ] 실제 S3·MinIO 대상 수동 확인 (자격증명 필요 — 자동 테스트로 닫히지 않는 구간)
 
 **B. 설정 변경 전파 — 인스턴스마다 화면이 다른 문제**
 - [ ] `RealtimeBus`에 `settings_changed` 채널을 더해 전 인스턴스가 함께 리로드

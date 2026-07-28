@@ -131,6 +131,59 @@ pub fn is_dangerous_upload_ext(filename: &str) -> bool {
     )
 }
 
+/// 파일 이름의 확장자로 `Content-Type` 을 고른다 (D-173).
+///
+/// 로컬 서빙은 `ServeDir` 가 이 일을 해 주지만, 원격 저장소를 앱이 읽어 내보낼 때는 우리가
+/// 정해야 한다 — 안 정하면 브라우저가 내용을 스니핑하고, 그러면 `X-Content-Type-Options: nosniff`
+/// 를 켜 둔 배포에서 이미지가 아예 표시되지 않는다.
+///
+/// **모르는 확장자는 `application/octet-stream`** 이다. 추측해서 `text/html` 을 돌려주는 순간
+/// Stored XSS 방어(D-142)가 뚫린다 — 모를 때는 "실행되지 않는 무엇"이 정답이다.
+pub fn content_type_for(filename: &str) -> &'static str {
+    let ext = filename.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "ogg" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "m4a" => "audio/mp4",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod content_type_tests {
+    use super::content_type_for;
+
+    #[test]
+    fn maps_known_media_and_is_case_insensitive() {
+        assert_eq!(content_type_for("a/b/photo.PNG"), "image/png");
+        assert_eq!(content_type_for("clip.mp4"), "video/mp4");
+        assert_eq!(content_type_for("doc.pdf"), "application/pdf");
+    }
+
+    #[test]
+    fn unknown_and_executable_extensions_are_never_renderable() {
+        // 모르는 것 · 확장자 없는 것 · 실행 위험이 있는 것 모두 브라우저가 렌더하지 않아야 한다.
+        for name in ["blob.xyz", "noext", "payload.html", "x.svg", "s.js"] {
+            assert_eq!(content_type_for(name), "application/octet-stream", "{name}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod dangerous_ext_tests {
     use super::is_dangerous_upload_ext;

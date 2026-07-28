@@ -281,7 +281,10 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 
 > 실배포 절차(빌드·`.env`·systemd·nginx 정적 오프로드·백업·용량 튜닝)는 [DEPLOY.md](DEPLOY.md) 참고.
 
-- **세션**: PostgreSQL 공유(D-017) → sticky session 불필요. **업로드**: NFS 마운트(`UPLOAD_DIR` 지정)
+- **세션**: PostgreSQL 공유(D-017) → sticky session 불필요
+- **업로드**: `storage::from_config`가 `STORAGE_BACKEND`로 고른다 (D-173) — `local`(디스크) 또는
+  `s3`(S3 호환 오브젝트 스토리지, feature `objectstore`). 원격이면 `/uploads`도 함께 옮겨가
+  공개 base URL이 있으면 302, 없으면 앱이 읽어 스트리밍한다. NFS 마운트도 여전히 가능
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
 - **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard·waf_guard에 적용
 - **WAF (D-040)**: `waf_guard` 최외곽 미들웨어 — 허니팟 경로·악성 UA·IP 레이트리밋(인메모리, 단일 서버 전제)으로 봇/스캐너 차단, fail-open. 외부 WAF가 있으면 `TRUSTED_PROXIES`로 협력(모델 A)

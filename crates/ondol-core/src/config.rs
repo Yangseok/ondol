@@ -22,8 +22,23 @@ pub struct Config {
     pub bind_addr: String,
     /// 요청 본문 최대 크기(MB) — 글 본문 + 첨부파일 **총 용량**의 상한(.env MAX_UPLOAD_MB).
     pub max_upload_mb: usize,
-    /// 첨부파일 저장 디렉터리
+    /// 첨부파일 저장 디렉터리 (`storage_backend`가 `local`일 때의 루트)
     pub upload_dir: String,
+    /// 업로드 저장 백엔드 (D-173) — `local`(기본) 또는 `s3`(S3 호환 오브젝트 스토리지).
+    /// `s3`인데 feature `objectstore` 없이 빌드됐으면 **기동 실패**한다(조용한 강등 금지).
+    pub storage_backend: String,
+    /// S3 호환 저장소 설정 — `storage_backend=s3`일 때만 쓰인다.
+    /// `s3_endpoint`는 AWS가 아닌 호환 스토리지(MinIO·R2·Wasabi)를 가리킬 때만 채운다.
+    pub s3_bucket: String,
+    pub s3_region: String,
+    pub s3_endpoint: String,
+    pub s3_access_key_id: String,
+    pub s3_secret_access_key: String,
+    /// 버킷 안의 접두사 — 로컬의 `upload_dir`에 대응한다(기본 `uploads`).
+    pub s3_prefix: String,
+    /// 업로드의 공개 주소(CDN·공개 버킷). 설정하면 `/uploads`가 여기로 **리다이렉트**하고,
+    /// 비우면 앱이 읽어 스트리밍한다(비공개 버킷의 기본 동작).
+    pub upload_public_base_url: String,
     /// 외부에서 접근하는 사이트 주소 (비밀번호 재설정 메일 링크 등에 사용)
     pub site_url: String,
     /// 신뢰하는 프록시(LB) 목록 — 단일 IP("10.0.0.1") 또는 CIDR("10.0.0.0/24") 혼용 가능.
@@ -109,6 +124,16 @@ impl Config {
             bind_addr: env_or("BIND_ADDR", "127.0.0.1:3000"),
             max_upload_mb: env_or("MAX_UPLOAD_MB", "20").parse().unwrap_or(20),
             upload_dir: env_or("UPLOAD_DIR", "uploads"),
+            storage_backend: env_or("STORAGE_BACKEND", "local").trim().to_lowercase(),
+            s3_bucket: env_or("S3_BUCKET", ""),
+            s3_region: env_or("S3_REGION", "us-east-1"),
+            s3_endpoint: env_or("S3_ENDPOINT", ""),
+            s3_access_key_id: env_or("S3_ACCESS_KEY_ID", ""),
+            s3_secret_access_key: env_or("S3_SECRET_ACCESS_KEY", ""),
+            s3_prefix: env_or("S3_PREFIX", "uploads"),
+            upload_public_base_url: env_or("UPLOAD_PUBLIC_BASE_URL", "")
+                .trim_end_matches('/')
+                .to_string(),
             site_url: env_or("SITE_URL", "http://127.0.0.1:3000"),
             trusted_proxies: env_or("TRUSTED_PROXIES", "")
                 .split(',')

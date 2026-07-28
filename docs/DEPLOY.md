@@ -157,7 +157,14 @@ add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" alway
 단일 서버로 충분하면 불필요. 더 키울 때:
 
 - **세션**: 이미 PostgreSQL 공유(D-017) → sticky session 불필요, nginx `upstream` 라운드로빈 가능.
-- **업로드**: 인스턴스들이 **NFS 등 공유 스토리지**의 같은 `UPLOAD_DIR`를 마운트.
+- **업로드**: **오브젝트 스토리지 권장**(D-173) — `STORAGE_BACKEND=s3` + `S3_*`,
+  빌드는 `--features ondol-core/objectstore`. AWS S3·Cloudflare R2·MinIO·Wasabi·Ceph 등
+  S3 호환이면 `S3_ENDPOINT`만 바꿔 갈아탄다(특정 클라우드에 묶이지 않는다).
+  CDN·공개 버킷이면 `UPLOAD_PUBLIC_BASE_URL`을 채워 `/uploads`가 302로 넘기게 한다 —
+  비우면 앱이 읽어 스트리밍한다(비공개 버킷의 기본 동작).
+  대안으로 인스턴스들이 **NFS 등 공유 스토리지**의 같은 `UPLOAD_DIR`를 마운트해도 된다.
+  > `STORAGE_BACKEND=s3`인데 feature 없이 빌드했으면 **기동이 실패한다**. 조용히 로컬로
+  > 강등되면 다중 인스턴스에서 방금 올린 파일이 다음 요청에 사라지고, 발견이 늦을수록 많이 잃는다.
 - **백그라운드 작업 중복 방지**: 유지보수·메일 큐 워커는 **advisory lock**으로 1개 인스턴스만 실행(`db::init`=727001, 유지보수=727002). 코드가 이미 처리.
 - **클라 IP**: 각 인스턴스 `.env`에 LB IP를 `TRUSTED_PROXIES`로.
 - **주의**: 레이트리밋·로그인 잠금은 인메모리(인스턴스별 독립) — 단일 서버 전제. 다중 시 보수적으로 동작(보안상 무방), 정밀 공유가 필요하면 공유 저장소로 교체.

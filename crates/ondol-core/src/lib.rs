@@ -622,7 +622,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         tera,
         config: config.clone(),
         mailer,
-        files: Arc::new(storage::LocalFileStore::new(&config.upload_dir)),
+        files: storage::from_config(&config)?,
         waf_rate: Arc::new(security::RateLimiter::new()),
         rules_cache: Arc::new(security::RuleCache::new()),
         login_throttle: Arc::new(security::LoginThrottle::new()),
@@ -925,13 +925,10 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
         // 업로드 시 실행 가능 확장자를 거부하지만(`media::is_dangerous_upload_ext`), 그 목록을
         // 우회하는 유형이 나와도 **브라우저가 문서로 렌더하지 않도록** 다운로드로 강제한다.
         // 인라인 표시가 필요한 이미지/동영상만 예외로 둔다(본문 삽입·썸네일이 깨지면 안 된다).
-        .nest_service(
-            "/uploads",
-            axum::routing::any_service(
-                ServeDir::new(&state.config.upload_dir).fallback(any(uploads_placeholder)),
-            )
-            .layer(axum::middleware::from_fn(uploads_disposition)),
-        )
+        // 원격 저장소(D-173)면 로컬 디스크에 파일이 없다 — ServeDir 대신 리다이렉트/스트리밍으로 간다.
+        // 요청마다 분기하지 않고 **조립 시 한 번** 정하는 이유: 저장 백엔드는 배포의 모양이지
+        // 요청의 성질이 아니다.
+        .merge(uploads_router(&state))
         // 테마/스킨 패키지 자산 (D-066): **`/<id>/assets/**` 만** 공개한다 (D-144).
         // 예전에는 패키지 루트를 통째로 서빙해 `theme.toml`·`templates/`·`src/`·(개발용) `node_modules/`
         // 까지 받아갈 수 있었다. 내부 구조와 빌드 설정이 드러날 이유가 없다.
@@ -997,6 +994,54 @@ async fn assets_only(
         return (axum::http::StatusCode::NOT_FOUND, "Not found").into_response();
     }
     next.run(request).await
+}
+
+/// `/uploads` 서빙 라우터 — 저장 백엔드에 따라 두 모양 중 하나다 (D-173).
+///
+/// - **로컬**: `ServeDir` 가 디스크에서 직접 서빙(기존 동작 그대로).
+/// - **원격**: 공개 base URL 이 설정돼 있으면 그 주소로 302, 아니면 앱이 읽어 스트리밍한다.
+///
+/// 어느 쪽이든 `uploads_disposition`(D-142)과 없는 파일의 플레이스홀더(D-069)는 같이 간다 —
+/// 저장소를 바꿨다고 XSS 방어나 '삭제된 이미지' 안내가 사라지면 안 된다.
+fn uploads_router(state: &AppState) -> Router<AppState> {
+    let remote = !matches!(state.config.storage_backend.as_str(), "local" | "");
+    let router = if remote {
+        Router::new().route("/uploads/{*rel}", any(uploads_remote))
+    } else {
+        Router::new().nest_service(
+            "/uploads",
+            axum::routing::any_service(
+                ServeDir::new(&state.config.upload_dir).fallback(any(uploads_placeholder)),
+            ),
+        )
+    };
+    router.layer(axum::middleware::from_fn(uploads_disposition))
+}
+
+/// 원격 저장소의 업로드 파일 서빙 (D-173).
+///
+/// 공개 주소가 있으면 리다이렉트해 **앱 대역폭을 아끼고**, 없으면(비공개 버킷) 앱이 읽어 내보낸다 —
+/// 느릴 뿐 틀리지 않는 기본값이다. 프리사인 URL 을 만들지 않는 이유: `/uploads` 는 원래 인증 없는
+/// 공개 정적 경로라 서명이 보태는 보호가 없고, 만료 관리라는 운영 부담만 는다.
+async fn uploads_remote(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    axum::extract::Path(rel): axum::extract::Path<String>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Some(url) = state.files.public_url(&rel) {
+        return axum::response::Redirect::temporary(&url).into_response();
+    }
+    match state.files.read(&rel).await {
+        Ok(bytes) => (
+            [(axum::http::header::CONTENT_TYPE, media::content_type_for(&rel))],
+            bytes,
+        )
+            .into_response(),
+        // 없는 파일은 로컬과 **같은 안내**로 떨어진다(삭제된 이미지 플레이스홀더 / 그 외 404).
+        Err(_) => uploads_placeholder(uri, headers).await,
+    }
 }
 
 /// 업로드 응답에 `Content-Disposition` 을 부여한다 (D-142).

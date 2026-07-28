@@ -16,6 +16,10 @@ description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 �
 # 코어(회원·게시판·댓글·페이지·메뉴·알림·검색·설문·팝업·FAQ·문의·메일·권한)는 항상 있다.
 default = ["redis", "shop", "studio", "reserve", "wiki", "chat"]
 redis = ["dep:redis", "dep:futures-util"]
+# 오브젝트 스토리지 업로드 저장소 (D-173) — S3 및 S3 호환(R2·MinIO·Wasabi·GCS interop).
+# **기본값에 없다**: 단일 서버 배포는 로컬 디스크로 충분하고, 게시판만 쓰는 파생 사이트가
+# 클라우드 SDK 를 떠안을 이유가 없다(D-163). 다중 인스턴스 배포에서 켠다.
+objectstore = ["dep:object_store"]
 
 # 상점 + 결제 (D-032/D-033/D-117) — 상품·장바구니·주문·후기·PG
 shop = []
@@ -82,6 +86,11 @@ redis = { version = "0.27", optional = true, default-features = false, features 
 # Redis pub/sub 구독 스트림(D-169)에만 쓴다. redis 크레이트가 이미 끌어오는 것과 같은 버전이라
 # 의존 그래프가 늘지 않는다(cargo-deny 중복 검사 통과).
 futures-util = { version = "0.3", optional = true, default-features = false }
+# 오브젝트 스토리지 업로드 저장소 (D-173) — feature "objectstore"로 온오프.
+# `aws` 하나로 S3 와 **S3 호환 엔드포인트 전부**(R2·MinIO·Wasabi·Ceph·GCS interop)를 덮는다.
+# 네이티브 GCS/Azure 가 필요해지면 이 크레이트의 feature(`gcp`/`azure`)만 더하면 되고,
+# `ObjectFileStore` 코드는 그대로다 — 특정 클라우드에 묶이지 않게 하려고 이 크레이트를 골랐다.
+object_store = { version = "0.11", optional = true, default-features = false, features = ["aws"] }
 include_dir = "0.7"                 # migrations/*.sql 를 바이너리에 임베드 (D-073)
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 # 웹훅 아웃바운드 전송용 HTTP 클라이언트 (D-057 Phase 3a; json은 PG confirm 호출용 — D-117)
