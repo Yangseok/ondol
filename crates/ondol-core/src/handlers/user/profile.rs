@@ -23,7 +23,7 @@ use crate::AppState;
 
 use super::{DeleteForm, ProfileForm};
 use crate::application::manage_member::{
-    UpdateProfileRequest, UpdateProfileService, WithdrawService,
+    UpdateProfileRequest, UpdateProfileService, WithdrawProof, WithdrawService,
 };
 
 /// 공개 회원 프로필 (D-133) — `/user/{id}` : 그 회원이 쓴 **공개** 글을 모아 보여준다.
@@ -148,6 +148,23 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     ctx.insert("point_history", &history);
     ctx.insert("promo_progress", &promo_progress);
     ctx.insert("social_identities", &identities);
+    // 탈퇴 폼이 **이 계정이 실제로 가진 수단만** 보여주도록 (D-175).
+    // 소셜 가입 회원에게 비밀번호 칸을 내밀면, 그들은 알 수 없는 값을 요구받는 셈이다.
+    let has_local_password: bool = sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+        "SELECT password_set_at FROM users WHERE id = $1",
+    )
+    .bind(me.id)
+    .fetch_optional(&state.pool)
+    .await?
+    .flatten()
+    .is_some();
+    ctx.insert("has_local_password", &has_local_password);
+    // 소셜 재인증을 막 마치고 돌아왔는가 — 표식은 세션에 있고 여기서는 **소비하지 않는다**
+    // (실제 소비는 탈퇴 POST 에서 한다. 화면 렌더가 증빙을 태우면 새로고침 한 번에 사라진다).
+    ctx.insert(
+        "reauth_ok",
+        &session.get::<(i64, i64)>("social_reauth_ok").await?.is_some_and(|(uid, _)| uid == me.id),
+    );
     ctx.insert("social_linkable", &linkable);
     if !error.is_empty() {
         ctx.insert("error", error);
@@ -244,6 +261,7 @@ fn profile_error_key(e: &crate::domain::member::AccountError) -> &'static str {
     use crate::domain::member::AccountError::*;
     match e {
         WrongPassword => "profile.err.wrong_password",
+        NoReauthMethod => "profile.err.no_reauth",
         EmptyNickname => "auth.err.nickname_empty",
         DuplicateNickname => "profile.err.duplicate_nickname",
         ShortNewPassword => "profile.err.new_password_short",
@@ -263,20 +281,38 @@ pub async fn profile_delete(
         .parse()
         .unwrap_or(7);
 
-    // 비밀번호 확인 + 소프트/하드 삭제는 유스케이스에 위임 (DDD, D-036)
+    // 재인증 증빙을 고른다 (D-175) — 소셜 전용 계정은 비밀번호를 낼 수 없다.
+    // 소셜 증빙은 **콜백이 identity 소유를 확인하고 세션에 남긴 표식**이 있어야만 성립한다.
+    let proof = if form.method == "social" {
+        match crate::handlers::social::take_reauth(&session, u.id).await? {
+            true => WithdrawProof::Social,
+            // 표식이 없거나 남의 것이면 비밀번호 경로로 떨어뜨린다(빈 비밀번호 → 실패).
+            false => WithdrawProof::Password(String::new()),
+        }
+    } else {
+        WithdrawProof::Password(form.password.clone())
+    };
+
+    // 재인증 + 소프트/하드 삭제는 유스케이스에 위임 (DDD, D-036)
     let service = WithdrawService::new(SeaOrmMemberRepository::new(state.db.clone()));
-    match service.withdraw(u.id, &form.password, grace).await? {
+    match service.withdraw(u.id, proof, grace).await? {
         Ok(()) => {
             session.flush().await?;
             Ok(Redirect::to("/").into_response())
         }
-        Err(_) => {
+        Err(e) => {
             let me = users::Entity::find_by_id(u.id)
                 .one(&state.db)
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
             let ui = ui_lang(&state, &session).await;
-            profile_page(&state, &session, me, &crate::i18n::translate(&ui, "profile.err.withdraw_password"), "").await
+            // 재인증 수단이 아예 없는 계정에는 "비밀번호가 틀렸다"고 하면 안 된다 —
+            // 있지도 않은 비밀번호를 계속 찾게 된다. 비밀번호 설정을 안내한다.
+            let key = match e {
+                crate::domain::member::AccountError::NoReauthMethod => "profile.err.no_reauth",
+                _ => "profile.err.withdraw_password",
+            };
+            profile_page(&state, &session, me, &crate::i18n::translate(&ui, key), "").await
         }
     }
 }

@@ -55,13 +55,35 @@
     <a class="btn social-btn social-{{ p.0 }}" href="/auth/{{ p.0 }}" rel="nofollow">{{ t(key="profile.link_social", lang=lang) | replace(from="{name}", to=t(key="social." ~ p.0, lang=lang)) }}</a>
     {% endfor %}
 
-    <h2>{{ t(key="profile.withdraw", lang=lang) }}</h2>
+    <h2 id="withdraw">{{ t(key="profile.withdraw", lang=lang) }}</h2>
+    {# 재인증은 **이 계정이 실제로 가진 수단**으로만 한다 (D-175). 소셜 전용 계정에는
+       무작위 비밀번호가 들어 있어, 비밀번호 칸만 내밀면 탈퇴할 방법이 영영 없다. #}
+    {% if has_local_password %}
     <form method="post" action="/profile/delete" class="form"
           onsubmit="return confirm('{{ t(key="profile.confirm_withdraw", lang=lang) }}');">
       {% include "partials/csrf.html" %}
       <label>{{ t(key="auth.password_confirm", lang=lang) }} <input type="password" name="password" required></label>
       <button type="submit" class="btn btn-danger">{{ t(key="profile.withdraw_submit", lang=lang) }}</button>
     </form>
+    {% elif social_identities %}
+    <p class="muted">{{ t(key="profile.withdraw_social_hint", lang=lang) }}</p>
+    {% if reauth_ok %}
+    <form method="post" action="/profile/delete" class="form"
+          onsubmit="return confirm('{{ t(key="profile.confirm_withdraw", lang=lang) }}');">
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="method" value="social">
+      <button type="submit" class="btn btn-danger">{{ t(key="profile.withdraw_submit", lang=lang) }}</button>
+    </form>
+    {% else %}
+    {% for i in social_identities %}
+    <a class="btn social-btn social-{{ i.provider }}" href="/auth/{{ i.provider }}?purpose=reauth" rel="nofollow">{{ t(key="profile.reauth_with", lang=lang) | replace(from="{name}", to=t(key="social." ~ i.provider, lang=lang)) }}</a>
+    {% endfor %}
+    {% endif %}
+    {% else %}
+    {# 어느 쪽으로도 재인증할 수 없다 — 비밀번호를 만들어야 탈퇴할 수 있다고 알린다. #}
+    <p class="muted">{{ t(key="profile.err.no_reauth", lang=lang) }}</p>
+    <p><a class="btn" href="/find-password">{{ t(key="auth.find_password", lang=lang) }}</a></p>
+    {% endif %}
   </div>
 
   <div>

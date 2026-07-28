@@ -5,7 +5,8 @@
 use std::future::Future;
 
 use crate::domain::member::{
-    validate_new_password, withdraw_decision, AccountError, Nickname, Withdrawal,
+    check_reauth, validate_new_password, withdraw_decision, AccountError, Nickname, ReauthError,
+    ReauthMethods, ReauthProof, Withdrawal,
 };
 
 pub trait MemberAccountRepository {
@@ -34,6 +35,16 @@ pub trait MemberAccountRepository {
 
     fn soft_delete(&self, user_id: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn hard_delete(&self, user_id: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// 이 계정이 **실제로 가진** 재인증 수단 (D-175) — 로컬 비밀번호 보유 여부(`password_set_at`)와
+    /// 연결된 소셜 존재 여부. 해시의 존재로는 알 수 없다(소셜 가입에도 무작위 해시가 들어간다).
+    fn reauth_methods(
+        &self,
+        user_id: i64,
+    ) -> impl Future<Output = anyhow::Result<ReauthMethods>> + Send;
+
+    /// 탈퇴 유예를 되돌린다 (D-175) — 명시적 복구 요청 전용.
+    fn restore_withdrawal(&self, user_id: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
 pub struct UpdateProfileRequest {
@@ -89,18 +100,38 @@ impl<R: MemberAccountRepository> WithdrawService<R> {
         Self { repo }
     }
 
-    /// 비밀번호 확인 후 유예일수에 따라 소프트/하드 삭제. 비밀번호 틀리면 `Ok(Err(WrongPassword))`.
+    /// 재인증 후 유예일수에 따라 소프트/하드 삭제 (D-175).
+    ///
+    /// 예전에는 **비밀번호만** 받았다. 소셜 가입 회원에게는 무작위 비밀번호가 들어가므로
+    /// (`social.rs` — 로컬 로그인을 막으려고) 그들은 이 관문을 **영원히 통과할 수 없었고,
+    /// 결과적으로 탈퇴가 불가능했다.** 이제 계정이 실제로 가진 수단으로 재인증한다.
     pub async fn withdraw(
         &self,
         user_id: i64,
-        password: &str,
+        proof: WithdrawProof,
         grace_days: i64,
     ) -> anyhow::Result<Result<(), AccountError>> {
-        let Some(hash) = self.repo.password_hash(user_id).await? else {
-            return Ok(Err(AccountError::WrongPassword));
+        let methods = self.repo.reauth_methods(user_id).await?;
+        // 비밀번호 검증(bcrypt)은 인프라 몫이고, "그 결과를 받아들일 것인가"가 도메인 몫이다.
+        let presented = match &proof {
+            WithdrawProof::Password(pw) => {
+                let verified = match self.repo.password_hash(user_id).await? {
+                    // 비밀번호가 없는 계정은 해시를 대조하지도 않는다 — 무작위 해시와의 대조는
+                    // 의미가 없고, 도메인이 어차피 거부한다.
+                    Some(hash) if methods.has_local_password => {
+                        self.repo.verify_password(pw, &hash).await
+                    }
+                    _ => false,
+                };
+                ReauthProof::Password { verified }
+            }
+            WithdrawProof::Social => ReauthProof::Social,
         };
-        if !self.repo.verify_password(password, &hash).await {
-            return Ok(Err(AccountError::WrongPassword));
+        if let Err(e) = check_reauth(&methods, &presented) {
+            return Ok(Err(match e {
+                ReauthError::NoMethod => AccountError::NoReauthMethod,
+                ReauthError::Failed => AccountError::WrongPassword,
+            }));
         }
         match withdraw_decision(grace_days) {
             Withdrawal::SoftDelete => self.repo.soft_delete(user_id).await?,
@@ -108,6 +139,23 @@ impl<R: MemberAccountRepository> WithdrawService<R> {
         }
         Ok(Ok(()))
     }
+
+    /// 탈퇴 유예 중인 계정을 되살린다 — **명시적 복구 요청에서만** 부른다 (D-175).
+    ///
+    /// 예전에는 로그인 기록(`record_login`)이 하는 김에 함께 했다. 그 자리에 있으면
+    /// "묻지 않고 복원"이 되므로 분리했다.
+    pub async fn restore(&self, user_id: i64) -> anyhow::Result<()> {
+        self.repo.restore_withdrawal(user_id).await
+    }
+}
+
+/// 탈퇴 요청이 제시한 재인증 수단 (컨트롤러 → 유스케이스).
+pub enum WithdrawProof {
+    /// 비밀번호 재입력(원문 — 검증은 인프라가 한다)
+    Password(String),
+    /// 연결된 소셜로 방금 재인증했다. **소셜 콜백이 identity 소유를 확인한 뒤에만** 만든다
+    /// (확인 없이 만들면 아무 소셜 계정으로 남의 계정을 지울 수 있다).
+    Social,
 }
 
 #[cfg(test)]
@@ -120,11 +168,13 @@ mod tests {
         updated: Option<(String, Option<String>)>, // (nickname, new_password)
         soft: bool,
         hard: bool,
+        restored: bool,
     }
     struct FakeRepo {
         hash: Option<String>,
         password_ok: bool,
         nickname_taken: bool,
+        methods: ReauthMethods,
         calls: Mutex<Calls>,
     }
     impl FakeRepo {
@@ -133,7 +183,16 @@ mod tests {
                 hash: Some("h".into()),
                 password_ok,
                 nickname_taken,
+                // 기본은 "비밀번호를 가진 평범한 계정"
+                methods: ReauthMethods { has_local_password: true, has_linked_social: false },
                 calls: Mutex::new(Calls::default()),
+            }
+        }
+        /// 소셜로만 가입한 계정 — 무작위 비밀번호 해시는 있지만 **비밀번호는 없다**.
+        fn social_only() -> Self {
+            Self {
+                methods: ReauthMethods { has_local_password: false, has_linked_social: true },
+                ..Self::new(true, false)
             }
         }
     }
@@ -157,6 +216,13 @@ mod tests {
         }
         async fn hard_delete(&self, _id: i64) -> anyhow::Result<()> {
             self.calls.lock().unwrap().hard = true;
+            Ok(())
+        }
+        async fn reauth_methods(&self, _id: i64) -> anyhow::Result<ReauthMethods> {
+            Ok(self.methods)
+        }
+        async fn restore_withdrawal(&self, _id: i64) -> anyhow::Result<()> {
+            self.calls.lock().unwrap().restored = true;
             Ok(())
         }
     }
@@ -198,23 +264,70 @@ mod tests {
     #[tokio::test]
     async fn withdraw_soft_deletes_with_grace() {
         let svc = WithdrawService::new(FakeRepo::new(true, false));
-        svc.withdraw(1, "pw", 7).await.unwrap().unwrap();
+        svc.withdraw(1, WithdrawProof::Password("pw".into()), 7).await.unwrap().unwrap();
         assert!(svc.repo.calls.lock().unwrap().soft);
     }
 
     #[tokio::test]
     async fn withdraw_hard_deletes_without_grace() {
         let svc = WithdrawService::new(FakeRepo::new(true, false));
-        svc.withdraw(1, "pw", 0).await.unwrap().unwrap();
+        svc.withdraw(1, WithdrawProof::Password("pw".into()), 0).await.unwrap().unwrap();
         assert!(svc.repo.calls.lock().unwrap().hard);
     }
 
     #[tokio::test]
     async fn withdraw_wrong_password_does_nothing() {
         let svc = WithdrawService::new(FakeRepo::new(false, false));
-        let r = svc.withdraw(1, "bad", 7).await.unwrap();
+        let r = svc.withdraw(1, WithdrawProof::Password("bad".into()), 7).await.unwrap();
         assert_eq!(r, Err(AccountError::WrongPassword));
         let calls = svc.repo.calls.lock().unwrap();
         assert!(!calls.soft && !calls.hard);
+    }
+
+    // ── 재인증 일반화 (D-175) ──
+
+    /// **이 저장소가 실제로 가지고 있던 결함**: 소셜 가입 회원에게도 무작위 비밀번호 해시가
+    /// 들어가는데 탈퇴가 비밀번호를 요구해서, 그들은 탈퇴할 방법이 아예 없었다.
+    /// `password_ok=true` 로 두어도(=어떤 문자열이든 해시를 통과한다고 가정해도) 거부돼야 한다 —
+    /// 통과 여부가 아니라 **그 계정에 비밀번호가 없다는 사실**이 판정의 근거이기 때문이다.
+    #[tokio::test]
+    async fn social_only_member_can_finally_withdraw() {
+        let svc = WithdrawService::new(FakeRepo::social_only());
+
+        let denied = svc.withdraw(1, WithdrawProof::Password("anything".into()), 7).await.unwrap();
+        assert_eq!(denied, Err(AccountError::WrongPassword), "비밀번호는 이 계정의 수단이 아니다");
+        assert!(!svc.repo.calls.lock().unwrap().soft, "거부 시 아무것도 지우지 않는다");
+
+        svc.withdraw(1, WithdrawProof::Social, 7).await.unwrap().unwrap();
+        assert!(svc.repo.calls.lock().unwrap().soft, "소셜 재인증으로는 탈퇴할 수 있어야 한다");
+    }
+
+    /// 소셜 연결이 없는 계정이 소셜 증빙을 주장하면 거부한다 — 이게 뚫리면 재인증이 무의미해진다.
+    #[tokio::test]
+    async fn social_proof_is_rejected_without_a_linked_provider() {
+        let svc = WithdrawService::new(FakeRepo::new(true, false)); // 비밀번호만 있는 계정
+        let r = svc.withdraw(1, WithdrawProof::Social, 7).await.unwrap();
+        assert_eq!(r, Err(AccountError::WrongPassword));
+        assert!(!svc.repo.calls.lock().unwrap().soft);
+    }
+
+    #[tokio::test]
+    async fn account_without_any_method_is_told_to_set_a_password() {
+        let mut repo = FakeRepo::new(true, false);
+        repo.methods = ReauthMethods { has_local_password: false, has_linked_social: false };
+        let svc = WithdrawService::new(repo);
+        let r = svc.withdraw(1, WithdrawProof::Password("x".into()), 7).await.unwrap();
+        assert_eq!(
+            r,
+            Err(AccountError::NoReauthMethod),
+            "\"비밀번호가 틀렸다\"고 하면 있지도 않은 비밀번호를 계속 찾게 된다"
+        );
+    }
+
+    #[tokio::test]
+    async fn restore_is_a_separate_explicit_action() {
+        let svc = WithdrawService::new(FakeRepo::new(true, false));
+        svc.restore(1).await.unwrap();
+        assert!(svc.repo.calls.lock().unwrap().restored);
     }
 }

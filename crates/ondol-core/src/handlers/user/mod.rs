@@ -61,7 +61,12 @@ pub struct ProfileForm {
 
 #[derive(Deserialize)]
 pub struct DeleteForm {
+    /// 비밀번호 재인증용. 소셜 재인증으로 왔으면 비어 있다.
+    #[serde(default)]
     pub password: String,
+    /// `"social"` 이면 방금 마친 소셜 재인증을 증빙으로 쓴다 (D-175).
+    #[serde(default)]
+    pub method: String,
 }
 
 /// Referer에서 **같은 사이트 경로만** 추출한다 (D-093) — 절대 URL이면 경로+쿼리만 취하고,
@@ -93,6 +98,9 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/lang/{code}", get(switch_lang))
         .route("/login", get(login_form).post(login))
         .route("/logout", get(logout))
+        // 탈퇴 철회는 명시적으로 (D-175) — 로그인만으로 되살아나지 않는다
+        .route("/account/restore", get(restore_form).post(restore))
+        .route("/account/restore/cancel", post(restore_decline))
         .route("/profile", get(profile_form).post(profile_update))
         .route("/profile/delete", post(profile_delete))
         .route("/profile/avatar", post(avatar_upload))

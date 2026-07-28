@@ -260,8 +260,7 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
       경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
 - [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 `WithdrawService`·유예 D-023 재사용)
-- [ ] **탈퇴 재인증 일반화 — 심사 차단 결함**: `WithdrawService` 가 비밀번호를 요구하는데 소셜 가입
-      회원은 무작위 비밀번호라 **탈퇴가 막혀 있다**(웹도 동일). 소셜 재인증/최근 로그인 확인으로 확장
+- [x] ~~**탈퇴 재인증 일반화**~~ → **웹에서 먼저 해소 (D-175)**. 앱은 같은 유스케이스를 쓰면 된다
 - [ ] `chat_friends` — 승인제, `pair_key` UNIQUE, 교차 요청 즉시 성립 (도메인 TDD)
 - [ ] `chat_reports`(스냅샷 JSONB) · `chat_blocks` · 관리자 신고 큐
 - [ ] 첨부 · 메시지 소프트 삭제 · `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) ·
@@ -390,6 +389,20 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 
 **오픈 전 운영 확인** (아래 [실서버 배포 체크리스트](#실서버-배포-체크리스트) 참조 — 코드 아닌 배포 시점 항목)
 - [ ] `ADMIN_INITIAL_PASSWORD`·`DB_MAX_CONNECTIONS`·`BIND_ADDR`·SMTP·`pg_dump` cron·업로드 디렉터리 (D-025 / D-027)
+
+## Phase 17-2 — 탈퇴의 두 결함 (D-175) — ✅ 완료
+
+앱 계정 삭제(App Store 5.1.1(v))를 설계하다 **웹에 이미 있던** 결함 둘을 찾았다. 앱만 고치면
+정책이 갈라지므로 웹부터 고쳤다.
+
+- [x] **소셜 가입 회원은 탈퇴가 불가능했다** — 무작위 비밀번호를 요구받는 문이었다.
+      `users.password_set_at`(NULL=로컬 비밀번호 없음) + 재인증을 도메인 개념으로
+      (`ReauthMethods`/`ReauthProof`/`check_reauth`) → 비밀번호 **또는** 소셜 재인증
+- [x] **유예 중 로그인이 조용히 철회시켰다** — `LoginOutcome::WithdrawalPending` 신설,
+      `/account/restore` 에서 영구 삭제 예정일과 함께 묻는다. `record_login` 에서 `deleted_at` 을
+      건드리는 코드를 제거해 **로그인 경로로는 복원 불가**
+- [x] 휴면 자동 복원은 유지 — 시스템이 재운 것과 사용자가 요청한 것은 다르다
+- [x] 마이그레이션 0030 · i18n 8키×3언어 · `account_restore.html` · 사보타주로 회귀 검출 확인
 
 ## Phase 18-0 — 회원 계정 인프라 (D-172) — **미착수 · 채팅 Phase 2 보다 먼저**
 

@@ -158,6 +158,8 @@ pub async fn reset_password(
     if let Some(target) = users::Entity::find_by_id(reset.user_id).one(&state.db).await? {
         let mut am: users::ActiveModel = target.into();
         am.password_hash = Set(crate::pwhash::hash(&form.password).await?);
+        // 재설정으로 로컬 비밀번호가 생긴다 — 소셜 전용 계정이 비밀번호를 갖는 정식 경로다 (D-175).
+        am.password_set_at = Set(Some(chrono::Utc::now().fixed_offset()));
         am.update(&state.db).await?;
     }
     let mut rm: crate::entities::password_resets::ActiveModel = reset.into();

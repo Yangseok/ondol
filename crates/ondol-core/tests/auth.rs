@@ -339,3 +339,116 @@ async fn empty_email_still_allows_multiple_signups() {
     assert!(app.register_with_email("").await);
     assert!(app.register_with_email("").await, "빈 이메일은 유일성 대상이 아니다");
 }
+
+// ── 재인증 일반화 · 탈퇴 철회 (D-175) ──
+
+/// 소셜 전용 계정(로컬 비밀번호 없음)은 **비밀번호 칸을 보지 않고** 소셜 재인증으로 탈퇴한다.
+///
+/// 예전에는 탈퇴 폼이 비밀번호만 받았고, 소셜 가입 회원에게는 무작위 비밀번호가 들어가 있어
+/// 그들은 **탈퇴할 방법이 아예 없었다**. Apple 로그인이 들어오면 App Store 5.1.1(v)를 막는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_only_member_sees_reauth_instead_of_password_on_withdraw() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    // 소셜 가입 회원의 상태를 만든다: 연결된 제공자 + 로컬 비밀번호 없음.
+    ondol_core::sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid) VALUES ($1, 'kakao', $2)",
+    )
+    .bind(uid)
+    .bind(format!("uid{}", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("UPDATE users SET password_set_at = NULL WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let html = app.cget_text(&u.client, "/profile").await;
+    assert!(
+        html.contains("/auth/kakao?purpose=reauth"),
+        "소셜 재인증 버튼이 있어야 한다 — 없으면 이 회원은 탈퇴할 수단이 없다"
+    );
+    assert!(
+        !html.contains(r#"<input type="password" name="password" required>"#),
+        "가질 수 없는 비밀번호를 요구하면 안 된다"
+    );
+
+    // 재인증 표식 없이 소셜 증빙을 주장하면 거부된다 — 계정은 그대로.
+    app.post_form(&u.client, "/profile/delete", "/profile", &[("method", "social")]).await;
+    let (deleted,): (Option<chrono::DateTime<chrono::Utc>>,) =
+        ondol_core::sqlx::query_as("SELECT deleted_at FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(deleted.is_none(), "소유 확인 없는 소셜 증빙으로는 계정이 지워지면 안 된다");
+}
+
+/// 탈퇴 유예 중 로그인은 **복구를 묻는다** — 조용히 되살리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_during_grace_asks_before_restoring() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    // 탈퇴(유예) 상태로 만든다
+    ondol_core::sqlx::query("UPDATE users SET deleted_at = now() WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    // 새 브라우저로 로그인 — 자격은 맞지만 로그인되지 않고 확인 화면으로 간다
+    let c = new_client();
+    let form = app.cget_text(&c, "/login").await;
+    let csrf = extract_csrf(&form);
+    let res = c
+        .post(format!("{}/login", app.base))
+        .form(&[
+            ("username", u.username.as_str()),
+            ("password", PW),
+            ("csrf_token", csrf.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(location(&res), "/account/restore", "복구 의사를 먼저 물어야 한다");
+
+    let (still_deleted,): (Option<chrono::DateTime<chrono::Utc>>,) =
+        ondol_core::sqlx::query_as("SELECT deleted_at FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(
+        still_deleted.is_some(),
+        "묻기 전에 계정이 되살아나면 사용자가 누른 '삭제'가 삭제가 아니게 된다"
+    );
+
+    // 확인 화면에서 복구를 눌러야 비로소 되살아난다
+    let page = app.cget_text(&c, "/account/restore").await;
+    let csrf2 = extract_csrf(&page);
+    c.post(format!("{}/account/restore", app.base))
+        .form(&[("csrf_token", csrf2.as_str())])
+        .send()
+        .await
+        .unwrap();
+    let (restored,): (Option<chrono::DateTime<chrono::Utc>>,) =
+        ondol_core::sqlx::query_as("SELECT deleted_at FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(restored.is_none(), "명시적 복구 후에는 되살아나야 한다");
+}

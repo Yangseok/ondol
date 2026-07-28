@@ -182,6 +182,7 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         users::ActiveModel {
             username: Set("admin".to_string()),
             password_hash: Set(bcrypt::hash(&password, bcrypt::DEFAULT_COST)?),
+            password_set_at: Set(Some(chrono::Utc::now().fixed_offset())),
             nickname: Set("관리자".to_string()),
             email: Set("admin@example.com".to_string()),
             is_admin: Set(true),

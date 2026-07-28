@@ -14,6 +14,7 @@ use serde::Deserialize;
 use tower_sessions::Session;
 
 use crate::application::login_member::LoginService;
+use crate::domain::member::LoginOutcome;
 use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::current_user;
 use crate::config::OauthProviderCfg;
@@ -253,13 +254,41 @@ pub async fn start(
     State(state): State<AppState>,
     session: Session,
     Path(provider): Path<String>,
+    Query(q): Query<StartQuery>,
 ) -> Result<Redirect> {
     let (Some(m), Some(cfg)) = (provider_of(&state, &provider), provider_cfg(&state, &provider)) else {
         return Ok(Redirect::to("/login?error=social_unavailable"));
     };
     let state_token = uuid::Uuid::new_v4().simple().to_string();
-    session.insert(SESSION_KEY, (provider.clone(), state_token.clone())).await?;
+    // `purpose` (D-175): 평소는 로그인/연결, `?purpose=reauth` 면 **재인증**이다 — 탈퇴처럼
+    // 되돌릴 수 없는 행위 직전에 "정말 본인인가"를 제공자에게 다시 묻는 왕복.
+    let purpose = if q.purpose == "reauth" { "reauth" } else { "" }.to_string();
+    session
+        .insert(SESSION_KEY, (provider.clone(), state_token.clone(), purpose))
+        .await?;
     Ok(Redirect::to(&authorize_url(m, &cfg.client_id, &redirect_uri(&state, &provider), &state_token)))
+}
+
+#[derive(Deserialize, Default)]
+pub struct StartQuery {
+    #[serde(default)]
+    pub purpose: String,
+}
+
+/// 재인증 성공 표식 — `(user_id, unix_secs)`. 세션에만 있고 **1회용**이다.
+const REAUTH_KEY: &str = "social_reauth_ok";
+
+/// 재인증 표식이 이 회원의 것이고 아직 신선하면 소비하고 `true` (D-175).
+///
+/// **소비(1회용)** 인 이유: 한 번의 재인증으로 여러 번의 되돌릴 수 없는 행위를 하게 두면
+/// 재인증의 의미가 옅어진다. 유효 기간을 짧게 두는 이유도 같다.
+pub(crate) async fn take_reauth(session: &Session, user_id: i64) -> Result<bool> {
+    const VALID_SECS: i64 = 600;
+    let Some((uid, at)) = session.remove::<(i64, i64)>(REAUTH_KEY).await? else {
+        return Ok(false);
+    };
+    let fresh = chrono::Utc::now().timestamp() - at <= VALID_SECS;
+    Ok(uid == user_id && fresh)
 }
 
 #[derive(Deserialize)]
@@ -282,8 +311,8 @@ pub async fn callback(
     let fail = |key: &str| Redirect::to(&format!("/login?error={key}"));
 
     // CSRF 방어: 우리가 발급한 state와 제공자·값이 모두 일치해야 한다(1회용 — 즉시 제거).
-    let stored: Option<(String, String)> = session.remove(SESSION_KEY).await?;
-    let Some((sp, stok)) = stored else {
+    let stored: Option<(String, String, String)> = session.remove(SESSION_KEY).await?;
+    let Some((sp, stok, purpose)) = stored else {
         return Ok(fail("social"));
     };
     if sp != provider || stok != q.state || q.code.is_empty() || !q.error.is_empty() {
@@ -353,6 +382,14 @@ pub async fn callback(
             .await?;
     let me = current_user(&state.db, &session).await?;
     match callback_action(me.as_ref().map(|u| u.id), linked.map(|(id,)| id)) {
+        // `AlreadyMine` = 로그인한 사람이 **이 identity 의 주인**이다 — 재인증이 확인하려던 것이
+        // 정확히 이것이다 (D-175). 소유 확인 없이 표식을 심으면 아무 소셜 계정으로 로그인해
+        // 남의 계정을 지울 수 있다.
+        CallbackAction::AlreadyMine if purpose == "reauth" => {
+            let uid = me.expect("AlreadyMine 은 로그인 상태에서만").id;
+            session.insert(REAUTH_KEY, (uid, chrono::Utc::now().timestamp())).await?;
+            Ok(Redirect::to("/profile?reauth=ok#withdraw"))
+        }
         CallbackAction::AlreadyMine => Ok(Redirect::to("/profile?msg=social_already")),
         CallbackAction::TakenByOther => Ok(Redirect::to("/profile?error=social_taken")),
         CallbackAction::LinkToMe => {
@@ -364,9 +401,15 @@ pub async fn callback(
             // 차단·휴면/탈퇴 복원은 도메인 규칙 (D-087)
             let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
             match service.authenticate_social(user_id, "").await? {
-                Ok(grant) => {
+                Ok(LoginOutcome::Granted(grant)) => {
                     super::user::complete_login(&state, &session, grant.user_id).await?;
                     Ok(Redirect::to("/"))
+                }
+                // 소셜도 일반 로그인과 같은 답을 낸다 (D-175) — 갈라놓으면 "웹은 묻고 소셜은
+                // 안 묻는" 정책 분열이 생긴다.
+                Ok(LoginOutcome::WithdrawalPending { user_id }) => {
+                    session.insert(super::user::RESTORE_PENDING_KEY, user_id).await?;
+                    Ok(Redirect::to("/account/restore"))
                 }
                 Err(_) => Ok(fail("blocked")),
             }
@@ -490,6 +533,13 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     let Some(user_id) = created else {
         return Ok(Redirect::to("/login?error=social"));
     };
+    // 이 계정에는 **로컬 비밀번호가 없다** (D-175). 가입 유스케이스는 공개 가입과 공유하므로
+    // 무작위 비밀번호가 들어가 있는데, 그 해시를 "비밀번호를 가졌다"로 읽으면 이 회원은
+    // 알 수 없는 값을 요구받아 탈퇴조차 못 하게 된다 — 만든 쪽이 사실대로 표시한다.
+    sqlx::query("UPDATE users SET password_set_at = NULL WHERE id = $1")
+        .bind(user_id)
+        .execute(&state.pool)
+        .await?;
     link_identity(&state, user_id, &provider, &uid, &email).await?;
     super::user::complete_login(&state, &session, user_id).await?;
     Ok(Redirect::to("/profile?msg=social_joined"))
@@ -525,12 +575,19 @@ pub async fn confirm_link(
     }
     let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
     match service.authenticate(form.username.trim(), &form.password, &ip).await? {
-        Ok(grant) => {
+        Ok(LoginOutcome::Granted(grant)) => {
             state.login_throttle.reset(&throttle_key);
             link_identity(&state, grant.user_id, &provider, &uid, &email).await?;
             let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
             super::user::complete_login(&state, &session, grant.user_id).await?;
             Ok(Redirect::to("/profile?msg=social_linked"))
+        }
+        // 탈퇴 유예 중인 계정에 소셜을 새로 붙이지 않는다 — 먼저 계정을 되살릴지 정해야 한다.
+        Ok(LoginOutcome::WithdrawalPending { user_id }) => {
+            state.login_throttle.reset(&throttle_key);
+            let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
+            session.insert(super::user::RESTORE_PENDING_KEY, user_id).await?;
+            Ok(Redirect::to("/account/restore"))
         }
         Err(_) => {
             state.login_throttle.note_failure(&throttle_key);

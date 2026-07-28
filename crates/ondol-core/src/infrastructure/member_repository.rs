@@ -7,7 +7,7 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 use crate::application::login_member::{MemberAuthRecord, MemberAuthRepository};
 use crate::application::manage_member::MemberAccountRepository;
 use crate::application::register_member::MemberRepository;
-use crate::domain::member::{MemberAuthState, NewMember};
+use crate::domain::member::{MemberAuthState, NewMember, ReauthMethods};
 use crate::entities::{notifications, users};
 
 pub struct SeaOrmMemberRepository {
@@ -53,6 +53,9 @@ impl MemberRepository for SeaOrmMemberRepository {
         let created = users::ActiveModel {
             username: Set(new.username.as_str().to_string()),
             password_hash: Set(password_hash),
+            // 공개 가입은 사용자가 고른 비밀번호다. 소셜 가입은 같은 유스케이스를 지나되
+            // 무작위 비밀번호이므로 생성 직후 이 값을 NULL 로 되돌린다 (social.rs, D-175).
+            password_set_at: Set(Some(chrono::Utc::now().fixed_offset())),
             nickname: Set(new.nickname.as_str().to_string()),
             email: Set(email.to_string()),
             is_admin: Set(false),
@@ -132,7 +135,9 @@ impl MemberAuthRepository for SeaOrmMemberRepository {
         am.last_login_at = Set(Some(chrono::Utc::now().fixed_offset()));
         am.last_login_ip = Set(ip.to_string());
         am.is_dormant = Set(false);
-        am.deleted_at = Set(None);
+        // **탈퇴(deleted_at)는 여기서 되돌리지 않는다** (D-175). 예전에는 로그인 기록을 남기는
+        // 김에 함께 지워서, 로그인 한 번이 곧 탈퇴 철회였다 — 사용자가 누른 "삭제"가 삭제로
+        // 남으려면 되돌리는 것도 명시적이어야 한다(`restore_withdrawal`).
         am.update(&self.db).await?;
 
         if let Some(msg) = reactivated_message {
@@ -185,6 +190,8 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
         am.email = Set(email.to_string());
         if let Some(pw) = new_password {
             am.password_hash = Set(crate::pwhash::hash(pw).await?);
+            // 이제 이 계정은 로컬 비밀번호를 가진다 (D-175) — 소셜 전용이었어도 여기서 바뀐다.
+            am.password_set_at = Set(Some(chrono::Utc::now().fixed_offset()));
         }
         am.update(&self.db).await?;
         Ok(())
@@ -203,6 +210,42 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
     async fn hard_delete(&self, user_id: i64) -> anyhow::Result<()> {
         // 글/댓글/알림/포인트 내역은 FK ON DELETE CASCADE로 함께 삭제 (D-005)
         users::Entity::delete_by_id(user_id).exec(&self.db).await?;
+        Ok(())
+    }
+
+    async fn reauth_methods(&self, user_id: i64) -> anyhow::Result<ReauthMethods> {
+        // `password_set_at`(D-175)이 로컬 비밀번호 보유의 유일한 근거다 — 해시는 소셜 가입에도
+        // 있으므로(무작위) 존재만으로는 구분이 되지 않는다.
+        let row: Option<(Option<chrono::DateTime<chrono::FixedOffset>>,)> =
+            sqlx::query_as("SELECT password_set_at FROM users WHERE id = $1")
+                .bind(user_id)
+                .fetch_optional(self.db.get_postgres_connection_pool())
+                .await?;
+        let has_local_password = row.map(|(v,)| v.is_some()).unwrap_or(false);
+        let (linked,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM user_identities WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_one(self.db.get_postgres_connection_pool())
+                .await?;
+        Ok(ReauthMethods { has_local_password, has_linked_social: linked > 0 })
+    }
+
+    async fn restore_withdrawal(&self, user_id: i64) -> anyhow::Result<()> {
+        let Some(u) = users::Entity::find_by_id(user_id).one(&self.db).await? else {
+            return Ok(());
+        };
+        let mut am: users::ActiveModel = u.into();
+        am.deleted_at = Set(None);
+        am.is_dormant = Set(false);
+        am.update(&self.db).await?;
+        notifications::ActiveModel {
+            user_id: Set(user_id),
+            message: Set(crate::domain::member::WITHDRAW_REACTIVATED.to_string()),
+            post_id: Set(None),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await?;
         Ok(())
     }
 }

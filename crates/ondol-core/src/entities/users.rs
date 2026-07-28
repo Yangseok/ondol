@@ -29,6 +29,9 @@ pub struct Model {
     pub deleted_at: Option<DateTimeWithTimeZone>,
     /// 가입 시점 IP (D-136 B) — 어뷰저 ip_reuse 신호용. 빈값=미기록(구 계정/직접삽입).
     pub signup_ip: String,
+    /// 로컬 비밀번호를 설정한 시각 (D-175). **NULL = 로컬 비밀번호 없음**(소셜 전용).
+    /// 소셜 가입에도 무작위 해시가 들어가므로 `password_hash` 의 존재로는 구분할 수 없다.
+    pub password_set_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
 }
 

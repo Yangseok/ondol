@@ -137,6 +137,7 @@ async fn setup_submit(
     let new_hash = crate::pwhash::hash(&form.new_password).await?;
     let mut active: users::ActiveModel = admin.clone().into();
     active.password_hash = Set(new_hash);
+    active.password_set_at = Set(Some(chrono::Utc::now().fixed_offset()));
     active.update(&state.db).await?;
 
     for (key, value) in [

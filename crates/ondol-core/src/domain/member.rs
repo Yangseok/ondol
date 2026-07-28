@@ -107,19 +107,44 @@ pub struct MemberAuthState {
     pub is_withdrawing: bool,
 }
 
-/// 로그인 허용 결과 — 휴면/탈퇴 복원 시 안내 메시지를 함께 돌려준다
+/// 로그인 허용 결과 — 휴면 복원 시 안내 메시지를 함께 돌려준다
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginGrant {
     pub user_id: i64,
     pub reactivated_message: Option<&'static str>,
 }
 
+/// 로그인 판정의 결과 (D-175).
+///
+/// 예전에는 탈퇴 유예 중인 계정도 로그인하면 **조용히 복원**됐다. 사용자가 "삭제"를 눌렀는데
+/// 로그인 한 번으로 계정이 되살아나는 것은 사용자 의도로 봐도 맞지 않고(로그인이 곧 복구
+/// 동의는 아니다), App Store 5.1.1(v) 심사에서 "삭제가 아니라 비활성화"로 읽힐 여지가 있다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginOutcome {
+    /// 로그인 성립. 휴면이었다면 함께 복원된다.
+    Granted(LoginGrant),
+    /// 탈퇴 유예 중 — 로그인시키지 않고 **복구 의사를 명시적으로 묻는다**.
+    WithdrawalPending { user_id: i64 },
+}
+
+/// 자격 검증을 통과한 계정의 상태로 결과를 정한다 — 일반/소셜 로그인이 공유하는 마지막 갈림길.
+///
+/// **휴면은 자동 복원하고 탈퇴 유예는 묻는다.** 휴면은 *시스템이* 재운 상태라 로그인이 곧
+/// "쓰겠다"는 의사표시로 충분하지만, 탈퇴는 *사용자가 명시적으로 요청한 것*이라 되돌리는 것도
+/// 명시적이어야 한다.
+fn outcome_for(id: i64, st: &MemberAuthState) -> LoginOutcome {
+    if st.is_withdrawing {
+        return LoginOutcome::WithdrawalPending { user_id: id };
+    }
+    let reactivated_message = st.is_dormant.then_some(DORMANT_REACTIVATED);
+    LoginOutcome::Granted(LoginGrant { user_id: id, reactivated_message })
+}
+
 /// 로그인 가능 여부 판정 (순수). 차단 → 이메일인증 → 비밀번호 순으로 거른다.
-/// 휴면/탈퇴 유예 중이던 계정이 로그인하면 복원되며 안내 메시지를 부여한다(탈퇴 우선).
 pub fn evaluate_login(
     user: Option<(i64, MemberAuthState)>,
     password_ok: bool,
-) -> Result<LoginGrant, LoginError> {
+) -> Result<LoginOutcome, LoginError> {
     let Some((id, st)) = user else {
         return Err(LoginError::BadCredentials);
     };
@@ -132,35 +157,21 @@ pub fn evaluate_login(
     if !password_ok {
         return Err(LoginError::BadCredentials);
     }
-    let reactivated_message = if st.is_withdrawing {
-        Some(WITHDRAW_REACTIVATED)
-    } else if st.is_dormant {
-        Some(DORMANT_REACTIVATED)
-    } else {
-        None
-    };
-    Ok(LoginGrant { user_id: id, reactivated_message })
+    Ok(outcome_for(id, &st))
 }
 
 /// 소셜 로그인 판정 (순수, D-087). 제공자(카카오/네이버/구글)가 본인 인증을 대신하므로
-/// 비밀번호·이메일 인증 검사가 없다 — 차단만 거른다. 휴면/탈퇴 복원 규칙은 일반 로그인과 동일.
+/// 비밀번호·이메일 인증 검사가 없다 — 차단만 거른다. 휴면/탈퇴 규칙은 일반 로그인과 동일.
 pub fn evaluate_social_login(
     user: Option<(i64, MemberAuthState)>,
-) -> Result<LoginGrant, LoginError> {
+) -> Result<LoginOutcome, LoginError> {
     let Some((id, st)) = user else {
         return Err(LoginError::BadCredentials);
     };
     if st.is_blocked {
         return Err(LoginError::Blocked);
     }
-    let reactivated_message = if st.is_withdrawing {
-        Some(WITHDRAW_REACTIVATED)
-    } else if st.is_dormant {
-        Some(DORMANT_REACTIVATED)
-    } else {
-        None
-    };
-    Ok(LoginGrant { user_id: id, reactivated_message })
+    Ok(outcome_for(id, &st))
 }
 
 // ──────────────────── 계정 관리: 프로필 수정 / 탈퇴 (D-036) ────────────────────
@@ -168,8 +179,11 @@ pub fn evaluate_social_login(
 /// 계정 관리 오류(프로필 수정·탈퇴 공통)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountError {
-    /// 현재 비밀번호 불일치
+    /// 현재 비밀번호 불일치 — 또는 계정이 갖지 않은 수단으로 재인증을 시도했다 (D-175)
     WrongPassword,
+    /// 쓸 수 있는 재인증 수단이 없다 (D-175) — "비밀번호가 틀렸다"고 하면 사용자는
+    /// 있지도 않은 비밀번호를 계속 찾는다. 비밀번호 설정이라는 다음 행동을 안내해야 한다.
+    NoReauthMethod,
     EmptyNickname,
     DuplicateNickname,
     ShortNewPassword,
@@ -211,6 +225,58 @@ pub fn withdraw_decision(grace_days: i64) -> Withdrawal {
     }
 }
 
+// ──────────────────── 재인증 (D-175) ────────────────────
+
+/// 계정이 **실제로 가진** 재인증 수단.
+///
+/// `has_local_password` 가 따로 필요한 이유: 소셜 가입 회원에게도 `password_hash` 는 있다
+/// (가입 경로가 무작위 UUID 를 넣는다 — 로컬 로그인을 막으려고). 그래서 해시의 존재만으로는
+/// "비밀번호를 가진 계정"인지 알 수 없고, 그 결과 **소셜 회원은 비밀번호를 요구받아 탈퇴가
+/// 아예 불가능했다**. `users.password_set_at` 이 이 구분을 만든다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReauthMethods {
+    pub has_local_password: bool,
+    pub has_linked_social: bool,
+}
+
+/// 제시된 재인증 증빙.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReauthProof {
+    /// 비밀번호 재입력 — `verified` 는 인프라(bcrypt)가 내린 판정이다.
+    Password { verified: bool },
+    /// 연결된 소셜 제공자로 방금 재인증했다.
+    ///
+    /// 이 값은 **소셜 콜백이 그 identity 가 이 회원의 것임을 확인한 뒤에만** 만들어진다.
+    /// 소유 확인 없이 만들면 아무 소셜 계정으로 로그인해 남의 계정을 지울 수 있다.
+    Social,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReauthError {
+    /// 증빙이 계정의 수단과 맞지 않거나 검증에 실패했다
+    Failed,
+    /// 쓸 수 있는 재인증 수단이 하나도 없다 — 비밀번호 설정을 안내해야 한다
+    NoMethod,
+}
+
+/// 되돌릴 수 없는 행위(탈퇴) 앞의 재인증 판정 (순수).
+///
+/// **계정이 갖지 않은 수단으로는 재인증할 수 없다** — 이것이 규칙의 전부다.
+pub fn check_reauth(methods: &ReauthMethods, proof: &ReauthProof) -> Result<(), ReauthError> {
+    if !methods.has_local_password && !methods.has_linked_social {
+        return Err(ReauthError::NoMethod);
+    }
+    let ok = match proof {
+        ReauthProof::Password { verified } => methods.has_local_password && *verified,
+        ReauthProof::Social => methods.has_linked_social,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(ReauthError::Failed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,17 +310,36 @@ mod tests {
 
     #[test]
     fn login_success_without_reactivation() {
-        let g = evaluate_login(Some((1, active())), true).unwrap();
-        assert_eq!(g, LoginGrant { user_id: 1, reactivated_message: None });
+        assert_eq!(
+            evaluate_login(Some((1, active())), true).unwrap(),
+            LoginOutcome::Granted(LoginGrant { user_id: 1, reactivated_message: None })
+        );
     }
 
     #[test]
-    fn login_reactivates_dormant_and_withdraw_with_priority() {
+    fn login_reactivates_dormant_but_asks_before_undoing_withdrawal() {
+        // 휴면은 시스템이 재운 상태라 로그인이 곧 "쓰겠다"는 의사표시로 충분하다 — 자동 복원.
         let dormant = MemberAuthState { is_dormant: true, ..active() };
-        assert_eq!(evaluate_login(Some((1, dormant)), true).unwrap().reactivated_message, Some(DORMANT_REACTIVATED));
-        // 탈퇴 유예가 휴면보다 우선
+        let LoginOutcome::Granted(g) = evaluate_login(Some((1, dormant)), true).unwrap() else {
+            panic!("휴면은 로그인이 성립해야 한다");
+        };
+        assert_eq!(g.reactivated_message, Some(DORMANT_REACTIVATED));
+
+        // 탈퇴는 사용자가 명시적으로 요청한 것이라 되돌리는 것도 명시적이어야 한다 (D-175).
+        // 로그인 한 번으로 조용히 되살아나면 그건 "삭제"가 아니다.
         let both = MemberAuthState { is_dormant: true, is_withdrawing: true, ..active() };
-        assert_eq!(evaluate_login(Some((1, both)), true).unwrap().reactivated_message, Some(WITHDRAW_REACTIVATED));
+        assert_eq!(
+            evaluate_login(Some((1, both)), true).unwrap(),
+            LoginOutcome::WithdrawalPending { user_id: 1 },
+            "탈퇴 유예가 휴면보다 우선이고, 자동 복원하지 않는다"
+        );
+    }
+
+    #[test]
+    fn withdrawal_pending_still_requires_valid_credentials() {
+        // 복구를 물으려면 먼저 본인이어야 한다 — 비밀번호가 틀리면 계정 상태를 알려주지 않는다.
+        let st = MemberAuthState { is_withdrawing: true, ..active() };
+        assert_eq!(evaluate_login(Some((1, st)), false), Err(LoginError::BadCredentials));
     }
 
     #[test]
@@ -317,7 +402,9 @@ mod tests {
     fn social_login_skips_password_and_email_but_not_block() {
         let st = MemberAuthState { is_blocked: false, email_verified: false, is_dormant: false, is_withdrawing: false };
         // 이메일 미인증이어도 소셜은 통과(제공자가 본인 인증)
-        let g = evaluate_social_login(Some((7, st.clone()))).unwrap();
+        let LoginOutcome::Granted(g) = evaluate_social_login(Some((7, st.clone()))).unwrap() else {
+            panic!("이메일 미인증이어도 소셜은 통과해야 한다");
+        };
         assert_eq!(g.user_id, 7);
         assert!(g.reactivated_message.is_none());
         // 차단은 소셜로도 우회 불가
@@ -328,13 +415,73 @@ mod tests {
     }
 
     #[test]
-    fn social_login_reactivates_dormant_and_withdrawing() {
+    fn social_login_follows_the_same_withdrawal_rule() {
         let dormant = MemberAuthState { is_blocked: false, email_verified: true, is_dormant: true, is_withdrawing: false };
-        let g = evaluate_social_login(Some((1, dormant))).unwrap();
+        let LoginOutcome::Granted(g) = evaluate_social_login(Some((1, dormant))).unwrap() else {
+            panic!("휴면은 로그인이 성립해야 한다");
+        };
         assert_eq!(g.reactivated_message, Some(DORMANT_REACTIVATED));
+
+        // 소셜이라고 다른 답을 내면 "웹은 묻고 앱은 안 묻는" 정책 분열이 생긴다.
         let withdrawing = MemberAuthState { is_blocked: false, email_verified: true, is_dormant: true, is_withdrawing: true };
-        let g2 = evaluate_social_login(Some((1, withdrawing))).unwrap();
-        assert_eq!(g2.reactivated_message, Some(WITHDRAW_REACTIVATED), "탈퇴 복원이 휴면보다 우선");
+        assert_eq!(
+            evaluate_social_login(Some((1, withdrawing))).unwrap(),
+            LoginOutcome::WithdrawalPending { user_id: 1 }
+        );
+    }
+
+    // ── 재인증 (D-175) ──
+
+    fn methods(pw: bool, social: bool) -> ReauthMethods {
+        ReauthMethods { has_local_password: pw, has_linked_social: social }
+    }
+
+    #[test]
+    fn password_reauth_needs_both_a_password_and_a_correct_one() {
+        assert!(check_reauth(&methods(true, false), &ReauthProof::Password { verified: true }).is_ok());
+        assert_eq!(
+            check_reauth(&methods(true, false), &ReauthProof::Password { verified: false }),
+            Err(ReauthError::Failed)
+        );
+    }
+
+    #[test]
+    fn social_only_account_cannot_be_asked_for_a_password() {
+        // 이 저장소가 실제로 가지고 있던 결함: 소셜 가입 회원에게도 무작위 비밀번호 해시가
+        // 있어서, 비밀번호를 요구하는 탈퇴 경로가 그들에게는 **영원히 통과할 수 없는 관문**이었다.
+        let social_only = methods(false, true);
+        assert_eq!(
+            check_reauth(&social_only, &ReauthProof::Password { verified: true }),
+            Err(ReauthError::Failed),
+            "비밀번호가 없는 계정은 비밀번호로 재인증할 수 없다"
+        );
+        assert!(
+            check_reauth(&social_only, &ReauthProof::Social).is_ok(),
+            "대신 소셜 재인증으로는 통과해야 한다 — 아니면 탈퇴할 방법이 없다"
+        );
+    }
+
+    #[test]
+    fn social_proof_requires_an_actual_linked_provider() {
+        assert_eq!(
+            check_reauth(&methods(true, false), &ReauthProof::Social),
+            Err(ReauthError::Failed),
+            "연결된 제공자가 없는데 소셜 증빙을 주장하면 거부"
+        );
+    }
+
+    #[test]
+    fn account_without_any_method_is_told_so() {
+        // 어느 쪽으로도 재인증할 수 없다 — "비밀번호가 틀렸다"가 아니라 수단이 없다고 알려야
+        // 사용자가 비밀번호 설정이라는 다음 행동을 할 수 있다.
+        assert_eq!(
+            check_reauth(&methods(false, false), &ReauthProof::Social),
+            Err(ReauthError::NoMethod)
+        );
+        assert_eq!(
+            check_reauth(&methods(false, false), &ReauthProof::Password { verified: true }),
+            Err(ReauthError::NoMethod)
+        );
     }
 
 }
