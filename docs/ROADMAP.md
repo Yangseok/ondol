@@ -259,7 +259,9 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [ ] `POST /api/v1/auth/login` — 1st-party 자격증명 (`api_clients.first_party` 신설, ROPC 아님)
 - [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
       경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
-- [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 탈퇴 유예 D-023 재사용)
+- [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 `WithdrawService`·유예 D-023 재사용)
+- [ ] **탈퇴 재인증 일반화 — 심사 차단 결함**: `WithdrawService` 가 비밀번호를 요구하는데 소셜 가입
+      회원은 무작위 비밀번호라 **탈퇴가 막혀 있다**(웹도 동일). 소셜 재인증/최근 로그인 확인으로 확장
 - [ ] `chat_friends` — 승인제, `pair_key` UNIQUE, 교차 요청 즉시 성립 (도메인 TDD)
 - [ ] `chat_reports`(스냅샷 JSONB) · `chat_blocks` · 관리자 신고 큐
 - [ ] 첨부 · 메시지 소프트 삭제 · `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) ·
@@ -388,6 +390,53 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 
 **오픈 전 운영 확인** (아래 [실서버 배포 체크리스트](#실서버-배포-체크리스트) 참조 — 코드 아닌 배포 시점 항목)
 - [ ] `ADMIN_INITIAL_PASSWORD`·`DB_MAX_CONNECTIONS`·`BIND_ADDR`·SMTP·`pg_dump` cron·업로드 디렉터리 (D-025 / D-027)
+
+## Phase 18 — 클라우드 다중 인스턴스 하드닝 — **미착수** (2026-07-28 실측)
+
+다중 인스턴스 배포의 **뼈대는 이미 서 있다**(D-024/D-025): 세션 PG 공유(sticky session 불필요) ·
+`db::init` advisory lock 727001(순차 기동) · 유지보수 워커 727002(1대만) · `TRUSTED_PROXIES` +
+XFF · `/health` · graceful shutdown · 풀 크기 수칙. 채팅 실시간도 `RealtimeBus`(PG LISTEN/NOTIFY,
+D-169)라 **인스턴스를 늘려도 그대로 돈다**. 상태를 DB로 민 도메인(위키·게시판·검색·상점·예약·책)은
+전부 무상태라 안전하다.
+
+남은 것은 **`AppState`의 인프로세스 상태 8개**다. 코드 주석이 스스로 "인메모리, 단일 서버 전제"라고
+밝히고 있는 자리들이며, 이 저장소는 같은 문제를 이미 한 번 겪었다 — AI 예산 카운터가 인스턴스별로
+따로 세어 비용 방어가 무너져 `ai_usage_daily` DB 카운터로 옮겼다(D-149, `lib.rs`에 폐기 예정 필드로
+흔적이 남아 있다). 아래는 그 교훈을 나머지에 적용하는 일이다.
+
+> 착수 시 각 항목의 선택(구현체·전파 방식)은 `DECISIONS.md`에 D-번호로 기록한다.
+
+**A. 오브젝트 스토리지 `FileStore` 구현 — 1순위**
+- [ ] `S3FileStore`(S3 호환) 추가 — `reserve`/`realtime`과 같은 `from_config` 패턴, 미설정 시 로컬
+- **왜 1순위인가**: `FileStore` 트레이트(D-082)는 있는데 **구현이 `LocalFileStore` 하나뿐**(`storage.rs`)이라
+  지금은 EFS/Filestore 같은 **NFS 마운트를 강제**한다. 파일시스템 마운트가 까다로운 런타임
+  (Cloud Run 등)은 사실상 배포 선택지에서 빠진다 — 트레이트가 이미 있으니 구현 하나를 더하는 일이다
+
+**B. 설정 변경 전파 — 인스턴스마다 화면이 다른 문제**
+- [ ] `RealtimeBus`에 `settings_changed` 채널을 더해 전 인스턴스가 함께 리로드
+- 대상 4곳: **테마 핫스왑**(`reload_tera`+ArcSwap — 호출받은 인스턴스만 교체되고 나머지는 **재시작 전까지
+  옛 테마**, 자동 수렴 없음) · **i18n 오버레이**(`i18n.rs` RwLock) · **스킨 캐시**(`render.rs`) ·
+  **보안 규칙 캐시**(TTL 60초라 자동 수렴은 하지만 즉시성이 없다)
+- **새 의존 0**: 채팅이 쓰는 PG LISTEN/NOTIFY 포트를 그대로 재사용한다
+
+**C. 보안 카운터 공유 — 방어가 인스턴스 수만큼 약해진다**
+- [ ] `LoginThrottle`(IP·아이디별 실패) · `waf_rate`(IP 레이트리밋)를 공유 저장소로
+- **로그인 폼(Phase 16-2 §11-1)이 들어오면 더 중요해진다** — 앱에서 자격증명을 직접 받는 경로가
+  생기는데 무차별 대입 방어가 N배 완화된 상태면 그 경로가 가장 약한 고리가 된다
+- WAF 쪽은 fail-open이라 치명적이진 않으나 임계가 실질 N배가 된다
+
+**D. 잡 큐 병렬 처리 — 안전하지만 확장되지 않는다**
+- [ ] `FOR UPDATE SKIP LOCKED`로 전환 — 여러 인스턴스가 큐를 나눠 먹게
+- 현재는 advisory lock으로 **한 대만** 일한다(`maintenance.rs`). 중복 실행은 막지만 인스턴스를 늘려도
+  메일·파일 삭제·AI 집필·목차 생성의 **처리량이 늘지 않는다**
+
+**E. 스튜디오 진행 실시간을 포트 뒤로**
+- [ ] `book_progress` 인메모리 broadcast(D-070) → `RealtimeBus` 사용으로 전환
+- 지금은 다른 인스턴스에 붙은 사용자에게 진행이 실시간으로 안 온다. **폴링 폴백이 있어 기능은
+  유지**되므로 우선순위는 낮다
+
+> PG가 세션·실시간·잡큐를 모두 받고 있어 수직 확장 한계까지는 충분하고, 넘어가면 Redis 전환 경로가
+> 예약(D-104)·채팅(D-169) 양쪽에 이미 설계돼 있다.
 
 ## 메모
 
