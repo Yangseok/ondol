@@ -1,9 +1,10 @@
 # Ondol 채팅 앱 — 기획 & 개발 문서
 
-> 상태: **백엔드 구현 완료(M0~M4) / 앱 진행 중** · 작성 2026-07-25 · 최종 갱신 2026-07-28
+> 상태: **MVP 백엔드 완료(M0~M4) / 앱 화면 6종 완료(목업) / Phase 2 스펙 확정(§11)** · 작성 2026-07-25 · 최종 갱신 2026-07-28
 > 백엔드 착수 결정은 **D-137**, 구현 결정은 **D-169** (`docs/DECISIONS.md`)
-> 앱은 화면 6종까지 완성(목업) — 남은 것: 앱↔서버 연결 · 푸시 발송 워커(M5) · EAS 배포(M6)
 > 앱 구현 결정(gluestack·gifted-chat 유보 등)은 **D-170**, 앱 문서는 `apps/chat/README.md`
+> **Phase 2 범위와 순서는 §11 (D-171)** — 로그인 폼 · 친구 · 신고/차단 · 첨부 등 · 초대 링크/공개 채널 · 보존 정책.
+> **앱↔서버 연결은 화면이 전량 완성된 뒤 마지막에** 한다(§11-0, 사용자 결정)
 > 대상: Ondol CMS API를 백엔드로 쓰는 **React Native(Expo) 그룹 채팅 앱** (모노레포)
 > 이 문서는 (1) 스택·설계 결정, (2) **백엔드에 추가할 채팅 API**, (3) 앱 구조, (4) 개발 순서를 정의한다.
 
@@ -315,7 +316,10 @@ Redis가 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → **기�
 - 접근성·다크모드·i18n(ko/en/ja), 에러/빈 상태, 오프라인
 - EAS 빌드(iOS/Android) → 내부 배포(TestFlight/Internal) → 스토어 제출
 
-**대략 7~9주**(1인 기준, 백엔드 병행). 첨부·메시지 수정/반응은 이후.
+**대략 7~9주**(1인 기준, 백엔드 병행).
+
+> M0~M4 는 완료, M5(푸시)·M6(배포)는 남아 있다. **그 뒤의 범위는 §11(Phase 2, D-171)** 로 이어지고
+> 마일스톤도 §11-7 에서 M7~M10 으로 다시 짠다 — 첨부·메시지 삭제는 "이후"가 아니라 그 안에 들어왔다.
 
 ---
 
@@ -340,7 +344,373 @@ Redis가 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → **기�
 ### 남은 확인(구현 착수 시)
 - PKCE 실제 동작 여부(코드 확인 → 필요 시 authorize/token에 code_challenge/verifier 처리 추가)
 - 다중 인스턴스 확장 시 WS fan-out = **Postgres LISTEN/NOTIFY**(§5-D). Redis 아님(선택 의존 유지, D-026). 단일 서버면 로컬 broadcast로 충분
-- 스팸 메시지에 D-136 판정 연결 여부(선택)
+- 스팸 메시지에 D-136 판정 연결 여부(선택) → **§11-4 에서 연결 확정**
+
+---
+
+## 11. Phase 2 기능 스펙 (2026-07-28 확정 · D-171)
+
+> MVP(§1)로는 **실제로 쓸 수 있는 메신저가 되지 않는다**는 판단에서 나온 2차 범위다.
+> 아래는 전부 착수 확정 항목이며, 각 절이 스키마·API·도메인 규칙·화면까지 정의한다.
+> 백엔드 구현은 §5 와 같은 규약을 따른다(DDD 계층 D-035, 마이그레이션 러너 D-073, `{data,page}` 응답,
+> 문서화 §5-F 를 **같은 커밋에서**). 도메인 규칙은 전부 TDD 대상이다(D-103).
+
+### 11-0. 진행 순서 — 화면 전량 완성 후 연결 (사용자 결정)
+
+```
+① 앱 화면(목업)   ─ 아래 전 기능의 화면을 목업 위에서 완성
+② 백엔드 구현     ─ ①과 병행 가능 (스키마·API·워커)
+③ 앱↔서버 연결    ─ 화면이 전부 선 뒤에 일괄 (PKCE/로그인·httpClient·WS·푸시)
+④ EAS 배포
+```
+
+**왜 이 순서인가**: 화면이 무엇을 필요로 하는지 먼저 드러나야 API 를 붙이는 일이 단순해진다(D-170).
+**이 순서의 위험은 목업 드리프트다** — 규칙이 늘수록 목업이 서버와 다른 답을 낼 여지가 커지고,
+그때는 화면이 "서버에 없는 동작"에 기대게 된다. 네 겹으로 막는다:
+
+1. **스키마·API 를 화면보다 먼저 문서로 확정**한다 — 이 §11 이 그 확정본이다. 목업은 이 문서를 구현한다.
+2. 화면은 `src/api/types.ts`(서버 DTO) **외의 타입을 만들지 않는다**. 목업 전용 필드 금지.
+3. 목업도 **도메인 규칙을 같은 이름의 함수로** 구현한다(`src/data/rules.ts`) — 서버 `domain/chat.rs` 와
+   함수명·판정을 1:1 로 맞춰, 연결 시 대조가 눈으로 끝나게.
+4. CI `chat-app` 잡(`tsc --noEmit`) 유지 — 계약이 어긋나면 컴파일이 깨진다.
+
+### 11-1. 로그인 — 1st-party 자격증명 엔드포인트
+
+**결정: 앱 안에서 아이디/비밀번호를 직접 받는다.** 단 OAuth2 ROPC(`grant_type=password`)는 쓰지 않는다 —
+OAuth 2.1 에서 폐기된 그랜트를 뼈대에 새로 심으면 파생 사이트가 전부 물려받는다. 대신 **1st-party 전용
+로그인 엔드포인트**를 따로 둔다.
+
+**왜 브라우저 왕복(RFC 8252)이 아닌가**: 브라우저 왕복의 핵심 이점은 *서드파티 앱에 비밀번호를 주지 않는 것*인데,
+이 앱은 인증 서버와 **같은 조직이 만든 1st-party** 다 — 앱이 이미 신뢰 경계 안에 있어 그 이점이 성립하지 않는다.
+남는 것은 왕복 UX 비용뿐이다.
+
+**단, 소셜 로그인(D-087)은 계속 브라우저 왕복이다.** 카카오/네이버/구글은 우리가 비밀번호를 만질 수 없다.
+→ 로그인 화면은 **자체 계정 = 앱 내 폼 / 소셜 = 시스템 브라우저** 하이브리드가 된다.
+
+#### 스키마
+```sql
+ALTER TABLE api_clients ADD COLUMN first_party BOOLEAN NOT NULL DEFAULT FALSE;
+```
+`client_type`(confidential|public)에 값을 더하지 않는다 — 그건 **시크릿 보유 여부**의 축이고,
+`first_party` 는 **신뢰 여부**의 축이라 서로 직교한다. 채팅 앱은 `client_type='public'`(PKCE 가능) +
+`first_party=true` 다. 관리자 화면에서만 켤 수 있고, 기본값 FALSE 라 기존 클라이언트는 영향 없다.
+
+#### API
+| 메서드/경로 | 설명 |
+|---|---|
+| `POST /api/v1/auth/login` | `{ client_id, login_id, password, captcha_token? }` → 토큰 |
+| (갱신) `POST /api/oauth/token` | `grant_type=refresh_token` **기존 것 재사용** — 새 경로를 만들지 않는다 |
+
+- 성공 `200`: `{ access_token, refresh_token, token_type:"Bearer", expires_in, scopes, user:{id,name,avatar} }`
+  발급 토큰은 `api_tokens.user_id` 가 채워진 **사용자 위임 토큰**(채팅이 요구하는 그것, D-169)이고
+  스코프는 해당 클라이언트의 승인 스코프로 제한된다.
+- 실패: `401 invalid_credentials` — **아이디 오류와 비밀번호 오류를 구분하지 않는다**(계정 존재 여부 유출).
+  `403 captcha_required` · `429 too_many_attempts` · `403 dormant_account`(`users.is_dormant`) ·
+  `403 client_not_first_party`(플래그 없는 클라이언트가 호출).
+
+#### 도메인 규칙 (TDD)
+- 비밀번호 검증은 **블로킹 풀 경유**(D-062) — 로그인 스파이크가 런타임을 막지 않는다.
+- 실패 카운트는 **IP · login_id 두 축**으로 센다(한 축만 세면 분산 IP 나 아이디 스프레이 중 하나가 샌다).
+  임계 초과 → 캡차 요구(D-091 프로바이더 선택제 그대로), 더 초과 → 잠금 창.
+- 성공 시 마지막 로그인 IP 기록(D-028) — 웹 로그인과 **같은 경로를 탄다**(두 경로가 갈리면 감사 기록이 반쪽).
+- 휴면(`is_dormant`)·탈퇴 유예(D-023) 계정은 토큰을 발급하지 않고 해제 안내 코드를 준다.
+
+#### 소셜 로그인 — **Apple 로그인은 선택이 아니라 심사 통과 조건이다**
+
+App Store 심사 가이드라인 **4.8(Login Services)**: 앱이 서드파티/소셜 로그인을 제공하면 **동등한
+프라이버시 보호 로그인 수단을 함께 제공해야 한다.** 우리는 카카오·네이버·구글을 넣으므로 이 조항에
+걸리고, 실무상 그 요건을 확실히 만족시키는 것은 **Sign in with Apple** 이다. 넣지 않으면 **리젝된다.**
+
+> 자체 계정(아이디/비밀번호)만 있는 앱이라면 4.8은 적용되지 않는다 — 걸리는 원인은 소셜 3종이다.
+> 소셜을 빼는 선택지도 이론상 있지만, 가입 이탈을 감수할 이유가 없으므로 Apple 을 넣는 쪽으로 간다.
+
+**함께 걸리는 조항 — 5.1.1(v) 계정 삭제**: 계정을 만들 수 있는 앱은 **앱 안에서 계정 삭제**를 제공해야
+한다. 현재 탈퇴(D-023 유예 포함)는 **웹에만 있다** → 설정에 탈퇴 화면이 필요하다(§11-4 에 항목 추가).
+이것도 없으면 리젝 사유다.
+
+##### 두 개의 경로가 필요하다
+| 환경 | 방식 |
+|---|---|
+| **iOS 앱** | `expo-apple-authentication` 네이티브 시트 → `identityToken`(JWT)을 서버에 제출 |
+| **웹·Android** | Apple 의 OIDC 브라우저 왕복(`appleid.apple.com/auth/authorize`) |
+
+##### 백엔드 — 기존 `OauthProvider` 트레이트로는 안 덮인다
+현재 트레이트는 `authorize URL → token URL → userinfo URL` 3단 패턴을 전제하는데(카카오·네이버·구글),
+Apple 은 셋 다 어긋난다:
+
+1. **`client_secret` 이 정적 문자열이 아니다** — 개인키(.p8)로 서명한 **ES256 JWT** 를 매 요청 만들어야
+   하고 최대 6개월 만료다. `.env` 에 넣는 값은 `APPLE_TEAM_ID`·`APPLE_KEY_ID`·`APPLE_CLIENT_ID`·
+   `APPLE_PRIVATE_KEY`(P8) 네 개이고, 시크릿은 **런타임에 생성**한다.
+2. **userinfo 엔드포인트가 없다** — 사용자 정보는 `id_token` 클레임에서 뽑는다.
+3. **`response_mode=form_post`** — scope(name·email)를 요청하면 콜백이 GET 이 아니라 **POST** 로 온다.
+   기존 콜백 라우트가 GET 전용이면 그대로 깨진다.
+
+→ 트레이트에 **선택 훅**(동적 시크릿 생성 / id_token 클레임 파싱 / 콜백 메서드)을 더하거나, Apple 만
+별도 핸들러로 둔다. **별도 핸들러를 권한다** — 하나뿐인 예외를 위해 공용 트레이트를 넓히면 나머지 셋이
+쓰지 않는 구멍이 트레이트에 남는다(D-161: 공개 표면은 계약이다).
+
+**앱 전용 엔드포인트**: `POST /api/v1/auth/social/apple { identity_token, nonce, full_name? }`
+- 검증: Apple JWKS(`https://appleid.apple.com/auth/keys`, 캐시)로 **서명 검증** → `iss=https://appleid.apple.com`
+  · `aud=` 우리 client_id · `exp` 미경과 · `nonce` 일치. **토큰을 디코드만 하고 믿으면 누구나 남의 계정으로
+  로그인한다** — 서명 검증이 이 기능의 전부다.
+- 연결: `user_identities(provider='apple', provider_uid=<sub>)` — 기존 테이블 그대로. 신규면 회원 생성 +
+  link-on-login(D-088).
+
+##### 반드시 지켜야 할 함정 3가지
+1. **이름·이메일은 최초 1회만 온다.** 두 번째 로그인부터는 `sub` 만 온다 — 최초 응답에서 저장하지 않으면
+   **영영 못 받는다**(사용자가 iOS 설정에서 앱 연결을 지우고 다시 로그인해야 복구된다). 최초 응답 처리 실패를
+   조용히 넘기면 안 되는 이유다(D-101 계열 — 삼켜지는 실패 금지).
+2. **Private Relay 이메일**(`@privaterelay.appleid.com`): 사용자가 "이메일 가리기"를 고르면 릴레이 주소가 온다.
+   메일은 갈 수 있지만 **발신 도메인을 Apple 에 등록**(Email Sources)해야 전달된다. 그리고 이 주소로는
+   **이메일 기준 계정 병합이 성립하지 않는다** — 계정 매칭은 반드시 `sub` 기준으로 한다
+   (기존 정책과 같다: `user_identities.email` 은 표시용이지 매칭용이 아니다, D-087).
+   `users.email` UNIQUE(0020) 와 충돌하지 않도록 릴레이 주소도 정상 이메일로 취급해 저장한다.
+3. **네이티브 모듈이다.** `expo-apple-authentication` 은 **Expo Go 에서 돌지 않고 dev build 가 필요하다** —
+   D-170 이 네이티브 모듈을 피한 이유(즉시 확인 가능한 화면)가 여기서 처음 무너진다.
+   → **M7(화면)에서는 Apple 버튼의 자리와 눌렀을 때의 흐름만 목업으로 두고, 실제 연동은 M9(연결) +
+   dev build 부터** 한다. iOS 외 플랫폼에서는 버튼을 감춘다(`Platform.OS === 'ios'`).
+
+##### 권장(필수 아님)
+Apple **Server-to-Server Notifications**(계정 삭제·연결 해제 통지) 수신 엔드포인트 — 사용자가 Apple 쪽에서
+연결을 끊었는데 우리 DB 에 identity 가 남아 있는 상태를 정리한다.
+
+#### 앱 화면
+`(auth)/login.tsx` 를 폼으로 교체 — react-hook-form + zod, 아이디/비밀번호, 오류 문구 i18n,
+자동 로그인 토글, 하단에 회원가입·비밀번호 찾기 링크(웹으로 이동).
+소셜 버튼은 **Apple(iOS 최상단) · 카카오 · 네이버 · 구글** — Apple 은 자체 디자인 가이드(버튼 모양·문구·
+색상 규정)를 따라야 하므로 `expo-apple-authentication` 이 제공하는 네이티브 버튼을 쓴다(임의 스타일 리젝 사유).
+
+### 11-2. 친구 — 승인제(요청 → 수락)
+
+**결정: 요청 후 상대가 수락해야 친구가 된다(페북식).** 즉시 추가(카톡식)는 전화번호부처럼 *이미 아는 사이*라는
+외부 근거가 있을 때 성립하는 모델인데, 여기엔 그 근거가 없다 — 아이디 검색만으로 일방적 연결이 되면
+**스팸의 입구가 그대로 열린다**. 승인제는 그 입구에 사람을 세운다.
+
+#### 스키마
+```sql
+CREATE TABLE chat_friends (
+    id BIGSERIAL PRIMARY KEY,
+    requester_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    addressee_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('pending','accepted','rejected')),
+    -- 'min:max' — direct_key(D-169)와 같은 방식의 DB 방어선.
+    -- 두 사람이 동시에 서로에게 요청해도 관계는 하나만 성립한다.
+    pair_key TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    responded_at TIMESTAMPTZ
+);
+CREATE INDEX idx_chat_friends_req ON chat_friends(requester_id, status);
+CREATE INDEX idx_chat_friends_adr ON chat_friends(addressee_id, status);
+```
+**행은 하나다**(양방향 2행 미러링 아님). 미러링은 읽기가 인덱스 한 방이라 빠르지만 두 행이 갈라질 수
+있고, 갈라지면 어느 쪽이 진실인지 코드가 답하지 못한다. 방향은 `requester_id` 가 갖는다 —
+"내가 보낸 요청"과 "받은 요청"을 화면이 구분해야 하므로 방향 정보는 버릴 수 없다.
+
+#### API
+| 메서드/경로 | 설명 |
+|---|---|
+| `GET /chat/friends?status=accepted\|incoming\|outgoing` | 목록 |
+| `POST /chat/friends` | `{ user_id }` 요청 — 멱등 |
+| `POST /chat/friends/{userId}/accept` | 수락 |
+| `POST /chat/friends/{userId}/reject` | 거절 |
+| `DELETE /chat/friends/{userId}` | 끊기(수락 상태 해제) |
+| `GET /chat/friends/pending_count` | 배지 |
+
+#### 도메인 규칙 (TDD)
+- 자기 자신에게 요청 금지.
+- **교차 요청은 즉시 성립**: A→B 가 pending 인데 B→A 가 오면 새 행을 만들지 않고 그 행을 `accepted` 로.
+  (안 그러면 서로 요청해 놓고 둘 다 상대의 수락을 기다린다.)
+- 이미 `accepted` 면 재요청은 성공 응답 + 무변경(멱등).
+- **차단 관계면 요청 거부** — 차단이 친구보다 세다(§11-3).
+- 거절은 행을 `rejected` 로 **남긴다**(지우면 즉시 재요청이 가능해 거절이 무의미해진다).
+  재요청은 `responded_at + 7일` 이후. 단 **거절한 쪽이 먼저 요청하면 즉시 성립**한다(마음이 바뀐 경우).
+- 친구 수 상한 2000 — 무제한이면 목록 화면과 스팸 방어가 동시에 무너진다.
+- 끊기는 양쪽 즉시 해제하되 **기존 direct 대화는 지우지 않는다**(대화 기록은 관계와 별개다).
+
+#### 정책 설정
+`site_settings`: `chat_direct_requires_friend`(기본 **false**). true 면 친구가 아닌 상대와 direct 대화를
+열 수 없다. 뼈대이므로 하드코딩하지 않고 설정으로 둔다(D-026).
+
+#### 앱 화면
+탭 구성을 **친구 / 대화 / 설정** 으로 재편(현재 대화/새 대화/설정). "새 대화"는 대화 탭 우상단 버튼으로.
+- 친구 목록 — 검색·프로필·탭하면 direct 대화로
+- 요청함 — 받은 요청(수락/거절) · 보낸 요청(취소), 받은 요청 수 배지
+- 친구 추가 — 아이디/닉네임 검색 → 요청
+
+### 11-3. 신고 · 차단
+
+신고와 차단은 **짝으로 간다**. 신고만 있으면 처리될 때까지 계속 당하고, 차단만 있으면 가해자가
+다음 사람에게 간다.
+
+#### 스키마
+```sql
+CREATE TABLE chat_reports (
+    id BIGSERIAL PRIMARY KEY,
+    reporter_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    reported_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    conversation_id BIGINT REFERENCES chat_conversations(id) ON DELETE SET NULL,
+    message_id BIGINT,                  -- FK 없음: 원본이 지워져도 신고는 남아야 한다
+    reason TEXT NOT NULL CHECK (reason IN ('spam','abuse','sexual','illegal','other')),
+    detail TEXT NOT NULL DEFAULT '',
+    -- 신고 시점의 메시지 사본(대상 ± 앞뒤 5건). 이것이 이 테이블의 핵심이다.
+    snapshot JSONB NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','actioned','dismissed')),
+    handled_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    handled_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (reporter_id, message_id)    -- 같은 메시지 중복 신고 방지
+);
+CREATE TABLE chat_blocks (
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blocked_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, blocked_id)
+);
+```
+
+**기존 `reports` 테이블을 쓰지 않는 이유**: 그 테이블은 `post_id`/`comment_id` 전용이라 대상을 표현할 수 없고,
+컬럼을 더 붙이면 게시판 신고와 채팅 신고가 한 테이블에서 섞여 어느 쪽 규칙도 명확하지 않게 된다.
+
+**왜 스냅샷인가**: 신고 직후 가해자가 메시지를 지우면(§11-4 2-2 로 삭제가 가능해진다) **증거가 사라진다.**
+신고 시점에 본문을 박제해 두면 원본이 지워져도 판단할 수 있고, 동시에 관리자가 **대화 전체를 열람하지
+않아도 된다** — 사적 대화의 열람 범위를 신고된 구간으로 좁히는 것이 프라이버시 경계다.
+`message_id` 에 FK 를 걸지 않는 것도 같은 이유다(원본 삭제가 신고를 지우면 안 된다).
+
+#### 차단의 효과 (도메인 규칙)
+| 상황 | 동작 |
+|---|---|
+| 차단 상대와 direct 생성 | 거부 `409 blocked` |
+| 차단 상대의 메시지 | 내 화면에서 숨김(그룹은 "차단한 사용자의 메시지" 접힘, 펼치기 가능) |
+| 차단 상대의 친구 요청 | 거부, 기존 친구 관계는 해제 |
+| 차단 상대가 나를 그룹에 초대 | 거부 |
+| 이미 같은 그룹에 있음 | **나를 내보내지 않는다** — 그룹 소속은 방장의 몫이고, 나는 메시지만 안 보면 된다 |
+| 차단 사실의 통지 | **알리지 않는다** — 알리면 우회 계정을 만드는 신호가 된다 |
+
+#### API
+`POST /chat/reports` · `GET /chat/blocks` · `POST /chat/blocks {user_id}` · `DELETE /chat/blocks/{userId}`
+관리자: `/admin/chat/reports` 목록·상세(스냅샷 뷰)·처리. 처리 결과는 `admin_audit_log` 와
+조정 아카이브(D-136 라벨 보존)에 함께 남긴다 — ML 학습 라벨이 여기서 나온다.
+
+#### 앱 화면
+말풍선 롱프레스 → 신고/차단, 사유 선택 시트. 설정에 차단 목록(해제 가능).
+
+### 11-4. Tier 2 — 대화 기능 완성 (전량 착수)
+
+| # | 기능 | 스펙 |
+|---|---|---|
+| 2-1 | **첨부(이미지·파일)** | `chat_attachments(id, message_id, path, mime, size, width, height, thumb_path)`. 업로드는 **2단계**(`POST /chat/conversations/{id}/attachments` → 반환 id 로 메시지 전송) — 전송 실패 재시도 시 파일을 다시 올리지 않는다. FileStore(D-082)·클라 축소(D-099)·고아 정리(file_jobs, D-065) 재사용. `chat_messages.content` CHECK 을 `length BETWEEN 0 AND 4000` 으로 완화하고 "본문·첨부 둘 다 빈 메시지 금지"는 도메인 규칙으로 |
+| 2-2 | **메시지 삭제** | 소프트 삭제(`deleted_at`,`deleted_by`) → "삭제된 메시지입니다". 본인 or 그룹 방장. **신고 스냅샷은 영향받지 않는다**(§11-3). WS `message_deleted` 이벤트 추가 |
+| 2-3 | **그룹 제목·아바타 변경** | `PATCH /chat/conversations/{id} {title?, avatar?}` — owner 만. **현재 API 공백**(생성 시에만 title 지정 가능). WS `conversation_updated` |
+| 2-4 | **전송 레이트리밋** | 대화당·사용자당 창(기본 10초 20건 / 1분 60건), 초과 `429 rate_limited`. `security/rules.rs` 재사용. 대화 생성·초대·친구 요청·신고에도 각각의 창 |
+| 2-5 | **스팸 자동 판정** | `send_message` 에 `classify_and_record`(D-136) 연결. **기본은 라벨만 적재**하고 차단하지 않는다(Phase 0 = 라벨 보존). 임계 초과 시 신고 큐에 자동 등재 |
+| 2-6 | **대화별 알림 끄기·고정·숨김** | `chat_participants` 에 `muted_until`,`pinned_at`,`hidden_at`. `PATCH /chat/conversations/{id}/settings`. **푸시 워커가 mute 를 존중**해야 의미가 있다. 숨김은 나가는 것과 다르다 — 새 메시지가 오면 목록에 복귀 |
+| 2-7 | **메시지 검색** | `GET /chat/search?q=&conversation_id=`. pg_trgm GIN(D-083)과 같은 방식. **내가 참여한 대화만**, 열람 범위는 2-11 정책을 따른다 |
+| 2-8 | **오프라인 전송 큐** | 앱이 실패 메시지를 보관·재시도. 서버는 **멱등키 필수** — `chat_messages.client_message_id UUID` + `UNIQUE(conversation_id, client_message_id)`, 재시도는 기존 메시지를 그대로 반환(D-148 선점) |
+| 2-9 | **아바타 표시** | `users.avatar` 가 이미 있다 — 참여자·메시지 DTO 에 필드 추가와 화면 반영만 |
+| 2-10 | **푸시 딥링크** | 알림 payload 에 `conversation_id` → 탭하면 해당 대화방. `ondolchat://chat/{id}` |
+| 2-12 | **앱 내 계정 삭제(탈퇴)** | App Store 5.1.1(v) **필수** — 계정을 만들 수 있는 앱은 앱 안에서 지울 수 있어야 한다. 현재 탈퇴는 웹에만 있다. 설정 → 계정 삭제, 기존 탈퇴 유예(D-023) 로직 재사용, `DELETE /api/v1/auth/account` |
+| 2-11 | **과거 메시지 열람 범위** | `chat_conversations.history_visibility('all'\|'since_join')`. 지금은 초대된 사람이 **가입 전 대화 전부를 본다** — 사적 그룹은 그게 자연스럽지만 공개 채널(§11-5)에선 곤란하다. 기본: direct·group = `all`, channel = `since_join`. 판정은 `chat_participants.joined_at` 기준 |
+
+### 11-5. 초대 링크 · 공개 채널
+
+**초대 링크**란: 방장이 링크를 만들어 앱 밖(문자·메일·다른 메신저)으로 뿌리면, 받은 사람이 그 링크를 열어
+스스로 대화에 들어오는 방식이다. 지금은 방장이 회원을 **검색해 초대**해야만 해서, 상대의 아이디를 모르면
+모을 방법이 없다.
+
+**공개 채널**이란: 목록에서 검색해 누구나 들어올 수 있는 대화다(디스코드 서버·텔레그램 공개 채널).
+초대라는 행위 자체가 없고, 공지형(방장만 쓰기)으로 두면 **방송 채널**이 된다.
+
+#### 스키마
+```sql
+ALTER TABLE chat_conversations
+  DROP CONSTRAINT chat_conversations_kind_check,
+  ADD CONSTRAINT chat_conversations_kind_check CHECK (kind IN ('direct','group','channel'));
+ALTER TABLE chat_conversations
+  ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')),
+  ADD COLUMN slug TEXT UNIQUE,          -- 공개 채널 주소
+  ADD COLUMN read_only BOOLEAN NOT NULL DEFAULT FALSE,   -- 공지형: 방장만 쓰기
+  ADD COLUMN history_visibility TEXT NOT NULL DEFAULT 'all'
+      CHECK (history_visibility IN ('all','since_join'));
+
+CREATE TABLE chat_invites (
+    id BIGSERIAL PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE,          -- CSPRNG 22자 (base64url 128bit)
+    created_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+    expires_at TIMESTAMPTZ NOT NULL,    -- NULL 불가 — 무기한 링크는 만들지 않는다
+    max_uses INT,                       -- NULL = 무제한
+    used_count INT NOT NULL DEFAULT 0,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE chat_invite_uses (
+    invite_id BIGINT NOT NULL REFERENCES chat_invites(id) ON DELETE CASCADE,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    used_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (invite_id, user_id)
+);
+```
+
+#### API
+`POST /chat/conversations/{id}/invites` (owner) → `{code, url, expires_at}` ·
+`GET /chat/invites/{code}` (미리보기: 대화명·인원수, **로그인 없이도 조회 가능하되 내용은 안 준다**) ·
+`POST /chat/invites/{code}/accept` · `DELETE /chat/invites/{code}` (폐기) ·
+`GET /chat/channels?q=` (공개 채널 디렉터리) · `POST /chat/conversations/{id}/join` (공개 채널 참여)
+
+#### 도메인 규칙 (TDD)
+- **만료는 필수**다(`expires_at NOT NULL`, 기본 7일). 무기한 링크는 유출 시 회수 수단이 링크 폐기밖에 없다.
+- 사용 횟수 상한·폐기·`chat_invite_uses` 기록 — 누가 언제 어느 링크로 들어왔는지 남는다.
+- 차단한 사람은 링크로도 못 들어온다(§11-3 우선).
+- `read_only` 채널에서 멤버의 전송은 `403 read_only_conversation`.
+- 공개 채널은 **참여자 상한 100(D-169)을 적용하지 않는다** — 대신 초대·참여 레이트리밋과 방장 승인 옵션.
+- 공개 채널 생성 권한은 회원 레벨(D-019)로 제한 가능 — 설정.
+
+#### 앱 화면
+채널 찾기(디렉터리 검색·참여) · 대화 정보에 "초대 링크" 절(생성·복사·폐기) ·
+딥링크 `ondolchat://invite/{code}` 로 앱이 열리면 미리보기 → 참여.
+
+### 11-6. 메시지 보존 정책 (retention)
+
+**왜 필요한가**: (1) 대화는 무한히 쌓이는데 지우는 사람이 없다, (2) 개인정보는 목적 달성 후 지우는 것이
+원칙이고, (3) 사고가 났을 때 **없는 데이터는 유출되지 않는다**.
+
+#### 정책 축 3개
+| 축 | 위치 | 기본값 |
+|---|---|---|
+| 전역 보존 기간 | `site_settings.chat_retention_days` | `0` = 무제한(뼈대 기본은 아무것도 지우지 않는다) |
+| 대화별 보존 기간 | `chat_conversations.retention_days` | NULL = 전역 따름. **전역보다 짧게만** 설정 가능 |
+| 삭제 방식 | `site_settings.chat_retention_mode` | `hard`(행 삭제) \| `anonymize`(본문만 비우고 시각·발신자 유지) |
+
+전역보다 긴 대화별 설정을 막는 이유: 운영자가 정한 상한을 방장이 개별적으로 뚫으면 정책이 정책이 아니게 된다.
+
+#### 워커 (`chat_retention`, 일 1회)
+- 대상: `created_at < now() - interval` 인 메시지를 **배치 상한**(예: 10,000건/틱)으로 나눠 삭제.
+- 첨부는 행만 지우고 물리 파일은 `file_jobs` 큐로(D-065) — 워커 안에서 파일 IO 를 하면 한 건이 막을 때
+  전체가 밀린다.
+- 다중 인스턴스 대비 **advisory lock**(D-154), 패닉 격리·데드레터·밀린 틱 처리(D-150) — 기존 워커 규약 그대로.
+- **신고 스냅샷은 보존 기간의 예외다**: 원본이 지워져도 `chat_reports.snapshot` 은 남는다(증거).
+  다만 영구는 아니다 — `chat_report_retention_days`(기본 365) 뒤 신고 자체를 정리한다.
+- 읽음 커서(`last_read_message_id`)가 삭제된 메시지를 가리켜도 **무해하다** — 커서는 정수 비교라 대상 행의
+  존재를 요구하지 않는다(D-169 의 단조·상한 규칙 그대로 성립).
+
+#### 사용자에게 알린다
+보존 기간이 켜진 대화는 대화방 상단에 "이 대화의 메시지는 N일 후 삭제됩니다"를 **항상 표시**한다.
+지워지는데 알리지 않으면 사용자는 그것을 사고로 여긴다 — 운영 중인 시스템은 사용자에게 거짓을 말하지 않는다(D-157).
+
+#### 탈퇴 회원
+지금은 `sender_id` 만 `SET NULL`(익명화)이고 본문은 남는다 — 남은 참여자의 대화 맥락을 지키기 위한 선택이다(D-169).
+`site_settings.chat_purge_on_withdraw` 로 "탈퇴 시 본문까지 삭제"를 선택할 수 있게 한다(기본 false).
+
+### 11-7. 마일스톤 (M7~M10)
+
+| | 범위 | 산출물 |
+|---|---|---|
+| **M7** 화면(목업) | §11-1 로그인 폼 → §11-2 친구 → §11-3 신고·차단 → §11-4 → §11-5 → §11-6 표시 | 앱 화면 전량 + `src/data/rules.ts`(서버 규칙 미러) |
+| **M8** 백엔드 | 마이그레이션 0030~ · API · 도메인 규칙 TDD · 관리자 신고 큐 · 보존 워커 · **문서화(§5-F)** | 서버 기능 전량 |
+| **M9** 연결 | 로그인 실연결 · `httpClient` · WS 구독 · 푸시(M5) · 목업 삭제 | `IS_MOCK=false` |
+| **M10** 배포 | EAS 빌드 · 내부 배포 · 스토어 | |
+
+M7 과 M8 은 병행 가능하다. **M9 는 M7 이 끝난 뒤에 시작한다**(§11-0).
 
 ---
 

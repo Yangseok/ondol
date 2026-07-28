@@ -220,10 +220,10 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] 자동 태깅(다중 클래스) — 카테고리 미선택 시 예측 채움(수동 선택 불침범)
 - [ ] GBDT 업그레이드 · 실데이터 재학습 — **라벨 축적 후** (상세: [ML-CONTENT-CLASSIFICATION.md](ML-CONTENT-CLASSIFICATION.md))
 
-## Phase 16 — 모바일 채팅 앱 + 채팅 공개 API (D-137) — **백엔드 구현 완료, 앱 진행 중**
+## Phase 16 — 모바일 채팅 앱 + 채팅 공개 API (D-137) — **MVP 완료, Phase 16-2 진행**
 
 기존 쪽지(`messages`)는 고정 1:1이라 그룹으로 확장되지 않는다 → 채팅 전용 스키마를 신설했다(D-169).
-전체 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8.
+MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **다음 범위는 §11(D-171)**.
 
 - [x] 스키마 — `chat_conversations` / `chat_participants` / `chat_messages` / `chat_push_tokens`
       (그룹이 기본, 1:1은 참여자 2명 + `direct_key` UNIQUE로 중복 방지). feature `chat` — D-169
@@ -234,9 +234,44 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [ ] 푸시 발송 워커 (M5) — `chat_push_tokens`는 준비됨, Expo Push 발송은 미구현
 - [x] Expo 앱 `apps/chat/` **화면 6종 완성 (목업, 서버 미연결)** — Expo SDK 57 + Router + nativewind +
       React Query + Zustand, ko/en/ja. gluestack-ui·gifted-chat 은 유보하고 얇은 래퍼로 (D-170)
-- [ ] 앱 ↔ 서버 연결 — PKCE 로그인 · `httpClient` · WS 구독 (경계는 `src/data/chatClient.ts` 한 겹)
 
 > 인프라 선행: prod compose의 Redis 서비스는 이미 opt-in 프로파일로 들어가 있다(D-104/D-137).
+
+### Phase 16-2 — 메신저로 쓸 수 있게 (D-171) — **스펙 확정, 구현 전량 미착수**
+
+대화만으로는 아무도 쓸 수 없다 — 상대를 찾을 방법(친구), 당했을 때 막을 방법(신고·차단), 지울 방법,
+사진 보낼 방법이 없다. 스펙 전문은 [CHAT-APP-PLAN.md §11](CHAT-APP-PLAN.md), 마일스톤은 §11-7.
+
+> **순서 고정**: ① 앱 화면(목업) 전량 → ② 백엔드(①과 병행 가능) → ③ **연결은 ① 완료 후** → ④ 배포.
+> 목업 드리프트는 "스키마·API 를 화면보다 먼저 문서로 확정"으로 막는다(§11-0).
+
+**M7 — 앱 화면(목업)**
+- [ ] 로그인 폼 (아이디/비밀번호 + 소셜 4종) — 지금의 버튼 하나를 대체.
+      **Apple 버튼은 자리·흐름만**(네이티브 모듈이라 dev build 필요 → 실연동은 M9)
+- [ ] 설정 → 계정 삭제(탈퇴) — App Store 5.1.1(v) 필수, 현재 웹에만 있다
+- [ ] 친구 — 목록 · 요청함(승인제) · 친구 추가, 탭을 `친구/대화/설정`으로 재편
+- [ ] 신고 · 차단 — 말풍선 롱프레스 → 사유 선택, 설정의 차단 목록
+- [ ] 대화 기능 — 첨부 · 메시지 삭제 · 그룹 제목 변경 · 알림 끄기/고정/숨김 · 검색 · 아바타
+- [ ] 초대 링크 · 공개 채널 — 채널 찾기, 대화 정보의 초대 링크 절
+- [ ] 보존 안내 표시 · `src/data/rules.ts`(서버 도메인 규칙 미러)
+
+**M8 — 백엔드** (M7과 병행 가능, 각 항목은 문서화 §5-F를 같은 커밋에서)
+- [ ] `POST /api/v1/auth/login` — 1st-party 자격증명 (`api_clients.first_party` 신설, ROPC 아님)
+- [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
+      경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
+- [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 탈퇴 유예 D-023 재사용)
+- [ ] `chat_friends` — 승인제, `pair_key` UNIQUE, 교차 요청 즉시 성립 (도메인 TDD)
+- [ ] `chat_reports`(스냅샷 JSONB) · `chat_blocks` · 관리자 신고 큐
+- [ ] 첨부 · 메시지 소프트 삭제 · `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) ·
+      레이트리밋 · D-136 판정 연결 · mute/pin/hide · 검색 · `client_message_id` 멱등키 · 열람 범위
+- [ ] `chat_invites` · 공개 채널(`kind='channel'`, `visibility`, `read_only`)
+- [ ] 보존 워커 `chat_retention` — advisory lock · 배치 상한 · 첨부는 file_jobs 큐
+
+**M9 — 연결** (M7 완료 후)
+- [ ] 로그인 실연결 · `httpClient` · WS 구독 · 푸시 · 목업 삭제 (`IS_MOCK=false`)
+
+**M10 — 배포**
+- [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어
 
 ## Phase 17 — 14축 전수 점검 후속 수선 (D-138~D-166) — 실행 항목 종결
 
