@@ -45,6 +45,12 @@ docker compose -f docker-compose.prod.yml up -d   # 컨테이너 교체(스키�
 docker compose -f docker-compose.prod.yml logs -f app   # 필요 시 확인
 ```
 
+> **선택 서비스(redis·watchtower)를 쓰는 배포라면 프로파일을 붙인 형태가 실제 명령이다** —
+> 아래 [선택 서비스 프로파일](#선택-서비스-프로파일-redis--autodeploy) 참고:
+> ```bash
+> docker compose -f docker-compose.prod.yml --profile autodeploy --profile redis up -d
+> ```
+
 ### 설정만 바꿀 때 (이미지 재빌드 불필요)
 ```bash
 cd /work/ondol
@@ -52,6 +58,65 @@ nano .env                                         # 값 수정
 docker compose -f docker-compose.prod.yml up -d   # 재적용
 # nginx만 바꿨으면:  sudo nginx -t && sudo systemctl reload nginx
 ```
+
+## 선택 서비스 프로파일 (redis · autodeploy)
+
+`docker-compose.prod.yml` 에는 **기본 `up` 에 뜨지 않는** 서비스가 둘 있다(Compose profiles).
+필요한 쪽만 골라 켜라고 opt-in 으로 둔 것이다.
+
+| 프로파일 | 서비스 | 무엇에 쓰나 | 안 켜면 |
+|---|---|---|---|
+| `redis` | `ondol-redis` | 예약·예매 좌석 선점/재고/대기열의 **경합 중재**(D-104) | 앱이 InMemory 경로로 동작 — 단일 인스턴스 전제라면 정상 |
+| `autodeploy` | `ondol-watchtower` | GHCR 새 이미지를 감지해 `ondol-app` **자동 교체**(D-077) | 배포는 수동 `pull && up -d` |
+
+> compose 주석에는 채팅 실시간(D-137)도 Redis 소비자로 적혀 있는데, **현재 코드에서 Redis 를 쓰는 것은
+> 예약·예매 하나뿐**이다(채팅은 기획 단계). 예약을 안 쓰는 사이트라면 redis 프로파일은 필요 없다.
+
+둘 다 쓰는 서버의 **평상시 명령은 이것 하나**다 — 배포·설정 변경 모두 이 형태로 실행한다:
+
+```bash
+cd /work/ondol
+docker compose -f docker-compose.prod.yml --profile autodeploy --profile redis up -d
+```
+
+### Redis 는 스위치가 둘이다 (자주 걸리는 지점)
+
+컨테이너를 띄우는 것과 앱이 그걸 쓰는 것은 **별개 스위치**다. 둘 다 켜야 한다.
+
+1. `.env` 에 `REDIS_ENABLED=1` → compose 가 앱 컨테이너에 `REDIS_URL=redis://redis:6379` 주입
+2. `--profile redis` → `ondol-redis` 컨테이너 기동
+
+한쪽만 켠 결과:
+
+- **`--profile redis` 만** (`REDIS_ENABLED` 없음): redis 컨테이너는 뜨지만 앱의 `REDIS_URL` 이 비어
+  InMemory 로 동작한다. **아무 오류 없이** 리소스만 쓰는 상태 — 로그를 봐도 티가 안 난다.
+- **`REDIS_ENABLED=1` 만** (프로파일 없음): 앱이 존재하지 않는 `redis` 호스트에 붙으려 한다.
+  접속 실패를 **기동 실패로 취급**하므로(설정해 놓고 조용히 InMemory 로 강등되면 다중 인스턴스에서
+  정합성이 깨진다 — `reserve.rs from_config`) 앱이 정상 기동을 마치지 못한다.
+  `docker compose logs app` 과 healthcheck 상태로 확인한다.
+
+데이터는 `appendonly yes` 로 영속되고 볼륨 경로는 `.env` 의 `REDISDATA` 로 옮길 수 있다.
+파생 사이트를 `default-features = false` 로 빌드해 `redis` feature 를 끈 경우, `REDIS_URL` 을 주면
+"redis feature 없이 빌드됐다"는 명시적 오류로 기동을 멈춘다.
+
+### 프로파일을 빠뜨렸을 때 무슨 일이 나나 (Compose v5.3 확인)
+
+- **이미 떠 있는 프로파일 컨테이너는 죽지 않는다.** 다만 그 배포에서 **갱신 대상에서 빠진다** —
+  compose 설정이 바뀌어도 옛 컨테이너가 그대로 남는다(앱만 새 설정, redis 는 옛 설정).
+  겉으로는 성공한 배포로 보이므로 **가장 알아채기 어려운 상태**다.
+- **`down` 도 마찬가지다.** 프로파일 없이 `down` 하면 프로파일 컨테이너가 남고, 그것이 물고 있는
+  네트워크 제거도 실패한다. 완전히 내리려면 내릴 때도 같은 프로파일을 붙인다.
+- 그래서 **`up`·`down`·`pull` 전부에 같은 프로파일을 붙이는 것**이 규칙이다.
+
+플래그를 매번 붙이는 게 번거로우면 `.env` 에 고정해 둘 수 있다(compose 가 프로젝트 `.env` 에서 읽는다):
+
+```bash
+# /work/ondol/.env
+COMPOSE_PROFILES=autodeploy,redis
+```
+이러면 `docker compose -f docker-compose.prod.yml up -d` 만 쳐도 두 프로파일이 함께 적용된다.
+**서버 상태가 명령어 히스토리가 아니라 파일에 적힌다**는 점에서 이쪽이 더 안전하다 —
+다른 사람이(또는 몇 달 뒤의 내가) 플래그 없이 배포해도 구성이 어긋나지 않는다.
 
 ## 자동 배포(CD)로 올리기 — 선택
 
@@ -73,9 +138,15 @@ cd /work/ondol
 docker compose -f docker-compose.prod.yml --profile autodeploy up -d
 # → ondol-watchtower 컨테이너가 뜨고, 이후 코드 push → 이미지 빌드되면
 #    (기본 5분 주기) 서버가 ondol-app을 자동으로 최신 이미지로 교체.
+
+# redis도 함께 쓰는 서버라면 (실제로 가장 많이 쓰는 형태)
+docker compose -f docker-compose.prod.yml --profile autodeploy --profile redis up -d
 ```
 - 주기 변경: `.env`에 `WATCHTOWER_INTERVAL=60`(초) 등.
-- 끄기: `docker compose -f docker-compose.prod.yml --profile autodeploy down` 후 프로필 없이 `up -d`, 또는 `docker rm -f ondol-watchtower`.
+- 끄기: `docker rm -f ondol-watchtower` + 이후 배포에서 `--profile autodeploy` 를 빼면 된다
+  (`.env` 에 `COMPOSE_PROFILES` 를 뒀다면 거기서 `autodeploy` 제거).
+  `down` 은 앱까지 내리는 명령이라 "watchtower만 끄기"에는 과하다. 정말 전체를 내릴 때는
+  **내릴 때도 켤 때와 같은 프로파일을 붙여야** 프로파일 컨테이너가 남지 않는다.
 - GHCR 이미지가 private면 watchtower 인증 설정 필요 — **Public이면 그대로 동작**.
 - watchtower는 **이미지(코드)** 변경만 자동. `compose`/`.env` 변경은 여전히 수동(`git pull` + `up -d`).
 
@@ -149,6 +220,11 @@ grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c |
 ## 자주 겪는 것
 
 - **바꿨는데 반영 안 됨**: 이미지 빌드(Actions 초록불)까지 끝났는지 확인 → 서버에서 `pull` 다시. `docker compose images`로 실제 실행 중 이미지 태그 확인.
+- **redis/watchtower가 안 떴거나 옛 설정 그대로**: 그 배포에 `--profile` 을 빠뜨린 것이다.
+  `docker compose -f docker-compose.prod.yml ps -a` 로 확인하고, 프로파일을 붙여 다시 `up -d`
+  (매번 붙이기 싫으면 `.env` 에 `COMPOSE_PROFILES=autodeploy,redis`).
+- **예약 좌석 선점이 인스턴스마다 따로 논다**: `REDIS_ENABLED=1` 과 `--profile redis` 중 하나만 켠 상태다
+  (프로파일만 켜면 redis 는 떠 있어도 앱은 InMemory 로 동작한다 — [위 절](#redis-는-스위치가-둘이다-자주-걸리는-지점)).
 - **권한 오류(uploads/logs)**: 호스트 디렉터리를 앱 컨테이너 uid(10001)가 쓸 수 있어야 함 → `sudo chown -R 10001:10001 <업로드·로그 경로>`.
 - **방문자 IP가 전부 nginx IP로 기록**: `.env`의 `TRUSTED_PROXIES`에 nginx 호스트/도커 게이트웨이 대역 지정(WAF·통계 정확도).
 
