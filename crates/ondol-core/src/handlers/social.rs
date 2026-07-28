@@ -14,6 +14,7 @@ use serde::Deserialize;
 use tower_sessions::Session;
 
 use crate::application::login_member::LoginService;
+use crate::application::manage_member::MemberAccountRepository;
 use crate::domain::member::LoginOutcome;
 use crate::application::register_member::{RegisterMemberService, RegisterRequest};
 use crate::auth::current_user;
@@ -275,7 +276,7 @@ pub struct StartQuery {
     pub purpose: String,
 }
 
-/// 재인증 성공 표식 — `(user_id, provider, unix_secs)`. 세션에 담기고 **1회용**이다.
+/// 재인증 성공 표식 — `(user_id, provider, provider_uid, unix_secs)`. 세션에 담기고 **1회용**이다.
 pub(crate) const REAUTH_KEY: &str = "social_reauth_ok";
 
 /// 표식 유효 기간 — 짧게 둔다. 한 번의 확인으로 오래 여러 일을 하게 두면 의미가 옅어진다.
@@ -286,9 +287,10 @@ const REAUTH_VALID_SECS: i64 = 600;
 /// 세 겹이다:
 /// 1. **1회용** — 성공이든 실패든 먼저 지운다. 한 번의 재인증으로 되돌릴 수 없는 행위를
 ///    여러 번 하게 두지 않는다.
-/// 2. **연결 재검증** — 표식을 발급한 **그 제공자**가 아직 연결돼 있는지 DB로 확인한다.
-///    "아무 소셜이든 하나 있으면"으로는 부족하다: 카카오로 확인한 표식이 나중에 붙인 구글
-///    연결로 통과해 버린다.
+/// 2. **연결 재검증** — 표식을 발급한 **그 연결 자체**(제공자 + 계정 식별자)가 아직 살아 있는지
+///    DB로 확인한다. 열쇠를 느슨하게 잡으면 구멍이 한 겹씩 남는다:
+///    "아무 소셜이든" → 카카오 표식이 구글 연결로 통과 / "그 제공자면" → 카카오 A 표식이
+///    A 를 끊고 붙인 **카카오 B** 로 통과. 그래서 `(user_id, provider, provider_uid)` 로 찾는다.
 /// 3. **자격 변경 무효화** — 발급 이후 비밀번호가 바뀌었으면 낡은 증거다. 세션 밖(다른 기기)의
 ///    변경도 여기서 잡힌다 — 판정 근거를 세션이 아니라 **DB 상태**에 두었기 때문이다.
 pub(crate) async fn take_reauth(
@@ -297,33 +299,38 @@ pub(crate) async fn take_reauth(
     user_id: i64,
 ) -> Result<bool> {
     // 먼저 소비한다 — 실패해도 태워야 재시도로 표식을 재사용할 수 없다.
-    let Some((uid, provider, issued_at)) =
-        session.remove::<(i64, String, i64)>(REAUTH_KEY).await?
+    // 모양이 다른 옛 표식(세션에 남은 이전 배포의 값)은 **없는 것으로 본다** — 해석 실패를
+    // 오류로 올리면 세션 하나가 프로필 화면을 통째로 500 으로 만든다.
+    let Some((uid, provider, provider_uid, issued_at)) = session
+        .remove::<(i64, String, String, i64)>(REAUTH_KEY)
+        .await
+        .unwrap_or(None)
     else {
+        // 모양이 어긋난 값이 남아 있을 수 있으니 키 자체를 비운다.
+        let _ = session.remove::<serde_json::Value>(REAUTH_KEY).await;
         return Ok(false);
     };
 
-    let (linked,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM user_identities WHERE user_id = $1 AND provider = $2",
+    // 서버 상태 조회는 영속 계층에(테스트가 붙는 자리), 판정은 도메인에.
+    let st = MemberAccountRepository::reauth_state(
+        &SeaOrmMemberRepository::new(state.db.clone()),
+        uid,
+        &provider,
+        &provider_uid,
     )
-    .bind(uid)
-    .bind(&provider)
-    .fetch_one(&state.pool)
     .await?;
 
-    let password_changed_at: Option<chrono::DateTime<chrono::Utc>> =
-        sqlx::query_scalar("SELECT password_set_at FROM users WHERE id = $1")
-            .bind(uid)
-            .fetch_optional(&state.pool)
-            .await?
-            .flatten();
-
-    let ticket = crate::domain::member::ReauthTicket { user_id: uid, provider, issued_at };
+    let ticket = crate::domain::member::ReauthTicket {
+        user_id: uid,
+        provider,
+        provider_uid,
+        issued_at,
+    };
     let cx = crate::domain::member::ReauthContext {
         now: chrono::Utc::now().timestamp(),
         max_age_secs: REAUTH_VALID_SECS,
-        provider_still_linked: linked > 0,
-        password_changed_at: password_changed_at.map(|t| t.timestamp()),
+        identity_still_linked: st.identity_still_linked,
+        password_changed_at: st.password_changed_at,
     };
     Ok(crate::domain::member::reauth_ticket_valid(&ticket, user_id, &cx))
 }
@@ -334,7 +341,8 @@ pub(crate) async fn take_reauth(
 /// 그 자리에서 지우는 편이 정직하다** — 화면이 "본인 확인됨"을 계속 보여주다가 제출 순간
 /// 거부되는 것보다, 바뀐 즉시 다시 확인하라고 하는 쪽이 낫다.
 pub(crate) async fn drop_reauth(session: &Session) -> Result<()> {
-    let _: Option<(i64, String, i64)> = session.remove(REAUTH_KEY).await?;
+    // 값의 모양과 무관하게 지운다 — 표식의 형태가 바뀌어도 무효화는 계속 동작해야 한다.
+    let _: Option<serde_json::Value> = session.remove(REAUTH_KEY).await?;
     Ok(())
 }
 
@@ -433,9 +441,14 @@ pub async fn callback(
         // 정확히 이것이다 (D-175). 소유 확인 없이 표식을 심으면 아무 소셜 계정으로 로그인해
         // 남의 계정을 지울 수 있다.
         CallbackAction::AlreadyMine if purpose == "reauth" => {
-            let uid = me.expect("AlreadyMine 은 로그인 상태에서만").id;
+            let me_id = me.expect("AlreadyMine 은 로그인 상태에서만").id;
+            // `uid` 는 이 콜백이 방금 제공자에게서 받은 **계정 식별자**(OAuth subject)다.
+            // 그 값을 표식에 함께 담아야 "발급한 그 연결"에 묶인다 (D-177).
             session
-                .insert(REAUTH_KEY, (uid, provider.clone(), chrono::Utc::now().timestamp()))
+                .insert(
+                    REAUTH_KEY,
+                    (me_id, provider.clone(), uid.clone(), chrono::Utc::now().timestamp()),
+                )
                 .await?;
             Ok(Redirect::to("/profile?reauth=ok#withdraw"))
         }

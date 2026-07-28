@@ -45,6 +45,27 @@ pub trait MemberAccountRepository {
 
     /// 탈퇴 유예를 되돌린다 (D-175) — 명시적 복구 요청 전용.
     fn restore_withdrawal(&self, user_id: i64) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// 재인증 표식을 **소비하는 시점**의 서버 상태 (D-176/D-177).
+    ///
+    /// "그 연결이 아직 있는가"는 **제공자 이름이 아니라 계정 식별자까지** 맞춰 찾아야 한다 —
+    /// 느슨하게 찾으면 같은 제공자의 다른 계정으로 갈아끼운 뒤에도 옛 표식이 통과한다.
+    /// 핸들러가 아니라 여기 두는 이유: 이건 영속 계층에 묻는 질문이고, 여기 있어야 테스트가 붙는다.
+    fn reauth_state(
+        &self,
+        user_id: i64,
+        provider: &str,
+        provider_uid: &str,
+    ) -> impl Future<Output = anyhow::Result<ReauthState>> + Send;
+}
+
+/// [`MemberAccountRepository::reauth_state`] 의 답 — 순수 판정(`reauth_ticket_valid`)의 입력이 된다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReauthState {
+    /// 표식을 발급한 **그 연결**(제공자 + 계정 식별자)이 아직 살아 있는가
+    pub identity_still_linked: bool,
+    /// 비밀번호를 마지막으로 설정·변경한 시각(unix secs). 없으면 로컬 비밀번호가 없다.
+    pub password_changed_at: Option<i64>,
 }
 
 pub struct UpdateProfileRequest {
@@ -149,6 +170,15 @@ impl<R: MemberAccountRepository> WithdrawService<R> {
     }
 }
 
+/// 이 포트의 표준 구현을 얻는다 (DI 배선 지점).
+///
+/// 구체 타입(`infrastructure::…`)은 공개하지 않는다(D-161) — 파생 사이트와 테스트가 필요한 것은
+/// **포트를 만족하는 무언가**이지 그 이름이 아니다. 이 팩터리가 있어야 영속 계층의 판정
+/// (`reauth_state` 같은)을 실제 DB로 검증할 수 있다.
+pub fn account_repository(db: sea_orm::DatabaseConnection) -> impl MemberAccountRepository {
+    crate::infrastructure::member_repository::SeaOrmMemberRepository::new(db)
+}
+
 /// 탈퇴 요청이 제시한 재인증 수단 (컨트롤러 → 유스케이스).
 pub enum WithdrawProof {
     /// 비밀번호 재입력(원문 — 검증은 인프라가 한다)
@@ -224,6 +254,9 @@ mod tests {
         async fn restore_withdrawal(&self, _id: i64) -> anyhow::Result<()> {
             self.calls.lock().unwrap().restored = true;
             Ok(())
+        }
+        async fn reauth_state(&self, _id: i64, _p: &str, _u: &str) -> anyhow::Result<ReauthState> {
+            Ok(ReauthState { identity_still_linked: true, password_changed_at: None })
         }
     }
 

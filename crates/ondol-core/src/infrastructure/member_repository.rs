@@ -5,7 +5,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::application::login_member::{MemberAuthRecord, MemberAuthRepository};
-use crate::application::manage_member::MemberAccountRepository;
+use crate::application::manage_member::{MemberAccountRepository, ReauthState};
 use crate::application::register_member::MemberRepository;
 use crate::domain::member::{MemberAuthState, NewMember, ReauthMethods};
 use crate::entities::{notifications, users};
@@ -228,6 +228,36 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
                 .fetch_one(self.db.get_postgres_connection_pool())
                 .await?;
         Ok(ReauthMethods { has_local_password, has_linked_social: linked > 0 })
+    }
+
+    async fn reauth_state(
+        &self,
+        user_id: i64,
+        provider: &str,
+        provider_uid: &str,
+    ) -> anyhow::Result<ReauthState> {
+        let pool = self.db.get_postgres_connection_pool();
+        // **그 연결 자체**를 찾는다 — provider 만으로 찾으면 같은 제공자의 다른 계정으로
+        // 갈아끼운 뒤에도 옛 표식이 통과한다 (D-177).
+        let (linked,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM user_identities
+              WHERE user_id = $1 AND provider = $2 AND provider_uid = $3",
+        )
+        .bind(user_id)
+        .bind(provider)
+        .bind(provider_uid)
+        .fetch_one(pool)
+        .await?;
+        let password_changed_at: Option<chrono::DateTime<chrono::FixedOffset>> =
+            sqlx::query_scalar("SELECT password_set_at FROM users WHERE id = $1")
+                .bind(user_id)
+                .fetch_optional(pool)
+                .await?
+                .flatten();
+        Ok(ReauthState {
+            identity_still_linked: linked > 0,
+            password_changed_at: password_changed_at.map(|t| t.timestamp()),
+        })
     }
 
     async fn restore_withdrawal(&self, user_id: i64) -> anyhow::Result<()> {

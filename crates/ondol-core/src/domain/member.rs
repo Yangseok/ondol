@@ -259,14 +259,21 @@ pub enum ReauthError {
     NoMethod,
 }
 
-/// 소셜 재인증 표식 — 콜백이 발급하고, 되돌릴 수 없는 행위가 소비한다 (D-176).
+/// 소셜 재인증 표식 — 콜백이 발급하고, 되돌릴 수 없는 행위가 소비한다 (D-176/D-177).
 ///
-/// **어느 제공자로 확인했는지**를 담는다. 없으면 "카카오로 확인한 표식"이 나중에 구글 연결로
-/// 통과하는 구멍이 생긴다 — 재인증은 "누가"뿐 아니라 "무엇으로"까지 붙잡아야 한다.
+/// **어느 연결로 확인했는지**를 담는다. 제공자 이름만으로는 부족하다:
+/// - provider 조차 없으면 "카카오로 확인한 표식"이 나중에 붙인 **구글** 연결로 통과한다.
+/// - provider 만 있으면 카카오 계정 A 로 확인한 표식이 A 를 끊고 붙인 **카카오 계정 B** 로 통과한다.
+///
+/// 그래서 제공자의 **계정 식별자(OAuth subject = `user_identities.provider_uid`)** 까지 담아
+/// "발급한 그 연결 자체"에 묶는다. 재인증이 붙잡아야 하는 것은 "누가·무엇으로"가 아니라
+/// **"누가·정확히 어느 계정으로"** 다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReauthTicket {
     pub user_id: i64,
     pub provider: String,
+    /// 제공자 쪽 계정 식별자(OAuth subject). `user_identities.provider_uid` 와 같은 값.
+    pub provider_uid: String,
     /// 발급 시각(unix secs)
     pub issued_at: i64,
 }
@@ -279,8 +286,9 @@ pub struct ReauthTicket {
 pub struct ReauthContext {
     pub now: i64,
     pub max_age_secs: i64,
-    /// 표식을 발급한 **그 제공자**가 아직 이 회원에게 연결돼 있는가
-    pub provider_still_linked: bool,
+    /// 표식을 발급한 **그 연결**(제공자 + 계정 식별자)이 아직 이 회원에게 살아 있는가.
+    /// "그 제공자의 아무 연결"이 아니라 **그 계정**이어야 한다.
+    pub identity_still_linked: bool,
     /// 비밀번호를 마지막으로 설정·변경한 시각(unix secs). 없으면 로컬 비밀번호가 없다는 뜻.
     pub password_changed_at: Option<i64>,
 }
@@ -290,7 +298,8 @@ pub struct ReauthContext {
 /// 네 가지를 **모두** 통과해야 한다:
 /// 1. 표식의 주인이 지금 행위자와 같다
 /// 2. 아직 신선하다
-/// 3. 발급한 제공자가 **여전히 연결돼 있다** — 끊었다면 그 확인의 근거가 사라진 것이다
+/// 3. 발급한 **그 연결**(제공자 + 계정)이 여전히 살아 있다 — 끊었거나 다른 계정으로 갈아끼웠다면
+///    그 확인의 근거가 사라진 것이다
 /// 4. 발급 **이후에 비밀번호가 바뀌지 않았다** — 자격이 바뀌면 그 전의 확인은 낡은 증거다
 pub fn reauth_ticket_valid(t: &ReauthTicket, actor: i64, cx: &ReauthContext) -> bool {
     if t.user_id != actor {
@@ -299,7 +308,7 @@ pub fn reauth_ticket_valid(t: &ReauthTicket, actor: i64, cx: &ReauthContext) -> 
     if cx.now - t.issued_at > cx.max_age_secs || cx.now < t.issued_at {
         return false;
     }
-    if !cx.provider_still_linked {
+    if !cx.identity_still_linked {
         return false;
     }
     // 발급과 같은 초에 일어난 변경도 이후로 본다(경계는 안전한 쪽으로).
@@ -520,13 +529,18 @@ mod tests {
     // ── 재인증 표식의 유효성 (D-176) ──
 
     fn ticket(issued_at: i64) -> ReauthTicket {
-        ReauthTicket { user_id: 1, provider: "kakao".into(), issued_at }
+        ReauthTicket {
+            user_id: 1,
+            provider: "kakao".into(),
+            provider_uid: "kakao-subject-A".into(),
+            issued_at,
+        }
     }
     fn cx() -> ReauthContext {
         ReauthContext {
             now: 1_000,
             max_age_secs: 600,
-            provider_still_linked: true,
+            identity_still_linked: true,
             password_changed_at: None,
         }
     }
@@ -548,14 +562,28 @@ mod tests {
         assert!(!reauth_ticket_valid(&ticket(2_000), 1, &cx()));
     }
 
-    /// 재인증에 쓴 제공자를 끊었으면 그 확인의 근거가 사라진 것이다.
+    /// 재인증에 쓴 **그 연결**이 사라졌으면 확인의 근거도 사라진 것이다.
     ///
-    /// 표식에 provider 를 담지 않으면 "카카오로 확인한 표식"이 나중에 붙인 구글 연결로 통과한다 —
-    /// 그래서 "아무 소셜이든 하나 있으면 통과"로는 부족하다.
+    /// 여기서 걸러지는 두 가지가 다르다는 점이 중요하다:
+    /// - 표식에 provider 가 없으면 "카카오로 확인한 표식"이 나중에 붙인 **구글** 연결로 통과한다.
+    /// - provider 만 있으면 카카오 계정 A 로 확인한 표식이 A 를 끊고 붙인 **카카오 계정 B** 로
+    ///   통과한다. 그래서 계정 식별자(OAuth subject)까지 표식에 담고, 소비 시점에 **그 행**을 찾는다.
+    ///
+    /// 이 순수 함수는 "그 연결이 아직 있는가"라는 **한 개의 사실**만 받는다 — 어느 열쇠로 찾을지는
+    /// 조회하는 쪽(`take_reauth`)의 몫이고, 그 열쇠가 `(user_id, provider, provider_uid)` 다.
     #[test]
-    fn unlinking_the_used_provider_invalidates_the_ticket() {
-        let cx = ReauthContext { provider_still_linked: false, ..cx() };
+    fn losing_the_exact_identity_invalidates_the_ticket() {
+        let cx = ReauthContext { identity_still_linked: false, ..cx() };
         assert!(!reauth_ticket_valid(&ticket(900), 1, &cx));
+    }
+
+    /// 표식은 **어느 계정으로 확인했는지**를 실제로 들고 다녀야 한다 — 조회하는 쪽이 그 값으로
+    /// 행을 찾기 때문이다. 필드가 비면 열쇠가 헐거워져 "그 제공자의 아무 계정"으로 되돌아간다.
+    #[test]
+    fn ticket_carries_the_account_identifier_not_just_the_provider() {
+        let t = ticket(900);
+        assert!(!t.provider.is_empty());
+        assert!(!t.provider_uid.is_empty(), "OAuth subject 가 있어야 그 연결을 특정할 수 있다");
     }
 
     /// 자격이 바뀌면 그 전의 확인은 낡은 증거다 — 다른 브라우저에서 바꿔도 이 표식이 죽어야 한다.

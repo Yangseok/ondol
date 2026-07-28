@@ -501,3 +501,96 @@ async fn reauth_ticket_dies_when_its_provider_is_unlinked() {
         "연결이 끊긴 뒤에는 그 제공자로 받은 재인증이 통하면 안 된다"
     );
 }
+
+/// 재인증 표식이 묻는 "그 연결이 아직 있는가"는 **계정 식별자까지** 맞춰 찾아야 한다 (D-177).
+///
+/// 앞선 시도는 표식을 실제로 발급하지 않아 어떤 구현이든 통과하는 **silent-green** 이었다
+/// (D-147). 그래서 조회를 영속 계층(`reauth_state`)으로 내리고 **그것을 직접** 검증한다 —
+/// `provider` 만 비교하는 구현이면 마지막 단언이 깨진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reauth_state_matches_the_exact_linked_account_not_just_the_provider() {
+    use ondol_core::application::manage_member::MemberAccountRepository;
+
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let account_a = format!("kakao-A-{}", uniq());
+    let account_b = format!("kakao-B-{}", uniq());
+
+    let repo = ondol_core::application::manage_member::account_repository(app.state.db.clone());
+
+    // 계정 A 를 연결한 상태 — A 로 받은 표식은 유효하다.
+    ondol_core::sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid) VALUES ($1, 'kakao', $2)",
+    )
+    .bind(uid)
+    .bind(&account_a)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let st = repo.reauth_state(uid, "kakao", &account_a).await.unwrap();
+    assert!(st.identity_still_linked, "연결된 그 계정은 살아 있어야 한다");
+    assert!(st.password_changed_at.is_some(), "가입 시 설정한 비밀번호 시각이 있어야 한다");
+
+    // A 를 떼고 **같은 제공자의 다른 계정** B 를 붙인다.
+    ondol_core::sqlx::query("DELETE FROM user_identities WHERE user_id = $1 AND provider_uid = $2")
+        .bind(uid)
+        .bind(&account_a)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid) VALUES ($1, 'kakao', $2)",
+    )
+    .bind(uid)
+    .bind(&account_b)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let st_b = repo.reauth_state(uid, "kakao", &account_b).await.unwrap();
+    assert!(st_b.identity_still_linked, "새로 붙인 계정은 그 계정으로 확인하면 살아 있다");
+
+    let st_a = repo.reauth_state(uid, "kakao", &account_a).await.unwrap();
+    assert!(
+        !st_a.identity_still_linked,
+        "제공자만 같고 계정이 다르면 '그 연결'이 아니다 — provider 만 비교하면 여기서 통과해 버린다"
+    );
+}
+
+/// 비밀번호 변경 시각은 표식 무효화의 근거다 — 다른 기기에서 바꿔도 이 값으로 잡힌다 (D-176).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reauth_state_reports_password_change_time() {
+    use ondol_core::application::manage_member::MemberAccountRepository;
+
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let repo = ondol_core::application::manage_member::account_repository(app.state.db.clone());
+
+    // 소셜 전용 계정처럼 비밀번호가 없으면 비교할 사건 자체가 없다.
+    ondol_core::sqlx::query("UPDATE users SET password_set_at = NULL WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let st = repo.reauth_state(uid, "kakao", "any").await.unwrap();
+    assert_eq!(st.password_changed_at, None);
+
+    // 비밀번호를 설정하면 그 시각이 나온다 → 그보다 먼저 발급된 표식은 죽는다.
+    ondol_core::sqlx::query("UPDATE users SET password_set_at = now() WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let st2 = repo.reauth_state(uid, "kakao", "any").await.unwrap();
+    assert!(st2.password_changed_at.is_some(), "변경 시각을 보고해야 표식을 무효화할 수 있다");
+}

@@ -164,9 +164,10 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     ctx.insert(
         "reauth_ok",
         &session
-            .get::<(i64, String, i64)>(crate::handlers::social::REAUTH_KEY)
-            .await?
-            .is_some_and(|(uid, _, _)| uid == me.id),
+            .get::<(i64, String, String, i64)>(crate::handlers::social::REAUTH_KEY)
+            .await
+            .unwrap_or(None)
+            .is_some_and(|(uid, _, _, _)| uid == me.id),
     );
     ctx.insert("social_linkable", &linkable);
     if !error.is_empty() {
