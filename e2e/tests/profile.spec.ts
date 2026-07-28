@@ -74,8 +74,9 @@ test('회원 탈퇴 → 세션 종료(로그아웃)', async ({ page }) => {
     page.waitForLoadState('networkidle'),
     page.locator('form[action="/profile/delete"] button[type="submit"]').click(),
   ]);
-  // 탈퇴 직후 로그아웃 상태(헤더에 로그인 링크) — 홈으로 리다이렉트
+  // 탈퇴 직후 로그아웃 상태(헤더에 로그인 링크) — 홈으로 리다이렉트.
+  // 홈 본문(설문 박스 등)에도 로그인 링크가 있을 수 있으므로 헤더로 한정한다.
   expect(new URL(page.url()).pathname).toBe('/');
-  await expect(page.locator('a[href="/login"]')).toBeVisible();
+  await expect(page.locator('header a[href="/login"]').first()).toBeVisible();
   await expect(page.locator('a[href="/logout"]')).toHaveCount(0);
 });

@@ -252,6 +252,7 @@
   "adm.move_up": "上へ",
   "adm.msg.mail_queued": "{n}件を送信キューに登録しました。まもなく順次送信されます。",
   "adm.msg.merged": "アカウント統合が完了しました。投稿・コメント・ポイントがこのアカウントへ移管されました。",
+  "adm.msg.tpl_need_both": "件名と本文の両方を入力してください。両方空にするとカスタムテンプレートが削除され既定値に戻ります。",
   "adm.msg.tpl_saved": "テンプレートを保存しました。",
   "adm.naver_verify": "NAVERサイト認証コード（サーチアドバイザー — naver-site-verificationの値のみ）",
   "adm.new_banner": "新しいバナー",

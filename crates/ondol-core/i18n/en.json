@@ -252,6 +252,7 @@
   "adm.move_up": "Move up",
   "adm.msg.mail_queued": "{n} messages queued for sending. They will be sent shortly in order.",
   "adm.msg.merged": "Account merge complete. Posts, comments, and points have been transferred to this account.",
+  "adm.msg.tpl_need_both": "Both subject and body are required to save. Clearing both removes the custom template and restores the default.",
   "adm.msg.tpl_saved": "Template saved.",
   "adm.naver_verify": "Naver site verification code (Search Advisor — naver-site-verification value only)",
   "adm.new_banner": "New banner",

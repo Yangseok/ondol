@@ -32,11 +32,13 @@ test('설문 생성(활성) → 홈에서 투표 → 결과 반영 → 삭제', 
   await page.goto('/', { waitUntil: 'networkidle' });
   await expect(page.locator('.poll-box')).toContainText('표');
 
-  // 삭제
+  // 삭제 — 질문 칸은 인라인 수정 input 이므로 텍스트가 아니라 value 로 행을 찾는다 (D-165)
   await page.goto('/admin/polls', { waitUntil: 'networkidle' });
+  const row = page.locator(`tr:has(input[value="${q}"])`);
+  await expect(row).toHaveCount(1);
   await Promise.all([
     page.waitForLoadState('networkidle'),
-    page.locator(`tr:has-text("${q}") form[action$="/delete"] button`).first().click(),
+    row.locator('form[action$="/delete"] button').first().click(),
   ]);
-  await expect(page.locator(`tr:has-text("${q}")`)).toHaveCount(0);
+  await expect(page.locator(`tr:has(input[value="${q}"])`)).toHaveCount(0);
 });

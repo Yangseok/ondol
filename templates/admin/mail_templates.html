@@ -3,6 +3,7 @@
 {% block content %}
 <h1>{{ t(key="adm.mail_templates_title", lang=lang) }}</h1>
 {% if message %}<p class="success">{{ message }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <p class="desc">
   {{ t(key="adm.mail_templates_desc", lang=lang) }}

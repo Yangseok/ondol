@@ -14,10 +14,13 @@ test.describe('관리자 템플릿 편집', () => {
     await page.goto('/admin/mail/templates', { waitUntil: 'networkidle' });
     const form = page.locator('form[action="/admin/mail/templates/verify_email"]');
     const orig = await form.locator('input[name="subject"]').inputValue();
+    const origBody = await form.locator('textarea[name="body"]').inputValue();
     const marker = `[E2E${uniq()}]`;
     try {
-      // 제목에 마커 추가 후 저장
+      // 제목에 마커 추가 후 저장. 커스텀 템플릿은 제목·본문이 **함께** 있어야 저장된다(D-151) —
+      // 한쪽만 채우면 저장되지 않으므로 본문도 채워 둔다.
       await form.locator('input[name="subject"]').fill(orig + ' ' + marker);
+      await form.locator('textarea[name="body"]').fill(origBody || 'E2E 본문 {{link}}');
       await Promise.all([page.waitForLoadState('networkidle'), form.locator('button[type="submit"]').click()]);
       await expect(page.locator('.success')).toBeVisible();
 
@@ -25,9 +28,10 @@ test.describe('관리자 템플릿 편집', () => {
       await page.goto('/admin/mail/templates', { waitUntil: 'networkidle' });
       await expect(page.locator('form[action="/admin/mail/templates/verify_email"] input[name="subject"]')).toHaveValue(new RegExp(marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
     } finally {
-      // 원복
+      // 원복 — 원래 둘 다 비어 있었다면 그 상태로 저장해 커스텀 행을 지운다(코드 기본값 복귀)
       const f = page.locator('form[action="/admin/mail/templates/verify_email"]');
       await f.locator('input[name="subject"]').fill(orig);
+      await f.locator('textarea[name="body"]').fill(origBody);
       await Promise.all([page.waitForLoadState('networkidle'), f.locator('button[type="submit"]').click()]);
     }
   });
@@ -47,6 +51,7 @@ test.describe('템플릿 변수 치환(실제 발송)', () => {
     await admin.goto('/admin/mail/templates', { waitUntil: 'networkidle' });
     const vf = admin.locator('form[action="/admin/mail/templates/verify_email"]');
     const origBody = await vf.locator('textarea[name="body"]').inputValue();
+    const origSubject = await vf.locator('input[name="subject"]').inputValue();
     const marker = `E2ETPL${uniq()}`;
     const newBody = `안녕하세요 {{nickname}}님 [${marker}]\n\n{{link}}`;
 
@@ -63,6 +68,8 @@ test.describe('템플릿 변수 치환(실제 발송)', () => {
     try {
       await admin.goto('/admin/mail/templates', { waitUntil: 'networkidle' });
       await vf.locator('textarea[name="body"]').fill(newBody);
+      // 제목·본문이 함께 있어야 커스텀 템플릿이 저장된다 (D-151)
+      await vf.locator('input[name="subject"]').fill(origSubject || '가입 인증');
       await Promise.all([admin.waitForLoadState('networkidle'), vf.locator('button[type="submit"]').click()]);
       await setVerify(true);
 
@@ -81,6 +88,7 @@ test.describe('템플릿 변수 치환(실제 발송)', () => {
       // 본문 원복 + 설정 원복
       await admin.goto('/admin/mail/templates', { waitUntil: 'networkidle' });
       await admin.locator('form[action="/admin/mail/templates/verify_email"] textarea[name="body"]').fill(origBody);
+      await admin.locator('form[action="/admin/mail/templates/verify_email"] input[name="subject"]').fill(origSubject);
       await Promise.all([admin.waitForLoadState('networkidle'), admin.locator('form[action="/admin/mail/templates/verify_email"] button[type="submit"]').click()]);
       await setVerify(false);
       await closeAdmin();

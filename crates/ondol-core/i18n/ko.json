@@ -252,6 +252,7 @@
   "adm.move_up": "위로",
   "adm.msg.mail_queued": "{n}건을 발송 큐에 등록했습니다. 잠시 후 순차 발송됩니다.",
   "adm.msg.merged": "계정 병합이 완료되었습니다. 글·댓글·포인트가 이 계정으로 이관되었습니다.",
+  "adm.msg.tpl_need_both": "제목과 본문을 함께 입력해야 저장됩니다. 둘 다 비우면 커스텀 템플릿이 삭제되고 기본값으로 돌아갑니다.",
   "adm.msg.tpl_saved": "템플릿을 저장했습니다.",
   "adm.naver_verify": "네이버 사이트 인증 코드 (서치어드바이저 — naver-site-verification 값만)",
   "adm.new_banner": "새 배너",

@@ -52,16 +52,23 @@ test('토큰 introspect 활성 → revoke → 비활성', async ({ page, request
   expect(tokRes.status()).toBe(200);
   const token = (await tokRes.json()).access_token as string;
 
+  // introspect/revoke 는 클라이언트 인증을 요구한다 (D-147) — 토큰만으로는 401.
+  const auth = { client_id: clientId, client_secret: secret };
+
+  // 인증 없이 호출하면 거부되는지부터 확인 (남의 토큰 캐내기 차단)
+  const unauth = await request.post('/api/oauth/introspect', { form: { token } });
+  expect(unauth.status(), '인증 없는 introspect 거부').toBe(401);
+
   // introspect → active true
-  let intro = await request.post('/api/oauth/introspect', { form: { token } });
+  let intro = await request.post('/api/oauth/introspect', { form: { token, ...auth } });
   expect((await intro.json()).active, 'introspect 활성').toBe(true);
 
   // revoke
-  const rev = await request.post('/api/oauth/revoke', { form: { token } });
+  const rev = await request.post('/api/oauth/revoke', { form: { token, ...auth } });
   expect(rev.status()).toBeLessThan(400);
 
   // introspect → active false
-  intro = await request.post('/api/oauth/introspect', { form: { token } });
+  intro = await request.post('/api/oauth/introspect', { form: { token, ...auth } });
   expect((await intro.json()).active, 'revoke 후 비활성').toBe(false);
 
   // revoke된 토큰으로 API 호출 → 거부

@@ -243,6 +243,9 @@ pub async fn mail_templates_page(
     if let Some(saved) = session.remove::<String>("tpl_saved").await? {
         ctx.insert("message", &saved);
     }
+    if let Some(err) = session.remove::<String>("tpl_error").await? {
+        ctx.insert("error", &err);
+    }
     Ok(render(&state, "admin/mail_templates.html", &ctx)?.into_response())
 }
 
@@ -257,6 +260,8 @@ pub struct MailTemplateForm {
 
 /// POST /admin/mail/templates/{scenario} — 템플릿 저장(upsert). 알려진 시나리오만 허용.
 /// 제목·본문을 **둘 다 비우면 그 언어 행을 지운다** — 커스텀을 걷어 코드 기본값으로 되돌리는 길.
+/// 한쪽만 채운 저장은 반쪽 템플릿이 되므로 받지 않는다. 예전에는 아무것도 하지 않고도
+/// "저장했습니다"를 띄워, 관리자가 반영된 줄 알고 화면을 떠났다 (D-165 후속).
 pub async fn mail_template_save(
     State(state): State<AppState>,
     session: Session,
@@ -267,27 +272,44 @@ pub async fn mail_template_save(
     let known = crate::mail::MAIL_SCENARIOS.iter().any(|(s, _)| *s == scenario);
     let lang = tpl_lang_of(&MailTemplateQuery { tpl_lang: form.tpl_lang.clone() });
     if known {
-        if form.subject.trim().is_empty() && form.body.trim().is_empty() {
-            sqlx::query("DELETE FROM mail_templates WHERE scenario = $1 AND lang = $2")
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        let (has_subject, has_body) =
+            (!form.subject.trim().is_empty(), !form.body.trim().is_empty());
+        match (has_subject, has_body) {
+            (false, false) => {
+                sqlx::query("DELETE FROM mail_templates WHERE scenario = $1 AND lang = $2")
+                    .bind(&scenario)
+                    .bind(&lang)
+                    .execute(&state.pool)
+                    .await?;
+                session
+                    .insert("tpl_saved", crate::i18n::translate(&ui, "adm.msg.tpl_saved"))
+                    .await?;
+            }
+            (true, true) => {
+                sqlx::query(
+                    "INSERT INTO mail_templates (scenario, lang, subject, body, updated_at)
+                     VALUES ($1, $2, $3, $4, now())
+                     ON CONFLICT (scenario, lang)
+                     DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_at = now()",
+                )
                 .bind(&scenario)
                 .bind(&lang)
+                .bind(form.subject.trim())
+                .bind(&form.body)
                 .execute(&state.pool)
                 .await?;
-        } else if !form.subject.trim().is_empty() && !form.body.trim().is_empty() {
-            sqlx::query(
-                "INSERT INTO mail_templates (scenario, lang, subject, body, updated_at)
-                 VALUES ($1, $2, $3, $4, now())
-                 ON CONFLICT (scenario, lang)
-                 DO UPDATE SET subject = EXCLUDED.subject, body = EXCLUDED.body, updated_at = now()",
-            )
-            .bind(&scenario)
-            .bind(&lang)
-            .bind(form.subject.trim())
-            .bind(&form.body)
-            .execute(&state.pool)
-            .await?;
+                session
+                    .insert("tpl_saved", crate::i18n::translate(&ui, "adm.msg.tpl_saved"))
+                    .await?;
+            }
+            // 한쪽만 채워진 저장은 반영되지 않는다 — 성공으로 위장하지 않고 그렇게 말한다.
+            _ => {
+                session
+                    .insert("tpl_error", crate::i18n::translate(&ui, "adm.msg.tpl_need_both"))
+                    .await?;
+            }
         }
-        session.insert("tpl_saved", crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "adm.msg.tpl_saved")).await?;
     }
     Ok(Redirect::to(&format!("/admin/mail/templates?tpl_lang={lang}")))
 }
