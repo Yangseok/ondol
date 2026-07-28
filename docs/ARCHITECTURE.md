@@ -166,6 +166,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    CTE 한 문장으로 병합 D-153), 무통장 주문. 금액은 도메인 값 객체
                    `Money`(times/checked_add = Result, 오버플로 차단) + `Quantity::MAX=999`
     reserve.rs     예약·예매 (D-104): 회차 목록/대기실/좌석맵/수량 신청/내 예매 + 관리자 회차 관리
+  realtime.rs      채팅 실시간 팬아웃 PSA (D-169) — PgListenNotifyBus(기본, LISTEN/NOTIFY,
+                   새 의존 0)/RedisPubSubBus(REDIS_URL + feature redis). 봉투의 origin 으로
+                   자기 메아리를 버리고, WS 루프는 트레이트만 의존한다. 전달 미보장(재조회로 흡수)
   reserve.rs       ReservationStore PSA (D-104) — InMemory(기본)/Redis(REDIS_URL) 경합 중재:
                    대기열 ZSet(ZADD NX/ZRANK/ZCARD/ZPOPMIN)·좌석 SET NX EX·Lua(EVALSHA) 4종.
                    admission_tick(1초 워커) 포함. 원장은 PG bookings(부분 UNIQUE가 이중예매 최종 방어)
@@ -244,6 +247,19 @@ posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021),
 comments: 비회원 지원 + likes/is_secret (D-022). users: avatar, is_blocked, email_verified, **last_login_at/is_dormant/deleted_at** (D-023).
 site_settings 키: theme, site_name, site_description, footer_text, write_interval_sec, banned_words, banned_ips, admin_ips, require_email_verification, **dormant_days, withdraw_grace_days**, **setup_pending**(설치 마법사 대기, D-124 — 랜덤 admin 비밀번호로 시드된 최초 기동만 '1').
 
+## 채팅 (D-137 기획 / D-169 구현) — 모바일 앱 백엔드
+
+feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다 — 그룹이 기본이고 1:1은
+참여자 2명인 대화의 특수 케이스다.
+
+- 테이블 4: `chat_conversations`(kind/title/`direct_key` UNIQUE) · `chat_participants`(role/읽음 커서)
+  · `chat_messages` · `chat_push_tokens`
+- 계층: `domain/chat.rs`(권한·승계·읽음 규칙, 순수) → `application/chat.rs`(`ChatRepository` 포트)
+  → `infrastructure/chat_repository.rs`(sqlx 어댑터) → `handlers/api/public/chat.rs`(REST + WS)
+- API: `/api/v1/chat/*` + `/api/v1/users/search`. 스코프 `message:read` / `message:write`,
+  **사용자 위임 토큰 전용**(앱 토큰은 403 — 대화의 주체가 될 수 없다)
+- 실시간: `/api/v1/chat/ws`는 **읽기 전용**(쓰기 경로를 REST 하나로 유지). 팬아웃은 `realtime.rs`
+
 ## 백그라운드 스케줄러 (D-023)
 
 `src/maintenance.rs` — main에서 tokio::spawn, 기동 직후 1회 + 1시간 주기:
@@ -303,7 +319,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - 포인트 변동은 반드시 `points::give()` 사용 (D-012)
 - **DDD 계층 (D-035, 상점이 레퍼런스)**: 새 복잡 도메인은 `domain/`(순수 규칙·값 객체)→`application/`(유스케이스, 리포지토리 포트)→`infrastructure/`(sqlx 어댑터)→얇은 핸들러 순으로. 도메인/유스케이스는 TDD(테스트 먼저, 가짜 리포지토리로 DB 없이). 단순 CRUD는 기존 핸들러 직결 방식 유지(과설계 금지)
 - **코어의 확장점은 `SiteHooks` 다 (D-164)**: 결제 게이트웨이·소셜 로그인 제공자·관리 권한은 파생 사이트가 코어 수정 없이 추가한다(`payment_gateways()`/`oauth_providers()`/`extra_capabilities()`). 코어 목록 뒤에 붙고, 같은 id 는 사이트가 이긴다. 레지스트리는 기동 시 1회 조립해 `AppState` 에 싣는다 — 요청 경로에서 만들지 않는다
-- **선택 도메인은 Cargo feature 로 켠다 (D-163)**: `shop`/`studio`/`reserve`/`wiki`. 기본은 전부 켬(기존 배포 무변경). 파생 사이트는 `default-features = false` 후 필요한 것만 고른다 — 라우트·관리자 화면·워커·**스키마 테이블**이 함께 빠진다(80 → 53). 새 도메인 스키마를 추가하면 `db.rs`의 `required_feature()` 매니페스트에 한 줄 등록한다. 절감은 사이트 단독 빌드(`cargo build -p <site>`)에서 생긴다 — 워크스페이스 빌드는 feature 를 합집합한다
+- **선택 도메인은 Cargo feature 로 켠다 (D-163)**: `shop`/`studio`/`reserve`/`wiki`/`chat`. 기본은 전부 켬(기존 배포 무변경). 파생 사이트는 `default-features = false` 후 필요한 것만 고른다 — 라우트·관리자 화면·워커·**스키마 테이블**이 함께 빠진다(80 → 53). 새 도메인 스키마를 추가하면 `db.rs`의 `required_feature()` 매니페스트에 한 줄 등록한다. 절감은 사이트 단독 빌드(`cargo build -p <site>`)에서 생긴다 — 워크스페이스 빌드는 feature 를 합집합한다
 - **공개 표면은 `tests/public_contract.rs` 가 정의한다 (D-161)**: 파생 사이트가 쓸 수 있는 것 = 그 파일이 임포트하는 것. 새 심볼이 파생에 필요하면 **거기에 먼저 추가**한다. 그 파일이 깨지는 변경은 파생을 깨는 변경이므로 D-081 유예 절차를 따르고, 안 깨지면 좁혀도 되는 내부 구현이다. 새 모듈은 기본을 `pub(crate)` 로 두고 필요할 때만 연다
 - **`application/`에 sqlx·`AppState`를 쓰지 않는다 (D-159)**: 유스케이스가 DB를 알면 테스트에 실 PostgreSQL이 필요해지고, 오케스트레이션 규칙(보상·분기·스냅샷)이 통합 테스트로만 지켜진다. 새 유스케이스는 포트 트레이트를 먼저 정의하고 `infrastructure/`에 어댑터를 두며, 조립은 `AppState`의 접근자 메서드 한 곳에서 한다
 - 메일 발송은 반드시 주입된 `state.mailer.send(...)` 사용, 발송 가능 여부는 `state.mailer.is_enabled()` (PSA, D-034) — `mail::config_from_env()`/구현체 직접 호출 금지

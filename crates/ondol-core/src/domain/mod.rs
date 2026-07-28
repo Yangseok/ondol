@@ -6,6 +6,8 @@
 
 pub mod access;
 pub mod blog;
+#[cfg(feature = "chat")]
+pub mod chat;
 pub mod classify;
 pub mod comment;
 pub mod geo;

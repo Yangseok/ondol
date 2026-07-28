@@ -2,6 +2,10 @@
 //! 파생 사이트(bin 크레이트)는 `SiteHooks`를 구현해 `run()`에 넘기는 것으로 시작한다.
 //! 확장 방법은 docs/DERIVED-SITES.md 참고.
 
+// OpenAPI 명세(`handlers/api/public/openapi.rs`)는 전 엔드포인트를 **하나의 `json!`** 로 쓴다.
+// 채팅 10경로가 늘면서 기본 한도(128)에 걸렸다 — 스펙이 커지는 것은 정상이므로 한도를 올린다.
+#![recursion_limit = "512"]
+
 // 파생 사이트가 코어와 동일한 버전의 의존성을 쓰도록 재노출 (D-031).
 // 사이트 크레이트는 `ondol_core::axum::...`처럼 사용 — 버전 불일치(타입 충돌)를 원천 차단한다.
 pub use anyhow;
@@ -53,6 +57,10 @@ pub mod payments;
 pub(crate) mod permissions;
 pub(crate) mod points;
 pub mod pwhash;
+/// 채팅 실시간 팬아웃 (D-169) — `AppState.chat_realtime` 의 타입이 여기 있으므로 공개다
+/// (`reserve::ReservationStore` 와 같은 수준: 타입은 보이지만 주입은 `run()` 이 한다).
+#[cfg(feature = "chat")]
+pub mod realtime;
 #[cfg(feature = "reserve")]
 pub mod reserve;
 pub mod security;
@@ -115,6 +123,10 @@ pub struct AppState {
     /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
     #[cfg(feature = "reserve")]
     pub reserve: Arc<dyn reserve::ReservationStore>,
+    /// 채팅 실시간 팬아웃 (PSA, D-169) — REDIS_URL 설정 시 Redis pub/sub, 아니면 PG LISTEN/NOTIFY.
+    /// WS 루프와 REST 핸들러는 이 포트로만 이벤트를 주고받는다(구현 교체 시 코드 불변).
+    #[cfg(feature = "chat")]
+    pub chat_realtime: Arc<dyn realtime::RealtimeBus>,
     /// 결제 게이트웨이 레지스트리 (D-164) — 코어 기본 + 사이트 추가분, 기동 시 1회 조립.
     /// 요청 경로는 이 목록만 본다(예전엔 `registry()` 가 매 요청 env 를 읽었다 — D-090 회귀).
     #[cfg(feature = "shop")]
@@ -152,6 +164,17 @@ impl AppState {
                 self.pool.clone(),
                 self.db.clone(),
             ),
+        )
+    }
+
+    /// 채팅 유스케이스 조립 (D-169) — `state.chats().send(..)` 처럼 부른다.
+    /// 어댑터 생성 비용은 풀 핸들 clone 하나라 요청마다 만들어도 무해하다(예약·상점과 동일).
+    #[cfg(feature = "chat")]
+    pub fn chats(
+        &self,
+    ) -> application::chat::ChatService<infrastructure::chat_repository::SqlxChatRepository> {
+        application::chat::ChatService::new(
+            infrastructure::chat_repository::SqlxChatRepository::new(self.pool.clone()),
         )
     }
 
@@ -589,6 +612,10 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // 예약 스토어 주입 (PSA, D-104): REDIS_URL 유무에 따라 Redis/InMemory 선택
     #[cfg(feature = "reserve")]
     let reserve = reserve::from_config(&config).await?;
+    // 채팅 실시간 버스 주입 (PSA, D-169): REDIS_URL 유무에 따라 Redis/PG LISTEN. 리스너 태스크는
+    // 이 안에서 뜨므로 **run()이 소유**한다(build_app 반복 호출로 누적되지 않게 — D-100).
+    #[cfg(feature = "chat")]
+    let chat_realtime = realtime::from_config(&config, &pool).await?;
     let state = AppState {
         db,
         pool: pool.clone(),
@@ -606,6 +633,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         book_progress: tokio::sync::broadcast::channel(256).0,
         #[cfg(feature = "reserve")]
         reserve,
+        #[cfg(feature = "chat")]
+        chat_realtime,
         #[cfg(feature = "shop")]
         payment_gateways: Arc::new(compose_gateways(&config, &site)),
         oauth_providers: Arc::new(compose_oauth(&site)),

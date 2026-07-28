@@ -42,6 +42,7 @@ fn required_feature(version: &str) -> Option<&'static str> {
         ("0019_option_soft_delete", "shop"),
         ("0023_book_published_upto", "studio"),
         ("0027_model_derived_guardrails", "studio"),
+        ("0029_chat", "chat"),
     ];
     MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
 }
@@ -53,6 +54,7 @@ fn feature_enabled(feature: &str) -> bool {
         "studio" => cfg!(feature = "studio"),
         "reserve" => cfg!(feature = "reserve"),
         "wiki" => cfg!(feature = "wiki"),
+        "chat" => cfg!(feature = "chat"),
         // 모르는 이름은 **켜진 것으로 본다** — 오타로 스키마가 조용히 빠지는 쪽이 더 위험하다.
         other => {
             tracing::warn!("마이그레이션 게이트에 알 수 없는 feature '{other}' — 적용을 강행한다");

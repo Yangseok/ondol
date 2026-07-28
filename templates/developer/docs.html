@@ -68,6 +68,19 @@
     <a href="#ep-create-comment">{{ t(key="dv.ep_create_comment", lang=lang) }}</a>
     <a href="#ep-create-order">{{ t(key="dv.ep_create_order", lang=lang) }}</a>
     <a href="#ep-order">{{ t(key="dv.ep_order", lang=lang) }}</a>
+    <div class="grp">{{ t(key="dv.grp_chat", lang=lang) }}</div>
+    <a href="#ep-chat-convs">{{ t(key="dv.ep_chat_convs", lang=lang) }}</a>
+    <a href="#ep-chat-create">{{ t(key="dv.ep_chat_create", lang=lang) }}</a>
+    <a href="#ep-chat-conv">{{ t(key="dv.ep_chat_conv", lang=lang) }}</a>
+    <a href="#ep-chat-messages">{{ t(key="dv.ep_chat_messages", lang=lang) }}</a>
+    <a href="#ep-chat-send">{{ t(key="dv.ep_chat_send", lang=lang) }}</a>
+    <a href="#ep-chat-read">{{ t(key="dv.ep_chat_read", lang=lang) }}</a>
+    <a href="#ep-chat-invite">{{ t(key="dv.ep_chat_invite", lang=lang) }}</a>
+    <a href="#ep-chat-leave">{{ t(key="dv.ep_chat_leave", lang=lang) }}</a>
+    <a href="#ep-chat-unread">{{ t(key="dv.ep_chat_unread", lang=lang) }}</a>
+    <a href="#ep-chat-push">{{ t(key="dv.ep_chat_push", lang=lang) }}</a>
+    <a href="#ep-chat-ws">{{ t(key="dv.ep_chat_ws", lang=lang) }}</a>
+    <a href="#ep-user-search">{{ t(key="dv.ep_user_search", lang=lang) }}</a>
     <div class="grp">{{ t(key="dv.grp_auth", lang=lang) }}</div>
     <a href="#ep-token">{{ t(key="dv.ep_token", lang=lang) }}</a>
     <a href="#ep-authorize">{{ t(key="dv.ep_authorize", lang=lang) }}</a>
@@ -287,6 +300,195 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/books/1/nodes/5 -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 5, "title": "1절", "kind": "section",
             "content": "&lt;p&gt;본문&lt;/p&gt;" } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-convs">
+      <h3>{{ t(key="dv.ep_chat_convs", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_convs_desc", lang=lang) }} {{ t(key="dv.chat_user_token_note", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>page</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_page", lang=lang) }}</td></tr>
+          <tr><td><code>per_page</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_per_page", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/chat/conversations -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 7, "kind": "group", "title": "스터디", "updated_at": "2026-07-28T02:10:00Z",
+              "participants": [ { "user_id": 1, "name": "관리자", "role": "owner" } ],
+              "last_message": { "id": 91, "sender_id": 2, "sender_name": "밤톨", "content": "안녕하세요" },
+              "unread": 3, "my_role": "owner" } ],
+  "page": { "page": 1, "per_page": 20, "total": 4 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-create">
+      <h3>{{ t(key="dv.ep_chat_create", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_create_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>kind</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_chat_kind", lang=lang) }}</td></tr>
+          <tr><td><code>title</code></td><td>body</td><td>string</td><td>—</td><td>{{ t(key="dv.p_chat_title", lang=lang) }}</td></tr>
+          <tr><td><code>participant_ids</code></td><td>body</td><td>array</td><td class="req">✔</td><td>{{ t(key="dv.p_chat_participants", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/conversations \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"group","title":"스터디","participant_ids":[2,3]}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp201", lang=lang) }}</div><pre>{ "data": { "id": 7, "kind": "group", "title": "스터디", "my_role": "owner", "created": true } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-conv">
+      <h3>{{ t(key="dv.ep_chat_conv", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_conv_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody><tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr></tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/chat/conversations/7 -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 7, "kind": "group", "title": "스터디", "my_role": "owner", "unread": 0,
+             "participants": [ { "user_id": 2, "name": "밤톨", "role": "member" } ] } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-messages">
+      <h3>{{ t(key="dv.ep_chat_messages", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}/messages</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_messages_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr>
+          <tr><td><code>before</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_before", lang=lang) }}</td></tr>
+          <tr><td><code>limit</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_chat_limit", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/chat/conversations/7/messages?limit=30" \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 91, "conversation_id": 7, "sender_id": 2, "sender_name": "밤톨",
+              "content": "안녕하세요", "created_at": "2026-07-28T02:10:00Z" } ],
+  "page": { "limit": 30, "next_before": 62 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-send">
+      <h3>{{ t(key="dv.ep_chat_send", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/messages</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_send_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr>
+          <tr><td><code>content</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_chat_content", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/conversations/7/messages \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" \
+  -d '{"content":"안녕하세요"}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp201", lang=lang) }}</div><pre>{ "data": { "id": 92, "conversation_id": 7, "sender_id": 1, "content": "안녕하세요" } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-read">
+      <h3>{{ t(key="dv.ep_chat_read", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/read</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_read_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr>
+          <tr><td><code>up_to_message_id</code></td><td>body</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_up_to", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/conversations/7/read \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"up_to_message_id":92}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "conversation_id": 7, "last_read_message_id": 92 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-invite">
+      <h3>{{ t(key="dv.ep_chat_invite", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/participants</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_invite_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr>
+          <tr><td><code>user_ids</code></td><td>body</td><td>array</td><td class="req">✔</td><td>{{ t(key="dv.p_invite_ids", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/conversations/7/participants \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"user_ids":[4,5]}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "added": [4, 5] } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-leave">
+      <h3>{{ t(key="dv.ep_chat_leave", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/conversations/{id}/participants/{user_id}</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_leave_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_conv_id", lang=lang) }}</td></tr>
+          <tr><td><code>user_id</code></td><td>path</td><td>integer</td><td class="req">✔</td><td>{{ t(key="dv.p_target_user", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X DELETE {{ site_url }}/api/v1/chat/conversations/7/participants/4 \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "removed": 4, "left": false, "new_owner": null, "conversation_deleted": false } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-unread">
+      <h3>{{ t(key="dv.ep_chat_unread", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/unread_count</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_unread_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/chat/unread_count -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "unread": 12 } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-push">
+      <h3>{{ t(key="dv.ep_chat_push", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/push_token</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_push_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>token</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_push_token", lang=lang) }}</td></tr>
+          <tr><td><code>platform</code></td><td>body</td><td>string</td><td>—</td><td>{{ t(key="dv.p_platform", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/push_token \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"token":"ExponentPushToken[xxx]","platform":"ios"}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "registered": true } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-ws">
+      <h3>{{ t(key="dv.ep_chat_ws", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/ws</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_ws_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "type": "message", "conversation_id": 7, "id": 92, "sender_id": 1,
+  "sender_name": "관리자", "content": "안녕하세요", "created_at": "2026-07-28T02:11:00Z" }
+{ "type": "read", "conversation_id": 7, "user_id": 2, "up_to_message_id": 92 }
+{ "type": "typing", "conversation_id": 7, "user_id": 2 }
+{ "type": "participant", "conversation_id": 7, "action": "joined", "user_id": 4 }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-user-search">
+      <h3>{{ t(key="dv.ep_user_search", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/users/search</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.user_search_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>q</code></td><td>query</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_user_q", lang=lang) }}</td></tr>
+          <tr><td><code>limit</code></td><td>query</td><td>integer</td><td>—</td><td>{{ t(key="dv.p_user_limit", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/users/search?q=밤" -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 2, "name": "밤톨" } ] }</pre></div>
     </section>
 
     <section class="api-ep" id="ep-create-post">

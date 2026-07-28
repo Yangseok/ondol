@@ -8,6 +8,8 @@
 
 #[cfg(feature = "studio")]
 pub mod books;
+#[cfg(feature = "chat")]
+pub mod chat;
 pub mod content;
 pub mod openapi;
 #[cfg(feature = "reserve")]
@@ -18,6 +20,8 @@ pub mod writes;
 
 #[cfg(feature = "studio")]
 pub use books::*;
+#[cfg(feature = "chat")]
+pub use chat::*;
 pub use content::*;
 pub use openapi::*;
 #[cfg(feature = "reserve")]

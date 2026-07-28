@@ -220,17 +220,20 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] 자동 태깅(다중 클래스) — 카테고리 미선택 시 예측 채움(수동 선택 불침범)
 - [ ] GBDT 업그레이드 · 실데이터 재학습 — **라벨 축적 후** (상세: [ML-CONTENT-CLASSIFICATION.md](ML-CONTENT-CLASSIFICATION.md))
 
-## Phase 16 — 모바일 채팅 앱 + 채팅 공개 API (D-137) — **기획 확정, 구현 미착수**
+## Phase 16 — 모바일 채팅 앱 + 채팅 공개 API (D-137) — **백엔드 구현 완료, 앱 진행 중**
 
-현재 API에는 채팅이 없다(세션 기반 1:1 쪽지만 존재, 공개 API 미노출). **백엔드 채팅 API 신설이 앱의 전제.**
+기존 쪽지(`messages`)는 고정 1:1이라 그룹으로 확장되지 않는다 → 채팅 전용 스키마를 신설했다(D-169).
 전체 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8.
 
-- [ ] 스키마 — `chat_conversations` / `chat_participants` / `chat_messages` (처음부터 그룹 채팅, 1:1은 참여자 2명)
-- [ ] OAuth `authorization_code` + PKCE (공개 클라이언트) + refresh — 모바일 로그인
-- [ ] `/api/v1/chat/*` (스코프 `message:read` / `message:write`)
-- [ ] 실시간 `/api/v1/chat/ws` — `RealtimeBus` 트레이트(PSA): 기본 PG LISTEN/NOTIFY, `REDIS_URL` 시 Redis
+- [x] 스키마 — `chat_conversations` / `chat_participants` / `chat_messages` / `chat_push_tokens`
+      (그룹이 기본, 1:1은 참여자 2명 + `direct_key` UNIQUE로 중복 방지). feature `chat` — D-169
+- [x] OAuth `authorization_code` + PKCE (공개 클라이언트) + refresh — **D-147에서 이미 구현됨**(확인 완료)
+- [x] `/api/v1/chat/*` 10경로 (스코프 `message:read` / `message:write`, 사용자 위임 토큰 전용) — D-169
+- [x] 실시간 `/api/v1/chat/ws` — `RealtimeBus` 트레이트(PSA): 기본 PG LISTEN/NOTIFY, `REDIS_URL` 시 Redis
+- [x] 문서화 — `/developer/docs`(HTML) + `/api/openapi.json` + i18n 3언어를 같은 커밋에서 (D-137 §6 규약)
+- [ ] 푸시 발송 워커 (M5) — `chat_push_tokens`는 준비됨, Expo Push 발송은 미구현
 - [ ] Expo 앱 `apps/chat/` (gluestack-ui + nativewind + gifted-chat, Zustand + React Query)
-- [ ] 문서화 — `/developer/docs`(HTML) + `/api/openapi.json`을 **구현과 같은 커밋에서** 갱신 (D-137 §6 규약)
+      — **먼저 서버 연결 없이 화면(목업)부터**, 그 뒤 API 연결
 
 > 인프라 선행: prod compose의 Redis 서비스는 이미 opt-in 프로파일로 들어가 있다(D-104/D-137).
 

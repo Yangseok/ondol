@@ -478,6 +478,25 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/v1/books", get(books_shelf))
         .route("/api/v1/books/{id}", get(book_detail))
         .route("/api/v1/books/{id}/nodes/{node}", get(book_node));
+    // DELETE 는 채팅에서만 쓴다 — 기능이 꺼진 빌드에서 미사용 경고가 나지 않도록 함께 가둔다.
+    #[cfg(feature = "chat")]
+    use axum::routing::delete;
+    // 채팅 (D-169) — 모바일 앱의 백엔드. WS 도 같은 Bearer 미들웨어 뒤에 둔다
+    // (업그레이드 전에 토큰·스코프가 검증되므로 소켓에 별도 인증 경로가 생기지 않는다).
+    #[cfg(feature = "chat")]
+    let r = r
+        .route("/api/v1/chat/conversations", get(conversations).post(create_conversation))
+        .route("/api/v1/chat/conversations/{id}", get(conversation_detail))
+        // 경로 문자열은 `.route(` 와 **같은 줄**에 둔다 — 계약 테스트(api.rs)가 이 소스를
+        // 줄 단위로 훑어 라우트 목록을 뽑고, 그 목록을 openapi·HTML 문서와 대조한다 (D-138).
+        .route("/api/v1/chat/conversations/{id}/messages", get(messages).post(send_message))
+        .route("/api/v1/chat/conversations/{id}/read", post_to(mark_read))
+        .route("/api/v1/chat/conversations/{id}/participants", post_to(invite_participants))
+        .route("/api/v1/chat/conversations/{id}/participants/{user_id}", delete(remove_participant))
+        .route("/api/v1/chat/unread_count", get(unread_count))
+        .route("/api/v1/chat/push_token", post_to(register_push_token))
+        .route("/api/v1/chat/ws", get(chat_ws))
+        .route("/api/v1/users/search", get(search_users));
 
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
         // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.

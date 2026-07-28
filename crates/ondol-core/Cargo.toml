@@ -14,8 +14,8 @@ description = "그누보드 스타일 Rust CMS 코어 — 파생 사이트의 �
 #
 # 끄면 사라지는 것: 라우트·관리자 화면·핸들러·백그라운드 작업·**스키마 테이블**.
 # 코어(회원·게시판·댓글·페이지·메뉴·알림·검색·설문·팝업·FAQ·문의·메일·권한)는 항상 있다.
-default = ["redis", "shop", "studio", "reserve", "wiki"]
-redis = ["dep:redis"]
+default = ["redis", "shop", "studio", "reserve", "wiki", "chat"]
+redis = ["dep:redis", "dep:futures-util"]
 
 # 상점 + 결제 (D-032/D-033/D-117) — 상품·장바구니·주문·후기·PG
 shop = []
@@ -25,6 +25,8 @@ studio = []
 reserve = []
 # 위키 (D-038) — 문서·리비전·승인 워크플로
 wiki = []
+# 채팅 (D-137/D-169) — 그룹 대화·메시지·실시간 WS·푸시 토큰. 모바일 앱(apps/chat)의 백엔드.
+chat = []
 
 # 서버 렌더만 쓰는 최소 구성 — 게시판/블로그형 파생 사이트용 별칭.
 blog = []
@@ -77,6 +79,9 @@ percent-encoding = "2"
 # 예약·예매 경합 중재 (D-104) — 대기열 ZSet/좌석 SET NX/Lua. feature "redis"로 온오프,
 # REDIS_URL 미설정 시 InMemory 스토어라 이 의존을 빼고 빌드해도 예약 기능은 동작한다.
 redis = { version = "0.27", optional = true, default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+# Redis pub/sub 구독 스트림(D-169)에만 쓴다. redis 크레이트가 이미 끌어오는 것과 같은 버전이라
+# 의존 그래프가 늘지 않는다(cargo-deny 중복 검사 통과).
+futures-util = { version = "0.3", optional = true, default-features = false }
 include_dir = "0.7"                 # migrations/*.sql 를 바이너리에 임베드 (D-073)
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1", "tokio1-rustls-tls"] }
 # 웹훅 아웃바운드 전송용 HTTP 클라이언트 (D-057 Phase 3a; json은 PG confirm 호출용 — D-117)

@@ -11,9 +11,18 @@ use crate::AppState;
 use crate::handlers::{page_context, render};
 use super::*;
 
-const READ_SCOPES: [&str; 6] =
-    ["board:read", "wiki:read", "shop:read", "search:read", "reserve:read", "book:read"];
-const WRITE_SCOPES: [&str; 2] = ["board:write", "shop:order"];
+const READ_SCOPES: [&str; 7] = [
+    "board:read",
+    "wiki:read",
+    "shop:read",
+    "search:read",
+    "reserve:read",
+    "book:read",
+    // 채팅 조회 (D-169) — 사용자 위임 토큰에서만 동작한다(앱 토큰에는 "나"가 없다).
+    "message:read",
+];
+/// 쓰기 스코프는 관리자 승인을 거친다(`pending_scopes`) — 채팅 전송도 같은 취급이다.
+const WRITE_SCOPES: [&str; 3] = ["board:write", "shop:order", "message:write"];
 const MAX_APPS_PER_USER: i64 = 10;
 
 #[derive(Serialize, sqlx::FromRow)]

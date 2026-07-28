@@ -3259,6 +3259,45 @@
 - **검증**: 로컬에서 동일 명령(`cargo deny check advisories licenses bans sources`) 통과 —
   `advisories ok, bans ok, licenses ok, sources ok` (cargo-deny 0.20.2). 실패했던 잡 재실행도 통과.
 
+## D-169: 채팅 백엔드 — 그룹이 기본이고, 1:1 은 참여자 2명인 대화다
+
+- 2026-07-28
+- **계기**: Phase 16(D-137) 착수. 기존 쪽지(`messages`)는 `sender_id`/`receiver_id` 고정 1:1 이라
+  참여자가 셋이 되는 순간 구조가 깨진다 — 그래서 확장이 아니라 **신규 스키마**로 갔다
+  (`chat_conversations`/`chat_participants`/`chat_messages`/`chat_push_tokens`, feature `chat`).
+- **1:1 은 특수 케이스다**: `direct_key = 'min:max'` UNIQUE 가 같은 두 사람의 대화를 하나로 묶는다.
+  응용에서 "있으면 재사용"을 먼저 확인해도 **동시에 누른 두 사람**은 응용으로 못 막는다 —
+  `ON CONFLICT DO NOTHING` + 재조회로 DB 가 승부를 낸다(D-138 의 "DB 방어선"과 같은 자리).
+- **도메인으로 끌어올린 규칙 6가지** (핸들러 if 문으로 흩어지면 경로마다 답이 달라진다, D-084):
+  참여자 정규화(나 포함·중복 제거·상한 100) / 초대·내보내기 권한(그룹 방장만, direct 는 참여자 고정) /
+  **방장 승계**(방장이 나가면 가장 먼저 들어온 남은 참여자, 아무도 없으면 대화 정리) /
+  읽음 커서 단조 증가 / **커서 상한**(존재하는 마지막 메시지) / 안읽음 판정.
+- **읽음 커서에 상한을 둔 이유**: 클라이언트가 보낸 `up_to_message_id` 를 그대로 믿으면
+  `i64::MAX` 한 번으로 **앞으로 올 메시지까지 미리 읽음** 처리된다 — 그 대화는 영영 배지가 안 뜬다.
+  후퇴 금지는 도메인 규칙이지만 동시 요청이 순서를 뒤집을 수 있어 **쓰기 SQL 에도 `GREATEST`** 를
+  건다(검사와 쓰기를 한 문장으로 — D-152).
+- **실시간은 PSA 포트**(`RealtimeBus`): 기본 `PgListenNotifyBus`(LISTEN/NOTIFY, `sqlx` 에 이미 있어
+  **새 의존 0**), `REDIS_URL` 이 있으면 `RedisPubSubBus`, 있는데 feature 가 없으면 **기동 실패**
+  (조용한 강등 금지 — `reserve::from_config` 와 같은 정책). 실시간을 Redis 에 묶으면 채팅을 쓰는
+  파생 사이트마다 Redis 가 필수가 되어 뼈대 성격(D-026)에 역행한다. PG 도 Redis 도 발행자 자신에게
+  되돌려주므로 봉투에 `origin` 을 실어 **자기 메아리를 버린다**(없으면 같은 메시지가 두 번 뜬다).
+- **WS 는 읽기 전용**이다. 소켓으로 쓰기를 허용하면 스코프·감사 로그·멱등을 지나지 않는
+  **두 번째 쓰기 경로**가 생긴다. 전송·읽음은 REST 만 받는다. 참여 여부는 이벤트마다 DB 를 치는
+  대신 30초 캐시 — 매번 치면 그룹 하나가 참여자 수만큼 쿼리를 만들고, 캐시만 믿으면 내보내진
+  사람이 계속 받는다.
+- **채팅은 사용자 위임 토큰 전용**(`403 user_token_required`). 앱 토큰(client_credentials)에는
+  "나"가 없어, `actor_user_id` 로 서비스 회원을 대신 세우면 **서비스 계정이 남의 대화에 글을 쓴다**.
+  스코프는 `message:read`(읽기) / `message:write`(승인 필요한 쓰기 스코프와 동급).
+- **PKCE 는 이미 있었다** — D-147 이 `client_type='public'` 처리를 넣어 M1 백엔드 몫은 확인으로 끝났다.
+- **문서는 같은 커밋에서**(D-137 §6): `openapi.json` 10경로 + `templates/developer/docs.html` 블록 +
+  i18n 40키(ko/en/ja). 계약 테스트가 라우터↔명세↔HTML 을 대조하므로 빠뜨리면 CI 가 잡는다.
+  이때 `openapi` 의 단일 `json!` 이 매크로 재귀 한도(128)에 걸려 `recursion_limit = "512"` 로 올렸다.
+- **검증**: 도메인 단위 16건 + 통합 12건 신규, 워크스페이스 전체 통과(도메인 430건 포함),
+  clippy 클린(`--workspace --all-targets -D warnings`), `--no-default-features --features blog`
+  (채팅 없는 파생)와 `--features chat` 양쪽 빌드 확인.
+- **남은 것**: 푸시 발송 워커(M5)와 Expo 앱(M0/M2~M6). 앱은 **서버 연결 없이 화면부터** 만든 뒤
+  API 를 붙인다(사용자 지시) — 화면 계약이 먼저 서면 붙이는 일이 단순해진다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

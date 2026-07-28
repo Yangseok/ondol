@@ -231,6 +231,10 @@ impl TestApp {
             book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
             #[cfg(feature = "reserve")]
             reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
+            // 실시간 팬아웃은 프로세스 안 전달로 충분하다 — 테스트는 인스턴스가 하나이고,
+            // PG 리스너를 띄우면 하네스마다 커넥션이 쌓인다 (D-169).
+            #[cfg(feature = "chat")]
+            chat_realtime: Arc::new(ondol_core::realtime::LocalBus::new()),
             // 확장 레지스트리 (D-164) — 테스트 하네스는 코어 기본만 조립한다.
             oauth_providers: Arc::new(ondol_core::handlers::social::core_providers()),
             capabilities: Arc::new(ondol_core::domain::access::all(&[])),

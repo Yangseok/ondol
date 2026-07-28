@@ -22,8 +22,10 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         "search:read": "Unified search",
         "reserve:read": "Reservation events / seat availability",
         "book:read": "Published books (shelf/TOC/section)",
+        "message:read": "Read conversations/messages/unread (user token only)",
         "board:write": "Create posts/comments (approval required)",
-        "shop:order": "Create/read orders (approval required)"
+        "shop:order": "Create/read orders (approval required)",
+        "message:write": "Send messages, mark read, manage conversations (user token only)"
     });
 
     // 파라미터/응답/본문 헬퍼 — 반복 줄이기
@@ -67,6 +69,21 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
         })
     };
     let r_post = r_post_of("CreatedId");
+    // 대화 생성은 **두 가지 성공**이 있다 — 새로 만들면 201, 기존 direct 를 재사용하면 200 (D-169).
+    let chat_create_responses = json!({
+        "200": ok_ref("Envelope"),
+        "201": ok_ref("Envelope"),
+        "400": err_ref("Bad request"),
+        "401": err_ref("Invalid/missing token"),
+        "403": err_ref("Insufficient scope / user token required"),
+        "429": err_ref("Rate limit exceeded")
+    });
+    // WebSocket 은 업그레이드가 성공 상태다 — 본문 스키마가 있는 200 이 아니다.
+    let ws_responses = json!({
+        "101": { "description": "Switching Protocols (WebSocket)" },
+        "401": err_ref("Invalid/missing token"),
+        "403": err_ref("Insufficient scope / user token required")
+    });
     let body = |required: serde_json::Value, props: serde_json::Value| {
         json!({ "required": true, "content": { "application/json": {
             "schema": { "type": "object", "required": required, "properties": props } } } })
@@ -81,7 +98,10 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
 발급된 토큰은 그 스코프만큼만 동작합니다. 엔드포인트마다 **필요 스코프**가 표시되며, 없으면 `403 forbidden_scope`가 납니다.\n\n\
 - `board:read` 게시판/글/댓글 조회\n- `wiki:read` 위키 문서/검색\n- `shop:read` 상품/카테고리 조회\n\
 - `search:read` 통합검색\n- `reserve:read` 예약 회차/좌석 가용성 조회 (D-112)\n- `book:read` 발행된 책 서가/목차/본문 조회 (D-112)\n\
-- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\n\
+- `message:read` 채팅 대화·메시지·안읽음 조회 (D-169)\n- `board:write` 글·댓글 작성 (관리자 승인 필요)\n- `shop:order` 주문 생성/조회 (관리자 승인 필요)\n\
+- `message:write` 메시지 전송·읽음 처리·대화 관리 (D-169)\n\n\
+> **채팅(`message:*`)은 사용자 위임 토큰에서만 동작합니다.** 앱 토큰(client_credentials)에는 \
+\"나\"가 없어 대화의 주체가 될 수 없으므로 `403 user_token_required` 를 받습니다.\n\n\
 ## 토큰 발급 (앱 토큰 · 읽기)\n\n\
 ```\ncurl -X POST {site}/api/oauth/token \\\n  -d grant_type=client_credentials \\\n  \
 -d client_id=발급ID -d client_secret=발급SECRET \\\n  -d \"scope=board:read shop:read\"\n```\n\n\
@@ -281,6 +301,98 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "tags": ["Read"], "summary": "Section content",
                 "security": [{ "oauth2": ["book:read"] }],
                 "parameters": [ p("id","path","integer",true,"Book ID"), p("node","path","integer",true,"Node ID") ],
+                "responses": r_get
+            }},
+            // 채팅 (D-169) — 모바일 앱 백엔드. 전부 **사용자 위임 토큰** 전용이다.
+            "/chat/conversations": {
+                "get": {
+                    "tags": ["Read"], "summary": "My conversations",
+                    "description": "Conversations I take part in, newest activity first. Each item carries participants[], last_message, unread and my_role.",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "parameters": [ page.clone(), per_page.clone() ], "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Create conversation",
+                    "description": "kind='direct' reuses the existing conversation between the same two members and answers 200 with created=false; a new one answers 201.",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "requestBody": body(
+                        json!(["kind","participant_ids"]),
+                        json!({
+                            "kind": {"type":"string","enum":["direct","group"]},
+                            "title": {"type":"string","description":"Group name (ignored for direct)"},
+                            "participant_ids": {"type":"array","items":{"type":"integer"},"description":"Other members; the caller is added automatically"}
+                        })
+                    ),
+                    "responses": chat_create_responses
+                }
+            },
+            "/chat/conversations/{id}": { "get": {
+                "tags": ["Read"], "summary": "Conversation detail",
+                "security": [{ "oauth2": ["message:read"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID") ], "responses": r_get
+            }},
+            "/chat/conversations/{id}/messages": {
+                "get": {
+                    "tags": ["Read"], "summary": "Messages (cursor pagination)",
+                    "description": "Newest first. Pass `before` = page.next_before to load older messages; next_before is null when exhausted.",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation ID"),
+                                    p("before","query","integer",false,"Return messages older than this id"),
+                                    p("limit","query","integer",false,"Page size (default 30, max 100)") ],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Send message",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                    "requestBody": body(json!(["content"]), json!({ "content": {"type":"string","description":"1-4000 characters"} })),
+                    "responses": r_post_of("Envelope")
+                }
+            },
+            "/chat/conversations/{id}/read": { "post": {
+                "tags": ["Write/order"], "summary": "Advance read cursor",
+                "description": "The cursor never moves backwards and never past the newest existing message.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                "requestBody": body(json!(["up_to_message_id"]), json!({ "up_to_message_id": {"type":"integer"} })),
+                "responses": r_get
+            }},
+            "/chat/conversations/{id}/participants": { "post": {
+                "tags": ["Write/order"], "summary": "Invite members (group owner)",
+                "description": "Already-present members are skipped; the response lists who was actually added.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                "requestBody": body(json!(["user_ids"]), json!({ "user_ids": {"type":"array","items":{"type":"integer"}} })),
+                "responses": r_get
+            }},
+            "/chat/conversations/{id}/participants/{user_id}": { "delete": {
+                "tags": ["Write/order"], "summary": "Leave (self) or remove (group owner)",
+                "description": "When the owner leaves, the earliest-joined remaining member becomes owner; when the last member leaves, the conversation is deleted.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID"), p("user_id","path","integer",true,"Member to remove") ],
+                "responses": r_get
+            }},
+            "/chat/unread_count": { "get": {
+                "tags": ["Read"], "summary": "Total unread badge",
+                "security": [{ "oauth2": ["message:read"] }], "responses": r_get
+            }},
+            "/chat/push_token": { "post": {
+                "tags": ["Write/order"], "summary": "Register push token (Expo)",
+                "security": [{ "oauth2": ["message:write"] }],
+                "requestBody": body(json!(["token"]), json!({ "token": {"type":"string"}, "platform": {"type":"string","description":"ios|android (optional)"} })),
+                "responses": r_get
+            }},
+            "/chat/ws": { "get": {
+                "tags": ["Read"], "summary": "Realtime events (WebSocket)",
+                "description": "Upgrades to a WebSocket carrying events for the conversations I take part in: message, read, typing, participant. Read-only — sending and read receipts go through REST so that scopes and audit logging stay on one path. Delivery is best-effort; refetch after reconnecting.",
+                "security": [{ "oauth2": ["message:read"] }],
+                "responses": ws_responses
+            }},
+            "/users/search": { "get": {
+                "tags": ["Read"], "summary": "Find members to chat with",
+                "description": "Partial match on nickname/username. Requires a query; results are capped so a token cannot enumerate the member list.",
+                "security": [{ "oauth2": ["message:read"] }],
+                "parameters": [ p("q","query","string",true,"Search query"), p("limit","query","integer",false,"Max results (default 20, max 30)") ],
                 "responses": r_get
             }}
         }
