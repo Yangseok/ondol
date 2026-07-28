@@ -1,0 +1,159 @@
+/**
+ * 서버 상태 훅 (React Query) — 대화·메시지의 소유자는 이 캐시다 (D-137 §6 상태 원칙).
+ *
+ * 데이터 출처는 `chatClient` 한 곳뿐이라, 목업 → 실제 API 전환 시 이 파일은 바뀌지 않는다.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { chatClient } from '../data/chatClient';
+import type { ConversationCard, Message } from '../api/types';
+
+export const keys = {
+  conversations: ['conversations'] as const,
+  conversation: (id: number) => ['conversation', id] as const,
+  messages: (id: number) => ['messages', id] as const,
+  unread: ['unread'] as const,
+  userSearch: (q: string) => ['userSearch', q] as const,
+};
+
+/** 한 번에 불러오는 메시지 수 — 서버 기본값과 맞춘다. */
+export const PAGE_SIZE = 30;
+
+export function useConversations() {
+  return useQuery({ queryKey: keys.conversations, queryFn: () => chatClient.listConversations() });
+}
+
+export function useConversation(id: number) {
+  return useQuery({ queryKey: keys.conversation(id), queryFn: () => chatClient.conversation(id) });
+}
+
+export function useUnreadTotal() {
+  return useQuery({ queryKey: keys.unread, queryFn: () => chatClient.unreadTotal() });
+}
+
+/**
+ * 메시지 목록 — 서버는 최신순으로 주지만 화면은 **오래된 것이 위**라서 뒤집어 둔다.
+ * 커서(`next_before`)는 화면이 들고 있다가 "이전 더 보기"에서 넘긴다.
+ */
+export function useMessages(id: number) {
+  return useQuery({
+    queryKey: keys.messages(id),
+    queryFn: async () => {
+      const newestFirst = await chatClient.messages(id, null, PAGE_SIZE);
+      return [...newestFirst].reverse();
+    },
+  });
+}
+
+export function useLoadOlderMessages(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (before: number) => {
+      const older = await chatClient.messages(id, before, PAGE_SIZE);
+      return [...older].reverse();
+    },
+    onSuccess: (older) => {
+      if (!older.length) return;
+      qc.setQueryData<Message[]>(keys.messages(id), (prev) => [...older, ...(prev ?? [])]);
+    },
+  });
+}
+
+/**
+ * 낙관적 전송 — 보낸 즉시 화면에 올리고, 실패하면 되돌린다.
+ * 임시 메시지는 **음수 id** 로 구분한다(서버 id 와 절대 겹치지 않는다).
+ */
+export function useSendMessage(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (content: string) => chatClient.send(id, content),
+    onMutate: async (content: string) => {
+      await qc.cancelQueries({ queryKey: keys.messages(id) });
+      const previous = qc.getQueryData<Message[]>(keys.messages(id)) ?? [];
+      const optimistic: Message = {
+        id: -Date.now(),
+        conversation_id: id,
+        sender_id: null,
+        sender_name: '',
+        content: content.trim(),
+        created_at: new Date().toISOString(),
+      };
+      qc.setQueryData<Message[]>(keys.messages(id), [...previous, optimistic]);
+      return { previous, optimisticId: optimistic.id };
+    },
+    onError: (_err, _content, ctx) => {
+      if (ctx) qc.setQueryData<Message[]>(keys.messages(id), ctx.previous);
+    },
+    onSuccess: (saved, _content, ctx) => {
+      qc.setQueryData<Message[]>(keys.messages(id), (prev) =>
+        (prev ?? []).map((m) => (m.id === ctx?.optimisticId ? saved : m)),
+      );
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+export function useMarkRead(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (upToMessageId: number) => chatClient.markRead(id, upToMessageId),
+    onSuccess: () => {
+      // 목록 배지와 전체 배지가 함께 줄어야 한다.
+      qc.invalidateQueries({ queryKey: keys.conversations });
+      qc.invalidateQueries({ queryKey: keys.unread });
+      qc.invalidateQueries({ queryKey: keys.conversation(id) });
+    },
+  });
+}
+
+export function useUserSearch(q: string) {
+  return useQuery({
+    queryKey: keys.userSearch(q),
+    queryFn: () => chatClient.searchUsers(q),
+    // 검색어가 없으면 서버도 빈 결과를 준다 — 요청 자체를 아낀다.
+    enabled: q.trim().length > 0,
+  });
+}
+
+export function useCreateConversation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { kind: 'direct' | 'group'; title: string; participantIds: number[] }) =>
+      chatClient.createConversation(input.kind, input.title, input.participantIds),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.conversations }),
+  });
+}
+
+export function useInvite(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (userIds: number[]) => chatClient.invite(id, userIds),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.conversation(id) });
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+export function useRemoveParticipant(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: number) => chatClient.removeParticipant(id, userId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.conversation(id) });
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+/** direct 대화의 화면 제목 — 서버는 빈 문자열을 주므로 상대 이름으로 대신 그린다. */
+export function displayTitle(c: { kind: string; title: string; participants: { user_id: number; name: string }[] }, me: number): string {
+  if (c.kind === 'group') return c.title || c.participants.map((p) => p.name).join(', ');
+  const peer = c.participants.find((p) => p.user_id !== me);
+  return peer?.name ?? '';
+}
+
+/** 목록에서 쓰는 미리보기 — 마지막 메시지가 없으면 빈 값을 준다(문구는 화면이 고른다). */
+export function previewOf(card: ConversationCard): string {
+  return card.last_message?.content ?? '';
+}

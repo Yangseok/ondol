@@ -148,6 +148,25 @@ jobs:
           path: e2e/playwright-report
           retention-days: 7
 
+  # 모바일 채팅 앱 게이트 (D-170) — `apps/chat` 타입 검사.
+  # 앱은 아직 목업 화면 단계지만, 게이트가 없으면 **API 계약 타입(src/api/types.ts)이
+  # 서버와 어긋나도 아무도 모른다** — fronts 잡을 늦게 만든 이유와 같은 실수를 반복하지 않는다.
+  chat-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/chat/package-lock.json
+      - name: Install
+        working-directory: apps/chat
+        run: npm ci
+      - name: Typecheck
+        working-directory: apps/chat
+        run: npm run typecheck
+
   # 헤드리스 프런트(트랙 B) 게이트 (D-138) — 10앱 + lib + ui.
   # 예전에는 ci.yml 에 fronts/ 를 보는 잡이 아예 없어, 어느 앱이 깨져도 CI 가 초록이었다
   # (실측 당시 tsc 는 전부 clean 이었지만 회귀를 막을 장치가 없었다).

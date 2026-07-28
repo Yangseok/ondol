@@ -232,8 +232,9 @@ XFF 체인은 오른쪽부터 신뢰 프록시를 걷어내고 처음 만나는 
 - [x] 실시간 `/api/v1/chat/ws` — `RealtimeBus` 트레이트(PSA): 기본 PG LISTEN/NOTIFY, `REDIS_URL` 시 Redis
 - [x] 문서화 — `/developer/docs`(HTML) + `/api/openapi.json` + i18n 3언어를 같은 커밋에서 (D-137 §6 규약)
 - [ ] 푸시 발송 워커 (M5) — `chat_push_tokens`는 준비됨, Expo Push 발송은 미구현
-- [ ] Expo 앱 `apps/chat/` (gluestack-ui + nativewind + gifted-chat, Zustand + React Query)
-      — **먼저 서버 연결 없이 화면(목업)부터**, 그 뒤 API 연결
+- [x] Expo 앱 `apps/chat/` **화면 6종 완성 (목업, 서버 미연결)** — Expo SDK 57 + Router + nativewind +
+      React Query + Zustand, ko/en/ja. gluestack-ui·gifted-chat 은 유보하고 얇은 래퍼로 (D-170)
+- [ ] 앱 ↔ 서버 연결 — PKCE 로그인 · `httpClient` · WS 구독 (경계는 `src/data/chatClient.ts` 한 겹)
 
 > 인프라 선행: prod compose의 Redis 서비스는 이미 opt-in 프로파일로 들어가 있다(D-104/D-137).
 

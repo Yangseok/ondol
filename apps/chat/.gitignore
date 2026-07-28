@@ -1,0 +1,15 @@
+# Expo 채팅 앱 (D-170) — 의존성·빌드 산출물
+node_modules/
+.expo/
+dist/
+web-build/
+*.tsbuildinfo
+expo-env.d.ts
+
+# 네이티브 프로젝트는 prebuild 산출물이라 커밋하지 않는다 (CNG)
+/ios
+/android
+
+# 로컬 환경값 (API 주소·OAuth client_id)
+.env
+.env.local
