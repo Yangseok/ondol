@@ -391,6 +391,19 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 **오픈 전 운영 확인** (아래 [실서버 배포 체크리스트](#실서버-배포-체크리스트) 참조 — 코드 아닌 배포 시점 항목)
 - [ ] `ADMIN_INITIAL_PASSWORD`·`DB_MAX_CONNECTIONS`·`BIND_ADDR`·SMTP·`pg_dump` cron·업로드 디렉터리 (D-025 / D-027)
 
+## Phase 18-0 — 회원 계정 인프라 (D-172) — **미착수 · 채팅 Phase 2 보다 먼저**
+
+가입 경로는 **소급이 안 되는 데이터**다. 나중에 붙이면 그때까지 가입한 회원의 경로는 영영 알 수 없다.
+스펙: [CHAT-APP-PLAN.md §12](CHAT-APP-PLAN.md).
+
+- [ ] **가입 경로** — `users.signup_channel`(CHECK 로 닫음) · `signup_provider`(열어둠, D-164 확장 존중) ·
+      `signup_client_id` · `signup_user_agent`. 백필은 `user_identities` 최초 행 기준
+- [ ] 관리자 회원 목록에 채널·제공자 필터 (D-043 공통 목록에 얹기) — 볼 수 없으면 없는 것과 같다
+- [ ] **`user_devices`** — PK `(user_id, device_id)`(주장 값이므로 회원 스코프에 가둔다) ·
+      `api_tokens.device_id` · `chat_push_tokens.device_id`
+- [ ] 기기 API 3종(`GET`/`PATCH`/`DELETE /api/v1/auth/devices`) — **폐기는 토큰 폐기까지 같은 트랜잭션**
+- [ ] 새 기기 로그인 알림(D-151 템플릿 재사용) · 유령 기기 정리(180일, 유지보수 워커) · 상한 20
+
 ## Phase 18 — 클라우드 다중 인스턴스 하드닝 — **미착수** (2026-07-28 실측)
 
 다중 인스턴스 배포의 **뼈대는 이미 서 있다**(D-024/D-025): 세션 PG 공유(sticky session 불필요) ·

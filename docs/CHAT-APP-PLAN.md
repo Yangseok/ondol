@@ -742,6 +742,106 @@ M7 과 M8 은 병행 가능하다. **M9 는 M7 이 끝난 뒤에 시작한다**(
 
 ---
 
+## 12. 회원 계정 인프라 — 가입 경로 · 디바이스 (2026-07-28 · D-172)
+
+> **이것은 채팅 기능이 아니라 코어 기능이다.** 앱 때문에 필요해졌을 뿐, feature 와 무관하게 모든 파생
+> 사이트에 적용된다(D-026). 구현되면 구조 설명은 `ARCHITECTURE.md` 로 옮기고 여기는 근거만 남긴다.
+> §11 보다 **먼저** 한다 — 뒤에 하면 이미 가입한 회원들의 경로를 영영 알 수 없다.
+
+### 12-1. 가입 경로 — 지금은 "어떻게 가입했는지"를 알 수 없다
+
+현재 `users` 에는 `signup_ip` 만 있다. 소셜 가입 여부는 `user_identities` 로 짐작할 수 있지만
+**제공자를 나중에 추가 연결하면 최초 경로를 구분할 수 없고**, 웹 가입과 앱 가입은 아예 구분되지 않는다.
+Apple·카카오·구글이 늘어날수록 이 공백이 커진다.
+
+```sql
+ALTER TABLE users
+  -- 채널은 우리가 아는 다섯이 전부다. 오타 하나가 통계를 망치므로 CHECK 로 닫는다.
+  ADD COLUMN signup_channel TEXT NOT NULL DEFAULT 'web'
+      CHECK (signup_channel IN ('web','app','admin','import','api')),
+  -- 제공자는 닫지 않는다 — 파생 사이트가 SiteHooks::oauth_providers() 로 더하기 때문(D-164).
+  -- 닫힌 열거는 그 확장을 그대로 막는다.
+  ADD COLUMN signup_provider TEXT NOT NULL DEFAULT 'local',
+  -- 앱이 여럿일 수 있다(채팅 앱·다른 파생 앱) → 어느 클라이언트에서 가입했는지
+  ADD COLUMN signup_client_id BIGINT REFERENCES api_clients(id) ON DELETE SET NULL,
+  ADD COLUMN signup_user_agent TEXT NOT NULL DEFAULT '';
+```
+- `signup_ip` 는 이미 있으므로 재사용한다(새 컬럼을 만들지 않는다).
+- **백필은 짐작이 아니라 근거로 한다**: `user_identities.created_at` 이 가장 이른 행의 `provider` 를
+  `signup_provider` 로 채운다 — 최초 연결이 곧 가입 경로인 경우가 대부분이라 정확도가 높다.
+  identity 가 없으면 `local`, 채널은 전부 `web`(앱이 없던 시절이므로 사실이다).
+- 관리자 회원 목록(D-043 공통 목록)에 **채널·제공자 필터**를 얹는다 — 기록만 하고 볼 수 없으면 없는 것과 같다.
+
+### 12-2. 디바이스 — 앱은 기기가 여럿이다
+
+목적은 셋이다: **① 내 기기 목록 + 원격 로그아웃**(폰을 잃어버리면 그 기기만 끊어야 한다) ·
+**② 푸시 대상** · **③ 새 기기 로그인 알림**.
+
+```sql
+CREATE TABLE user_devices (
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    -- 앱이 설치 시 만들어 SecureStore 에 보관하는 안정적 UUID(설치 단위). 재설치하면 새 값이 된다.
+    device_id TEXT NOT NULL,
+    platform TEXT NOT NULL CHECK (platform IN ('ios','android','web')),
+    model TEXT NOT NULL DEFAULT '',        -- "iPhone 15 Pro"
+    os_version TEXT NOT NULL DEFAULT '',
+    app_version TEXT NOT NULL DEFAULT '',
+    label TEXT NOT NULL DEFAULT '',        -- 사용자가 붙이는 이름(선택)
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_ip TEXT NOT NULL DEFAULT '',
+    revoked_at TIMESTAMPTZ,
+    -- 전역 UNIQUE 가 아니라 회원 스코프인 이유는 아래 참고
+    PRIMARY KEY (user_id, device_id)
+);
+CREATE INDEX idx_user_devices_seen ON user_devices(user_id, last_seen_at DESC);
+
+ALTER TABLE api_tokens       ADD COLUMN device_id TEXT;  -- 기기별 토큰 폐기의 연결고리
+ALTER TABLE chat_push_tokens ADD COLUMN device_id TEXT;  -- 기기 = 푸시 대상
+```
+
+**PK 를 `(user_id, device_id)` 로 두는 이유**: `device_id` 는 **클라이언트가 주장하는 값**이다. 전역
+UNIQUE 로 두면 남의 `device_id` 를 주장해 그 행을 건드릴 수 있다. 회원 스코프 안에 가두면 주장으로
+벌어질 수 있는 최악이 "내 목록에 이상한 줄이 하나 생긴다"로 끝난다.
+
+**기기 폐기는 토큰 폐기까지 가야 한다**: `revoked_at` 을 찍으면서 `api_tokens SET revoked=true
+WHERE device_id=…` 를 **같은 트랜잭션에서** 수행한다. 목록의 "로그아웃"이 실제로 끊지 못하면
+그 화면은 거짓말을 하는 것이다(D-157).
+
+**푸시 토큰과 합치지 않는다**: `chat_push_tokens` 는 feature `chat` 뒤에 있고(D-163) `user_devices` 는
+코어다 — 채팅을 쓰지 않는 파생 사이트도 기기 관리는 필요하다. 그래서 통합 대신 `device_id` 로 잇는다.
+
+**웹은 1차 범위에서 뺀다**: 웹 세션은 `tower_sessions` 의 PostgresStore 가 소유하는 불투명 테이블이라
+기기 정보를 얹으려면 라이브러리 소유 스키마를 건드려야 한다. `platform` 에 `'web'` 을 열어는 두되
+채우는 것은 나중이다 — 지금 넣으면 남의 테이블에 기대는 구조가 생긴다.
+
+**갱신은 스로틀한다**: 로그인·토큰 갱신 시 upsert 하고, 그 외에는 `last_seen_at` 을 **15분에 한 번만**
+갱신한다. 매 요청 쓰면 읽기 위주 테이블이 쓰기 폭증한다.
+
+**유령 기기 정리**: 재설치하면 새 `device_id` 가 생겨 옛 줄이 남는다 → 사용자가 직접 삭제 + 미접속
+180일 자동 정리(유지보수 워커). 기기 수 상한 20, 초과 시 가장 오래 미사용 기기부터 자동 폐기.
+
+**새 기기 알림**: 처음 보는 `(user_id, device_id)` 면 메일 발송(D-151 다국어 템플릿 재사용),
+`site_settings` 로 on/off.
+
+#### API
+| 메서드/경로 | 설명 |
+|---|---|
+| `GET /api/v1/auth/devices` | 내 기기 목록(현재 기기 표시) |
+| `PATCH /api/v1/auth/devices/{deviceId}` | 이름(label) 변경 |
+| `DELETE /api/v1/auth/devices/{deviceId}` | 원격 로그아웃 — 토큰까지 폐기 |
+- 등록은 별도 경로가 아니라 **로그인·토큰 갱신 요청에 실어 보낸다**:
+  `POST /api/v1/auth/login { …, device: { device_id, platform, model, os_version, app_version } }`
+- 웹 프로필에도 같은 목록 화면을 둔다(표시만, 웹 세션은 1차 제외).
+
+#### 도메인 규칙 (TDD)
+- 폐기된 기기의 토큰으로 오는 요청은 `401` — 폐기가 즉시 유효해야 "원격 로그아웃"이 성립한다.
+- 자기 자신(현재 기기)을 폐기하면 그 자리에서 로그아웃된다.
+- 기기 수 상한 초과 시 **가장 오래 미사용** 기기부터 폐기(최근 것을 끊으면 쓰던 사람이 튕긴다).
+- 탈퇴 시 기기는 CASCADE 로 사라지고 토큰은 폐기된다(§11-4-A 와 같은 처리).
+
+---
+
 ## 부록 — 근거(현 백엔드 실측, 2026-07-25)
 
 - 쪽지 모델: `crates/ondol-core/src/entities/messages.rs` (sender_id·receiver_id·content·is_read·created_at, **1:1**, API 미노출)
