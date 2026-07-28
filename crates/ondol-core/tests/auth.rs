@@ -452,3 +452,52 @@ async fn login_during_grace_asks_before_restoring() {
             .unwrap();
     assert!(restored.is_none(), "명시적 복구 후에는 되살아나야 한다");
 }
+
+/// 재인증 표식은 **소비 시점의 서버 상태**로 다시 검증된다 (D-176).
+///
+/// 표식을 세션에 넣어 두는 것만으로는 부족하다: 다른 기기에서 연결을 끊거나 비밀번호를 바꿔도
+/// 이 세션의 표식이 살아 있으면, 이미 근거가 사라진 확인으로 계정을 지울 수 있다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reauth_ticket_dies_when_its_provider_is_unlinked() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&u.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    // 소셜 전용 계정 + 이메일 있음(마지막 연결 해제 가드를 통과하려면 복구 수단이 필요하다)
+    ondol_core::sqlx::query(
+        "INSERT INTO user_identities (user_id, provider, provider_uid) VALUES ($1, 'kakao', $2)",
+    )
+    .bind(uid)
+    .bind(format!("uid{}", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "UPDATE users SET password_set_at = NULL, email = $2 WHERE id = $1",
+    )
+    .bind(uid)
+    .bind(format!("u{}@example.com", uniq()))
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    // 연결을 끊는다 — 이 회원이 카카오로 받아 뒀을 재인증의 근거가 사라진다.
+    let res = app.post_form(&u.client, "/auth/kakao/unlink", "/profile", &[]).await;
+    assert_eq!(location(&res), "/profile?msg=social_unlinked");
+
+    // 이제 소셜 증빙으로 탈퇴를 시도해도 계정은 남아야 한다.
+    app.post_form(&u.client, "/profile/delete", "/profile", &[("method", "social")]).await;
+    let (deleted,): (Option<chrono::DateTime<chrono::Utc>>,) =
+        ondol_core::sqlx::query_as("SELECT deleted_at FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(
+        deleted.is_none(),
+        "연결이 끊긴 뒤에는 그 제공자로 받은 재인증이 통하면 안 된다"
+    );
+}

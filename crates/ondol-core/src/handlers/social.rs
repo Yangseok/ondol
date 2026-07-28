@@ -275,20 +275,67 @@ pub struct StartQuery {
     pub purpose: String,
 }
 
-/// 재인증 성공 표식 — `(user_id, unix_secs)`. 세션에만 있고 **1회용**이다.
-const REAUTH_KEY: &str = "social_reauth_ok";
+/// 재인증 성공 표식 — `(user_id, provider, unix_secs)`. 세션에 담기고 **1회용**이다.
+pub(crate) const REAUTH_KEY: &str = "social_reauth_ok";
 
-/// 재인증 표식이 이 회원의 것이고 아직 신선하면 소비하고 `true` (D-175).
+/// 표식 유효 기간 — 짧게 둔다. 한 번의 확인으로 오래 여러 일을 하게 두면 의미가 옅어진다.
+const REAUTH_VALID_SECS: i64 = 600;
+
+/// 표식을 **소비**하고, 지금 이 순간의 서버 상태로 유효한지 판정한다 (D-175/D-176).
 ///
-/// **소비(1회용)** 인 이유: 한 번의 재인증으로 여러 번의 되돌릴 수 없는 행위를 하게 두면
-/// 재인증의 의미가 옅어진다. 유효 기간을 짧게 두는 이유도 같다.
-pub(crate) async fn take_reauth(session: &Session, user_id: i64) -> Result<bool> {
-    const VALID_SECS: i64 = 600;
-    let Some((uid, at)) = session.remove::<(i64, i64)>(REAUTH_KEY).await? else {
+/// 세 겹이다:
+/// 1. **1회용** — 성공이든 실패든 먼저 지운다. 한 번의 재인증으로 되돌릴 수 없는 행위를
+///    여러 번 하게 두지 않는다.
+/// 2. **연결 재검증** — 표식을 발급한 **그 제공자**가 아직 연결돼 있는지 DB로 확인한다.
+///    "아무 소셜이든 하나 있으면"으로는 부족하다: 카카오로 확인한 표식이 나중에 붙인 구글
+///    연결로 통과해 버린다.
+/// 3. **자격 변경 무효화** — 발급 이후 비밀번호가 바뀌었으면 낡은 증거다. 세션 밖(다른 기기)의
+///    변경도 여기서 잡힌다 — 판정 근거를 세션이 아니라 **DB 상태**에 두었기 때문이다.
+pub(crate) async fn take_reauth(
+    state: &AppState,
+    session: &Session,
+    user_id: i64,
+) -> Result<bool> {
+    // 먼저 소비한다 — 실패해도 태워야 재시도로 표식을 재사용할 수 없다.
+    let Some((uid, provider, issued_at)) =
+        session.remove::<(i64, String, i64)>(REAUTH_KEY).await?
+    else {
         return Ok(false);
     };
-    let fresh = chrono::Utc::now().timestamp() - at <= VALID_SECS;
-    Ok(uid == user_id && fresh)
+
+    let (linked,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM user_identities WHERE user_id = $1 AND provider = $2",
+    )
+    .bind(uid)
+    .bind(&provider)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let password_changed_at: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT password_set_at FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_optional(&state.pool)
+            .await?
+            .flatten();
+
+    let ticket = crate::domain::member::ReauthTicket { user_id: uid, provider, issued_at };
+    let cx = crate::domain::member::ReauthContext {
+        now: chrono::Utc::now().timestamp(),
+        max_age_secs: REAUTH_VALID_SECS,
+        provider_still_linked: linked > 0,
+        password_changed_at: password_changed_at.map(|t| t.timestamp()),
+    };
+    Ok(crate::domain::member::reauth_ticket_valid(&ticket, user_id, &cx))
+}
+
+/// 이 세션의 재인증 표식을 즉시 버린다 (D-176) — 자격이 바뀌는 행위가 부른다.
+///
+/// DB 상태 재검증([`take_reauth`])이 이미 같은 사건을 잡지만, **같은 세션에서 벌어진 변경은
+/// 그 자리에서 지우는 편이 정직하다** — 화면이 "본인 확인됨"을 계속 보여주다가 제출 순간
+/// 거부되는 것보다, 바뀐 즉시 다시 확인하라고 하는 쪽이 낫다.
+pub(crate) async fn drop_reauth(session: &Session) -> Result<()> {
+    let _: Option<(i64, String, i64)> = session.remove(REAUTH_KEY).await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -387,7 +434,9 @@ pub async fn callback(
         // 남의 계정을 지울 수 있다.
         CallbackAction::AlreadyMine if purpose == "reauth" => {
             let uid = me.expect("AlreadyMine 은 로그인 상태에서만").id;
-            session.insert(REAUTH_KEY, (uid, chrono::Utc::now().timestamp())).await?;
+            session
+                .insert(REAUTH_KEY, (uid, provider.clone(), chrono::Utc::now().timestamp()))
+                .await?;
             Ok(Redirect::to("/profile?reauth=ok#withdraw"))
         }
         CallbackAction::AlreadyMine => Ok(Redirect::to("/profile?msg=social_already")),
@@ -600,7 +649,7 @@ pub async fn confirm_link(
 /// 마지막 로그인 수단이면서 이메일도 없으면(복구 불가) 해제를 거부한다.
 pub async fn unlink(
     State(state): State<AppState>,
-    _session: Session,
+    session: Session,
     crate::handlers::guard::Member(u): crate::handlers::guard::Member,
     Path(provider): Path<String>,
 ) -> Result<Redirect> {
@@ -622,6 +671,8 @@ pub async fn unlink(
         .bind(&provider)
         .execute(&state.pool)
         .await?;
+    // 연결을 끊었으면 그 제공자로 받아 둔 재인증도 근거를 잃는다 (D-176).
+    drop_reauth(&session).await?;
     Ok(Redirect::to("/profile?msg=social_unlinked"))
 }
 

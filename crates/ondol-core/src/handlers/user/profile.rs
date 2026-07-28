@@ -163,7 +163,10 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
     // (실제 소비는 탈퇴 POST 에서 한다. 화면 렌더가 증빙을 태우면 새로고침 한 번에 사라진다).
     ctx.insert(
         "reauth_ok",
-        &session.get::<(i64, i64)>("social_reauth_ok").await?.is_some_and(|(uid, _)| uid == me.id),
+        &session
+            .get::<(i64, String, i64)>(crate::handlers::social::REAUTH_KEY)
+            .await?
+            .is_some_and(|(uid, _, _)| uid == me.id),
     );
     ctx.insert("social_linkable", &linkable);
     if !error.is_empty() {
@@ -240,6 +243,13 @@ pub async fn profile_update(
         })
         .await?;
 
+    // 비밀번호를 바꿨으면 받아 둔 재인증도 낡은 증거가 된다 (D-176) — 그 자리에서 버린다.
+    // 다른 기기의 변경은 `take_reauth` 가 DB 상태로 잡지만, 같은 세션이면 바뀐 즉시 지우는 편이
+    // 정직하다(화면이 "본인 확인됨"을 계속 보여주다 제출 순간 거부되는 것보다 낫다).
+    if result.is_ok() && !form.new_password.is_empty() {
+        crate::handlers::social::drop_reauth(&session).await?;
+    }
+
     // 렌더용으로 (성공 시 갱신된) 회원 정보를 읽는다
     let me = users::Entity::find_by_id(u.id)
         .one(&state.db)
@@ -284,7 +294,7 @@ pub async fn profile_delete(
     // 재인증 증빙을 고른다 (D-175) — 소셜 전용 계정은 비밀번호를 낼 수 없다.
     // 소셜 증빙은 **콜백이 identity 소유를 확인하고 세션에 남긴 표식**이 있어야만 성립한다.
     let proof = if form.method == "social" {
-        match crate::handlers::social::take_reauth(&session, u.id).await? {
+        match crate::handlers::social::take_reauth(&state, &session, u.id).await? {
             true => WithdrawProof::Social,
             // 표식이 없거나 남의 것이면 비밀번호 경로로 떨어뜨린다(빈 비밀번호 → 실패).
             false => WithdrawProof::Password(String::new()),

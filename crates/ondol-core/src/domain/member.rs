@@ -259,6 +259,53 @@ pub enum ReauthError {
     NoMethod,
 }
 
+/// 소셜 재인증 표식 — 콜백이 발급하고, 되돌릴 수 없는 행위가 소비한다 (D-176).
+///
+/// **어느 제공자로 확인했는지**를 담는다. 없으면 "카카오로 확인한 표식"이 나중에 구글 연결로
+/// 통과하는 구멍이 생긴다 — 재인증은 "누가"뿐 아니라 "무엇으로"까지 붙잡아야 한다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReauthTicket {
+    pub user_id: i64,
+    pub provider: String,
+    /// 발급 시각(unix secs)
+    pub issued_at: i64,
+}
+
+/// 표식을 소비하는 **그 순간의** 서버 상태 (D-176).
+///
+/// 표식은 세션에 담기지만 판정 근거는 세션이 아니다 — 다른 브라우저에서 연결을 끊거나 비밀번호를
+/// 바꿔도 **이 세션의 표식이 무효가 되어야** 하기 때문이다. 세션만 믿으면 그 사건들이 닿지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReauthContext {
+    pub now: i64,
+    pub max_age_secs: i64,
+    /// 표식을 발급한 **그 제공자**가 아직 이 회원에게 연결돼 있는가
+    pub provider_still_linked: bool,
+    /// 비밀번호를 마지막으로 설정·변경한 시각(unix secs). 없으면 로컬 비밀번호가 없다는 뜻.
+    pub password_changed_at: Option<i64>,
+}
+
+/// 재인증 표식이 지금 이 회원의 것으로 유효한가 (순수, D-176).
+///
+/// 네 가지를 **모두** 통과해야 한다:
+/// 1. 표식의 주인이 지금 행위자와 같다
+/// 2. 아직 신선하다
+/// 3. 발급한 제공자가 **여전히 연결돼 있다** — 끊었다면 그 확인의 근거가 사라진 것이다
+/// 4. 발급 **이후에 비밀번호가 바뀌지 않았다** — 자격이 바뀌면 그 전의 확인은 낡은 증거다
+pub fn reauth_ticket_valid(t: &ReauthTicket, actor: i64, cx: &ReauthContext) -> bool {
+    if t.user_id != actor {
+        return false;
+    }
+    if cx.now - t.issued_at > cx.max_age_secs || cx.now < t.issued_at {
+        return false;
+    }
+    if !cx.provider_still_linked {
+        return false;
+    }
+    // 발급과 같은 초에 일어난 변경도 이후로 본다(경계는 안전한 쪽으로).
+    !matches!(cx.password_changed_at, Some(changed) if changed >= t.issued_at)
+}
+
 /// 되돌릴 수 없는 행위(탈퇴) 앞의 재인증 판정 (순수).
 ///
 /// **계정이 갖지 않은 수단으로는 재인증할 수 없다** — 이것이 규칙의 전부다.
@@ -468,6 +515,62 @@ mod tests {
             Err(ReauthError::Failed),
             "연결된 제공자가 없는데 소셜 증빙을 주장하면 거부"
         );
+    }
+
+    // ── 재인증 표식의 유효성 (D-176) ──
+
+    fn ticket(issued_at: i64) -> ReauthTicket {
+        ReauthTicket { user_id: 1, provider: "kakao".into(), issued_at }
+    }
+    fn cx() -> ReauthContext {
+        ReauthContext {
+            now: 1_000,
+            max_age_secs: 600,
+            provider_still_linked: true,
+            password_changed_at: None,
+        }
+    }
+
+    #[test]
+    fn fresh_ticket_of_the_same_user_passes() {
+        assert!(reauth_ticket_valid(&ticket(900), 1, &cx()));
+    }
+
+    #[test]
+    fn ticket_of_another_user_is_rejected() {
+        assert!(!reauth_ticket_valid(&ticket(900), 2, &cx()));
+    }
+
+    #[test]
+    fn stale_ticket_is_rejected() {
+        assert!(!reauth_ticket_valid(&ticket(300), 1, &cx()), "600초를 넘겼다");
+        // 시계가 뒤로 간 경우(미래 발급)도 받지 않는다 — 유효기간을 무한히 늘리는 통로가 된다.
+        assert!(!reauth_ticket_valid(&ticket(2_000), 1, &cx()));
+    }
+
+    /// 재인증에 쓴 제공자를 끊었으면 그 확인의 근거가 사라진 것이다.
+    ///
+    /// 표식에 provider 를 담지 않으면 "카카오로 확인한 표식"이 나중에 붙인 구글 연결로 통과한다 —
+    /// 그래서 "아무 소셜이든 하나 있으면 통과"로는 부족하다.
+    #[test]
+    fn unlinking_the_used_provider_invalidates_the_ticket() {
+        let cx = ReauthContext { provider_still_linked: false, ..cx() };
+        assert!(!reauth_ticket_valid(&ticket(900), 1, &cx));
+    }
+
+    /// 자격이 바뀌면 그 전의 확인은 낡은 증거다 — 다른 브라우저에서 바꿔도 이 표식이 죽어야 한다.
+    #[test]
+    fn password_change_after_issue_invalidates_the_ticket() {
+        let after = ReauthContext { password_changed_at: Some(950), ..cx() };
+        assert!(!reauth_ticket_valid(&ticket(900), 1, &after));
+
+        // 같은 초의 변경도 "이후"로 본다 — 경계는 안전한 쪽으로.
+        let same = ReauthContext { password_changed_at: Some(900), ..cx() };
+        assert!(!reauth_ticket_valid(&ticket(900), 1, &same));
+
+        // 발급 전의 변경은 무해하다(그 비밀번호 상태에서 확인한 것이다).
+        let before = ReauthContext { password_changed_at: Some(800), ..cx() };
+        assert!(reauth_ticket_valid(&ticket(900), 1, &before));
     }
 
     #[test]
