@@ -25,7 +25,7 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        {tr("err_load")}
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -44,34 +44,37 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
         {/* 갤러리 배너 */}
         <div className="flex flex-wrap items-center gap-3 rounded-card bg-gradient-to-r from-primary to-primary-dark px-5 py-4 text-white shadow-card">
           <div>
-            <div className="text-lg font-extrabold tracking-tight">{tr("banner_title")}</div>
-            <div className="text-xs opacity-80">{tr("banner_desc")}</div>
+            <div className="text-lg font-extrabold tracking-tight">{tr.banner_title}</div>
+            <div className="text-xs opacity-80">{tr.banner_desc}</div>
           </div>
           <div className="ml-auto flex gap-4 text-right font-mono text-[11px] leading-tight opacity-90 max-sm:hidden">
             <div>
               <div className="text-sm font-bold">{rows.length}</div>
-              <div className="opacity-75">{tr("unit_posts")}</div>
+              <div className="opacity-75">{tr.unit_posts}</div>
             </div>
             <div>
               <div className="text-sm font-bold">{totalHit.toLocaleString()}</div>
-              <div className="opacity-75">{tr("unit_hits")}</div>
+              <div className="opacity-75">{tr.unit_hits}</div>
             </div>
           </div>
-          <a
-            href="#"
+          {/* 목적지가 없는 장식용 CTA다 (D-166). `href="#"` 앵커는 스크린리더에 링크로
+              알려지지만 어디로도 가지 않는다 — 없는 주소를 지어내는 대신 의미에 맞는
+              요소로 바꾼다. 서버 flow 핸드오프(D-121)가 이 자리에 붙으면 링크로 되돌린다. */}
+          <button
+            type="button"
             className="rounded-lg bg-white px-3.5 py-1.5 text-xs font-bold text-primary-dark"
           >
-            {tr("write")}
-          </a>
+            {tr.write}
+          </button>
         </div>
 
         {/* 탭 */}
         <div className="mt-3 flex items-center gap-4 border-b border-line px-1 text-[13px]">
           <span className="-mb-px border-b-2 border-primary pb-2 font-extrabold text-primary">
-            {tr("tab_best")}
+            {tr.tab_best}
           </span>
-          <span className="pb-2 text-muted">{tr("tab_all")}</span>
-          <span className="pb-2 text-muted">{tr("tab_notice")}</span>
+          <span className="pb-2 text-muted">{tr.tab_all}</span>
+          <span className="pb-2 text-muted">{tr.tab_notice}</span>
         </div>
 
         {/* 고밀도 갤러리 표 */}
@@ -80,20 +83,20 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
             <thead>
               <tr className="bg-primary-soft text-[11px] text-primary-dark">
                 <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-center">
-                  {tr("th_no")}
+                  {tr.th_no}
                 </th>
-                <th className="border-b-2 border-primary px-2 py-1.5 text-left">{tr("th_title")}</th>
+                <th className="border-b-2 border-primary px-2 py-1.5 text-left">{tr.th_title}</th>
                 <th className="w-24 border-b-2 border-primary px-2 py-1.5 text-left">
-                  {tr("th_author")}
+                  {tr.th_author}
                 </th>
                 <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-center">
-                  {tr("th_date")}
+                  {tr.th_date}
                 </th>
                 <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-right">
-                  {tr("th_hits")}
+                  {tr.th_hits}
                 </th>
                 <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-right">
-                  {tr("th_likes")}
+                  {tr.th_likes}
                 </th>
               </tr>
             </thead>
@@ -154,7 +157,7 @@ export default async function Home({ searchParams }: { searchParams: { page?: st
       <aside className="max-lg:hidden">
         <Card className="sticky top-16 rounded-xl p-4">
           <div className="mb-3 flex items-center gap-1.5 text-[13px] font-extrabold">
-            {tr("realtime")}
+            {tr.realtime}
           </div>
           <ol className="flex flex-col gap-2.5">
             {hot.map((p, i) => (

@@ -160,11 +160,36 @@ jobs:
       - name: Install
         working-directory: fronts
         run: pnpm install --frozen-lockfile
+      # 린트 — 타입체크(빌드)로는 **접근성 결함이 안 잡힌다** (D-166).
+      # jsx-a11y 를 error 로 두므로 새 결함은 여기서 막힌다. 도입 시점에 실제로
+      # 3건(공용 Button 의 내용 없는 앵커 + href="#" 2곳)이 걸렸다.
+      - name: Lint
+        working-directory: fronts
+        run: pnpm lint
       # `next build` 가 타입체크를 포함하므로 빌드 하나로 게이트를 삼는다
       # (공유 패키지 lib/ui 는 소스 전용이라 typescript 의존이 없어 별도 tsc 실행이 안 된다).
       - name: Build
         working-directory: fronts
         run: pnpm -r build
+
+  # 테마 CSS 재빌드 게이트 (D-166) — `themes/*/assets/style.css` 는 빌드 산출물인데
+  # 커밋돼 있다(런타임이 그대로 서빙). 소스(`src/input.css`)만 고치고 재빌드를 잊으면
+  # **화면과 소스가 갈라진 채 머지된다**. 지금은 git-clean 이지만 그걸 지킬 장치가 없었다.
+  themes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: themes
+        run: npm ci
+      - name: Rebuild
+        working-directory: themes
+        run: npm run build
+      - name: 산출물이 소스와 일치하는가
+        run: git diff --exit-code -- themes
 
   # 이미지 빌드 게이트 (D-138) — PR 단계에는 Docker 빌드 검증이 없어서,
   # Dockerfile 을 깨는 변경이 main 에 머지된 뒤에야(=배포 파이프라인이 멈춘 뒤에야) 드러났다.

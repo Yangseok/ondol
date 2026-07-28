@@ -25,7 +25,7 @@ export default function BoardTabs({ active, lang }: { active: string; lang: Lang
                 : "text-muted hover:bg-primary-soft hover:text-primary-dark")
             }
           >
-            {tr(b.label)}
+            {tr[b.label]}
           </a>
         );
       })}

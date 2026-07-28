@@ -1,6 +1,6 @@
 // community 프런트 사전 (D-111 §6) — 앱이 하드코딩하던 UI 문구를 3언어로.
 // 시드 콘텐츠(글)는 데이터라 번역하지 않는다(D-093 파생 정책).
-import type { Lang } from "@ondol/front-lib";
+import { createDict } from "@ondol/front-lib";
 
 const dict = {
   ko: {
@@ -56,5 +56,5 @@ const dict = {
   },
 } as const;
 
-export type Keys = keyof (typeof dict)["ko"];
-export const t = (lang: Lang) => (k: Keys) => dict[lang][k];
+// 10벌 공통 형태로 수렴 (D-166) — 예전엔 여기만 커링이라 호출부가 달랐다.
+export const t = createDict(dict);

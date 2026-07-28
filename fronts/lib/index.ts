@@ -8,6 +8,22 @@
 export type Lang = "ko" | "en" | "ja";
 export const LANGS: readonly Lang[] = ["ko", "en", "ja"] as const;
 
+/**
+ * 앱별 사전 → 언어별 조회 함수 (D-166).
+ *
+ * 10벌이 각자 `export const t = (lang) => dict[lang]` 를 적고 있었는데 **community 만
+ * 커링**(`(lang) => (k) => dict[lang][k]`)이라 호출 형태가 달랐다. 같은 이름의 함수가
+ * 앱마다 다르게 동작하면, 앱을 옮겨 다니며 코드를 읽을 때 매번 시그니처를 확인해야 한다.
+ * 여기 한 벌로 수렴시키고 각 앱은 사전만 넘긴다.
+ *
+ * 반환 타입은 사전에서 **그대로 추론**되므로 키 오타는 컴파일 타임에 잡힌다.
+ * 값 타입을 `string` 으로 좁히지 않는 이유: 일부 사전은 보간 함수를 값으로 갖는다
+ * (`stats: (n, s) => string`). 좁히면 그런 앱이 컴파일되지 않는다.
+ */
+export function createDict<D extends Record<Lang, object>>(dict: D): (lang: Lang) => D[Lang] {
+  return (lang: Lang) => dict[lang];
+}
+
 /** 쿠키 값 → 유효 언어 (기본 ko — 국내향 데모, D-093 정책과 동일) */
 export function pickLang(v?: string | null): Lang {
   return v === "en" || v === "ja" ? v : "ko";
@@ -352,4 +368,104 @@ export function tokensToCss(tokens: Record<string, string>): string {
   return Object.entries(tokens)
     .map(([k, v]) => `--${k}: ${v};`)
     .join(" ");
+}
+
+// ── 구조화 데이터 (JSON-LD, D-166) ───────────────────────────────
+//
+// 트랙 B 10벌에 JSON-LD 가 **0건**이었다. `generateMetadata` 로 OG/description 은 채웠지만,
+// 검색엔진이 상품·매물·채용을 **구조화된 개체로 이해하는 경로**는 비어 있었다 —
+// 서버 렌더(트랙 A)는 D-041 에서 이미 넣었으므로 두 트랙의 SEO 수준이 갈려 있었다.
+//
+// 문자열을 그대로 `<script>` 에 넣으면 `</script>` 를 포함한 데이터가 문서를 깨뜨릴 수 있어
+// `<` 를 이스케이프한다(XSS 가 아니라 파싱 깨짐 방지 — 값은 우리 API 에서 온다).
+
+/** JSON-LD 한 덩어리를 안전하게 직렬화한다. */
+export function jsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
+/** 상품 구조화 데이터 (schema.org/Product) */
+export function productJsonLd(p: {
+  name: string;
+  description?: string;
+  image?: string;
+  price: number;
+  currency?: string;
+  inStock?: boolean;
+  rating?: number | null;
+  reviewCount?: number;
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: p.name,
+    ...(p.description ? { description: p.description } : {}),
+    ...(p.image ? { image: p.image } : {}),
+    offers: {
+      "@type": "Offer",
+      price: p.price,
+      priceCurrency: p.currency ?? "KRW",
+      availability: `https://schema.org/${p.inStock === false ? "OutOfStock" : "InStock"}`,
+    },
+    ...(p.rating && p.reviewCount
+      ? {
+          aggregateRating: {
+            "@type": "AggregateRating",
+            ratingValue: p.rating,
+            reviewCount: p.reviewCount,
+          },
+        }
+      : {}),
+  };
+}
+
+/** 채용 공고 구조화 데이터 (schema.org/JobPosting) */
+export function jobPostingJsonLd(j: {
+  title: string;
+  description?: string;
+  datePosted?: string;
+  employmentType?: string;
+  organization?: string;
+  location?: string;
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: j.title,
+    ...(j.description ? { description: j.description } : {}),
+    ...(j.datePosted ? { datePosted: j.datePosted } : {}),
+    ...(j.employmentType ? { employmentType: j.employmentType } : {}),
+    hiringOrganization: { "@type": "Organization", name: j.organization ?? "Ondol" },
+    ...(j.location
+      ? { jobLocation: { "@type": "Place", address: { "@type": "PostalAddress", addressLocality: j.location } } }
+      : {}),
+  };
+}
+
+/** 매물 구조화 데이터 (schema.org/Residence + Offer) */
+export function listingJsonLd(l: {
+  name: string;
+  description?: string;
+  image?: string;
+  price?: number;
+  currency?: string;
+  address?: string;
+  floorSize?: number;
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "Residence",
+    name: l.name,
+    ...(l.description ? { description: l.description } : {}),
+    ...(l.image ? { image: l.image } : {}),
+    ...(l.address
+      ? { address: { "@type": "PostalAddress", addressLocality: l.address } }
+      : {}),
+    ...(l.floorSize
+      ? { floorSize: { "@type": "QuantitativeValue", value: l.floorSize, unitCode: "MTK" } }
+      : {}),
+    ...(l.price
+      ? { offers: { "@type": "Offer", price: l.price, priceCurrency: l.currency ?? "KRW" } }
+      : {}),
+  };
 }

@@ -2,7 +2,7 @@ import { Badge, Card } from "@ondol/front-ui";
 import { getPost, siteUrl } from "@/lib/api";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
-import { excerpt, pickLang } from "@ondol/front-lib";
+import { excerpt, jobPostingJsonLd, jsonLd, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
@@ -41,6 +41,21 @@ export default async function JobPage({ params }: { params: { id: string } }) {
   const company = meta?.split(" · ")[0] ?? "";
   return (
     <>
+      {/* 구조화 데이터 (D-166) — 채용은 검색엔진의 전용 리치 결과가 있는 영역이라
+          JSON-LD 유무가 노출에 직접 영향을 준다. 트랙 B 는 0건이었다. */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd(
+            jobPostingJsonLd({
+              title: d.title,
+              description: excerpt(d.content),
+              datePosted: d.created_at,
+              organization: company,
+            }),
+          ),
+        }}
+      />
       <Card className="rounded-xl p-6">
         <div className="flex items-start gap-4">
           <span className="flex h-14 w-14 flex-none items-center justify-center rounded-2xl bg-primary-soft text-2xl font-extrabold text-primary-dark">

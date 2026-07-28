@@ -1,6 +1,7 @@
 import { assetUrl, getProduct, siteUrl } from "@/lib/api";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
+import { jsonLd, productJsonLd } from "@ondol/front-lib";
 import { excerpt, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
@@ -45,6 +46,24 @@ export default async function ProductPage({ params }: { params: { id: string } }
   }
   return (
     <>
+      {/* 구조화 데이터 (D-166) — 검색엔진이 이 페이지를 "상품"으로 이해하게 한다.
+          서버 렌더(트랙 A)는 D-041 에서 이미 넣었는데 헤드리스만 비어 있었다. */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd(
+            productJsonLd({
+              name: p.name,
+              description: p.summary || undefined,
+              image: p.image ? assetUrl(p.image) : undefined,
+              price: p.price,
+              inStock: (p.stock ?? 1) > 0,
+              rating,
+              reviewCount: reviews.length,
+            }),
+          ),
+        }}
+      />
       <article className="grid items-start gap-10 py-8 md:grid-cols-2">
         <div className="flex aspect-square items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-stone-200 to-stone-100">
           {p.image ? (

@@ -1,5 +1,5 @@
 // reserve 프런트 사전 (D-111 §6)
-import type { Lang } from "@ondol/front-lib";
+import { createDict } from "@ondol/front-lib";
 
 const dict = {
   ko: {
@@ -70,4 +70,4 @@ const dict = {
   },
 } as const;
 
-export const t = (lang: Lang) => dict[lang];
+export const t = createDict(dict);

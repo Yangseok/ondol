@@ -1,0 +1,18 @@
+{
+  "name": "ondol-fronts",
+  "private": true,
+  "description": "Ondol 헤드리스 프런트 워크스페이스 루트 (트랙 B, D-111) — 공용 린트 설정",
+  "scripts": {
+    "lint": "eslint . --max-warnings=0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.14.0",
+    "@next/eslint-plugin-next": "^16.2.12",
+    "eslint": "^9.14.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react": "^7.37.2",
+    "eslint-plugin-react-hooks": "^5.0.0",
+    "globals": "^15.12.0",
+    "typescript-eslint": "^8.13.0"
+  }
+}

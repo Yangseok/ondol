@@ -156,8 +156,11 @@ grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c |
   일시 잠금(`user.rs`·`social.rs` 로그인 경로), WAF IP 레이트리밋(D-040) + bcrypt 블로킹 격리(D-062)와 다층.
 - [x] **`APP_SECRET` 미설정 경고** (2026-07-21 처리) — 기동 시 미설정이면 `tracing::warn`(HTTPS 환경이면 강한 경고).
   기존 배포 호환을 위해 기동을 막지는 않음(AI/PG 키를 안 쓰면 무해). 승격 체크리스트에 "강한 무작위 APP_SECRET 설정" 포함.
-- [x] **의존성 CVE 스캔** (2026-07-21 처리) — CI에 `audit` 잡(`rustsec/audit-check`, RUSTSEC) 추가.
-  첫 실행에서 기존 advisory가 뜨면 트리아지(수정 또는 `audit.toml` ignore + 사유) — clippy/test/커버리지 게이트와 병렬.
+- [x] **의존성 CVE 스캔** (2026-07-21 처리, 2026-07-28 표기 정정) — CI의 **`deny` 잡**(`cargo-deny`)이
+  담당한다. 도입 당시엔 `audit` 잡(`rustsec/audit-check`)이었으나 D-134 에서 `cargo-deny` 로 통합했다
+  (CVE·라이선스·중복 의존성·소스 출처를 한 도구로, 실제 빌드 그래프 기준이라 오탐이 없다).
+  **문서만 옛 이름으로 남아 있었다** — 잡 이름이 다르면 CI 실패를 문서에서 못 찾는다.
+  예외/정책은 `deny.toml`. clippy/test/커버리지 게이트와 병렬로 돈다.
 
 ### B. 관측성(Observability)
 - [ ] **메트릭 엔드포인트 없음** — `/health`(D-025)만 있고 `/metrics`(Prometheus) 없음 → 수치 기반 모니터링·알림 불가,
@@ -187,7 +190,7 @@ grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c |
 
 ### 진행 현황 (2026-07-21)
 - **우선순위 1 (무인 운영 안전선) 완료**: 도커 로그 회전 · 앱 healthcheck + mem_limit · 백업 스크립트(`scripts/backup.sh`).
-- **우선순위 2 (저비용 하드닝) 완료**: 보안 응답 헤더(미들웨어) · CI `cargo audit` 게이트 · APP_SECRET 경고.
+- **우선순위 2 (저비용 하드닝) 완료**: 보안 응답 헤더(미들웨어) · CI `cargo-deny` 공급망 게이트 · APP_SECRET 경고.
 - **정정**: 로그인 계정 잠금은 원래부터 존재(`LoginThrottle`) — 갭 아님.
 - **우선순위 3 진행**:
   - [x] **메트릭 엔드포인트(`/metrics`, Prometheus)** (D-123) — `METRICS_ENABLED=1` 옵트인, 요청량/지연/에러율.

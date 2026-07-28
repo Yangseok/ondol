@@ -1,6 +1,6 @@
 import { assetUrl, getBooks } from "@/lib/api";
 import { cookies } from "next/headers";
-import { pickLang, type Lang } from "@ondol/front-lib";
+import { pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;

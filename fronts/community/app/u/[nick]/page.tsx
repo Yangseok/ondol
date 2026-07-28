@@ -22,14 +22,14 @@ export default async function ProfilePage({ params }: { params: { nick: string }
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        {tr("err_load")}
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
     );
   }
   if (!profile.found) {
-    return <Card className="p-8 text-center text-muted">{tr("profile_notfound")}</Card>;
+    return <Card className="p-8 text-center text-muted">{tr.profile_notfound}</Card>;
   }
   const posts = profile.posts ?? [];
   return (
@@ -41,21 +41,21 @@ export default async function ProfilePage({ params }: { params: { nick: string }
         <div>
           <h1 className="text-[20px] font-extrabold tracking-tight">{nick}</h1>
           <div className="mt-0.5 text-xs text-muted">
-            {tr("profile_posts")} {profile.post_count}
+            {tr.profile_posts} {profile.post_count}
             {profile.joined_at && (
               <>
                 {" · "}
-                {tr("profile_joined")} {new Date(profile.joined_at).toLocaleDateString(lang)}
+                {tr.profile_joined} {new Date(profile.joined_at).toLocaleDateString(lang)}
               </>
             )}
           </div>
         </div>
       </header>
       <h2 className="mt-5 mb-2 text-xs font-extrabold uppercase tracking-widest text-muted">
-        {tr("profile_posts")} <span className="text-primary">{posts.length}</span>
+        {tr.profile_posts} <span className="text-primary">{posts.length}</span>
       </h2>
       {posts.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted">{tr("profile_none")}</p>
+        <p className="py-8 text-center text-sm text-muted">{tr.profile_none}</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {posts.map((p) => (

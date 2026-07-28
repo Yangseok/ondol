@@ -49,5 +49,12 @@
   .wiki-all { position: static; border-right: 0; border-bottom: 1px solid var(--c-border-light); padding-right: 0; padding-bottom: 14px; }
 }
 
-@tailwind components;
-@tailwind utilities;
+/* Tailwind 지시자를 뗐다 (D-166).
+ *
+ * 이 테마는 순수 CSS(변수 재정의 + `.wiki-*` 클래스)라 유틸리티 클래스를 쓰지 않는다.
+ * `content` 글로브가 가리키던 `themes/wiki/templates/` 는 **존재하지 않는 디렉터리**여서
+ * 두 줄은 0개 매치로 아무것도 만들지 않는 죽은 파이프라인 단계였다 —
+ * 빌드 경고("no utility classes were detected")만 남기고 출력에는 영향이 없었다.
+ * `dark`/`default`/`forest` 같은 다른 순수 CSS 테마도 이 지시자가 없다.
+ *
+ * 나중에 이 테마가 유틸리티를 쓰려면 `templates/` 를 만들고 두 줄을 되살리면 된다. */

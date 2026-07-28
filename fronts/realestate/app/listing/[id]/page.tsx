@@ -3,7 +3,7 @@ import { getPost, getGeoPins } from "@/lib/api";
 import ListingMiniMap from "../../ListingMiniMap";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
-import { excerpt, pickLang } from "@ondol/front-lib";
+import { excerpt, jsonLd, listingJsonLd, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;
@@ -54,6 +54,18 @@ export default async function ListingPage({ params }: { params: { id: string } }
   }
   return (
     <article className="mx-auto max-w-2xl">
+      {/* 구조화 데이터 (D-166) — 매물도 검색엔진이 개체로 이해할 수 있는 유형이다. */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: jsonLd(
+            listingJsonLd({
+              name: d.title,
+              description: excerpt(d.content),
+            }),
+          ),
+        }}
+      />
       <div className="relative aspect-video overflow-hidden rounded-2xl bg-gradient-to-br from-slate-300 to-slate-100">
         {deal && (
           <Badge variant="default" className="absolute left-3 top-3 rounded-md">

@@ -48,12 +48,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
               </a>
             ))}
           </nav>
-          <a
-            href="#"
+          {/* 목적지가 없는 장식용 CTA다 (D-166). `href="#"` 앵커는 스크린리더에 링크로
+              알려지지만 어디로도 가지 않는다 — 없는 주소를 지어내는 대신 의미에 맞는
+              요소로 바꾼다. 서버 flow 핸드오프(D-121)가 이 자리에 붙으면 링크로 되돌린다. */}
+          <button
+            type="button"
             className="rounded-full bg-primary px-3.5 py-1.5 text-xs font-bold text-white"
           >
             {tr.resume}
-          </a>
+          </button>
         </SiteHeader>
         <main className="mx-auto max-w-3xl px-5 py-5">{children}</main>
         <footer className="mx-auto max-w-3xl border-t border-line px-5 py-4 text-xs text-muted">

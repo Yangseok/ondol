@@ -1,7 +1,7 @@
 import { getBook, getBookNode } from "@/lib/api";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
-import { excerpt, pickLang, type Lang } from "@ondol/front-lib";
+import { excerpt, pickLang } from "@ondol/front-lib";
 import { t } from "@/lib/i18n";
 
 export const revalidate = 60;

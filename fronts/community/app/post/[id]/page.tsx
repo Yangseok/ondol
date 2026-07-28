@@ -35,7 +35,7 @@ export default async function PostPage({ params }: { params: { id: string } }) {
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        {tr("err_load")}
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -44,7 +44,7 @@ export default async function PostPage({ params }: { params: { id: string } }) {
   return (
     <Card className="mx-auto max-w-3xl rounded-xl p-6">
       <div className="mb-1.5 flex items-center gap-2">
-        <Badge variant="soft">{tr("detail_board")}</Badge>
+        <Badge variant="soft">{tr.detail_board}</Badge>
       </div>
       <h1 className="text-xl font-extrabold tracking-tight">{d.title}</h1>
       <div className="mt-1.5 flex items-center gap-2 border-b border-line pb-4 text-xs text-muted">
@@ -56,29 +56,29 @@ export default async function PostPage({ params }: { params: { id: string } }) {
         <span>{new Date(d.created_at).toLocaleDateString(lang)}</span>
         <span>·</span>
         <span>
-          {tr("hits")} {d.hit.toLocaleString()}
+          {tr.hits} {d.hit.toLocaleString()}
         </span>
       </div>
       <div className="whitespace-pre-wrap py-5 leading-7">{d.content}</div>
       <div className="flex justify-center gap-2 border-t border-line pt-4">
         <span className="rounded-xl bg-primary px-5 py-2 text-sm font-bold text-white">
-          {tr("like")}
+          {tr.like}
         </span>
         <a
           href="/"
           className="rounded-xl border border-line px-5 py-2 text-sm text-muted hover:border-primary hover:text-primary"
         >
-          {tr("to_list")}
+          {tr.to_list}
         </a>
       </div>
 
       {/* 댓글 (D-120) — 코어 /api/v1/posts/{id} 응답의 comments 를 렌더 */}
       <section className="mt-6 border-t border-line pt-4">
         <h2 className="mb-3 text-sm font-extrabold text-ink">
-          {tr("comments")} <span className="text-muted">{comments.length}</span>
+          {tr.comments} <span className="text-muted">{comments.length}</span>
         </h2>
         {comments.length === 0 ? (
-          <p className="text-sm text-muted">{tr("no_comments")}</p>
+          <p className="text-sm text-muted">{tr.no_comments}</p>
         ) : (
           <ul className="flex flex-col gap-2.5">
             {comments.map((c) => (

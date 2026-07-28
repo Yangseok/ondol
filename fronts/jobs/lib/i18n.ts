@@ -1,5 +1,5 @@
 // jobs 프런트 사전 (D-111 §6). 직무 값(개발/디자인 등)은 시드 데이터라 라벨만 번역, 값은 유지.
-import type { Lang } from "@ondol/front-lib";
+import { createDict } from "@ondol/front-lib";
 
 const dict = {
   ko: {
@@ -40,4 +40,4 @@ const dict = {
   },
 } as const;
 
-export const t = (lang: Lang) => dict[lang];
+export const t = createDict(dict);

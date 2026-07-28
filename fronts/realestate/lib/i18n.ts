@@ -1,5 +1,5 @@
 // realestate 프런트 사전 (D-111 §6). 거래유형 값(전세/월세/매매)은 데이터라 라벨만 번역.
-import type { Lang } from "@ondol/front-lib";
+import { createDict } from "@ondol/front-lib";
 
 const dict = {
   ko: {
@@ -34,4 +34,4 @@ const dict = {
   },
 } as const;
 
-export const t = (lang: Lang) => dict[lang];
+export const t = createDict(dict);

@@ -53,7 +53,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         </SiteHeader>
         <main className="mx-auto max-w-page px-5 py-4">{children}</main>
         <footer className="mx-auto max-w-page border-t border-line px-5 py-4 text-xs text-muted">
-          {tr("footer")}
+          {tr.footer}
         </footer>
       </body>
     </html>

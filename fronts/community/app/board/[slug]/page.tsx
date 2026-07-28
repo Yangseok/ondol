@@ -36,7 +36,7 @@ export default async function BoardPage({
   } catch (e) {
     return (
       <Card className="p-6 text-muted">
-        {tr("err_load")}
+        {tr.err_load}
         <br />
         <small>{String(e)}</small>
       </Card>
@@ -50,12 +50,12 @@ export default async function BoardPage({
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr className="bg-primary-soft text-[11px] text-primary-dark">
-              <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-center">{tr("th_no")}</th>
-              <th className="border-b-2 border-primary px-2 py-1.5 text-left">{tr("th_title")}</th>
-              <th className="w-24 border-b-2 border-primary px-2 py-1.5 text-left">{tr("th_author")}</th>
-              <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-center">{tr("th_date")}</th>
-              <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-right">{tr("th_hits")}</th>
-              <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-right">{tr("th_likes")}</th>
+              <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-center">{tr.th_no}</th>
+              <th className="border-b-2 border-primary px-2 py-1.5 text-left">{tr.th_title}</th>
+              <th className="w-24 border-b-2 border-primary px-2 py-1.5 text-left">{tr.th_author}</th>
+              <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-center">{tr.th_date}</th>
+              <th className="w-14 border-b-2 border-primary px-2 py-1.5 text-right">{tr.th_hits}</th>
+              <th className="w-12 border-b-2 border-primary px-2 py-1.5 text-right">{tr.th_likes}</th>
             </tr>
           </thead>
           <tbody className="[font-variant-numeric:tabular-nums]">
