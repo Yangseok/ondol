@@ -40,6 +40,9 @@ pub(super) struct MemberRow {
     pub withdrawing: bool,
     pub created_at: DateTime<Utc>,
     pub post_count: i64,
+    /// 가입 경로 (D-172) — 기록만 하고 볼 수 없으면 없는 것과 같다.
+    pub signup_channel: String,
+    pub signup_provider: String,
 }
 
 

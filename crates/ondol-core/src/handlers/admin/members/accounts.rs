@@ -35,7 +35,19 @@ pub async fn members(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    members_page(&state, &session, user, &q, params.page.unwrap_or(1), "").await
+    // 가입 경로 필터 (D-172) — 빈 값이면 전체.
+    let filter = SignupFilter {
+        channel: params.channel.unwrap_or_default().trim().to_string(),
+        provider: params.provider.unwrap_or_default().trim().to_string(),
+    };
+    members_page(&state, &session, user, &q, &filter, params.page.unwrap_or(1), "").await
+}
+
+/// 가입 경로 필터 — 둘 다 빈 문자열이면 조건이 걸리지 않는다(SQL 에서 `$n = ''` 로 흡수).
+#[derive(Default)]
+pub(super) struct SignupFilter {
+    pub channel: String,
+    pub provider: String,
 }
 
 /// 회원 목록 페이지 렌더 (목록 GET + 등록 실패 시 에러 재렌더 공용 — D-053)
@@ -44,6 +56,7 @@ async fn members_page(
     session: &Session,
     user: CurrentUser,
     q: &str,
+    filter: &SignupFilter,
     page: i64,
     error: &str,
 ) -> Result<Response> {
@@ -51,25 +64,34 @@ async fn members_page(
     let like = format!("%{q}%");
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM users u
-         WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)",
+         WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)
+           AND ($3 = '' OR u.signup_channel = $3)
+           AND ($4 = '' OR u.signup_provider = $4)",
     )
     .bind(q)
     .bind(&like)
+    .bind(&filter.channel)
+    .bind(&filter.provider)
     .fetch_one(&state.pool)
     .await?;
     let pager = crate::handlers::paginate(page, total, crate::handlers::ADMIN_PER_PAGE);
     let member_list = sqlx::query_as::<_, MemberRow>(
         r#"SELECT u.id, u.username, u.nickname, u.email, u.is_admin, u.level, u.point,
                   u.is_dormant, (u.deleted_at IS NOT NULL) AS withdrawing, u.created_at,
+                  u.signup_channel, u.signup_provider,
                   (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS post_count
            FROM users u
            WHERE ($1 = '' OR u.username ILIKE $2 OR u.nickname ILIKE $2 OR u.email ILIKE $2)
+             AND ($5 = '' OR u.signup_channel = $5)
+             AND ($6 = '' OR u.signup_provider = $6)
            ORDER BY u.id LIMIT $3 OFFSET $4"#,
     )
     .bind(q)
     .bind(&like)
     .bind(pager.per_page)
     .bind(pager.offset)
+    .bind(&filter.channel)
+    .bind(&filter.provider)
     .fetch_all(&state.pool)
     .await?;
 
@@ -77,6 +99,22 @@ async fn members_page(
     ctx.insert("pager", &pager);
     ctx.insert("q", q);
     ctx.insert("members", &member_list);
+    ctx.insert("filter_channel", &filter.channel);
+    ctx.insert("filter_provider", &filter.provider);
+    // 필터 선택지는 **실제로 존재하는 값**만 보여준다 — 파생 사이트가 제공자를 더하면
+    // 코드 수정 없이 목록에 나타난다(D-164 확장을 관리 화면이 따라간다).
+    let channels: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT signup_channel FROM users ORDER BY 1",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let providers: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT signup_provider FROM users ORDER BY 1",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    ctx.insert("signup_channels", &channels);
+    ctx.insert("signup_providers", &providers);
     if !error.is_empty() {
         ctx.insert("error", error);
     }
@@ -114,7 +152,7 @@ pub async fn member_create(
         Err(e) => {
             let lang = crate::handlers::ui_lang(&state, &session).await;
             let msg = crate::i18n::translate(&lang, crate::handlers::user::reg_error_key(&e));
-            members_page(&state, &session, user, "", 1, &msg).await
+            members_page(&state, &session, user, "", &SignupFilter::default(), 1, &msg).await
         }
     }
 }

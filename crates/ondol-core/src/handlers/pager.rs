@@ -53,6 +53,11 @@ pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
 pub struct ListQuery {
     pub page: Option<i64>,
     pub q: Option<String>,
+    /// 가입 채널 필터 (D-172) — 회원 목록에서만 쓰이지만, 공용 쿼리라 여기 둔다.
+    /// 다른 목록이 무시해도 무해하다(`Option` 이라 없으면 없는 것).
+    pub channel: Option<String>,
+    /// 가입 제공자 필터 (D-172)
+    pub provider: Option<String>,
 }
 
 #[cfg(test)]

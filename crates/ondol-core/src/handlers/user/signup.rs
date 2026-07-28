@@ -113,13 +113,26 @@ pub async fn register(
         }
     };
 
-    // 가입 IP 기록 (D-136 B) — 어뷰저 ip_reuse 신호용. best-effort(실패해도 가입은 완료).
+    // 가입 경로 기록 (D-136 B 의 IP + D-172 의 채널/제공자/UA) — best-effort(실패해도 가입은 완료).
+    // **소급이 안 되는 데이터**라 가입하는 그 순간에 남겨야 한다. 여기는 웹 폼 경로이므로
+    // 채널은 'web', 제공자는 'local' 이다(소셜 가입은 `social.rs` 가 자기 값으로 덮는다).
     let signup_ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
-    let _ = sqlx::query("UPDATE users SET signup_ip = $1 WHERE id = $2")
-        .bind(&signup_ip)
-        .bind(created_id)
-        .execute(&state.pool)
-        .await;
+    let user_agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect::<String>();
+    let _ = sqlx::query(
+        "UPDATE users SET signup_ip = $1, signup_channel = 'web', signup_user_agent = $2
+          WHERE id = $3",
+    )
+    .bind(&signup_ip)
+    .bind(&user_agent)
+    .bind(created_id)
+    .execute(&state.pool)
+    .await;
 
     // AI 가입 위험 판정 (D-136 표 계열) — risk_scoring='on' + 모델 있을 때만. 기록만/차단 없음. best-effort.
     {

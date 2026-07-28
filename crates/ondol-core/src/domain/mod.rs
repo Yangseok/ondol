@@ -10,6 +10,8 @@ pub mod blog;
 pub mod chat;
 pub mod classify;
 pub mod comment;
+/// 회원 디바이스 (D-172) — 기기 등록 검증·상한·last_seen 스로틀
+pub mod device;
 pub mod geo;
 pub mod member;
 #[cfg(feature = "shop")]

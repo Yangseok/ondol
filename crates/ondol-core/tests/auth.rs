@@ -594,3 +594,107 @@ async fn reauth_state_reports_password_change_time() {
     let st2 = repo.reauth_state(uid, "kakao", "any").await.unwrap();
     assert!(st2.password_changed_at.is_some(), "변경 시각을 보고해야 표식을 무효화할 수 있다");
 }
+
+// ── 가입 경로 (D-172) ──
+
+/// 웹 가입은 채널·제공자·User-Agent 를 **그 순간에** 남긴다.
+///
+/// 가입 경로는 소급이 안 되는 데이터다 — 나중에 붙이면 그때까지 가입한 회원이 웹으로 왔는지
+/// 앱으로 왔는지 영영 알 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_signup_records_its_provenance() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // UA 를 **실제로 실어 보내** 서버가 그것을 읽는지 본다.
+    // (기본 테스트 클라이언트는 User-Agent 를 보내지 않으므로 여기서는 직접 붙인다.)
+    const UA: &str = "OndolTestAgent/9.9 (provenance)";
+    let c = reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(UA)
+        .build()
+        .unwrap();
+    let username = format!("u{}", uniq());
+    let html = app.cget_text(&c, "/register").await;
+    let csrf = extract_csrf(&html);
+    let captcha = solve_captcha(&html);
+    let res = c
+        .post(format!("{}/register", app.base))
+        .form(&[
+            ("csrf_token", csrf.as_str()),
+            ("username", username.as_str()),
+            ("password", PW),
+            ("password2", PW),
+            ("nickname", username.as_str()),
+            ("email", ""),
+            ("captcha", captcha.as_str()),
+            ("agree_terms", "on"),
+            ("agree_privacy", "on"),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 303, "가입 성공");
+
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        signup_channel: String,
+        signup_provider: String,
+        signup_user_agent: String,
+        signup_client_id: Option<i64>,
+    }
+    let row: Row = ondol_core::sqlx::query_as::<_, Row>(
+        "SELECT signup_channel, signup_provider, signup_user_agent, signup_client_id
+           FROM users WHERE username = $1",
+    )
+    .bind(&username)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    assert_eq!(row.signup_channel, "web");
+    assert_eq!(row.signup_provider, "local", "소셜을 거치지 않은 가입은 local 이다");
+    assert_eq!(row.signup_user_agent, UA, "보낸 UA 를 그대로 남겨야 조사에 쓸 수 있다");
+    assert_eq!(row.signup_client_id, None, "웹 가입은 클라이언트가 없다");
+}
+
+/// 관리자 회원 목록이 가입 경로로 걸러진다 — 기록만 하고 볼 수 없으면 없는 것과 같다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_member_list_filters_by_signup_channel() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    // 앱으로 가입한 회원을 하나 만든다(앱 로그인 경로는 아직 없으므로 상태를 직접 세운다).
+    let app_user = app.register().await;
+    let uid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM users WHERE username = $1")
+        .bind(&app_user.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    ondol_core::sqlx::query("UPDATE users SET signup_channel = 'app' WHERE id = $1")
+        .bind(uid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    // **상세 링크**로 판정한다 — 검색어는 입력창에 그대로 되비치므로 아이디 문자열의 존재는
+    // 목록에 있다는 뜻이 아니다(이 함정에 한 번 걸렸다).
+    let row_link = format!("/admin/members/{uid}\"");
+    let q = format!("/admin/members?q={}", app_user.username);
+
+    let found = app.cget_text(&admin.client, &q).await;
+    assert!(found.contains(&row_link), "검색으로는 목록에 나와야 한다");
+
+    let wrong = app.cget_text(&admin.client, &format!("{q}&channel=web")).await;
+    assert!(
+        !wrong.contains(&row_link),
+        "앱 가입자가 'web' 필터에 남으면 필터가 아무 일도 안 하는 것이다"
+    );
+
+    let right = app.cget_text(&admin.client, &format!("{q}&channel=app")).await;
+    assert!(right.contains(&row_link), "맞는 채널에서는 보여야 한다");
+
+    // 제공자 필터도 같은 방식으로 동작한다(이 회원은 local 이다).
+    let by_provider = app.cget_text(&admin.client, &format!("{q}&provider=kakao")).await;
+    assert!(!by_provider.contains(&row_link), "제공자가 다르면 걸러져야 한다");
+}

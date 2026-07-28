@@ -598,10 +598,16 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     // 이 계정에는 **로컬 비밀번호가 없다** (D-175). 가입 유스케이스는 공개 가입과 공유하므로
     // 무작위 비밀번호가 들어가 있는데, 그 해시를 "비밀번호를 가졌다"로 읽으면 이 회원은
     // 알 수 없는 값을 요구받아 탈퇴조차 못 하게 된다 — 만든 쪽이 사실대로 표시한다.
-    sqlx::query("UPDATE users SET password_set_at = NULL WHERE id = $1")
-        .bind(user_id)
-        .execute(&state.pool)
-        .await?;
+    //
+    // 가입 제공자도 여기서 남긴다 (D-172): `user_identities` 로 짐작할 수는 있지만, 나중에
+    // 제공자를 더 연결하면 **최초 경로를 구분할 수 없게 된다**. 만든 쪽이 사실을 기록한다.
+    sqlx::query(
+        "UPDATE users SET password_set_at = NULL, signup_provider = $2 WHERE id = $1",
+    )
+    .bind(user_id)
+    .bind(&provider)
+    .execute(&state.pool)
+    .await?;
     link_identity(&state, user_id, &provider, &uid, &email).await?;
     super::user::complete_login(&state, &session, user_id).await?;
     Ok(Redirect::to("/profile?msg=social_joined"))

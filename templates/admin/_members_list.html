@@ -4,17 +4,31 @@
   <form method="get" action="/admin/members" class="admin-search"
         hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
     <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_member_ph", lang=lang) }}">
+    {# 가입 경로 필터 (D-172) — 선택지는 실제로 존재하는 값만 나온다.
+       파생 사이트가 제공자를 더하면 코드 수정 없이 여기에 나타난다. #}
+    <select name="channel" aria-label="{{ t(key="adm.signup_channel", lang=lang) }}">
+      <option value="">{{ t(key="adm.signup_channel", lang=lang) }}</option>
+      {% for c in signup_channels %}
+      <option value="{{ c }}"{% if c == filter_channel %} selected{% endif %}>{{ t(key="adm.channel." ~ c, lang=lang) }}</option>
+      {% endfor %}
+    </select>
+    <select name="provider" aria-label="{{ t(key="adm.signup_provider", lang=lang) }}">
+      <option value="">{{ t(key="adm.signup_provider", lang=lang) }}</option>
+      {% for p in signup_providers %}
+      <option value="{{ p }}"{% if p == filter_provider %} selected{% endif %}>{{ p }}</option>
+      {% endfor %}
+    </select>
     <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
-    {% if q %}<a href="/admin/members" class="btn btn-sm"
+    {% if q or filter_channel or filter_provider %}<a href="/admin/members" class="btn btn-sm"
                  hx-get="/admin/members" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
   </form>
 
   <table class="list-table">
     <thead>
-      <tr><th>ID</th><th>{{ t(key="auth.username", lang=lang) }}</th><th>{{ t(key="auth.nickname", lang=lang) }}</th><th>{{ t(key="common.email", lang=lang) }}</th><th>{{ t(key="adm.joined_at", lang=lang) }}</th><th class="num">{{ t(key="common.post_count", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th class="num">{{ t(key="adm.level", lang=lang) }}</th><th>{{ t(key="adm.grade", lang=lang) }}</th><th></th></tr>
+      <tr><th>ID</th><th>{{ t(key="auth.username", lang=lang) }}</th><th>{{ t(key="auth.nickname", lang=lang) }}</th><th>{{ t(key="common.email", lang=lang) }}</th><th>{{ t(key="adm.joined_at", lang=lang) }}</th><th>{{ t(key="adm.signup_route", lang=lang) }}</th><th class="num">{{ t(key="common.post_count", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th class="num">{{ t(key="adm.level", lang=lang) }}</th><th>{{ t(key="adm.grade", lang=lang) }}</th><th></th></tr>
     </thead>
     <tbody>
-      {% if members | length == 0 %}<tr><td colspan="10" class="empty">{{ t(key="search.no_results", lang=lang) }}</td></tr>{% endif %}
+      {% if members | length == 0 %}<tr><td colspan="11" class="empty">{{ t(key="search.no_results", lang=lang) }}</td></tr>{% endif %}
       {% for m in members %}
       <tr>
         <td>{{ m.id }}</td>
@@ -22,6 +36,7 @@
         <td>{{ m.nickname }}</td>
         <td>{{ m.email }}</td>
         <td class="date">{{ m.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
+        <td>{{ t(key="adm.channel." ~ m.signup_channel, lang=lang) }}{% if m.signup_provider != "local" %} · {{ m.signup_provider }}{% endif %}</td>
         <td class="num">{{ m.post_count }}</td>
         <td class="num">{{ m.point }}</td>
         <td>{% if m.is_admin %}{{ t(key="adm.badge_admin", lang=lang) }}{% else %}{{ m.level | level_label }}{% endif %}</td>

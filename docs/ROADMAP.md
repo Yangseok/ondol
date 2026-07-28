@@ -410,18 +410,23 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       조회는 영속 계층(`reauth_state`)으로 내려 실제 DB 로 검증 — 먼저 쓴 통합 테스트가
       **silent-green** 이었던 것도 이때 드러났다(D-147)
 
-## Phase 18-0 — 회원 계정 인프라 (D-172) — **미착수 · 채팅 Phase 2 보다 먼저**
+## Phase 18-0 — 회원 계정 인프라 (D-172/D-178) — **가입 경로 완료 · 기기 API 는 앱 로그인과 함께**
 
 가입 경로는 **소급이 안 되는 데이터**다. 나중에 붙이면 그때까지 가입한 회원의 경로는 영영 알 수 없다.
 스펙: [CHAT-APP-PLAN.md §12](CHAT-APP-PLAN.md).
 
-- [ ] **가입 경로** — `users.signup_channel`(CHECK 로 닫음) · `signup_provider`(열어둠, D-164 확장 존중) ·
-      `signup_client_id` · `signup_user_agent`. 백필은 `user_identities` 최초 행 기준
-- [ ] 관리자 회원 목록에 채널·제공자 필터 (D-043 공통 목록에 얹기) — 볼 수 없으면 없는 것과 같다
-- [ ] **`user_devices`** — PK `(user_id, device_id)`(주장 값이므로 회원 스코프에 가둔다) ·
-      `api_tokens.device_id` · `chat_push_tokens.device_id`
-- [ ] 기기 API 3종(`GET`/`PATCH`/`DELETE /api/v1/auth/devices`) — **폐기는 토큰 폐기까지 같은 트랜잭션**
-- [ ] 새 기기 로그인 알림(D-151 템플릿 재사용) · 유령 기기 정리(180일, 유지보수 워커) · 상한 20
+- [x] **가입 경로** — `users.signup_channel`(CHECK 로 닫음) · `signup_provider`(열어둠, D-164 확장 존중) ·
+      `signup_client_id` · `signup_user_agent`. 웹·소셜 가입이 각자 자기 값을 남긴다.
+      백필은 `user_identities` 최초 연결 기준 — D-178
+- [x] 관리자 회원 목록에 가입 경로 열 + 채널·제공자 필터. **선택지는 실제 존재하는 값**을 DB 에서
+      뽑아, 파생이 제공자를 더하면 코드 수정 없이 나타난다
+- [x] **`user_devices`** — PK `(user_id, device_id)`(주장 값이므로 회원 스코프에 가둔다) ·
+      `api_tokens.device_id` · `chat_push_tokens.device_id`(chat 게이트)
+- [x] 디바이스 도메인 규칙 8종(형식·플랫폼·길이·상한 시 **가장 오래 미사용부터** 폐기·재등록
+      무비용·결정적 정렬·`last_seen` 15분 스로틀)
+- [ ] 기기 API 3종(`GET`/`PATCH`/`DELETE /api/v1/auth/devices`) — **앱 로그인(M8)과 같은 커밋에서**.
+      유일한 호출자가 그것이라, 먼저 세우면 검증되지 않은 코드가 쌓인다
+- [ ] 새 기기 로그인 알림(D-151 템플릿 재사용) · 유령 기기 정리(180일, 유지보수 워커)
 
 ## Phase 18 — 클라우드 다중 인스턴스 하드닝 — **미착수** (2026-07-28 실측)
 
