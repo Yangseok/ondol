@@ -20,6 +20,8 @@ pub mod order;
 pub mod payment;
 pub mod point;
 pub mod post;
+/// 로그인 무차별 대입 완화의 판정 규칙 (D-179) — 저장소가 바뀌어도 판정은 하나
+pub mod throttle;
 pub mod profile;
 pub mod promotion;
 #[cfg(feature = "reserve")]

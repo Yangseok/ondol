@@ -104,7 +104,8 @@ pub struct AppState {
     pub waf_rate: Arc<security::RateLimiter>,
     /// 보안 규칙(WAF·IP 차단/허용) 인프로세스 캐시 (D-085) — 관리자 저장 시 invalidate + TTL 60초.
     pub rules_cache: Arc<security::RuleCache>,
-    /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터, 인메모리.
+    /// 로그인 무차별 대입 완화 (D-059) — (IP,아이디)별 실패 카운터.
+    /// **PG 공유**라 다중 인스턴스에서도 임계가 N 배로 늘어나지 않는다 (D-179).
     pub login_throttle: Arc<security::LoginThrottle>,
     /// 공유 아웃바운드 HTTP 클라이언트 (DI, D-090) — 소셜 로그인·AI·웹훅·테마 설치가 공용.
     /// 커넥션 풀 재사용을 위해 호출 지점에서 새 Client를 만들지 말 것. **리다이렉트 추종 금지**가
@@ -641,7 +642,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         files: storage::from_config(&config)?,
         waf_rate: Arc::new(security::RateLimiter::new()),
         rules_cache: Arc::new(security::RuleCache::new()),
-        login_throttle: Arc::new(security::LoginThrottle::new()),
+        login_throttle: Arc::new(security::LoginThrottle::new(pool.clone())),
         http: shared_http_client(),
         #[allow(deprecated)]
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
@@ -710,7 +711,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     // WAF 레이트리밋/로그인 스로틀 카운터 만료 청소 (D-040): 인메모리 누수 방지
     spawn_periodic("waf-cleanup", 60, state.clone(), |s| async move {
         s.waf_rate.cleanup();
-        s.login_throttle.cleanup();
+        s.login_throttle.cleanup().await;
         Ok(())
     });
     // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기 처리(HMAC·재시도).

@@ -232,7 +232,7 @@ impl TestApp {
             files,
             waf_rate: Arc::new(ondol_core::security::RateLimiter::new()),
             rules_cache: Arc::new(ondol_core::security::RuleCache::new()),
-            login_throttle: Arc::new(ondol_core::security::LoginThrottle::new()),
+            login_throttle: Arc::new(ondol_core::security::LoginThrottle::new(pool.clone())),
             http: ondol_core::shared_http_client(),
             #[allow(deprecated)] // D-149: 폐기 유예 중인 필드
             ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),

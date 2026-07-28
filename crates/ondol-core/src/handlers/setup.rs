@@ -106,18 +106,18 @@ async fn setup_submit(
     // admin 비밀번호 교체 + 자동 로그인이라 사이트를 통째로 넘겨주는 경로다.
     let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
     let throttle_key = format!("setup|{ip}");
-    if state.login_throttle.is_locked(&throttle_key) {
+    if state.login_throttle.is_locked(&throttle_key).await {
         let mut ctx = setup_ctx(&state, &session).await?;
         return fail("setup.err.throttled", &mut ctx);
     }
 
     // 1) 초기 비밀번호 인증 — 콘솔 출력값을 아는 운영자만 통과 (선점 탈취 방지)
     if !crate::pwhash::verify(&form.initial_password, &admin.password_hash).await {
-        state.login_throttle.note_failure(&throttle_key);
+        state.login_throttle.note_failure(&throttle_key).await;
         let mut ctx = setup_ctx(&state, &session).await?;
         return fail("setup.err.initial", &mut ctx);
     }
-    state.login_throttle.reset(&throttle_key);
+    state.login_throttle.reset(&throttle_key).await;
 
     // 2) 도메인 규칙 검증 (순수, domain/setup.rs)
     let valid = match crate::domain::setup::validate(

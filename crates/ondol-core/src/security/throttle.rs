@@ -1,9 +1,21 @@
-//! 인메모리 카운터 — WAF 레이트리밋(D-040)·로그인 실패 잠금(D-059). 단일 서버 전제.
+//! 요청·시도 카운터 — WAF 레이트리밋(D-040)과 로그인 실패 잠금(D-059).
+//!
+//! **둘의 저장소가 다른 이유** (D-179): 성격이 달라 같은 답이 맞지 않는다.
+//!
+//! | | 세는 시점 | 빈도 | 틀렸을 때 | 저장소 |
+//! |---|---|---|---|---|
+//! | `RateLimiter`(WAF) | **모든 요청** | 초당 수백~수천 | 봇이 조금 더 통과 | **인메모리** |
+//! | `LoginThrottle` | 로그인 실패 시 | 초당 수십 | **계정 탈취** | **PG 공유** |
+//!
+//! WAF 카운터를 PG 로 옮기면 요청마다 쓰기가 한 번씩 늘어난다 — 방어하려다 서비스를 느리게
+//! 만드는 거래다. 다중 인스턴스에서 임계가 실질 N 배가 되는 것은 **임계값을 N 으로 나눠**
+//! 운영으로 흡수하고, 정밀한 차단이 필요하면 외부 WAF 를 앞에 둔다(모델 A, D-040).
+//! 반면 로그인 잠금은 계정 탈취로 직결되므로 배포 형태 때문에 약해지면 안 된다.
 
 use super::*;
 
-/// IP별 고정 1분 윈도 요청 카운터. 단일 서버 전제(인메모리) — 다중 인스턴스로 가면
-/// 공유 저장소로 교체(Phase 6). 차단 판정은 요청마다, 만료 청소는 워커가 주기 호출.
+/// IP별 고정 1분 윈도 요청 카운터 — **의도적으로 인메모리**다 (D-179, 위 표 참고).
+/// 차단 판정은 요청마다, 만료 청소는 워커가 주기 호출.
 #[derive(Default)]
 pub struct RateLimiter {
     inner: Mutex<HashMap<String, (Instant, u32)>>,
@@ -38,60 +50,101 @@ impl RateLimiter {
     }
 }
 
-/// 로그인 무차별 대입(brute-force) 완화 (보안 D-059). (IP, 아이디) 쌍별로 실패를 세고,
-/// 임계치(5회)를 넘기면 잠금 창(15분) 동안 시도를 거부한다. 단일 서버 전제(인메모리).
-/// 키를 (IP, username)으로 좁혀 한 계정 전체가 잠기는 DoS를 피한다. 성공 시 즉시 해제.
-#[derive(Default)]
+/// 로그인 무차별 대입 완화 (D-059) — **인스턴스 사이에서 공유되는** 카운터 (D-179).
+///
+/// 인메모리였을 때는 인스턴스가 N 대면 공격자가 라운드로빈으로 **임계의 N 배**를 시도할 수
+/// 있었다. 계정 탈취로 직결되는 방어가 배포 형태 때문에 조용히 약해지므로 PG 로 옮겼다.
+/// 로그인 시도할 때만 닿는 경로라(초당 수십) 왕복 비용은 bcrypt 옆에서 무시할 수준이다.
+///
+/// **판정 규칙은 [`crate::domain::throttle`]** 에 있다 — 저장소를 바꿨더니 잠기는 조건이
+/// 달라지는 일이 없어야 한다.
+///
+/// DB 오류는 **fail-open**(잠그지 않음)이다. 이 쿼리 하나의 실패가 전 사용자의 로그인을
+/// 막으면 방어가 곧 장애가 된다 — WAF 와 같은 정책(D-040).
 pub struct LoginThrottle {
-    inner: Mutex<HashMap<String, (Instant, u32)>>,
+    pool: sqlx::PgPool,
 }
 
 impl LoginThrottle {
-    const MAX_FAILS: u32 = 5;
-    const WINDOW: Duration = Duration::from_secs(15 * 60);
-
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(pool: sqlx::PgPool) -> Self {
+        Self { pool }
     }
 
     /// 현재 잠금 상태인가(시도 거부 대상).
-    pub fn is_locked(&self, key: &str) -> bool {
-        self.is_locked_at(key, Instant::now())
-    }
-
-    fn is_locked_at(&self, key: &str, now: Instant) -> bool {
-        let map = self.inner.lock().unwrap();
-        matches!(map.get(key), Some((start, count))
-            if *count >= Self::MAX_FAILS && now.duration_since(*start) < Self::WINDOW)
+    pub async fn is_locked(&self, key: &str) -> bool {
+        let row: Option<(i32, chrono::DateTime<chrono::Utc>)> =
+            match sqlx::query_as("SELECT fails, window_start FROM login_attempts WHERE key = $1")
+                .bind(key)
+                .fetch_optional(&self.pool)
+                .await
+            {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("[throttle] 조회 실패: {e} — 통과시킨다(fail-open)");
+                    return false;
+                }
+            };
+        match row {
+            Some((fails, start)) => crate::domain::throttle::locked(
+                fails,
+                start.timestamp(),
+                chrono::Utc::now().timestamp(),
+            ),
+            None => false,
+        }
     }
 
     /// 실패 1회 기록. 임계 도달 시 그 시점부터 잠금 창을 시작한다.
-    pub fn note_failure(&self, key: &str) {
-        self.note_failure_at(key, Instant::now())
-    }
-
-    fn note_failure_at(&self, key: &str, now: Instant) {
-        let mut map = self.inner.lock().unwrap();
-        let e = map.entry(key.to_string()).or_insert((now, 0));
-        if now.duration_since(e.0) >= Self::WINDOW {
-            *e = (now, 0); // 창 만료 → 리셋
-        }
-        e.1 += 1;
-        if e.1 == Self::MAX_FAILS {
-            e.0 = now; // 임계 도달 시점부터 15분 잠금
+    ///
+    /// **검사와 쓰기를 한 문장으로**(D-152) — 읽고 계산해 쓰면 동시 시도가 서로의 증가를
+    /// 덮어써서, 병렬로 때리는 공격자가 임계에 늦게 닿는다. 창 리셋과 임계 시점 갱신을
+    /// 하나의 UPSERT 안에서 계산한다(규칙은 `domain::throttle::next_state` 와 같다).
+    pub async fn note_failure(&self, key: &str) {
+        let window = format!("{} seconds", crate::domain::throttle::WINDOW_SECS);
+        let r = sqlx::query(
+            "INSERT INTO login_attempts (key, fails, window_start) VALUES ($1, 1, now())
+             ON CONFLICT (key) DO UPDATE SET
+               fails = CASE
+                   WHEN now() - login_attempts.window_start >= $2::interval THEN 1
+                   ELSE login_attempts.fails + 1 END,
+               window_start = CASE
+                   WHEN now() - login_attempts.window_start >= $2::interval THEN now()
+                   WHEN login_attempts.fails + 1 = $3 THEN now()
+                   ELSE login_attempts.window_start END",
+        )
+        .bind(key)
+        .bind(&window)
+        .bind(crate::domain::throttle::MAX_FAILS)
+        .execute(&self.pool)
+        .await;
+        if let Err(e) = r {
+            // 삼키지 않는다(D-102) — 기록이 안 되면 방어가 없는 것과 같다.
+            tracing::warn!("[throttle] 실패 기록 실패: {e}");
         }
     }
 
     /// 로그인 성공 시 해당 키 해제.
-    pub fn reset(&self, key: &str) {
-        self.inner.lock().unwrap().remove(key);
+    pub async fn reset(&self, key: &str) {
+        if let Err(e) = sqlx::query("DELETE FROM login_attempts WHERE key = $1")
+            .bind(key)
+            .execute(&self.pool)
+            .await
+        {
+            tracing::warn!("[throttle] 해제 실패: {e}");
+        }
     }
 
-    /// 잠금 창 지난 항목 제거 — 정리 워커가 호출
-    pub fn cleanup(&self) {
-        let now = Instant::now();
-        let mut map = self.inner.lock().unwrap();
-        map.retain(|_, (start, _)| now.duration_since(*start) < Self::WINDOW);
+    /// 창 지난 행 제거 — 정리 워커가 호출. 없으면 실패 키가 영원히 쌓인다.
+    pub async fn cleanup(&self) {
+        let window = format!("{} seconds", crate::domain::throttle::WINDOW_SECS);
+        if let Err(e) =
+            sqlx::query("DELETE FROM login_attempts WHERE now() - window_start >= $1::interval")
+                .bind(&window)
+                .execute(&self.pool)
+                .await
+        {
+            tracing::warn!("[throttle] 정리 실패: {e}");
+        }
     }
 }
 
@@ -122,31 +175,4 @@ mod tests {
         assert_eq!(rl.hit_at("old", t0), 3);
     }
 
-    #[test]
-    fn login_lock_expires_after_window() {
-        let t = LoginThrottle::new();
-        let t0 = Instant::now();
-        for _ in 0..LoginThrottle::MAX_FAILS {
-            t.note_failure_at("k", t0);
-        }
-        assert!(t.is_locked_at("k", t0), "임계 도달 직후 잠금");
-        assert!(
-            t.is_locked_at("k", t0 + LoginThrottle::WINDOW - Duration::from_secs(1)),
-            "창 안에서는 계속 잠금"
-        );
-        assert!(!t.is_locked_at("k", t0 + LoginThrottle::WINDOW), "15분 경과 시 해제");
-    }
-
-    #[test]
-    fn stale_failures_do_not_accumulate_across_windows() {
-        let t = LoginThrottle::new();
-        let t0 = Instant::now();
-        for _ in 0..(LoginThrottle::MAX_FAILS - 1) {
-            t.note_failure_at("k", t0); // 4회 실패
-        }
-        // 창이 지난 뒤 5회째 — 리셋 후 1회로 세므로 잠기지 않는다
-        let later = t0 + LoginThrottle::WINDOW;
-        t.note_failure_at("k", later);
-        assert!(!t.is_locked_at("k", later));
-    }
 }

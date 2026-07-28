@@ -36,31 +36,9 @@ use tower_sessions::Session;
 
 #[cfg(test)]
 mod tests {
-    use super::{client_ip, LoginThrottle};
+    use super::client_ip;
     use crate::config::Config;
     use std::net::IpAddr;
-
-    #[test]
-    fn login_throttle_locks_after_threshold_and_resets() {
-        let t = LoginThrottle::new();
-        let key = "1.2.3.4|alice";
-        assert!(!t.is_locked(key));
-        for _ in 0..4 {
-            t.note_failure(key);
-        }
-        assert!(!t.is_locked(key), "4회까지는 허용");
-        t.note_failure(key); // 5회째 = 임계
-        assert!(t.is_locked(key), "5회 도달 시 잠금");
-        // 성공 시 해제
-        t.reset(key);
-        assert!(!t.is_locked(key));
-        // 다른 키는 독립적
-        for _ in 0..5 {
-            t.note_failure("1.2.3.4|bob");
-        }
-        assert!(t.is_locked("1.2.3.4|bob"));
-        assert!(!t.is_locked("9.9.9.9|bob"), "IP가 다르면 별개");
-    }
 
     fn cfg_with_proxies(list: &str) -> Config {
         let trusted_proxies = list

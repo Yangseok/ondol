@@ -698,3 +698,65 @@ async fn admin_member_list_filters_by_signup_channel() {
     let by_provider = app.cget_text(&admin.client, &format!("{q}&provider=kakao")).await;
     assert!(!by_provider.contains(&row_link), "제공자가 다르면 걸러져야 한다");
 }
+
+// ── 로그인 잠금 카운터 공유 (D-179) ──
+
+/// 두 인스턴스가 **같은 카운터를 본다** — 이것이 공유화의 전부다.
+///
+/// 인메모리였을 때는 인스턴스가 N 대면 공격자가 라운드로빈으로 **임계의 N 배**를 시도할 수
+/// 있었다. 여기서는 같은 풀 위에 스로틀을 둘 만들어 서로 다른 인스턴스를 흉내 낸다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_throttle_is_shared_across_instances() {
+    use ondol_core::domain::throttle::MAX_FAILS;
+    use ondol_core::security::LoginThrottle;
+
+    let Some(app) = TestApp::spawn().await else { return };
+    let instance_a = LoginThrottle::new(app.pool.clone());
+    let instance_b = LoginThrottle::new(app.pool.clone());
+    let key = format!("203.0.113.7|victim{}", uniq());
+
+    // 공격자가 두 인스턴스에 **번갈아** 시도한다.
+    for i in 0..MAX_FAILS {
+        assert!(
+            !instance_a.is_locked(&key).await,
+            "임계 전에는 잠기지 않는다 (i={i})"
+        );
+        if i % 2 == 0 {
+            instance_a.note_failure(&key).await;
+        } else {
+            instance_b.note_failure(&key).await;
+        }
+    }
+
+    assert!(
+        instance_a.is_locked(&key).await,
+        "A 에서 잠겨야 한다 — 실패는 두 인스턴스에 나뉘어 있었다"
+    );
+    assert!(
+        instance_b.is_locked(&key).await,
+        "B 에서도 잠겨야 한다 — 인메모리였다면 여기가 뚫린다"
+    );
+
+    // 성공하면 어느 인스턴스에서 풀든 모두에서 풀린다.
+    instance_b.reset(&key).await;
+    assert!(!instance_a.is_locked(&key).await);
+    assert!(!instance_b.is_locked(&key).await);
+}
+
+/// 다른 키는 서로를 잠그지 않는다 — 아이디만으로 좁히면 남의 계정을 잠그는 DoS 가 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_throttle_keys_are_independent() {
+    use ondol_core::domain::throttle::MAX_FAILS;
+    use ondol_core::security::LoginThrottle;
+
+    let Some(app) = TestApp::spawn().await else { return };
+    let t = LoginThrottle::new(app.pool.clone());
+    let victim = format!("203.0.113.8|alice{}", uniq());
+    let other_ip = victim.replace("203.0.113.8", "198.51.100.8");
+
+    for _ in 0..MAX_FAILS {
+        t.note_failure(&victim).await;
+    }
+    assert!(t.is_locked(&victim).await);
+    assert!(!t.is_locked(&other_ip).await, "IP 가 다르면 별개 — 아니면 계정 하나를 통째로 잠글 수 있다");
+}

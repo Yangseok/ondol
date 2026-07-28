@@ -58,7 +58,7 @@ pub async fn login(
 
     // 무차별 대입 완화 (보안 D-059): (IP,아이디)별 실패 누적이 임계 초과면 시도 거부
     let throttle_key = format!("{}|{}", ip, form.username.trim().to_lowercase());
-    if state.login_throttle.is_locked(&throttle_key) {
+    if state.login_throttle.is_locked(&throttle_key).await {
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
         ctx.insert(
@@ -75,12 +75,12 @@ pub async fn login(
         // 자격은 맞았으므로 스로틀은 풀어 주되, 세션은 만들지 않고 확인 화면으로 보낸다 —
         // 예전에는 여기서 조용히 되살아났고, 그러면 사용자가 누른 "삭제"가 삭제가 아니게 된다.
         Ok(LoginOutcome::WithdrawalPending { user_id }) => {
-            state.login_throttle.reset(&throttle_key);
+            state.login_throttle.reset(&throttle_key).await;
             session.insert(RESTORE_PENDING_KEY, user_id).await?;
             Ok(Redirect::to("/account/restore").into_response())
         }
         Ok(LoginOutcome::Granted(grant)) => {
-            state.login_throttle.reset(&throttle_key);
+            state.login_throttle.reset(&throttle_key).await;
             complete_login(&state, &session, grant.user_id).await?;
             // 자동 로그인 (D-017): 체크 시 30일, 아니면 브라우저 종료 시 만료
             if form.remember.is_some() {
@@ -96,7 +96,7 @@ pub async fn login(
             Ok(Redirect::to(&dest).into_response())
         }
         Err(e) => {
-            state.login_throttle.note_failure(&throttle_key);
+            state.login_throttle.note_failure(&throttle_key).await;
             let user = current_user(&state.db, &session).await?;
             let mut ctx = page_context(&state, &session, &user).await?;
             ctx.insert(

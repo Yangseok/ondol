@@ -498,7 +498,7 @@ pub async fn guest_delete(
     // 키는 (IP, 글) — 한 IP가 여러 글을 동시에 두드려도 각각 5회에서 막힌다.
     let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
     let throttle_key = format!("guest-del|{ip}|{id}");
-    if state.login_throttle.is_locked(&throttle_key) {
+    if state.login_throttle.is_locked(&throttle_key).await {
         return Ok(Redirect::to(&format!("/post/{id}?cerror=throttled")));
     }
     // 회원 글이거나 비밀번호 불일치면 거부
@@ -508,11 +508,11 @@ pub async fn guest_delete(
     {
         // 비회원 글이 아닌 경우(비밀번호 자체가 없는 글)는 추측 대상이 아니므로 세지 않는다.
         if post.user_id.is_none() && !post.guest_password.is_empty() {
-            state.login_throttle.note_failure(&throttle_key);
+            state.login_throttle.note_failure(&throttle_key).await;
         }
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }
-    state.login_throttle.reset(&throttle_key);
+    state.login_throttle.reset(&throttle_key).await;
     let board = boards::Entity::find_by_id(post.board_id).one(&state.db).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(post.id))

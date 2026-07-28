@@ -638,13 +638,13 @@ pub async fn confirm_link(
 
     let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
     let throttle_key = format!("{}|{}", ip, form.username.trim().to_lowercase());
-    if state.login_throttle.is_locked(&throttle_key) {
+    if state.login_throttle.is_locked(&throttle_key).await {
         return Ok(Redirect::to("/auth/confirm?error=locked"));
     }
     let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
     match service.authenticate(form.username.trim(), &form.password, &ip).await? {
         Ok(LoginOutcome::Granted(grant)) => {
-            state.login_throttle.reset(&throttle_key);
+            state.login_throttle.reset(&throttle_key).await;
             link_identity(&state, grant.user_id, &provider, &uid, &email).await?;
             let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
             super::user::complete_login(&state, &session, grant.user_id).await?;
@@ -652,13 +652,13 @@ pub async fn confirm_link(
         }
         // 탈퇴 유예 중인 계정에 소셜을 새로 붙이지 않는다 — 먼저 계정을 되살릴지 정해야 한다.
         Ok(LoginOutcome::WithdrawalPending { user_id }) => {
-            state.login_throttle.reset(&throttle_key);
+            state.login_throttle.reset(&throttle_key).await;
             let _: Option<(String, String, String, String)> = session.remove(PENDING_KEY).await?;
             session.insert(super::user::RESTORE_PENDING_KEY, user_id).await?;
             Ok(Redirect::to("/account/restore"))
         }
         Err(_) => {
-            state.login_throttle.note_failure(&throttle_key);
+            state.login_throttle.note_failure(&throttle_key).await;
             Ok(Redirect::to("/auth/confirm?error=cred"))
         }
     }
