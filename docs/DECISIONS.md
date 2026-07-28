@@ -3243,6 +3243,22 @@
 - **검증**: 신선 DB 로 전체 129건 — 126 통과 / 3 skip(IMAP 미설정) / 0 실패. Rust 전체 통과, clippy 클린,
   `scripts/preflight.sh` 통과.
 
+## D-168: 게이트는 자기 일로만 실패해야 한다 — cargo-deny 를 Docker 액션에서 바이너리 설치로
+
+- 2026-07-28
+- **계기**: D-167 push 후 `deny` 잡 실패. 정책 위반은 **0건**이었고, 실패 지점은 검사가 아니라
+  `Build EmbarkStudios/cargo-deny-action@v2` — 액션이 매 실행마다 Docker Hub 에서 베이스 이미지
+  (`rust:1.85.0-alpine3.20`)를 당겨 컨테이너를 빌드하는데 그 요청이 i/o timeout 났다(재시도도 실패).
+  같은 커밋을 재실행하니 그대로 통과했다 — **공급망 상태가 아니라 Docker Hub 상태를 본 것**이다.
+- **결정**: `taiki-e/install-action@cargo-deny` 로 미리 빌드된 바이너리를 받아 `cargo deny check` 를
+  직접 실행한다. 검사 자체는 로컬 계산이므로 컨테이너 빌드라는 **일과 무관한 실패 경로**를 없앤다.
+  `coverage` 잡이 `cargo-llvm-cov` 를 받는 방식과도 같아져 워크플로 안에서 설치 방식이 하나가 된다.
+- **왜 중요한가**: 게이트가 자기 일과 무관한 이유로 빨개지면 **빨간 CI 를 무시하는 습관**이 든다.
+  그 습관은 진짜 위반이 섞여 들어오는 날 정확히 같은 모양으로 나타난다.
+  재실행으로 넘어가는 건 그 순간을 넘길 뿐 원인을 남긴다.
+- **검증**: 로컬에서 동일 명령(`cargo deny check advisories licenses bans sources`) 통과 —
+  `advisories ok, bans ok, licenses ok, sources ok` (cargo-deny 0.20.2). 실패했던 잡 재실행도 통과.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

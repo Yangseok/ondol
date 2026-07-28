@@ -51,13 +51,19 @@ jobs:
   # 취약점(CVE)·라이선스·중복 의존성·소스 출처를 함께 검사한다. rustsec/audit-check 대체 —
   # cargo-deny는 실제 빌드 그래프 기준이라 Cargo.lock에만 있고 빌드 안 되는 크레이트의 오탐이 없다.
   # 예외/정책은 deny.toml 참고. MIT 공개 저장소(D-078)라 배포 가능한 permissive 라이선스만 허용.
+  # 공급망 게이트 (D-134). cargo-deny 를 **미리 빌드된 바이너리**로 받아 실행한다 (D-168).
+  # 예전에는 EmbarkStudios/cargo-deny-action 을 썼는데, 그 액션은 매 실행마다 Docker Hub 에서
+  # 베이스 이미지를 당겨 컨테이너를 빌드한다 — 정책 위반이 하나도 없어도 Docker Hub 가 느리면
+  # 게이트가 빨갛게 뜬다(실제로 2026-07-28 i/o timeout 으로 실패). 검사 자체는 네트워크가
+  # 필요 없는 일이므로 실패 원인을 검사 결과로만 좁힌다. coverage 잡의 설치 방식과도 같아진다.
   deny:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check advisories licenses bans sources
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-deny
+      - name: 공급망 검사 (advisories·licenses·bans·sources)
+        run: cargo deny check advisories licenses bans sources
 
   # 커버리지 하한 (D-103): 라인 커버리지가 하한 아래로 내려가면 실패 — 테스트 없는 코드
   # 증식을 막는 래칫. 실측(2026-07-11) 74.1% 기준, 환경 편차 여유를 두고 70%.
