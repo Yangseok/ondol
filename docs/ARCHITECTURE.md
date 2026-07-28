@@ -286,6 +286,10 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   `s3`(S3 호환 오브젝트 스토리지, feature `objectstore`). 원격이면 `/uploads`도 함께 옮겨가
   공개 base URL이 있으면 302, 없으면 앱이 읽어 스트리밍한다. NFS 마운트도 여전히 가능
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
+- **설정 전파** (`cluster`, D-174): 테마/스킨 핫스왑·보안 규칙 변경을 전 인스턴스가 따라간다.
+  `reload_tera`가 `site_settings.config_version`을 올리고 `pg_notify('ondol_config')` →
+  각 인스턴스의 리스너가 번호를 비교해 반영. **30초 폴링 백스톱**이 알림 유실을 흡수한다
+  (NOTIFY는 전달 미보장인데 설정은 재조회하는 사용자가 없어 유실이 영구 발산이 된다)
 - **클라이언트 IP**: `security::client_ip()` — 접속 IP가 `TRUSTED_PROXIES`에 속할 때만 XFF 신뢰(오른쪽부터 비신뢰 IP 채택). ip_guard·waf_guard에 적용
 - **WAF (D-040)**: `waf_guard` 최외곽 미들웨어 — 허니팟 경로·악성 UA·IP 레이트리밋(인메모리, 단일 서버 전제)으로 봇/스캐너 차단, fail-open. 외부 WAF가 있으면 `TRUSTED_PROXIES`로 협력(모델 A)
 - **`GET /metrics`** (D-123): Prometheus 지표(요청량/지연/에러율) — `METRICS_ENABLED=1` 옵트인(기본 404), 가드 면제. `observability` 모듈(전역 recorder) + `request_timing`이 기록

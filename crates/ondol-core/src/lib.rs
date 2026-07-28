@@ -32,6 +32,8 @@ pub mod application;
 pub(crate) mod audit;
 pub mod auth;
 pub mod ai;
+/// 인스턴스 간 설정 전파 (D-174) — 내부 기전이라 공개하지 않는다(주입도 타입 노출도 없다).
+pub(crate) mod cluster;
 pub mod config;
 pub(crate) mod crypto;
 pub mod db;
@@ -398,7 +400,21 @@ pub fn try_build_tera(config: &config::Config, theme: Option<&str>) -> anyhow::R
 
 /// 활성 테마를 DB에서 다시 읽어 Tera를 재빌드하고 무중단 교체한다 (D-066 P2 핫스왑).
 /// 테마/스킨 설치·활성 변경 후 호출하면 재시작 없이 새 템플릿이 적용된다.
+///
+/// **다른 인스턴스에도 알린다** (D-174): 예전에는 이 요청을 받은 인스턴스만 교체돼, 다중 인스턴스
+/// 배포에서 새로고침할 때마다 화면이 달라졌다. 알림을 호출부가 아니라 여기 넣은 이유는 D-144 의
+/// 교훈이다 — 무효화 지점이 흩어지면 언젠가 하나가 빠진다. 여기 두면 **지금 있는 4곳과 앞으로
+/// 생길 모든 호출부**가 자동으로 전파된다.
 pub async fn reload_tera(state: &AppState) -> anyhow::Result<()> {
+    reload_tera_local(state).await?;
+    cluster::bump_config_version(&state.pool).await;
+    Ok(())
+}
+
+/// 이 프로세스에만 반영한다 — 알림을 **받아서** 적용하는 쪽이 쓴다.
+///
+/// [`reload_tera`] 를 부르면 알림이 다시 나가 인스턴스끼리 신호를 주고받는 무한 루프가 된다.
+pub(crate) async fn reload_tera_local(state: &AppState) -> anyhow::Result<()> {
     let active_theme: Option<String> =
         sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'theme'")
             .fetch_optional(&state.pool)
@@ -670,6 +686,11 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
 
     // 인프라 워커도 run()이 소유한다 (D-100) — build_app은 라우터 조립만 하므로
     // 테스트가 build_app을 반복 호출해도 워커가 프로세스에 누적되지 않는다.
+    // 설정 전파 (D-174): 다른 인스턴스가 바꾼 테마·스킨·보안 규칙을 따라간다.
+    // 단일 인스턴스에서도 켜 둔다 — 비용은 LISTEN 커넥션 하나와 30초마다 정수 1건 조회이고,
+    // 배포가 한 대에서 두 대로 늘어나는 날 아무것도 안 해도 되는 편이 낫다.
+    cluster::init(&pool).await;
+    cluster::start(state.clone());
     // 만료 세션 정리 (D-017): 저장소 자체가 1시간 주기 루프를 돈다
     let session_cleanup_store = PostgresStore::new(pool.clone());
     tokio::spawn(async move {

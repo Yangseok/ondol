@@ -123,3 +123,55 @@ async fn appearance_requires_settings_cap() {
     let html = app.cget_text(&plain.client, "/admin/appearance").await;
     assert!(!html.contains("테마 · 스킨 관리"), "권한 없으면 미노출");
 }
+
+// ── 인스턴스 간 설정 전파 (D-174) ──
+//
+// 단위 테스트로는 버전 비교(멱등·역행 금지)까지밖에 못 본다. **다른 인스턴스가 실제로 알게
+// 되는가**는 LISTEN/NOTIFY 가 커넥션 경계를 넘는지의 문제라 실제 DB 가 있어야 검증된다.
+// 여기서는 별도 커넥션의 리스너를 "다른 인스턴스"로 세운다.
+
+/// 테마를 리로드하면 (1) 설정 버전이 오르고 (2) 다른 커넥션이 그 번호를 통지받는다.
+///
+/// **공개 경로(`reload_tera`)로 검증한다** — 알림이 `reload_tera` 안에 있다는 것이 이 설계의
+/// 핵심이고(호출부가 잊지 못하게, D-144 의 교훈), 그게 빠지는 회귀를 잡는 것이 이 테스트의 목적이다.
+#[tokio::test]
+async fn reload_tera_notifies_other_instances() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    let mut listener = ondol_core::sqlx::postgres::PgListener::connect_with(&app.pool)
+        .await
+        .expect("리스너 연결");
+    listener.listen("ondol_config").await.expect("LISTEN");
+
+    let before: i64 = ondol_core::sqlx::query_scalar::<_, String>(
+        "SELECT value FROM site_settings WHERE key = 'config_version'",
+    )
+    .fetch_optional(&app.pool)
+    .await
+    .expect("버전 조회")
+    .and_then(|v| v.parse().ok())
+    .unwrap_or(0);
+
+    ondol_core::reload_tera(&app.state).await.expect("리로드");
+
+    let notified = tokio::time::timeout(std::time::Duration::from_secs(5), listener.recv())
+        .await
+        .expect("5초 안에 통지가 와야 한다 — 안 오면 다른 인스턴스는 낡은 테마로 남는다")
+        .expect("통지 수신");
+    let version: i64 = notified.payload().parse().expect("payload 는 버전 번호다");
+
+    assert!(
+        version > before,
+        "설정 버전이 올라야 한다 (before={before}, notified={version})"
+    );
+
+    let after: i64 = ondol_core::sqlx::query_scalar::<_, String>(
+        "SELECT value FROM site_settings WHERE key = 'config_version'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .expect("버전 조회")
+    .parse()
+    .expect("정수");
+    assert!(after >= version, "DB 에 기록된 버전이 통지된 번호 이상이어야 한다");
+}
