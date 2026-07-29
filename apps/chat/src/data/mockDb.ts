@@ -13,6 +13,9 @@ import type {
   Conversation,
   ConversationCard,
   ConversationSettingsPatch,
+  ChannelCard,
+  Invite,
+  InvitePreview,
   ConversationDetail,
   CreatedConversation,
   Friend,
@@ -27,7 +30,13 @@ import type {
   ReportReceipt,
   UserSummary,
 } from '../api/types';
-import { friendRequestOutcome, isWithinHistory, type FriendRequestOutcome } from './rules';
+import {
+  canAcceptInvite,
+  friendRequestOutcome,
+  inviteUsable,
+  isWithinHistory,
+  type FriendRequestOutcome,
+} from './rules';
 
 export const ME: UserSummary = { id: 1, name: '나', avatar: '' };
 
@@ -662,3 +671,146 @@ export const mockRoom = {
 };
 
 
+
+// ── 초대 링크 · 공개 채널 (§11-5) ─────────────────────────────────────────────
+
+interface MockInvite {
+  conversation_id: number;
+  code: string;
+  expires_at: string;
+  max_uses: number | null;
+  used_count: number;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+let invites: MockInvite[] = [];
+
+/** CSPRNG 22자(base64url 128bit) 를 흉내 낸다 — 목업이라 추측 가능성은 문제가 아니다. */
+function inviteCode(): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  return Array.from({ length: 22 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+}
+
+// 공개 채널 시드 — 디렉터리에서 찾아 들어올 수 있는 대화다.
+conversations = [
+  ...conversations,
+  conv({
+    id: 20,
+    kind: 'channel',
+    title: '온돌 공지',
+    slug: 'ondol-notice',
+    visibility: 'public',
+    read_only: true,
+    created_at: minutesAgo(50000),
+    updated_at: minutesAgo(2000),
+    participants: [participant(user(2), 'owner', 50000)],
+  }),
+  conv({
+    id: 21,
+    kind: 'channel',
+    title: '개발 잡담',
+    slug: 'dev-talk',
+    visibility: 'public',
+    created_at: minutesAgo(40000),
+    updated_at: minutesAgo(600),
+    participants: [participant(user(3), 'owner', 40000), participant(user(5), 'member', 30000)],
+  }),
+];
+
+export const mockChannels = {
+  /** 공개 채널 디렉터리 — 참여 여부를 함께 준다(화면이 "참여"와 "열기"를 가른다). */
+  async list(me: number, q: string): Promise<ChannelCard[]> {
+    await delay(200);
+    const needle = q.trim().toLowerCase();
+    return conversations
+      .filter((c) => c.kind === 'channel' && c.visibility === 'public')
+      .filter((c) => !needle || c.title.toLowerCase().includes(needle) || (c.slug ?? '').includes(needle))
+      .map((c) => ({
+        id: c.id,
+        slug: c.slug ?? '',
+        title: c.title,
+        avatar: c.avatar,
+        participant_count: c.participants.length,
+        read_only: c.read_only,
+        joined: c.participants.some((p) => p.user_id === me),
+      }));
+  },
+
+  /** 공개 채널 참여 — **상한을 적용하지 않는다** (§11-5, `canAdmitParticipant`). */
+  async join(id: number, me: number): Promise<void> {
+    await delay(220);
+    const c = conversations.find((x) => x.id === id);
+    if (!c) throw new Error('not_found');
+    if (!c.participants.some((p) => p.user_id === me)) {
+      c.participants = [...c.participants, joinedNow(me, new Date().toISOString())];
+    }
+  },
+};
+
+export const mockInvites = {
+  async list(conversationId: number): Promise<Invite[]> {
+    await delay(160);
+    return invites
+      .filter((i) => i.conversation_id === conversationId)
+      .map((i) => ({ ...i, url: `ondolchat://invite/${i.code}` }));
+  },
+
+  /** 만료는 **필수**다 — 무기한 링크는 유출 시 회수 수단이 폐기밖에 없다 (§11-5). */
+  async create(conversationId: number, ttlDays: number, maxUses: number | null): Promise<Invite> {
+    await delay(240);
+    const row: MockInvite = {
+      conversation_id: conversationId,
+      code: inviteCode(),
+      expires_at: new Date(Date.now() + ttlDays * 86_400_000).toISOString(),
+      max_uses: maxUses,
+      used_count: 0,
+      revoked_at: null,
+      created_at: new Date().toISOString(),
+    };
+    invites = [...invites, row];
+    return { ...row, url: `ondolchat://invite/${row.code}` };
+  },
+
+  async revoke(code: string): Promise<void> {
+    await delay(160);
+    const row = invites.find((i) => i.code === code);
+    if (row) row.revoked_at = new Date().toISOString();
+  },
+
+  /**
+   * 미리보기 — **로그인 없이도 조회 가능하되 내용은 주지 않는다.**
+   * 대화명·인원수까지가 한계다(링크를 주운 사람에게 대화를 보여주면 안 된다).
+   */
+  async preview(code: string): Promise<InvitePreview> {
+    await delay(200);
+    const row = invites.find((i) => i.code === code);
+    if (!row) throw new Error('not_found');
+    const c = conversations.find((x) => x.id === row.conversation_id);
+    if (!c) throw new Error('not_found');
+    return {
+      code,
+      conversation_title: c.title,
+      conversation_kind: c.kind,
+      participant_count: c.participants.length,
+      expires_at: row.expires_at,
+      usable: inviteUsable(row, new Date()),
+    };
+  },
+
+  /** 참여 — **차단이 링크보다 세다** (`canAcceptInvite`). */
+  async accept(code: string, me: number): Promise<number> {
+    await delay(260);
+    const row = invites.find((i) => i.code === code);
+    if (!row) throw new Error('not_found');
+    const c = conversations.find((x) => x.id === row.conversation_id);
+    if (!c) throw new Error('not_found');
+    const blockedByOwner = blocks.includes(c.participants.find((p) => p.role === 'owner')?.user_id ?? -1);
+    if (!canAcceptInvite(row, new Date(), blockedByOwner)) throw new Error('invite_unusable');
+    if (!c.participants.some((p) => p.user_id === me)) {
+      c.participants = [...c.participants, joinedNow(me, new Date().toISOString())];
+      row.used_count += 1;
+    }
+    return c.id;
+  },
+};

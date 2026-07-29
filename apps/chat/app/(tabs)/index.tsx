@@ -59,7 +59,8 @@ function Row({ card, me, onLongPress }: { card: ConversationCard; me: number; on
           </Muted>
           <UnreadBadge count={card.unread} />
         </View>
-        {card.kind === 'group' ? (
+        {/* 참여자 수는 여럿이 있는 대화에서만 뜻이 있다 — 1:1 에는 적지 않는다. */}
+        {card.kind !== 'direct' ? (
           <Muted className="mt-0.5 text-xs">
             {t('list.group_members', { n: card.participants.length })}
           </Muted>

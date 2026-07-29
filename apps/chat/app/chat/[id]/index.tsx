@@ -31,6 +31,7 @@ import {
   REPORT_SNAPSHOT_CONTEXT,
   canDeleteMessage,
   canReportMessage,
+  canSendIn,
   isHiddenByBlock,
   isSendable,
 } from '../../../src/data/rules';
@@ -365,6 +366,15 @@ export default function ChatRoomScreen() {
           }
         />
 
+        {/* 공지 채널(read_only)에서는 멤버가 쓸 수 없다 (§11-5) — 입력바를 두면 눌러 보고 나서야 안다. */}
+        {detail && !canSendIn(detail, detail.my_role) ? (
+          <View
+            className="border-t border-neutral-100 px-4 pt-3 dark:border-neutral-800"
+            style={{ paddingBottom: composerBottom }}
+          >
+            <Muted className="text-center">{t('room.read_only_notice')}</Muted>
+          </View>
+        ) : (
         <View
           className="flex-row items-end gap-2 border-t border-neutral-100 px-3 pt-2 dark:border-neutral-800"
           style={{ paddingBottom: composerBottom }}
@@ -400,6 +410,7 @@ export default function ChatRoomScreen() {
             <Ionicons name="arrow-up" size={20} color="white" />
           </Pressable>
         </View>
+        )}
       </KeyboardAvoidingView>
 
       {/* 접수·차단 결과는 화면을 막지 않는 한 줄로 — 되돌릴 수 없는 동작이었음을 알리되

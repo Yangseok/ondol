@@ -44,6 +44,18 @@ export default function NewConversationScreen() {
 
   return (
     <Screen>
+      {/* 공개 채널도 "대화를 시작하는" 길이라 같은 화면에서 간다 (§11-5).
+          별도 탭으로 빼면 하루에 몇 번 쓰지 않는 칸이 하나 더 생긴다. */}
+      <Pressable
+        accessibilityRole="button"
+        className="flex-row items-center gap-3 border-b border-neutral-100 px-4 py-3 active:bg-neutral-50 dark:border-neutral-800 dark:active:bg-neutral-900"
+        onPress={() => router.push('/chat/channels')}
+      >
+        <Ionicons name="compass-outline" size={20} color="#6b7280" />
+        <Body className="flex-1">{t('channels.title')}</Body>
+        <Ionicons name="chevron-forward" size={18} color="#9ca3af" />
+      </Pressable>
+
       <View className="gap-3 px-4 py-3">
         <Field
           value={q}

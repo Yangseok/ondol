@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -20,6 +21,8 @@ import {
   useUpdateConversation,
   useUserSearch,
 } from '../../../src/hooks/chat';
+import { INVITE_DEFAULT_TTL_DAYS, inviteUsable } from '../../../src/data/rules';
+import { useCreateInvite, useInvites, useRevokeInvite } from '../../../src/hooks/invites';
 import { useSessionStore } from '../../../src/stores/session';
 import { useT } from '../../../src/i18n';
 
@@ -37,10 +40,16 @@ export default function ConversationInfoScreen() {
   const [q, setQ] = useState('');
   const { data: candidates } = useUserSearch(q);
   const rename = useUpdateConversation(conversationId);
+  // 초대 링크 (§11-5) — 방장만 만들고 폐기한다.
+  const { data: invites } = useInvites(conversationId);
+  const createInvite = useCreateInvite(conversationId);
+  const revokeInvite = useRevokeInvite(conversationId);
+  const [copied, setCopied] = useState(false);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
 
-  const isGroup = detail?.kind === 'group';
+  // 1:1 은 참여자가 고정이라 관리할 것이 없다. 그룹·채널은 방장이 관리한다 (§11-5).
+  const isGroup = detail?.kind === 'group' || detail?.kind === 'channel';
   const isOwner = detail?.my_role === 'owner';
   const canManage = isGroup && isOwner;
   const title = detail ? displayTitle(detail, me) : '';
@@ -153,6 +162,66 @@ export default function ConversationInfoScreen() {
             ) : (
               <Muted>{isGroup ? t('info.owner_only') : t('info.direct_fixed')}</Muted>
             )}
+            {/* 초대 링크 — 아이디를 모르는 사람을 앱 밖에서 데려오는 유일한 길 (§11-5).
+                1:1 은 참여자가 고정이라 링크가 없다. */}
+            {canManage ? (
+              <View className="gap-2 pt-2">
+                <Muted>{t('invite.section')}</Muted>
+                {(invites ?? []).map((invite) => {
+                  const usable = inviteUsable(invite, new Date());
+                  return (
+                    <View key={invite.code} className="gap-1 rounded-xl bg-neutral-100 p-3 dark:bg-neutral-800">
+                      <Body className={`text-sm ${usable ? '' : 'line-through opacity-50'}`} numberOfLines={1}>
+                        {invite.url}
+                      </Body>
+                      <View className="flex-row items-center gap-3">
+                        <Muted className="flex-1 text-xs">
+                          {invite.revoked_at
+                            ? t('invite.revoked')
+                            : `${t('invite.expires', { date: shortDate(invite.expires_at) })} · ${
+                                invite.max_uses == null
+                                  ? t('invite.uses_unlimited', { used: invite.used_count })
+                                  : t('invite.uses', { used: invite.used_count, max: invite.max_uses })
+                              }`}
+                        </Muted>
+                        {usable ? (
+                          <>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={async () => {
+                                await Clipboard.setStringAsync(invite.url);
+                                setCopied(true);
+                              }}
+                            >
+                              <Body className="text-sm font-medium text-brand">{t('invite.copy')}</Body>
+                            </Pressable>
+                            <Pressable accessibilityRole="button" onPress={() => revokeInvite.mutate(invite.code)}>
+                              <Body className="text-sm font-medium text-red-600 dark:text-red-400">
+                                {t('invite.revoke')}
+                              </Body>
+                            </Pressable>
+                          </>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })}
+                {(invites ?? []).length === 0 ? <Muted className="text-xs">{t('invite.empty')}</Muted> : null}
+                {copied ? <Muted className="text-xs">{t('invite.copied')}</Muted> : null}
+                <Button
+                  label={t('invite.create')}
+                  variant="ghost"
+                  disabled={createInvite.isPending}
+                  onPress={() => {
+                    setCopied(false);
+                    createInvite.mutate({ ttlDays: INVITE_DEFAULT_TTL_DAYS, maxUses: null });
+                  }}
+                />
+                {/* 만료가 있다는 사실을 만들기 전에 알린다 — 무기한이라고 기대하면 안 된다. */}
+                <Muted className="text-xs">{t('invite.ttl_note')}</Muted>
+              </View>
+            ) : null}
+
             <Button label={t('info.leave')} variant="danger" onPress={() => setLeaving(true)} />
           </View>
         }
@@ -170,4 +239,10 @@ export default function ConversationInfoScreen() {
       />
     </Screen>
   );
+}
+
+/** 링크 만료일 — 짧게(연도는 생략하지 않는다: 1년짜리 링크가 생길 수도 있다). */
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
 }

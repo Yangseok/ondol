@@ -143,9 +143,18 @@ export function useRemoveParticipant(id: number) {
   });
 }
 
-/** direct 대화의 화면 제목 — 서버는 빈 문자열을 주므로 상대 이름으로 대신 그린다. */
-export function displayTitle(c: { kind: string; title: string; participants: { user_id: number; name: string }[] }, me: number): string {
-  if (c.kind === 'group') return c.title || c.participants.map((p) => p.name).join(', ');
+/**
+ * 화면 제목 — **1:1 만 예외**다.
+ *
+ * direct 는 서버가 제목을 빈 문자열로 주므로 상대 이름으로 대신 그린다.
+ * 그 외(group·channel)는 자기 이름을 갖는다 — `kind === 'group'` 만 보면 채널이 1:1 로 취급되어
+ * **방장 이름이 채널 제목 자리에 나온다**(실제로 그랬다).
+ */
+export function displayTitle(
+  c: { kind: string; title: string; participants: { user_id: number; name: string }[] },
+  me: number,
+): string {
+  if (c.kind !== 'direct') return c.title || c.participants.map((p) => p.name).join(', ');
   const peer = c.participants.find((p) => p.user_id !== me);
   return peer?.name ?? '';
 }
