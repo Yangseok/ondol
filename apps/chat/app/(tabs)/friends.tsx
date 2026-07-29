@@ -27,7 +27,7 @@ function FriendRow({ friend, onOpenChat, onRemove }: { friend: Friend; onOpenCha
       onPress={onOpenChat}
       onLongPress={onRemove}
     >
-      <Avatar name={friend.user.name} />
+      <Avatar name={friend.user.name} uri={friend.user.avatar} />
       <Body className="flex-1 font-semibold" numberOfLines={1}>
         {friend.user.name}
       </Body>

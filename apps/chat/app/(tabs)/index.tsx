@@ -10,7 +10,12 @@ import { useRouter } from 'expo-router';
 import type { ConversationCard, ConversationSettingsPatch } from '../../src/api/types';
 import { Avatar, Body, Divider, EmptyState, Muted, Screen, Sheet, SheetItem, UnreadBadge } from '../../src/ui';
 import { MUTE_DURATIONS, isHiddenFromList, isMuted, sortConversations } from '../../src/data/rules';
-import { displayTitle, useConversationSettings, useConversations } from '../../src/hooks/chat';
+import {
+  displayAvatar,
+  displayTitle,
+  useConversationSettings,
+  useConversations,
+} from '../../src/hooks/chat';
 import { usePullToRefresh } from '../../src/hooks/pullToRefresh';
 import { listStamp } from '../../src/ui/time';
 import { useSessionStore } from '../../src/stores/session';
@@ -30,6 +35,7 @@ function Row({ card, me, onLongPress }: { card: ConversationCard; me: number; on
   const lang = useSessionStore((s) => s.lang);
   const router = useRouter();
   const title = displayTitle(card, me);
+  const avatar = displayAvatar(card, me);
   const preview = card.last_message?.content ?? t('list.no_messages');
   const muted = isMuted(card.my_settings, new Date());
   const pinned = !!card.my_settings.pinned_at;
@@ -42,7 +48,7 @@ function Row({ card, me, onLongPress }: { card: ConversationCard; me: number; on
       onLongPress={onLongPress}
       delayLongPress={350}
     >
-      <Avatar name={title} />
+      <Avatar name={title} uri={avatar} />
       <View className="flex-1">
         <View className="flex-row items-center gap-2">
           {/* 고정·알림 끔은 **아이콘으로만** 알린다 — 글자를 넣으면 제목이 밀린다. */}

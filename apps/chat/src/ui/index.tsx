@@ -6,8 +6,11 @@
  * 여기 있는 것은 전부 **얇은 래퍼**라 나중에 gluestack 컴포넌트로 갈아끼울 때
  * 화면 코드는 그대로 두고 이 파일만 바꾸면 된다.
  */
-import { Modal, Pressable, Text, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Image, Modal, Pressable, Text, TextInput, View } from 'react-native';
 import type { PressableProps, TextInputProps, TextProps, ViewProps } from 'react-native';
+
+import { absoluteUrl } from '../config';
 
 export function Screen({ className = '', ...props }: ViewProps & { className?: string }) {
   return <View className={`flex-1 bg-white dark:bg-neutral-950 ${className}`} {...props} />;
@@ -71,13 +74,32 @@ export function Field({ className = '', ...props }: TextInputProps & { className
 }
 
 /**
- * 이름 첫 글자 아바타 — 이미지가 **없을 때의 대체 표시**다.
+ * 프로필 이미지, 없으면 이름 첫 글자 (§11-4 2-9).
  *
- * 계약(`types.ts`)에는 `avatar` 가 이미 있다. 이미지를 받는 것은 §11-4 2-9 로 남아 있고,
- * 그때 이 컴포넌트가 `uri` 를 받아 `Image` 를 그린다 — 호출부 9곳은 그대로 둔 채.
+ * **대체 표시를 두는 이유**: 프로필 사진은 대부분의 회원에게 없다. 빈 자리를 그대로 두면
+ * 목록이 정렬을 잃고, 회색 사람 아이콘으로 채우면 전부 같은 얼굴이 되어 오히려 구분이 안 된다.
+ * 첫 글자는 **사람마다 다르므로** 사진이 없어도 줄을 식별할 수 있다.
+ *
+ * `uri` 는 서버가 준 값을 그대로 넘긴다 — 상대 경로 해석은 `absoluteUrl` 이 한다.
+ * 이미지 로드가 실패하면 첫 글자로 되돌아간다: 깨진 이미지 아이콘은 정보가 아니다.
  */
-export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
+export function Avatar({ name, uri, size = 44 }: { name: string; uri?: string; size?: number }) {
+  const [failed, setFailed] = useState(false);
   const initial = name.trim().charAt(0) || '?';
+  const src = (uri ?? '').trim();
+
+  if (src.length > 0 && !failed) {
+    return (
+      <Image
+        accessibilityLabel={name}
+        source={{ uri: absoluteUrl(src) }}
+        onError={() => setFailed(true)}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        className="bg-brand-soft dark:bg-brand-ink"
+      />
+    );
+  }
+
   return (
     <View
       style={{ width: size, height: size, borderRadius: size / 2 }}

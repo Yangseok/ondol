@@ -19,6 +19,7 @@ import {
   canReportMessage,
   canSendIn,
   effectiveRetentionDays,
+  shouldShowRetentionNotice,
   friendRequestOutcome,
   inviteUsable,
   isHiddenByBlock,
@@ -29,6 +30,7 @@ import {
   rejectionCooledDown,
   sortConversations,
 } from './rules';
+import { displayAvatar, displayTitle } from '../hooks/chat';
 
 const NOW = new Date('2026-07-29T12:00:00Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
@@ -220,6 +222,57 @@ describe('보존 기간 (§11-6)', () => {
 
   it('전역이 꺼져 있으면 대화별 설정만으로도 켜진다', () => {
     expect(effectiveRetentionDays(0, 30)).toBe(30);
+  });
+
+  it('0 을 명시한 대화별 설정은 "무제한"이 아니라 미설정으로 본다 — 전역을 뚫는 수단이 되면 안 된다', () => {
+    expect(effectiveRetentionDays(90, 0)).toBe(90);
+  });
+
+  it('보존이 켜져 있으면 안내를 띄운다 — 지워지는데 알리지 않으면 사고로 여긴다', () => {
+    expect(shouldShowRetentionNotice(180, null)).toBe(true);
+    expect(shouldShowRetentionNotice(0, 30)).toBe(true);
+  });
+
+  it('무제한이면 안내를 띄우지 않는다 — 일어나지 않는 일을 경고하면 다음 경고도 무시된다', () => {
+    expect(shouldShowRetentionNotice(0, null)).toBe(false);
+    expect(shouldShowRetentionNotice(0, 0)).toBe(false);
+  });
+});
+
+describe('아바타 (§11-4 2-9)', () => {
+  const peer = { user_id: 2, avatar: '/uploads/peer.png' };
+  const mine = { user_id: 1, avatar: '/uploads/me.png' };
+
+  it('1:1 은 상대의 사진을 쓴다 — 대화 자신의 아바타가 없다', () => {
+    expect(displayAvatar({ kind: 'direct', avatar: '', participants: [mine, peer] }, 1)).toBe(
+      '/uploads/peer.png',
+    );
+  });
+
+  it('그룹·채널은 대화의 아바타를 쓴다 — 참여자 사진을 빌리면 방장이 바뀔 때 얼굴이 바뀐다', () => {
+    const c = { kind: 'group', avatar: '/uploads/g.png', participants: [mine, peer] };
+    expect(displayAvatar(c, 1)).toBe('/uploads/g.png');
+    expect(displayAvatar({ ...c, kind: 'channel' }, 1)).toBe('/uploads/g.png');
+  });
+
+  it('제목과 같은 예외를 쓴다 — 어긋나면 이름은 상대인데 사진은 빈 줄이 된다', () => {
+    const direct = {
+      kind: 'direct',
+      title: '',
+      avatar: '',
+      participants: [
+        { ...mine, name: '나' },
+        { ...peer, name: '김온돌' },
+      ],
+    };
+    expect(displayTitle(direct, 1)).toBe('김온돌');
+    expect(displayAvatar(direct, 1)).toBe('/uploads/peer.png');
+  });
+
+  it('상대가 사진을 안 올렸으면 빈 문자열 — 화면이 이름 첫 글자로 대신 그린다', () => {
+    expect(
+      displayAvatar({ kind: 'direct', avatar: '', participants: [mine, { user_id: 2, avatar: '' }] }, 1),
+    ).toBe('');
   });
 });
 

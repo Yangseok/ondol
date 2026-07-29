@@ -10,6 +10,7 @@ import { useInvalidate } from './invalidate';
 import type { ConversationCard, ConversationSettingsPatch, Message } from '../api/types';
 
 export const keys = {
+  policy: ['chatPolicy'] as const,
   conversations: ['conversations'] as const,
   conversation: (id: number) => ['conversation', id] as const,
   messages: (id: number) => ['messages', id] as const,
@@ -19,6 +20,20 @@ export const keys = {
 
 /** 한 번에 불러오는 메시지 수 — 서버 기본값과 맞춘다. */
 export const PAGE_SIZE = 30;
+
+/**
+ * 전역 채팅 정책 (§11-6) — 관리자가 바꿀 때까지 변하지 않으므로 길게 재사용한다.
+ *
+ * `staleTime: Infinity` 는 "다시 묻지 않는다"가 아니라 "스스로 낡았다고 여기지 않는다"다 —
+ * 대화방에 들어갈 때마다 같은 값을 다시 받아 오면 그만큼 첫 화면이 늦는다.
+ */
+export function useChatPolicy() {
+  return useQuery({
+    queryKey: keys.policy,
+    queryFn: () => chatClient.policy(),
+    staleTime: Infinity,
+  });
+}
 
 export function useConversations() {
   return useQuery({ queryKey: keys.conversations, queryFn: () => chatClient.listConversations() });
@@ -157,6 +172,21 @@ export function displayTitle(
   if (c.kind !== 'direct') return c.title || c.participants.map((p) => p.name).join(', ');
   const peer = c.participants.find((p) => p.user_id !== me);
   return peer?.name ?? '';
+}
+
+/**
+ * 목록·헤더에 그릴 아바타 (§11-4 2-9) — **`displayTitle` 과 같은 규칙을 따라야 한다.**
+ *
+ * 1:1 은 대화 자신의 아바타가 없다(서버가 빈 문자열을 준다). 제목만 상대 이름으로 바꾸고
+ * 아바타는 대화 것을 쓰면, **이름은 상대인데 사진은 비어 있는 줄**이 된다 — 둘이 어긋난다.
+ * 그래서 두 함수를 나란히 두고 같은 예외(`kind !== 'direct'`)를 쓴다.
+ */
+export function displayAvatar(
+  c: { kind: string; avatar: string; participants: { user_id: number; avatar: string }[] },
+  me: number,
+): string {
+  if (c.kind !== 'direct') return c.avatar;
+  return c.participants.find((p) => p.user_id !== me)?.avatar ?? '';
 }
 
 /** 목록에서 쓰는 미리보기 — 마지막 메시지가 없으면 빈 값을 준다(문구는 화면이 고른다). */

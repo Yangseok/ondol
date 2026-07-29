@@ -15,13 +15,18 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar, Body, Button, ConfirmSheet, Divider, Field, Muted, Screen, Title } from '../../../src/ui';
 import {
   displayTitle,
+  useChatPolicy,
   useConversation,
   useInvite,
   useRemoveParticipant,
   useUpdateConversation,
   useUserSearch,
 } from '../../../src/hooks/chat';
-import { INVITE_DEFAULT_TTL_DAYS, inviteUsable } from '../../../src/data/rules';
+import {
+  INVITE_DEFAULT_TTL_DAYS,
+  effectiveRetentionDays,
+  inviteUsable,
+} from '../../../src/data/rules';
 import { useCreateInvite, useInvites, useRevokeInvite } from '../../../src/hooks/invites';
 import { useSessionStore } from '../../../src/stores/session';
 import { useT } from '../../../src/i18n';
@@ -35,6 +40,7 @@ export default function ConversationInfoScreen() {
   const conversationId = Number(id);
 
   const { data: detail } = useConversation(conversationId);
+  const { data: policy } = useChatPolicy();
   const invite = useInvite(conversationId);
   const remove = useRemoveParticipant(conversationId);
   const [q, setQ] = useState('');
@@ -53,6 +59,8 @@ export default function ConversationInfoScreen() {
   const isOwner = detail?.my_role === 'owner';
   const canManage = isGroup && isOwner;
   const title = detail ? displayTitle(detail, me) : '';
+  // 전역·대화별 두 축의 합성은 규칙 함수 하나가 정한다 — 화면이 다시 계산하지 않는다.
+  const retentionDays = effectiveRetentionDays(policy?.retention_days ?? 0, detail?.retention_days ?? null);
 
   // 되돌릴 수 없는 동작이라 확인을 받는다 — 마지막 참여자면 대화 자체가 정리된다.
   // `Alert` 이 아니라 `ConfirmSheet` 인 이유는 D-186: Alert 은 웹에서 아무 일도 하지 않는다.
@@ -115,12 +123,25 @@ export default function ConversationInfoScreen() {
                 </View>
               )
             ) : null}
+
+            {/* 보존 기간 (§11-6) — 대화방 상단 배너와 **같은 값**을 여기서도 적는다.
+                배너는 지나가며 읽는 것이고, 이 화면은 "이 대화가 어떤 대화인가"를 확인하러 오는
+                곳이다. 무제한일 때도 적는다: 값이 없는 것과 "안 지운다"는 다르다. */}
+            <View className="flex-row items-center justify-between rounded-xl bg-neutral-100 px-3 py-2 dark:bg-neutral-800">
+              <Muted className="text-xs">{t('info.retention')}</Muted>
+              <Body className="text-sm">
+                {retentionDays > 0
+                  ? t('info.retention_days', { n: retentionDays })
+                  : t('info.retention_unlimited')}
+              </Body>
+            </View>
+
             <Muted>{t('info.participants')}</Muted>
           </View>
         }
         renderItem={({ item }) => (
           <View className="flex-row items-center gap-3 px-4 py-3">
-            <Avatar name={item.name} size={36} />
+            <Avatar name={item.name} uri={item.avatar} size={36} />
             <Body className="flex-1">{item.name}</Body>
             <Muted>{item.role === 'owner' ? t('info.owner') : t('info.member')}</Muted>
             {canManage && item.user_id !== me ? (
@@ -153,7 +174,7 @@ export default function ConversationInfoScreen() {
                         setQ('');
                       }}
                     >
-                      <Avatar name={u.name} size={32} />
+                      <Avatar name={u.name} uri={u.avatar} size={32} />
                       <Body className="flex-1">{u.name}</Body>
                       <Muted>+</Muted>
                     </Pressable>

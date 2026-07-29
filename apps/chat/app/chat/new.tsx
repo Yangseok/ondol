@@ -99,7 +99,7 @@ export default function NewConversationScreen() {
               onPress={() => toggle(item)}
               className="flex-row items-center gap-3 px-4 py-3 active:bg-neutral-50 dark:active:bg-neutral-900"
             >
-              <Avatar name={item.name} size={36} />
+              <Avatar name={item.name} uri={item.avatar} size={36} />
               <Body className="flex-1">{item.name}</Body>
               {picked ? <Ionicons name="checkmark-circle" size={22} color="#2563eb" /> : null}
             </Pressable>

@@ -52,7 +52,7 @@ export default function RequestsScreen() {
   function renderRow(friend: Friend) {
     return (
       <View className="flex-row items-center gap-3 px-4 py-3">
-        <Avatar name={friend.user.name} />
+        <Avatar name={friend.user.name} uri={friend.user.avatar} />
         <Body className="flex-1 font-semibold" numberOfLines={1}>
           {friend.user.name}
         </Body>

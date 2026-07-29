@@ -41,8 +41,14 @@ export const WEB_ORIGIN = env(process.env.EXPO_PUBLIC_WEB_ORIGIN, API_BASE);
  */
 export const CLIENT_ID = env(process.env.EXPO_PUBLIC_CLIENT_ID, 'ondol-chat-app');
 
-/** 서버가 주는 상대 경로(업로드·캡차 이미지)를 절대 주소로 — 화면은 이것만 부른다. */
+/**
+ * 서버가 주는 상대 경로(업로드·프로필·캡차 이미지)를 절대 주소로 — 화면은 이것만 부른다.
+ *
+ * 이미 완성된 주소는 **그대로 돌려준다**. `http(s):` 뿐 아니라 `data:` 도 포함한다 —
+ * 캡차처럼 이미지를 인라인으로 실어 보내는 응답이 있고, 여기에 호스트를 덧붙이면
+ * 주소가 망가진 채 조용히 깨진 이미지가 된다.
+ */
 export function absoluteUrl(path: string): string {
-  if (/^https?:\/\//i.test(path)) return path;
+  if (/^(https?:|data:)/i.test(path)) return path;
   return `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
 }

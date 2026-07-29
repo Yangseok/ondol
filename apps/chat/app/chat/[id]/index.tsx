@@ -24,7 +24,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Message, ReportReason } from '../../../src/api/types';
+import type { Message, ReportReason, RetentionMode } from '../../../src/api/types';
 import { Body, Button, ConfirmSheet, Field, Muted, Screen, Sheet, SheetItem } from '../../../src/ui';
 import {
   REPORT_REASONS,
@@ -32,13 +32,16 @@ import {
   canDeleteMessage,
   canReportMessage,
   canSendIn,
+  effectiveRetentionDays,
   isHiddenByBlock,
   isSendable,
+  shouldShowRetentionNotice,
 } from '../../../src/data/rules';
 import { useBlockUser, useBlockedIds, useReport } from '../../../src/hooks/moderation';
 import {
   PAGE_SIZE,
   displayTitle,
+  useChatPolicy,
   useConversation,
   useLoadOlderMessages,
   useDeleteMessage,
@@ -166,6 +169,27 @@ function Bubble({
 /** 입력바의 기본 아래 여백 — 안전영역이 없는 기기(대부분의 Android)에서 쓰던 값 그대로. */
 const COMPOSER_PAD = 8;
 
+/**
+ * 보존 안내 (§11-6) — 보존 기간이 켜진 대화에 **항상** 띄운다.
+ *
+ * 지워지는데 알리지 않으면 사용자는 그것을 사고로 여긴다 (D-157). 닫을 수 있게 하지 않는
+ * 이유도 같다: 한 번 닫으면 몇 달 뒤 메시지가 사라질 때 아무 예고도 없었던 것이 된다.
+ *
+ * 문구는 **삭제 방식에 따라 갈린다.** `anonymize` 인데 "삭제됩니다"라고 적으면 거짓말이 되고,
+ * 사용자는 남아 있는 시각·발신자를 보고 시스템이 틀렸다고 여긴다.
+ */
+function RetentionNotice({ days, mode }: { days: number; mode: RetentionMode }) {
+  const t = useT();
+  return (
+    <View className="flex-row items-center gap-2 border-b border-amber-100 bg-amber-50 px-4 py-2 dark:border-amber-900/40 dark:bg-amber-950/40">
+      <Ionicons name="time-outline" size={14} color="#b45309" />
+      <Muted className="flex-1 text-xs text-amber-800 dark:text-amber-200">
+        {t(mode === 'anonymize' ? 'room.retention_anonymize' : 'room.retention_hard', { n: days })}
+      </Muted>
+    </View>
+  );
+}
+
 export default function ChatRoomScreen() {
   const t = useT();
   const lang = useSessionStore((s) => s.lang);
@@ -175,6 +199,7 @@ export default function ChatRoomScreen() {
   const conversationId = Number(id);
 
   const { data: detail } = useConversation(conversationId);
+  const { data: policy } = useChatPolicy();
   const { data: messages, isLoading } = useMessages(conversationId);
   const send = useSendMessage(conversationId);
   const sendWithFiles = useSendWithAttachments(conversationId);
@@ -312,6 +337,14 @@ export default function ChatRoomScreen() {
           ),
         }}
       />
+      {/* 정책이 아직 안 왔으면 그리지 않는다 — 잠깐 떴다 사라지는 경고는 경고가 아니다. */}
+      {policy && detail && shouldShowRetentionNotice(policy.retention_days, detail.retention_days) ? (
+        <RetentionNotice
+          days={effectiveRetentionDays(policy.retention_days, detail.retention_days)}
+          mode={policy.retention_mode}
+        />
+      ) : null}
+
       <KeyboardAvoidingView
         className="flex-1"
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

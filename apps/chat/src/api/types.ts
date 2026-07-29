@@ -27,6 +27,25 @@ export type Visibility = 'private' | 'public';
  */
 export type HistoryVisibility = 'all' | 'since_join';
 
+/**
+ * 보존 기간이 지난 메시지를 어떻게 지우는가 (§11-6).
+ * `hard` 는 행을 없애고, `anonymize` 는 본문만 비우고 시각·발신자를 남긴다.
+ */
+export type RetentionMode = 'hard' | 'anonymize';
+
+/**
+ * `GET /chat/policy` — 사이트 전역 채팅 정책 (`site_settings` 유래).
+ *
+ * 대화마다 오지 않고 **한 번만** 온다. 전역 설정이 대화 응답에 섞여 오면 같은 값이 N벌
+ * 실려 오고, 관리자가 바꿨을 때 무엇을 무효화해야 하는지도 흐려진다.
+ */
+export interface ChatPolicy {
+  /** 0 = 무제한 (뼈대 기본은 아무것도 지우지 않는다) */
+  retention_days: number;
+  /** 문구가 이 값에 따라 갈린다 — `anonymize` 인데 "삭제"라고 적으면 거짓말이 된다 (D-157) */
+  retention_mode: RetentionMode;
+}
+
 export interface Participant {
   user_id: number;
   name: string;

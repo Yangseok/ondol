@@ -72,7 +72,7 @@ export default function AddFriendScreen() {
         keyExtractor={(u) => String(u.id)}
         renderItem={({ item }) => (
           <View className="flex-row items-center gap-3 px-4 py-3">
-            <Avatar name={item.name} />
+            <Avatar name={item.name} uri={item.avatar} />
             <Body className="flex-1 font-semibold" numberOfLines={1}>
               {item.name}
             </Body>

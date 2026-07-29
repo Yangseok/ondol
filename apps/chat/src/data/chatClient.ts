@@ -9,9 +9,10 @@
  *   2. `Authorization: Bearer <access_token>` 헤더 (expo-secure-store 의 토큰)
  *   3. `chatClient` 가 목업 대신 그것을 내보내게 한다
  */
-import { mockDb, mockRoom, ME } from './mockDb';
+import { mockDb, mockPolicy, mockRoom, ME } from './mockDb';
 import type {
   Attachment,
+  ChatPolicy,
   ConversationSettingsPatch,
   ConversationCard,
   ConversationDetail,
@@ -24,6 +25,13 @@ import type {
 } from '../api/types';
 
 export interface ChatClient {
+  /**
+   * 사이트 전역 채팅 정책 (§11-6) — `GET /chat/policy`.
+   *
+   * 대화 응답에 섞지 않는다: 같은 값이 대화 수만큼 실려 오고, 관리자가 바꿨을 때
+   * 무엇을 무효화해야 하는지도 흐려진다. 한 벌만 받아 오래 캐시한다.
+   */
+  policy(): Promise<ChatPolicy>;
   listConversations(): Promise<ConversationCard[]>;
   conversation(id: number): Promise<ConversationDetail>;
   /** 최신순. `before` 보다 작은 id 를 `limit` 건 — 서버의 커서 페이지네이션과 동일. */
@@ -59,6 +67,7 @@ export interface ChatClient {
 
 /** 목업 구현 — 로그인한 사람은 항상 `ME` 다. */
 const mockClient: ChatClient = {
+  policy: async () => mockPolicy,
   listConversations: () => mockDb.listConversations(ME.id),
   conversation: (id) => mockDb.conversation(id, ME.id),
   messages: (id, before, limit) => mockDb.messages(id, before, limit),

@@ -10,6 +10,7 @@
 import type {
   Attachment,
   BlockedUser,
+  ChatPolicy,
   Conversation,
   ConversationCard,
   ConversationSettingsPatch,
@@ -44,14 +45,40 @@ interface MockUser extends UserSummary {
   username: string;
 }
 
+/**
+ * 목업 프로필 이미지 — 8×8 단색 PNG 를 data URI 로 둔다.
+ *
+ * 외부 주소를 쓰지 않는 이유: 목업은 **네트워크 없이도** 화면이 나와야 하고(그게 목업의 이유다),
+ * 원격 이미지를 참조하면 그 호스트가 죽는 날 화면이 함께 죽는다. 실서버에서는 서버가 주는
+ * 상대 경로(`/uploads/...`)가 오고 `absoluteUrl` 이 붙인다 — 두 경로 모두 `Avatar` 가 받는다.
+ */
+const swatch = (base64: string) => `data:image/png;base64,${base64}`;
+const BLUE = swatch(
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNkYPjPwMDAwMgABQwMDAwAEIQBGvXWmYQAAAAASUVORK5CYII=',
+);
+const GREEN = swatch(
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNkYGD4z8DAwMDIAAUMDAwMABCEARr11pmEAAAAAElFTkSuQmCC',
+);
+
+/** 일부만 사진이 있다 — 대체 표시(이름 첫 글자)가 실제로 쓰이는지 함께 보이도록. */
 const USERS: MockUser[] = [
   ME as MockUser,
-  { id: 2, name: '김온돌', username: 'ondol', avatar: '' },
-  { id: 3, name: '이보리', username: 'bori', avatar: '' },
+  { id: 2, name: '김온돌', username: 'ondol', avatar: BLUE },
+  { id: 3, name: '이보리', username: 'bori', avatar: GREEN },
   { id: 4, name: '박수민', username: 'sumin', avatar: '' },
   { id: 5, name: '최지호', username: 'jiho', avatar: '' },
   { id: 6, name: '정하늘', username: 'haneul', avatar: '' },
 ];
+
+/**
+ * 전역 채팅 정책 (§11-6) — 서버 `site_settings` 의 두 값에 대응한다.
+ *
+ * `retention_days` 를 0 이 아닌 값으로 두어 안내가 실제로 보이게 한다. 뼈대 기본값은 0(무제한)이고,
+ * 대화별 값이 더 짧으면 그쪽이 이긴다 — 판정은 `effectiveRetentionDays` 하나다.
+ *
+ * `retention_mode` 를 `'anonymize'` 로 바꾸면 안내 문구가 "본문만 지워진다"로 갈린다.
+ */
+export const mockPolicy: ChatPolicy = { retention_days: 180, retention_mode: 'hard' };
 
 /**
  * 서버 행 + 목업만 아는 것(읽음 커서·내 설정). `Conversation` 을 **상속**해 두면
@@ -120,6 +147,8 @@ let conversations: MockConversation[] = [
       participant(user(4), 'member', 900),
     ],
     cursors: { 1: 3 },
+    // 전역(180)보다 짧게 — 이 대화만 30일이 적용된다 (§11-6 의 min 규칙이 화면에 드러난다).
+    retention_days: 30,
   }),
   conv({
     id: 2,

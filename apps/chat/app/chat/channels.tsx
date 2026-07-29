@@ -39,7 +39,7 @@ export default function ChannelsScreen() {
         keyExtractor={(c) => String(c.id)}
         renderItem={({ item }) => (
           <View className="flex-row items-center gap-3 px-4 py-3">
-            <Avatar name={item.title} />
+            <Avatar name={item.title} uri={item.avatar} />
             <View className="flex-1">
               <View className="flex-row items-center gap-1.5">
                 <Body className="font-semibold" numberOfLines={1}>
