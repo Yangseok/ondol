@@ -568,37 +568,55 @@ pub fn location(res: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// 잡 큐를 만지는 테스트 구간을 **프로세스 밖까지** 직렬화한다 (D-180).
-///
-/// `file_delete_jobs` 는 전역 큐인데 `TestApp` 마다 업로드 루트가 다르다. D-180 이후 워커는
-/// 잡을 **집어간다**(claim) — 동시에 도는 다른 테스트 프로세스(Stop 훅의 `cargo test`,
-/// `scripts/preflight.sh`)의 run 이 내 잡을 먼저 집으면, 그쪽 루트엔 파일이 없어
-/// **행만 지우고 내 파일은 남는다**(NotFound=성공, D-082).
-///
-/// 운영에는 없는 조합이다 — 인스턴스가 여럿이어도 업로드 루트는 하나다(NFS 또는 오브젝트
-/// 스토리지, D-024/D-173). 그래서 방어는 테스트 쪽에 둔다.
-///
-/// 인프로세스 뮤텍스로는 부족해서 **DB advisory lock** 을 쓴다. 잠금은 풀 밖 전용 커넥션이
-/// 쥐고, 가드가 떨어지면 커넥션이 닫히며 자동으로 풀린다(패닉한 테스트도 새는 일이 없다).
+// ── 전역 상태를 만지는 테스트의 직렬화 (D-182) ────────────────────────────────
+//
+// 대부분의 테스트는 `uniq()` 로 이름을 갈라 병렬 안전하지만, **고정 키를 가진 전역 행**
+// (활성 테마, 결제 설정, AI 용도 배정, 설치 스로틀)과 **전역 큐**(file_delete_jobs)는
+// 갈 수 없다. 이런 자리는 지금까지 파일마다 제각각인 인프로세스 뮤텍스로 막았는데,
+// 그건 **한 바이너리 안에서만** 통한다 — `cargo test` 두 벌(Stop 훅 + preflight)이
+// 동시에 돌면 그대로 깨진다.
+//
+// 깨진 결과가 "이번 변경 때문인가?" 라는 오해를 반복해서 만들기 때문에, 방식을
+// **DB advisory lock 하나로 통일**한다. 잠금은 풀 밖 전용 커넥션이 쥐고, 가드가 떨어지면
+// 커넥션이 닫히며 자동으로 풀린다(패닉한 테스트도 새지 않는다). 커넥션이 세션이므로
+// 같은 프로세스 안의 두 테스트 사이에서도 상호배제가 성립한다 — 인프로세스 뮤텍스를
+// 따로 둘 필요가 없다.
+
+/// [`lock_shared`] 가 돌려주는 가드 — 살아 있는 동안 잠금이 유지된다.
 #[allow(dead_code)]
-pub struct WorkerQueueLock(ondol_core::sqlx::PgConnection);
+pub struct SharedLock(ondol_core::sqlx::PgConnection);
 
 /// 테스트 전용 advisory lock 키 대역 — 운영 키(727xxx)와 겹치지 않는다.
+///
+/// `file_delete_jobs` 전역 큐 (D-180) — 워커가 잡을 **집어가므로**(claim) 다른 프로세스가
+/// 내 잡을 가져가면, 그쪽 업로드 루트엔 파일이 없어 행만 지우고 내 파일은 남는다.
 #[allow(dead_code)]
 pub const LOCK_WORKER_QUEUE: i64 = 729_001;
 /// 설치 마법사 스로틀(`setup|{ip}`)은 **고정 키**라 테스트끼리 서로를 잠근다 (D-179).
 #[allow(dead_code)]
 pub const LOCK_SETUP_THROTTLE: i64 = 729_002;
+/// `ai_assignments` 는 용도(purpose)당 한 행뿐인 전역 배정이다 (D-071).
+#[allow(dead_code)]
+pub const LOCK_AI_ASSIGNMENTS: i64 = 729_003;
+/// `site_settings` 결제 설정(`pay_*`) — 전역 토글 (D-117).
+#[allow(dead_code)]
+pub const LOCK_PAY_SETTINGS: i64 = 729_004;
+/// `site_settings.theme` — 활성 테마는 사이트에 하나뿐 (D-066/D-144).
+#[allow(dead_code)]
+pub const LOCK_ACTIVE_THEME: i64 = 729_005;
 
 /// 잡을 **적재하기 전에** 잡아야 한다 — 적재 후에 잡으면 그 사이에 남이 집어간다.
 #[allow(dead_code)]
-pub async fn lock_worker_queue() -> WorkerQueueLock {
+pub async fn lock_worker_queue() -> SharedLock {
     lock_shared(LOCK_WORKER_QUEUE).await
 }
 
 /// 전역 상태를 만지는 테스트 구간을 프로세스 밖까지 직렬화한다.
+///
+/// **읽기 직전이 아니라 쓰기 시작 전에** 잡아야 한다 — before/after 를 비교하는 테스트는
+/// 그 사이에 남이 끼어들면 그대로 깨진다.
 #[allow(dead_code)]
-pub async fn lock_shared(key: i64) -> WorkerQueueLock {
+pub async fn lock_shared(key: i64) -> SharedLock {
     use ondol_core::sqlx::Connection;
     let url = std::env::var("TEST_DATABASE_URL")
         .unwrap_or_else(|_| "postgres://ondol:ondol@localhost:5432/ondol_test".to_string());
@@ -610,5 +628,5 @@ pub async fn lock_shared(key: i64) -> WorkerQueueLock {
         .execute(&mut conn)
         .await
         .expect("공유 구간 잠금");
-    WorkerQueueLock(conn)
+    SharedLock(conn)
 }

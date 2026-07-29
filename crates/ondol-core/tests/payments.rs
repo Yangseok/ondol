@@ -9,10 +9,6 @@ mod common;
 
 use common::*;
 
-/// 세 테스트가 같은 전역 설정(pay_enabled)을 만지므로 파일 내에서 직렬화한다.
-static SETTINGS_LOCK: ondol_core::tokio::sync::Mutex<()> =
-    ondol_core::tokio::sync::Mutex::const_new(());
-
 /// pending 주문을 직접 심는다 (PG 리턴 검증에 체크아웃 전 과정은 불필요).
 async fn seed_order(app: &TestApp, username: &str, total: i64, method: &str) -> (i64, String) {
     let (user_id,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username=$1")
@@ -58,7 +54,7 @@ async fn enable_mock(app: &TestApp) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pg_return_confirms_amount_and_is_idempotent() {
     std::env::set_var("PAY_MOCK", "1");
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     enable_mock(&app).await;
     let buyer = app.register().await;
@@ -115,7 +111,7 @@ async fn pg_return_confirms_amount_and_is_idempotent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stuck_pending_order_with_recorded_payment_self_heals() {
     std::env::set_var("PAY_MOCK", "1");
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     enable_mock(&app).await;
     let buyer = app.register().await;
@@ -170,7 +166,7 @@ async fn stuck_pending_order_with_recorded_payment_self_heals() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_payments_page_lists_gateways_and_saves() {
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
 
@@ -220,7 +216,7 @@ async fn admin_payments_page_lists_gateways_and_saves() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn checkout_rejects_disabled_method_and_snapshots_choice() {
     std::env::set_var("PAY_MOCK", "1");
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     enable_mock(&app).await;
     let admin = app.register_admin().await;
@@ -324,7 +320,7 @@ async fn checkout_rejects_disabled_method_and_snapshots_choice() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelling_paid_order_refunds_and_records_ledger() {
     std::env::set_var("PAY_MOCK", "1");
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     enable_mock(&app).await;
     let admin = app.register_admin().await;
@@ -364,7 +360,7 @@ async fn cancelling_paid_order_refunds_and_records_ledger() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_is_blocked_when_gateway_refund_fails() {
     std::env::set_var("PAY_MOCK", "1");
-    let _serial = SETTINGS_LOCK.lock().await;
+    let _serial = lock_shared(LOCK_PAY_SETTINGS).await; // 전역 pay_* 설정 (D-182)
     let Some(app) = TestApp::spawn().await else { return };
     enable_mock(&app).await;
     let admin = app.register_admin().await;

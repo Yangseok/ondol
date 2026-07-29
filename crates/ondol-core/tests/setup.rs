@@ -10,15 +10,13 @@ use std::sync::atomic::Ordering;
 
 use common::{location, TestApp};
 
-/// 두 테스트 모두 **공유 테스트 DB 의 같은 admin 행**(비밀번호 해시)을 바꾸므로 직렬화한다.
-/// (앱 인스턴스는 분리돼도 DB 는 공유다 — D-044)
-///
-/// 인프로세스 뮤텍스로는 부족하다 (D-179): 로그인 잠금 카운터가 PG 로 옮겨가면서,
-/// 무차별 대입 테스트가 남긴 `setup|127.0.0.1` 잠금이 **15분간 DB 에 남아** 다른 프로세스의
-/// 마법사 테스트까지 막는다. 그래서 DB advisory lock 으로 프로세스 밖까지 직렬화하고,
-/// 각 테스트가 자기 시작점에서 카운터를 리셋한다.
-static SETUP_LOCK: ondol_core::tokio::sync::Mutex<()> =
-    ondol_core::tokio::sync::Mutex::const_new(());
+// 두 테스트 모두 **공유 테스트 DB 의 같은 admin 행**(비밀번호 해시)을 바꾸므로 직렬화한다.
+// (앱 인스턴스는 분리돼도 DB 는 공유다 — D-044)
+//
+// 인프로세스 뮤텍스로는 부족하다 (D-179): 로그인 잠금 카운터가 PG 로 옮겨가면서,
+// 무차별 대입 테스트가 남긴 `setup|127.0.0.1` 잠금이 **15분간 DB 에 남아** 다른 프로세스의
+// 마법사 테스트까지 막는다. 그래서 DB advisory lock 으로 프로세스 밖까지 직렬화하고
+// (`common::lock_shared`, D-182), 각 테스트가 자기 시작점에서 카운터를 리셋한다.
 
 /// 설치 마법사 스로틀 키는 IP 만으로 정해져 **모든 테스트가 같은 값을 쓴다**.
 /// 남이 남긴 잠금을 물려받지 않도록 시작할 때 지운다 (D-179).
@@ -31,7 +29,6 @@ async fn reset_setup_throttle(pool: &ondol_core::sqlx::PgPool) {
 
 #[tokio::test]
 async fn 설치_마법사_전체_플로우() {
-    let _serialize = SETUP_LOCK.lock().await;
     let _cross_process = common::lock_shared(common::LOCK_SETUP_THROTTLE).await;
     let Some(app) = TestApp::spawn().await else { return };
     reset_setup_throttle(&app.pool).await;
@@ -158,7 +155,6 @@ async fn 설치_마법사_전체_플로우() {
 /// 사이트를 통째로 넘겨주는 경로다.
 #[tokio::test]
 async fn 설치_마법사_초기_비밀번호_무차별_대입_차단() {
-    let _serialize = SETUP_LOCK.lock().await;
     let _cross_process = common::lock_shared(common::LOCK_SETUP_THROTTLE).await;
     let Some(app) = TestApp::spawn().await else { return };
     reset_setup_throttle(&app.pool).await;

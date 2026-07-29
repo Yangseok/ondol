@@ -132,8 +132,10 @@ async fn compose_page_blocks_non_admin() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial_test::serial]
 async fn admin_ai_models_crud_and_assign() {
+    // `ai_assignments` 는 용도당 한 행뿐인 **전역 배정**이라 테스트끼리 서로의 값을 본다.
+    // 인프로세스 뮤텍스(`serial_test`)로는 다른 테스트 프로세스를 막지 못한다 (D-182).
+    let _serialize = common::lock_shared(common::LOCK_AI_ASSIGNMENTS).await;
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     assert_eq!(app.cget(&admin.client, "/admin/ai").await.status(), 200, "AI 모델 관리 페이지");

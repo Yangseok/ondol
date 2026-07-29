@@ -362,7 +362,10 @@ cargo run                     # http://127.0.0.1:3000 — 최초 기동이면 �
 `@SpringBootTest`+`TestRestTemplate` 격)와 기능별 슬라이스(`tests/auth.rs`·`posts.rs`·`comments.rs`·
 `permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`·`workers.rs`). 실제 PostgreSQL+HTTP
 서버를 띄워 전 기능을 end-to-end로 검증한다(로컬은 DB 없으면 skip, **CI(`TEST_DATABASE_URL`/`CI`)에서는 패닉** — D-147). 스키마 부트스트랩은 프로세스당 1회
-(OnceCell, 데드락 방지), 전역 설정을 바꾸는 슬라이스는 바이너리 내 Mutex로 직렬화. 작업을 마칠 때마다
+(OnceCell, 데드락 방지). **고정 키를 가진 전역 상태**(활성 테마·결제 설정·AI 용도 배정·설치 스로틀·
+파일삭제 잡큐)를 만지는 테스트는 `common::lock_shared(LOCK_*)` **DB advisory lock**(729xxx 대역)으로
+직렬화한다 — 인프로세스 Mutex는 한 바이너리 안에서만 통해, `cargo test` 두 벌(Stop 훅 + preflight)이
+동시에 돌면 그대로 깨진다(D-182). 작업을 마칠 때마다
 Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
 자산/i18n JSON/마이그레이션 SQL까지다(D-103). **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
 

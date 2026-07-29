@@ -89,6 +89,8 @@ async fn theme_package_exposes_only_assets() {
 /// "조용한 시한폭탄"을 막는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn broken_theme_activation_is_refused_and_setting_unchanged() {
+    // 활성 테마는 사이트에 하나뿐인 전역 행 — before/after 비교 사이에 남이 바꾸면 깨진다 (D-182).
+    let _serialize = common::lock_shared(common::LOCK_ACTIVE_THEME).await;
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
 
