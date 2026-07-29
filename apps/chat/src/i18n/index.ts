@@ -115,6 +115,19 @@ const ko = {
   'add_friend.result.limit_reached': '친구 수가 가득 찼습니다.',
   'add_friend.result.rejected_recently': '지금은 다시 요청할 수 없습니다.',
 
+  'room.attach': '사진 첨부',
+  'room.deleted': '삭제된 메시지입니다',
+  'room.delete': '삭제',
+  'room.delete_confirm': '이 메시지를 삭제할까요? 모두에게 보이지 않게 됩니다.',
+  'room.search': '대화 검색',
+  'search.placeholder': '메시지 검색',
+  'search.empty': '검색 결과가 없습니다',
+  'search.hint': '주고받은 메시지에서 찾습니다.',
+
+  'info.rename': '대화 이름',
+  'info.rename_placeholder': '대화 이름',
+  'info.save': '저장',
+
   'moderation.actions': '이 메시지',
   'moderation.report': '신고',
   'moderation.block': '차단',
@@ -257,6 +270,19 @@ const en: Catalog = {
   'add_friend.result.limit_reached': 'Your friend list is full.',
   'add_friend.result.rejected_recently': 'You cannot request again right now.',
 
+  'room.attach': 'Attach photo',
+  'room.deleted': 'This message was deleted',
+  'room.delete': 'Delete',
+  'room.delete_confirm': 'Delete this message? It will disappear for everyone.',
+  'room.search': 'Search chat',
+  'search.placeholder': 'Search messages',
+  'search.empty': 'No results',
+  'search.hint': 'Searches messages you have exchanged.',
+
+  'info.rename': 'Conversation name',
+  'info.rename_placeholder': 'Conversation name',
+  'info.save': 'Save',
+
   'moderation.actions': 'This message',
   'moderation.report': 'Report',
   'moderation.block': 'Block',
@@ -394,6 +420,19 @@ const ja: Catalog = {
   'add_friend.result.blocked': 'リクエストを送れません。',
   'add_friend.result.limit_reached': '友だちの数が上限に達しています。',
   'add_friend.result.rejected_recently': '今はもう一度リクエストできません。',
+
+  'room.attach': '写真を添付',
+  'room.deleted': '削除されたメッセージです',
+  'room.delete': '削除',
+  'room.delete_confirm': 'このメッセージを削除しますか？ 全員に表示されなくなります。',
+  'room.search': '会話を検索',
+  'search.placeholder': 'メッセージを検索',
+  'search.empty': '結果がありません',
+  'search.hint': 'やり取りしたメッセージから検索します。',
+
+  'info.rename': '会話の名前',
+  'info.rename_placeholder': '会話の名前',
+  'info.save': '保存',
 
   'moderation.actions': 'このメッセージ',
   'moderation.report': '通報',

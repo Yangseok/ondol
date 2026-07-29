@@ -6,16 +6,17 @@
  * 감췄다고 안전해지는 것은 아니므로, 서버가 거절하면 그 응답이 최종이다.
  */
 import { useState } from 'react';
-import { Alert, FlatList, Pressable, View } from 'react-native';
+import { FlatList, Pressable, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Avatar, Body, Button, Divider, Field, Muted, Screen, Title } from '../../../src/ui';
+import { Avatar, Body, Button, ConfirmSheet, Divider, Field, Muted, Screen, Title } from '../../../src/ui';
 import {
   displayTitle,
   useConversation,
   useInvite,
   useRemoveParticipant,
+  useUpdateConversation,
   useUserSearch,
 } from '../../../src/hooks/chat';
 import { useSessionStore } from '../../../src/stores/session';
@@ -34,26 +35,22 @@ export default function ConversationInfoScreen() {
   const remove = useRemoveParticipant(conversationId);
   const [q, setQ] = useState('');
   const { data: candidates } = useUserSearch(q);
+  const rename = useUpdateConversation(conversationId);
+  const [newTitle, setNewTitle] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
 
   const isGroup = detail?.kind === 'group';
   const isOwner = detail?.my_role === 'owner';
   const canManage = isGroup && isOwner;
   const title = detail ? displayTitle(detail, me) : '';
 
-  const leave = () => {
-    // 되돌릴 수 없는 동작이라 확인을 받는다 — 마지막 참여자면 대화 자체가 정리된다.
-    Alert.alert(t('info.leave'), t('info.leave_confirm'), [
-      { text: t('common.cancel'), style: 'cancel' },
-      {
-        text: t('common.confirm'),
-        style: 'destructive',
-        onPress: async () => {
-          await remove.mutateAsync(me);
-          router.replace('/(tabs)');
-        },
-      },
-    ]);
-  };
+  // 되돌릴 수 없는 동작이라 확인을 받는다 — 마지막 참여자면 대화 자체가 정리된다.
+  // `Alert` 이 아니라 `ConfirmSheet` 인 이유는 D-186: Alert 은 웹에서 아무 일도 하지 않는다.
+  async function doLeave() {
+    setLeaving(false);
+    await remove.mutateAsync(me);
+    router.replace('/(tabs)');
+  }
 
   return (
     <Screen>
@@ -65,8 +62,34 @@ export default function ConversationInfoScreen() {
         // 목록 끝의 "나가기"가 홈 인디케이터·곡률 영역에 깔리지 않게 (대화방 입력바와 같은 이유).
         contentContainerStyle={{ paddingBottom: insets.bottom }}
         ListHeaderComponent={
-          <View className="gap-1 px-4 py-4">
+          <View className="gap-2 px-4 py-4">
             <Title>{title}</Title>
+            {/* 제목 변경은 방장만 (2-3). 1:1 은 제목 자체가 없다(상대 이름으로 그린다). */}
+            {canManage ? (
+              newTitle === null ? (
+                <Pressable accessibilityRole="button" onPress={() => setNewTitle(detail?.title ?? '')}>
+                  <Body className="text-sm font-medium text-brand">{t('info.rename')}</Body>
+                </Pressable>
+              ) : (
+                <View className="flex-row items-center gap-2">
+                  <Field
+                    className="flex-1"
+                    autoFocus
+                    value={newTitle}
+                    onChangeText={setNewTitle}
+                    placeholder={t('info.rename_placeholder')}
+                  />
+                  <Button
+                    label={t('info.save')}
+                    disabled={rename.isPending}
+                    className="px-3 py-2"
+                    onPress={() =>
+                      rename.mutate(newTitle, { onSuccess: () => setNewTitle(null) })
+                    }
+                  />
+                </View>
+              )
+            ) : null}
             <Muted>{t('info.participants')}</Muted>
           </View>
         }
@@ -114,9 +137,20 @@ export default function ConversationInfoScreen() {
             ) : (
               <Muted>{isGroup ? t('info.owner_only') : t('info.direct_fixed')}</Muted>
             )}
-            <Button label={t('info.leave')} variant="danger" onPress={leave} />
+            <Button label={t('info.leave')} variant="danger" onPress={() => setLeaving(true)} />
           </View>
         }
+      />
+
+      <ConfirmSheet
+        visible={leaving}
+        title={t('info.leave')}
+        message={t('info.leave_confirm')}
+        confirmLabel={t('info.leave')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        onConfirm={doLeave}
+        onCancel={() => setLeaving(false)}
       />
     </Screen>
   );

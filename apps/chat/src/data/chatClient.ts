@@ -9,12 +9,14 @@
  *   2. `Authorization: Bearer <access_token>` 헤더 (expo-secure-store 의 토큰)
  *   3. `chatClient` 가 목업 대신 그것을 내보내게 한다
  */
-import { mockDb, ME } from './mockDb';
+import { mockDb, mockRoom, ME } from './mockDb';
 import type {
+  Attachment,
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
   Message,
+  MessageSearchHit,
   RemovalResult,
   UserSummary,
 } from '../api/types';
@@ -35,6 +37,20 @@ export interface ChatClient {
   ): Promise<CreatedConversation>;
   invite(id: number, userIds: number[]): Promise<number[]>;
   removeParticipant(id: number, userId: number): Promise<RemovalResult>;
+
+  // ── §11-4 ──
+  /**
+   * 첨부 업로드 — 메시지 전송과 **분리된 단계**다(2-1).
+   * 전송이 실패해 재시도할 때 파일을 다시 올리지 않기 위한 분리다.
+   */
+  uploadAttachment(uri: string, mime: string, size: number): Promise<Attachment>;
+  sendWithAttachments(id: number, content: string, attachments: Attachment[]): Promise<Message>;
+  /** 소프트 삭제 — 본인 또는 방장 (2-2) */
+  deleteMessage(messageId: number): Promise<Message>;
+  /** 제목 변경 — 방장만 (2-3) */
+  updateConversation(id: number, title: string): Promise<void>;
+  /** 메시지 검색 — 내가 참여한 대화만 (2-7) */
+  searchMessages(q: string, conversationId: number | null): Promise<MessageSearchHit[]>;
 }
 
 /** 목업 구현 — 로그인한 사람은 항상 `ME` 다. */
@@ -49,6 +65,12 @@ const mockClient: ChatClient = {
   createConversation: (kind, title, ids) => mockDb.createConversation(ME.id, kind, title, ids),
   invite: (id, userIds) => mockDb.invite(id, userIds),
   removeParticipant: (id, userId) => mockDb.removeParticipant(id, userId, ME.id),
+  uploadAttachment: (uri, mime, size) => mockRoom.uploadAttachment(uri, mime, size),
+  sendWithAttachments: (id, content, attachments) =>
+    mockRoom.sendWithAttachments(id, ME.id, content, attachments),
+  deleteMessage: (messageId) => mockRoom.deleteMessage(messageId, ME.id),
+  updateConversation: (id, title) => mockRoom.updateConversation(id, title),
+  searchMessages: (q, conversationId) => mockRoom.searchMessages(ME.id, q, conversationId),
 };
 
 export const chatClient: ChatClient = mockClient;

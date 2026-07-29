@@ -12,28 +12,39 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   View,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Message, ReportReason } from '../../../src/api/types';
 import { Body, Button, ConfirmSheet, Field, Muted, Screen, Sheet, SheetItem } from '../../../src/ui';
-import { REPORT_REASONS, REPORT_SNAPSHOT_CONTEXT, canReportMessage, isHiddenByBlock } from '../../../src/data/rules';
+import {
+  REPORT_REASONS,
+  REPORT_SNAPSHOT_CONTEXT,
+  canDeleteMessage,
+  canReportMessage,
+  isHiddenByBlock,
+  isSendable,
+} from '../../../src/data/rules';
 import { useBlockUser, useBlockedIds, useReport } from '../../../src/hooks/moderation';
 import {
   PAGE_SIZE,
   displayTitle,
   useConversation,
   useLoadOlderMessages,
+  useDeleteMessage,
   useMarkRead,
   useMessages,
   useSendMessage,
+  useSendWithAttachments,
 } from '../../../src/hooks/chat';
 import { dayLabel, isToday, timeStamp } from '../../../src/ui/time';
 import { useSessionStore } from '../../../src/stores/session';
@@ -102,6 +113,17 @@ function Bubble({
     );
   }
 
+  // 삭제된 메시지는 **자리를 남긴다** (2-2) — 흔적 없이 사라지면 대화가 어긋난 것처럼 읽힌다.
+  if (message.deleted_at) {
+    return (
+      <View className={`px-4 py-1 ${mine ? 'items-end' : 'items-start'}`}>
+        <View className="rounded-2xl border border-neutral-200 px-3 py-2 dark:border-neutral-800">
+          <Muted className="text-sm italic">{t('room.deleted')}</Muted>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <Pressable
       onLongPress={onLongPress}
@@ -120,7 +142,20 @@ function Bubble({
             mine ? 'bg-brand' : 'bg-neutral-100 dark:bg-neutral-800'
           } ${pending ? 'opacity-60' : ''}`}
         >
-          <Body className={mine ? 'text-white' : ''}>{message.content}</Body>
+          {message.attachments.map((a) => (
+            <Image
+              key={a.id}
+              accessibilityLabel={a.mime}
+              source={{ uri: a.path }}
+              style={{ width: 200, height: 150, borderRadius: 12 }}
+              resizeMode="cover"
+            />
+          ))}
+          {message.content ? (
+            <Body className={`${mine ? 'text-white' : ''} ${message.attachments.length ? 'mt-1' : ''}`}>
+              {message.content}
+            </Body>
+          ) : null}
         </View>
       </View>
     </Pressable>
@@ -141,6 +176,8 @@ export default function ChatRoomScreen() {
   const { data: detail } = useConversation(conversationId);
   const { data: messages, isLoading } = useMessages(conversationId);
   const send = useSendMessage(conversationId);
+  const sendWithFiles = useSendWithAttachments(conversationId);
+  const deleteMessage = useDeleteMessage(conversationId);
   const markRead = useMarkRead(conversationId);
   const loadOlder = useLoadOlderMessages(conversationId);
   const [draft, setDraft] = useState('');
@@ -151,6 +188,7 @@ export default function ChatRoomScreen() {
   const blockUser = useBlockUser();
   const report = useReport();
   const [target, setTarget] = useState<Message | null>(null);
+  const [deleting, setDeleting] = useState<Message | null>(null);
   const [blocking, setBlocking] = useState<Message | null>(null);
   const [reporting, setReporting] = useState<Message | null>(null);
   const [reason, setReason] = useState<ReportReason | null>(null);
@@ -218,10 +256,35 @@ export default function ChatRoomScreen() {
 
   const submit = () => {
     const content = draft.trim();
-    if (!content) return;
+    // 본문도 첨부도 없으면 보내지 않는다 — 규칙은 `rules.isSendable` 하나다 (2-1).
+    if (!isSendable(content, 0)) return;
     setDraft('');
     send.mutate(content);
   };
+
+  /**
+   * 사진 첨부 (2-1) — 고른 즉시 보낸다.
+   *
+   * 미리보기 후 "보내기"를 한 번 더 누르게 하지 않는 이유: 사진은 **고르는 순간 의도가 끝난다.**
+   * 잘못 보냈으면 지우면 된다(2-2 소프트 삭제) — 되돌릴 수단이 있으니 단계를 늘리지 않는다.
+   */
+  async function attach() {
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (picked.canceled || !picked.assets.length) return;
+    const a = picked.assets[0];
+    const content = draft.trim();
+    setDraft('');
+    sendWithFiles.mutate({
+      content,
+      files: [{ uri: a.uri, mime: a.mimeType ?? 'image/jpeg', size: a.fileSize ?? 0 }],
+    });
+  }
+
+  function doDelete() {
+    const id = deleting?.id;
+    setDeleting(null);
+    if (id != null) deleteMessage.mutate(id);
+  }
 
   return (
     <Screen>
@@ -229,13 +292,22 @@ export default function ChatRoomScreen() {
         options={{
           title,
           headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('room.info')}
-              onPress={() => router.push(`/chat/${conversationId}/info`)}
-            >
-              <Ionicons name="information-circle-outline" size={24} color="#2563eb" />
-            </Pressable>
+            <View className="flex-row items-center gap-4">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('room.search')}
+                onPress={() => router.push(`/chat/search?conversation=${conversationId}`)}
+              >
+                <Ionicons name="search-outline" size={22} color="#2563eb" />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('room.info')}
+                onPress={() => router.push(`/chat/${conversationId}/info`)}
+              >
+                <Ionicons name="information-circle-outline" size={24} color="#2563eb" />
+              </Pressable>
+            </View>
           ),
         }}
       />
@@ -299,6 +371,15 @@ export default function ChatRoomScreen() {
         >
           {/* multiline 입력은 내용만큼 계속 자란다 — 상한이 없으면 긴 초안이 화면을 통째로
               먹고 메시지가 안 보인다. 상한을 넘으면 입력창 안에서 스크롤된다. */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('room.attach')}
+            disabled={sendWithFiles.isPending}
+            onPress={attach}
+            className="h-11 w-11 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800"
+          >
+            <Ionicons name="image-outline" size={20} color="#6b7280" />
+          </Pressable>
           <Field
             className="max-h-32 flex-1"
             value={draft}
@@ -335,6 +416,16 @@ export default function ChatRoomScreen() {
 
       {/* 말풍선 롱프레스 → 신고 / 차단. 내 메시지에는 신고가 뜨지 않는다. */}
       <Sheet visible={!!target} onClose={() => setTarget(null)} title={t('moderation.actions')}>
+        {target && detail && canDeleteMessage(target, me, detail.my_role) ? (
+          <SheetItem
+            label={t('room.delete')}
+            destructive
+            onPress={() => {
+              setDeleting(target);
+              setTarget(null);
+            }}
+          />
+        ) : null}
         {target && canReportMessage(target, me) ? (
           <SheetItem
             label={t('moderation.report')}
@@ -356,6 +447,18 @@ export default function ChatRoomScreen() {
         ) : null}
         <SheetItem label={t('common.cancel')} onPress={() => setTarget(null)} />
       </Sheet>
+
+      {/* 삭제는 모두에게 반영된다 — 한 번 묻는다. */}
+      <ConfirmSheet
+        visible={!!deleting}
+        title={t('room.delete')}
+        message={t('room.delete_confirm')}
+        confirmLabel={t('room.delete')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        onConfirm={doDelete}
+        onCancel={() => setDeleting(null)}
+      />
 
       {/* 차단은 되돌리기 어렵다(해제는 설정에 있다) — 한 번 묻는다. */}
       <ConfirmSheet

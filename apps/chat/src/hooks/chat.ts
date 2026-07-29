@@ -162,3 +162,60 @@ export function displayTitle(c: { kind: string; title: string; participants: { u
 export function previewOf(card: ConversationCard): string {
   return card.last_message?.content ?? '';
 }
+
+// ── §11-4 대화방 기능 ─────────────────────────────────────────────────────────
+
+/**
+ * 첨부를 달아 보낸다 (2-1). 업로드와 전송이 **두 단계**라 낙관적 갱신을 하지 않는다 —
+ * 업로드가 끝나야 무엇을 보냈는지 알 수 있고, 그 전에 말풍선을 그리면 되돌릴 것이 늘어난다.
+ */
+export function useSendWithAttachments(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { content: string; files: { uri: string; mime: string; size: number }[] }) => {
+      const uploaded = await Promise.all(
+        input.files.map((f) => chatClient.uploadAttachment(f.uri, f.mime, f.size)),
+      );
+      return chatClient.sendWithAttachments(id, input.content, uploaded);
+    },
+    onSuccess: (saved) => {
+      qc.setQueryData<Message[]>(keys.messages(id), (prev) => [...(prev ?? []), saved]);
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+/** 소프트 삭제 (2-2) — 서버가 돌려준 행으로 갈아끼운다(본문은 비어서 온다). */
+export function useDeleteMessage(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: number) => chatClient.deleteMessage(messageId),
+    onSuccess: (deleted) => {
+      qc.setQueryData<Message[]>(keys.messages(id), (prev) =>
+        (prev ?? []).map((m) => (m.id === deleted.id ? deleted : m)),
+      );
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+/** 제목 변경 (2-3) — 방장만. 목록과 상세가 함께 바뀐다. */
+export function useUpdateConversation(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (title: string) => chatClient.updateConversation(id, title),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: keys.conversation(id) });
+      qc.invalidateQueries({ queryKey: keys.conversations });
+    },
+  });
+}
+
+/** 메시지 검색 (2-7) — 검색어가 없으면 요청 자체를 아낀다. */
+export function useMessageSearch(q: string, conversationId: number | null) {
+  return useQuery({
+    queryKey: ['messageSearch', q, conversationId] as const,
+    queryFn: () => chatClient.searchMessages(q, conversationId),
+    enabled: q.trim().length > 0,
+  });
+}

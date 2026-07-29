@@ -8,15 +8,17 @@
  * 이 파일은 API 를 붙이는 시점에 **통째로 지워진다** — 화면 코드는 건드리지 않는다.
  */
 import type {
+  Attachment,
+  BlockedUser,
   Conversation,
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
-  BlockedUser,
   Friend,
   FriendListFilter,
   FriendStatus,
   Message,
+  MessageSearchHit,
   MyConversationSettings,
   Participant,
   RemovalResult,
@@ -24,7 +26,7 @@ import type {
   ReportReceipt,
   UserSummary,
 } from '../api/types';
-import { friendRequestOutcome, type FriendRequestOutcome } from './rules';
+import { friendRequestOutcome, isWithinHistory, type FriendRequestOutcome } from './rules';
 
 export const ME: UserSummary = { id: 1, name: '나', avatar: '' };
 
@@ -545,5 +547,106 @@ export const mockModeration = {
   async unblock(userId: number): Promise<void> {
     await delay(180);
     blocks = blocks.filter((id) => id !== userId);
+  },
+};
+
+// ── 첨부 · 삭제 · 제목 변경 · 검색 (§11-4) ────────────────────────────────────
+
+let nextAttachmentId = 1;
+
+export const mockRoom = {
+  /**
+   * 첨부 업로드 (2-1) — 서버는 **2단계**다: 먼저 파일을 올려 id 를 받고, 그 id 로 메시지를 보낸다.
+   * 전송이 실패해 재시도할 때 **파일을 다시 올리지 않기 위해서**다.
+   */
+  async uploadAttachment(uri: string, mime: string, size: number): Promise<Attachment> {
+    await delay(300);
+    return {
+      id: ++nextAttachmentId,
+      message_id: null,
+      path: uri,
+      mime,
+      size,
+      width: null,
+      height: null,
+      thumb_path: null,
+    };
+  },
+
+  /** 첨부를 달아 보낸다 — 본문은 비어 있어도 된다(둘 다 비면 도메인 규칙이 막는다). */
+  async sendWithAttachments(id: number, me: number, content: string, attachments: Attachment[]): Promise<Message> {
+    await delay(180);
+    const m: Message = {
+      id: ++nextMessageId,
+      conversation_id: id,
+      sender_id: me,
+      sender_name: user(me).name,
+      sender_avatar: user(me).avatar,
+      content: content.trim(),
+      created_at: new Date().toISOString(),
+      deleted_at: null,
+      deleted_by: null,
+      attachments: attachments.map((a) => ({ ...a, message_id: nextMessageId })),
+      client_message_id: null,
+    };
+    messages = [...messages, m];
+    const c = conversations.find((x) => x.id === id);
+    if (c) c.updated_at = m.created_at;
+    return m;
+  },
+
+  /**
+   * 메시지 삭제 (2-2) — **소프트 삭제**다. 행을 지우지 않고 표식만 남기고 본문을 비운다.
+   * 서버도 삭제된 메시지의 `content` 를 빈 값으로 내려보낸다(삭제 후에도 본문이 흘러가지 않게).
+   * **신고 스냅샷은 영향받지 않는다** (§11-3).
+   */
+  async deleteMessage(messageId: number, me: number): Promise<Message> {
+    await delay(160);
+    const m = messages.find((x) => x.id === messageId);
+    if (!m) throw new Error('not_found');
+    m.deleted_at = new Date().toISOString();
+    m.deleted_by = me;
+    m.content = '';
+    m.attachments = [];
+    return m;
+  },
+
+  /** 그룹 제목 변경 (2-3) — 방장만. 서버는 `PATCH /chat/conversations/{id}`. */
+  async updateConversation(id: number, title: string): Promise<void> {
+    await delay(200);
+    const c = conversations.find((x) => x.id === id);
+    if (!c) throw new Error('not_found');
+    c.title = title.trim();
+  },
+
+  /**
+   * 메시지 검색 (2-7) — **내가 참여한 대화만** 훑는다.
+   * 열람 범위(`history_visibility`)도 서버가 함께 적용한다 — 검색이 그 정책의 뒷문이 되면 안 된다.
+   */
+  async searchMessages(me: number, q: string, conversationId: number | null): Promise<MessageSearchHit[]> {
+    await delay(220);
+    const needle = q.trim().toLowerCase();
+    if (!needle) return [];
+    const mine = conversations.filter((c) => c.participants.some((p) => p.user_id === me));
+    return messages
+      .filter((m) => {
+        if (m.deleted_at) return false;
+        if (conversationId != null && m.conversation_id !== conversationId) return false;
+        const c = mine.find((x) => x.id === m.conversation_id);
+        if (!c) return false;
+        const joined = c.participants.find((p) => p.user_id === me)?.joined_at ?? c.created_at;
+        if (!isWithinHistory(m, c.history_visibility, joined)) return false;
+        return m.content.toLowerCase().includes(needle);
+      })
+      .sort((a, b) => b.id - a.id)
+      .map((m) => {
+        const c = mine.find((x) => x.id === m.conversation_id)!;
+        return {
+          message: m,
+          conversation_id: c.id,
+          conversation_title:
+            c.title || c.participants.find((p) => p.user_id !== me)?.name || '',
+        };
+      });
   },
 };
