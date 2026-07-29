@@ -56,12 +56,15 @@ function RootNavigator() {
       {/* 어디서 왔는지가 분명한 화면은 그 이름을 라벨로 준다 — "뒤로"보다 한 걸음 친절하다. */}
       <Stack.Screen name="chat/[id]/index" options={{ title: '', headerBackTitle: t('nav.back_to_list') }} />
       <Stack.Screen name="chat/[id]/info" options={{ title: '' }} />
-      <Stack.Screen name="chat/new" options={{ title: t('nav.new'), headerBackTitle: t('nav.conversations') }} />
+      <Stack.Screen name="chat/new" options={{ title: t('nav.new'), headerBackTitle: t('nav.back_to_list') }} />
       <Stack.Screen
         name="friends/requests"
-        options={{ title: t('friends.requests'), headerBackTitle: t('nav.friends') }}
+        options={{ title: t('friends.requests'), headerBackTitle: t('nav.back_to_friends') }}
       />
-      <Stack.Screen name="friends/add" options={{ title: t('friends.add'), headerBackTitle: t('nav.friends') }} />
+      <Stack.Screen
+        name="friends/add"
+        options={{ title: t('friends.add'), headerBackTitle: t('nav.back_to_friends') }}
+      />
     </Stack>
   );
 }

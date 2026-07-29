@@ -17,6 +17,7 @@ const ko = {
   'nav.friends': '친구',
   /** iOS 뒤로가기 버튼 라벨 — 짧아야 잘리지 않는다. */
   'nav.back_to_list': '대화 목록',
+  'nav.back_to_friends': '친구 목록',
 
   'login.title': 'Ondol 계정으로 시작하기',
   'login.subtitle': '대화는 로그인한 계정으로 주고받습니다.',
@@ -136,6 +137,7 @@ const en: Catalog = {
   'nav.settings': 'Settings',
   'nav.friends': 'Friends',
   'nav.back_to_list': 'Chats',
+  'nav.back_to_friends': 'Friends',
 
   'login.title': 'Sign in with your Ondol account',
   'login.subtitle': 'Messages are sent as your signed-in account.',
@@ -250,6 +252,7 @@ const ja: Catalog = {
   'nav.settings': '設定',
   'nav.friends': '友だち',
   'nav.back_to_list': 'チャット一覧',
+  'nav.back_to_friends': '友だち一覧',
 
   'login.title': 'Ondol アカウントで始める',
   'login.subtitle': 'メッセージはログイン中のアカウントで送信されます。',
