@@ -173,39 +173,63 @@ async fn send_smtp(cfg: &SmtpConfig, to: &str, subject: &str, body: &str) -> any
     Ok(())
 }
 
-/// 대량 발송 큐 워커 advisory lock 키 (D-027) — 다중 인스턴스 중 1개만 처리
-const LOCK_MAIL_QUEUE: i64 = 727_003;
 /// 1회 처리 배치 크기 / 최대 재시도 횟수
 const BATCH_SIZE: i64 = 20;
 const MAX_ATTEMPTS: i64 = 3;
 
+/// 크래시로 `sending` 에 갇힌 잡을 되돌리는 기준 (D-180).
+///
+/// 이 시간보다 오래 잡혀 있으면 처리하던 프로세스가 죽은 것으로 본다. 넉넉히 잡는 이유:
+/// 짧으면 **아직 발송 중인 메일을 다른 인스턴스가 다시 집어** 같은 메일이 두 번 나간다.
+const CLAIM_STALE_SECS: i64 = 600;
+
 /// 대량 메일 큐 처리 (D-027): 60초 주기로 호출된다.
-/// pending 상태를 오래된 순으로 배치 발송하고, 실패는 MAX_ATTEMPTS까지 재시도 후 failed 처리.
-/// 발송은 주입된 [`Mailer`]로 수행한다.
+///
+/// **여러 인스턴스가 나눠 처리한다** (D-180). 예전에는 advisory lock 으로 한 대만 돌아서
+/// 인스턴스를 늘려도 60초당 20건이 한계였다. 지금은 각자 `FOR UPDATE SKIP LOCKED` 로
+/// 자기 몫을 집어 가므로 처리량이 인스턴스 수만큼 늘어난다.
 pub async fn process_queue(state: &crate::AppState) -> anyhow::Result<()> {
+    // 죽은 프로세스가 남긴 claim 은 **SMTP 설정과 무관하게** 되돌린다 — 안 하면 그 메일은
+    // 영영 안 나간다. 회수는 "보낼 수 있는가"와 별개의 일이다.
+    reclaim_stale(state).await;
     if !state.mailer.is_enabled() {
         return Ok(()); // SMTP 미설정이면 큐는 쌓인 채 대기 (설정 후 자동 처리)
     }
-    let mut conn = state.pool.acquire().await?;
-    let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
-        .bind(LOCK_MAIL_QUEUE)
-        .fetch_one(&mut *conn)
-        .await?;
-    if !got {
-        return Ok(());
+    process_batch(state).await
+}
+
+/// 오래 잡혀 있는 `sending` 을 `pending` 으로 되돌린다 (best-effort).
+async fn reclaim_stale(state: &crate::AppState) {
+    let stale = format!("{CLAIM_STALE_SECS} seconds");
+    match sqlx::query(
+        "UPDATE mail_queue SET status = 'pending', claimed_at = NULL
+          WHERE status = 'sending' AND claimed_at < now() - $1::interval",
+    )
+    .bind(&stale)
+    .execute(&state.pool)
+    .await
+    {
+        Ok(r) if r.rows_affected() > 0 => tracing::warn!(
+            target: "ondol_core::worker",
+            "[mail] 중단된 발송 {}건 회수",
+            r.rows_affected()
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(target: "ondol_core::worker", "[mail] 고아 회수 실패: {e}"),
     }
-    let result = process_batch(state).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(LOCK_MAIL_QUEUE)
-        .execute(&mut *conn)
-        .await;
-    result
 }
 
 async fn process_batch(state: &crate::AppState) -> anyhow::Result<()> {
+    // **집으면서 상태를 바꾼다** (D-180): `SKIP LOCKED` 라 다른 인스턴스가 이미 보고 있는 행은
+    // 건너뛴다. 상태 전환은 짧은 트랜잭션 안에서 끝나고, 발송(초 단위)은 그 밖에서 한다 —
+    // 잠금을 처리 내내 쥐면 커넥션과 락이 오래 묶인다.
     let batch: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
-        r#"SELECT id, to_email, subject, body, attempts
-           FROM mail_queue WHERE status = 'pending' ORDER BY id LIMIT $1"#,
+        r#"UPDATE mail_queue SET status = 'sending', claimed_at = now()
+            WHERE id IN (
+                SELECT id FROM mail_queue WHERE status = 'pending'
+                 ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
+            )
+        RETURNING id, to_email, subject, body, attempts"#,
     )
     .bind(BATCH_SIZE)
     .fetch_all(&state.pool)
@@ -214,15 +238,21 @@ async fn process_batch(state: &crate::AppState) -> anyhow::Result<()> {
     for (id, to, subject, body, attempts) in batch {
         match state.mailer.send(&to, &subject, &body).await {
             Ok(_) => {
-                sqlx::query("UPDATE mail_queue SET status = 'sent', sent_at = now() WHERE id = $1")
+                sqlx::query(
+                    "UPDATE mail_queue SET status = 'sent', sent_at = now(), claimed_at = NULL
+                      WHERE id = $1",
+                )
                     .bind(id)
                     .execute(&state.pool)
                     .await?;
             }
             Err(e) => {
+                // 재시도면 `pending` 으로 **되돌려 놓아야** 다음 틱이 다시 집는다.
                 let status = if attempts + 1 >= MAX_ATTEMPTS { "failed" } else { "pending" };
                 sqlx::query(
-                    "UPDATE mail_queue SET attempts = attempts + 1, last_error = $2, status = $3 WHERE id = $1",
+                    "UPDATE mail_queue SET attempts = attempts + 1, last_error = $2, status = $3,
+                            claimed_at = NULL
+                      WHERE id = $1",
                 )
                 .bind(id)
                 .bind(e.to_string())

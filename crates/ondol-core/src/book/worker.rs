@@ -7,7 +7,8 @@ use super::prompts::{parse_review, quality_issue_phrase, sanitize_review_body};
 use crate::domain::writing::{assess, keywords, sentences, QualityIssue};
 use super::*;
 
-/// 워커 advisory lock 키(다중 인스턴스 중 1개만). mail=727003·file=727004 다음.
+/// 워커 advisory lock 키(다중 인스턴스 중 1개만).
+/// 배정: 727001 db::init · 727002 maintenance · 727005 여기 · 727006 reserve-admit (D-180).
 const LOCK_BOOK_JOBS: i64 = 727_005;
 /// 한 틱에 처리할 최대 섹션 수(LLM이 느려 틱이 과도하게 길지 않게).
 const PER_TICK: usize = 3;
@@ -25,9 +26,11 @@ async fn emit_node(state: &AppState, project_id: i64, node_id: i64) {
             .fetch_one(&state.pool)
             .await
     {
-        let _ = state
+        // 로컬 구독자에게 즉시, 다른 인스턴스에는 NOTIFY 로 (D-181) — 집필하는 인스턴스와
+        // 화면이 붙은 인스턴스는 다를 수 있다.
+        state
             .book_progress
-            .send(ProgressEvent { project_id, node_id, status, char_count });
+            .publish(ProgressEvent { project_id, node_id, status, char_count });
     }
 }
 

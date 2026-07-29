@@ -285,7 +285,15 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 - **업로드**: `storage::from_config`가 `STORAGE_BACKEND`로 고른다 (D-173) — `local`(디스크) 또는
   `s3`(S3 호환 오브젝트 스토리지, feature `objectstore`). 원격이면 `/uploads`도 함께 옮겨가
   공개 base URL이 있으면 302, 없으면 앱이 읽어 스트리밍한다. NFS 마운트도 여전히 가능
-- **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행). 잠금/해제는 같은 커넥션에서(`pool.acquire()`)
+- **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행),
+  `book::worker`=727005(풀 밖 전용 커넥션, D-154), `reserve-admit`=727006. 잠금/해제는 같은 커넥션에서(`pool.acquire()`).
+  **키는 DB 전역**이라 겹치면 서로를 막는다 — 유일성은 `tests/workers.rs` 가 소스에서 긁어 고정한다(D-180)
+- **잡 큐는 잠그지 않는다** (D-180): 메일·파일 삭제 큐는 `FOR UPDATE SKIP LOCKED` 로 상태를 바꾸며
+  집고(claim), 처리는 트랜잭션 밖에서 한다 → 인스턴스를 늘리면 처리량이 는다. 크래시로 갇힌 claim 은
+  `claimed_at` 경과분을 되돌린다. **집필 큐는 서사 순서 때문에 직렬 유지**(D-106)
+- **타입 팬아웃** (`cluster::Fanout<T>`, D-181): 이벤트를 인스턴스 너머로 나르는 범용 PG LISTEN/NOTIFY.
+  `origin` 봉투로 자기 메아리를 거른다. 현재 사용처는 스튜디오 진행(`book_progress`) — 파생 도메인도 그대로 쓴다.
+  채팅은 별도 버스(`realtime`, Redis 분기·참여자 필터가 얹혀 있어 통합하지 않는다)
 - **설정 전파** (`cluster`, D-174): 테마/스킨 핫스왑·보안 규칙 변경을 전 인스턴스가 따라간다.
   `reload_tera`가 `site_settings.config_version`을 올리고 `pg_notify('ondol_config')` →
   각 인스턴스의 리스너가 번호를 비교해 반영. **30초 폴링 백스톱**이 알림 유실을 흡수한다

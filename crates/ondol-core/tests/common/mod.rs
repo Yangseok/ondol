@@ -236,8 +236,9 @@ impl TestApp {
             http: ondol_core::shared_http_client(),
             #[allow(deprecated)] // D-149: 폐기 유예 중인 필드
             ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),
+            // 진행 팬아웃도 프로세스 안 전달로 충분하다 — 테스트는 인스턴스가 하나다 (D-181).
             #[cfg(feature = "studio")]
-            book_progress: ondol_core::tokio::sync::broadcast::channel(256).0,
+            book_progress: Arc::new(ondol_core::cluster::Fanout::local(256)),
             #[cfg(feature = "reserve")]
             reserve: Arc::new(ondol_core::reserve::InMemoryReservationStore::new()),
             // 실시간 팬아웃은 프로세스 안 전달로 충분하다 — 테스트는 인스턴스가 하나이고,
@@ -565,4 +566,49 @@ pub fn location(res: &reqwest::Response) -> String {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string()
+}
+
+/// 잡 큐를 만지는 테스트 구간을 **프로세스 밖까지** 직렬화한다 (D-180).
+///
+/// `file_delete_jobs` 는 전역 큐인데 `TestApp` 마다 업로드 루트가 다르다. D-180 이후 워커는
+/// 잡을 **집어간다**(claim) — 동시에 도는 다른 테스트 프로세스(Stop 훅의 `cargo test`,
+/// `scripts/preflight.sh`)의 run 이 내 잡을 먼저 집으면, 그쪽 루트엔 파일이 없어
+/// **행만 지우고 내 파일은 남는다**(NotFound=성공, D-082).
+///
+/// 운영에는 없는 조합이다 — 인스턴스가 여럿이어도 업로드 루트는 하나다(NFS 또는 오브젝트
+/// 스토리지, D-024/D-173). 그래서 방어는 테스트 쪽에 둔다.
+///
+/// 인프로세스 뮤텍스로는 부족해서 **DB advisory lock** 을 쓴다. 잠금은 풀 밖 전용 커넥션이
+/// 쥐고, 가드가 떨어지면 커넥션이 닫히며 자동으로 풀린다(패닉한 테스트도 새는 일이 없다).
+#[allow(dead_code)]
+pub struct WorkerQueueLock(ondol_core::sqlx::PgConnection);
+
+/// 테스트 전용 advisory lock 키 대역 — 운영 키(727xxx)와 겹치지 않는다.
+#[allow(dead_code)]
+pub const LOCK_WORKER_QUEUE: i64 = 729_001;
+/// 설치 마법사 스로틀(`setup|{ip}`)은 **고정 키**라 테스트끼리 서로를 잠근다 (D-179).
+#[allow(dead_code)]
+pub const LOCK_SETUP_THROTTLE: i64 = 729_002;
+
+/// 잡을 **적재하기 전에** 잡아야 한다 — 적재 후에 잡으면 그 사이에 남이 집어간다.
+#[allow(dead_code)]
+pub async fn lock_worker_queue() -> WorkerQueueLock {
+    lock_shared(LOCK_WORKER_QUEUE).await
+}
+
+/// 전역 상태를 만지는 테스트 구간을 프로세스 밖까지 직렬화한다.
+#[allow(dead_code)]
+pub async fn lock_shared(key: i64) -> WorkerQueueLock {
+    use ondol_core::sqlx::Connection;
+    let url = std::env::var("TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://ondol:ondol@localhost:5432/ondol_test".to_string());
+    let mut conn = ondol_core::sqlx::PgConnection::connect(&url)
+        .await
+        .expect("잠금 전용 커넥션");
+    ondol_core::sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(key)
+        .execute(&mut conn)
+        .await
+        .expect("공유 구간 잠금");
+    WorkerQueueLock(conn)
 }

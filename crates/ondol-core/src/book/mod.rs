@@ -34,9 +34,12 @@ pub use worker::process_queue;
 
 use crate::AppState;
 
+/// 진행 이벤트가 인스턴스 경계를 넘는 LISTEN/NOTIFY 채널 (D-181).
+pub const PROGRESS_CHANNEL: &str = "ondol_book_progress";
+
 /// 집필 진행 이벤트 — 연결된 outline 화면에 WebSocket으로 푸시한다(D-070).
 /// 단일 프로젝트의 한 절 상태 변화(대기→생성 중→완료/검토필요)를 나타낸다.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProgressEvent {
     pub project_id: i64,
     pub node_id: i64,

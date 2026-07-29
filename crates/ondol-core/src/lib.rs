@@ -32,8 +32,9 @@ pub mod application;
 pub(crate) mod audit;
 pub mod auth;
 pub mod ai;
-/// 인스턴스 간 설정 전파 (D-174) — 내부 기전이라 공개하지 않는다(주입도 타입 노출도 없다).
-pub(crate) mod cluster;
+/// 인스턴스 간 전파 — 설정 버전(D-174, 내부 기전)과 [`cluster::Fanout`](D-181).
+/// 설정 전파는 공개하지 않지만, `Fanout` 은 `AppState` 에 실려 파생 도메인도 쓰므로 공개한다.
+pub mod cluster;
 pub mod config;
 pub(crate) mod crypto;
 pub mod db;
@@ -118,10 +119,11 @@ pub struct AppState {
     /// [`crate::ai::consume_quota`]/[`crate::ai::metered`]를 쓴다.
     #[allow(deprecated)]
     pub ai_quota: Arc<handlers::ai::AiQuota>,
-    /// 저작 스튜디오 집필 진행 브로드캐스트 (D-070) — 워커가 절 상태 변화를 발신하면
-    /// outline 화면의 WebSocket이 받아 실시간 표시. 인메모리, 단일 서버 전제(폴링 폴백 있음).
+    /// 저작 스튜디오 집필 진행 팬아웃 (D-070) — 워커가 절 상태 변화를 발신하면
+    /// outline 화면의 WebSocket이 받아 실시간 표시. **인스턴스 경계를 넘는다** (D-181):
+    /// 집필하는 인스턴스와 화면이 붙은 인스턴스가 달라도 진행이 실시간으로 온다.
     #[cfg(feature = "studio")]
-    pub book_progress: tokio::sync::broadcast::Sender<book::ProgressEvent>,
+    pub book_progress: Arc<cluster::Fanout<book::ProgressEvent>>,
     /// 예약·예매 경합 중재 스토어 (PSA, D-104) — REDIS_URL 설정 시 Redis, 아니면 InMemory.
     /// 핸들러는 `state.reserve`로만 대기열/선점/재고를 다룬다. 확정 원장은 PG(bookings).
     #[cfg(feature = "reserve")]
@@ -647,7 +649,7 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         #[allow(deprecated)]
         ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         #[cfg(feature = "studio")]
-        book_progress: tokio::sync::broadcast::channel(256).0,
+        book_progress: Arc::new(cluster::Fanout::start(pool.clone(), book::PROGRESS_CHANNEL, 256)),
         #[cfg(feature = "reserve")]
         reserve,
         #[cfg(feature = "chat")]

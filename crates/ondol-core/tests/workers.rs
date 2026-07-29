@@ -6,12 +6,14 @@
 mod common;
 use common::{uniq, TestApp};
 
-/// **워커 run 을 부르는 테스트**(maintenance·file_jobs)는 이 바이너리 안에서 직렬화한다.
-/// 각 TestApp은 업로드 디렉터리가 서로 달라서, 병렬 실행 중 다른 인스턴스의 run이
-/// 내 고아 행을 먼저 집으면 자기 디렉터리엔 파일이 없어(NotFound=성공, D-082) 행만
-/// 지우고 파일이 남는다 — 운영에선 advisory lock+단일 업로드 루트라 없는 조합이다.
-/// (다른 테스트 바이너리는 cargo가 순차 실행하므로 무간섭 — D-034와 같은 패턴)
-static MAINT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// **워커 run 을 부르는 테스트**(maintenance·file_jobs)는 서로 직렬화한다.
+// 각 TestApp은 업로드 디렉터리가 서로 달라서, 병렬 실행 중 다른 인스턴스의 run이
+// 내 고아 행을 먼저 집으면 자기 디렉터리엔 파일이 없어(NotFound=성공, D-082) 행만
+// 지우고 파일이 남는다 — 운영에선 단일 업로드 루트라 없는 조합이다.
+//
+// 인프로세스 뮤텍스로는 부족하다 (D-180): 큐가 claim 방식이 되면서 **동시에 도는 다른
+// 테스트 프로세스**(Stop 훅의 cargo test, preflight)가 잡을 아예 가져가 버린다.
+// 그래서 DB advisory lock 인 `common::lock_worker_queue()` 를 쓴다 — 잡을 적재하기 전에.
 
 /// 최소 필드 회원 생성(가입 흐름 불필요한 워커 테스트용).
 async fn insert_user(app: &TestApp, prefix: &str) -> i64 {
@@ -28,7 +30,7 @@ async fn insert_user(app: &TestApp, prefix: &str) -> i64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_marks_long_inactive_member_dormant() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "dorm").await;
     // 시드 기본 dormant_days=365 — 400일 전 로그인은 휴면, 어제 로그인은 유지
@@ -66,7 +68,7 @@ async fn maintenance_marks_long_inactive_member_dormant() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_purges_member_after_withdraw_grace_and_enqueues_files() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "wd").await;
     // 탈퇴 회원의 글+첨부 — 영구 삭제 시 파일이 잡큐로 가는지 본다
@@ -137,7 +139,7 @@ async fn maintenance_purges_member_after_withdraw_grace_and_enqueues_files() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_cleans_expired_and_used_tokens() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "tok").await;
     let expired = format!("exp{}", uniq());
@@ -180,7 +182,7 @@ async fn maintenance_cleans_expired_and_used_tokens() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_removes_orphan_editor_image_but_keeps_referenced() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "img").await;
     let upload = std::path::Path::new(&app.state.config.upload_dir);
@@ -235,7 +237,7 @@ async fn maintenance_removes_orphan_editor_image_but_keeps_referenced() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn file_jobs_worker_protects_shared_editor_image() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let uid = insert_user(&app, "shr").await;
     let upload = std::path::Path::new(&app.state.config.upload_dir);
@@ -299,7 +301,7 @@ async fn file_jobs_worker_protects_shared_editor_image() {
 /// 쌓이면 `ORDER BY id LIMIT 200` 창을 영구 점유하고 **뒤의 정상 잡이 전부 굶었다**.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn file_jobs_dead_letter_after_max_attempts_and_do_not_block_others() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let upload = std::path::Path::new(&app.state.config.upload_dir);
     tokio::fs::create_dir_all(upload.join("attach")).await.unwrap();
@@ -366,7 +368,7 @@ async fn file_jobs_dead_letter_after_max_attempts_and_do_not_block_others() {
 /// 한 행씩 영구히 쌓였다(공격받을수록 빨리 커지는 것도 있다).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maintenance_purges_logs_past_retention() {
-    let _serialize = MAINT_LOCK.lock().await;
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
 
     // 오래된 행(200일 전)과 최근 행을 각각 심는다.
@@ -470,4 +472,135 @@ async fn maintenance_purges_logs_past_retention() {
         .execute(&app.pool)
         .await
         .unwrap();
+}
+
+// ── 잡 큐 병렬 처리 (D-180) ──
+
+/// 두 인스턴스가 같은 큐를 **나눠 집는다** — 같은 잡을 둘 다 집으면 안 된다.
+///
+/// 예전에는 advisory lock 으로 한 대만 돌아서 인스턴스를 늘려도 처리량이 그대로였다.
+/// 여기서는 claim 쿼리를 직접 두 번 돌려 서로 다른 인스턴스를 흉내 낸다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_claims_are_split_between_instances_without_overlap() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let tag = uniq();
+
+    for i in 0..6 {
+        ondol_core::sqlx::query(
+            "INSERT INTO mail_queue (to_email, subject, body, status)
+             VALUES ($1, $2, 'body', 'pending')",
+        )
+        .bind(format!("q{tag}-{i}@example.com"))
+        .bind(format!("subj{tag}"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+
+    // 워커가 쓰는 것과 **같은 claim 쿼리**. 두 번 돌리면 두 인스턴스가 각자 집어 가는 셈이다.
+    async fn claim(pool: &ondol_core::sqlx::PgPool, subject: &str, n: i64) -> Vec<i64> {
+        ondol_core::sqlx::query_scalar::<_, i64>(
+            "UPDATE mail_queue SET status = 'sending', claimed_at = now()
+              WHERE id IN (
+                  SELECT id FROM mail_queue
+                   WHERE status = 'pending' AND subject = $2
+                   ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
+              )
+          RETURNING id",
+        )
+        .bind(n)
+        .bind(subject)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    let subject = format!("subj{tag}");
+    let a = claim(&app.pool, &subject, 4).await;
+    let b = claim(&app.pool, &subject, 4).await;
+
+    assert_eq!(a.len(), 4, "첫 인스턴스가 배치만큼 집는다");
+    assert_eq!(b.len(), 2, "남은 것만 두 번째가 집는다 — 이미 집힌 것은 다시 나오지 않는다");
+    for id in &a {
+        assert!(!b.contains(id), "같은 잡을 둘이 집으면 메일이 두 번 나간다");
+    }
+
+    // 모두 claim 되었으므로 세 번째 인스턴스는 빈손이다.
+    assert!(claim(&app.pool, &subject, 4).await.is_empty());
+}
+
+/// 크래시로 claim 에 갇힌 잡은 회수된다 — 안 하면 그 메일은 영영 나가지 않는다 (D-180).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_claims_are_returned_to_the_queue() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let tag = uniq();
+    let (id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO mail_queue (to_email, subject, body, status, claimed_at)
+         VALUES ($1, 'stale', 'body', 'sending', now() - interval '1 day') RETURNING id",
+    )
+    .bind(format!("s{tag}@example.com"))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // **실제 워커를 돌린다.** 회수는 SMTP 설정과 무관하게 일어나야 한다 — "보낼 수 있는가"와
+    // "죽은 프로세스가 쥔 잡을 놓아주는가"는 별개의 일이다.
+    ondol_core::mail::process_queue(&app.state).await.unwrap();
+
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM mail_queue WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "pending", "죽은 프로세스가 쥐고 있던 잡은 큐로 돌아와야 한다");
+}
+
+/// advisory lock 키는 **DB 전역 네임스페이스**다 — 두 워커가 같은 숫자를 쓰면 서로를 막는다.
+///
+/// 실제로 겹쳐 있었다: 집필 워커와 예매 입장 워커가 둘 다 `727_005` 였다. 집필은 LLM 왕복
+/// 때문에 한 틱이 수 분이라, 그동안 대기열 입장이 **통째로 멈췄다**(둘 다 try-lock 이라
+/// 조용히 빈손으로 돌아온다 — 로그도 남지 않는다). 소스에서 키를 긁어 유일성을 고정한다 (D-180).
+#[test]
+fn advisory_lock_keys_are_unique_across_workers() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut seen: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&src, &mut files);
+
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines() {
+            // `const LOCK_...: i64 = 727_00N;` 형태의 **정의만** 본다(주석·설명 제외).
+            let Some(rest) = line.trim_start().strip_prefix("const ") else { continue };
+            let Some((name, value)) = rest.split_once('=') else { continue };
+            let key = value.trim().trim_end_matches(';').trim();
+            if !key.starts_with("727") {
+                continue;
+            }
+            let name = name.split(':').next().unwrap().trim().to_string();
+            seen.entry(key.to_string())
+                .or_default()
+                .push(format!("{name}({})", path.file_name().unwrap().to_string_lossy()));
+        }
+    }
+
+    assert!(seen.len() >= 3, "키를 찾지 못했다면 이 테스트가 무의미해진다 (찾은 키: {seen:?})");
+    for (key, owners) in &seen {
+        assert_eq!(
+            owners.len(),
+            1,
+            "advisory lock 키 {key} 를 둘 이상이 쓴다 — 서로를 막는다: {owners:?}"
+        );
+    }
 }

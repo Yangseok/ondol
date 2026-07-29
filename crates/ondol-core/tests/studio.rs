@@ -2401,3 +2401,97 @@ async fn model_derived_text_stays_out_of_system_prompt_and_canon_needs_approval(
         .unwrap();
     assert_eq!(status, "approved");
 }
+
+// ── 진행 이벤트의 인스턴스 경계 (D-181) ──
+
+/// 집필하는 인스턴스와 화면이 붙은 인스턴스는 **다를 수 있다**.
+///
+/// 예전에는 `book_progress` 가 프로세스 안 broadcast 라, 다른 서버에 붙은 사용자에게는
+/// 진행이 실시간으로 오지 않았다(폴링 폴백으로 늦게만 보였다). 같은 풀 위에 팬아웃을 둘
+/// 만들어 서로 다른 인스턴스를 흉내 내고, 한쪽이 발행한 것을 다른 쪽이 받는지 본다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn progress_events_cross_instance_boundary() {
+    let Some(app) = TestApp::spawn().await else { return };
+    use ondol_core::book::{ProgressEvent, PROGRESS_CHANNEL};
+    use ondol_core::cluster::Fanout;
+
+    let writer: Fanout<ProgressEvent> = Fanout::start(app.pool.clone(), PROGRESS_CHANNEL, 16);
+    let viewer: Fanout<ProgressEvent> = Fanout::start(app.pool.clone(), PROGRESS_CHANNEL, 16);
+    let mut rx = viewer.subscribe();
+
+    // 이 테스트가 도는 동안 다른 테스트의 워커가 같은 채널로 발신할 수 있으므로,
+    // node_id 를 표식으로 써서 **내 이벤트만** 본다.
+    let marker = 900_000_000 + (std::process::id() as i64 % 1000);
+    let event = ProgressEvent {
+        project_id: 1,
+        node_id: marker,
+        status: "generating".into(),
+        char_count: 0,
+    };
+
+    // LISTEN 이 붙기 전에 보낸 NOTIFY 는 아무도 못 듣는다 — 받을 때까지 되풀이해 발행한다.
+    let got = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            writer.publish(event.clone());
+            let deadline = std::time::Duration::from_millis(300);
+            if let Ok(Ok(ev)) = tokio::time::timeout(deadline, rx.recv()).await {
+                if ev.node_id == marker {
+                    return ev;
+                }
+            }
+        }
+    })
+    .await
+    .expect("다른 인스턴스가 발행한 진행 이벤트를 받아야 한다");
+
+    assert_eq!(got.status, "generating");
+    assert_eq!(got.project_id, 1);
+}
+
+/// 발행한 인스턴스는 **자기 이벤트를 한 번만** 받는다 (D-181).
+///
+/// PG 는 발행자에게도 알림을 되돌려주므로, `origin` 봉투가 없으면 로컬 전달로 한 번,
+/// 리스너로 또 한 번 — 같은 진행이 두 번 도착해 화면이 깜빡인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn publisher_does_not_hear_its_own_echo() {
+    let Some(app) = TestApp::spawn().await else { return };
+    use ondol_core::book::{ProgressEvent, PROGRESS_CHANNEL};
+    use ondol_core::cluster::Fanout;
+
+    let bus: Fanout<ProgressEvent> = Fanout::start(app.pool.clone(), PROGRESS_CHANNEL, 16);
+    // 리스너가 붙을 시간을 준다 — 안 붙은 상태면 메아리가 올 리 없어 테스트가 무의미해진다.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut rx = bus.subscribe();
+
+    let marker = 800_000_000 + (std::process::id() as i64 % 1000);
+    bus.publish(ProgressEvent {
+        project_id: 2,
+        node_id: marker,
+        status: "done".into(),
+        char_count: 42,
+    });
+
+    let first = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+        .await
+        .expect("로컬 전달은 즉시 와야 한다")
+        .expect("수신");
+    assert_eq!(first.node_id, marker);
+
+    // 두 번째는 오지 않아야 한다 — NOTIFY 왕복보다 넉넉히 기다린 뒤 확인한다.
+    let echo = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match rx.recv().await {
+                Ok(ev) if ev.node_id == marker => return ev,
+                Ok(_) => continue, // 다른 테스트의 이벤트는 무시
+                Err(_) => return ProgressEvent {
+                    project_id: -1,
+                    node_id: -1,
+                    status: String::new(),
+                    char_count: -1,
+                },
+            }
+        }
+    })
+    .await;
+    assert!(echo.is_err(), "자기가 보낸 알림이 되돌아와 두 번 도착하면 안 된다");
+}

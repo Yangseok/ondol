@@ -102,7 +102,10 @@ pub async fn from_config(config: &crate::config::Config) -> anyhow::Result<std::
 }
 
 /// admission 워커 advisory lock 키 (D-025) — 다중 인스턴스 중 1개만 입장 처리.
-const LOCK_RESERVE_ADMIT: i64 = 727_005;
+///
+/// 727_005 는 집필 워커(`book::worker`)가 쓰고 있었다 — **키가 겹치면 서로를 막는다**.
+/// 집필 워커는 LLM 왕복 때문에 한 틱이 수 분이라, 겹친 동안 입장 처리가 통째로 멈췄다 (D-180).
+const LOCK_RESERVE_ADMIT: i64 = 727_006;
 
 /// 대기열 입장 처리 1틱 (R3) — 판매 중이고 대기열을 운영하는 슬롯마다 초당 k명을
 /// ZPOPMIN으로 입장시킨다. `spawn_periodic("reserve-admit", 1초)`가 호출.

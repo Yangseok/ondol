@@ -11,8 +11,6 @@
 
 use crate::AppState;
 
-/// 워커 advisory lock 키 (D-025) — 다중 인스턴스 중 1개만 처리.
-const LOCK_FILE_JOBS: i64 = 727_004;
 
 /// 한 주기에 처리할 최대 건수(대량 삭제 시 여러 주기에 나눠 처리).
 const BATCH: i64 = 200;
@@ -57,29 +55,50 @@ pub async fn enqueue_for_boards(
     Ok(())
 }
 
-/// 다중 인스턴스 안전 진입점: advisory lock을 잡은 인스턴스만 처리한다.
+/// 크래시로 `deleting` 에 갇힌 잡을 되돌리는 기준 (D-180).
+/// 파일 삭제는 짧지만, 원격 저장소(D-173)면 네트워크 왕복이라 넉넉히 잡는다.
+const CLAIM_STALE_SECS: i64 = 300;
+
+/// 다중 인스턴스 진입점 — **각자 자기 몫을 집어 나눠 처리한다** (D-180).
+///
+/// 예전에는 advisory lock 으로 한 대만 돌았다(D-025). 중복 실행은 막지만 인스턴스를 늘려도
+/// 처리량이 늘지 않았다. 파일 삭제는 잡끼리 서로를 모르므로 병렬화의 이득이 그대로 난다.
 pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
-    let mut conn = state.pool.acquire().await?;
-    let (got,): (bool,) = sqlx::query_as("SELECT pg_try_advisory_lock($1)")
-        .bind(LOCK_FILE_JOBS)
-        .fetch_one(&mut *conn)
-        .await?;
-    if !got {
-        return Ok(());
+    reclaim_stale(state).await;
+    run(state).await
+}
+
+/// 오래 잡혀 있는 `deleting` 을 `pending` 으로 되돌린다 (best-effort).
+async fn reclaim_stale(state: &AppState) {
+    let stale = format!("{CLAIM_STALE_SECS} seconds");
+    match sqlx::query(
+        "UPDATE file_delete_jobs SET status = 'pending', claimed_at = NULL
+          WHERE status = 'deleting' AND claimed_at < now() - $1::interval",
+    )
+    .bind(&stale)
+    .execute(&state.pool)
+    .await
+    {
+        Ok(r) if r.rows_affected() > 0 => tracing::warn!(
+            target: "ondol_core::worker",
+            "[file-jobs] 중단된 삭제 {}건 회수",
+            r.rows_affected()
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(target: "ondol_core::worker", "[file-jobs] 고아 회수 실패: {e}"),
     }
-    let result = run(state).await;
-    let _ = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(LOCK_FILE_JOBS)
-        .execute(&mut *conn)
-        .await;
-    result
 }
 
 /// 대기 중인 파일 삭제 잡을 한 배치 처리한다.
 pub async fn run(state: &AppState) -> anyhow::Result<()> {
+    // 집으면서 상태를 바꾼다 (D-180) — `SKIP LOCKED` 라 다른 인스턴스가 보고 있는 행은 건너뛴다.
     let jobs: Vec<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT id, stored_name, kind, attempts FROM file_delete_jobs
-         WHERE status = 'pending' ORDER BY id LIMIT $1",
+        "UPDATE file_delete_jobs SET status = 'deleting', claimed_at = now()
+          WHERE id IN (
+              SELECT id FROM file_delete_jobs WHERE status = 'pending'
+               ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
+          )
+      RETURNING id, stored_name, kind, attempts",
     )
     .bind(BATCH)
     .fetch_all(&state.pool)
@@ -147,7 +166,9 @@ async fn mark_failure(state: &AppState, id: i64, attempts: i64, stored: &str, er
         tracing::warn!("[file-jobs] 파일 삭제 실패({stored}, {}회차) — 다음 주기 재시도: {err}", attempts + 1);
     }
     if let Err(e) = sqlx::query(
-        "UPDATE file_delete_jobs SET attempts = attempts + 1, last_error = $2, status = $3 WHERE id = $1",
+        "UPDATE file_delete_jobs SET attempts = attempts + 1, last_error = $2, status = $3,
+                claimed_at = NULL
+          WHERE id = $1",
     )
     .bind(id)
     .bind(err.chars().take(500).collect::<String>())

@@ -197,6 +197,9 @@ async fn admin_bulk_deletes_groups() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn board_bulk_delete_enqueues_and_worker_removes_files() {
+    // 잡 큐는 전역이고 워커는 잡을 **집어간다**(D-180) — 적재 전에 큐를 잠가야
+    // 동시에 도는 다른 테스트 프로세스가 내 잡을 가져가지 않는다.
+    let _serialize = common::lock_worker_queue().await;
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let uid = app.user_id(&admin.username).await;
