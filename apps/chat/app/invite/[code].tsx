@@ -6,6 +6,11 @@
  *
  * 만료·폐기·상한 초과는 **서버가 판정해서** `usable` 로 준다. 화면이 다시 계산하지 않는다 —
  * 두 곳에서 판정하면 언젠가 답이 갈린다.
+ *
+ * TODO(M9): 비로그인 상태로 이 링크를 열면 인증 게이트가 로그인 화면으로 보내고, 로그인 후에는
+ * 대화 목록으로 가서 **초대 맥락이 사라진다.** 참여에 세션이 필요해 M7 에서는 그대로 뒀다.
+ * 로그인 실연결 시 "원래 목적지 복귀"를 함께 넣는다 — 푸시 알림 진입도 같은 구멍이다.
+ * (ROADMAP.md M9 · CHAT-APP-PLAN.md §11-7)
  */
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { View } from 'react-native';
