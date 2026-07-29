@@ -5,12 +5,13 @@
  * 차단 목록에 줄이 는다. 그래서 성공 시 친구·대화 캐시까지 함께 무효화한다 —
  * 한 곳만 갱신하면 다른 탭이 옛 답을 들고 있게 된다.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import type { ReportInput } from '../api/types';
 import { moderationClient } from '../data/moderationClient';
 import { friendKeys } from './friends';
 import { keys as chatKeys } from './chat';
+import { useInvalidate } from './invalidate';
 
 export const moderationKeys = {
   blocks: ['blocks'] as const,
@@ -27,13 +28,9 @@ export function useBlockedIds(): number[] {
 }
 
 function useInvalidateAfterBlock() {
-  const qc = useQueryClient();
-  return () => {
-    qc.invalidateQueries({ queryKey: moderationKeys.blocks });
-    // 차단은 친구 관계를 해제한다 (§11-3: 차단이 친구보다 세다).
-    qc.invalidateQueries({ queryKey: friendKeys.all });
-    qc.invalidateQueries({ queryKey: chatKeys.conversations });
-  };
+  const invalidate = useInvalidate();
+  // 차단은 친구 관계를 해제한다 (§11-3: 차단이 친구보다 세다).
+  return () => invalidate(moderationKeys.blocks, friendKeys.all, chatKeys.conversations);
 }
 
 export function useBlockUser() {

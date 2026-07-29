@@ -4,10 +4,11 @@
  * 변경이 일어나면 **관련된 목록을 함께 무효화**한다: 수락은 요청함에서 빼고 친구 목록에 넣고
  * 배지를 줄인다 — 한 화면만 갱신하면 다른 탭이 옛 답을 들고 있게 된다.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 
 import type { FriendListFilter } from '../api/types';
 import { friendClient } from '../data/friendClient';
+import { useInvalidate } from './invalidate';
 
 export const friendKeys = {
   list: (filter: FriendListFilter) => ['friends', filter] as const,
@@ -25,10 +26,8 @@ export function usePendingRequestCount() {
 
 /** 목록 3종 + 배지를 한 번에 — 어느 동작이든 둘 이상을 바꾼다. */
 function useInvalidateFriends() {
-  const qc = useQueryClient();
-  return () => {
-    qc.invalidateQueries({ queryKey: friendKeys.all });
-  };
+  const invalidate = useInvalidate();
+  return () => invalidate(friendKeys.all);
 }
 
 export function useRequestFriend() {

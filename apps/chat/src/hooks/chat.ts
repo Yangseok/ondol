@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { chatClient } from '../data/chatClient';
+import { useInvalidate } from './invalidate';
 import type { ConversationCard, Message } from '../api/types';
 
 export const keys = {
@@ -65,6 +66,7 @@ export function useLoadOlderMessages(id: number) {
  */
 export function useSendMessage(id: number) {
   const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (content: string) => chatClient.send(id, content),
     onMutate: async (content: string) => {
@@ -93,21 +95,17 @@ export function useSendMessage(id: number) {
       qc.setQueryData<Message[]>(keys.messages(id), (prev) =>
         (prev ?? []).map((m) => (m.id === ctx?.optimisticId ? saved : m)),
       );
-      qc.invalidateQueries({ queryKey: keys.conversations });
+      invalidate(keys.conversations);
     },
   });
 }
 
 export function useMarkRead(id: number) {
-  const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (upToMessageId: number) => chatClient.markRead(id, upToMessageId),
-    onSuccess: () => {
-      // 목록 배지와 전체 배지가 함께 줄어야 한다.
-      qc.invalidateQueries({ queryKey: keys.conversations });
-      qc.invalidateQueries({ queryKey: keys.unread });
-      qc.invalidateQueries({ queryKey: keys.conversation(id) });
-    },
+    // 목록 배지와 전체 배지가 함께 줄어야 한다.
+    onSuccess: () => invalidate(keys.conversations, keys.unread, keys.conversation(id)),
   });
 }
 
@@ -121,33 +119,27 @@ export function useUserSearch(q: string) {
 }
 
 export function useCreateConversation() {
-  const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (input: { kind: 'direct' | 'group'; title: string; participantIds: number[] }) =>
       chatClient.createConversation(input.kind, input.title, input.participantIds),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.conversations }),
+    onSuccess: () => invalidate(keys.conversations),
   });
 }
 
 export function useInvite(id: number) {
-  const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (userIds: number[]) => chatClient.invite(id, userIds),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.conversation(id) });
-      qc.invalidateQueries({ queryKey: keys.conversations });
-    },
+    onSuccess: () => invalidate(keys.conversation(id), keys.conversations),
   });
 }
 
 export function useRemoveParticipant(id: number) {
-  const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (userId: number) => chatClient.removeParticipant(id, userId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.conversation(id) });
-      qc.invalidateQueries({ queryKey: keys.conversations });
-    },
+    onSuccess: () => invalidate(keys.conversation(id), keys.conversations),
   });
 }
 
@@ -171,6 +163,7 @@ export function previewOf(card: ConversationCard): string {
  */
 export function useSendWithAttachments(id: number) {
   const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: async (input: { content: string; files: { uri: string; mime: string; size: number }[] }) => {
       const uploaded = await Promise.all(
@@ -180,7 +173,7 @@ export function useSendWithAttachments(id: number) {
     },
     onSuccess: (saved) => {
       qc.setQueryData<Message[]>(keys.messages(id), (prev) => [...(prev ?? []), saved]);
-      qc.invalidateQueries({ queryKey: keys.conversations });
+      invalidate(keys.conversations);
     },
   });
 }
@@ -188,13 +181,14 @@ export function useSendWithAttachments(id: number) {
 /** 소프트 삭제 (2-2) — 서버가 돌려준 행으로 갈아끼운다(본문은 비어서 온다). */
 export function useDeleteMessage(id: number) {
   const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (messageId: number) => chatClient.deleteMessage(messageId),
     onSuccess: (deleted) => {
       qc.setQueryData<Message[]>(keys.messages(id), (prev) =>
         (prev ?? []).map((m) => (m.id === deleted.id ? deleted : m)),
       );
-      qc.invalidateQueries({ queryKey: keys.conversations });
+      invalidate(keys.conversations);
     },
   });
 }
@@ -202,11 +196,16 @@ export function useDeleteMessage(id: number) {
 /** 제목 변경 (2-3) — 방장만. 목록과 상세가 함께 바뀐다. */
 export function useUpdateConversation(id: number) {
   const qc = useQueryClient();
+  const invalidate = useInvalidate();
   return useMutation({
     mutationFn: (title: string) => chatClient.updateConversation(id, title),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: keys.conversation(id) });
-      qc.invalidateQueries({ queryKey: keys.conversations });
+    onSuccess: (_result, title) => {
+      // 결과를 **이미 아는** 변경이라 캐시를 먼저 고쳐 놓는다 — 재조회가 늦거나 실패해도
+      // 화면에는 바뀐 이름이 보인다. 재조회는 그 위에 서버의 최종값을 덮는다.
+      qc.setQueryData<ConversationCard[]>(keys.conversations, (prev) =>
+        (prev ?? []).map((c) => (c.id === id ? { ...c, title: title.trim() } : c)),
+      );
+      invalidate(keys.conversation(id), keys.conversations);
     },
   });
 }
