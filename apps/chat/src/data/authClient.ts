@@ -17,9 +17,11 @@ import type {
   AuthErrorCode,
   AuthSession,
   CaptchaChallenge,
-  ReauthMethods,
+  ReauthProof,
   SocialProvider,
+  WithdrawalOptions,
   WithdrawalPending,
+  WithdrawalResult,
 } from '../api/types';
 import { ME } from './mockDb';
 
@@ -58,8 +60,14 @@ export interface AuthClient {
   loginWithSocial(provider: SocialProvider): Promise<AuthSession>;
   /** 유예 중 계정을 되살린다 — **로그인이 곧 복구 동의는 아니다**(§11-4-A 선결 2) */
   restoreWithdrawal(loginId: string, password: string): Promise<AuthSession>;
-  /** 이 계정이 가진 재인증 수단 — 탈퇴 화면(4b)이 있는 것만 그린다 */
-  reauthMethods(): Promise<ReauthMethods>;
+  /** 탈퇴 화면이 그릴 것 — 가능한 재인증 수단과 유예 일수 */
+  withdrawalOptions(): Promise<WithdrawalOptions>;
+  /**
+   * 계정 삭제 (§11-4 2-12) — **웹 탈퇴와 정확히 같은 동작**이다(`WithdrawService` 재사용).
+   * 웹은 유예, 앱은 즉시처럼 갈라지면 어느 쪽이 회사의 정책인지 아무도 답하지 못하게 된다.
+   * 성공 시 서버가 이 계정의 토큰을 전량 폐기한다.
+   */
+  deleteAccount(proof: ReauthProof): Promise<WithdrawalResult>;
 }
 
 /**
@@ -138,9 +146,18 @@ const mockClient: AuthClient = {
     return session(ME.name);
   },
 
-  async reauthMethods() {
+  async withdrawalOptions() {
     await delay(200);
-    return { has_password: true, social_providers: ['kakao'] };
+    return { has_password: true, social_providers: ['kakao'] as SocialProvider[], grace_days: 7 };
+  },
+
+  async deleteAccount(proof) {
+    await delay(500);
+    if (proof.kind === 'password' && proof.password.trim().length === 0) {
+      throw new AuthError('invalid_credentials');
+    }
+    const graceDays = 7;
+    return { purge_at: new Date(Date.now() + graceDays * 86_400_000).toISOString() };
   },
 };
 

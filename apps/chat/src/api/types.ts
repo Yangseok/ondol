@@ -94,6 +94,13 @@ export interface Conversation {
   retention_days: number | null;
 }
 
+/** PATCH /chat/conversations/{id}/settings — 보낸 필드만 바뀐다 */
+export interface ConversationSettingsPatch {
+  muted_until?: string | null;
+  pinned_at?: string | null;
+  hidden_at?: string | null;
+}
+
 /** 나에게만 해당하는 대화 설정 (§11-4 2-6) — 참여자 행에 저장되므로 사람마다 다르다. */
 export interface MyConversationSettings {
   /** 이 시각까지 알림을 받지 않는다. null = 알림 켬 */
@@ -305,10 +312,18 @@ export interface WithdrawalPending {
   purge_at: string;
 }
 
-/** 이 계정이 가진 재인증 수단 — 화면은 있는 것만 그린다 */
-export interface ReauthMethods {
+/**
+ * 탈퇴 화면이 필요로 하는 것 — **가능한 재인증 수단과 유예 정책**.
+ *
+ * 수단을 서버가 알려줘야 하는 이유: 소셜 전용 회원은 비밀번호를 알 수 없으므로(가입 시 무작위 UUID)
+ * 비밀번호 칸만 그리면 **그 사람은 계정을 지울 수 없다** — App Store 5.1.1(v) 위반이다.
+ * 유예 일수도 함께 받는다: "며칠 뒤 영구 삭제"를 **누르기 전에** 알려야 삭제인지 비활성인지가 분명하다.
+ */
+export interface WithdrawalOptions {
   has_password: boolean;
   social_providers: SocialProvider[];
+  /** 0이면 즉시 영구 삭제, >0이면 그만큼 유예 후 삭제 (웹과 같은 정책, D-023) */
+  grace_days: number;
 }
 
 // ── 실시간 ────────────────────────────────────────────────────────────────────

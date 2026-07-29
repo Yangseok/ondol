@@ -22,9 +22,12 @@ import {
   friendRequestOutcome,
   inviteUsable,
   isHiddenByBlock,
+  isHiddenFromList,
+  isMuted,
   isSendable,
   isWithinHistory,
   rejectionCooledDown,
+  sortConversations,
 } from './rules';
 
 const NOW = new Date('2026-07-29T12:00:00Z');
@@ -264,5 +267,59 @@ describe('참여자 상한', () => {
 
   it('1:1 대화는 참여자를 바꿀 수 없다', () => {
     expect(canAdmitParticipant('direct', 1)).toBe(false);
+  });
+});
+
+describe('대화별 설정 (§11-4 2-6)', () => {
+  const settings = (over: Partial<{ muted_until: string | null; pinned_at: string | null; hidden_at: string | null }> = {}) => ({
+    muted_until: null,
+    pinned_at: null,
+    hidden_at: null,
+    ...over,
+  });
+
+  it('muted_until 이 미래면 알림이 꺼진 상태다', () => {
+    expect(isMuted(settings({ muted_until: daysAgo(-1) }), NOW)).toBe(true);
+  });
+
+  it('지난 시각은 자동으로 풀린다 — 켜는 동작을 따로 요구하지 않는다', () => {
+    expect(isMuted(settings({ muted_until: daysAgo(1) }), NOW)).toBe(false);
+  });
+
+  it('설정하지 않았으면 알림은 켜진 상태다', () => {
+    expect(isMuted(settings(), NOW)).toBe(false);
+  });
+
+  it('숨긴 뒤 새 메시지가 없으면 목록에서 감춘다', () => {
+    expect(isHiddenFromList(settings({ hidden_at: daysAgo(1) }), daysAgo(2))).toBe(true);
+  });
+
+  it('숨긴 뒤 새 메시지가 오면 목록으로 돌아온다 — 숨김은 나가기가 아니다', () => {
+    expect(isHiddenFromList(settings({ hidden_at: daysAgo(2) }), daysAgo(1))).toBe(false);
+  });
+
+  it('메시지가 하나도 없는 대화는 숨긴 채로 남는다', () => {
+    expect(isHiddenFromList(settings({ hidden_at: daysAgo(1) }), null)).toBe(true);
+  });
+
+  it('숨기지 않았으면 감추지 않는다', () => {
+    expect(isHiddenFromList(settings(), daysAgo(9))).toBe(false);
+  });
+
+  it('고정한 대화가 먼저, 그다음 최근 활동순', () => {
+    const cards = [
+      { id: 1, updated_at: daysAgo(0), my_settings: settings() },
+      { id: 2, updated_at: daysAgo(5), my_settings: settings({ pinned_at: daysAgo(3) }) },
+      { id: 3, updated_at: daysAgo(2), my_settings: settings() },
+    ];
+    expect(sortConversations(cards).map((c) => c.id)).toEqual([2, 1, 3]);
+  });
+
+  it('고정끼리는 나중에 고정한 것이 위 — 가장 최근 의도를 존중한다', () => {
+    const cards = [
+      { id: 1, updated_at: daysAgo(0), my_settings: settings({ pinned_at: daysAgo(5) }) },
+      { id: 2, updated_at: daysAgo(9), my_settings: settings({ pinned_at: daysAgo(1) }) },
+    ];
+    expect(sortConversations(cards).map((c) => c.id)).toEqual([2, 1]);
   });
 });

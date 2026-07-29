@@ -12,11 +12,13 @@
 import { mockDb, mockRoom, ME } from './mockDb';
 import type {
   Attachment,
+  ConversationSettingsPatch,
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
   Message,
   MessageSearchHit,
+  MyConversationSettings,
   RemovalResult,
   UserSummary,
 } from '../api/types';
@@ -51,6 +53,8 @@ export interface ChatClient {
   updateConversation(id: number, title: string): Promise<void>;
   /** 메시지 검색 — 내가 참여한 대화만 (2-7) */
   searchMessages(q: string, conversationId: number | null): Promise<MessageSearchHit[]>;
+  /** 대화별 알림·고정·숨김 (2-6) — 보낸 필드만 바뀐다 */
+  updateSettings(id: number, patch: ConversationSettingsPatch): Promise<MyConversationSettings>;
 }
 
 /** 목업 구현 — 로그인한 사람은 항상 `ME` 다. */
@@ -71,6 +75,7 @@ const mockClient: ChatClient = {
   deleteMessage: (messageId) => mockRoom.deleteMessage(messageId, ME.id),
   updateConversation: (id, title) => mockRoom.updateConversation(id, title),
   searchMessages: (q, conversationId) => mockRoom.searchMessages(ME.id, q, conversationId),
+  updateSettings: (id, patch) => mockRoom.updateSettings(id, patch),
 };
 
 export const chatClient: ChatClient = mockClient;

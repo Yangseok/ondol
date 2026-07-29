@@ -293,3 +293,59 @@ export function canAdmitParticipant(kind: Conversation['kind'], currentCount: nu
   if (kind === 'direct') return false; // 1:1 은 참여자를 바꿀 수 없다
   return currentCount < MAX_GROUP_PARTICIPANTS;
 }
+
+// ── 대화별 설정 (§11-4 2-6) ───────────────────────────────────────────────────
+
+/**
+ * 지금 알림이 꺼져 있는가.
+ *
+ * `muted_until` 은 **시각**이지 불리언이 아니다 — "1시간만 끄기"처럼 기간을 고를 수 있어야
+ * 하고, 그러려면 켜고 끄는 두 상태로는 표현되지 않는다. 지난 시각은 자동으로 풀린다.
+ *
+ * @server domain::chat::is_muted
+ */
+export function isMuted(settings: { muted_until: string | null }, now: Date): boolean {
+  if (!settings.muted_until) return false;
+  return new Date(settings.muted_until).getTime() > now.getTime();
+}
+
+/**
+ * 목록에서 감출 대화인가.
+ *
+ * **숨김은 나가기와 다르다**: 대화에서 빠지는 것이 아니라 목록에서 잠시 치우는 것이고,
+ * **새 메시지가 오면 돌아온다.** 그래서 판정은 "숨겼는가"가 아니라
+ * "숨긴 뒤로 새 메시지가 없었는가"다 — 서버도 새 메시지가 오면 `hidden_at` 을 비운다.
+ *
+ * @server domain::chat::is_hidden_from_list
+ */
+export function isHiddenFromList(
+  settings: { hidden_at: string | null },
+  lastMessageAt: string | null,
+): boolean {
+  if (!settings.hidden_at) return false;
+  if (!lastMessageAt) return true;
+  return new Date(lastMessageAt).getTime() <= new Date(settings.hidden_at).getTime();
+}
+
+/**
+ * 목록 정렬 — **고정이 먼저, 그다음 최근 활동순**.
+ *
+ * 고정끼리는 **나중에 고정한 것이 위**다(가장 최근 의도를 존중한다).
+ *
+ * @server (목록 정렬은 서버 쿼리가 같은 순서로 준다)
+ */
+export function sortConversations<
+  T extends { updated_at: string; my_settings: { pinned_at: string | null } },
+>(cards: readonly T[]): T[] {
+  return [...cards].sort((a, b) => {
+    const pa = a.my_settings.pinned_at;
+    const pb = b.my_settings.pinned_at;
+    if (pa && !pb) return -1;
+    if (!pa && pb) return 1;
+    if (pa && pb) return pb.localeCompare(pa);
+    return b.updated_at.localeCompare(a.updated_at);
+  });
+}
+
+/** 알림을 끌 수 있는 기간 선택지(시간). `null` = 무기한 */
+export const MUTE_DURATIONS: (number | null)[] = [1, 8, 24 * 7, null];

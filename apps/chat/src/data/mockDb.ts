@@ -12,6 +12,7 @@ import type {
   BlockedUser,
   Conversation,
   ConversationCard,
+  ConversationSettingsPatch,
   ConversationDetail,
   CreatedConversation,
   Friend,
@@ -619,6 +620,15 @@ export const mockRoom = {
     c.title = title.trim();
   },
 
+  /** 대화별 알림·고정·숨김 (2-6) — 보낸 필드만 바꾼다. */
+  async updateSettings(id: number, patch: ConversationSettingsPatch): Promise<MyConversationSettings> {
+    await delay(160);
+    const c = conversations.find((x) => x.id === id);
+    if (!c) throw new Error('not_found');
+    c.settings = { ...c.settings, ...patch };
+    return c.settings;
+  },
+
   /**
    * 메시지 검색 (2-7) — **내가 참여한 대화만** 훑는다.
    * 열람 범위(`history_visibility`)도 서버가 함께 적용한다 — 검색이 그 정책의 뒷문이 되면 안 된다.
@@ -650,3 +660,5 @@ export const mockRoom = {
       });
   },
 };
+
+

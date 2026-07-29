@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { chatClient } from '../data/chatClient';
 import { useInvalidate } from './invalidate';
-import type { ConversationCard, Message } from '../api/types';
+import type { ConversationCard, ConversationSettingsPatch, Message } from '../api/types';
 
 export const keys = {
   conversations: ['conversations'] as const,
@@ -216,5 +216,28 @@ export function useMessageSearch(q: string, conversationId: number | null) {
     queryKey: ['messageSearch', q, conversationId] as const,
     queryFn: () => chatClient.searchMessages(q, conversationId),
     enabled: q.trim().length > 0,
+  });
+}
+
+/**
+ * 대화별 알림·고정·숨김 (2-6).
+ *
+ * 결과를 **이미 아는** 변경이라 캐시를 먼저 고친다(D-188 과 같은 이유) — 고정/숨김은
+ * 목록의 순서와 구성을 바꾸므로, 재조회를 기다리면 눌렀는데 아무 일도 안 일어난 것처럼 보인다.
+ */
+export function useConversationSettings() {
+  const qc = useQueryClient();
+  const invalidate = useInvalidate();
+  return useMutation({
+    // **대상 id 를 인자로 받는다.** 훅 호출 시점에 묶으면, 시트를 닫으면서 호출하는 순간
+    // 대상이 이미 null 이 되어 있을 수 있다 — 그러면 없는 대화를 고치려다 조용히 실패한다.
+    mutationFn: ({ id, patch }: { id: number; patch: ConversationSettingsPatch }) =>
+      chatClient.updateSettings(id, patch),
+    onSuccess: (settings, { id }) => {
+      qc.setQueryData<ConversationCard[]>(keys.conversations, (prev) =>
+        (prev ?? []).map((c) => (c.id === id ? { ...c, my_settings: settings } : c)),
+      );
+      invalidate(keys.conversations, keys.conversation(id));
+    },
   });
 }
