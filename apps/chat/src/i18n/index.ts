@@ -124,7 +124,7 @@ const ko = {
   'search.empty': '검색 결과가 없습니다',
   'search.hint': '주고받은 메시지에서 찾습니다.',
 
-  'info.rename': '대화 이름',
+  'info.rename': '이름 변경',
   'info.rename_placeholder': '대화 이름',
   'info.save': '저장',
 
@@ -279,7 +279,7 @@ const en: Catalog = {
   'search.empty': 'No results',
   'search.hint': 'Searches messages you have exchanged.',
 
-  'info.rename': 'Conversation name',
+  'info.rename': 'Rename',
   'info.rename_placeholder': 'Conversation name',
   'info.save': 'Save',
 
@@ -430,7 +430,7 @@ const ja: Catalog = {
   'search.empty': '結果がありません',
   'search.hint': 'やり取りしたメッセージから検索します。',
 
-  'info.rename': '会話の名前',
+  'info.rename': '名前を変更',
   'info.rename_placeholder': '会話の名前',
   'info.save': '保存',
 

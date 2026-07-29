@@ -7,6 +7,7 @@
  */
 import { useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -63,8 +64,23 @@ export default function ConversationInfoScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom }}
         ListHeaderComponent={
           <View className="gap-2 px-4 py-4">
-            <Title>{title}</Title>
-            {/* 제목 변경은 방장만 (2-3). 1:1 은 제목 자체가 없다(상대 이름으로 그린다). */}
+            {/* 제목 변경은 방장만 (2-3). 1:1 은 제목 자체가 없다(상대 이름으로 그린다).
+                **제목 자체를 누를 수 있게** 한다 — 바꾸고 싶은 것을 누르는 것이 가장 짧은 길이다.
+                옆의 연필은 "여기 누를 수 있다"를 보이게 하는 표식이고, 아래 "이름 변경"은
+                그 표식을 못 본 사람을 위한 두 번째 길이다(하나만 두면 한쪽은 못 찾는다). */}
+            {canManage && newTitle === null ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('info.rename')}
+                className="flex-row items-center gap-2"
+                onPress={() => setNewTitle(detail?.title ?? '')}
+              >
+                <Title>{title}</Title>
+                <Ionicons name="pencil" size={16} color="#2563eb" />
+              </Pressable>
+            ) : newTitle === null ? (
+              <Title>{title}</Title>
+            ) : null}
             {canManage ? (
               newTitle === null ? (
                 <Pressable accessibilityRole="button" onPress={() => setNewTitle(detail?.title ?? '')}>
