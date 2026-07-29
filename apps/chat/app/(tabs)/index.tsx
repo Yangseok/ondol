@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 import type { ConversationCard } from '../../src/api/types';
 import { Avatar, Body, Divider, EmptyState, Muted, Screen, UnreadBadge } from '../../src/ui';
 import { displayTitle, useConversations } from '../../src/hooks/chat';
+import { usePullToRefresh } from '../../src/hooks/pullToRefresh';
 import { listStamp } from '../../src/ui/time';
 import { useSessionStore } from '../../src/stores/session';
 import { useT } from '../../src/i18n';
@@ -52,7 +53,9 @@ function Row({ card, me }: { card: ConversationCard; me: number }) {
 export default function ConversationsScreen() {
   const t = useT();
   const me = useSessionStore((s) => s.user?.id ?? 0);
-  const { data, isLoading, isRefetching, refetch } = useConversations();
+  const { data, isLoading, refetch } = useConversations();
+  // 스피너는 **당겼을 때만** — 배경 재조회에 물리면 iOS 에서 사라지지 않는다 (D-189).
+  const { refreshing, onRefresh } = usePullToRefresh(refetch);
 
   if (!isLoading && data && data.length === 0) {
     return (
@@ -69,7 +72,7 @@ export default function ConversationsScreen() {
         keyExtractor={(c) => String(c.id)}
         renderItem={({ item }) => <Row card={item} me={me} />}
         ItemSeparatorComponent={Divider}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListEmptyComponent={
           isLoading ? (
             <View className="p-6">

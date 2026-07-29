@@ -16,6 +16,7 @@ import type { Friend } from '../../src/api/types';
 import { Avatar, Body, ConfirmSheet, Divider, EmptyState, Field, Muted, Screen, UnreadBadge } from '../../src/ui';
 import { useFriends, usePendingRequestCount, useRemoveFriend } from '../../src/hooks/friends';
 import { useCreateConversation } from '../../src/hooks/chat';
+import { usePullToRefresh } from '../../src/hooks/pullToRefresh';
 import { useT } from '../../src/i18n';
 
 function FriendRow({ friend, onOpenChat, onRemove }: { friend: Friend; onOpenChat: () => void; onRemove: () => void }) {
@@ -41,7 +42,9 @@ export default function FriendsScreen() {
   const [q, setQ] = useState('');
   const [removing, setRemoving] = useState<Friend | null>(null);
 
-  const { data, isLoading, isRefetching, refetch } = useFriends('accepted');
+  const { data, isLoading, refetch } = useFriends('accepted');
+  // 스피너는 **당겼을 때만** — 배경 재조회에 물리면 iOS 에서 사라지지 않는다 (D-189).
+  const { refreshing, onRefresh } = usePullToRefresh(refetch);
   const { data: pending } = usePendingRequestCount();
   const createConversation = useCreateConversation();
   const removeFriend = useRemoveFriend();
@@ -98,7 +101,7 @@ export default function FriendsScreen() {
           <FriendRow friend={item} onOpenChat={() => openChat(item)} onRemove={() => setRemoving(item)} />
         )}
         ItemSeparatorComponent={Divider}
-        refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         ListEmptyComponent={
           isLoading ? (
             <View className="p-6">
