@@ -75,8 +75,13 @@ export function useSendMessage(id: number) {
         conversation_id: id,
         sender_id: null,
         sender_name: '',
+        sender_avatar: '',
         content: content.trim(),
         created_at: new Date().toISOString(),
+        deleted_at: null,
+        deleted_by: null,
+        attachments: [],
+        client_message_id: null,
       };
       qc.setQueryData<Message[]>(keys.messages(id), [...previous, optimistic]);
       return { previous, optimisticId: optimistic.id };

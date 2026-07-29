@@ -8,16 +8,18 @@
  * 이 파일은 API 를 붙이는 시점에 **통째로 지워진다** — 화면 코드는 건드리지 않는다.
  */
 import type {
+  Conversation,
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
   Message,
+  MyConversationSettings,
   Participant,
   RemovalResult,
   UserSummary,
 } from '../api/types';
 
-export const ME: UserSummary = { id: 1, name: '나' };
+export const ME: UserSummary = { id: 1, name: '나', avatar: '' };
 
 interface MockUser extends UserSummary {
   username: string;
@@ -25,22 +27,43 @@ interface MockUser extends UserSummary {
 
 const USERS: MockUser[] = [
   ME as MockUser,
-  { id: 2, name: '김온돌', username: 'ondol' },
-  { id: 3, name: '이보리', username: 'bori' },
-  { id: 4, name: '박수민', username: 'sumin' },
-  { id: 5, name: '최지호', username: 'jiho' },
-  { id: 6, name: '정하늘', username: 'haneul' },
+  { id: 2, name: '김온돌', username: 'ondol', avatar: '' },
+  { id: 3, name: '이보리', username: 'bori', avatar: '' },
+  { id: 4, name: '박수민', username: 'sumin', avatar: '' },
+  { id: 5, name: '최지호', username: 'jiho', avatar: '' },
+  { id: 6, name: '정하늘', username: 'haneul', avatar: '' },
 ];
 
-interface MockConversation {
-  id: number;
-  kind: 'direct' | 'group';
-  title: string;
-  created_at: string;
-  updated_at: string;
+/**
+ * 서버 행 + 목업만 아는 것(읽음 커서·내 설정). `Conversation` 을 **상속**해 두면
+ * 계약에 필드가 늘 때 여기서 컴파일이 깨진다 — 그게 드리프트 방어다 (§11-0).
+ */
+interface MockConversation extends Conversation {
   participants: Participant[];
   /** user_id → 마지막으로 읽은 메시지 id */
   cursors: Record<number, number>;
+  /** 목업의 사용자는 ME 하나뿐이라 대화당 하나로 둔다 */
+  settings: MyConversationSettings;
+}
+
+/** 계약 기본값을 한 곳에서 채운다 — 시드마다 새 필드를 적지 않도록. */
+function conv(
+  seed: Pick<MockConversation, 'id' | 'kind' | 'created_at' | 'updated_at' | 'participants'> &
+    Partial<MockConversation>,
+): MockConversation {
+  return {
+    title: '',
+    avatar: '',
+    visibility: 'private',
+    slug: null,
+    read_only: false,
+    // 공개 채널만 가입 이후로 제한한다 (§11-4 2-11).
+    history_visibility: seed.kind === 'channel' ? 'since_join' : 'all',
+    retention_days: null,
+    cursors: {},
+    settings: { muted_until: null, pinned_at: null, hidden_at: null },
+    ...seed,
+  };
 }
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
@@ -48,14 +71,24 @@ const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString(
 const participant = (u: UserSummary, role: 'owner' | 'member', joinedMinutesAgo: number): Participant => ({
   user_id: u.id,
   name: u.name,
+  avatar: u.avatar,
   role,
   joined_at: minutesAgo(joinedMinutesAgo),
 });
 
 const user = (id: number): MockUser => USERS.find((u) => u.id === id) ?? (ME as MockUser);
 
+/** 방금 들어온 멤버 한 줄 */
+const joinedNow = (id: number, at: string): Participant => ({
+  user_id: id,
+  name: user(id).name,
+  avatar: user(id).avatar,
+  role: 'member',
+  joined_at: at,
+});
+
 let conversations: MockConversation[] = [
-  {
+  conv({
     id: 1,
     kind: 'group',
     title: '온돌 스터디',
@@ -68,8 +101,8 @@ let conversations: MockConversation[] = [
       participant(user(4), 'member', 900),
     ],
     cursors: { 1: 3 },
-  },
-  {
+  }),
+  conv({
     id: 2,
     kind: 'direct',
     title: '',
@@ -77,8 +110,8 @@ let conversations: MockConversation[] = [
     updated_at: minutesAgo(45),
     participants: [participant(ME, 'owner', 2000), participant(user(3), 'member', 2000)],
     cursors: { 1: 999 },
-  },
-  {
+  }),
+  conv({
     id: 3,
     kind: 'direct',
     title: '',
@@ -86,8 +119,8 @@ let conversations: MockConversation[] = [
     updated_at: minutesAgo(300),
     participants: [participant(user(5), 'owner', 800), participant(ME, 'member', 800)],
     cursors: {},
-  },
-  {
+  }),
+  conv({
     id: 4,
     kind: 'group',
     title: '주말 등산',
@@ -99,7 +132,7 @@ let conversations: MockConversation[] = [
       participant(user(6), 'member', 19000),
     ],
     cursors: { 1: 999 },
-  },
+  }),
 ];
 
 let messages: Message[] = [
@@ -132,8 +165,13 @@ function msg(
     conversation_id,
     sender_id,
     sender_name: user(sender_id).name,
+    sender_avatar: user(sender_id).avatar,
     content,
     created_at: minutesAgo(minutes),
+    deleted_at: null,
+    deleted_by: null,
+    attachments: [],
+    client_message_id: null,
   };
 }
 
@@ -152,16 +190,13 @@ function lastMessageOf(id: number): Message | null {
 }
 
 function toCard(c: MockConversation, me: number): ConversationCard {
+  const { cursors: _cursors, settings, ...row } = c;
   return {
-    id: c.id,
-    kind: c.kind,
-    title: c.title,
-    created_at: c.created_at,
-    updated_at: c.updated_at,
-    participants: c.participants,
+    ...row,
     last_message: lastMessageOf(c.id),
     unread: unreadOf(c, me),
     my_role: c.participants.find((p) => p.user_id === me)?.role ?? 'member',
+    my_settings: settings,
   };
 }
 
@@ -180,15 +215,13 @@ export const mockDb = {
     await delay(120);
     const c = conversations.find((x) => x.id === id);
     if (!c) throw new Error('not_found');
+    const { cursors: _cursors, settings, ...row } = c;
     return {
-      id: c.id,
-      kind: c.kind,
-      title: c.title,
-      created_at: c.created_at,
-      updated_at: c.updated_at,
-      participants: c.participants,
+      ...row,
       my_role: c.participants.find((p) => p.user_id === me)?.role ?? 'member',
       unread: unreadOf(c, me),
+      my_settings: settings,
+      my_joined_at: c.participants.find((p) => p.user_id === me)?.joined_at ?? c.created_at,
     };
   },
 
@@ -210,8 +243,13 @@ export const mockDb = {
       conversation_id: id,
       sender_id: me,
       sender_name: user(me).name,
+      sender_avatar: user(me).avatar,
       content: trimmed,
       created_at: new Date().toISOString(),
+      deleted_at: null,
+      deleted_by: null,
+      attachments: [],
+      client_message_id: null,
     };
     messages = [...messages, m];
     const c = conversations.find((x) => x.id === id);
@@ -242,7 +280,7 @@ export const mockDb = {
     if (!needle) return [];
     return USERS.filter(
       (u) => u.id !== me && (u.name.toLowerCase().includes(needle) || u.username?.toLowerCase().includes(needle)),
-    ).map(({ id, name }) => ({ id, name }));
+    ).map(({ id, name, avatar }) => ({ id, name, avatar }));
   },
 
   async createConversation(
@@ -272,18 +310,17 @@ export const mockDb = {
     }
 
     const now = new Date().toISOString();
-    const created: MockConversation = {
+    const created = conv({
       id: ++nextConversationId,
       kind,
       title: kind === 'group' ? title.trim() : '',
       created_at: now,
       updated_at: now,
       participants: [
-        { user_id: me, name: user(me).name, role: 'owner', joined_at: now },
-        ...peers.map((id) => ({ user_id: id, name: user(id).name, role: 'member' as const, joined_at: now })),
+        { user_id: me, name: user(me).name, avatar: user(me).avatar, role: 'owner', joined_at: now },
+        ...peers.map((id) => joinedNow(id, now)),
       ],
-      cursors: {},
-    };
+    });
     conversations = [created, ...conversations];
     const detail = await this.conversation(created.id, me);
     return { ...detail, created: true };
@@ -295,10 +332,7 @@ export const mockDb = {
     if (!c) throw new Error('not_found');
     const now = new Date().toISOString();
     const added = userIds.filter((uid) => !c.participants.some((p) => p.user_id === uid));
-    c.participants = [
-      ...c.participants,
-      ...added.map((uid) => ({ user_id: uid, name: user(uid).name, role: 'member' as const, joined_at: now })),
-    ];
+    c.participants = [...c.participants, ...added.map((uid) => joinedNow(uid, now))];
     return added;
   },
 

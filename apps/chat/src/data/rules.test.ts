@@ -1,0 +1,268 @@
+/**
+ * 규칙 거울의 단위 테스트 (§11-0 드리프트 방어 3 · D-183).
+ *
+ * 여기서 고정하는 것은 **판정**이지 구현이 아니다. M8 에서 서버 `domain/chat.rs` 를 TDD 로 쓸 때
+ * 같은 표를 그대로 옮겨 쓸 수 있도록, 각 케이스에 규칙의 **이유**를 적어 둔다 —
+ * 두 구현이 갈라지면 어느 쪽이 틀렸는지 이 문장이 답한다.
+ */
+import { describe, expect, it } from 'vitest';
+
+import type { Friend, Message, UserSummary } from '../api/types';
+import {
+  FRIEND_REREQUEST_DAYS,
+  MAX_FRIENDS,
+  MAX_MESSAGE_LENGTH,
+  canAcceptInvite,
+  canAdmitParticipant,
+  canDeleteMessage,
+  canOpenDirect,
+  canReportMessage,
+  canSendIn,
+  effectiveRetentionDays,
+  friendRequestOutcome,
+  inviteUsable,
+  isHiddenByBlock,
+  isSendable,
+  isWithinHistory,
+  rejectionCooledDown,
+} from './rules';
+
+const NOW = new Date('2026-07-29T12:00:00Z');
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOString();
+
+const peer: UserSummary = { id: 2, name: '김온돌', avatar: '' };
+
+const relation = (over: Partial<Friend> = {}): Friend => ({
+  user: peer,
+  status: 'pending',
+  outgoing: true,
+  created_at: daysAgo(1),
+  responded_at: null,
+  ...over,
+});
+
+const message = (over: Partial<Message> = {}): Message => ({
+  id: 10,
+  conversation_id: 1,
+  sender_id: 2,
+  sender_name: '김온돌',
+  sender_avatar: '',
+  content: '안녕',
+  created_at: daysAgo(1),
+  deleted_at: null,
+  deleted_by: null,
+  attachments: [],
+  client_message_id: null,
+  ...over,
+});
+
+const friendCtx = (over: Partial<Parameters<typeof friendRequestOutcome>[0]> = {}) => ({
+  meId: 1,
+  targetId: 2,
+  existing: null,
+  blocked: false,
+  myFriendCount: 0,
+  now: NOW,
+  ...over,
+});
+
+describe('친구 요청 (§11-2)', () => {
+  it('자기 자신에게는 요청할 수 없다', () => {
+    expect(friendRequestOutcome(friendCtx({ targetId: 1 }))).toBe('self');
+  });
+
+  it('처음 보내는 요청은 pending 으로 남는다', () => {
+    expect(friendRequestOutcome(friendCtx())).toBe('requested');
+  });
+
+  it('교차 요청은 즉시 성립한다 — 아니면 둘 다 상대의 수락을 기다린다', () => {
+    const incoming = relation({ status: 'pending', outgoing: false });
+    expect(friendRequestOutcome(friendCtx({ existing: incoming }))).toBe('accepted');
+  });
+
+  it('내가 이미 보낸 요청을 또 보내도 상태가 바뀌지 않는다 (멱등)', () => {
+    const outgoing = relation({ status: 'pending', outgoing: true });
+    expect(friendRequestOutcome(friendCtx({ existing: outgoing }))).toBe('requested');
+  });
+
+  it('이미 친구면 성공하되 아무것도 바꾸지 않는다', () => {
+    expect(friendRequestOutcome(friendCtx({ existing: relation({ status: 'accepted' }) }))).toBe(
+      'already_friends',
+    );
+  });
+
+  it('차단이 친구보다 세다 — 차단 관계면 요청 자체가 거부된다', () => {
+    expect(friendRequestOutcome(friendCtx({ blocked: true }))).toBe('blocked');
+  });
+
+  it('차단 판정이 상한 판정보다 먼저다 — "친구가 꽉 찼다"가 차단 사실을 흘리면 안 된다', () => {
+    const outcome = friendRequestOutcome(friendCtx({ blocked: true, myFriendCount: MAX_FRIENDS }));
+    expect(outcome).toBe('blocked');
+  });
+
+  it('거절당한 직후에는 다시 요청할 수 없다 — 지우면 거절이 무의미해진다', () => {
+    const rejected = relation({ status: 'rejected', outgoing: true, responded_at: daysAgo(1) });
+    expect(friendRequestOutcome(friendCtx({ existing: rejected }))).toBe('rejected_recently');
+  });
+
+  it(`거절 후 ${FRIEND_REREQUEST_DAYS}일이 지나면 다시 요청할 수 있다`, () => {
+    const rejected = relation({
+      status: 'rejected',
+      outgoing: true,
+      responded_at: daysAgo(FRIEND_REREQUEST_DAYS),
+    });
+    expect(friendRequestOutcome(friendCtx({ existing: rejected }))).toBe('requested');
+  });
+
+  it('거절한 쪽이 먼저 요청하면 유예 없이 즉시 성립한다 — 마음이 바뀐 경우다', () => {
+    const iRejected = relation({ status: 'rejected', outgoing: false, responded_at: daysAgo(0) });
+    expect(friendRequestOutcome(friendCtx({ existing: iRejected }))).toBe('requested');
+  });
+
+  it('친구 수 상한에 닿으면 더 받지 않는다', () => {
+    expect(friendRequestOutcome(friendCtx({ myFriendCount: MAX_FRIENDS }))).toBe('limit_reached');
+  });
+
+  it('응답 시각이 없는 거절 행은 유예를 걸지 않는다 (데이터 결손에 잠기지 않는다)', () => {
+    expect(rejectionCooledDown(relation({ status: 'rejected', responded_at: null }), NOW)).toBe(true);
+  });
+});
+
+describe('차단 (§11-3)', () => {
+  it('차단 상대의 메시지는 접힌다 — 지우지 않는다(대화 맥락에 구멍이 생긴다)', () => {
+    expect(isHiddenByBlock(message({ sender_id: 2 }), [2])).toBe(true);
+    expect(isHiddenByBlock(message({ sender_id: 3 }), [2])).toBe(false);
+  });
+
+  it('탈퇴 회원의 메시지(sender_id=null)는 차단 판정 대상이 아니다', () => {
+    expect(isHiddenByBlock(message({ sender_id: null }), [2])).toBe(false);
+  });
+
+  it('차단 상대와는 direct 대화를 열 수 없다', () => {
+    expect(canOpenDirect(2, [2])).toBe(false);
+    expect(canOpenDirect(3, [2])).toBe(true);
+  });
+});
+
+describe('메시지 (§11-4)', () => {
+  it('본문도 첨부도 없으면 보낼 수 없다', () => {
+    expect(isSendable('   ', 0)).toBe(false);
+  });
+
+  it('첨부만 있어도 보낼 수 있다 — 본문 CHECK 이 0자를 허용하도록 완화된다', () => {
+    expect(isSendable('', 1)).toBe(true);
+  });
+
+  it('본문 상한을 넘으면 보낼 수 없다', () => {
+    expect(isSendable('가'.repeat(MAX_MESSAGE_LENGTH), 0)).toBe(true);
+    expect(isSendable('가'.repeat(MAX_MESSAGE_LENGTH + 1), 0)).toBe(false);
+  });
+
+  it('공지형 채널에서는 방장만 쓴다', () => {
+    expect(canSendIn({ read_only: true }, 'member')).toBe(false);
+    expect(canSendIn({ read_only: true }, 'owner')).toBe(true);
+    expect(canSendIn({ read_only: false }, 'member')).toBe(true);
+  });
+
+  it('메시지는 본인 또는 방장이 지운다', () => {
+    expect(canDeleteMessage(message({ sender_id: 1 }), 1, 'member')).toBe(true);
+    expect(canDeleteMessage(message({ sender_id: 2 }), 1, 'member')).toBe(false);
+    expect(canDeleteMessage(message({ sender_id: 2 }), 1, 'owner')).toBe(true);
+  });
+
+  it('이미 지워진 메시지는 다시 지우지 않는다', () => {
+    expect(canDeleteMessage(message({ sender_id: 1, deleted_at: daysAgo(0) }), 1, 'owner')).toBe(false);
+  });
+
+  it('삭제된 메시지도 신고할 수 있다 — 지우고 도망가는 것을 막는 것이 스냅샷의 목적이다', () => {
+    expect(canReportMessage(message({ sender_id: 2, deleted_at: daysAgo(0) }), 1)).toBe(true);
+  });
+
+  it('내 메시지는 신고 대상이 아니다', () => {
+    expect(canReportMessage(message({ sender_id: 1 }), 1)).toBe(false);
+  });
+});
+
+describe('열람 범위 (§11-4 2-11)', () => {
+  it("'all' 이면 가입 전 메시지도 보인다 — 사적 그룹의 자연스러운 기본값", () => {
+    expect(isWithinHistory({ created_at: daysAgo(10) }, 'all', daysAgo(1))).toBe(true);
+  });
+
+  it("'since_join' 이면 내가 들어오기 전 메시지는 보이지 않는다", () => {
+    expect(isWithinHistory({ created_at: daysAgo(10) }, 'since_join', daysAgo(1))).toBe(false);
+  });
+
+  it('들어온 바로 그 순간의 메시지는 보인다 (경계 포함)', () => {
+    const at = daysAgo(1);
+    expect(isWithinHistory({ created_at: at }, 'since_join', at)).toBe(true);
+  });
+});
+
+describe('보존 기간 (§11-6)', () => {
+  it('둘 다 꺼져 있으면 무제한 — 뼈대 기본은 아무것도 지우지 않는다', () => {
+    expect(effectiveRetentionDays(0, null)).toBe(0);
+  });
+
+  it('전역만 켜져 있으면 전역을 따른다', () => {
+    expect(effectiveRetentionDays(90, null)).toBe(90);
+  });
+
+  it('대화별이 더 짧으면 대화별을 쓴다', () => {
+    expect(effectiveRetentionDays(90, 30)).toBe(30);
+  });
+
+  it('대화별이 더 길어도 전역을 넘지 못한다 — 방장이 운영자의 상한을 뚫으면 정책이 아니다', () => {
+    expect(effectiveRetentionDays(30, 365)).toBe(30);
+  });
+
+  it('전역이 꺼져 있으면 대화별 설정만으로도 켜진다', () => {
+    expect(effectiveRetentionDays(0, 30)).toBe(30);
+  });
+});
+
+describe('초대 링크 (§11-5)', () => {
+  const invite = (over: Partial<Parameters<typeof inviteUsable>[0]> = {}) => ({
+    expires_at: daysAgo(-7),
+    max_uses: null,
+    used_count: 0,
+    revoked_at: null,
+    ...over,
+  });
+
+  it('유효한 링크는 쓸 수 있다', () => {
+    expect(inviteUsable(invite(), NOW)).toBe(true);
+  });
+
+  it('만료된 링크는 못 쓴다 — 만료는 선택이 아니라 필수다', () => {
+    expect(inviteUsable(invite({ expires_at: daysAgo(1) }), NOW)).toBe(false);
+  });
+
+  it('폐기된 링크는 못 쓴다', () => {
+    expect(inviteUsable(invite({ revoked_at: daysAgo(0) }), NOW)).toBe(false);
+  });
+
+  it('사용 횟수 상한에 닿으면 못 쓴다', () => {
+    expect(inviteUsable(invite({ max_uses: 3, used_count: 3 }), NOW)).toBe(false);
+    expect(inviteUsable(invite({ max_uses: 3, used_count: 2 }), NOW)).toBe(true);
+  });
+
+  it('차단당한 사람은 링크로도 못 들어온다 — 차단이 링크보다 세다', () => {
+    expect(canAcceptInvite(invite(), NOW, true)).toBe(false);
+    expect(canAcceptInvite(invite(), NOW, false)).toBe(true);
+  });
+});
+
+describe('참여자 상한', () => {
+  it('그룹은 100명에서 멈춘다', () => {
+    expect(canAdmitParticipant('group', 99)).toBe(true);
+    expect(canAdmitParticipant('group', 100)).toBe(false);
+  });
+
+  it('공개 채널에는 상한을 적용하지 않는다 — 대신 참여 레이트리밋으로 막는다', () => {
+    expect(canAdmitParticipant('channel', 100_000)).toBe(true);
+  });
+
+  it('1:1 대화는 참여자를 바꿀 수 없다', () => {
+    expect(canAdmitParticipant('direct', 1)).toBe(false);
+  });
+});

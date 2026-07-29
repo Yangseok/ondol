@@ -1,0 +1,295 @@
+/**
+ * 서버 도메인 규칙의 **거울** (§11-0 드리프트 방어 3 · D-171).
+ *
+ * 목업이 화면에 답을 주는 동안, 그 답은 서버가 줄 답과 같아야 한다. 다르면 화면은 조용히
+ * "서버에 없는 동작"에 기대게 되고, 연결하는 날 붙이는 게 아니라 다시 쓰게 된다.
+ * 그래서 판정을 목업 안에 흩어 두지 않고 **여기 한 곳에 순수 함수로** 모은다 —
+ * 목업도 이걸 부르고, 화면도 이걸 부른다(버튼 비활성 여부 같은 선판정).
+ *
+ * ## 서버와의 대조 규약
+ *
+ * 각 함수에 `@server` 로 짝을 적는다(M8 의 `crates/ondol-core/src/domain/chat.rs`).
+ * 이름을 snake_case 로 맞추지 않고 camelCase + 주석으로 두는 이유는 TS 관용을 지키기 위해서다 —
+ * 대조는 `@server` 를 grep 하면 그대로 끝난다. **M8 은 이 파일을 먼저 읽고 구현한다.**
+ *
+ * ## 이 파일에 없는 것
+ *
+ * 서버만 알 수 있는 것(레이트리밋 실제 카운터, 캡차 판정, 토큰 발급)은 여기 없다.
+ * 상한값처럼 **화면이 미리 알아야 하는 숫자**만 상수로 둔다.
+ */
+import type {
+  Conversation,
+  Friend,
+  HistoryVisibility,
+  Message,
+  ReportReason,
+  Role,
+} from '../api/types';
+
+// ── 상수 (서버와 같은 값이어야 한다) ──────────────────────────────────────────
+
+/** 메시지 본문 상한 (§11-4 2-1 — CHECK length BETWEEN 0 AND 4000) */
+export const MAX_MESSAGE_LENGTH = 4000;
+
+/** 친구 수 상한 (§11-2) — 무제한이면 목록 화면과 스팸 방어가 동시에 무너진다 */
+export const MAX_FRIENDS = 2000;
+
+/** 그룹 참여자 상한 (D-169). **공개 채널에는 적용하지 않는다** (§11-5) */
+export const MAX_GROUP_PARTICIPANTS = 100;
+
+/** 거절당한 뒤 다시 요청하기까지 (§11-2) */
+export const FRIEND_REREQUEST_DAYS = 7;
+
+/** 초대 링크 기본 유효기간 (§11-5) — 만료는 선택이 아니라 필수다 */
+export const INVITE_DEFAULT_TTL_DAYS = 7;
+
+/** 신고 사유 — 서버 CHECK 제약과 같은 집합·같은 순서(화면 정렬이 서버와 어긋나지 않게) */
+export const REPORT_REASONS: ReportReason[] = ['spam', 'abuse', 'sexual', 'illegal', 'other'];
+
+/** 신고 스냅샷에 담기는 앞뒤 메시지 수 (§11-3) — 화면의 "이 대화가 함께 전달됩니다" 안내에 쓴다 */
+export const REPORT_SNAPSHOT_CONTEXT = 5;
+
+/**
+ * 전송 레이트리밋 창 (§11-4 2-4). 화면은 이 값으로 **미리** 막아 서버 429 를 덜 만든다 —
+ * 그래도 서버가 최종 판정이다(클라 상한은 UX, 서버 상한은 방어).
+ */
+export const RATE_LIMITS = {
+  /** 10초에 20건 */
+  messagesPerBurst: { limit: 20, windowSeconds: 10 },
+  /** 1분에 60건 */
+  messagesPerMinute: { limit: 60, windowSeconds: 60 },
+} as const;
+
+// ── 친구 (§11-2) ──────────────────────────────────────────────────────────────
+
+/**
+ * 친구 요청을 보냈을 때 무슨 일이 일어나는가.
+ *
+ * `already_friends` 와 `accepted` 를 나누는 이유: 둘 다 성공이지만 화면 문구가 다르다
+ * (교차 요청으로 **방금** 친구가 된 것과, 원래 친구였던 것).
+ *
+ * @server domain::chat::friend_request_outcome
+ */
+export type FriendRequestOutcome =
+  | 'requested'
+  /** 상대가 이미 나에게 요청해 둔 상태 → 새 행을 만들지 않고 그 행이 성립한다 */
+  | 'accepted'
+  | 'already_friends'
+  | 'self'
+  | 'blocked'
+  | 'limit_reached'
+  /** 거절당한 뒤 유예 기간이 안 지났다 */
+  | 'rejected_recently';
+
+export interface FriendRequestContext {
+  meId: number;
+  targetId: number;
+  /** 나와 상대 사이에 이미 있는 관계(없으면 null) */
+  existing: Friend | null;
+  /** 어느 방향이든 차단이 있으면 true — 차단은 친구보다 세다 */
+  blocked: boolean;
+  myFriendCount: number;
+  now: Date;
+}
+
+/**
+ * @server domain::chat::friend_request_outcome
+ *
+ * 순서가 규칙이다: 자기 자신 → 차단 → 기존 관계 → 상한.
+ * 차단을 상한보다 뒤에 두면 "친구가 꽉 찼습니다"가 차단 사실을 흘린다.
+ */
+export function friendRequestOutcome(ctx: FriendRequestContext): FriendRequestOutcome {
+  if (ctx.meId === ctx.targetId) return 'self';
+  if (ctx.blocked) return 'blocked';
+
+  const existing = ctx.existing;
+  if (existing) {
+    if (existing.status === 'accepted') return 'already_friends';
+    if (existing.status === 'pending') {
+      // 교차 요청은 즉시 성립한다 — 아니면 서로 요청해 놓고 둘 다 상대의 수락을 기다린다.
+      return existing.outgoing ? 'requested' : 'accepted';
+    }
+    // 거절은 행을 남긴다(지우면 즉시 재요청이 가능해 거절이 무의미해진다).
+    // 단 **거절한 쪽이 먼저 요청하면 즉시 성립**한다 — 마음이 바뀐 경우다.
+    if (existing.status === 'rejected') {
+      if (!existing.outgoing) return 'requested'; // 내가 거절했던 상대에게 내가 요청
+      if (!rejectionCooledDown(existing, ctx.now)) return 'rejected_recently';
+    }
+  }
+
+  if (ctx.myFriendCount >= MAX_FRIENDS) return 'limit_reached';
+  return 'requested';
+}
+
+/** @server domain::chat::rejection_cooled_down */
+export function rejectionCooledDown(rel: Friend, now: Date): boolean {
+  if (!rel.responded_at) return true;
+  const elapsedDays = (now.getTime() - new Date(rel.responded_at).getTime()) / 86_400_000;
+  return elapsedDays >= FRIEND_REREQUEST_DAYS;
+}
+
+// ── 차단 (§11-3) ──────────────────────────────────────────────────────────────
+
+/**
+ * 차단 상대의 메시지는 **지우지 않고 접는다** — 그룹에서는 "차단한 사용자의 메시지"로 접히고
+ * 펼칠 수 있다. 지워 버리면 대화 맥락에 구멍이 생겨 남은 사람들의 대화가 읽히지 않는다.
+ *
+ * @server domain::chat::is_hidden_by_block
+ */
+export function isHiddenByBlock(message: Message, blockedIds: readonly number[]): boolean {
+  return message.sender_id != null && blockedIds.includes(message.sender_id);
+}
+
+/**
+ * 차단 상대와 direct 대화를 열 수 있는가 (409 blocked).
+ *
+ * **이미 같은 그룹에 있는 것은 막지 않는다** — 그룹 소속은 방장의 몫이고, 나는 메시지만 안 보면 된다.
+ *
+ * @server domain::chat::can_open_direct
+ */
+export function canOpenDirect(targetId: number, blockedIds: readonly number[]): boolean {
+  return !blockedIds.includes(targetId);
+}
+
+// ── 메시지 (§11-4) ────────────────────────────────────────────────────────────
+
+/**
+ * 보낼 수 있는 메시지인가 (2-1).
+ * 본문 CHECK 이 0 자를 허용하도록 완화되므로, "본문·첨부 둘 다 빈 메시지 금지"는 **도메인 규칙**이다.
+ *
+ * @server domain::chat::is_sendable
+ */
+export function isSendable(content: string, attachmentCount: number): boolean {
+  const trimmed = content.trim();
+  if (trimmed.length > MAX_MESSAGE_LENGTH) return false;
+  return trimmed.length > 0 || attachmentCount > 0;
+}
+
+/**
+ * 이 대화에 쓸 수 있는가 (§11-5 read_only → 403 read_only_conversation).
+ *
+ * @server domain::chat::can_send_in
+ */
+export function canSendIn(conversation: Pick<Conversation, 'read_only'>, myRole: Role): boolean {
+  return !conversation.read_only || myRole === 'owner';
+}
+
+/**
+ * 메시지를 지울 수 있는가 (2-2) — 본인 또는 그룹 방장.
+ * 이미 지워진 메시지는 다시 지우지 않는다(멱등이 아니라 **무의미**하다 — 화면에서 버튼을 감춘다).
+ *
+ * @server domain::chat::can_delete_message
+ */
+export function canDeleteMessage(message: Message, meId: number, myRole: Role): boolean {
+  if (message.deleted_at) return false;
+  return message.sender_id === meId || myRole === 'owner';
+}
+
+/**
+ * 신고할 수 있는 메시지인가 (§11-3).
+ * **삭제된 메시지도 신고할 수 있다** — 신고 스냅샷은 원본과 독립이고, 지우고 도망가는 것을 막는 것이
+ * 스냅샷의 목적이다. 다만 내 메시지는 신고 대상이 아니다.
+ *
+ * @server domain::chat::can_report_message
+ */
+export function canReportMessage(message: Message, meId: number): boolean {
+  return message.sender_id != null && message.sender_id !== meId;
+}
+
+// ── 열람 범위 (§11-4 2-11) ────────────────────────────────────────────────────
+
+/**
+ * 이 메시지가 나에게 보이는가 — `since_join` 이면 내가 들어온 뒤의 것만.
+ *
+ * 판정 기준은 `chat_participants.joined_at` 이다. 공개 채널이 기본 `since_join` 인 이유:
+ * 누구나 들어올 수 있는 곳에서 가입 전 대화가 전부 열리면, 참여가 곧 열람권이 된다.
+ *
+ * @server domain::chat::is_within_history
+ */
+export function isWithinHistory(
+  message: Pick<Message, 'created_at'>,
+  historyVisibility: HistoryVisibility,
+  myJoinedAt: string,
+): boolean {
+  if (historyVisibility === 'all') return true;
+  return new Date(message.created_at).getTime() >= new Date(myJoinedAt).getTime();
+}
+
+// ── 보존 (§11-6) ──────────────────────────────────────────────────────────────
+
+/**
+ * 실제로 적용되는 보존 일수. `0`/null 은 무제한(뼈대 기본은 아무것도 지우지 않는다).
+ *
+ * **대화별 설정은 전역보다 짧게만** 유효하다 — 운영자가 정한 상한을 방장이 개별적으로 뚫으면
+ * 정책이 정책이 아니게 된다. 그래서 둘 다 켜져 있으면 작은 쪽을 쓴다.
+ *
+ * @server domain::chat::effective_retention_days
+ */
+export function effectiveRetentionDays(
+  globalDays: number,
+  conversationDays: number | null,
+): number {
+  const global = globalDays > 0 ? globalDays : null;
+  const per = conversationDays != null && conversationDays > 0 ? conversationDays : null;
+  if (global == null) return per ?? 0;
+  if (per == null) return global;
+  return Math.min(global, per);
+}
+
+/**
+ * 보존 기간이 켜진 대화는 상단에 **항상** 안내를 띄운다 —
+ * 지워지는데 알리지 않으면 사용자는 그것을 사고로 여긴다 (D-157).
+ *
+ * @server (화면 전용 — 서버 짝 없음)
+ */
+export function shouldShowRetentionNotice(globalDays: number, conversationDays: number | null): boolean {
+  return effectiveRetentionDays(globalDays, conversationDays) > 0;
+}
+
+// ── 초대 링크 (§11-5) ─────────────────────────────────────────────────────────
+
+export interface InviteState {
+  expires_at: string;
+  max_uses: number | null;
+  used_count: number;
+  revoked_at: string | null;
+}
+
+/**
+ * 이 링크를 지금 쓸 수 있는가.
+ *
+ * @server domain::chat::invite_usable
+ */
+export function inviteUsable(invite: InviteState, now: Date): boolean {
+  if (invite.revoked_at) return false;
+  if (new Date(invite.expires_at).getTime() <= now.getTime()) return false;
+  if (invite.max_uses != null && invite.used_count >= invite.max_uses) return false;
+  return true;
+}
+
+/**
+ * 링크로 대화에 들어갈 수 있는가 — **차단이 링크보다 세다** (§11-3 우선).
+ *
+ * @server domain::chat::can_accept_invite
+ */
+export function canAcceptInvite(
+  invite: InviteState,
+  now: Date,
+  blockedByOwner: boolean,
+): boolean {
+  return !blockedByOwner && inviteUsable(invite, now);
+}
+
+// ── 참여자 상한 ───────────────────────────────────────────────────────────────
+
+/**
+ * 참여자를 더 받을 수 있는가.
+ * **공개 채널은 상한을 적용하지 않는다** (§11-5) — 대신 참여 레이트리밋으로 막는다.
+ *
+ * @server domain::chat::can_admit_participant
+ */
+export function canAdmitParticipant(kind: Conversation['kind'], currentCount: number): boolean {
+  if (kind === 'channel') return true;
+  if (kind === 'direct') return false; // 1:1 은 참여자를 바꿀 수 없다
+  return currentCount < MAX_GROUP_PARTICIPANTS;
+}

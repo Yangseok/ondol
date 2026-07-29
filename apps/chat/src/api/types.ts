@@ -1,23 +1,56 @@
 /**
- * 백엔드 채팅 API 응답 계약 (D-169).
+ * 백엔드 채팅 API 응답 계약 (D-169 · Phase 2 는 D-171 §11).
  *
  * `crates/ondol-core/src/handlers/api/public/chat.rs` 의 DTO 와 **필드 이름·형태가 같아야 한다**.
  * 지금은 목업이 이 타입을 만들어 내지만, 서버를 붙이는 날 바뀌는 것은 `src/data/` 한 겹뿐이고
  * 화면은 그대로다 — 그래서 목업 단계에서도 서버 계약을 그대로 쓴다.
  *
+ * **화면은 이 파일 밖의 타입을 만들지 않는다** (§11-0 드리프트 방어 2): 목업 전용 필드가 하나라도
+ * 생기면 화면이 "서버에 없는 동작"에 기대기 시작하고, 그때는 연결이 아니라 재작성이 된다.
+ * Phase 2 DTO 는 서버가 아직 없으므로 **이 파일이 먼저 계약을 확정한다** — M8 이 여기에 맞춘다.
+ *
  * 서버 명세: `/api/openapi.json`, 사람이 읽는 문서: `/developer/docs`
  */
 
-/** 'direct' = 1:1(참여자 2명) · 'group' = 그룹(방장 + 멤버) */
-export type ConversationKind = 'direct' | 'group';
+// ── 대화 ──────────────────────────────────────────────────────────────────────
+
+/** 'direct' = 1:1(참여자 2명) · 'group' = 그룹(방장 + 멤버) · 'channel' = 공개 채널(§11-5) */
+export type ConversationKind = 'direct' | 'group' | 'channel';
 export type Role = 'owner' | 'member';
+
+/** 공개 채널만 'public' — 검색·참여가 열린다. 나머지는 초대/링크로만 들어온다. */
+export type Visibility = 'private' | 'public';
+
+/**
+ * 가입 이전 대화를 볼 수 있는가 (§11-4 2-11).
+ * 기본: direct·group = 'all', channel = 'since_join'.
+ */
+export type HistoryVisibility = 'all' | 'since_join';
 
 export interface Participant {
   user_id: number;
   name: string;
+  /** 프로필 이미지 경로. 없으면 빈 문자열 — 화면은 이름 첫 글자로 대신 그린다. */
+  avatar: string;
   role: Role;
   joined_at: string;
 }
+
+// ── 첨부 (§11-4 2-1) ──────────────────────────────────────────────────────────
+
+export interface Attachment {
+  id: number;
+  message_id: number | null;
+  path: string;
+  mime: string;
+  size: number;
+  /** 이미지가 아니면 null */
+  width: number | null;
+  height: number | null;
+  thumb_path: string | null;
+}
+
+// ── 메시지 ────────────────────────────────────────────────────────────────────
 
 export interface Message {
   id: number;
@@ -25,18 +58,50 @@ export interface Message {
   /** 탈퇴 회원의 메시지는 작성자가 비어 있다(본문은 남는다). */
   sender_id: number | null;
   sender_name: string;
+  sender_avatar: string;
   content: string;
   created_at: string;
+  /**
+   * 소프트 삭제 (§11-4 2-2) — 값이 있으면 본문 대신 "삭제된 메시지입니다"를 그린다.
+   * 서버는 삭제된 메시지의 `content` 를 비워 보낸다(삭제 후에도 본문이 흘러가지 않게).
+   */
+  deleted_at: string | null;
+  deleted_by: number | null;
+  attachments: Attachment[];
+  /** 오프라인 큐 멱등키 (§11-4 2-8) — 재시도해도 같은 메시지가 두 번 남지 않는다. */
+  client_message_id: string | null;
 }
 
 export interface Conversation {
   id: number;
   kind: ConversationKind;
-  /** 그룹명. direct 는 빈 문자열이라 상대 이름으로 대신 그린다. */
+  /** 그룹·채널명. direct 는 빈 문자열이라 상대 이름으로 대신 그린다. */
   title: string;
+  avatar: string;
   created_at: string;
   /** 마지막 메시지 시각(없으면 생성 시각) — 목록 정렬 기준 */
   updated_at: string;
+  visibility: Visibility;
+  /** 공개 채널 주소. 그 외에는 null */
+  slug: string | null;
+  /** 공지형 — 방장만 쓴다 (§11-5) */
+  read_only: boolean;
+  history_visibility: HistoryVisibility;
+  /**
+   * 이 대화의 보존 기간 (§11-6). null = 전역 설정을 따름.
+   * **표시용으로 이미 해석된 값**이 아니다 — 실제 적용 일수는 `effectiveRetentionDays()` 로 구한다.
+   */
+  retention_days: number | null;
+}
+
+/** 나에게만 해당하는 대화 설정 (§11-4 2-6) — 참여자 행에 저장되므로 사람마다 다르다. */
+export interface MyConversationSettings {
+  /** 이 시각까지 알림을 받지 않는다. null = 알림 켬 */
+  muted_until: string | null;
+  /** 목록 상단 고정 시각. null = 고정 아님 */
+  pinned_at: string | null;
+  /** 숨김 시각. 새 메시지가 오면 서버가 비운다(숨김은 나가기와 다르다) */
+  hidden_at: string | null;
 }
 
 /** GET /chat/conversations 의 한 줄 */
@@ -45,6 +110,7 @@ export interface ConversationCard extends Conversation {
   last_message: Message | null;
   unread: number;
   my_role: Role;
+  my_settings: MyConversationSettings;
 }
 
 /** GET /chat/conversations/{id} */
@@ -52,6 +118,9 @@ export interface ConversationDetail extends Conversation {
   participants: Participant[];
   my_role: Role;
   unread: number;
+  my_settings: MyConversationSettings;
+  /** 내가 이 대화에 들어온 시각 — `history_visibility='since_join'` 의 기준점 */
+  my_joined_at: string;
 }
 
 /** POST /chat/conversations — created=false 면 기존 direct 대화를 재사용한 것 */
@@ -67,6 +136,7 @@ export interface MessagePage {
 export interface UserSummary {
   id: number;
   name: string;
+  avatar: string;
 }
 
 export interface RemovalResult {
@@ -77,12 +147,171 @@ export interface RemovalResult {
   conversation_deleted: boolean;
 }
 
+// ── 친구 (§11-2) ──────────────────────────────────────────────────────────────
+
+export type FriendStatus = 'pending' | 'accepted' | 'rejected';
+
+/**
+ * 관계는 **행 하나**다(양방향 미러링 아님) — 방향은 `requester_id` 가 갖는다.
+ * 화면이 "내가 보낸 요청"과 "받은 요청"을 구분해야 하므로 방향 정보는 버릴 수 없다.
+ */
+export interface Friend {
+  user: UserSummary;
+  status: FriendStatus;
+  /** true = 내가 보낸 요청, false = 상대가 보낸 요청 */
+  outgoing: boolean;
+  created_at: string;
+  responded_at: string | null;
+}
+
+/** GET /chat/friends 의 `status` 질의값 */
+export type FriendListFilter = 'accepted' | 'incoming' | 'outgoing';
+
+// ── 신고 · 차단 (§11-3) ───────────────────────────────────────────────────────
+
+export type ReportReason = 'spam' | 'abuse' | 'sexual' | 'illegal' | 'other';
+
+export interface ReportInput {
+  reported_user_id: number | null;
+  conversation_id: number | null;
+  message_id: number | null;
+  reason: ReportReason;
+  detail: string;
+}
+
+/** POST /chat/reports 의 응답 — 접수 사실만 돌려준다(처리 결과는 알리지 않는다). */
+export interface ReportReceipt {
+  id: number;
+  created_at: string;
+}
+
+export interface BlockedUser {
+  user: UserSummary;
+  created_at: string;
+}
+
+// ── 초대 링크 · 공개 채널 (§11-5) ─────────────────────────────────────────────
+
+export interface Invite {
+  code: string;
+  url: string;
+  /** 무기한 링크는 만들지 않는다 — 유출 시 회수 수단이 폐기밖에 없다 */
+  expires_at: string;
+  /** null = 무제한 */
+  max_uses: number | null;
+  used_count: number;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+/**
+ * GET /chat/invites/{code} — **로그인 없이도 조회 가능하되 내용은 주지 않는다.**
+ * 대화명·인원수까지가 한계다(링크를 주운 사람에게 대화를 보여주면 안 된다).
+ */
+export interface InvitePreview {
+  code: string;
+  conversation_title: string;
+  conversation_kind: ConversationKind;
+  participant_count: number;
+  expires_at: string;
+  /** 만료·폐기·상한 초과를 서버가 이미 판정해 준다 */
+  usable: boolean;
+}
+
+/** GET /chat/channels — 공개 채널 디렉터리 */
+export interface ChannelCard {
+  id: number;
+  slug: string;
+  title: string;
+  avatar: string;
+  participant_count: number;
+  read_only: boolean;
+  /** 이미 참여 중이면 화면이 "열기"로 바꾼다 */
+  joined: boolean;
+}
+
+// ── 검색 (§11-4 2-7) ──────────────────────────────────────────────────────────
+
+export interface MessageSearchHit {
+  message: Message;
+  conversation_id: number;
+  conversation_title: string;
+}
+
+// ── 인증 (§11-1) ──────────────────────────────────────────────────────────────
+
+/** POST /api/v1/auth/login 성공 응답 */
+export interface AuthSession {
+  access_token: string;
+  refresh_token: string;
+  token_type: 'Bearer';
+  expires_in: number;
+  scopes: string[];
+  user: UserSummary;
+}
+
+/**
+ * 로그인 실패 코드 — **아이디 오류와 비밀번호 오류를 구분하지 않는다**(계정 존재 여부 유출).
+ * 화면은 이 코드로만 분기하고, 문구는 i18n 카탈로그에서 가져온다.
+ */
+export type AuthErrorCode =
+  | 'invalid_credentials'
+  | 'captcha_required'
+  | 'too_many_attempts'
+  | 'dormant_account'
+  | 'client_not_first_party'
+  /** 탈퇴 유예 중 — 앱은 자동 철회 대신 복구를 묻는다 (§11-4-A 선결 2) */
+  | 'withdrawal_pending';
+
+export type SocialProvider = 'apple' | 'kakao' | 'naver' | 'google';
+
+// ── 계정 삭제 (§11-4 2-12 · 11-4-A) ───────────────────────────────────────────
+
+/**
+ * 재인증 증빙 — 소셜 전용 회원은 비밀번호를 **알 수 없다**(가입 시 무작위 UUID).
+ * 그 사람에게도 삭제 수단이 있어야 한다(App Store 5.1.1(v)).
+ */
+export type ReauthProof =
+  | { kind: 'password'; password: string }
+  | { kind: 'social'; provider: SocialProvider };
+
+/** DELETE /api/v1/auth/account 의 결과 */
+export interface WithdrawalResult {
+  /** 유예 없이 즉시 삭제됐으면 null */
+  purge_at: string | null;
+}
+
+/** 유예 중 로그인 시 — 화면은 이 값을 보여주고 복구 여부를 **묻는다**(조용히 되살리지 않는다) */
+export interface WithdrawalPending {
+  purge_at: string;
+}
+
+/** 이 계정이 가진 재인증 수단 — 화면은 있는 것만 그린다 */
+export interface ReauthMethods {
+  has_password: boolean;
+  social_providers: SocialProvider[];
+}
+
+// ── 실시간 ────────────────────────────────────────────────────────────────────
+
 /** 실시간 이벤트 (`/api/v1/chat/ws`) — 서버의 `realtime::ChatEvent` 와 같은 태그 형식. */
 export type ChatEvent =
-  | { type: 'message'; conversation_id: number; id: number; sender_id: number | null; sender_name: string; content: string; created_at: string }
+  | {
+      type: 'message';
+      conversation_id: number;
+      id: number;
+      sender_id: number | null;
+      sender_name: string;
+      content: string;
+      created_at: string;
+    }
   | { type: 'read'; conversation_id: number; user_id: number; up_to_message_id: number }
   | { type: 'typing'; conversation_id: number; user_id: number }
-  | { type: 'participant'; conversation_id: number; action: 'joined' | 'left'; user_id: number };
+  | { type: 'participant'; conversation_id: number; action: 'joined' | 'left'; user_id: number }
+  /** §11-4 2-2 — 지워진 메시지를 열려 있는 화면에서도 즉시 접는다 */
+  | { type: 'message_deleted'; conversation_id: number; message_id: number }
+  /** §11-4 2-3 — 제목·아바타 변경 */
+  | { type: 'conversation_updated'; conversation_id: number; title: string; avatar: string };
 
 /** 서버 오류 봉투 — `{ "error": { "code", "message" } }` */
 export interface ApiError {
