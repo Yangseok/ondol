@@ -70,7 +70,12 @@ export function Field({ className = '', ...props }: TextInputProps & { className
   );
 }
 
-/** 이름 첫 글자 아바타 — 아직 프로필 이미지가 계약에 없다(있으면 여기만 바뀐다). */
+/**
+ * 이름 첫 글자 아바타 — 이미지가 **없을 때의 대체 표시**다.
+ *
+ * 계약(`types.ts`)에는 `avatar` 가 이미 있다. 이미지를 받는 것은 §11-4 2-9 로 남아 있고,
+ * 그때 이 컴포넌트가 `uri` 를 받아 `Image` 를 그린다 — 호출부 9곳은 그대로 둔 채.
+ */
 export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   const initial = name.trim().charAt(0) || '?';
   return (
