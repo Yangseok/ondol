@@ -6,21 +6,28 @@
  */
 import { create } from 'zustand';
 
+import type { AuthSession } from '../api/types';
 import type { Lang } from '../i18n';
-import { currentUser } from '../data/chatClient';
 
 interface SessionUser {
   id: number;
   name: string;
+  avatar: string;
 }
 
 interface SessionState {
   user: SessionUser | null;
-  /** 서버 연결 시 expo-secure-store 에 보관할 값 — 목업 단계에서는 비어 있다. */
+  /**
+   * 지금은 메모리에만 있다. **M9 에서 expo-secure-store 로 옮긴다** —
+   * 토큰을 AsyncStorage 에 두면 백업·루팅된 기기에서 평문으로 새어 나간다.
+   */
   accessToken: string | null;
+  refreshToken: string | null;
+  /** "자동 로그인" — 끄면 앱을 닫을 때 토큰을 버린다(M9 에서 저장 여부를 이 값으로 가른다) */
+  rememberMe: boolean;
   lang: Lang;
   notificationsEnabled: boolean;
-  signIn: () => void;
+  signIn: (session: AuthSession, rememberMe: boolean) => void;
   signOut: () => void;
   setLang: (lang: Lang) => void;
   setNotifications: (on: boolean) => void;
@@ -29,11 +36,18 @@ interface SessionState {
 export const useSessionStore = create<SessionState>((set) => ({
   user: null,
   accessToken: null,
+  refreshToken: null,
+  rememberMe: true,
   lang: 'ko',
   notificationsEnabled: true,
-  // 목업 로그인 — 실제로는 expo-auth-session(PKCE) 왕복 후 토큰을 SecureStore 에 넣는다.
-  signIn: () => set({ user: { id: currentUser.id, name: currentUser.name } }),
-  signOut: () => set({ user: null, accessToken: null }),
+  signIn: (session, rememberMe) =>
+    set({
+      user: session.user,
+      accessToken: session.access_token,
+      refreshToken: session.refresh_token,
+      rememberMe,
+    }),
+  signOut: () => set({ user: null, accessToken: null, refreshToken: null }),
   setLang: (lang) => set({ lang }),
   setNotifications: (notificationsEnabled) => set({ notificationsEnabled }),
 }));

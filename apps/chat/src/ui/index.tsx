@@ -105,3 +105,84 @@ export function EmptyState({ title, body }: { title: string; body?: string }) {
     </View>
   );
 }
+
+/**
+ * 오류 배너 — 폼 위에 붙는 한 줄. 문구는 화면이 i18n 에서 가져와 넘긴다.
+ *
+ * 필드 옆이 아니라 폼 **위**에 두는 이유: 로그인 실패는 "어느 칸이 틀렸는지" 알려주지 않는다
+ * (아이디 오류와 비밀번호 오류를 구분하지 않는 것이 §11-1 의 규칙이다).
+ */
+export function ErrorBanner({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <View
+      accessibilityRole="alert"
+      className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-900 dark:bg-red-950"
+    >
+      <Text className="text-sm text-red-700 dark:text-red-300">{message}</Text>
+    </View>
+  );
+}
+
+/** 좌우 선 사이에 글자를 두는 구분선 — "또는" 처럼 짧은 말에 쓴다. */
+export function LabeledDivider({ label }: { label: string }) {
+  return (
+    <View className="my-1 flex-row items-center gap-3">
+      <View className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+      <Text className="text-xs text-neutral-400">{label}</Text>
+      <View className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+    </View>
+  );
+}
+
+/**
+ * 소셜 로그인 버튼 — 제공자마다 **브랜드 색이 규정**이라 `Button` 의 변형으로 두지 않았다.
+ *
+ * Apple 만은 여기 없다: 자체 디자인 가이드(모양·문구·색)를 따라야 하고 임의 스타일은
+ * 리젝 사유라, 실연동 시점(M9)에 `expo-apple-authentication` 의 **네이티브 버튼**을 쓴다.
+ * M7 에서는 그 자리를 같은 크기의 검은 버튼으로 잡아 둔다 (§11-1).
+ */
+export function SocialButton({
+  label,
+  brand,
+  onPress,
+  disabled,
+}: {
+  label: string;
+  brand: 'apple' | 'kakao' | 'naver' | 'google';
+  onPress?: () => void;
+  disabled?: boolean;
+}) {
+  const tone = {
+    apple: 'bg-black',
+    kakao: 'bg-[#FEE500]',
+    naver: 'bg-[#03C75A]',
+    google: 'border border-neutral-300 bg-white dark:border-neutral-700 dark:bg-neutral-900',
+  }[brand];
+  const text = {
+    apple: 'text-white',
+    kakao: 'text-[#191600]',
+    naver: 'text-white',
+    google: 'text-neutral-800 dark:text-neutral-100',
+  }[brand];
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      className={`rounded-xl px-4 py-3 active:opacity-80 ${tone} ${disabled ? 'opacity-40' : ''}`}
+    >
+      <Text className={`text-center text-base font-semibold ${text}`}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** 글자만 있는 링크 — 웹으로 보내는 자리(회원가입·비밀번호 찾기)에 쓴다. */
+export function LinkText({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8}>
+      <Text className="text-sm font-medium text-brand">{label}</Text>
+    </Pressable>
+  );
+}

@@ -398,8 +398,27 @@ ALTER TABLE api_clients ADD COLUMN first_party BOOLEAN NOT NULL DEFAULT FALSE;
 #### API
 | 메서드/경로 | 설명 |
 |---|---|
-| `POST /api/v1/auth/login` | `{ client_id, login_id, password, captcha_token? }` → 토큰 |
+| `POST /api/v1/auth/login` | `{ client_id, login_id, password, captcha? }` → 토큰 |
 | (갱신) `POST /api/oauth/token` | `grant_type=refresh_token` **기존 것 재사용** — 새 경로를 만들지 않는다 |
+
+> **캡차 계약 보완 (2026-07-29, M7 구현 중 발견 · D-184)**: 처음에는 `captcha_token?` 하나만 적었는데,
+> 그것만으로는 **앱이 무엇을 보고 답하는지**를 줄 수 없다 — 화면에 입력칸만 생긴다.
+> 웹은 문제와 정답을 세션에 두지만(`security::captcha::CAPTCHA_KEY`) **앱에는 세션이 없다**.
+> → `403 captcha_required` 응답에 **챌린지를 함께 싣고**, 재시도는 그 `id` 와 답을 보낸다:
+>
+> ```jsonc
+> // 403 captcha_required 응답 본문
+> { "error": { "code": "captcha_required", "message": "..." },
+>   "challenge": { "id": "...", "kind": "arithmetic|image|turnstile",
+>                  "question": "3 + 4", "image_url": null, "site_key": null } }
+> // 재시도 요청
+> { "client_id": "...", "login_id": "...", "password": "...",
+>   "captcha": { "id": "...", "answer": "7" } }
+> ```
+>
+> `kind` 3종은 기존 프로바이더 선택제(D-091)와 같고, `CaptchaChallenge` 는 서버 `CaptchaView` 의
+> 거울이다(`apps/chat/src/api/types.ts`). 챌린지는 **1회용**이며 틀리면 새 문제를 발급한다 —
+> 같은 문제를 다시 주면 사용자가 답을 고쳤는지 화면이 알 수 없다.
 
 - 성공 `200`: `{ access_token, refresh_token, token_type:"Bearer", expires_in, scopes, user:{id,name,avatar} }`
   발급 토큰은 `api_tokens.user_id` 가 채워진 **사용자 위임 토큰**(채팅이 요구하는 그것, D-169)이고
@@ -474,11 +493,19 @@ Apple 은 셋 다 어긋난다:
 Apple **Server-to-Server Notifications**(계정 삭제·연결 해제 통지) 수신 엔드포인트 — 사용자가 Apple 쪽에서
 연결을 끊었는데 우리 DB 에 identity 가 남아 있는 상태를 정리한다.
 
-#### 앱 화면
+#### 앱 화면 — **구현 완료** (M7 묶음 1)
 `(auth)/login.tsx` 를 폼으로 교체 — react-hook-form + zod, 아이디/비밀번호, 오류 문구 i18n,
 자동 로그인 토글, 하단에 회원가입·비밀번호 찾기 링크(웹으로 이동).
 소셜 버튼은 **Apple(iOS 최상단) · 카카오 · 네이버 · 구글** — Apple 은 자체 디자인 가이드(버튼 모양·문구·
 색상 규정)를 따라야 하므로 `expo-apple-authentication` 이 제공하는 네이티브 버튼을 쓴다(임의 스타일 리젝 사유).
+
+구현하며 정해진 것 (D-184):
+- **오류는 필드 옆이 아니라 폼 위 배너**로 — 아이디/비밀번호를 구분하지 않는다는 규칙이 배치로도 지켜져야 한다
+- **캡차는 요구받은 뒤에만** 나타나고(정상 사용자에게 미리 비용을 물리지 않는다), **문제와 함께** 그린다
+- `withdrawal_pending` 은 배너가 아니라 **전용 화면**(영구 삭제 예정일 + 복구/유지 선택)
+- 오류 코드 → 문구 키 매핑은 앱의 `Record<AuthErrorCode, MessageKey>` — 코드가 늘면 **컴파일이 깨진다**
+- 웹 링크 도메인·클라이언트 id 는 `.env`(`EXPO_PUBLIC_*`) — 소스에 박지 않는다
+- **화면에 개발 상태 문구를 두지 않는다** — Apple 이 dev build 를 요구한다는 사실은 이 문서에 적고 화면에는 적지 않는다
 
 ### 11-2. 친구 — 승인제(요청 → 수락)
 

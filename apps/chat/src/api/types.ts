@@ -240,6 +240,25 @@ export interface MessageSearchHit {
 
 // ── 인증 (§11-1) ──────────────────────────────────────────────────────────────
 
+/**
+ * 캡차 챌린지 (D-091 프로바이더 선택제) — 서버 `security::captcha::CaptchaView` 의 거울.
+ *
+ * **앱에는 세션이 없다.** 웹은 정답을 세션에 넣어 두지만(`CAPTCHA_KEY`), 앱은 Bearer 토큰으로
+ * 다니므로 챌린지를 `id` 로 묶는다 — 서버가 발급하고, 답을 보낼 때 그 id 를 함께 보낸다.
+ * (§11-1 의 API 표에는 `captcha_token?` 하나만 적혀 있었다 — 그것만으로는 **무엇을 보고 답하는지**를
+ *  앱에 줄 수 없어 계약을 이렇게 넓힌다. M8 이 여기 맞춘다.)
+ */
+export interface CaptchaChallenge {
+  id: string;
+  kind: 'arithmetic' | 'image' | 'turnstile';
+  /** arithmetic 전용 — "3 + 4" 같은 문제 문자열 */
+  question: string | null;
+  /** image 전용 — 왜곡 렌더 이미지 주소 */
+  image_url: string | null;
+  /** turnstile 전용 — 위젯 사이트 키(공개값) */
+  site_key: string | null;
+}
+
 /** POST /api/v1/auth/login 성공 응답 */
 export interface AuthSession {
   access_token: string;
