@@ -46,17 +46,22 @@ function RootNavigator() {
   const t = useT();
   const c = useNavColors();
   return (
-    <Stack screenOptions={headerOptions(c)}>
+    // iOS 뒤로가기 버튼은 **이전 화면의 title** 을 라벨로 쓴다. 탭 그룹에는 title 이 없어
+    // 세그먼트 이름인 "(tabs)" 가 그대로 노출된다 — 화면마다 라벨을 못박아야 한다.
+    // 빠뜨리기 쉬운 자리라 **기본값을 screenOptions 에 둔다**: 새 화면을 추가하면서 잊어도
+    // "(tabs)" 대신 언어에 맞는 "뒤로"가 나온다. (iOS·웹 전용 옵션 — Android 는 영향 없음)
+    <Stack screenOptions={{ ...headerOptions(c), headerBackTitle: t('common.back') }}>
       <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      {/* iOS 뒤로가기 버튼은 **이전 화면의 title** 을 라벨로 쓴다. 탭 그룹에는 title 이 없어
-          세그먼트 이름인 "(tabs)" 가 그대로 노출됐다 — 라벨을 언어별 문구로 못박는다.
-          (iOS·웹 전용 옵션이라 Android 에는 영향이 없다.) */}
+      {/* 어디서 왔는지가 분명한 화면은 그 이름을 라벨로 준다 — "뒤로"보다 한 걸음 친절하다. */}
       <Stack.Screen name="chat/[id]/index" options={{ title: '', headerBackTitle: t('nav.back_to_list') }} />
       <Stack.Screen name="chat/[id]/info" options={{ title: '' }} />
-      <Stack.Screen name="chat/new" options={{ title: t('nav.new') }} />
-      <Stack.Screen name="friends/requests" options={{ title: t('friends.requests') }} />
-      <Stack.Screen name="friends/add" options={{ title: t('friends.add') }} />
+      <Stack.Screen name="chat/new" options={{ title: t('nav.new'), headerBackTitle: t('nav.conversations') }} />
+      <Stack.Screen
+        name="friends/requests"
+        options={{ title: t('friends.requests'), headerBackTitle: t('nav.friends') }}
+      />
+      <Stack.Screen name="friends/add" options={{ title: t('friends.add'), headerBackTitle: t('nav.friends') }} />
     </Stack>
   );
 }
