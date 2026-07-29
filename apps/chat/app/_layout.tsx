@@ -12,6 +12,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { useSessionStore } from '../src/stores/session';
+import { headerOptions, useNavColors } from '../src/ui/theme';
 import { useT } from '../src/i18n';
 
 const queryClient = new QueryClient({
@@ -43,8 +44,9 @@ function useAuthGate() {
 function RootNavigator() {
   useAuthGate();
   const t = useT();
+  const c = useNavColors();
   return (
-    <Stack screenOptions={{ headerShadowVisible: false }}>
+    <Stack screenOptions={headerOptions(c)}>
       <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       {/* iOS 뒤로가기 버튼은 **이전 화면의 title** 을 라벨로 쓴다. 탭 그룹에는 title 이 없어
@@ -52,6 +54,9 @@ function RootNavigator() {
           (iOS·웹 전용 옵션이라 Android 에는 영향이 없다.) */}
       <Stack.Screen name="chat/[id]/index" options={{ title: '', headerBackTitle: t('nav.back_to_list') }} />
       <Stack.Screen name="chat/[id]/info" options={{ title: '' }} />
+      <Stack.Screen name="chat/new" options={{ title: t('nav.new') }} />
+      <Stack.Screen name="friends/requests" options={{ title: t('friends.requests') }} />
+      <Stack.Screen name="friends/add" options={{ title: t('friends.add') }} />
     </Stack>
   );
 }

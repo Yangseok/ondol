@@ -12,12 +12,16 @@ import type {
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
+  Friend,
+  FriendListFilter,
+  FriendStatus,
   Message,
   MyConversationSettings,
   Participant,
   RemovalResult,
   UserSummary,
 } from '../api/types';
+import { friendRequestOutcome, type FriendRequestOutcome } from './rules';
 
 export const ME: UserSummary = { id: 1, name: '나', avatar: '' };
 
@@ -356,5 +360,146 @@ export const mockDb = {
       newOwner = successor.user_id;
     }
     return { removed: target, left: target === me, new_owner: newOwner, conversation_deleted: false };
+  },
+};
+
+// ── 친구 (§11-2) ──────────────────────────────────────────────────────────────
+
+/**
+ * 서버 `chat_friends` 와 같은 모양 — **행은 하나**다(양방향 미러링 아님).
+ * 방향은 `requester_id` 가 갖는다: 화면이 "내가 보낸 요청"과 "받은 요청"을 구분해야 한다.
+ */
+interface MockFriendRow {
+  requester_id: number;
+  addressee_id: number;
+  status: FriendStatus;
+  created_at: string;
+  responded_at: string | null;
+}
+
+let friends: MockFriendRow[] = [
+  { requester_id: 1, addressee_id: 2, status: 'accepted', created_at: minutesAgo(20000), responded_at: minutesAgo(19000) },
+  { requester_id: 3, addressee_id: 1, status: 'accepted', created_at: minutesAgo(15000), responded_at: minutesAgo(14000) },
+  // 받은 요청 — 요청함 배지가 보이도록
+  { requester_id: 4, addressee_id: 1, status: 'pending', created_at: minutesAgo(600), responded_at: null },
+  { requester_id: 5, addressee_id: 1, status: 'pending', created_at: minutesAgo(120), responded_at: null },
+  // 내가 보낸 요청
+  { requester_id: 1, addressee_id: 6, status: 'pending', created_at: minutesAgo(300), responded_at: null },
+];
+
+/** 차단 목록 (§11-3) — 화면은 묶음 3에서 붙지만, **규칙은 지금부터 이 값을 본다**. */
+let blocks: number[] = [];
+
+/** 나와 상대 사이의 관계 한 행 — 없으면 null. */
+function edge(me: number, other: number): MockFriendRow | null {
+  return (
+    friends.find(
+      (f) =>
+        (f.requester_id === me && f.addressee_id === other) ||
+        (f.requester_id === other && f.addressee_id === me),
+    ) ?? null
+  );
+}
+
+function toFriend(row: MockFriendRow, me: number): Friend {
+  const otherId = row.requester_id === me ? row.addressee_id : row.requester_id;
+  const u = user(otherId);
+  return {
+    user: { id: u.id, name: u.name, avatar: u.avatar },
+    status: row.status,
+    outgoing: row.requester_id === me,
+    created_at: row.created_at,
+    responded_at: row.responded_at,
+  };
+}
+
+export const mockFriends = {
+  async list(me: number, filter: FriendListFilter): Promise<Friend[]> {
+    await delay(160);
+    return friends
+      .filter((f) => f.requester_id === me || f.addressee_id === me)
+      .map((f) => toFriend(f, me))
+      .filter((f) => {
+        if (filter === 'accepted') return f.status === 'accepted';
+        if (filter === 'incoming') return f.status === 'pending' && !f.outgoing;
+        return f.status === 'pending' && f.outgoing;
+      })
+      .sort((a, b) => a.user.name.localeCompare(b.user.name));
+  },
+
+  /** 받은 요청 수 — 탭 배지. */
+  async pendingCount(me: number): Promise<number> {
+    await delay(80);
+    return friends.filter((f) => f.addressee_id === me && f.status === 'pending').length;
+  },
+
+  /**
+   * 요청 — 판정은 **`rules.ts` 가 한다**(§11-0 방어 3). 목업이 자기 규칙을 따로 쓰면
+   * 화면이 서버와 다른 답에 익숙해진다.
+   */
+  async request(me: number, targetId: number): Promise<FriendRequestOutcome> {
+    await delay(200);
+    const existing = edge(me, targetId);
+    const outcome = friendRequestOutcome({
+      meId: me,
+      targetId,
+      existing: existing ? toFriend(existing, me) : null,
+      blocked: blocks.includes(targetId),
+      myFriendCount: friends.filter(
+        (f) => f.status === 'accepted' && (f.requester_id === me || f.addressee_id === me),
+      ).length,
+      now: new Date(),
+    });
+
+    const now = new Date().toISOString();
+    if (outcome === 'requested') {
+      if (existing) {
+        // 거절 뒤 재요청 — 방향을 요청한 쪽으로 돌리고 다시 pending 으로.
+        existing.requester_id = me;
+        existing.addressee_id = targetId;
+        existing.status = 'pending';
+        existing.created_at = now;
+        existing.responded_at = null;
+      } else {
+        friends = [
+          ...friends,
+          { requester_id: me, addressee_id: targetId, status: 'pending', created_at: now, responded_at: null },
+        ];
+      }
+    } else if (outcome === 'accepted' && existing) {
+      // 교차 요청 — **새 행을 만들지 않고** 그 행이 성립한다.
+      existing.status = 'accepted';
+      existing.responded_at = now;
+    }
+    return outcome;
+  },
+
+  async accept(me: number, userId: number): Promise<void> {
+    await delay(160);
+    const row = edge(me, userId);
+    if (!row || row.status !== 'pending' || row.requester_id === me) throw new Error('not_pending');
+    row.status = 'accepted';
+    row.responded_at = new Date().toISOString();
+  },
+
+  async reject(me: number, userId: number): Promise<void> {
+    await delay(160);
+    const row = edge(me, userId);
+    if (!row || row.status !== 'pending' || row.requester_id === me) throw new Error('not_pending');
+    // 거절은 행을 **남긴다** — 지우면 즉시 재요청이 가능해 거절이 무의미해진다.
+    row.status = 'rejected';
+    row.responded_at = new Date().toISOString();
+  },
+
+  /** 내가 보낸 요청 취소 · 친구 끊기 — 둘 다 행을 지운다(취소는 흔적을 남길 이유가 없다). */
+  async remove(me: number, userId: number): Promise<void> {
+    await delay(160);
+    friends = friends.filter((f) => f !== edge(me, userId));
+  },
+
+  /** 차단 목록 — 묶음 3에서 화면이 붙는다. */
+  blockedIds: () => blocks,
+  setBlocked: (ids: number[]) => {
+    blocks = ids;
   },
 };
