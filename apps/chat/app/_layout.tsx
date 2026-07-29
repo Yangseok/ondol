@@ -65,6 +65,10 @@ function RootNavigator() {
         name="friends/add"
         options={{ title: t('friends.add'), headerBackTitle: t('nav.back_to_friends') }}
       />
+      <Stack.Screen
+        name="settings/blocks"
+        options={{ title: t('blocks.title'), headerBackTitle: t('nav.settings') }}
+      />
     </Stack>
   );
 }

@@ -12,6 +12,7 @@ import type {
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
+  BlockedUser,
   Friend,
   FriendListFilter,
   FriendStatus,
@@ -19,6 +20,8 @@ import type {
   MyConversationSettings,
   Participant,
   RemovalResult,
+  ReportInput,
+  ReportReceipt,
   UserSummary,
 } from '../api/types';
 import { friendRequestOutcome, type FriendRequestOutcome } from './rules';
@@ -501,5 +504,46 @@ export const mockFriends = {
   blockedIds: () => blocks,
   setBlocked: (ids: number[]) => {
     blocks = ids;
+  },
+};
+
+// ── 신고 · 차단 (§11-3) ───────────────────────────────────────────────────────
+
+let reports: (ReportInput & { id: number; created_at: string })[] = [];
+let nextReportId = 1;
+
+export const mockModeration = {
+  /**
+   * 신고 — 서버는 **신고 시점의 메시지 사본**(대상 ± 앞뒤 5건)을 함께 저장한다.
+   * 목업은 사본을 만들지 않지만(화면이 쓰지 않는다) 접수 결과의 모양은 같게 돌려준다.
+   */
+  async report(input: ReportInput): Promise<ReportReceipt> {
+    await delay(240);
+    const receipt = { id: ++nextReportId, created_at: new Date().toISOString() };
+    reports = [...reports, { ...input, ...receipt }];
+    return receipt;
+  },
+
+  async listBlocks(): Promise<BlockedUser[]> {
+    await delay(140);
+    return blocks.map((id) => ({
+      user: { id, name: user(id).name, avatar: user(id).avatar },
+      created_at: minutesAgo(10),
+    }));
+  },
+
+  /**
+   * 차단 — **친구 관계도 함께 해제한다**(§11-3: 차단이 친구보다 세다).
+   * 차단 사실은 상대에게 알리지 않는다 — 알리면 우회 계정을 만드는 신호가 된다.
+   */
+  async block(userId: number): Promise<void> {
+    await delay(180);
+    if (!blocks.includes(userId)) blocks = [...blocks, userId];
+    friends = friends.filter((f) => f.requester_id !== userId && f.addressee_id !== userId);
+  },
+
+  async unblock(userId: number): Promise<void> {
+    await delay(180);
+    blocks = blocks.filter((id) => id !== userId);
   },
 };

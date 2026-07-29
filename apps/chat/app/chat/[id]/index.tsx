@@ -22,8 +22,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Message } from '../../../src/api/types';
-import { Body, Field, Muted, Screen } from '../../../src/ui';
+import type { Message, ReportReason } from '../../../src/api/types';
+import { Body, Button, ConfirmSheet, Field, Muted, Screen, Sheet, SheetItem } from '../../../src/ui';
+import { REPORT_REASONS, REPORT_SNAPSHOT_CONTEXT, canReportMessage, isHiddenByBlock } from '../../../src/data/rules';
+import { useBlockUser, useBlockedIds, useReport } from '../../../src/hooks/moderation';
 import {
   PAGE_SIZE,
   displayTitle,
@@ -36,6 +38,16 @@ import {
 import { dayLabel, isToday, timeStamp } from '../../../src/ui/time';
 import { useSessionStore } from '../../../src/stores/session';
 import { useT } from '../../../src/i18n';
+import type { MessageKey } from '../../../src/i18n';
+
+/** 사유 코드 → 문구 키. 코드가 늘면 여기서 컴파일이 깨진다. */
+const REASON_KEYS: Record<ReportReason, MessageKey> = {
+  spam: 'report.reason.spam',
+  abuse: 'report.reason.abuse',
+  sexual: 'report.reason.sexual',
+  illegal: 'report.reason.illegal',
+  other: 'report.reason.other',
+};
 
 /** 목록에 끼워 넣는 날짜 구분선 — 메시지와 구분하려고 태그를 붙인다. */
 type Row = { kind: 'day'; key: string; iso: string } | { kind: 'message'; key: string; message: Message };
@@ -54,12 +66,48 @@ function buildRows(messages: Message[]): Row[] {
   return rows;
 }
 
-function Bubble({ message, mine, showName }: { message: Message; mine: boolean; showName: boolean }) {
+function Bubble({
+  message,
+  mine,
+  showName,
+  blocked,
+  onLongPress,
+}: {
+  message: Message;
+  mine: boolean;
+  showName: boolean;
+  blocked: boolean;
+  onLongPress: () => void;
+}) {
+  const t = useT();
   const lang = useSessionStore((s) => s.lang);
+  const [revealed, setRevealed] = useState(false);
   // 낙관적 전송분은 음수 id — 아직 서버(목업)가 확정하지 않았다는 표시로 흐리게 그린다.
   const pending = message.id < 0;
+
+  // 차단한 사람의 메시지는 **지우지 않고 접는다** — 지우면 대화 맥락에 구멍이 생겨
+  // 남은 사람들의 대화가 읽히지 않는다 (§11-3). 펼쳐 볼 수는 있다.
+  if (blocked && !revealed) {
+    return (
+      <View className="items-start px-4 py-1">
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setRevealed(true)}
+          className="flex-row items-center gap-2 rounded-2xl bg-neutral-100 px-3 py-2 dark:bg-neutral-800"
+        >
+          <Muted className="text-xs">{t('moderation.blocked_message')}</Muted>
+          <Muted className="text-xs font-semibold text-brand">{t('moderation.show_anyway')}</Muted>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
-    <View className={`px-4 py-1 ${mine ? 'items-end' : 'items-start'}`}>
+    <Pressable
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      className={`px-4 py-1 ${mine ? 'items-end' : 'items-start'}`}
+    >
       {showName && !mine ? <Muted className="mb-0.5 ml-1 text-xs">{message.sender_name}</Muted> : null}
       <View className={`max-w-[78%] flex-row items-end gap-1 ${mine ? '' : 'flex-row-reverse'}`}>
         {/* 시각은 줄어들면 안 된다 — 줄어들면 "오후 07:06" 이 두 줄로 접힌다. */}
@@ -75,7 +123,7 @@ function Bubble({ message, mine, showName }: { message: Message; mine: boolean; 
           <Body className={mine ? 'text-white' : ''}>{message.content}</Body>
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -96,6 +144,46 @@ export default function ChatRoomScreen() {
   const markRead = useMarkRead(conversationId);
   const loadOlder = useLoadOlderMessages(conversationId);
   const [draft, setDraft] = useState('');
+
+  // 신고·차단 (§11-3) — 둘은 **짝으로 간다**: 신고만 있으면 처리될 때까지 계속 당하고,
+  // 차단만 있으면 가해자가 다음 사람에게 간다. 그래서 같은 시트에서 함께 제안한다.
+  const blockedIds = useBlockedIds();
+  const blockUser = useBlockUser();
+  const report = useReport();
+  const [target, setTarget] = useState<Message | null>(null);
+  const [blocking, setBlocking] = useState<Message | null>(null);
+  const [reporting, setReporting] = useState<Message | null>(null);
+  const [reason, setReason] = useState<ReportReason | null>(null);
+  const [reportDetail, setReportDetail] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  function doBlock() {
+    const id = blocking?.sender_id;
+    setBlocking(null);
+    if (id == null) return;
+    blockUser.mutate(id, { onSuccess: () => setNotice(t('moderation.block_done')) });
+  }
+
+  function submitReport() {
+    if (!reporting || !reason) return;
+    report.mutate(
+      {
+        reported_user_id: reporting.sender_id,
+        conversation_id: conversationId,
+        message_id: reporting.id,
+        reason,
+        detail: reportDetail.trim(),
+      },
+      {
+        onSuccess: () => {
+          setReporting(null);
+          setReason(null);
+          setReportDetail('');
+          setNotice(t('report.done'));
+        },
+      },
+    );
+  }
 
   // 홈 인디케이터·화면 곡률 영역 (iPhone) — 입력바가 여기에 깔리면 잘려 보인다.
   // 안전영역이 0 인 기기에서는 기존과 똑같은 여백이 남는다(Android 회귀 없음).
@@ -181,6 +269,8 @@ export default function ChatRoomScreen() {
                 message={item.message}
                 mine={item.message.sender_id === me || item.message.id < 0}
                 showName={showName}
+                blocked={isHiddenByBlock(item.message, blockedIds)}
+                onLongPress={() => setTarget(item.message)}
               />
             );
           }}
@@ -230,6 +320,95 @@ export default function ChatRoomScreen() {
           </Pressable>
         </View>
       </KeyboardAvoidingView>
+
+      {/* 접수·차단 결과는 화면을 막지 않는 한 줄로 — 되돌릴 수 없는 동작이었음을 알리되
+          다음 행동을 방해하지 않는다. */}
+      {notice ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setNotice(null)}
+          className="absolute inset-x-4 bottom-24 rounded-xl bg-neutral-900 px-4 py-3 dark:bg-neutral-100"
+        >
+          <Body className="text-center text-white dark:text-neutral-900">{notice}</Body>
+        </Pressable>
+      ) : null}
+
+      {/* 말풍선 롱프레스 → 신고 / 차단. 내 메시지에는 신고가 뜨지 않는다. */}
+      <Sheet visible={!!target} onClose={() => setTarget(null)} title={t('moderation.actions')}>
+        {target && canReportMessage(target, me) ? (
+          <SheetItem
+            label={t('moderation.report')}
+            onPress={() => {
+              setReporting(target);
+              setTarget(null);
+            }}
+          />
+        ) : null}
+        {target && target.sender_id != null && target.sender_id !== me ? (
+          <SheetItem
+            label={t('moderation.block')}
+            destructive
+            onPress={() => {
+              setBlocking(target);
+              setTarget(null);
+            }}
+          />
+        ) : null}
+        <SheetItem label={t('common.cancel')} onPress={() => setTarget(null)} />
+      </Sheet>
+
+      {/* 차단은 되돌리기 어렵다(해제는 설정에 있다) — 한 번 묻는다. */}
+      <ConfirmSheet
+        visible={!!blocking}
+        title={t('moderation.block')}
+        message={t('moderation.block_confirm', { name: blocking?.sender_name ?? '' })}
+        confirmLabel={t('moderation.block')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        onConfirm={doBlock}
+        onCancel={() => setBlocking(null)}
+      />
+
+      {/* 사유 선택 — **무엇이 함께 전달되는지 미리 알린다.** 신고는 사적 대화를 여는 행위다. */}
+      <Sheet
+        visible={!!reporting}
+        onClose={() => {
+          setReporting(null);
+          setReason(null);
+          setReportDetail('');
+        }}
+        title={t('report.title')}
+      >
+        {REPORT_REASONS.map((r) => (
+          <Pressable
+            key={r}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: reason === r }}
+            onPress={() => setReason(r)}
+            className={`flex-row items-center justify-between rounded-xl px-4 py-3 ${
+              reason === r ? 'bg-brand-soft dark:bg-brand-ink' : ''
+            }`}
+          >
+            <Body>{t(REASON_KEYS[r])}</Body>
+            {reason === r ? <Ionicons name="checkmark" size={18} color="#2563eb" /> : null}
+          </Pressable>
+        ))}
+        <Field
+          className="mt-2"
+          placeholder={t('report.detail_placeholder')}
+          value={reportDetail}
+          onChangeText={setReportDetail}
+          multiline
+        />
+        <Muted className="px-2 py-2 text-xs">
+          {t('report.snapshot_notice', { n: REPORT_SNAPSHOT_CONTEXT })}
+        </Muted>
+        <Button
+          label={t('report.submit')}
+          disabled={!reason || report.isPending}
+          onPress={submitReport}
+        />
+      </Sheet>
     </Screen>
   );
 }

@@ -8,12 +8,12 @@
  * 없으면 만들어진다. 친구 목록에서 대화까지의 거리가 한 번이어야 목록이 쓸모가 있다.
  */
 import { useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, RefreshControl, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
 import type { Friend } from '../../src/api/types';
-import { Avatar, Body, Divider, EmptyState, Field, Muted, Screen, UnreadBadge } from '../../src/ui';
+import { Avatar, Body, ConfirmSheet, Divider, EmptyState, Field, Muted, Screen, UnreadBadge } from '../../src/ui';
 import { useFriends, usePendingRequestCount, useRemoveFriend } from '../../src/hooks/friends';
 import { useCreateConversation } from '../../src/hooks/chat';
 import { useT } from '../../src/i18n';
@@ -39,6 +39,7 @@ export default function FriendsScreen() {
   const t = useT();
   const router = useRouter();
   const [q, setQ] = useState('');
+  const [removing, setRemoving] = useState<Friend | null>(null);
 
   const { data, isLoading, isRefetching, refetch } = useFriends('accepted');
   const { data: pending } = usePendingRequestCount();
@@ -59,11 +60,10 @@ export default function FriendsScreen() {
     );
   }
 
-  function confirmRemove(friend: Friend) {
-    Alert.alert(t('friends.remove'), t('friends.remove_confirm', { name: friend.user.name }), [
-      { text: t('common.cancel'), style: 'cancel' },
-      { text: t('friends.remove'), style: 'destructive', onPress: () => removeFriend.mutate(friend.user.id) },
-    ]);
+  function doRemove() {
+    const id = removing?.user.id;
+    setRemoving(null);
+    if (id != null) removeFriend.mutate(id);
   }
 
   return (
@@ -95,7 +95,7 @@ export default function FriendsScreen() {
         data={shown}
         keyExtractor={(f) => String(f.user.id)}
         renderItem={({ item }) => (
-          <FriendRow friend={item} onOpenChat={() => openChat(item)} onRemove={() => confirmRemove(item)} />
+          <FriendRow friend={item} onOpenChat={() => openChat(item)} onRemove={() => setRemoving(item)} />
         )}
         ItemSeparatorComponent={Divider}
         refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} />}
@@ -114,6 +114,18 @@ export default function FriendsScreen() {
             </View>
           )
         }
+      />
+
+      {/* 친구 끊기 — 되돌릴 수 있지만(다시 요청하면 된다) 상대에게 보이는 변화라 한 번 묻는다. */}
+      <ConfirmSheet
+        visible={!!removing}
+        title={t('friends.remove')}
+        message={t('friends.remove_confirm', { name: removing?.user.name ?? '' })}
+        confirmLabel={t('friends.remove')}
+        cancelLabel={t('common.cancel')}
+        destructive
+        onConfirm={doRemove}
+        onCancel={() => setRemoving(null)}
       />
     </Screen>
   );

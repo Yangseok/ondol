@@ -6,7 +6,7 @@
  * 여기 있는 것은 전부 **얇은 래퍼**라 나중에 gluestack 컴포넌트로 갈아끼울 때
  * 화면 코드는 그대로 두고 이 파일만 바꾸면 된다.
  */
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Modal, Pressable, Text, TextInput, View } from 'react-native';
 import type { PressableProps, TextInputProps, TextProps, ViewProps } from 'react-native';
 
 export function Screen({ className = '', ...props }: ViewProps & { className?: string }) {
@@ -184,5 +184,116 @@ export function LinkText({ label, onPress }: { label: string; onPress: () => voi
     <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8}>
       <Text className="text-sm font-medium text-brand">{label}</Text>
     </Pressable>
+  );
+}
+
+/**
+ * 바텀 시트 — 화면 아래에서 올라오는 선택지 묶음.
+ *
+ * `ActionSheetIOS` 를 쓰지 않는 이유: **iOS 전용**이라 Android·웹에서 아무것도 뜨지 않는다.
+ * `Alert` 는 세 개까지가 한계이고 파괴적 동작을 시각적으로 구분하기 어렵다.
+ * 여기서는 `Modal` 하나로 세 플랫폼에서 같은 화면을 그린다 — 네이티브 모듈이 필요 없다.
+ *
+ * 배경을 누르면 닫힌다. **닫기는 항상 취소여야 한다** — 실수로 배경을 눌렀는데 무언가
+ * 실행되면 신고·차단 같은 되돌리기 어려운 동작에서 사고가 난다.
+ */
+export function Sheet({
+  visible,
+  onClose,
+  title,
+  children,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        className="flex-1 justify-end bg-black/40"
+        onPress={onClose}
+      >
+        {/* 안쪽을 눌렀을 때 닫히지 않도록 이벤트를 여기서 멈춘다. */}
+        <Pressable
+          className="gap-1 rounded-t-3xl bg-white px-4 pb-8 pt-4 dark:bg-neutral-900"
+          onPress={(e) => e.stopPropagation()}
+        >
+          {title ? <Muted className="mb-1 px-2">{title}</Muted> : null}
+          {children}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+/** 시트 안의 한 줄 — 파괴적 동작은 붉게, 나머지는 기본색. */
+export function SheetItem({
+  label,
+  onPress,
+  destructive,
+  disabled,
+}: {
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      className={`rounded-xl px-4 py-3 active:bg-neutral-100 dark:active:bg-neutral-800 ${
+        disabled ? 'opacity-40' : ''
+      }`}
+    >
+      <Text
+        className={`text-base font-medium ${
+          destructive ? 'text-red-600 dark:text-red-400' : 'text-neutral-900 dark:text-neutral-50'
+        }`}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * 확인 시트 — 되돌리기 어려운 동작 앞에 세우는 물음 (D-186).
+ *
+ * `Alert.alert` 을 쓰지 않는다: **react-native-web 에서 아무 일도 일어나지 않는다.**
+ * 네이티브에서는 뜨고 웹에서는 조용히 사라지므로, 웹으로 화면을 검토하면 "확인 없이
+ * 바로 실행되는" 것처럼 보이고 실제로는 **아무것도 실행되지 않는다** — 둘 다 사실이 아니다.
+ * 세 플랫폼에서 같은 화면을 그리는 [`Sheet`] 위에 세운다.
+ */
+export function ConfirmSheet({
+  visible,
+  title,
+  message,
+  confirmLabel,
+  cancelLabel,
+  destructive,
+  onConfirm,
+  onCancel,
+}: {
+  visible: boolean;
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  destructive?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Sheet visible={visible} onClose={onCancel} title={title}>
+      <Body className="px-4 pb-3 pt-1">{message}</Body>
+      <SheetItem label={confirmLabel} destructive={destructive} onPress={onConfirm} />
+      <SheetItem label={cancelLabel} onPress={onCancel} />
+    </Sheet>
   );
 }
