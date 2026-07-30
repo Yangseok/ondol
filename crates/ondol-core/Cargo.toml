@@ -66,6 +66,10 @@ pulldown-cmark = { version = "0.12", default-features = false, features = ["html
 # AI API 키를 DB에 암호화 저장(at-rest) — 키는 .env APP_SECRET에서 파생 (D-070 재설계)
 aes-gcm = "0.10"
 base64 = "0.22"
+# Apple 로그인 (§11-1) — id_token 서명 검증(RS256)과 client_secret 서명(ES256).
+# 직접 구현할 영역이 아니다: RSA/ECDSA 서명 검증을 손으로 쓰면 취약점을 손으로 쓰는 것이다.
+# `use_pem` 은 .p8 개인키를 읽기 위해 필요하다.
+jsonwebtoken = { version = "9", default-features = false, features = ["use_pem"] }
 rand = "0.8"
 # Prometheus 메트릭 (D-123) — 요청 수/지연 히스토그램을 /metrics로 노출(옵트인).
 # default-features off = 내장 HTTP 리스너(hyper) 제외, recorder+render만 사용(엔드포인트는 자체 axum 라우트).

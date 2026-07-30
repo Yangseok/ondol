@@ -485,3 +485,168 @@ async fn first_party_or_reject(
         ClientVerdict::NotFirstParty => Err(third_party()),
     }
 }
+
+// ─────────────────── Apple 로그인 (§11-1 · App Store 4.8) ───────────────────
+
+#[derive(Deserialize)]
+pub struct AppleLoginBody {
+    pub client_id: String,
+    /// `expo-apple-authentication` 네이티브 시트가 준 `identityToken` (JWT).
+    pub identity_token: String,
+    /// 앱이 인가 요청에 심은 난스 — 보냈으면 토큰의 값과 일치해야 한다.
+    #[serde(default)]
+    pub nonce: Option<String>,
+    /// Apple 은 **첫 로그인에만** 이름을 준다. 앱이 그때 받아서 함께 보낸다.
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub scope: String,
+}
+
+/// POST /api/v1/auth/social/apple — 네이티브 시트로 받은 `identityToken` 을 세션으로 바꾼다.
+///
+/// **App Store 4.8**: 소셜 로그인을 제공하는 앱은 동등한 프라이버시 보호 수단을 함께 제공해야
+/// 하고, 실무상 그것을 만족시키는 것이 Sign in with Apple 이다 — 없으면 리젝된다.
+///
+/// 웹 OIDC 왕복(`/auth/apple`)과 **판정을 공유한다**: 같은 `verify_id_token`, 같은 연결 조회,
+/// 같은 계정 생성 함수(`create_social_account`). 경로가 둘이어도 정책은 하나여야 한다.
+pub async fn app_login_apple(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<AppleLoginBody>,
+) -> ApiResult {
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let (client_db, granted) = first_party_or_reject(&state, &body.client_id).await?;
+
+    // 자격증명이 없으면 **기능 자체가 없다** (D-026) — 켜지지 않은 기능을 500 으로 알리지 않는다.
+    if !state.config.apple.enabled() {
+        return Err(err_json(
+            StatusCode::NOT_IMPLEMENTED,
+            "provider_disabled",
+            "Apple sign-in is not configured on this site.",
+        ));
+    }
+
+    let now = Utc::now().timestamp();
+    let Some(jwks) = crate::security::apple::fetch_jwks(&state.http, now).await else {
+        // 공개키를 못 얻으면 검증할 수 없다 — 통과시키는 쪽이 사고다(fail-closed).
+        return Err(err_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "provider_unavailable",
+            "Could not reach the identity provider. Try again.",
+        ));
+    };
+
+    let claims = match crate::security::apple::verify_id_token(
+        &body.identity_token,
+        &jwks,
+        &state.config.apple.audiences(),
+        body.nonce.as_deref(),
+        now,
+    ) {
+        Ok(c) => c,
+        Err(e) => {
+            // 실패 이유는 로그에만 남긴다 — 어디가 틀렸는지 알려 주면 토큰을 다듬는 데 쓰인다.
+            tracing::warn!("[apple] id_token 검증 실패: {e}");
+            return Err(err_json(
+                StatusCode::UNAUTHORIZED,
+                "invalid_social_token",
+                "The Apple token could not be verified.",
+            ));
+        }
+    };
+
+    // `sub` 가 `user_identities.provider_uid` 다 — Apple 계정의 안정적 식별자.
+    let linked: Option<(i64,)> = sqlx::query_as(
+        "SELECT user_id FROM user_identities WHERE provider = 'apple' AND provider_uid = $1",
+    )
+    .bind(&claims.sub)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+
+    let user_id = match linked {
+        Some((id,)) => id,
+        None => signup_with_apple(&state, &claims, &body.name).await?,
+    };
+
+    // 차단·휴면·탈퇴 유예는 일반 로그인과 **같은 도메인 규칙**을 지난다 (D-175) —
+    // 갈라놓으면 "웹은 묻고 소셜은 안 묻는" 정책 분열이 생긴다.
+    let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    let verdict = service.authenticate_social(user_id, &ip).await.map_err(db_500)?;
+    match verdict {
+        Ok(LoginOutcome::Granted(grant)) => {
+            let scopes = grant_scopes(&granted, &body.scope);
+            Ok(Json(issue_session(&state, client_db, grant.user_id, &scopes).await?).into_response())
+        }
+        Ok(LoginOutcome::WithdrawalPending { user_id }) => {
+            let purge_at = purge_at(&state, user_id).await.map_err(db_500)?;
+            Err((
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": { "code": "withdrawal_pending", "message": "This account is scheduled for deletion." },
+                    "pending": { "purge_at": purge_at },
+                })),
+            )
+                .into_response())
+        }
+        // 차단된 계정 — 이유는 구분해 알려주지 않는다.
+        Err(_) => Err(err_json(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "This account cannot sign in.",
+        )),
+    }
+}
+
+/// 연결이 없는 Apple 계정 → 새 회원. **이메일이 겹치면 만들지 않는다.**
+///
+/// 자동 병합을 금지하는 것이 D-088 의 결정이다: 이메일이 같다는 것만으로 계정을 잇게 두면,
+/// 남의 이메일을 쓰는 소셜 계정을 만들어 그 계정을 가져갈 수 있다. 그렇다고 두 번째 계정을
+/// 조용히 만들면 사용자는 자기 글이 사라진 것처럼 느낀다 — 그래서 **알려 주고 멈춘다.**
+async fn signup_with_apple(
+    state: &AppState,
+    claims: &crate::domain::apple_auth::AppleClaims,
+    name: &str,
+) -> std::result::Result<i64, Response> {
+    // 확인되지 않은 이메일은 쓰지 않는다 — 그 주소로 보내는 메일이 남에게 갈 수 있다.
+    let email = crate::domain::apple_auth::usable_email(claims).unwrap_or_default();
+
+    if !email.is_empty() {
+        let existing: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL")
+                .bind(&email)
+                .fetch_optional(&state.pool)
+                .await
+                .map_err(db_500)?;
+        if existing.is_some() {
+            return Err(err_json(
+                StatusCode::CONFLICT,
+                "social_email_taken",
+                "An account with this email already exists. Sign in on the web and link Apple there.",
+            ));
+        }
+    }
+
+    // 웹 확인 화면과 **같은 함수**를 쓴다 — `password_set_at = NULL`·`signup_provider`·
+    // `link_identity` 세 가지 중 하나라도 빠지면 그 계정은 탈퇴조차 못 하게 된다 (D-175).
+    let created = crate::handlers::social::create_social_account(
+        state,
+        "apple",
+        &claims.sub,
+        name,
+        &email,
+        "Apple", // i18n-ok: 브랜드 고유명사
+    )
+    .await
+    .map_err(|e| db_500(e.message))?;
+
+    created.ok_or_else(|| {
+        err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "Could not create the account.",
+        )
+    })
+}

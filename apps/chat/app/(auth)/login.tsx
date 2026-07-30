@@ -51,6 +51,10 @@ const ERROR_KEYS: Record<AuthErrorCode, MessageKey> = {
   dormant_account: 'login.error.dormant_account',
   client_not_first_party: 'login.error.client_not_first_party',
   client_disabled: 'login.error.client_disabled',
+  provider_disabled: 'login.error.provider_disabled',
+  provider_unavailable: 'login.error.provider_unavailable',
+  invalid_social_token: 'login.error.invalid_social_token',
+  social_email_taken: 'login.error.social_email_taken',
   // 이 코드는 배너가 아니라 **복구를 묻는 화면**으로 간다(아래 pending 분기).
   withdrawal_pending: 'withdrawal.title',
 };

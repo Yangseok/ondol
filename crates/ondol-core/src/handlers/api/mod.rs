@@ -520,6 +520,7 @@ pub fn oauth_endpoints() -> axum::Router<AppState> {
         // 토큰을 요구할 수 없다. 인증은 client_id + 자격증명이 한다.
         .route("/api/v1/auth/login", post_to(app_login))
         .route("/api/v1/auth/restore", post_to(app_restore))
+        .route("/api/v1/auth/social/apple", post_to(app_login_apple))
         .route("/api/v1/auth/captcha/{id}", get(app_captcha_image))
         .route("/api/oauth/token", post_to(oauth_token))
         .route("/api/oauth/revoke", post_to(oauth_revoke))

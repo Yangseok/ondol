@@ -563,3 +563,48 @@ async fn restore_also_goes_through_the_first_party_gate() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["error"]["code"], "client_not_first_party");
 }
+
+// ─────────────────── Apple 로그인 (§11-1 · App Store 4.8) ───────────────────
+//
+// **여기서 확인하는 것과 못 하는 것**: `identityToken` 서명 검증은 실제 키쌍으로 서명한 토큰을
+// 써서 `security::apple` 단위 테스트가 덮는다(다른 키·`alg:none`·만료·aud 위조·키 회전 11건).
+// 여기서는 그 앞의 **HTTP 계층 판정**만 본다 — 자격증명이 없는 사이트의 응답과 1st-party 관문.
+//
+// 유효한 토큰으로 끝까지 가는 경로는 **Apple 자격증명이 필요하다**(JWKS 는 Apple 호스트에서
+// 온다). 그 왕복은 자동 테스트로 닫히지 않는 구간이라 ROADMAP 에 수동 확인 항목으로 남긴다 —
+// PG 샌드박스(D-117)와 같은 취급이다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn apple_sign_in_is_absent_rather_than_broken_when_unconfigured() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let client_id = first_party_client(&app).await;
+
+    let res = new_client()
+        .post(format!("{}/api/v1/auth/social/apple", app.base))
+        .json(&json!({ "client_id": client_id, "identity_token": "eyJraWQiOiJ4In0.e30.x" }))
+        .send()
+        .await
+        .unwrap();
+    // 켜지지 않은 기능을 500 으로 알리지 않는다 (D-026) — 파생 사이트는 Apple 없이도 돈다.
+    assert_eq!(res.status(), 501);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "provider_disabled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn apple_sign_in_goes_through_the_first_party_gate_before_anything_else() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let third = client_with(&app, false, true).await;
+
+    let res = new_client()
+        .post(format!("{}/api/v1/auth/social/apple", app.base))
+        .json(&json!({ "client_id": third, "identity_token": "eyJraWQiOiJ4In0.e30.x" }))
+        .send()
+        .await
+        .unwrap();
+    // 관문이 먼저다. 뒤에 두면 서드파티가 이 경로로 **토큰 검증 서비스**를 공짜로 쓴다
+    // (그리고 Apple 자격증명 설정 여부까지 알아낼 수 있다).
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "client_not_first_party");
+}

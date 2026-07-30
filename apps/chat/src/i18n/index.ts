@@ -42,6 +42,10 @@ const ko = {
   'login.error.dormant_account': '휴면 계정입니다. 웹에서 휴면 해제 후 이용해 주세요.',
   'login.error.client_not_first_party': '이 앱은 로그인 권한이 없습니다. 앱을 최신 버전으로 업데이트해 주세요.',
   'login.error.client_disabled': '앱 이용이 중지되었습니다. 잠시 후 다시 시도해 주세요.',
+  'login.error.provider_disabled': '이 로그인 방법은 사용할 수 없습니다.',
+  'login.error.provider_unavailable': '로그인 서비스에 연결하지 못했습니다. 다시 시도해 주세요.',
+  'login.error.invalid_social_token': '소셜 로그인을 확인하지 못했습니다. 다시 시도해 주세요.',
+  'login.error.social_email_taken': '같은 이메일의 계정이 이미 있습니다. 웹에서 로그인한 뒤 연결해 주세요.',
   'login.error.network': '연결하지 못했습니다. 네트워크를 확인해 주세요.',
 
   'login.validation.id_required': '아이디를 입력해 주세요.',
@@ -268,6 +272,10 @@ const en: Catalog = {
   'login.error.dormant_account': 'This account is dormant. Reactivate it on the web to continue.',
   'login.error.client_not_first_party': 'This app is not allowed to sign in. Please update to the latest version.',
   'login.error.client_disabled': 'This app has been suspended. Please try again later.',
+  'login.error.provider_disabled': 'This sign-in method is not available.',
+  'login.error.provider_unavailable': 'Could not reach the sign-in service. Please try again.',
+  'login.error.invalid_social_token': 'Could not verify your social sign-in. Please try again.',
+  'login.error.social_email_taken': 'An account with this email already exists. Sign in on the web and link it there.',
   'login.error.network': 'Could not connect. Please check your network.',
 
   'login.validation.id_required': 'Please enter your username.',
@@ -486,6 +494,10 @@ const ja: Catalog = {
   'login.error.dormant_account': '休眠アカウントです。ウェブで解除してからご利用ください。',
   'login.error.client_not_first_party': 'このアプリはログインできません。最新版に更新してください。',
   'login.error.client_disabled': 'アプリの利用が停止されています。しばらくしてからお試しください。',
+  'login.error.provider_disabled': 'このログイン方法は利用できません。',
+  'login.error.provider_unavailable': 'ログインサービスに接続できませんでした。もう一度お試しください。',
+  'login.error.invalid_social_token': 'ソーシャルログインを確認できませんでした。もう一度お試しください。',
+  'login.error.social_email_taken': '同じメールのアカウントが既にあります。ウェブでログインして連携してください。',
   'login.error.network': '接続できませんでした。ネットワークをご確認ください。',
 
   'login.validation.id_required': 'ID を入力してください。',

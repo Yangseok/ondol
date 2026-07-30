@@ -464,6 +464,26 @@
                  "image_url": null, "site_key": null } }</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-auth-apple">
+      <h3>{{ t(key="dv.ep_auth_apple", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/auth/social/apple</span><span class="badge">first_party</span></div>
+      <p class="desc">{{ t(key="dv.auth_apple_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>client_id</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_client_id", lang=lang) }}</td></tr>
+          <tr><td><code>identity_token</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_identity_token", lang=lang) }}</td></tr>
+          <tr><td><code>nonce</code></td><td>body</td><td>string</td><td>—</td><td>{{ t(key="dv.p_nonce", lang=lang) }}</td></tr>
+          <tr><td><code>name</code></td><td>body</td><td>string</td><td>—</td><td>{{ t(key="dv.p_apple_name", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/auth/social/apple \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"ondol-chat-app","identity_token":"eyJraWQi..."}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "access_token": "rbt_...", "token_type": "Bearer", "expires_in": 3600, … }</pre></div>
+      <div class="api-ex"><div class="lbl">409 social_email_taken</div><pre>{ "error": { "code": "social_email_taken", "message": "An account with this email already exists. …" } }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-auth-restore">
       <h3>{{ t(key="dv.ep_auth_restore", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/auth/restore</span><span class="badge">first_party</span></div>

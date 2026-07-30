@@ -170,6 +170,9 @@ impl TestApp {
             .to_string();
 
         let config = Config {
+            // Apple 자격증명은 **일부러 비운다** — 자격증명 없는 사이트가 정상 동작하는 것이
+            // 뼈대의 기본값이다(D-026). 설정된 경로는 단위 테스트가 실제 키쌍으로 덮는다.
+            apple: ondol_core::config::AppleCfg::default(),
             // 실서비스와 같은 의미로 읽는다 (D-164) — 결제 테스트가 spawn 전에 이 env 를 켠다.
             // 예전에는 `registry()` 가 요청마다 읽어서 아무 때나 켤 수 있었다(D-090 위반).
             pay_mock: std::env::var("PAY_MOCK").is_ok_and(|v| v == "1"),

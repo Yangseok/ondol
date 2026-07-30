@@ -14,6 +14,40 @@ pub struct OauthProviderCfg {
     pub client_secret: String,
 }
 
+/// Apple 로그인 자격증명 (§11-1) — 미설정이면 기능 자체가 숨는다(뼈대 이식성, D-026).
+#[derive(Clone, Default)]
+pub struct AppleCfg {
+    pub team_id: String,
+    pub key_id: String,
+    /// 웹 OIDC 용 서비스 id
+    pub client_id: String,
+    /// 앱 네이티브 시트가 쓰는 번들 id
+    pub bundle_id: String,
+    /// .p8 개인키 (PEM)
+    pub private_key: String,
+}
+
+impl AppleCfg {
+    /// 네 값이 모두 있는가 — 하나라도 없으면 서명을 만들 수 없으므로 기능을 노출하지 않는다.
+    /// (`bundle_id` 는 웹 전용 구성도 있을 수 있어 필수가 아니다.)
+    pub fn enabled(&self) -> bool {
+        !self.team_id.is_empty()
+            && !self.key_id.is_empty()
+            && !self.client_id.is_empty()
+            && !self.private_key.is_empty()
+    }
+
+    /// 받아들일 `aud` 후보 — 웹은 서비스 id, 앱 네이티브는 번들 id 다.
+    /// 하나만 허용하면 두 경로 중 하나가 반드시 막힌다.
+    pub fn audiences(&self) -> Vec<String> {
+        let mut out = vec![self.client_id.clone()];
+        if !self.bundle_id.is_empty() {
+            out.push(self.bundle_id.clone());
+        }
+        out
+    }
+}
+
 #[derive(Clone)]
 pub struct Config {
     /// PostgreSQL 접속 문자열
@@ -89,6 +123,18 @@ pub struct Config {
     pub typst_bin: String,
     /// 느린 요청 WARN 승격 임계값(ms) (SLOW_REQUEST_MS, 기본 500) — 요청 지연 계측(D-074). D-090.
     pub slow_request_ms: u128,
+    /// Apple 로그인 설정 (§11-1) — 네 값이 **모두** 있어야 활성된다.
+    ///
+    /// 카카오·네이버·구글과 형태가 다르다: Apple 의 `client_secret` 은 정적 문자열이 아니라
+    /// 개인키(.p8)로 서명한 ES256 JWT 이고 런타임에 만든다. 그래서 `oauth` 목록에 못 들어간다.
+    ///
+    /// - `APPLE_TEAM_ID` — 개발자 팀 id (JWT 의 `iss`)
+    /// - `APPLE_KEY_ID` — .p8 키의 식별자 (JWT 헤더의 `kid`)
+    /// - `APPLE_CLIENT_ID` — **웹용 서비스 id** (웹 OIDC 왕복의 `client_id`·`aud`)
+    /// - `APPLE_BUNDLE_ID` — **앱 번들 id**. 네이티브 시트가 준 토큰은 이 값이 `aud` 다.
+    ///   비어 있으면 서비스 id 만 허용한다 — 두 경로의 `aud` 가 다르므로 둘 다 알아야 한다.
+    /// - `APPLE_PRIVATE_KEY` — .p8 파일 내용(PEM). 줄바꿈을 `\n` 으로 넣어도 읽는다.
+    pub apple: AppleCfg,
     /// Cloudflare Turnstile 사이트 키 (TURNSTILE_SITE_KEY, 공개값) — D-091. 시크릿과 둘 다
     /// 있어야 관리자 캡차 선택지에 turnstile이 노출된다(뼈대 이식성 — 미설정 시 기능 자체가 숨음, D-026).
     pub turnstile_site_key: String,
@@ -179,6 +225,15 @@ impl Config {
                     })
                 })
                 .collect(),
+            apple: AppleCfg {
+                team_id: env_or("APPLE_TEAM_ID", "").trim().to_string(),
+                key_id: env_or("APPLE_KEY_ID", "").trim().to_string(),
+                client_id: env_or("APPLE_CLIENT_ID", "").trim().to_string(),
+                bundle_id: env_or("APPLE_BUNDLE_ID", "").trim().to_string(),
+                // .env 는 여러 줄 값을 담기 어렵다 — `\n` 리터럴을 실제 줄바꿈으로 되돌린다.
+                // 그러지 않으면 PEM 이 한 줄로 들어와 키 파싱이 실패하고, 원인은 로그에 안 보인다.
+                private_key: env_or("APPLE_PRIVATE_KEY", "").replace("\\n", "\n"),
+            },
             default_lang: env_or("DEFAULT_LANG", "en"),
             ai_daily_limit: env_or("AI_DAILY_LIMIT", "50").parse().unwrap_or(50),
             ai_timeout_secs: env_or("AI_TIMEOUT_SECS", "300")

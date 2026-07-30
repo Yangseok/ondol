@@ -556,13 +556,38 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
     let Some(m) = provider_of(&state, &provider) else {
         return Ok(Redirect::to("/login?error=social"));
     };
+    let Some(user_id) = create_social_account(&state, &provider, &uid, &nickname, &email, m.label())
+        .await?
+    else {
+        return Ok(Redirect::to("/login?error=social"));
+    };
+    super::user::complete_login(&state, &session, user_id).await?;
+    Ok(Redirect::to("/profile?msg=social_joined"))
+}
+
+/// 소셜 프로필로 계정을 만든다 — **웹 확인 화면과 앱 네이티브 경로가 공유한다**.
+///
+/// 공유하는 이유가 D-175 그 자체다: 이 함수가 하는 세 가지(`password_set_at = NULL`,
+/// `signup_provider` 기록, `link_identity`)를 한 곳이라도 빠뜨리면 그 계정은 **탈퇴조차 할 수
+/// 없게 된다**. 경로마다 다시 쓰면 언젠가 하나가 빠진다.
+///
+/// 가입 자체는 공개 가입과 **같은 유스케이스**를 쓴다(형식·중복·포인트·그룹 규칙 공유).
+/// 닉네임/아이디 충돌은 접미사로 최대 5회 재시도한다.
+pub(crate) async fn create_social_account(
+    state: &AppState,
+    provider: &str,
+    uid: &str,
+    nickname: &str,
+    email: &str,
+    provider_label: &str,
+) -> Result<Option<i64>> {
     let base_username: String = format!(
         "{}_{}",
         provider,
         uid.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>().to_lowercase()
     );
     let base_nickname = if nickname.trim().is_empty() {
-        format!("{}회원", m.label())
+        format!("{provider_label}회원")
     } else {
         nickname.trim().chars().take(20).collect::<String>()
     };
@@ -576,7 +601,7 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
             password: password.clone(),
             password2: password,
             nickname: format!("{base_nickname}{suffix}"),
-            email: email.clone(),
+            email: email.to_string(),
             // 제공자가 본인 인증을 대신하므로 즉시 활성 (관리자 등록과 동일 취급)
             email_verified: true,
         };
@@ -588,12 +613,12 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
             Err(crate::domain::member::RegError::Duplicate) => continue,
             Err(e) => {
                 tracing::warn!("[social] {provider} 자동 가입 실패: {e:?}");
-                return Ok(Redirect::to("/login?error=social"));
+                return Ok(None);
             }
         }
     }
     let Some(user_id) = created else {
-        return Ok(Redirect::to("/login?error=social"));
+        return Ok(None);
     };
     // 이 계정에는 **로컬 비밀번호가 없다** (D-175). 가입 유스케이스는 공개 가입과 공유하므로
     // 무작위 비밀번호가 들어가 있는데, 그 해시를 "비밀번호를 가졌다"로 읽으면 이 회원은
@@ -605,12 +630,11 @@ pub async fn confirm_create(State(state): State<AppState>, session: Session) -> 
         "UPDATE users SET password_set_at = NULL, signup_provider = $2 WHERE id = $1",
     )
     .bind(user_id)
-    .bind(&provider)
+    .bind(provider)
     .execute(&state.pool)
     .await?;
-    link_identity(&state, user_id, &provider, &uid, &email).await?;
-    super::user::complete_login(&state, &session, user_id).await?;
-    Ok(Redirect::to("/profile?msg=social_joined"))
+    link_identity(state, user_id, provider, uid, email).await?;
+    Ok(Some(user_id))
 }
 
 #[derive(Deserialize)]

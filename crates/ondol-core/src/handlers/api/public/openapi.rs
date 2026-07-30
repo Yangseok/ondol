@@ -406,6 +406,22 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 ),
                 "responses": r_get
             }},
+            // Apple 로그인 (App Store 4.8) — **security 가 없다**: 토큰을 얻으려는 요청이다.
+            "/auth/social/apple": { "post": {
+                "tags": ["Write/order"], "summary": "Sign in with Apple (native identityToken)",
+                "description": "Exchanges the `identityToken` from Apple's native sheet for a user-delegated token. The signature is verified against Apple's JWKS by `kid`, and the claims must name this site (`aud` may be the service ID or the app bundle ID). If the Apple account is not linked yet a member is created — unless a member already uses the same verified email, in which case 409 `social_email_taken` asks the user to link on the web instead of silently creating a second account. Returns 501 `provider_disabled` when Apple credentials are not configured.",
+                "requestBody": body(
+                    json!(["client_id", "identity_token"]),
+                    json!({
+                        "client_id": {"type":"string"},
+                        "identity_token": {"type":"string","description":"JWT from expo-apple-authentication"},
+                        "nonce": {"type":"string","description":"Must match the token's nonce when the app sent one"},
+                        "name": {"type":"string","description":"Apple gives the name on first sign-in only"},
+                        "scope": {"type":"string"}
+                    })
+                ),
+                "responses": r_get
+            }},
             "/auth/restore": { "post": {
                 "tags": ["Write/order"], "summary": "Cancel a pending withdrawal and sign in",
                 "description": "Logging in is not by itself consent to undo a deletion, so the login endpoint stops at `withdrawal_pending`; the undo happens only here, when the user explicitly asks. Credentials are verified again because the app has no session to remember that the password was just accepted. Returns 409 `not_withdrawing` if there is nothing to undo.",

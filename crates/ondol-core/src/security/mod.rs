@@ -5,6 +5,9 @@
 //! 토큰 발급은 handlers::page_context()에서 수행한다.
 
 
+/// Apple 로그인의 암호 계층 (§11-1) — id_token 검증·client_secret 서명.
+/// **네트워크를 타지 않는다**(JWKS 는 인자) — 그래서 Apple 자격증명 없이 테스트가 붙는다.
+pub mod apple;
 /// 캡차 (D-091) — 세션형(웹)과 챌린지형(앱, §11-1) 두 경로.
 /// 앱 로그인 핸들러가 `issue_stateless`/`verify_stateless` 를 직접 부르므로 공개한다.
 pub mod captcha;
@@ -55,6 +58,7 @@ mod tests {
             .collect();
         Config {
             pay_mock: false,
+            apple: crate::config::AppleCfg::default(),
             database_url: String::new(),
             bind_addr: String::new(),
             max_upload_mb: 20,

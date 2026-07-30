@@ -280,8 +280,19 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       **세션 없는 캡차** `captcha_challenges` — 앱에는 세션이 없으므로 `id` 로 묶는다. 1회용(틀려도 소진),
       잠금 앞의 완충(임계 2 < 잠금 5, 단위 테스트가 강제). 판정·휴면·유예는 웹의 `LoginService` 그대로.
       `db::seed` 가 `ondol-chat-app` 을 first_party 로 심는다 — **없으면 기능이 닿을 수 없다**
-- [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
-      경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
+- [x] **Apple 로그인 — 앱 네이티브 경로 (D-196)**. `POST /api/v1/auth/social/apple`:
+      JWKS 를 **`kid` 로 고른 키로만** 검증(모든 키로 시도하면 키 회전의 뜻이 없어진다),
+      알고리즘은 **우리가** 지정(`alg:none` 우회 차단), 만료·발급자·`aud` 판정은 도메인이 한다.
+      `aud` 후보가 둘이다 — 웹은 서비스 id, 앱 네이티브는 **번들 id**. 계정 생성은 웹 확인 화면과
+      **같은 함수**(D-175 의 3종 세트를 한 곳이라도 빠뜨리면 그 계정은 탈퇴조차 못 한다).
+      이메일이 겹치면 **만들지도 잇지도 않고 알려 준다**(409 `social_email_taken`, D-088).
+      별도 핸들러 — `OauthProvider` 트레이트 확장 아님(D-161)
+- [ ] **Apple 로그인 — 웹 OIDC 경로** (`/auth/apple` + form_post 콜백). ES256 client_secret 서명은
+      구현·검증 완료(`security::apple::client_secret_jwt`), 남은 것은 브라우저 왕복 배선이다
+- [ ] 실제 Apple 자격증명 왕복 확인 — **자동 테스트로 닫히지 않는 구간**(JWKS 가 Apple 호스트에서
+      온다). 서명 검증 자체는 테스트 키쌍으로 11건이 덮는다 (D-117 PG 샌드박스와 같은 취급)
+- [ ] **앱 소셜 3종(카카오·네이버·구글) 경로 + 소셜 재인증 티켓** — 티켓이 있어야 소셜 전용 회원이
+      앱에서 탈퇴할 수 있다(D-195 에서 `social_providers` 를 비워 둔 이유)
 - [x] **`DELETE /api/v1/auth/account` — 앱 내 탈퇴 (D-195)**. 웹과 **같은 `WithdrawService`·같은 유예 설정**.
       성공 시 그 계정의 토큰을 전량 폐기 — 아니면 "지웠는데 아직 로그인돼 있다"를 본다.
       곁들여 `GET /auth/withdrawal-options`(수단·유예 조회) + `POST /auth/restore`(유예 철회, 409 not_withdrawing).
