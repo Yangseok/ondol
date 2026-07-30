@@ -488,7 +488,9 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
     #[cfg(feature = "chat")]
     let r = r
         .route("/api/v1/chat/conversations", get(conversations).post(create_conversation))
-        .route("/api/v1/chat/conversations/{id}", get(conversation_detail))
+        .route("/api/v1/chat/conversations/{id}", get(conversation_detail).patch(rename_conversation))
+        .route("/api/v1/chat/conversations/{id}/settings", axum::routing::patch(update_settings))
+        .route("/api/v1/chat/search", get(search_messages))
         // 경로 문자열은 `.route(` 와 **같은 줄**에 둔다 — 계약 테스트(api.rs)가 이 소스를
         // 줄 단위로 훑어 라우트 목록을 뽑고, 그 목록을 openapi·HTML 문서와 대조한다 (D-138).
         .route("/api/v1/chat/conversations/{id}/messages", get(messages).post(send_message))

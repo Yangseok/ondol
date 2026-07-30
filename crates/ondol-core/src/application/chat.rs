@@ -88,6 +88,27 @@ pub struct ConversationCard {
     pub unread: i64,
     /// 이 대화에서의 내 역할.
     pub my_role: String,
+    /// 나에게만 해당하는 설정 (2-6) — 사람마다 다르다.
+    pub my_settings: dom::MySettings,
+}
+
+/// 설정 부분 갱신 (2-6) — **보낸 필드만 바뀐다**.
+///
+/// `Option<Option<i64>>` 인 이유: 바깥 `None` 은 "건드리지 않음", 안쪽 `None` 은 "비움"이다.
+/// 한 겹으로 두면 "알림 켜기"(비움)와 "이 필드는 안 보냈다"를 구분할 수 없다.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SettingsPatch {
+    pub muted_until: Option<Option<i64>>,
+    pub pinned_at: Option<Option<i64>>,
+    pub hidden_at: Option<Option<i64>>,
+}
+
+/// 검색 결과 한 줄 — 메시지 + 어느 대화의 것인지.
+#[derive(Debug, Clone, Serialize)]
+pub struct MessageSearchHit {
+    pub message: Message,
+    pub conversation_id: i64,
+    pub conversation_title: String,
 }
 
 /// 상세 — 참여자 전원 + 내 역할.
@@ -98,6 +119,9 @@ pub struct ConversationDetail {
     pub participants: Vec<Participant>,
     pub my_role: String,
     pub unread: i64,
+    pub my_settings: dom::MySettings,
+    /// 내가 이 대화에 들어온 시각 — `since_join` 판정의 기준점 (2-11)
+    pub my_joined_at: DateTime<Utc>,
 }
 
 /// 대화 생성 결과 — direct 는 기존 대화를 그대로 돌려줄 수 있다(중복 생성 금지).
@@ -262,6 +286,37 @@ pub trait ChatRepository: Send + Sync {
         role: Role,
     ) -> impl Future<Output = Result<()>> + Send;
 
+    /// 제목 변경 (2-3) — **API 공백이었다**(생성 시에만 지정 가능했다).
+    fn set_title(
+        &self,
+        conversation_id: i64,
+        title: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// 내 대화 설정 조회 (2-6)
+    fn my_settings(
+        &self,
+        conversation_id: i64,
+        user_id: i64,
+    ) -> impl Future<Output = Result<dom::MySettings>> + Send;
+
+    /// 내 대화 설정 갱신 — `None` 인 필드는 **건드리지 않는다**(부분 갱신).
+    fn update_my_settings(
+        &self,
+        conversation_id: i64,
+        user_id: i64,
+        patch: SettingsPatch,
+    ) -> impl Future<Output = Result<dom::MySettings>> + Send;
+
+    /// 메시지 검색 (2-7) — 내가 참여한 대화만, 삭제분 제외.
+    fn search_messages(
+        &self,
+        user_id: i64,
+        q: &str,
+        conversation_id: Option<i64>,
+        limit: i64,
+    ) -> impl Future<Output = Result<Vec<MessageSearchHit>>> + Send;
+
     fn delete_conversation(&self, conversation_id: i64) -> impl Future<Output = Result<()>> + Send;
 
     /// 전체 안읽음 배지 — 모든 대화 합.
@@ -389,7 +444,15 @@ impl<R: ChatRepository> ChatService<R> {
         };
         let participants = self.repo.participants(conversation_id).await?;
         let unread = self.repo.unread_in(conversation_id, actor).await?;
+        let my_settings = self.repo.my_settings(conversation_id, actor).await?;
+        let my_joined_at = self
+            .repo
+            .joined_at(conversation_id, actor)
+            .await?
+            .unwrap_or_else(chrono::Utc::now);
         Ok(Ok(ConversationDetail {
+            my_settings,
+            my_joined_at,
             conversation,
             participants,
             my_role: role.as_str().to_string(),
@@ -519,6 +582,65 @@ impl<R: ChatRepository> ChatService<R> {
         // 삭제된 상태로 다시 읽어 돌려준다(본문은 비어 온다).
         let msgs = self.repo.messages(conversation_id, Some(message_id + 1), 1).await?;
         Ok(msgs.into_iter().next().map(Ok).unwrap_or(Err(ChatError::NotFound)))
+    }
+
+    /// 대화 제목 변경 (2-3) — 그룹 방장만. **1:1 은 제목이 없다.**
+    pub async fn rename(
+        &self,
+        actor: i64,
+        conversation_id: i64,
+        raw_title: &str,
+    ) -> Result<std::result::Result<String, ChatError>> {
+        let Some((role, kind)) = self.repo.membership(conversation_id, actor).await? else {
+            return Ok(Err(ChatError::NotFound));
+        };
+        if !dom::can_rename(kind, role) {
+            return Ok(Err(if kind == Kind::Direct {
+                ChatError::DirectHasFixedParticipants
+            } else {
+                ChatError::NotOwner
+            }));
+        }
+        // 생성과 **같은 정규화**를 쓴다 — 경로가 갈리면 만들 때는 거부되는 제목이 바꿀 때는
+        // 통과한다.
+        let title = match dom::normalize_title(kind, raw_title) {
+            Ok(t) => t,
+            Err(e) => return Ok(Err(e)),
+        };
+        self.repo.set_title(conversation_id, &title).await?;
+        Ok(Ok(title))
+    }
+
+    /// 내 대화 설정 갱신 (2-6) — 참여자만, 보낸 필드만.
+    pub async fn update_settings(
+        &self,
+        actor: i64,
+        conversation_id: i64,
+        patch: SettingsPatch,
+    ) -> Result<std::result::Result<dom::MySettings, ChatError>> {
+        // 참여하지 않은 대화의 설정을 바꿀 수는 없다 — 없는 것으로 답한다.
+        if self.repo.membership(conversation_id, actor).await?.is_none() {
+            return Ok(Err(ChatError::NotFound));
+        }
+        Ok(Ok(self.repo.update_my_settings(conversation_id, actor, patch).await?))
+    }
+
+    /// 메시지 검색 (2-7) — 내가 참여한 대화만.
+    ///
+    /// 빈 검색어는 **빈 결과**다(전체 목록이 아니다): 실수로 빈 요청을 보냈을 때 대화 전문이
+    /// 흘러나오면 안 된다.
+    pub async fn search_messages(
+        &self,
+        actor: i64,
+        q: &str,
+        conversation_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<MessageSearchHit>> {
+        let q = q.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.repo.search_messages(actor, q, conversation_id, limit).await
     }
 
     /// 업로드 등록 (2-1 의 1단계) — 메시지보다 먼저 존재한다.

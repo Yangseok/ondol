@@ -313,6 +313,140 @@ pub async fn send_message(
     Ok((status, Json(json!({ "data": message_json(&msg) }))).into_response())
 }
 
+#[derive(Deserialize)]
+pub struct RenameBody {
+    pub title: String,
+}
+
+/// PATCH /api/v1/chat/conversations/{id} — 제목 변경 (2-3).
+///
+/// **이것이 API 공백이었다**: 생성 시에만 제목을 지정할 수 있어, 만든 뒤에는 바꿀 방법이 없었다.
+pub async fn rename_conversation(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+    Json(body): Json<RenameBody>,
+) -> ApiResult {
+    require_scope(&auth, "message:write")?;
+    let me = actor(&auth)?;
+    let title = state
+        .chats()
+        .rename(me, id, &body.title)
+        .await
+        .map_err(infra_500)?
+        .map_err(chat_err)?;
+    Ok(Json(json!({ "data": { "title": title } })).into_response())
+}
+
+/// 설정 부분 갱신의 요청 본문 (2-6).
+///
+/// 세 필드 모두 `Option<Option<String>>` 이다: 바깥은 "보냈는가", 안쪽은 "값이 있는가"다.
+/// 한 겹이면 **"알림 켜기"(null 을 보냄)와 "이 필드는 안 보냈다"를 구분할 수 없다.**
+#[derive(Deserialize)]
+pub struct SettingsBody {
+    #[serde(default, deserialize_with = "double_option")]
+    pub muted_until: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub pinned_at: Option<Option<String>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub hidden_at: Option<Option<String>>,
+}
+
+/// `null` 과 "없음"을 구분해 받는다 — serde 기본값은 둘을 같게 만든다.
+fn double_option<'de, D>(d: D) -> std::result::Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+/// ISO8601 → unix secs. 파싱 실패는 **비움으로 보지 않는다**(그러면 오타가 알림을 켜 버린다).
+// Err 에 완성된 JSON 응답을 담는 것이 이 계층의 관례다(`require_scope` 와 같은 이유).
+#[allow(clippy::result_large_err)]
+fn parse_ts(v: &Option<Option<String>>) -> std::result::Result<Option<Option<i64>>, Response> {
+    match v {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(raw)) => match chrono::DateTime::parse_from_rfc3339(raw) {
+            Ok(t) => Ok(Some(Some(t.timestamp()))),
+            Err(_) => Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "invalid_timestamp",
+                "Timestamps must be RFC 3339.",
+            )),
+        },
+    }
+}
+
+/// PATCH /api/v1/chat/conversations/{id}/settings — 알림 끄기·고정·숨김 (2-6).
+pub async fn update_settings(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+    Json(body): Json<SettingsBody>,
+) -> ApiResult {
+    require_scope(&auth, "message:write")?;
+    let me = actor(&auth)?;
+    let patch = crate::application::chat::SettingsPatch {
+        muted_until: parse_ts(&body.muted_until)?,
+        pinned_at: parse_ts(&body.pinned_at)?,
+        hidden_at: parse_ts(&body.hidden_at)?,
+    };
+    let out = state
+        .chats()
+        .update_settings(me, id, patch)
+        .await
+        .map_err(infra_500)?
+        .map_err(chat_err)?;
+    Ok(Json(json!({ "data": settings_json(&out) })).into_response())
+}
+
+fn settings_json(s: &crate::domain::chat::MySettings) -> serde_json::Value {
+    let iso = |t: Option<i64>| {
+        t.and_then(|v| chrono::DateTime::from_timestamp(v, 0)).map(|d| d.to_rfc3339())
+    };
+    json!({
+        "muted_until": iso(s.muted_until),
+        "pinned_at": iso(s.pinned_at),
+        "hidden_at": iso(s.hidden_at),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub q: String,
+    pub conversation_id: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+/// GET /api/v1/chat/search — 메시지 검색 (2-7).
+///
+/// **내가 참여한 대화만**, 삭제분 제외, 열람 범위(2-11) 준수. 빈 검색어는 빈 결과다 —
+/// 실수로 빈 요청을 보냈을 때 대화 전문이 흘러나오면 안 된다.
+pub async fn search_messages(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Query(q): Query<SearchQuery>,
+) -> ApiResult {
+    require_scope(&auth, "message:read")?;
+    let me = actor(&auth)?;
+    let limit = q.limit.unwrap_or(30).clamp(1, 50);
+    let hits = state
+        .chats()
+        .search_messages(me, &q.q, q.conversation_id, limit)
+        .await
+        .map_err(infra_500)?;
+    Ok(Json(json!({
+        "data": hits.iter().map(|h| json!({
+            "message": message_json(&h.message),
+            "conversation_id": h.conversation_id,
+            "conversation_title": h.conversation_title,
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response())
+}
+
 /// 채팅 첨부 상한 — 에디터 이미지와 같은 크기(10MB)로 둔다. 값이 갈리면 "웹에서는 올라가는데
 /// 앱에서는 안 되는" 파일이 생긴다.
 const ATTACHMENT_MAX: usize = 10 * 1024 * 1024;

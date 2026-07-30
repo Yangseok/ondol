@@ -320,8 +320,12 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       **한 곳에서** 비운다) · 멱등키 **선점**(나중 확인으로는 막히지 않는다, 재시도는 200) ·
       레이트리밋(**카운터가 메시지 그 자체** — 별도 저장소 없이 인스턴스 간 정합) · 열람 범위(2-11).
       도메인 12 + 통합 14건. 곁들여 창 관계 부등호를 거꾸로 써서 컴파일 타임 단언이 막았다
-- [ ] **참여자 쪽** — `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) · mute/pin/hide · 검색 ·
-      D-136 스팸 판정 연결
+- [x] **참여자 쪽 (D-200)** — `PATCH /chat/conversations/{id}`(**API 공백이었다**, 생성과 같은 정규화) ·
+      mute/pin/hide(**세 값 모두 시각** — 스스로 풀리고, 무기한은 NULL 이 아니라 먼 미래) ·
+      검색(참여자 **조인**·삭제분 제외·열람 범위 — 셋 중 하나만 빠져도 남의 대화가 새어 나간다).
+      부분 갱신은 두 겹 `Option`(null 과 "안 보냄"이 구분되어야 한다). 도메인 11 + 통합 15건
+- [ ] D-136 스팸 판정 연결 (`classify_and_record` → `send_message`) — 기본은 **라벨만 적재**하고
+      차단하지 않는다(Phase 0). 임계 초과 시 신고 큐에 자동 등재
 - [ ] `chat_invites` · 공개 채널(`kind='channel'`, `visibility`, `read_only`)
 - [ ] 보존 워커 `chat_retention` — advisory lock · 배치 상한 · 첨부는 file_jobs 큐
 

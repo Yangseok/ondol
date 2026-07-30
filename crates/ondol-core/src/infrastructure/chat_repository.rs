@@ -9,7 +9,7 @@ use sqlx::PgPool;
 use crate::application::chat::{
     ChatRepository, Conversation, ConversationCard, CreatedConversation, Message, Participant,
 };
-use crate::domain::chat::{Kind, Role};
+use crate::domain::chat::{self as dom, Kind, Role};
 use crate::error::Result;
 
 pub struct SqlxChatRepository {
@@ -97,6 +97,49 @@ impl From<MessageRow> for Message {
     }
 }
 
+/// 내 대화 설정 한 줄 — `(i64, Option<..>, Option<..>, Option<..>)` 튜플은 읽히지 않는다.
+type SettingsRow = (i64, Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+/// 설정 세 값만 (대화 id 없이) — `my_settings`·`update_my_settings` 의 반환 행.
+type SettingsTriple = (Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<DateTime<Utc>>);
+
+/// 검색 결과 행 — 메시지 컬럼 + 대화 제목. `(MessageRow, String)` 튜플로는 매핑되지 않아
+/// (sqlx 는 중첩 구조체를 모른다) 평평하게 둔다.
+#[derive(sqlx::FromRow)]
+struct SearchRow {
+    id: i64,
+    conversation_id: i64,
+    sender_id: Option<i64>,
+    sender_name: Option<String>,
+    sender_avatar: Option<String>,
+    content: String,
+    created_at: DateTime<Utc>,
+    deleted_at: Option<DateTime<Utc>>,
+    deleted_by: Option<i64>,
+    client_message_id: Option<uuid::Uuid>,
+    conversation_title: String,
+}
+
+impl SearchRow {
+    /// 같은 변환을 두 번 쓰지 않도록 `MessageRow` 를 거쳐 간다 —
+    /// 삭제 본문 비우기가 그 한 곳에 있다.
+    fn into_message(self) -> Message {
+        MessageRow {
+            id: self.id,
+            conversation_id: self.conversation_id,
+            sender_id: self.sender_id,
+            sender_name: self.sender_name,
+            sender_avatar: self.sender_avatar,
+            content: self.content,
+            created_at: self.created_at,
+            deleted_at: self.deleted_at,
+            deleted_by: self.deleted_by,
+            client_message_id: self.client_message_id,
+        }
+        .into()
+    }
+}
+
 /// 첨부 행 — 메시지에 붙기 전(`message_id` NULL)에도 존재한다.
 #[derive(sqlx::FromRow)]
 struct AttachmentRow {
@@ -174,11 +217,19 @@ impl ChatRepository for SqlxChatRepository {
         offset: i64,
     ) -> Result<Vec<ConversationCard>> {
         let rows: Vec<ConversationRow> = sqlx::query_as(
+            // 정렬은 **고정 먼저, 그다음 최근 활동순** — 앱 `rules.ts::sortConversations` 와
+            // 같은 순서여야 한다(어긋나면 새로고침마다 목록 순서가 바뀐다).
+            //
+            // 숨김(2-6)은 **여기서 제외한다**: 숨긴 뒤로 새 메시지가 없는 대화만 빠지고,
+            // 새 메시지가 오면 조건이 저절로 풀려 목록에 돌아온다(값을 비우지 않는 이유).
             "SELECT c.id, c.kind, c.title, c.created_by, c.created_at,
                     COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility
              FROM chat_conversations c
              JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id = $1
-             ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
+             WHERE p.hidden_at IS NULL
+                OR COALESCE(c.last_message_at, c.created_at) > p.hidden_at
+             ORDER BY (p.pinned_at IS NOT NULL) DESC, p.pinned_at DESC,
+                      COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
              LIMIT $2 OFFSET $3",
         )
         .bind(user_id)
@@ -190,6 +241,29 @@ impl ChatRepository for SqlxChatRepository {
             return Ok(Vec::new());
         }
         let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+
+        // 내 설정도 묶음으로 — 대화마다 조회하면 목록 하나가 N+1 쿼리가 된다.
+        let settings_rows: Vec<SettingsRow> = sqlx::query_as(
+                "SELECT conversation_id, muted_until, pinned_at, hidden_at
+                   FROM chat_participants WHERE user_id = $1 AND conversation_id = ANY($2)",
+            )
+            .bind(user_id)
+            .bind(&ids)
+            .fetch_all(&self.pool)
+            .await?;
+        let settings_map: Vec<(i64, dom::MySettings)> = settings_rows
+            .into_iter()
+            .map(|(cid, m, pin, h)| {
+                (
+                    cid,
+                    dom::MySettings {
+                        muted_until: m.map(|t| t.timestamp()),
+                        pinned_at: pin.map(|t| t.timestamp()),
+                        hidden_at: h.map(|t| t.timestamp()),
+                    },
+                )
+            })
+            .collect();
 
         // 참여자·마지막 메시지·안읽음을 대화별 N+1 로 돌지 않고 **묶음 3회**로 가져온다.
         let participants: Vec<ParticipantRow> = sqlx::query_as(
@@ -240,7 +314,13 @@ impl ChatRepository for SqlxChatRepository {
                 .find(|p| p.conversation_id == id && p.user_id == user_id)
                 .map(|p| p.role.clone())
                 .unwrap_or_else(|| Role::Member.as_str().to_string());
+            let my_settings = settings_map
+                .iter()
+                .find(|(cid, _)| *cid == id)
+                .map(|(_, s)| *s)
+                .unwrap_or_default();
             cards.push(ConversationCard {
+                my_settings,
                 conversation: row.into(),
                 participants: participants
                     .iter()
@@ -511,6 +591,114 @@ impl ChatRepository for SqlxChatRepository {
             },
             created,
         ))
+    }
+
+    async fn set_title(&self, conversation_id: i64, title: &str) -> Result<()> {
+        sqlx::query("UPDATE chat_conversations SET title = $2 WHERE id = $1")
+            .bind(conversation_id)
+            .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn my_settings(&self, conversation_id: i64, user_id: i64) -> Result<dom::MySettings> {
+        let row: Option<SettingsTriple> = sqlx::query_as(
+                "SELECT muted_until, pinned_at, hidden_at FROM chat_participants
+                  WHERE conversation_id = $1 AND user_id = $2",
+            )
+            .bind(conversation_id)
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row
+            .map(|(m, p, h)| dom::MySettings {
+                muted_until: m.map(|t| t.timestamp()),
+                pinned_at: p.map(|t| t.timestamp()),
+                hidden_at: h.map(|t| t.timestamp()),
+            })
+            .unwrap_or_default())
+    }
+
+    async fn update_my_settings(
+        &self,
+        conversation_id: i64,
+        user_id: i64,
+        patch: crate::application::chat::SettingsPatch,
+    ) -> Result<dom::MySettings> {
+        // **보낸 필드만 바꾼다.** `COALESCE` 로는 안 된다 — 그러면 "비우기"를 표현할 수 없다
+        // (NULL 을 보내면 기존 값이 유지된다). 그래서 "바꿀 것인가"를 별 인자로 함께 넘기고
+        // `CASE` 로 가른다.
+        let row: SettingsTriple = sqlx::query_as(
+                "UPDATE chat_participants SET
+                    muted_until = CASE WHEN $3 THEN to_timestamp($4::double precision) ELSE muted_until END,
+                    pinned_at   = CASE WHEN $5 THEN to_timestamp($6::double precision) ELSE pinned_at END,
+                    hidden_at   = CASE WHEN $7 THEN to_timestamp($8::double precision) ELSE hidden_at END
+                  WHERE conversation_id = $1 AND user_id = $2
+                RETURNING muted_until, pinned_at, hidden_at",
+            )
+            .bind(conversation_id)
+            .bind(user_id)
+            .bind(patch.muted_until.is_some())
+            .bind(patch.muted_until.flatten().map(|v| v as f64))
+            .bind(patch.pinned_at.is_some())
+            .bind(patch.pinned_at.flatten().map(|v| v as f64))
+            .bind(patch.hidden_at.is_some())
+            .bind(patch.hidden_at.flatten().map(|v| v as f64))
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(dom::MySettings {
+            muted_until: row.0.map(|t| t.timestamp()),
+            pinned_at: row.1.map(|t| t.timestamp()),
+            hidden_at: row.2.map(|t| t.timestamp()),
+        })
+    }
+
+    async fn search_messages(
+        &self,
+        user_id: i64,
+        q: &str,
+        conversation_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<crate::application::chat::MessageSearchHit>> {
+        // 세 겹으로 좁힌다:
+        // ① `chat_participants` 조인 — **내가 참여한 대화만**. 없으면 남의 대화가 검색된다.
+        // ② `deleted_at IS NULL` — 삭제된 메시지는 검색에 나오지 않는다(삭제의 뜻이 사라진다).
+        // ③ 열람 범위(2-11) — `since_join` 이면 내가 들어오기 전 메시지를 제외한다.
+        //    목록 조회는 도메인이 자르지만 검색은 **SQL 이 자른다**: 페이지 안에서 거르는 것과
+        //    달리 검색은 전체를 훑으므로, 나중에 걸러내면 상한이 무의미해진다.
+        let rows: Vec<SearchRow> = sqlx::query_as(
+            "SELECT m.id, m.conversation_id, m.sender_id,
+                    COALESCE(NULLIF(u.nickname, ''), u.username) AS sender_name,
+                    u.avatar AS sender_avatar,
+                    m.content, m.created_at, m.deleted_at, m.deleted_by, m.client_message_id,
+                    c.title AS conversation_title
+               FROM chat_messages m
+               JOIN chat_participants p
+                 ON p.conversation_id = m.conversation_id AND p.user_id = $1
+               JOIN chat_conversations c ON c.id = m.conversation_id
+               LEFT JOIN users u ON u.id = m.sender_id
+              WHERE m.deleted_at IS NULL
+                AND m.content ILIKE '%' || $2 || '%'
+                AND ($3::BIGINT IS NULL OR m.conversation_id = $3)
+                AND (c.history_visibility = 'all' OR m.created_at >= p.joined_at)
+              ORDER BY m.id DESC
+              LIMIT $4",
+        )
+        .bind(user_id)
+        .bind(q)
+        .bind(conversation_id)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| crate::application::chat::MessageSearchHit {
+                conversation_id: r.conversation_id,
+                conversation_title: r.conversation_title.clone(),
+                message: r.into_message(),
+            })
+            .collect())
     }
 
     /// 메시지 하나의 소프트 삭제 (2-2) — 이미 지워진 것은 건드리지 않는다.

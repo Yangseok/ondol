@@ -558,6 +558,36 @@
 { "data": { "pending": 2 } }      // pending_count</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-chat-rename">
+      <h3>{{ t(key="dv.ep_chat_rename", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">PATCH</span><span class="api-path">/api/v1/chat/conversations/{id}</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_rename_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X PATCH {{ site_url }}/api/v1/chat/conversations/1 \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"title":"주말 등산"}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "title": "주말 등산" } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-settings">
+      <h3>{{ t(key="dv.ep_chat_settings", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">PATCH</span><span class="api-path">/api/v1/chat/conversations/{id}/settings</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_settings_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X PATCH {{ site_url }}/api/v1/chat/conversations/1/settings \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"muted_until":"2026-08-01T00:00:00Z"}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "muted_until": "2026-08-01T00:00:00+00:00",
+              "pinned_at": null, "hidden_at": null } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-search">
+      <h3>{{ t(key="dv.ep_chat_search", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/search</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_search_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/chat/search?q=자료&limit=10" -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "message": { "id": 42, "content": "자료는 미리 올려둘게요.", … },
+              "conversation_id": 1, "conversation_title": "온돌 스터디" } ] }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-chat-message-delete">
       <h3>{{ t(key="dv.ep_chat_msg_delete", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/messages/{id}</span><span class="badge">message:write</span></div>

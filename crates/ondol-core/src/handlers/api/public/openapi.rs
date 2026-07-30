@@ -326,10 +326,44 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                     "responses": chat_create_responses
                 }
             },
-            "/chat/conversations/{id}": { "get": {
-                "tags": ["Read"], "summary": "Conversation detail",
+            "/chat/conversations/{id}": {
+                "get": {
+                    "tags": ["Read"], "summary": "Conversation detail",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation ID") ], "responses": r_get
+                },
+                "patch": {
+                    "tags": ["Write/order"], "summary": "Rename the conversation",
+                    "description": "This was the API gap: a title could only be set at creation, so there was no way to change it afterwards. Group owners only — a 1:1 conversation has no title of its own (the peer's name is drawn instead), so renaming one answers `direct_fixed_participants`. The title goes through the **same normalisation as creation**, otherwise a title rejected when creating would be accepted when renaming.",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                    "requestBody": body(json!(["title"]), json!({ "title": {"type":"string","description":"1-100 characters"} })),
+                    "responses": r_get
+                }
+            },
+            "/chat/conversations/{id}/settings": { "patch": {
+                "tags": ["Write/order"], "summary": "Mute, pin, hide (per member)",
+                "description": "These live on the participant row because they differ per person — on the conversation row, one member pinning would pin it for everyone. Each field is optional and **only the fields you send change**: sending `null` clears one, omitting it leaves it alone, so `null` and \"not sent\" must stay distinguishable. `muted_until` is a **time, not a boolean**, so \"mute for an hour\" is expressible and expires by itself. Hiding is not leaving: the conversation returns to the list as soon as a new message arrives.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                "requestBody": body(
+                    json!([]),
+                    json!({
+                        "muted_until": {"type":"string","description":"RFC 3339, or null to unmute"},
+                        "pinned_at": {"type":"string","description":"RFC 3339, or null to unpin"},
+                        "hidden_at": {"type":"string","description":"RFC 3339, or null to unhide"}
+                    })
+                ),
+                "responses": r_get
+            }},
+            "/chat/search": { "get": {
+                "tags": ["Read"], "summary": "Search my messages",
+                "description": "Narrowed three ways: **only conversations I take part in** (a participant join, not a filter), deleted messages excluded (otherwise deleting means nothing), and the history window (2-11) honoured. An empty query returns an empty list rather than everything — a stray empty request must not spill a conversation. Matching uses the same pg_trgm approach as post search (D-083) so a phrase found on a board is also found in chat.",
                 "security": [{ "oauth2": ["message:read"] }],
-                "parameters": [ p("id","path","integer",true,"Conversation ID") ], "responses": r_get
+                "parameters": [ p("q","query","string",true,"Search text"),
+                                p("conversation_id","query","integer",false,"Limit to one conversation"),
+                                p("limit","query","integer",false,"Max results (default 30, max 50)") ],
+                "responses": r_get
             }},
             "/chat/conversations/{id}/messages": {
                 "get": {

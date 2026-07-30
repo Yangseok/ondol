@@ -295,6 +295,20 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 - 첨부는 2단계(업로드 → 전송)이고 `uploader_id = 나 AND message_id IS NULL` 로 좁혀 붙인다
 - 열람 범위(2-11)는 **도메인이 자른다**(SQL 아님) — 판정이 두 곳에 살지 않게
 
+### 대화별 설정·검색 (D-200) — **시각이지 불리언이 아니다**
+
+- 컬럼 3 + 인덱스: `chat_participants.muted_until·pinned_at·hidden_at` / `content` pg_trgm GIN
+- 세 값 모두 **시각**이다: `muted_until` 은 시각 비교라 스스로 풀리고(워커가 비우는 방식이면
+  워커가 멈춘 동안 계속 꺼져 있다), 무기한은 `NULL` 이 아니라 **먼 미래**(`NULL` 은 이미 "켬")
+- **숨김은 나가기가 아니다** — 판정이 "숨긴 뒤로 새 메시지가 없었는가"라서 조건이 저절로 풀린다.
+  값을 비우는 방식이면 메시지마다 참여자 전원의 행을 고쳐야 한다(D-156 의 함정)
+- 부분 갱신은 **두 겹 `Option`** — `null`(비움)과 "안 보냄"이 구분되어야 한다. SQL 도
+  `COALESCE` 가 아니라 `CASE WHEN $n THEN ... ELSE 기존값 END`
+- 정렬은 서버 쿼리 · 도메인 `list_sort_key` · 앱 `sortConversations` **셋이 같은 규칙**이다 —
+  어긋나면 새로고침마다 목록 순서가 바뀐다
+- 검색은 세 겹으로 좁힌다(참여자 **조인**·삭제분 제외·열람 범위). 목록은 도메인이 자르지만
+  검색은 **SQL 이** 자른다 — 전체를 훑으므로 나중에 걸러내면 `LIMIT` 이 무의미해진다
+
 ### 앱 인증 (D-194~D-196) — 세션 없는 클라이언트
 
 - `domain/app_auth.rs`(캡차 챌린지·1st-party 판정) · `domain/apple_auth.rs`(id_token 클레임)
