@@ -4280,6 +4280,12 @@ M8 두 번째 슬라이스. `DELETE /api/v1/auth/account` + `GET /auth/withdrawa
 
 유예 중이 아닌 계정에는 **409 `not_withdrawing`** 이다 — 토큰을 주면 이 경로가 두 번째 로그인 문이 된다.
 
+### 곁들여 — 상수 불변식은 컴파일 타임에
+
+`CAPTCHA_AFTER_FAILS < MAX_FAILS`(D-194) 를 테스트가 아니라 `const _: () = assert!(...)` 로 옮겼다.
+clippy 의 `assertions_on_constants` 가 알려준 것을 **개선으로 받았다** — 두 값이 상수이므로 어긋난
+설정이 빌드를 통과할 이유가 없다. 테스트로 두면 테스트를 돌리기 전까지 잘못된 바이너리가 존재한다.
+
 ### 곁들여 — `openWeb` 을 `config.ts` 로
 
 로그인 화면의 지역 함수였는데 탈퇴 화면도 같은 것이 필요해졌다. `absoluteUrl`(API_BASE)과
