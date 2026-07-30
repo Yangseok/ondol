@@ -52,6 +52,19 @@ fn chat_err(e: ChatError) -> Response {
         TooManyParticipants => (StatusCode::BAD_REQUEST, "too_many_participants", "Too many participants."),
         SelfConversation => (StatusCode::BAD_REQUEST, "self_conversation", "You cannot chat with yourself."),
         UnknownParticipant => (StatusCode::BAD_REQUEST, "unknown_participant", "Unknown member."),
+        ReadOnly => (
+            StatusCode::FORBIDDEN,
+            "read_only_conversation",
+            "Only the owner can post in this conversation.",
+        ),
+        RateLimited => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many messages. Slow down.",
+        ),
+        // 참여하지 않은 대화의 것도 여기로 온다 — **없는 것으로 답한다**.
+        NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found."),
+        Forbidden => (StatusCode::FORBIDDEN, "forbidden", "You cannot do that."),
     };
     err_json(status, code, msg)
 }
@@ -76,8 +89,28 @@ fn message_json(m: &Message) -> serde_json::Value {
         "conversation_id": m.conversation_id,
         "sender_id": m.sender_id,
         "sender_name": m.sender_name,
+        "sender_avatar": m.sender_avatar,
+        // 삭제된 메시지의 본문은 이미 비어 있다(리포지토리가 한 곳에서 비운다) —
+        // 여기서 다시 지우지 않는 이유: 두 곳에서 지우면 한 곳이 빠질 때 알 수 없다.
         "content": m.content,
         "created_at": m.created_at,
+        "deleted_at": m.deleted_at,
+        "deleted_by": m.deleted_by,
+        "attachments": m.attachments.iter().map(attachment_json).collect::<Vec<_>>(),
+        "client_message_id": m.client_message_id,
+    })
+}
+
+fn attachment_json(a: &crate::application::chat::Attachment) -> serde_json::Value {
+    json!({
+        "id": a.id,
+        "message_id": a.message_id,
+        "path": a.path,
+        "mime": a.mime,
+        "size": a.size,
+        "width": a.width,
+        "height": a.height,
+        "thumb_path": a.thumb_path,
     })
 }
 
@@ -237,6 +270,14 @@ pub async fn messages(
 
 #[derive(Deserialize)]
 pub struct SendBody {
+    /// 오프라인 큐 멱등키 (2-8) — 재시도해도 같은 메시지가 두 번 남지 않는다.
+    #[serde(default)]
+    pub client_message_id: Option<uuid::Uuid>,
+    /// 먼저 올려 둔 첨부의 id (2-1 의 2단계). 내가 올렸고 아직 붙지 않은 것만 붙는다.
+    #[serde(default)]
+    pub attachment_ids: Vec<i64>,
+    /// 첨부만 보내는 메시지는 본문이 없다 — 생략 가능해야 한다(2-1).
+    #[serde(default)]
     pub content: String,
 }
 
@@ -249,22 +290,131 @@ pub async fn send_message(
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    let msg = state
+    let (msg, created) = state
         .chats()
-        .send(me, id, &body.content)
+        .send(me, id, &body.content, body.client_message_id, &body.attachment_ids)
         .await
         .map_err(infra_500)?
         .map_err(chat_err)?;
-    // 저장이 끝난 뒤에만 알린다 — 실시간이 먼저 가면 재조회로 확인되지 않는 유령 메시지가 뜬다.
-    state.chat_realtime.publish(ChatEvent::Message {
+    // **재시도는 다시 알리지 않는다** — 같은 메시지가 두 번 도착하면 화면에 두 줄이 뜬다.
+    if created {
+        // 저장이 끝난 뒤에만 알린다 — 실시간이 먼저 가면 재조회로 확인되지 않는 유령 메시지가 뜬다.
+        state.chat_realtime.publish(ChatEvent::Message {
+            conversation_id: msg.conversation_id,
+            id: msg.id,
+            sender_id: msg.sender_id,
+            sender_name: msg.sender_name.clone(),
+            content: msg.content.clone(),
+            created_at: msg.created_at,
+        });
+    }
+    // 새로 만들었으면 201, 멱등키 재시도면 200 — 앱이 "이미 보냈다"를 구분할 수 있어야 한다.
+    let status = if created { StatusCode::CREATED } else { StatusCode::OK };
+    Ok((status, Json(json!({ "data": message_json(&msg) }))).into_response())
+}
+
+/// 채팅 첨부 상한 — 에디터 이미지와 같은 크기(10MB)로 둔다. 값이 갈리면 "웹에서는 올라가는데
+/// 앱에서는 안 되는" 파일이 생긴다.
+const ATTACHMENT_MAX: usize = 10 * 1024 * 1024;
+
+/// POST /api/v1/chat/conversations/{id}/attachments — 업로드 (2-1 의 **1단계**).
+///
+/// 메시지 전송과 분리한 이유: 전송이 실패해 재시도할 때 **파일을 다시 올리지 않기 위해서다.**
+/// 여기서 만든 id 를 전송 요청의 `attachment_ids` 에 담는다.
+///
+/// 대화 경로 아래에 두는 것은 **참여자만 올릴 수 있게** 하기 위해서다 — 대화와 무관한
+/// 업로드 엔드포인트를 열면 토큰 하나로 우리 저장소에 파일을 쌓을 수 있다.
+pub async fn upload_attachment(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+    mut multipart: axum::extract::Multipart,
+) -> ApiResult {
+    require_scope(&auth, "message:write")?;
+    let me = actor(&auth)?;
+    // 참여 확인 — 아니면 **없는 것으로 답한다**(대화의 존재를 알려 주지 않는다).
+    if state.chats().repo_membership(id, me).await.map_err(infra_500)?.is_none() {
+        return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Not found."));
+    }
+
+    let mut picked: Option<(String, axum::body::Bytes)> = None;
+    while let Ok(Some(field)) = multipart.next_field().await {
+        if field.name() == Some("file") {
+            let name = field.file_name().unwrap_or("").to_string();
+            if let Ok(bytes) = field.bytes().await {
+                if !bytes.is_empty() {
+                    picked = Some((name, bytes));
+                }
+            }
+        }
+    }
+    let Some((filename, bytes)) = picked else {
+        return Err(err_json(StatusCode::BAD_REQUEST, "no_file", "A file is required."));
+    };
+    if bytes.len() > ATTACHMENT_MAX {
+        return Err(err_json(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "File is too large."));
+    }
+    // 실행 가능 확장자 거부 (D-142) — 첨부는 URL 로 열리므로 `.svg`/`.html` 이 통과하면
+    // 그 대화를 보는 모든 사람에게 스크립트가 실행된다.
+    if crate::media::is_dangerous_upload_ext(&filename) {
+        tracing::warn!(file = %filename, "실행 가능 확장자 채팅 첨부 거부");
+        return Err(err_json(StatusCode::BAD_REQUEST, "bad_type", "This file type is not allowed."));
+    }
+
+    // 서버측 정규화 백스톱 (D-099) — 클라 축소를 우회한 큰 이미지를 줄인다. CPU 바운드라
+    // 블로킹 풀에서 (D-062 동형).
+    let ext = filename.rsplit('.').next().unwrap_or("bin").to_lowercase();
+    let normalized: Option<Vec<u8>> = if crate::media::is_raster(&filename) {
+        let raw = bytes.clone();
+        tokio::task::spawn_blocking(move || crate::media::shrink_to_jpeg(&raw))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let (store_bytes, ext) = match &normalized {
+        Some(jpeg) => (jpeg.as_slice(), "jpg".to_string()),
+        None => (bytes.as_ref(), ext),
+    };
+    let stored = format!("chat/{}.{}", uuid::Uuid::new_v4(), ext);
+    state.files.save(&stored, store_bytes).await.map_err(|e| {
+        tracing::error!("[api/chat] 첨부 저장 실패: {e:?}");
+        err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Internal server error.")
+    })?;
+
+    let mime = crate::media::content_type_for(&stored);
+    let att = state
+        .chats()
+        .upload_attachment(me, &format!("/uploads/{stored}"), mime, store_bytes.len() as i64, None, None)
+        .await
+        .map_err(infra_500)?;
+    Ok((StatusCode::CREATED, Json(json!({ "data": attachment_json(&att) }))).into_response())
+}
+
+/// DELETE /api/v1/chat/messages/{id} — 메시지 소프트 삭제 (2-2).
+///
+/// **자리를 남긴다**: 흔적 없이 사라지면 대화가 어긋난 것처럼 읽힌다. 응답은 삭제된 상태의
+/// 메시지이고 본문은 비어 있다 — 화면이 "삭제된 메시지입니다"를 그린다.
+pub async fn delete_message(
+    State(state): State<AppState>,
+    Extension(auth): Extension<ApiAuth>,
+    Path(id): Path<i64>,
+) -> ApiResult {
+    require_scope(&auth, "message:write")?;
+    let me = actor(&auth)?;
+    let msg = state
+        .chats()
+        .delete_message(me, id)
+        .await
+        .map_err(infra_500)?
+        .map_err(chat_err)?;
+    state.chat_realtime.publish(ChatEvent::MessageDeleted {
         conversation_id: msg.conversation_id,
         id: msg.id,
-        sender_id: msg.sender_id,
-        sender_name: msg.sender_name.clone(),
-        content: msg.content.clone(),
-        created_at: msg.created_at,
+        deleted_by: me,
     });
-    Ok((StatusCode::CREATED, Json(json!({ "data": message_json(&msg) }))).into_response())
+    Ok(Json(json!({ "data": message_json(&msg) })).into_response())
 }
 
 #[derive(Deserialize)]

@@ -20,6 +20,18 @@ impl SqlxChatRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// 메시지 하나의 첨부 — 전송 응답이 **DB 에서 다시 읽어** 실제로 붙은 것만 담게 한다.
+    async fn attachments_of(&self, message_id: i64) -> Result<Vec<crate::application::chat::Attachment>> {
+        let rows: Vec<AttachmentRow> = sqlx::query_as(
+            "SELECT id, message_id, path, mime, size, width, height, thumb_path
+               FROM chat_attachments WHERE message_id = $1 ORDER BY id",
+        )
+        .bind(message_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
 }
 
 /// 대화 행 — `Conversation` 이 컬럼 구성을 따라다니지 않도록 매핑 전용 타입.
@@ -31,6 +43,7 @@ struct ConversationRow {
     created_by: Option<i64>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
+    history_visibility: String,
 }
 
 impl From<ConversationRow> for Conversation {
@@ -42,6 +55,9 @@ impl From<ConversationRow> for Conversation {
             created_by: r.created_by,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            history_visibility: r.history_visibility,
+            // 공개 채널 스키마는 다음 슬라이스(§11-5)에서 온다 — 지금은 공지 채널이 없다.
+            read_only: false,
         }
     }
 }
@@ -52,19 +68,59 @@ struct MessageRow {
     conversation_id: i64,
     sender_id: Option<i64>,
     sender_name: Option<String>,
+    sender_avatar: Option<String>,
     content: String,
     created_at: DateTime<Utc>,
+    deleted_at: Option<DateTime<Utc>>,
+    deleted_by: Option<i64>,
+    client_message_id: Option<uuid::Uuid>,
 }
 
 impl From<MessageRow> for Message {
     fn from(r: MessageRow) -> Self {
+        // **삭제된 메시지의 본문은 여기서 비운다.** 한 곳에서 비워야 어떤 조회 경로로 와도
+        // 본문이 새지 않는다 — 핸들러마다 지우면 언젠가 한 경로가 빠진다.
+        let deleted = r.deleted_at.is_some();
         Message {
             id: r.id,
             conversation_id: r.conversation_id,
             sender_id: r.sender_id,
             sender_name: r.sender_name.unwrap_or_default(),
-            content: r.content,
+            sender_avatar: r.sender_avatar.unwrap_or_default(),
+            content: if deleted { String::new() } else { r.content },
             created_at: r.created_at,
+            deleted_at: r.deleted_at,
+            deleted_by: r.deleted_by,
+            attachments: Vec::new(),
+            client_message_id: r.client_message_id,
+        }
+    }
+}
+
+/// 첨부 행 — 메시지에 붙기 전(`message_id` NULL)에도 존재한다.
+#[derive(sqlx::FromRow)]
+struct AttachmentRow {
+    id: i64,
+    message_id: Option<i64>,
+    path: String,
+    mime: String,
+    size: i64,
+    width: Option<i32>,
+    height: Option<i32>,
+    thumb_path: Option<String>,
+}
+
+impl From<AttachmentRow> for crate::application::chat::Attachment {
+    fn from(r: AttachmentRow) -> Self {
+        Self {
+            id: r.id,
+            message_id: r.message_id,
+            path: r.path,
+            mime: r.mime,
+            size: r.size,
+            width: r.width,
+            height: r.height,
+            thumb_path: r.thumb_path,
         }
     }
 }
@@ -102,7 +158,7 @@ impl ChatRepository for SqlxChatRepository {
     async fn find(&self, conversation_id: i64) -> Result<Option<Conversation>> {
         let row: Option<ConversationRow> = sqlx::query_as(
             "SELECT id, kind, title, created_by, created_at,
-                    COALESCE(last_message_at, created_at) AS updated_at
+                    COALESCE(last_message_at, created_at) AS updated_at, history_visibility
              FROM chat_conversations WHERE id = $1",
         )
         .bind(conversation_id)
@@ -119,7 +175,7 @@ impl ChatRepository for SqlxChatRepository {
     ) -> Result<Vec<ConversationCard>> {
         let rows: Vec<ConversationRow> = sqlx::query_as(
             "SELECT c.id, c.kind, c.title, c.created_by, c.created_at,
-                    COALESCE(c.last_message_at, c.created_at) AS updated_at
+                    COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility
              FROM chat_conversations c
              JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id = $1
              ORDER BY COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC
@@ -153,7 +209,8 @@ impl ChatRepository for SqlxChatRepository {
             "SELECT DISTINCT ON (m.conversation_id)
                     m.id, m.conversation_id, m.sender_id,
                     COALESCE(NULLIF(u.nickname, ''), u.username) AS sender_name,
-                    m.content, m.created_at
+                    u.avatar AS sender_avatar,
+                    m.content, m.created_at, m.deleted_at, m.deleted_by, m.client_message_id
              FROM chat_messages m
              LEFT JOIN users u ON u.id = m.sender_id
              WHERE m.conversation_id = ANY($1)
@@ -203,8 +260,14 @@ impl ChatRepository for SqlxChatRepository {
                         conversation_id: m.conversation_id,
                         sender_id: m.sender_id,
                         sender_name: m.sender_name.clone().unwrap_or_default(),
-                        content: m.content.clone(),
+                        sender_avatar: m.sender_avatar.clone().unwrap_or_default(),
+                        // 목록 미리보기도 삭제된 메시지의 본문을 보여주지 않는다.
+                        content: if m.deleted_at.is_some() { String::new() } else { m.content.clone() },
                         created_at: m.created_at,
+                        deleted_at: m.deleted_at,
+                        deleted_by: m.deleted_by,
+                        attachments: Vec::new(),
+                        client_message_id: m.client_message_id,
                     }),
                 unread: unread.iter().find(|(c, _)| *c == id).map(|(_, n)| *n).unwrap_or(0),
                 my_role,
@@ -328,7 +391,8 @@ impl ChatRepository for SqlxChatRepository {
         let rows: Vec<MessageRow> = sqlx::query_as(
             "SELECT m.id, m.conversation_id, m.sender_id,
                     COALESCE(NULLIF(u.nickname, ''), u.username) AS sender_name,
-                    m.content, m.created_at
+                    u.avatar AS sender_avatar,
+                    m.content, m.created_at, m.deleted_at, m.deleted_by, m.client_message_id
              FROM chat_messages m
              LEFT JOIN users u ON u.id = m.sender_id
              WHERE m.conversation_id = $1 AND ($2::BIGINT IS NULL OR m.id < $2)
@@ -357,40 +421,194 @@ impl ChatRepository for SqlxChatRepository {
         conversation_id: i64,
         sender_id: i64,
         content: &str,
-    ) -> Result<Message> {
-        // 저장과 목록 정렬 기준(last_message_at)은 **한 트랜잭션**이어야 한다 —
-        // 갈라지면 방금 온 메시지가 목록 맨 아래에 처박힌다.
+        client_message_id: Option<uuid::Uuid>,
+        attachment_ids: &[i64],
+    ) -> Result<(Message, bool)> {
+        // 저장·정렬 기준·첨부 연결은 **한 트랜잭션**이어야 한다.
+        // 갈라지면 방금 온 메시지가 목록 맨 아래에 처박히거나, 첨부 없는 빈 메시지가 남는다.
         let mut tx = self.pool.begin().await?;
-        let (id, created_at): (i64, DateTime<Utc>) = sqlx::query_as(
-            "INSERT INTO chat_messages(conversation_id, sender_id, content)
-             VALUES($1,$2,$3) RETURNING id, created_at",
+
+        // **멱등키 선점** (D-148): 나중에 확인하는 방식으로는 막히지 않는다 — 두 요청이
+        // 동시에 오면 둘 다 "없다"를 보고 둘 다 쓴다. `ON CONFLICT DO NOTHING` 이
+        // 그 경쟁을 한 문장으로 끝낸다.
+        let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
+            "INSERT INTO chat_messages(conversation_id, sender_id, content, client_message_id)
+             VALUES($1,$2,$3,$4)
+             ON CONFLICT (conversation_id, client_message_id) WHERE client_message_id IS NOT NULL
+             DO NOTHING
+             RETURNING id, created_at",
         )
         .bind(conversation_id)
         .bind(sender_id)
         .bind(content)
-        .fetch_one(&mut *tx)
+        .bind(client_message_id)
+        .fetch_optional(&mut *tx)
         .await?;
-        sqlx::query("UPDATE chat_conversations SET last_message_at = $2 WHERE id = $1")
-            .bind(conversation_id)
-            .bind(created_at)
-            .execute(&mut *tx)
-            .await?;
+
+        let (id, created_at, created) = match inserted {
+            Some((id, at)) => (id, at, true),
+            // 이미 있다 — 재시도다. **기존 메시지를 그대로 돌려준다**: 오류를 주면 앱이
+            // 다시 재시도하고, 새로 만들면 같은 말이 두 번 남는다.
+            None => {
+                let existing: (i64, DateTime<Utc>) = sqlx::query_as(
+                    "SELECT id, created_at FROM chat_messages
+                      WHERE conversation_id = $1 AND client_message_id = $2",
+                )
+                .bind(conversation_id)
+                .bind(client_message_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                (existing.0, existing.1, false)
+            }
+        };
+
+        if created {
+            sqlx::query("UPDATE chat_conversations SET last_message_at = $2 WHERE id = $1")
+                .bind(conversation_id)
+                .bind(created_at)
+                .execute(&mut *tx)
+                .await?;
+            if !attachment_ids.is_empty() {
+                // **조건을 좁혀서** 붙인다: 내가 올렸고 아직 어디에도 붙지 않은 것만.
+                // 조건이 없으면 남의 업로드나 이미 보낸 첨부를 내 메시지에 붙일 수 있다.
+                sqlx::query(
+                    "UPDATE chat_attachments SET message_id = $1
+                      WHERE id = ANY($2) AND uploader_id = $3 AND message_id IS NULL",
+                )
+                .bind(id)
+                .bind(attachment_ids)
+                .bind(sender_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
         tx.commit().await?;
 
-        let name: Option<(String,)> = sqlx::query_as(
-            "SELECT COALESCE(NULLIF(nickname, ''), username) FROM users WHERE id = $1",
+        let who: Option<(String, String)> = sqlx::query_as(
+            "SELECT COALESCE(NULLIF(nickname, ''), username), avatar FROM users WHERE id = $1",
         )
         .bind(sender_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(Message {
-            id,
-            conversation_id,
-            sender_id: Some(sender_id),
-            sender_name: name.map(|(n,)| n).unwrap_or_default(),
-            content: content.to_string(),
-            created_at,
-        })
+        let (name, avatar) = who.unwrap_or_default();
+
+        // 응답의 첨부는 **DB 에서 다시 읽는다** — 요청이 보낸 id 를 그대로 되돌려주면
+        // 위 조건에 걸러진 것(남의 업로드)까지 붙은 것처럼 보인다.
+        let attachments = self.attachments_of(id).await?;
+        Ok((
+            Message {
+                id,
+                conversation_id,
+                sender_id: Some(sender_id),
+                sender_name: name,
+                sender_avatar: avatar,
+                content: content.to_string(),
+                created_at,
+                deleted_at: None,
+                deleted_by: None,
+                attachments,
+                client_message_id,
+            },
+            created,
+        ))
+    }
+
+    /// 메시지 하나의 소프트 삭제 (2-2) — 이미 지워진 것은 건드리지 않는다.
+    ///
+    /// `WHERE deleted_at IS NULL` 이 조건이자 경합 방어다: 두 사람이 동시에 지워도
+    /// `deleted_by` 는 먼저 도달한 쪽으로 남고, 나중 요청은 "이미 지워졌다"를 받는다.
+    async fn soft_delete_message(&self, message_id: i64, by: i64) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE chat_messages SET deleted_at = now(), deleted_by = $2
+              WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(message_id)
+        .bind(by)
+        .execute(&self.pool)
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
+
+    /// 삭제 권한 판정의 입력 — (대화 id, 작성자, 이미 지워졌는가).
+    async fn message_facts(&self, message_id: i64) -> Result<Option<(i64, Option<i64>, bool)>> {
+        let row: Option<(i64, Option<i64>, Option<DateTime<Utc>>)> = sqlx::query_as(
+            "SELECT conversation_id, sender_id, deleted_at FROM chat_messages WHERE id = $1",
+        )
+        .bind(message_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(c, s, d)| (c, s, d.is_some())))
+    }
+
+    /// 최근 N초 안에 이 사람이 보낸 메시지 수 (2-4 레이트리밋).
+    ///
+    /// **별도 카운터를 두지 않는다** — 메시지가 이미 테이블에 있으므로 이 조회가 정확한
+    /// 카운터이고, 인스턴스가 늘어도 답이 갈리지 않는다(D-179 의 함정을 만들지 않는다).
+    async fn recent_message_count(&self, sender_id: i64, seconds: i64) -> Result<i64> {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT COUNT(*) FROM chat_messages
+              WHERE sender_id = $1 AND created_at > now() - make_interval(secs => $2::double precision)",
+        )
+        .bind(sender_id)
+        .bind(seconds as f64)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(n)
+    }
+
+    /// 업로드 하나 등록 — 아직 메시지에 붙지 않은 상태(2단계 업로드의 1단계).
+    async fn insert_attachment(
+        &self,
+        uploader_id: i64,
+        path: &str,
+        mime: &str,
+        size: i64,
+        width: Option<i32>,
+        height: Option<i32>,
+    ) -> Result<crate::application::chat::Attachment> {
+        let row: AttachmentRow = sqlx::query_as(
+            "INSERT INTO chat_attachments(uploader_id, path, mime, size, width, height)
+             VALUES($1,$2,$3,$4,$5,$6)
+             RETURNING id, message_id, path, mime, size, width, height, thumb_path",
+        )
+        .bind(uploader_id)
+        .bind(path)
+        .bind(mime)
+        .bind(size)
+        .bind(width)
+        .bind(height)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.into())
+    }
+
+    async fn attachments_for(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<Vec<crate::application::chat::Attachment>> {
+        if message_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<AttachmentRow> = sqlx::query_as(
+            "SELECT id, message_id, path, mime, size, width, height, thumb_path
+               FROM chat_attachments WHERE message_id = ANY($1) ORDER BY id",
+        )
+        .bind(message_ids)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(Into::into).collect())
+    }
+
+    /// 내가 이 대화에 들어온 시각 — `since_join` 판정의 기준점 (2-11).
+    async fn joined_at(&self, conversation_id: i64, user_id: i64) -> Result<Option<DateTime<Utc>>> {
+        let row: Option<(DateTime<Utc>,)> = sqlx::query_as(
+            "SELECT joined_at FROM chat_participants WHERE conversation_id = $1 AND user_id = $2",
+        )
+        .bind(conversation_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|(t,)| t))
     }
 
     async fn read_cursor(&self, conversation_id: i64, user_id: i64) -> Result<Option<i64>> {

@@ -493,6 +493,9 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         // 줄 단위로 훑어 라우트 목록을 뽑고, 그 목록을 openapi·HTML 문서와 대조한다 (D-138).
         .route("/api/v1/chat/conversations/{id}/messages", get(messages).post(send_message))
         .route("/api/v1/chat/conversations/{id}/read", post_to(mark_read))
+        // 메시지 소프트 삭제 (§11-4 2-2) — 대화가 아니라 **메시지** 기준 경로다.
+        .route("/api/v1/chat/messages/{id}", delete(delete_message))
+        .route("/api/v1/chat/conversations/{id}/attachments", post_to(upload_attachment))
         .route("/api/v1/chat/conversations/{id}/participants", post_to(invite_participants))
         .route("/api/v1/chat/conversations/{id}/participants/{user_id}", delete(remove_participant))
         .route("/api/v1/chat/unread_count", get(unread_count))

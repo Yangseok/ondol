@@ -316,8 +316,12 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       도메인 10 + 유스케이스 12 + 통합 13건
 - [ ] 관리자 신고 큐 (`/admin/chat/reports` 목록·상세(스냅샷 뷰)·처리) — 처리 결과를 `admin_audit_log` 와
       조정 아카이브(D-136 라벨)에 함께 남긴다. `moderation::record` 가 이미 있어 배선만 남았다
-- [ ] 첨부 · 메시지 소프트 삭제 · `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) ·
-      레이트리밋 · D-136 판정 연결 · mute/pin/hide · 검색 · `client_message_id` 멱등키 · 열람 범위
+- [x] **메시지 쪽 (D-199)** — 첨부(2단계, 내 업로드만 붙는다) · 소프트 삭제(자리를 남기고 본문은
+      **한 곳에서** 비운다) · 멱등키 **선점**(나중 확인으로는 막히지 않는다, 재시도는 200) ·
+      레이트리밋(**카운터가 메시지 그 자체** — 별도 저장소 없이 인스턴스 간 정합) · 열람 범위(2-11).
+      도메인 12 + 통합 14건. 곁들여 창 관계 부등호를 거꾸로 써서 컴파일 타임 단언이 막았다
+- [ ] **참여자 쪽** — `PATCH /chat/conversations/{id}`(**제목 변경 API 공백**) · mute/pin/hide · 검색 ·
+      D-136 스팸 판정 연결
 - [ ] `chat_invites` · 공개 채널(`kind='channel'`, `visibility`, `read_only`)
 - [ ] 보존 워커 `chat_retention` — advisory lock · 배치 상한 · 첨부는 file_jobs 큐
 

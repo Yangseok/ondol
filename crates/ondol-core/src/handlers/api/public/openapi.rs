@@ -334,7 +334,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             "/chat/conversations/{id}/messages": {
                 "get": {
                     "tags": ["Read"], "summary": "Messages (cursor pagination)",
-                    "description": "Newest first. Pass `before` = page.next_before to load older messages; next_before is null when exhausted.",
+                    "description": "Newest first. Pass `before` = page.next_before to load older messages; next_before is null when exhausted. When the conversation is `since_join`, messages from before I joined are cut from the page — so a page may come back shorter than `limit`. Deleted messages keep their slot with an empty `content` and a `deleted_at`.",
                     "security": [{ "oauth2": ["message:read"] }],
                     "parameters": [ p("id","path","integer",true,"Conversation ID"),
                                     p("before","query","integer",false,"Return messages older than this id"),
@@ -343,9 +343,17 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 },
                 "post": {
                     "tags": ["Write/order"], "summary": "Send message",
+                    "description": "Body and attachments may not both be empty — that rule lives in the domain because attachments are in another table. `client_message_id` makes a retry idempotent: the same key returns the existing message with **200** instead of creating a second one (a fresh send answers 201), and a retry is not counted against the rate limit. Sending is limited by two windows at once (20 per 10s and 60 per 60s) — one window alone can be gamed. Only the owner may post in a read-only conversation.",
                     "security": [{ "oauth2": ["message:write"] }],
                     "parameters": [ p("id","path","integer",true,"Conversation ID") ],
-                    "requestBody": body(json!(["content"]), json!({ "content": {"type":"string","description":"1-4000 characters"} })),
+                    "requestBody": body(
+                        json!([]),
+                        json!({
+                            "content": {"type":"string","description":"0-4000 characters; may be empty when attachments are present"},
+                            "client_message_id": {"type":"string","description":"UUID — idempotency key for the offline queue"},
+                            "attachment_ids": {"type":"array","description":"IDs from the attachments endpoint; only your own unattached uploads are linked"}
+                        })
+                    ),
                     "responses": r_post_of("Envelope")
                 }
             },
@@ -370,6 +378,20 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "description": "When the owner leaves, the earliest-joined remaining member becomes owner; when the last member leaves, the conversation is deleted.",
                 "security": [{ "oauth2": ["message:write"] }],
                 "parameters": [ p("id","path","integer",true,"Conversation ID"), p("user_id","path","integer",true,"Member to remove") ],
+                "responses": r_get
+            }},
+            "/chat/messages/{id}": { "delete": {
+                "tags": ["Write/order"], "summary": "Delete a message (soft)",
+                "description": "Leaves the slot behind — a message vanishing without trace makes the conversation read as if it had been mangled, and the report snapshot (§11-3) would lose the row it points at. The author or the group owner may delete. Deleting again is refused so that `deleted_by` keeps recording who did it. A message in a conversation you do not take part in answers 404, not 403, so message IDs cannot be probed. The response is the deleted message with an empty body.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Message ID") ],
+                "responses": r_get
+            }},
+            "/chat/conversations/{id}/attachments": { "post": {
+                "tags": ["Write/order"], "summary": "Upload an attachment (step 1 of 2)",
+                "description": "Separate from sending so a failed send can be retried **without uploading the file again**. Pass the returned id in `attachment_ids` when sending. Multipart field name is `file`; max 10 MB (the same limit as editor images, so no file uploads on the web but not in the app). Executable extensions are refused (D-142) — an attachment opens by URL, so `.svg`/`.html` would run scripts for everyone in the conversation. Only a participant may upload; others get 404.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation ID") ],
                 "responses": r_get
             }},
             "/chat/unread_count": { "get": {

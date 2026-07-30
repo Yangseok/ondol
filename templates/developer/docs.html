@@ -558,6 +558,24 @@
 { "data": { "pending": 2 } }      // pending_count</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-chat-message-delete">
+      <h3>{{ t(key="dv.ep_chat_msg_delete", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/messages/{id}</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_msg_delete_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 42, "content": "", "deleted_at": "2026-07-30T…", "deleted_by": 7, … } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-attachments">
+      <h3>{{ t(key="dv.ep_chat_attachments", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/attachments</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_attachments_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/chat/conversations/1/attachments \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -F "file=@photo.jpg"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 9, "message_id": null, "path": "/uploads/chat/….jpg",
+              "mime": "image/jpeg", "size": 20481, … } }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-chat-reports">
       <h3>{{ t(key="dv.ep_chat_reports", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/reports</span><span class="badge">message:write</span></div>

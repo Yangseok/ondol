@@ -36,6 +36,13 @@ pub enum ChatEvent {
         content: String,
         created_at: DateTime<Utc>,
     },
+    /// 소프트 삭제 (§11-4 2-2) — 화면이 그 자리를 "삭제된 메시지"로 바꾼다.
+    /// 본문은 싣지 않는다: 삭제를 알리는 이벤트가 본문을 나르면 삭제가 아니다.
+    MessageDeleted {
+        conversation_id: i64,
+        id: i64,
+        deleted_by: i64,
+    },
     Read {
         conversation_id: i64,
         user_id: i64,
@@ -57,6 +64,7 @@ impl ChatEvent {
     pub fn conversation_id(&self) -> i64 {
         match self {
             ChatEvent::Message { conversation_id, .. }
+            | ChatEvent::MessageDeleted { conversation_id, .. }
             | ChatEvent::Read { conversation_id, .. }
             | ChatEvent::Typing { conversation_id, .. }
             | ChatEvent::Participant { conversation_id, .. } => *conversation_id,

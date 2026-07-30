@@ -24,6 +24,10 @@ pub struct Conversation {
     pub created_at: DateTime<Utc>,
     /// 마지막 메시지 시각(없으면 생성 시각) — 목록 정렬 기준.
     pub updated_at: DateTime<Utc>,
+    /// 가입 이전 대화 열람 정책 (2-11)
+    pub history_visibility: String,
+    /// 공지형 — 방장만 쓴다 (§11-5). 스키마는 다음 슬라이스에서 오고, 지금은 항상 false 다.
+    pub read_only: bool,
 }
 
 impl Conversation {
@@ -48,8 +52,30 @@ pub struct Message {
     /// 탈퇴 회원의 메시지는 작성자가 비어 있다(본문은 남는다).
     pub sender_id: Option<i64>,
     pub sender_name: String,
+    /// 프로필 이미지 (§11-4 2-9) — 없으면 빈 문자열.
+    pub sender_avatar: String,
     pub content: String,
     pub created_at: DateTime<Utc>,
+    /// 소프트 삭제 (2-2) — 값이 있으면 **본문은 비워서** 내려보낸다.
+    /// 자리를 남기는 것이 목적이므로 행은 지우지 않는다.
+    pub deleted_at: Option<DateTime<Utc>>,
+    pub deleted_by: Option<i64>,
+    pub attachments: Vec<Attachment>,
+    /// 오프라인 큐 멱등키 (2-8)
+    pub client_message_id: Option<uuid::Uuid>,
+}
+
+/// 첨부 (§11-4 2-1) — 업로드가 메시지보다 먼저 존재할 수 있다(2단계 업로드).
+#[derive(Debug, Clone, Serialize)]
+pub struct Attachment {
+    pub id: i64,
+    pub message_id: Option<i64>,
+    pub path: String,
+    pub mime: String,
+    pub size: i64,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub thumb_path: Option<String>,
 }
 
 /// 목록 한 줄 — 대화 + 참여자 미리보기 + 마지막 메시지 + 내 안읽음 수.
@@ -147,12 +173,56 @@ pub trait ChatRepository: Send + Sync {
     ) -> impl Future<Output = Result<Option<i64>>> + Send;
 
     /// 메시지 저장 + 대화의 `last_message_at` 갱신(한 트랜잭션).
+    /// 메시지 저장. 두 번째 값은 **새로 만들었는가** — `false` 면 멱등키 재시도라
+    /// 기존 메시지를 돌려준 것이다(호출부가 201 과 200 을 가른다).
     fn insert_message(
         &self,
         conversation_id: i64,
         sender_id: i64,
         content: &str,
-    ) -> impl Future<Output = Result<Message>> + Send;
+        client_message_id: Option<uuid::Uuid>,
+        attachment_ids: &[i64],
+    ) -> impl Future<Output = Result<(Message, bool)>> + Send;
+
+    /// 소프트 삭제 (2-2) — 이미 지워졌으면 `false`.
+    fn soft_delete_message(&self, message_id: i64, by: i64) -> impl Future<Output = Result<bool>> + Send;
+
+    /// 삭제 권한 판정의 입력 — (대화 id, 작성자, 이미 지워졌는가).
+    fn message_facts(
+        &self,
+        message_id: i64,
+    ) -> impl Future<Output = Result<Option<(i64, Option<i64>, bool)>>> + Send;
+
+    /// 최근 N초 안에 이 사람이 보낸 메시지 수 (2-4).
+    fn recent_message_count(
+        &self,
+        sender_id: i64,
+        seconds: i64,
+    ) -> impl Future<Output = Result<i64>> + Send;
+
+    /// 업로드 등록 (2-1 의 1단계)
+    fn insert_attachment(
+        &self,
+        uploader_id: i64,
+        path: &str,
+        mime: &str,
+        size: i64,
+        width: Option<i32>,
+        height: Option<i32>,
+    ) -> impl Future<Output = Result<Attachment>> + Send;
+
+    /// 여러 메시지의 첨부를 한 번에 — 목록 조회의 N+1 을 피한다.
+    fn attachments_for(
+        &self,
+        message_ids: &[i64],
+    ) -> impl Future<Output = Result<Vec<Attachment>>> + Send;
+
+    /// 내가 이 대화에 들어온 시각 — `since_join` 판정의 기준점 (2-11).
+    fn joined_at(
+        &self,
+        conversation_id: i64,
+        user_id: i64,
+    ) -> impl Future<Output = Result<Option<DateTime<Utc>>>> + Send;
 
     fn read_cursor(
         &self,
@@ -230,6 +300,15 @@ impl<R: ChatRepository> ChatService<R> {
 
     pub fn repo(&self) -> &R {
         &self.repo
+    }
+
+    /// 참여 여부만 묻는다 — 첨부 업로드가 "이 대화의 참여자인가"를 확인할 때 쓴다.
+    pub async fn repo_membership(
+        &self,
+        conversation_id: i64,
+        user_id: i64,
+    ) -> Result<Option<(Role, Kind)>> {
+        self.repo.membership(conversation_id, user_id).await
     }
 
     pub async fn list(&self, user_id: i64, limit: i64, offset: i64) -> Result<Vec<ConversationCard>> {
@@ -328,7 +407,35 @@ impl<R: ChatRepository> ChatService<R> {
         if self.repo.membership(conversation_id, actor).await?.is_none() {
             return Ok(Err(ChatError::NotParticipant));
         }
-        Ok(Ok(self.repo.messages(conversation_id, before, limit).await?))
+        let mut msgs = self.repo.messages(conversation_id, before, limit).await?;
+
+        // 열람 범위 (2-11) — `since_join` 이면 내가 들어오기 전 메시지를 **잘라낸다**.
+        //
+        // 여기서 거르는 이유(SQL 이 아니라): 판정 규칙이 도메인에 있고, 조건을 SQL 에 심으면
+        // 그 규칙이 두 곳에 살게 된다. 페이지 크기가 줄어드는 것은 감수한다 — 이 정책이 켜진
+        // 대화는 공개 채널이고, 거기서는 가입 시점 이전이 애초에 페이지에 잡히지 않는다.
+        let visibility = self
+            .repo
+            .find(conversation_id)
+            .await?
+            .map(|c| dom::HistoryVisibility::parse(&c.history_visibility))
+            .unwrap_or(dom::HistoryVisibility::All);
+        if visibility == dom::HistoryVisibility::SinceJoin {
+            let joined = self.repo.joined_at(conversation_id, actor).await?;
+            // 참여 기록이 없으면(경합으로 방금 나갔다) **아무것도 보여주지 않는다**.
+            let joined_ts = joined.map(|t| t.timestamp()).unwrap_or(i64::MAX);
+            msgs.retain(|m| {
+                dom::is_within_history(m.created_at.timestamp(), visibility, joined_ts)
+            });
+        }
+
+        // 첨부는 한 번에 읽는다 — 메시지마다 조회하면 페이지 하나가 N+1 쿼리가 된다.
+        let ids: Vec<i64> = msgs.iter().map(|m| m.id).collect();
+        let atts = self.repo.attachments_for(&ids).await?;
+        for m in &mut msgs {
+            m.attachments = atts.iter().filter(|a| a.message_id == Some(m.id)).cloned().collect();
+        }
+        Ok(Ok(msgs))
     }
 
     /// 메시지 전송 — 참여자만, 본문 검증 후 저장.
@@ -337,19 +444,94 @@ impl<R: ChatRepository> ChatService<R> {
         actor: i64,
         conversation_id: i64,
         raw: &str,
-    ) -> Result<std::result::Result<Message, ChatError>> {
-        if self.repo.membership(conversation_id, actor).await?.is_none() {
+        client_message_id: Option<uuid::Uuid>,
+        attachment_ids: &[i64],
+    ) -> Result<std::result::Result<(Message, bool), ChatError>> {
+        let Some((role, _kind)) = self.repo.membership(conversation_id, actor).await? else {
             return Ok(Err(ChatError::NotParticipant));
-        }
-        let content = match dom::Content::new(raw) {
-            Ok(c) => c,
-            Err(e) => return Ok(Err(e)),
         };
-        let msg = self
+
+        // 공지 채널에서는 방장만 쓴다 (§11-5). 참여 확인 **뒤**에 본다 —
+        // 앞에 두면 참여하지 않은 대화의 read_only 여부가 밖에서 읽힌다.
+        let read_only = self.repo.find(conversation_id).await?.map(|c| c.read_only).unwrap_or(false);
+        if !dom::can_send_in(read_only, role) {
+            return Ok(Err(ChatError::ReadOnly));
+        }
+
+        // 본문·첨부 둘 다 비면 보낼 수 없다 (2-1) — 스키마로 표현할 수 없는 규칙이다.
+        if !dom::is_sendable(raw, attachment_ids.len()) {
+            return Ok(Err(if raw.trim().chars().count() > dom::MAX_CONTENT_LEN {
+                ChatError::ContentTooLong
+            } else {
+                ChatError::EmptyContent
+            }));
+        }
+
+        // 레이트리밋 (2-4) — **재시도는 세지 않는다**: 멱등키가 있으면 이미 보낸 것을
+        // 다시 받는 것일 수 있고, 그것을 도배로 세면 재시도가 잠금을 유발한다.
+        if client_message_id.is_none() {
+            let burst = self
+                .repo
+                .recent_message_count(actor, dom::RATE_BURST.seconds)
+                .await?;
+            let minute = self
+                .repo
+                .recent_message_count(actor, dom::RATE_SUSTAINED.seconds)
+                .await?;
+            if dom::rate_limited(burst, minute) {
+                return Ok(Err(ChatError::RateLimited));
+            }
+        }
+
+        let out = self
             .repo
-            .insert_message(conversation_id, actor, content.as_str())
+            .insert_message(conversation_id, actor, raw.trim(), client_message_id, attachment_ids)
             .await?;
-        Ok(Ok(msg))
+        Ok(Ok(out))
+    }
+
+    /// 메시지 소프트 삭제 (2-2) — 본인 또는 그룹 방장.
+    ///
+    /// **자리를 남긴다**: 행을 지우면 대화 맥락에 구멍이 생기고, 신고 스냅샷(§11-3)이
+    /// 참조하던 원본이 사라진다.
+    pub async fn delete_message(
+        &self,
+        actor: i64,
+        message_id: i64,
+    ) -> Result<std::result::Result<Message, ChatError>> {
+        let Some((conversation_id, sender_id, already_deleted)) =
+            self.repo.message_facts(message_id).await?
+        else {
+            return Ok(Err(ChatError::NotFound));
+        };
+        // 참여자가 아니면 **없는 것으로 답한다** — 메시지 id 를 넣어 보며 남의 대화에
+        // 그 메시지가 있는지 알아낼 수 없어야 한다.
+        let Some((role, _kind)) = self.repo.membership(conversation_id, actor).await? else {
+            return Ok(Err(ChatError::NotFound));
+        };
+        if !dom::can_delete_message(sender_id, already_deleted, actor, role) {
+            return Ok(Err(ChatError::Forbidden));
+        }
+        if !self.repo.soft_delete_message(message_id, actor).await? {
+            // 경합 — 그 사이에 다른 사람이 지웠다.
+            return Ok(Err(ChatError::Forbidden));
+        }
+        // 삭제된 상태로 다시 읽어 돌려준다(본문은 비어 온다).
+        let msgs = self.repo.messages(conversation_id, Some(message_id + 1), 1).await?;
+        Ok(msgs.into_iter().next().map(Ok).unwrap_or(Err(ChatError::NotFound)))
+    }
+
+    /// 업로드 등록 (2-1 의 1단계) — 메시지보다 먼저 존재한다.
+    pub async fn upload_attachment(
+        &self,
+        uploader: i64,
+        path: &str,
+        mime: &str,
+        size: i64,
+        width: Option<i32>,
+        height: Option<i32>,
+    ) -> Result<Attachment> {
+        self.repo.insert_attachment(uploader, path, mime, size, width, height).await
     }
 
     /// 읽음 처리 — 커서는 뒤로 가지 않고, 실재하는 메시지를 넘지 않는다.
