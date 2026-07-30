@@ -15,6 +15,8 @@
  * 값은 빌드 시점에 박힌다 — 바꾸려면 다시 빌드해야 한다(런타임 조회가 아니다).
  */
 
+import { Linking } from 'react-native';
+
 /** 값이 비어 있으면 기본값 — 설정 없이도 로컬 개발이 굴러가야 한다. */
 function env(value: string | undefined, fallback: string): string {
   const v = (value ?? '').trim();
@@ -51,4 +53,17 @@ export const CLIENT_ID = env(process.env.EXPO_PUBLIC_CLIENT_ID, 'ondol-chat-app'
 export function absoluteUrl(path: string): string {
   if (/^(https?:|data:)/i.test(path)) return path;
   return `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+/**
+ * 사람이 보는 웹 페이지를 시스템 브라우저로 연다 (회원가입·비밀번호 찾기·웹 탈퇴).
+ *
+ * `absoluteUrl` 과 **다른 출처**를 쓴다: 저건 서버가 준 리소스 경로(API_BASE)를 위한 것이고,
+ * 이건 사람이 읽는 사이트(WEB_ORIGIN)를 위한 것이다. 헤드리스 구성(D-111 트랙 B)에서는
+ * 그 둘이 다른 호스트다 — 섞으면 로그인 화면의 "회원가입"이 API 호스트로 간다.
+ *
+ * 실패해도 화면을 막지 않는다 — 링크가 안 열리는 것이 지금 하려던 일을 못 하게 만들 이유는 없다.
+ */
+export function openWeb(path: string): void {
+  Linking.openURL(`${WEB_ORIGIN}${path}`).catch(() => {});
 }

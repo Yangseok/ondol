@@ -214,6 +214,8 @@ const ko = {
   'withdraw.confirm_title': '정말 삭제할까요?',
   'withdraw.done_grace': '{date}에 영구 삭제됩니다.',
   'withdraw.done_immediate': '계정이 삭제되었습니다.',
+  'withdraw.no_method': '이 계정은 앱에서 본인 확인을 할 수 없어 여기서 삭제할 수 없습니다.',
+  'withdraw.open_web': '웹에서 탈퇴하기',
 
   'provider.apple': 'Apple',
   'provider.kakao': '카카오',
@@ -432,6 +434,8 @@ const en: Catalog = {
   'withdraw.confirm_title': 'Delete for good?',
   'withdraw.done_grace': 'Permanently deleted on {date}.',
   'withdraw.done_immediate': 'Your account has been deleted.',
+  'withdraw.no_method': 'This account cannot be verified in the app, so it cannot be deleted here.',
+  'withdraw.open_web': 'Delete on the web',
 
   'provider.apple': 'Apple',
   'provider.kakao': 'Kakao',
@@ -648,6 +652,8 @@ const ja: Catalog = {
   'withdraw.confirm_title': '本当に削除しますか？',
   'withdraw.done_grace': '{date} に完全削除されます。',
   'withdraw.done_immediate': 'アカウントを削除しました。',
+  'withdraw.no_method': 'このアカウントはアプリで本人確認ができないため、ここでは削除できません。',
+  'withdraw.open_web': 'ウェブで退会する',
 
   'provider.apple': 'Apple',
   'provider.kakao': 'カカオ',

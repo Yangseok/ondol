@@ -500,6 +500,12 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/v1/chat/ws", get(chat_ws))
         .route("/api/v1/users/search", get(search_users));
 
+    // 계정 삭제 (§11-4 2-12) — Bearer 안쪽이다. 본인 토큰 없이 남의 계정을 지울 수는 없다.
+    // 채팅 feature 와 무관한 코어 기능이므로 `#[cfg]` 밖에 둔다(D-163).
+    let r = r
+        .route("/api/v1/auth/withdrawal-options", get(app_withdrawal_options))
+        .route("/api/v1/auth/account", axum::routing::delete(app_delete_account));
+
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
         // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.
         .layer(axum::middleware::from_fn(api_error_envelope))
@@ -513,6 +519,7 @@ pub fn oauth_endpoints() -> axum::Router<AppState> {
         // 앱 로그인 (§11-1) — Bearer 미들웨어 **밖**이다. 토큰을 얻으려는 요청이므로
         // 토큰을 요구할 수 없다. 인증은 client_id + 자격증명이 한다.
         .route("/api/v1/auth/login", post_to(app_login))
+        .route("/api/v1/auth/restore", post_to(app_restore))
         .route("/api/v1/auth/captcha/{id}", get(app_captcha_image))
         .route("/api/oauth/token", post_to(oauth_token))
         .route("/api/oauth/revoke", post_to(oauth_revoke))

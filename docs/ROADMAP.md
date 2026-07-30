@@ -282,7 +282,13 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       `db::seed` 가 `ondol-chat-app` 을 first_party 로 심는다 — **없으면 기능이 닿을 수 없다**
 - [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
       경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
-- [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 `WithdrawService`·유예 D-023 재사용)
+- [x] **`DELETE /api/v1/auth/account` — 앱 내 탈퇴 (D-195)**. 웹과 **같은 `WithdrawService`·같은 유예 설정**.
+      성공 시 그 계정의 토큰을 전량 폐기 — 아니면 "지웠는데 아직 로그인돼 있다"를 본다.
+      곁들여 `GET /auth/withdrawal-options`(수단·유예 조회) + `POST /auth/restore`(유예 철회, 409 not_withdrawing).
+      복구도 **같은 1st-party 관문**을 지난다 — 관문이 둘이면 한쪽에만 방어를 붙이는 실수가 난다.
+      **소셜 증빙은 거부한다**(`reauth_required`): 소유 확인 없이 받으면 아무 소셜 계정으로 남의 계정을
+      지울 수 있다(D-177). 확인 경로는 앱 소셜 로그인과 같은 슬라이스에서 온다 — 그래서
+      `social_providers` 를 지금은 비워 보낸다(누르면 실패하는 버튼은 없는 것보다 나쁘다)
 - [x] ~~**탈퇴 재인증 일반화**~~ → **웹에서 먼저 해소 (D-175)**. 앱은 같은 유스케이스를 쓰면 된다
 - [ ] `chat_friends` — 승인제, `pair_key` UNIQUE, 교차 요청 즉시 성립 (도메인 TDD)
 - [ ] `chat_reports`(스냅샷 JSONB) · `chat_blocks` · 관리자 신고 큐

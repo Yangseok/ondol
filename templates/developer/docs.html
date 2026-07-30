@@ -464,6 +464,34 @@
                  "image_url": null, "site_key": null } }</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-auth-restore">
+      <h3>{{ t(key="dv.ep_auth_restore", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/auth/restore</span><span class="badge">first_party</span></div>
+      <p class="desc">{{ t(key="dv.auth_restore_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/auth/restore \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"ondol-chat-app","login_id":"alice","password":"..."}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "access_token": "rbt_...", "token_type": "Bearer", "expires_in": 3600, … }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-auth-withdrawal-options">
+      <h3>{{ t(key="dv.ep_auth_wopts", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/auth/withdrawal-options</span><span class="badge">user token</span></div>
+      <p class="desc">{{ t(key="dv.auth_wopts_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/auth/withdrawal-options -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "has_password": true, "social_providers": [], "grace_days": 7 }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-auth-account">
+      <h3>{{ t(key="dv.ep_auth_account", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/auth/account</span><span class="badge">user token</span></div>
+      <p class="desc">{{ t(key="dv.auth_account_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X DELETE {{ site_url }}/api/v1/auth/account \
+  -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
+  -H "Content-Type: application/json" -d '{"kind":"password","password":"..."}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "purge_at": "2026-08-06T07:00:00Z" }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-auth-captcha">
       <h3>{{ t(key="dv.ep_auth_captcha", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/auth/captcha/{id}</span></div>

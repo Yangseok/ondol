@@ -322,3 +322,244 @@ fn solve(question: &str) -> i64 {
     let (a, b) = question.split_once('+').expect("산술 문제 형식 'a + b'");
     a.trim().parse::<i64>().unwrap() + b.trim().parse::<i64>().unwrap()
 }
+
+// ─────────────────── 계정 삭제 (§11-4 2-12 · App Store 5.1.1(v)) ───────────────────
+
+/// 앱 로그인으로 실제 토큰을 받는다 — 삭제 경로가 요구하는 것이 그것이다.
+async fn logged_in(app: &TestApp) -> (common::User, String, String) {
+    let user = app.register().await;
+    let client_id = first_party_client(app).await;
+    let res = login(
+        app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    let token = body["access_token"].as_str().unwrap().to_string();
+    (user, client_id, token)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawal_options_report_what_the_account_actually_has() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (_user, _cid, token) = logged_in(&app).await;
+
+    let res = new_client()
+        .get(format!("{}/api/v1/auth/withdrawal-options", app.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    // 비밀번호로 가입한 회원이므로 비밀번호 수단이 있다 (`password_set_at` 이 근거, D-175).
+    assert_eq!(body["has_password"], true);
+    // 유예 일수를 함께 준다 — "며칠 뒤 영구 삭제"를 누르기 전에 알려야 한다.
+    assert!(body["grace_days"].as_i64().is_some(), "유예 일수가 있어야 한다: {body}");
+    // 소셜 재인증 경로는 앱 소셜 로그인과 함께 온다 — 지금 목록을 주면 앱이
+    // **누르면 실패하는 버튼**을 그린다.
+    assert_eq!(body["social_providers"], json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_the_account_revokes_every_token_of_that_account() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (_user, _cid, token) = logged_in(&app).await;
+
+    let res = new_client()
+        .delete(format!("{}/api/v1/auth/account", app.base))
+        .bearer_auth(&token)
+        .json(&json!({ "kind": "password", "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "본인 비밀번호로는 지울 수 있다");
+    let body: Value = res.json().await.unwrap();
+    // 유예 정책(기본 7일)이면 영구 삭제 예정일이 온다 — 웹과 같은 설정을 읽는다.
+    assert!(
+        body["purge_at"].as_str().is_some_and(|s| s.contains('T')),
+        "유예가 있으면 영구 삭제 예정일: {body}"
+    );
+
+    // **토큰이 죽어야 한다.** 아니면 사용자는 "지웠는데 아직 로그인돼 있다"를 본다.
+    let res = new_client()
+        .get(format!("{}/api/v1/chat/conversations", app.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401, "탈퇴 후 토큰은 통하지 않는다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wrong_password_does_not_delete_the_account() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (_user, _cid, token) = logged_in(&app).await;
+
+    let res = new_client()
+        .delete(format!("{}/api/v1/auth/account", app.base))
+        .bearer_auth(&token)
+        .json(&json!({ "kind": "password", "password": "틀린비밀번호" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "invalid_credentials");
+
+    // 계정은 그대로여야 한다 — 실패한 삭제가 절반만 일어나면 안 된다.
+    let res = new_client()
+        .get(format!("{}/api/v1/chat/conversations", app.base))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "실패한 삭제는 토큰도 건드리지 않는다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_proof_is_refused_rather_than_accepted_without_ownership_check() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (_user, _cid, token) = logged_in(&app).await;
+
+    let res = new_client()
+        .delete(format!("{}/api/v1/auth/account", app.base))
+        .bearer_auth(&token)
+        .json(&json!({ "kind": "social", "provider": "kakao" }))
+        .send()
+        .await
+        .unwrap();
+    // 소유 확인 없이 소셜 증빙을 만들면 **아무 소셜 계정으로 남의 계정을 지울 수 있다** (D-177).
+    // 확인 경로가 생기기 전까지 거부하는 것이 정직하다 — 조용히 통과시키는 쪽이 사고다.
+    assert_eq!(res.status(), 400);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "reauth_required");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_app_token_without_a_user_cannot_delete_anyone() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // client_credentials 로 받은 앱 토큰에는 "나"가 없다 — 그런 토큰이 삭제 경로를 지나면
+    // 누구의 계정을 지우는지가 정해지지 않는다.
+    let client_id = format!("rbc_{}", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO api_clients(client_id, secret_hash, name, scopes) VALUES($1,'',$2,$3)",
+    )
+    .bind(&client_id)
+    .bind("앱토큰")
+    .bind(SCOPES)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (cdb,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM api_clients WHERE client_id=$1")
+        .bind(&client_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let token = format!("rbt_{}", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at)
+         VALUES($1,$2,NULL,$3, now() + interval '1 hour')",
+    )
+    .bind(ondol_core::handlers::api::sha256_hex(&token))
+    .bind(cdb)
+    .bind(SCOPES)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let res = new_client()
+        .delete(format!("{}/api/v1/auth/account", app.base))
+        .bearer_auth(&token)
+        .json(&json!({ "kind": "password", "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "user_token_required");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restore_undoes_a_withdrawal_and_only_when_asked_explicitly() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let (user, client_id, token) = logged_in(&app).await;
+
+    // 앱에서 탈퇴한다(유예 삭제).
+    let res = new_client()
+        .delete(format!("{}/api/v1/auth/account", app.base))
+        .bearer_auth(&token)
+        .json(&json!({ "kind": "password", "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    // ① 로그인은 **되살리지 않는다** — 유예 상태를 알려 주고 멈춘다 (D-175).
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "withdrawal_pending");
+
+    // ② 명시적으로 복구를 누르면 되살아나고 그 자리에서 로그인된다.
+    let res = new_client()
+        .post(format!("{}/api/v1/auth/restore", app.base))
+        .json(&json!({ "client_id": client_id, "login_id": user.username, "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "복구 후 토큰을 받는다");
+    let body: Value = res.json().await.unwrap();
+    let new_token = body["access_token"].as_str().unwrap();
+
+    // ③ 복구된 계정으로 실제로 쓸 수 있어야 한다 — 되살렸다면서 못 쓰면 되살린 것이 아니다.
+    let res = new_client()
+        .get(format!("{}/api/v1/chat/conversations", app.base))
+        .bearer_auth(new_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restoring_an_account_that_is_not_withdrawing_is_a_conflict_not_a_login() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+
+    let res = new_client()
+        .post(format!("{}/api/v1/auth/restore", app.base))
+        .json(&json!({ "client_id": client_id, "login_id": user.username, "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    // 되돌릴 것이 없는데 토큰을 주면 이 경로가 두 번째 로그인 문이 된다 — 관문이 둘이면
+    // 한쪽에만 방어를 붙이는 실수가 언젠가 난다.
+    assert_eq!(res.status(), 409);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "not_withdrawing");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restore_also_goes_through_the_first_party_gate() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let third = client_with(&app, false, true).await;
+
+    let res = new_client()
+        .post(format!("{}/api/v1/auth/restore", app.base))
+        .json(&json!({ "client_id": third, "login_id": user.username, "password": PW }))
+        .send()
+        .await
+        .unwrap();
+    // 관문이 로그인에만 있으면 복구 경로가 **비밀번호를 받는 두 번째 열린 문**이 된다.
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "client_not_first_party");
+}

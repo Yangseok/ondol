@@ -117,10 +117,14 @@ mod tests {
     use super::*;
     use crate::domain::throttle::MAX_FAILS;
 
+    /// 캡차가 잠금보다 늦으면 사람은 캡차를 볼 기회 없이 잠긴다 — 완충이 완충이 아니게 된다.
+    ///
+    /// **컴파일 타임에 막는다**: 두 임계는 상수이므로 어긋난 값이 빌드를 통과할 이유가 없다.
+    /// 테스트로 두면 테스트를 돌리기 전까지 잘못된 바이너리가 존재할 수 있다.
+    const _: () = assert!(CAPTCHA_AFTER_FAILS < MAX_FAILS);
+
     #[test]
     fn captcha_comes_before_the_lockout_not_after() {
-        // 캡차가 잠금보다 늦으면 사람은 캡차를 볼 기회 없이 잠긴다 — 완충이 완충이 아니게 된다.
-        assert!(CAPTCHA_AFTER_FAILS < MAX_FAILS, "캡차 임계는 잠금 임계보다 작아야 한다");
         assert!(!captcha_required(0), "첫 시도에는 캡차를 요구하지 않는다");
         assert!(!captcha_required(CAPTCHA_AFTER_FAILS - 1));
         assert!(captcha_required(CAPTCHA_AFTER_FAILS), "임계 도달 즉시 요구");

@@ -63,34 +63,7 @@ pub async fn app_login(
 
     // 1st-party 판정을 **자격 검증보다 먼저** 한다. 순서를 뒤집으면 서드파티 앱이 이 경로로
     // 아이디·비밀번호 조합의 유효성을 확인할 수 있다 — 문을 닫아 두는 뜻이 없어진다.
-    let row: Option<ClientRow> = sqlx::query_as(
-        "SELECT id, is_active, first_party, scopes FROM api_clients WHERE client_id = $1",
-    )
-    .bind(&body.client_id)
-    .fetch_optional(&state.pool)
-    .await
-    .map_err(db_500)?;
-    let Some((client_db, is_active, first_party, granted)) = row else {
-        // 없는 클라이언트와 서드파티를 **같은 코드로** 답한다 — client_id 의 존재 여부도 정보다.
-        return Err(err_json(
-            StatusCode::FORBIDDEN,
-            "client_not_first_party",
-            "This client cannot use password login.",
-        ));
-    };
-    match verify_client(is_active, first_party) {
-        ClientVerdict::Allowed => {}
-        ClientVerdict::Disabled => {
-            return Err(err_json(StatusCode::FORBIDDEN, "client_disabled", "This app is suspended."))
-        }
-        ClientVerdict::NotFirstParty => {
-            return Err(err_json(
-                StatusCode::FORBIDDEN,
-                "client_not_first_party",
-                "This client cannot use password login.",
-            ))
-        }
-    }
+    let (client_db, granted) = first_party_or_reject(&state, &body.client_id).await?;
 
     // 무차별 대입 완화 (D-059/D-179) — 웹 로그인과 **같은 키**를 쓴다.
     let throttle_key = format!("{}|{}", ip, login_id.to_lowercase());
@@ -278,4 +251,237 @@ async fn issue_session(
         "scopes": scopes.split_whitespace().collect::<Vec<_>>(),
         "user": { "id": id, "name": name, "avatar": avatar },
     }))
+}
+
+// ─────────────────── 계정 삭제 (§11-4 2-12 · App Store 5.1.1(v)) ───────────────────
+
+/// GET /api/v1/auth/withdrawal-options — 탈퇴 화면이 그릴 것.
+///
+/// **수단을 서버가 알려주는 이유**: 소셜 전용 회원은 비밀번호를 알 수 없다(가입 시 무작위 UUID,
+/// D-175). 앱이 비밀번호 칸만 그리면 그 사람은 계정을 지울 수 없고, 5.1.1(v) 는 바로 그
+/// 사용자에게 삭제 수단을 요구한다. 그래서 계정이 **실제로 가진** 수단만 내려보낸다.
+///
+/// 유예 일수도 함께 준다 — "며칠 뒤 영구 삭제"를 **누르기 전에** 알려야 삭제인지 비활성인지가
+/// 분명해진다. 값은 웹과 같은 `withdraw_grace_days` 다(정책을 둘로 나누지 않는다).
+pub async fn app_withdrawal_options(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<ApiAuth>,
+) -> ApiResult {
+    let user_id = require_user(&auth)?;
+    // 트레이트를 이름으로 부른다 — `account_repository` 는 구체 타입을 감추므로(D-161)
+    // 메서드는 트레이트를 통해서만 보인다.
+    use crate::application::manage_member::MemberAccountRepository;
+    let methods = MemberAccountRepository::reauth_methods(
+        &crate::application::manage_member::account_repository(state.db.clone()),
+        user_id,
+    )
+    .await
+    .map_err(db_500)?;
+
+    Ok(Json(json!({
+        "has_password": methods.has_local_password,
+        // **지금은 비어 있다.** 소셜 재인증은 "그 소셜 계정이 이 회원의 것"임을 서버가 확인한
+        // 뒤에만 성립하는데(D-177), 그 확인 경로는 앱 소셜 로그인과 함께 온다. 실제 연결
+        // 목록을 지금 내려보내면 앱이 **누르면 실패하는 버튼**을 그린다 — 없는 것보다 나쁘다.
+        // (연결된 소셜이 있는지는 `methods.has_linked_social` 이 이미 안다: {})
+        "social_providers": Vec::<String>::new(),
+        "grace_days": grace_days(&state).await,
+    })))
+    .map(|r: Json<serde_json::Value>| r.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct DeleteAccountBody {
+    /// `password` | `social`
+    pub kind: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+/// DELETE /api/v1/auth/account — 앱 내 계정 삭제.
+///
+/// **웹 탈퇴와 정확히 같은 동작**이다: 같은 `WithdrawService` 를 쓰고 유예 일수도 같은 설정에서
+/// 읽는다. 웹은 유예, 앱은 즉시처럼 갈라지면 어느 쪽이 회사의 정책인지 아무도 답하지 못하게 된다.
+pub async fn app_delete_account(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<ApiAuth>,
+    Json(body): Json<DeleteAccountBody>,
+) -> ApiResult {
+    use crate::application::manage_member::{account_repository, WithdrawProof, WithdrawService};
+    use crate::domain::member::AccountError;
+
+    let user_id = require_user(&auth)?;
+    let proof = match body.kind.as_str() {
+        "password" => WithdrawProof::Password(body.password),
+        // 소셜 증빙은 **소유 확인 없이 만들지 않는다** — 만들면 아무 소셜 계정으로 남의 계정을
+        // 지울 수 있다(D-177). 확인 경로가 생기기 전까지 여기서 거부하는 것이 정직하다.
+        "social" => {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "reauth_required",
+                "Social re-authentication is not available on this endpoint yet.",
+            ))
+        }
+        _ => {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "kind must be 'password' or 'social'.",
+            ))
+        }
+    };
+
+    let grace = grace_days(&state).await;
+    let service = WithdrawService::new(account_repository(state.db.clone()));
+    let outcome = service.withdraw(user_id, proof, grace).await.map_err(db_500)?;
+    if let Err(e) = outcome {
+        return Err(match e {
+            // 비밀번호가 틀린 것과 수단이 없는 것은 사용자가 할 일이 다르다 — 구분해 답한다.
+            // (여기서 계정 존재 여부가 새지 않는다: 이미 인증된 본인의 요청이다.)
+            AccountError::NoReauthMethod => err_json(
+                StatusCode::BAD_REQUEST,
+                "no_reauth_method",
+                "This account has no re-authentication method available in the app.",
+            ),
+            _ => err_json(StatusCode::UNAUTHORIZED, "invalid_credentials", "Incorrect password."),
+        });
+    }
+
+    // **이 계정의 토큰을 전량 폐기한다.** 아니면 다음 요청이 401 로 튕기고 사용자는
+    // "지웠는데 아직 로그인돼 있다"를 본다. 유예 삭제(소프트)에서도 폐기한다 — 유예는
+    // "되돌릴 수 있다"는 뜻이지 "계속 쓴다"는 뜻이 아니다.
+    if let Err(e) = sqlx::query("UPDATE api_tokens SET revoked = TRUE WHERE user_id = $1")
+        .bind(user_id)
+        .execute(&state.pool)
+        .await
+    {
+        // 삭제 자체는 끝났다 — 폐기 실패로 200 을 뒤집으면 사용자는 지워진 계정을 다시 지우려 한다.
+        // 삼키지도 않는다(D-102): 남은 토큰은 보안 사건이므로 반드시 로그에 남는다.
+        tracing::error!("[app_auth] 탈퇴 후 토큰 폐기 실패(user {user_id}): {e}");
+    }
+
+    // 유예가 있으면 영구 삭제 예정일을, 없으면 null — 앱이 그 값으로 문구를 가른다.
+    let purge_at = if grace > 0 { purge_at(&state, user_id).await.map_err(db_500)? } else { None };
+    Ok(Json(json!({ "purge_at": purge_at })).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct RestoreBody {
+    pub client_id: String,
+    pub login_id: String,
+    pub password: String,
+}
+
+/// POST /api/v1/auth/restore — 유예 중인 계정을 되살리고 로그인한다.
+///
+/// 로그인이 곧 복구 동의는 아니다(D-175) — 그래서 로그인 경로는 `withdrawal_pending` 으로
+/// 멈추고, 되돌리는 것은 **사용자가 명시적으로 누른** 이 경로에서만 일어난다.
+///
+/// 자격을 다시 검증하는 이유: `withdrawal_pending` 응답만으로는 이 요청을 보낸 사람이 본인인지
+/// 알 수 없다. 앱에는 세션이 없어 "방금 비밀번호를 맞혔다"를 담아 둘 곳도 없다.
+pub async fn app_restore(
+    State(state): State<AppState>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<RestoreBody>,
+) -> ApiResult {
+    let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+    let login_id = body.login_id.trim().to_string();
+    let (client_db, granted) = first_party_or_reject(&state, &body.client_id).await?;
+
+    let service = LoginService::new(SeaOrmMemberRepository::new(state.db.clone()));
+    let verdict = service
+        .authenticate(&login_id, &body.password, &ip)
+        .await
+        .map_err(db_500)?;
+    let user_id = match verdict {
+        Ok(LoginOutcome::WithdrawalPending { user_id }) => user_id,
+        // 유예 중이 아닌 계정에 이 경로를 쓰면 아무것도 되돌릴 것이 없다 — 조용히 로그인시키지
+        // 않는다. 앱이 상태를 잘못 알고 있다는 신호이므로 그대로 알려 준다.
+        Ok(LoginOutcome::Granted(_)) => {
+            return Err(err_json(
+                StatusCode::CONFLICT,
+                "not_withdrawing",
+                "This account is not scheduled for deletion.",
+            ))
+        }
+        Err(_) => {
+            state
+                .login_throttle
+                .note_failure(&format!("{}|{}", ip, login_id.to_lowercase()))
+                .await;
+            return Err(err_json(
+                StatusCode::UNAUTHORIZED,
+                "invalid_credentials",
+                "Incorrect ID or password.",
+            ));
+        }
+    };
+
+    crate::application::manage_member::WithdrawService::new(
+        crate::application::manage_member::account_repository(state.db.clone()),
+    )
+    .restore(user_id)
+    .await
+    .map_err(db_500)?;
+    state.login_throttle.reset(&format!("{}|{}", ip, login_id.to_lowercase())).await;
+
+    let scopes = grant_scopes(&granted, "");
+    Ok(Json(issue_session(&state, client_db, user_id, &scopes).await?).into_response())
+}
+
+/// 사용자 위임 토큰인가 — 앱 토큰(client_credentials)에는 "나"가 없다.
+// Err 에 완성된 JSON 응답을 담는 것이 이 계층의 관례다(`require_scope` 와 같은 이유) —
+// Box 로 줄이면 모든 호출부가 역참조로 오염돼 실익이 없다.
+#[allow(clippy::result_large_err)]
+fn require_user(auth: &ApiAuth) -> std::result::Result<i64, Response> {
+    auth.user_id.ok_or_else(|| {
+        err_json(
+            StatusCode::FORBIDDEN,
+            "user_token_required",
+            "This endpoint requires a user-delegated token.",
+        )
+    })
+}
+
+/// 유예 일수 — 웹과 **같은 설정**에서 읽는다(정책을 둘로 나누지 않는다).
+async fn grace_days(state: &AppState) -> i64 {
+    crate::handlers::setting_value(state, "withdraw_grace_days", "7")
+        .await
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7)
+}
+
+/// 1st-party 클라이언트 확인 — 로그인과 복구가 공유한다(관문이 갈리면 한쪽만 열린다).
+async fn first_party_or_reject(
+    state: &AppState,
+    client_id: &str,
+) -> std::result::Result<(i64, String), Response> {
+    let row: Option<ClientRow> = sqlx::query_as(
+        "SELECT id, is_active, first_party, scopes FROM api_clients WHERE client_id = $1",
+    )
+    .bind(client_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let third_party = || {
+        err_json(
+            StatusCode::FORBIDDEN,
+            "client_not_first_party",
+            "This client cannot use password login.",
+        )
+    };
+    let Some((client_db, is_active, first_party, granted)) = row else {
+        return Err(third_party());
+    };
+    match verify_client(is_active, first_party) {
+        ClientVerdict::Allowed => Ok((client_db, granted)),
+        ClientVerdict::Disabled => Err(err_json(
+            StatusCode::FORBIDDEN,
+            "client_disabled",
+            "This app is suspended.",
+        )),
+        ClientVerdict::NotFirstParty => Err(third_party()),
+    }
 }

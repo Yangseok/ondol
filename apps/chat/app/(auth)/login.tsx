@@ -12,11 +12,11 @@
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Image, KeyboardAvoidingView, Linking, Platform, ScrollView, Switch, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
 import { z } from 'zod';
 
 import type { AuthErrorCode, CaptchaChallenge, SocialProvider, WithdrawalPending } from '../../src/api/types';
-import { WEB_ORIGIN, absoluteUrl } from '../../src/config';
+import { absoluteUrl, openWeb } from '../../src/config';
 import { AuthError, WEB_LINKS, authClient } from '../../src/data/authClient';
 import {
   Body,
@@ -276,11 +276,6 @@ export default function LoginScreen() {
       </KeyboardAvoidingView>
     </Screen>
   );
-}
-
-function openWeb(path: string) {
-  // 실패해도 화면을 막지 않는다 — 링크가 안 열리는 것이 로그인을 못 하게 만들 이유는 없다.
-  Linking.openURL(`${WEB_ORIGIN}${path}`).catch(() => {});
 }
 
 /** 영구 삭제 예정일 — 사용자가 남은 시간을 판단할 수 있어야 한다. */

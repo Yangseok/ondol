@@ -17,6 +17,8 @@
  */
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
+
+import { openWeb } from '../../src/config';
 import { useRouter } from 'expo-router';
 
 import type { ReauthProof, SocialProvider } from '../../src/api/types';
@@ -27,6 +29,7 @@ import {
   ConfirmSheet,
   ErrorBanner,
   Field,
+  LinkText,
   Muted,
   Screen,
   SocialButton,
@@ -143,6 +146,20 @@ export default function WithdrawScreen() {
             />
           </View>
         ))}
+
+        {/* 수단이 하나도 없으면 **막다른 화면이 된다** — 버튼도 설명도 없는 빈 화면은
+            "고장났나?"로 읽힌다. 여기까지 오는 것은 소셜 전용 회원인데 앱이 그 사람의
+            소셜 재인증을 못 하는 경우다(서버가 `social_providers` 를 비워 보낸다).
+            할 수 있는 일을 알려 준다 — 웹에는 그 경로가 있다. */}
+        {options && !options.has_password && options.social_providers.length === 0 ? (
+          <View className="gap-2 rounded-xl bg-neutral-100 px-4 py-3 dark:bg-neutral-800">
+            <Body className="text-sm">{t('withdraw.no_method')}</Body>
+            <LinkText
+              label={t('withdraw.open_web')}
+              onPress={() => openWeb('/profile')}
+            />
+          </View>
+        ) : null}
       </ScrollView>
 
       <ConfirmSheet

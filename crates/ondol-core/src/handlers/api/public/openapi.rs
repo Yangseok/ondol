@@ -406,6 +406,31 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 ),
                 "responses": r_get
             }},
+            "/auth/restore": { "post": {
+                "tags": ["Write/order"], "summary": "Cancel a pending withdrawal and sign in",
+                "description": "Logging in is not by itself consent to undo a deletion, so the login endpoint stops at `withdrawal_pending`; the undo happens only here, when the user explicitly asks. Credentials are verified again because the app has no session to remember that the password was just accepted. Returns 409 `not_withdrawing` if there is nothing to undo.",
+                "requestBody": body(
+                    json!(["client_id", "login_id", "password"]),
+                    json!({ "client_id": {"type":"string"}, "login_id": {"type":"string"}, "password": {"type":"string"} })
+                ),
+                "responses": r_get
+            }},
+            "/auth/withdrawal-options": { "get": {
+                "tags": ["Read"], "summary": "Re-authentication methods and grace policy",
+                "description": "What the account actually has. Social-only members cannot know their password (a random UUID is stored at signup), so drawing a password field alone would leave them unable to delete their account. `grace_days` comes from the same setting the web uses — the policy is not split in two.",
+                "security": [{ "oauth2": [] }],
+                "responses": r_get
+            }},
+            "/auth/account": { "delete": {
+                "tags": ["Write/order"], "summary": "Delete my account",
+                "description": "Exactly the same behaviour as web withdrawal — the same service and the same grace setting. With a grace period the account is soft-deleted and `purge_at` says when it becomes permanent; with grace 0 it is deleted immediately and `purge_at` is null. Every token of the account is revoked on success. Requires a user-delegated token.",
+                "security": [{ "oauth2": [] }],
+                "requestBody": body(
+                    json!(["kind"]),
+                    json!({ "kind": {"type":"string","description":"password | social"}, "password": {"type":"string","description":"Required when kind=password"} })
+                ),
+                "responses": r_get
+            }},
             "/auth/captcha/{id}": { "get": {
                 "tags": ["Read"], "summary": "Captcha image (SVG)",
                 "description": "Distorted SVG for an `image` challenge. Fetching it does not consume the challenge — reloading the picture is not answering it.",
