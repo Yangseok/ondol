@@ -11,6 +11,9 @@ pub mod books;
 #[cfg(feature = "chat")]
 pub mod chat;
 pub mod content;
+/// 친구 (§11-2) — 대화와 다른 애그리게이트라 파일도 따로 (D-160)
+#[cfg(feature = "chat")]
+pub mod friends;
 pub mod openapi;
 #[cfg(feature = "reserve")]
 pub mod reserve;
@@ -23,6 +26,8 @@ pub use books::*;
 #[cfg(feature = "chat")]
 pub use chat::*;
 pub use content::*;
+#[cfg(feature = "chat")]
+pub use friends::*;
 pub use openapi::*;
 #[cfg(feature = "reserve")]
 pub use reserve::*;
@@ -39,6 +44,38 @@ use serde_json::json;
 
 use crate::AppState;
 use super::*;
+
+/// 인프라 오류(DB 등) → 500. 원인은 로그로만 남기고 클라이언트에는 일반화된 메시지를 준다
+/// (`db_500` 과 같은 정책이지만 서비스 계층의 [`crate::error::AppError`] 를 받는다).
+///
+/// 채팅과 친구가 **함께 쓴다** — 두 파일에 각자 두면 한쪽만 로그 형식을 고치는 일이 생긴다.
+#[cfg(feature = "chat")]
+pub(super) fn infra_500(e: crate::error::AppError) -> axum::response::Response {
+    tracing::error!("[api/chat] {e:?}");
+    err_json(
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        "Internal server error.",
+    )
+}
+
+/// 채팅·친구의 행위 주체 — **사용자 토큰만** 허용한다.
+///
+/// `actor_user_id`(클라이언트의 서비스 회원으로 대체)를 쓰지 않는 이유: 그러면 앱 토큰
+/// 하나로 서비스 계정이 남의 대화에 글을 쓰고 남에게 친구 요청을 보낸다. "누가 했는가"는
+/// 위임된 사용자 본인이어야 한다.
+// Err에 완성된 JSON 응답을 담는 것이 이 계층의 관례다 (`require_scope` 와 동일).
+#[cfg(feature = "chat")]
+#[allow(clippy::result_large_err)]
+pub(super) fn actor(auth: &ApiAuth) -> std::result::Result<i64, axum::response::Response> {
+    auth.user_id.ok_or_else(|| {
+        err_json(
+            axum::http::StatusCode::FORBIDDEN,
+            "user_token_required",
+            "Chat requires a user-delegated token (authorization_code).",
+        )
+    })
+}
 
 /// 활성 테마 `theme.toml`의 `[tokens]` 섹션을 파싱한다(디자인 토큰 → 헤드리스 프론트에 전달).
 /// 공개 API 요청 경로라 비동기 fs 사용 (블로킹 I/O 회피, D-090 후속).

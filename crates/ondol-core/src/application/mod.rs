@@ -6,6 +6,9 @@
 
 #[cfg(feature = "chat")]
 pub mod chat;
+/// 친구·차단 (§11-2/§11-3) — 대화와 다른 애그리게이트라 포트를 따로 둔다 (D-160)
+#[cfg(feature = "chat")]
+pub mod friends;
 pub mod edit_post;
 pub mod login_member;
 pub mod manage_member;

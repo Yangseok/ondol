@@ -498,7 +498,13 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/v1/chat/unread_count", get(unread_count))
         .route("/api/v1/chat/push_token", post_to(register_push_token))
         .route("/api/v1/chat/ws", get(chat_ws))
-        .route("/api/v1/users/search", get(search_users));
+        .route("/api/v1/users/search", get(search_users))
+        // 친구 (§11-2) — 목록·요청·응답·해제. 요청은 상대에게 알림이 가므로 쓰기 스코프다.
+        .route("/api/v1/chat/friends", get(friends).post(friend_request))
+        .route("/api/v1/chat/friends/pending_count", get(friends_pending_count))
+        .route("/api/v1/chat/friends/{user_id}", delete(friend_remove))
+        .route("/api/v1/chat/friends/{user_id}/accept", post_to(friend_accept))
+        .route("/api/v1/chat/friends/{user_id}/reject", post_to(friend_reject));
 
     // 계정 삭제 (§11-4 2-12) — Bearer 안쪽이다. 본인 토큰 없이 남의 계정을 지울 수는 없다.
     // 채팅 feature 와 무관한 코어 기능이므로 `#[cfg]` 밖에 둔다(D-163).

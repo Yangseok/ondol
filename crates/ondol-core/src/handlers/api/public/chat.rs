@@ -28,30 +28,6 @@ const MAX_MESSAGE_LIMIT: i64 = 100;
 /// 회원 검색 결과 상한.
 const MAX_SEARCH_LIMIT: i64 = 30;
 
-/// 인프라 오류(DB 등) → 500. 원인은 로그로만 남기고 클라이언트에는 일반화된 메시지를 준다
-/// (`db_500` 과 같은 정책이지만 서비스 계층의 [`crate::error::AppError`] 를 받는다).
-fn infra_500(e: crate::error::AppError) -> Response {
-    tracing::error!("[api/chat] {e:?}");
-    err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Internal server error.")
-}
-
-/// 채팅의 행위 주체 — **사용자 토큰만** 허용한다.
-///
-/// `actor_user_id`(클라이언트의 서비스 회원으로 대체)를 쓰지 않는 이유: 그러면 앱 토큰
-/// 하나로 서비스 계정이 남의 대화에 글을 쓰게 된다. 채팅에서 "누가 보냈는가"는
-/// 위임된 사용자 본인이어야 한다.
-// Err에 완성된 JSON 응답을 담는 것이 이 계층의 관례다 (`require_scope` 와 동일).
-#[allow(clippy::result_large_err)]
-fn actor(auth: &ApiAuth) -> std::result::Result<i64, Response> {
-    auth.user_id.ok_or_else(|| {
-        err_json(
-            StatusCode::FORBIDDEN,
-            "user_token_required",
-            "Chat requires a user-delegated token (authorization_code).",
-        )
-    })
-}
-
 /// 도메인 거부 → HTTP 응답. 거부 사유마다 상태코드와 기계 판독 코드를 고정한다
 /// (클라이언트가 "권한 없음"과 "입력 오류"를 구분해 다르게 처리할 수 있어야 한다).
 fn chat_err(e: ChatError) -> Response {

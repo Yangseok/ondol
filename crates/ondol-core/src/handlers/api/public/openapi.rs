@@ -453,6 +453,48 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "parameters": [ p("id","path","string",true,"Challenge ID from the captcha_required response") ],
                 "responses": r_get
             }},
+            // 친구 (§11-2) — 관계는 **행 하나**이고 방향은 요청자가 갖는다.
+            "/chat/friends": {
+                "get": {
+                    "tags": ["Read"], "summary": "My friends / requests",
+                    "description": "`status=accepted` (default) lists friends; `incoming` lists requests I can answer; `outgoing` lists requests I can cancel. An unknown value falls back to the friend list rather than failing — and never to someone else's requests. Members who withdrew are omitted.",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "parameters": [ p("status","query","string",false,"accepted|incoming|outgoing"), p("limit","query","integer",false,"Max results (default 100, max 200)") ],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Send a friend request",
+                    "description": "Answers 200 with an `outcome` rather than an error, because every result is a normal flow the screen must word differently: `requested`, `accepted` (a crossing request settled on the spot), `already_friends`, `self`, `blocked`, `limit_reached`, `rejected_recently`. An unknown member answers exactly like a blocked one so member IDs cannot be probed. Requires the write scope because a request notifies the other person.",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "requestBody": body(json!(["user_id"]), json!({ "user_id": {"type":"integer"} })),
+                    "responses": r_get
+                }
+            },
+            "/chat/friends/pending_count": { "get": {
+                "tags": ["Read"], "summary": "Incoming request badge",
+                "security": [{ "oauth2": ["message:read"] }], "responses": r_get
+            }},
+            "/chat/friends/{user_id}": { "delete": {
+                "tags": ["Write/order"], "summary": "Unfriend or cancel my request",
+                "description": "Deletes the row — unlike rejecting, which keeps it so the re-request cooldown has something to stand on. Idempotent: removing a relation that is already gone still succeeds, because a 404 would make the screen show a failure while the user is in fact no longer a friend.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("user_id","path","integer",true,"The other member") ],
+                "responses": r_get
+            }},
+            "/chat/friends/{user_id}/accept": { "post": {
+                "tags": ["Write/order"], "summary": "Accept an incoming request",
+                "description": "Only a **received** request can be answered — accepting my own request would make us friends without the other person's consent, which is what the approval step exists to prevent. Answers 409 `not_pending` otherwise.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("user_id","path","integer",true,"The requester") ],
+                "responses": r_get
+            }},
+            "/chat/friends/{user_id}/reject": { "post": {
+                "tags": ["Write/order"], "summary": "Reject an incoming request",
+                "description": "Keeps the row so a re-request can be held off for a cooldown period; deleting it would make rejection meaningless. The rejecting side may ask again without waiting — that is a change of mind, not a bypass.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("user_id","path","integer",true,"The requester") ],
+                "responses": r_get
+            }},
             "/users/search": { "get": {
                 "tags": ["Read"], "summary": "Find members to chat with",
                 "description": "Partial match on nickname/username. Requires a query; results are capped so a token cannot enumerate the member list.",

@@ -8,6 +8,8 @@ pub mod booking_repository;
 #[cfg(feature = "chat")]
 pub mod chat_repository;
 pub mod comment_repository;
+#[cfg(feature = "chat")]
+pub mod friend_repository;
 pub mod member_repository;
 pub mod merge_repository;
 #[cfg(feature = "shop")]
