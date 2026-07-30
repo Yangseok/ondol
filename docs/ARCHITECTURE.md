@@ -252,13 +252,32 @@ site_settings 키: theme, site_name, site_description, footer_text, write_interv
 feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다 — 그룹이 기본이고 1:1은
 참여자 2명인 대화의 특수 케이스다.
 
-- 테이블 4: `chat_conversations`(kind/title/`direct_key` UNIQUE) · `chat_participants`(role/읽음 커서)
+- 대화 테이블 4: `chat_conversations`(kind/title/`direct_key` UNIQUE) · `chat_participants`(role/읽음 커서)
   · `chat_messages` · `chat_push_tokens`
 - 계층: `domain/chat.rs`(권한·승계·읽음 규칙, 순수) → `application/chat.rs`(`ChatRepository` 포트)
   → `infrastructure/chat_repository.rs`(sqlx 어댑터) → `handlers/api/public/chat.rs`(REST + WS)
 - API: `/api/v1/chat/*` + `/api/v1/users/search`. 스코프 `message:read` / `message:write`,
   **사용자 위임 토큰 전용**(앱 토큰은 403 — 대화의 주체가 될 수 없다)
 - 실시간: `/api/v1/chat/ws`는 **읽기 전용**(쓰기 경로를 REST 하나로 유지). 팬아웃은 `realtime.rs`
+
+### 친구·차단 (D-197) — **포트가 따로다**
+
+- 테이블 2: `chat_friends`(`pair_key` UNIQUE) · `chat_blocks`
+- 계층: 판정은 `domain/chat.rs`(친구 절) → `application/friends.rs`(`FriendRepository` 포트)
+  → `infrastructure/friend_repository.rs` → `handlers/api/public/friends.rs`
+- **왜 `ChatRepository` 에 넣지 않았나**: 대화는 "누가 참여하는가", 친구는 "누가 서로를 아는가"의
+  문제다(D-160). 한 트레이트면 대화를 고칠 때 친구 리포지토리까지 다시 구현해야 한다.
+- **관계는 행 하나**이고 방향은 `requester_id` 가 갖는다 — 미러링하면 한쪽만 고쳐지는 순간
+  "나는 친구인데 상대는 아니다"가 생긴다. `outgoing` 계산은 SQL 한 곳에만 있다.
+- `actor`·`infra_500` 은 `handlers/api/public/mod.rs` 에 있다(대화·친구 공용)
+
+### 앱 인증 (D-194~D-196) — 세션 없는 클라이언트
+
+- `domain/app_auth.rs`(캡차 챌린지·1st-party 판정) · `domain/apple_auth.rs`(id_token 클레임)
+  · `security/apple.rs`(서명 검증·client_secret 서명 — **네트워크를 타지 않는다**)
+  · `handlers/api/app_auth.rs`(로그인·복구·탈퇴·Apple)
+- 테이블: `captcha_challenges`(앱에 세션이 없어 정답을 `id` 로 묶는다) + `api_clients.first_party`
+- 판정·휴면·유예는 **웹의 `LoginService`·`WithdrawService` 를 그대로** 쓴다 — 정책을 둘로 나누지 않는다
 
 ## 백그라운드 스케줄러 (D-023)
 
