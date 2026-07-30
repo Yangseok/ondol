@@ -801,10 +801,17 @@ export const mockInvites = {
     return { ...row, url: `ondolchat://invite/${row.code}` };
   },
 
-  async revoke(code: string): Promise<void> {
+  /**
+   * 폐기. **대화 안에서만** 찾는다 — 서버와 같은 규칙이다(코드만으로 지우면 남의 대화
+   * 링크를 코드 추측으로 없앨 수 있다). 없는 코드도 오류가 아니다(멱등).
+   *
+   * 이미 폐기된 것은 시각을 덮지 않는다 — 언제 닫혔는지가 두 번째 요청 때문에 바뀌면
+   * 그 사이에 들어온 사람을 설명할 수 없게 된다.
+   */
+  async revoke(conversationId: number, code: string): Promise<void> {
     await delay(160);
-    const row = invites.find((i) => i.code === code);
-    if (row) row.revoked_at = new Date().toISOString();
+    const row = invites.find((i) => i.conversation_id === conversationId && i.code === code);
+    if (row && !row.revoked_at) row.revoked_at = new Date().toISOString();
   },
 
   /**

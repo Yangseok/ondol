@@ -7,6 +7,8 @@
 pub mod booking_repository;
 #[cfg(feature = "chat")]
 pub mod chat_repository;
+#[cfg(feature = "chat")]
+pub mod chat_invite_repository;
 pub mod comment_repository;
 #[cfg(feature = "chat")]
 pub mod friend_repository;

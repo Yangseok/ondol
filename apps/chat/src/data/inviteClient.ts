@@ -17,7 +17,11 @@ export interface InviteClient {
   list(conversationId: number): Promise<Invite[]>;
   /** 만료는 **필수** — 무기한 링크는 유출 시 회수 수단이 폐기밖에 없다 */
   create(conversationId: number, ttlDays: number, maxUses: number | null): Promise<Invite>;
-  revoke(code: string): Promise<void>;
+  /**
+   * 폐기. **대화 id 가 함께 간다** — 서버 경로가 `DELETE /chat/conversations/{id}/invites/{code}`
+   * 이기 때문이다. 코드만으로 폐기되면 남의 대화 링크를 코드 추측으로 없앨 수 있다.
+   */
+  revoke(conversationId: number, code: string): Promise<void>;
   /** 로그인 없이도 조회 가능하되 **내용은 주지 않는다** */
   preview(code: string): Promise<InvitePreview>;
   /** 참여 — 성공 시 들어간 대화 id */
@@ -32,7 +36,7 @@ export interface ChannelClient {
 export const inviteClient: InviteClient = {
   list: (conversationId) => mockInvites.list(conversationId),
   create: (conversationId, ttlDays, maxUses) => mockInvites.create(conversationId, ttlDays, maxUses),
-  revoke: (code) => mockInvites.revoke(code),
+  revoke: (conversationId, code) => mockInvites.revoke(conversationId, code),
   preview: (code) => mockInvites.preview(code),
   accept: (code) => mockInvites.accept(code, ME.id),
 };

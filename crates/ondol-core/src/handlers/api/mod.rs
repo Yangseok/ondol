@@ -513,7 +513,16 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         // 신고·차단 (§11-3) — 신고는 스냅샷을 굳히고, 차단은 친구 관계도 해제한다.
         .route("/api/v1/chat/reports", post_to(create_report))
         .route("/api/v1/chat/blocks", get(blocks).post(create_block))
-        .route("/api/v1/chat/blocks/{user_id}", delete(delete_block));
+        .route("/api/v1/chat/blocks/{user_id}", delete(delete_block))
+        // 초대 링크·공개 채널 (§11-5) — 사람을 모으는 두 경로.
+        .route("/api/v1/chat/conversations/{id}/invites", get(invites).post(create_invite))
+        // 폐기는 **대화 안에서만** — 코드만으로 지우면 남의 링크를 코드 추측으로 없앨 수 있다.
+        .route("/api/v1/chat/conversations/{id}/invites/{code}", delete(revoke_invite))
+        // 미리보기는 이 묶음에서 유일하게 사용자 토큰 없이도 부를 수 있다(앱 토큰이면 충분).
+        .route("/api/v1/chat/invites/{code}", get(invite_preview))
+        .route("/api/v1/chat/invites/{code}/accept", post_to(accept_invite))
+        .route("/api/v1/chat/channels", get(channels))
+        .route("/api/v1/chat/conversations/{id}/join", post_to(join_channel));
 
     // 계정 삭제 (§11-4 2-12) — Bearer 안쪽이다. 본인 토큰 없이 남의 계정을 지울 수는 없다.
     // 채팅 feature 와 무관한 코어 기능이므로 `#[cfg]` 밖에 둔다(D-163).

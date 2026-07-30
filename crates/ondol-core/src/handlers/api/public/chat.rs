@@ -30,7 +30,10 @@ const MAX_SEARCH_LIMIT: i64 = 30;
 
 /// 도메인 거부 → HTTP 응답. 거부 사유마다 상태코드와 기계 판독 코드를 고정한다
 /// (클라이언트가 "권한 없음"과 "입력 오류"를 구분해 다르게 처리할 수 있어야 한다).
-fn chat_err(e: ChatError) -> Response {
+///
+/// 초대·채널(`invites.rs`)이 **같은 표를 쓴다** — 두 파일에 각자 두면 같은 `ChatError` 가
+/// 경로에 따라 다른 코드로 나가고, 앱의 오류 처리가 갈라진다.
+pub(super) fn chat_err(e: ChatError) -> Response {
     use ChatError::*;
     let (status, code, msg) = match e {
         EmptyContent => (StatusCode::BAD_REQUEST, "empty_content", "Message content is required."),
@@ -65,6 +68,35 @@ fn chat_err(e: ChatError) -> Response {
         // 참여하지 않은 대화의 것도 여기로 온다 — **없는 것으로 답한다**.
         NotFound => (StatusCode::NOT_FOUND, "not_found", "Not found."),
         Forbidden => (StatusCode::FORBIDDEN, "forbidden", "You cannot do that."),
+        TitleRequired => (StatusCode::BAD_REQUEST, "title_required", "A channel needs a name."),
+        SlugRequired => (
+            StatusCode::BAD_REQUEST,
+            "slug_required",
+            "A public channel needs an address.",
+        ),
+        InvalidSlug => (
+            StatusCode::BAD_REQUEST,
+            "invalid_slug",
+            "Address must be 3-30 lowercase letters, digits or hyphens.",
+        ),
+        SlugTaken => (StatusCode::CONFLICT, "slug_taken", "That address is already taken."),
+        // 만료·폐기·상한 초과·차단을 **한 코드로** 답한다 — 나누면 링크를 주운 사람이
+        // 자기가 차단됐다는 사실까지 알게 된다 (`domain::chat::can_accept_invite`).
+        InviteUnusable => (
+            StatusCode::GONE,
+            "invite_unusable",
+            "This invite link can no longer be used.",
+        ),
+        BlockedFromConversation => (
+            StatusCode::FORBIDDEN,
+            "blocked_from_conversation",
+            "You cannot join this conversation.",
+        ),
+        NotJoinable => (
+            StatusCode::NOT_FOUND,
+            "not_joinable",
+            "This conversation cannot be joined.",
+        ),
     };
     err_json(status, code, msg)
 }
@@ -76,6 +108,10 @@ fn conversation_json(c: &Conversation) -> serde_json::Value {
         "title": c.title,
         "created_at": c.created_at,
         "updated_at": c.updated_at,
+        "visibility": c.visibility,
+        "slug": c.slug,
+        "read_only": c.read_only,
+        "history_visibility": c.history_visibility,
     })
 }
 
@@ -153,12 +189,21 @@ pub async fn conversations(
 
 #[derive(Deserialize)]
 pub struct CreateConversationBody {
-    /// "direct" | "group"
+    /// "direct" | "group" | "channel"
     pub kind: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub participant_ids: Vec<i64>,
+    /// "private" | "public" (§11-5) — 채널에서만 뜻이 있다. 모르는 값은 private 으로 읽는다.
+    #[serde(default)]
+    pub visibility: String,
+    /// 공개 채널 주소.
+    #[serde(default)]
+    pub slug: String,
+    /// 공지형 — 방장만 쓴다.
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 /// POST /api/v1/chat/conversations — 대화 생성. direct 는 기존 대화를 재사용한다.
@@ -170,11 +215,20 @@ pub async fn create_conversation(
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
     let Some(kind) = Kind::parse(&body.kind) else {
-        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_kind", "kind must be 'direct' or 'group'."));
+        return Err(err_json(
+            StatusCode::BAD_REQUEST,
+            "invalid_kind",
+            "kind must be 'direct', 'group' or 'channel'.",
+        ));
+    };
+    let req = crate::application::chat::CreateRequest {
+        visibility: crate::domain::chat::Visibility::parse(&body.visibility),
+        slug: body.slug.clone(),
+        read_only: body.read_only,
     };
     let svc = state.chats();
     let out = svc
-        .create(me, kind, &body.title, &body.participant_ids)
+        .create(me, kind, &body.title, &body.participant_ids, &req)
         .await
         .map_err(infra_500)?
         .map_err(chat_err)?;

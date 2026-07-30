@@ -17,7 +17,7 @@ use crate::error::Result;
 #[derive(Debug, Clone, Serialize)]
 pub struct Conversation {
     pub id: i64,
-    /// 'direct' | 'group'
+    /// 'direct' | 'group' | 'channel'
     pub kind: String,
     pub title: String,
     pub created_by: Option<i64>,
@@ -26,8 +26,12 @@ pub struct Conversation {
     pub updated_at: DateTime<Utc>,
     /// 가입 이전 대화 열람 정책 (2-11)
     pub history_visibility: String,
-    /// 공지형 — 방장만 쓴다 (§11-5). 스키마는 다음 슬라이스에서 오고, 지금은 항상 false 다.
+    /// 공지형 — 방장만 쓴다 (§11-5).
     pub read_only: bool,
+    /// 'private' | 'public' (§11-5)
+    pub visibility: String,
+    /// 공개 채널 주소. 그 외에는 None.
+    pub slug: Option<String>,
 }
 
 impl Conversation {
@@ -124,6 +128,40 @@ pub struct ConversationDetail {
     pub my_joined_at: DateTime<Utc>,
 }
 
+/// 생성 요청의 **날것** (§11-5) — 클라이언트가 보낸 그대로. 정규화 전이다.
+///
+/// [`CreateOptions`] 와 나누는 이유: 이쪽은 믿을 수 없는 입력이고 저쪽은 도메인이 판정을
+/// 끝낸 결과다. 한 타입으로 두면 "정규화했는가"를 타입이 말해 주지 못한다.
+#[derive(Debug, Clone, Default)]
+pub struct CreateRequest {
+    pub visibility: dom::Visibility,
+    pub slug: String,
+    pub read_only: bool,
+}
+
+/// 생성 시점에만 정해지는 것들 (§11-5) — 공개 범위·주소·공지형·열람 범위.
+///
+/// **기본값이 전부 닫힌 쪽**이다: 이 구조체를 `Default` 로 만들면 예전과 똑같은 비공개
+/// 그룹이 나온다. 새 필드가 늘어나도 부르는 쪽이 모르는 사이에 대화가 열리지 않는다.
+#[derive(Debug, Clone)]
+pub struct CreateOptions {
+    pub visibility: dom::Visibility,
+    pub slug: Option<String>,
+    pub read_only: bool,
+    pub history_visibility: dom::HistoryVisibility,
+}
+
+impl Default for CreateOptions {
+    fn default() -> Self {
+        Self {
+            visibility: dom::Visibility::Private,
+            slug: None,
+            read_only: false,
+            history_visibility: dom::HistoryVisibility::All,
+        }
+    }
+}
+
 /// 대화 생성 결과 — direct 는 기존 대화를 그대로 돌려줄 수 있다(중복 생성 금지).
 #[derive(Debug, Clone, Copy)]
 pub struct CreatedConversation {
@@ -173,6 +211,9 @@ pub trait ChatRepository: Send + Sync {
     /// 실존 회원 id 만 골라 돌려준다 — 없는 회원을 참여자로 넣으면 FK 로 터진다.
     fn existing_users(&self, ids: &[i64]) -> impl Future<Output = Result<Vec<i64>>> + Send;
 
+    /// 이 주소가 이미 쓰이고 있는가 (§11-5).
+    fn slug_taken(&self, slug: &str) -> impl Future<Output = Result<bool>> + Send;
+
     /// 대화 생성. `direct_key` 가 있으면 **이미 있는 대화를 원자적으로 재사용**한다.
     fn create(
         &self,
@@ -181,6 +222,7 @@ pub trait ChatRepository: Send + Sync {
         creator: i64,
         participants: &[i64],
         direct_key: Option<&str>,
+        options: &CreateOptions,
     ) -> impl Future<Output = Result<CreatedConversation>> + Send;
 
     /// 커서 페이지네이션 — `before` 보다 작은 id 를 최신순 `limit` 건.
@@ -401,12 +443,14 @@ impl<R: ChatRepository> ChatService<R> {
     }
 
     /// 대화 생성 — direct 는 같은 두 사람의 기존 대화를 재사용한다.
+    /// 대화 생성. 채널이면 [`CreateRequest`] 의 공개 설정이 함께 정규화된다 (§11-5).
     pub async fn create(
         &self,
         creator: i64,
         kind: Kind,
         title: &str,
         participant_ids: &[i64],
+        req: &CreateRequest,
     ) -> Result<std::result::Result<CreatedConversation, ChatError>> {
         let all = match dom::normalize_participants(kind, creator, participant_ids) {
             Ok(v) => v,
@@ -427,7 +471,25 @@ impl<R: ChatRepository> ChatService<R> {
         } else {
             None
         };
-        let out = self.repo.create(kind, &title, creator, &all, key.as_deref()).await?;
+        // 공개 범위와 주소는 짝이다 — 판정은 도메인이 한다(핸들러가 조합하면 두 경로가 갈린다).
+        let (visibility, slug) = match dom::normalize_visibility(kind, req.visibility, &req.slug) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e)),
+        };
+        if let Some(s) = &slug {
+            // 주소는 UNIQUE 라 경합은 DB 가 막지만, 먼저 물어봐야 사용자가 **왜** 안 되는지 안다.
+            if self.repo.slug_taken(s).await? {
+                return Ok(Err(ChatError::SlugTaken));
+            }
+        }
+        let options = CreateOptions {
+            visibility,
+            slug,
+            // 공지형은 채널에서만 뜻이 있다 — 그룹을 공지형으로 만들면 그건 그냥 방장의 독백이다.
+            read_only: req.read_only && kind == Kind::Channel,
+            history_visibility: dom::HistoryVisibility::default_for(kind),
+        };
+        let out = self.repo.create(kind, &title, creator, &all, key.as_deref(), &options).await?;
         Ok(Ok(out))
     }
 
@@ -701,7 +763,7 @@ impl<R: ChatRepository> ChatService<R> {
             .into_iter()
             .map(|p| p.user_id)
             .collect();
-        let add = match dom::normalize_invites(&current, user_ids) {
+        let add = match dom::normalize_invites(kind, &current, user_ids) {
             Ok(v) => v,
             Err(e) => return Ok(Err(e)),
         };

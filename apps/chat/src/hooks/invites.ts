@@ -34,7 +34,7 @@ export function useCreateInvite(conversationId: number) {
 export function useRevokeInvite(conversationId: number) {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (code: string) => inviteClient.revoke(code),
+    mutationFn: (code: string) => inviteClient.revoke(conversationId, code),
     onSuccess: () => invalidate(inviteKeys.list(conversationId)),
   });
 }

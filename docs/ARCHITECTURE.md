@@ -309,6 +309,26 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 - 검색은 세 겹으로 좁힌다(참여자 **조인**·삭제분 제외·열람 범위). 목록은 도메인이 자르지만
   검색은 **SQL 이** 자른다 — 전체를 훑으므로 나중에 걸러내면 `LIMIT` 이 무의미해진다
 
+### 초대 링크·공개 채널 (D-201) — 모으는 두 경로
+
+- `application/chat_invites.rs`(포트 + `InviteService`) · `infrastructure/chat_invite_repository.rs`
+  · `handlers/api/public/invites.rs`. **대화와 다른 애그리게이트**라 파일도 포트도 따로 (D-160) —
+  대화는 "안에 있는 사람들의 것"이고 링크는 "아직 안에 없는 사람"을 다룬다
+- 테이블: `chat_invites`(`used_count` 는 파생 캐시가 아니라 **경합을 막는 카운터**)
+  + `chat_invite_uses`(누가 썼는가는 여기에만; PK 가 (invite, user) 라 재입장이 자리를 또 먹지 않는다)
+  + `chat_conversations.visibility·slug·read_only`
+- **거부 방식이 경로마다 다르다** — 링크는 만료·폐기·상한·차단을 한 코드로(410) 답하고
+  채널 참여는 차단을 차단이라 말한다(403). 숨길 것이 다르기 때문이다
+- **만료·폐기·상한의 판정은 어댑터의 한 문장에만 있다**(`UPDATE ... WHERE used_count < max_uses`).
+  응용 층에 같은 판정을 두었다가 지웠다 — 답을 내는 것은 언제나 뒤쪽이라 앞의 검사가 시험되지
+  않은 채 남았고, 사보타주에서 SQL 조건을 지워도 통합 테스트가 전부 통과했다 (D-147)
+- 응용이 보는 것은 **차단 하나**다 — SQL 이 볼 수 없는 사실이라 거기 둘 수 없다
+- `Kind::Channel` 을 더하면서 종류 분기를 전부 `match` 로 바꿨다 — `if kind == Direct` 형태는
+  새 값을 **조용히 그룹으로** 다룬다 (D-191)
+- 미리보기는 채팅에서 **유일하게 `actor` 를 부르지 않는다**(앱은 로그인 전에 링크를 연다).
+  대신 응답이 대화명·인원수·만료·사용 가능 여부로 좁다
+- 링크 도메인은 `.env` 의 `SITE_URL` — 하드코딩하면 파생 사이트가 이 저장소 주소로 초대를 뿌린다
+
 ### 앱 인증 (D-194~D-196) — 세션 없는 클라이언트
 
 - `domain/app_auth.rs`(캡차 챌린지·1st-party 판정) · `domain/apple_auth.rs`(id_token 클레임)

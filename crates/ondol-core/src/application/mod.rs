@@ -6,6 +6,9 @@
 
 #[cfg(feature = "chat")]
 pub mod chat;
+/// 초대 링크·공개 채널 (§11-5) — "아직 안에 없는 사람"을 다루므로 포트도 따로 (D-160)
+#[cfg(feature = "chat")]
+pub mod chat_invites;
 /// 친구·차단 (§11-2/§11-3) — 대화와 다른 애그리게이트라 포트를 따로 둔다 (D-160)
 #[cfg(feature = "chat")]
 pub mod friends;

@@ -7,7 +7,8 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::application::chat::{
-    ChatRepository, Conversation, ConversationCard, CreatedConversation, Message, Participant,
+    ChatRepository, Conversation, ConversationCard, CreateOptions, CreatedConversation, Message,
+    Participant,
 };
 use crate::domain::chat::{self as dom, Kind, Role};
 use crate::error::Result;
@@ -44,6 +45,9 @@ struct ConversationRow {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     history_visibility: String,
+    read_only: bool,
+    visibility: String,
+    slug: Option<String>,
 }
 
 impl From<ConversationRow> for Conversation {
@@ -56,8 +60,9 @@ impl From<ConversationRow> for Conversation {
             created_at: r.created_at,
             updated_at: r.updated_at,
             history_visibility: r.history_visibility,
-            // 공개 채널 스키마는 다음 슬라이스(§11-5)에서 온다 — 지금은 공지 채널이 없다.
-            read_only: false,
+            read_only: r.read_only,
+            visibility: r.visibility,
+            slug: r.slug,
         }
     }
 }
@@ -201,7 +206,8 @@ impl ChatRepository for SqlxChatRepository {
     async fn find(&self, conversation_id: i64) -> Result<Option<Conversation>> {
         let row: Option<ConversationRow> = sqlx::query_as(
             "SELECT id, kind, title, created_by, created_at,
-                    COALESCE(last_message_at, created_at) AS updated_at, history_visibility
+                    COALESCE(last_message_at, created_at) AS updated_at, history_visibility,
+                    read_only, visibility, slug
              FROM chat_conversations WHERE id = $1",
         )
         .bind(conversation_id)
@@ -223,7 +229,8 @@ impl ChatRepository for SqlxChatRepository {
             // 숨김(2-6)은 **여기서 제외한다**: 숨긴 뒤로 새 메시지가 없는 대화만 빠지고,
             // 새 메시지가 오면 조건이 저절로 풀려 목록에 돌아온다(값을 비우지 않는 이유).
             "SELECT c.id, c.kind, c.title, c.created_by, c.created_at,
-                    COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility
+                    COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility,
+                    c.read_only, c.visibility, c.slug
              FROM chat_conversations c
              JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id = $1
              WHERE p.hidden_at IS NULL
@@ -403,6 +410,15 @@ impl ChatRepository for SqlxChatRepository {
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
+    async fn slug_taken(&self, slug: &str) -> Result<bool> {
+        let row: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM chat_conversations WHERE slug = $1")
+                .bind(slug)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(row.is_some())
+    }
+
     async fn create(
         &self,
         kind: Kind,
@@ -410,13 +426,15 @@ impl ChatRepository for SqlxChatRepository {
         creator: i64,
         participants: &[i64],
         direct_key: Option<&str>,
+        options: &CreateOptions,
     ) -> Result<CreatedConversation> {
         let mut tx = self.pool.begin().await?;
         // direct 는 UNIQUE(direct_key) 가 중복을 막는다 — 두 사람이 동시에 "대화 시작"을
         // 눌러도 대화는 하나다. 충돌하면 만들지 않고 **있던 것을 돌려준다**.
         let inserted: Option<(i64,)> = sqlx::query_as(
-            "INSERT INTO chat_conversations(kind, title, created_by, direct_key)
-             VALUES($1,$2,$3,$4)
+            "INSERT INTO chat_conversations(kind, title, created_by, direct_key,
+                                            visibility, slug, read_only, history_visibility)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8)
              ON CONFLICT (direct_key) DO NOTHING
              RETURNING id",
         )
@@ -424,6 +442,10 @@ impl ChatRepository for SqlxChatRepository {
         .bind(title)
         .bind(creator)
         .bind(direct_key)
+        .bind(options.visibility.as_str())
+        .bind(options.slug.as_deref())
+        .bind(options.read_only)
+        .bind(options.history_visibility.as_str())
         .fetch_optional(&mut *tx)
         .await?;
 

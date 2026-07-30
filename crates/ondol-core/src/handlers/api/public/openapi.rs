@@ -590,6 +590,66 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "parameters": [ p("user_id","path","integer",true,"The blocked member") ],
                 "responses": r_get
             }},
+            // 초대 링크·공개 채널 (§11-5) — 사람을 모으는 두 경로. 링크는 대화의 존재를
+            // 아는 사람만 쓰고, 디렉터리는 대화가 공개돼 있음을 전제한다.
+            "/chat/conversations/{id}/invites": {
+                "get": {
+                    "tags": ["Read"], "summary": "Invite links of a conversation",
+                    "description": "Owner only. A member gets 403 and a non-participant gets 404 — the id must not reveal that someone else's conversation exists.",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation id") ],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Create an invite link",
+                    "description": "Owner only, and never for a direct conversation — a link there would break the two-participant premise in one click. **Every link expires**: an omitted `ttl_days` defaults to 7 and an absurd value is clamped, because the only way to withdraw a link that never expires is for somebody to notice it leaked. A `max_uses` of 0 or less is read as unlimited rather than as a link that is dead on arrival.",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "parameters": [ p("id","path","integer",true,"Conversation id") ],
+                    "requestBody": body(
+                        json!([]),
+                        json!({
+                            "ttl_days": {"type":"integer","description":"Default 7, clamped to 90"},
+                            "max_uses": {"type":"integer","description":"Omit or 0 for unlimited"}
+                        })
+                    ),
+                    "responses": r_get
+                }
+            },
+            "/chat/conversations/{id}/invites/{code}": { "delete": {
+                "tags": ["Write/order"], "summary": "Revoke an invite link",
+                "description": "Scoped to its own conversation on purpose: revoking by code alone would let a guessed code destroy someone else's link. Idempotent — revoking a link that is already gone still succeeds, because a 404 would draw a failure on screen and the user would believe the link is still live. An already-revoked link keeps its original timestamp, so who came in before it closed stays explainable.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation id"), p("code","path","string",true,"Invite code") ],
+                "responses": r_get
+            }},
+            "/chat/invites/{code}": { "get": {
+                "tags": ["Read"], "summary": "Preview an invite link",
+                "description": "The one chat endpoint that does **not** require a user-delegated token: the app opens a link before the user has signed in, and demanding a login first means signing in without knowing what for. What comes back is therefore narrow — conversation name, member count, expiry, and whether it can be used. No participant list and no messages, because showing the conversation to whoever picked up the link would make the link itself the reading permission. `usable` is decided by the server so the screen cannot disagree with it over a clock difference, and a blocked viewer sees exactly what the holder of an expired link sees.",
+                "security": [{ "oauth2": ["message:read"] }],
+                "parameters": [ p("code","path","string",true,"Invite code") ],
+                "responses": r_get
+            }},
+            "/chat/invites/{code}/accept": { "post": {
+                "tags": ["Write/order"], "summary": "Join through an invite link",
+                "description": "A block beats a working link (§11-3 wins) — otherwise a blocked member undoes the block with one link. Expiry, revocation, exhaustion and a block all answer 410 `invite_unusable` with no distinction between them: separating them would tell whoever picked up the link that they personally were blocked. Opening the same link twice does not burn a second seat; the second call answers 200 with `joined: false`. The seat is claimed and counted in a single statement, so two simultaneous accepts cannot take the same last seat.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("code","path","string",true,"Invite code") ],
+                "responses": r_get
+            }},
+            "/chat/channels": { "get": {
+                "tags": ["Read"], "summary": "Public channel directory",
+                "description": "Public channels only — a private conversation never appears here. Matches on both name and address, because a user recalls whichever of the two stuck. `joined` lets the screen show 'open' instead of 'join'.",
+                "security": [{ "oauth2": ["message:read"] }],
+                "parameters": [ p("q","query","string",false,"Search name or address"), p("page","query","integer",false,"Page"), p("per_page","query","integer",false,"Page size") ],
+                "responses": r_get
+            }},
+            "/chat/conversations/{id}/join": { "post": {
+                "tags": ["Write/order"], "summary": "Join a public channel",
+                "description": "Requires **both** a channel and public visibility; checking visibility alone would let anyone walk into a group that was made public by accident. Anything else answers 404 `not_joinable`. Unlike the link path a block is stated plainly here (403), because the channel's existence is already public and there is nothing left to conceal. Idempotent — a second call answers 200 with `joined: false` and no 'joined' event is published, so nobody sees the arrival twice.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("id","path","integer",true,"Conversation id") ],
+                "responses": r_get
+            }},
             "/users/search": { "get": {
                 "tags": ["Read"], "summary": "Find members to chat with",
                 "description": "Partial match on nickname/username. Requires a query; results are capped so a token cannot enumerate the member list.",

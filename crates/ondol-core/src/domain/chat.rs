@@ -18,6 +18,9 @@ pub enum Kind {
     Direct,
     /// 그룹 — 방장(owner) 1명 + 멤버. 초대·내보내기가 가능하다.
     Group,
+    /// 공개 채널 (§11-5) — **스스로 들어온다**. 디렉터리에서 찾거나 초대 링크로 참여하고,
+    /// 참여자 상한이 없으며, 공지형(`read_only`)이면 방장만 쓴다.
+    Channel,
 }
 
 impl Kind {
@@ -25,12 +28,14 @@ impl Kind {
         match self {
             Kind::Direct => "direct",
             Kind::Group => "group",
+            Kind::Channel => "channel",
         }
     }
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "direct" => Some(Kind::Direct),
             "group" => Some(Kind::Group),
+            "channel" => Some(Kind::Channel),
             _ => None,
         }
     }
@@ -87,6 +92,20 @@ pub enum ChatError {
     NotFound,
     /// 할 권한이 없다(남의 메시지 삭제 등).
     Forbidden,
+    /// 채널은 이름이 있어야 한다 (§11-5) — 디렉터리에서 찾는 수단이 이름뿐이다.
+    TitleRequired,
+    /// 공개 채널에는 주소(slug)가 있어야 하고, 비공개 대화에는 없어야 한다.
+    SlugRequired,
+    /// 주소 형식이 규칙에 맞지 않는다.
+    InvalidSlug,
+    /// 이미 쓰이고 있는 주소.
+    SlugTaken,
+    /// 초대 링크를 지금 쓸 수 없다 — 만료·폐기·상한 초과를 **구분하지 않는다**.
+    InviteUnusable,
+    /// 링크를 여는 것 자체가 막혔다 — 차단이 링크보다 세다 (§11-3 우선).
+    BlockedFromConversation,
+    /// 스스로 들어갈 수 없는 대화다(비공개 그룹·1:1).
+    NotJoinable,
 }
 
 /// 메시지 본문 — 트림 후 비어있지 않고 상한 이하.
@@ -109,7 +128,10 @@ impl Content {
     }
 }
 
-/// 그룹명 — 없어도 된다(클라이언트가 참여자 이름으로 대체 표시). direct 는 항상 빈 문자열.
+/// 대화명 정규화.
+///
+/// 종류마다 다르다 — **채널만 이름을 요구한다**: 그룹은 참여자 이름으로 대신 그릴 수 있지만
+/// (서로 아는 사람들이다), 디렉터리에서 처음 만나는 채널은 이름 말고 알아볼 단서가 없다.
 pub fn normalize_title(kind: Kind, raw: &str) -> Result<String, ChatError> {
     if kind == Kind::Direct {
         return Ok(String::new());
@@ -118,8 +140,85 @@ pub fn normalize_title(kind: Kind, raw: &str) -> Result<String, ChatError> {
     if t.chars().count() > MAX_TITLE_LEN {
         return Err(ChatError::TitleTooLong);
     }
+    if kind == Kind::Channel && t.is_empty() {
+        return Err(ChatError::TitleRequired);
+    }
     Ok(t.to_string())
 }
+
+/// 대화 공개 범위 (§11-5).
+///
+/// `Default` 가 **Private** 인 것이 규칙이다: 값을 안 채우고 만든 대화가 공개되면 안 된다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Visibility {
+    /// 초대받은 사람만 — 목록에도 나타나지 않는다.
+    #[default]
+    Private,
+    /// 디렉터리에서 찾아 누구나 들어온다.
+    Public,
+}
+
+impl Visibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Public => "public",
+        }
+    }
+    /// 모르는 값은 **닫힌 쪽**으로 읽는다 — 오타가 대화를 공개하는 쪽이 훨씬 위험하다.
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "public" => Self::Public,
+            _ => Self::Private,
+        }
+    }
+}
+
+/// 공개 채널 주소의 길이 한계 — URL 로 다니는 값이라 짧고, 사람이 읽을 만큼은 길다.
+pub const SLUG_MIN_LEN: usize = 3;
+pub const SLUG_MAX_LEN: usize = 30;
+
+/// 주소 정규화 (순수).
+///
+/// 소문자 영숫자와 하이픈만 남긴다. 대소문자를 허용하면 `News` 와 `news` 가 **다른 채널**이
+/// 되어, 링크를 옮겨 적는 사이에 엉뚱한 곳으로 간다. 유니코드를 허용하면 눈으로 구별되지 않는
+/// 글자로 남의 채널을 흉내 낼 수 있다.
+pub fn normalize_slug(raw: &str) -> Result<String, ChatError> {
+    let s = raw.trim().to_ascii_lowercase();
+    let ok = s.len() >= SLUG_MIN_LEN
+        && s.len() <= SLUG_MAX_LEN
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        // 하이픈으로 시작·끝나면 눈으로 경계가 보이지 않아 흉내 내기 쉬워진다.
+        && !s.starts_with('-')
+        && !s.ends_with('-');
+    if ok { Ok(s) } else { Err(ChatError::InvalidSlug) }
+}
+
+/// 공개 범위와 주소는 **짝이다** (순수).
+///
+/// 공개인데 주소가 없으면 디렉터리에서 눌러도 갈 곳이 없고, 비공개인데 주소가 있으면
+/// 주소를 아는 사람이 비공개 대화를 지목할 수 있게 된다.
+pub fn normalize_visibility(
+    kind: Kind,
+    visibility: Visibility,
+    raw_slug: &str,
+) -> Result<(Visibility, Option<String>), ChatError> {
+    // 채널이 아닌 대화는 공개할 수 없다 — 1:1 과 그룹은 초대로만 사람이 들어오는 곳이다.
+    let visibility = match kind {
+        Kind::Channel => visibility,
+        _ => Visibility::Private,
+    };
+    match visibility {
+        Visibility::Public => {
+            if raw_slug.trim().is_empty() {
+                return Err(ChatError::SlugRequired);
+            }
+            Ok((visibility, Some(normalize_slug(raw_slug)?)))
+        }
+        Visibility::Private => Ok((visibility, None)),
+    }
+}
+
 
 /// 1:1 대화의 유일성 키 — 두 회원 id 를 정렬해 `"작은:큰"` 으로 만든다.
 /// `chat_conversations.direct_key` UNIQUE 가 이 값을 받아 **경합까지** 막는다.
@@ -165,8 +264,11 @@ pub fn normalize_participants(
                 return Err(ChatError::GroupNeedsPeer);
             }
         }
+        // **채널은 혼자 시작한다** — 사람은 나중에 스스로 들어온다. 그룹처럼 상대를
+        // 요구하면 아무도 모르는 채널을 열 수 없고, 그건 공개 채널의 목적과 반대다.
+        Kind::Channel => {}
     }
-    if peers.len() + 1 > MAX_PARTICIPANTS {
+    if !can_admit_participant(kind, 0, peers.len()) {
         return Err(ChatError::TooManyParticipants);
     }
     let mut all = Vec::with_capacity(peers.len() + 1);
@@ -176,9 +278,23 @@ pub fn normalize_participants(
     Ok(all)
 }
 
+/// 참여자를 더 받을 수 있는가 (순수) — 앱 `rules.ts::canAdmitParticipant` 의 짝.
+///
+/// **공개 채널에는 상한을 적용하지 않는다** (§11-5). 상한의 이유는 팬아웃 증폭이었는데
+/// (D-156), 채널은 애초에 그 규모를 전제로 만드는 것이라 100명에서 막으면 기능이 아니게 된다.
+/// 대신 참여 레이트리밋과 `read_only` 로 쏟아지는 쪽을 막는다.
+pub fn can_admit_participant(kind: Kind, current: usize, adding: usize) -> bool {
+    match kind {
+        Kind::Channel => true,
+        // 나 자신을 포함한 전체 인원으로 센다.
+        Kind::Direct | Kind::Group => current + adding < MAX_PARTICIPANTS,
+    }
+}
+
 /// 초대 대상 정규화 — 이미 있는 사람과 중복을 걸러 **실제로 늘어나는 인원**만 남긴다.
 /// 상한은 "기존 + 새로 들어올 사람" 합계로 판정한다.
 pub fn normalize_invites(
+    kind: Kind,
     current: &[i64],
     requested: &[i64],
 ) -> Result<Vec<i64>, ChatError> {
@@ -189,7 +305,8 @@ pub fn normalize_invites(
         .collect();
     add.sort_unstable();
     add.dedup();
-    if current.len() + add.len() > MAX_PARTICIPANTS {
+    // `current` 는 나를 포함한 기존 전원이라 여기서는 +1 을 빼고 센다.
+    if !can_admit_participant(kind, current.len().saturating_sub(1), add.len()) {
         return Err(ChatError::TooManyParticipants);
     }
     Ok(add)
@@ -200,11 +317,14 @@ pub fn authorize_access(role: Option<Role>) -> Result<Role, ChatError> {
     role.ok_or(ChatError::NotParticipant)
 }
 
-/// 초대 권한 — 그룹의 방장만.
+/// 초대 권한 — 그룹·채널의 방장만.
 pub fn authorize_invite(kind: Kind, actor: Option<Role>) -> Result<(), ChatError> {
     let role = authorize_access(actor)?;
-    if kind == Kind::Direct {
-        return Err(ChatError::DirectHasFixedParticipants);
+    match kind {
+        Kind::Direct => return Err(ChatError::DirectHasFixedParticipants),
+        // 채널도 방장만 초대한다. 아무나 남을 끌어들이면 채널이 스팸 통로가 된다 —
+        // 스스로 들어오는 것(join)과 남을 넣는 것(invite)은 다른 일이다.
+        Kind::Group | Kind::Channel => {}
     }
     if role != Role::Owner {
         return Err(ChatError::NotOwner);
@@ -233,8 +353,11 @@ pub fn authorize_removal(
     if actor_id == target_id {
         return Ok(Removal::Leave);
     }
-    if kind == Kind::Direct {
-        return Err(ChatError::DirectHasFixedParticipants);
+    match kind {
+        Kind::Direct => return Err(ChatError::DirectHasFixedParticipants),
+        // 채널에서도 방장은 내보낼 수 있다 — 스스로 들어온 곳이라고 해서 나가게 할
+        // 수단이 없으면, 채널에는 조정 수단이 아예 없다는 뜻이 된다.
+        Kind::Group | Kind::Channel => {}
     }
     if role != Role::Owner {
         return Err(ChatError::NotOwner);
@@ -641,9 +764,13 @@ impl HistoryVisibility {
     }
 
     /// 종류별 기본값 — 사적 대화는 전부, 공개 채널은 가입 이후.
+    ///
+    /// **채널만 `since_join`** 이다: 누구나 들어올 수 있는 곳에서 가입 전 대화가 전부 열리면
+    /// 참여가 곧 열람권이 된다. 초대로만 들어오는 대화는 초대한 쪽이 이미 그 판단을 했다.
     pub fn default_for(kind: Kind) -> Self {
         match kind {
             Kind::Direct | Kind::Group => Self::All,
+            Kind::Channel => Self::SinceJoin,
         }
     }
 }
@@ -728,7 +855,106 @@ pub fn list_sort_key(s: &MySettings, updated_at: i64) -> (i64, i64) {
 pub fn can_rename(kind: Kind, my_role: Role) -> bool {
     match kind {
         Kind::Direct => false,
-        Kind::Group => my_role == Role::Owner,
+        Kind::Group | Kind::Channel => my_role == Role::Owner,
+    }
+}
+
+// ─────────────────── 초대 링크 · 공개 채널 (§11-5) ───────────────────
+
+/// 초대 링크 기본 유효기간(일) — 앱 `rules.ts::INVITE_DEFAULT_TTL_DAYS` 와 같은 값.
+pub const INVITE_DEFAULT_TTL_DAYS: i64 = 7;
+/// 유효기간 상한(일). 상한이 없으면 "100년"으로 사실상 무기한 링크가 만들어져,
+/// `expires_at NOT NULL` 이 지키려던 것이 무의미해진다.
+pub const INVITE_MAX_TTL_DAYS: i64 = 90;
+
+/// 링크 코드 바이트 수 — base64url 로 22자가 된다. 128bit 은 추측이 불가능한 범위다.
+pub const INVITE_CODE_BYTES: usize = 16;
+
+/// 요청받은 유효기간을 허용 범위로 (순수). 0 이하는 기본값으로 본다.
+pub fn clamp_invite_ttl(requested_days: Option<i64>) -> i64 {
+    match requested_days {
+        Some(d) if d > 0 => d.min(INVITE_MAX_TTL_DAYS),
+        _ => INVITE_DEFAULT_TTL_DAYS,
+    }
+}
+
+/// 링크 판정에 필요한 사실들 — 앱 `rules.ts::InviteState` 의 짝.
+#[derive(Debug, Clone, Copy)]
+pub struct InviteState {
+    pub expires_at: i64,
+    pub max_uses: Option<i32>,
+    pub used_count: i32,
+    pub revoked_at: Option<i64>,
+}
+
+/// 이 링크를 지금 쓸 수 있는가 (순수) — 앱 `rules.ts::inviteUsable` 의 짝.
+///
+/// 만료는 **경계에서 이미 닫혀 있다**(`<=`): 만료 시각을 "아직 유효한 마지막 순간"으로 두면
+/// 화면이 "만료됨"을 그리는 동안에도 서버는 받아 준다.
+pub fn invite_usable(inv: &InviteState, now: i64) -> bool {
+    if inv.revoked_at.is_some() {
+        return false;
+    }
+    if inv.expires_at <= now {
+        return false;
+    }
+    match inv.max_uses {
+        Some(max) => inv.used_count < max,
+        None => true,
+    }
+}
+
+/// 링크로 들어갈 수 있는가 (순수) — 앱 `rules.ts::canAcceptInvite` 의 짝.
+///
+/// **차단이 링크보다 세다** (§11-3 우선). 방장이 차단한 사람은 링크를 손에 넣어도 못 들어온다 —
+/// 그러지 않으면 차단당한 사람이 링크 하나로 차단을 무효화한다.
+///
+/// 서버의 **수락 경로는 이 함수를 쓰지 않는다**: 만료·폐기·상한의 판정은 어댑터의 한 문장이
+/// 원자적으로 내리고(중복해 두면 앞의 검사가 시험되지 않은 채 남는다), 차단만 응용이 본다.
+/// 여기는 **미리보기와 앱 화면의 명세**다 — 세 사유의 규칙이 어디에 있는지를 이 한 곳이 말한다.
+pub fn can_accept_invite(
+    inv: &InviteState,
+    now: i64,
+    blocked_by_owner: bool,
+) -> Result<(), ChatError> {
+    if blocked_by_owner {
+        // **거부 사유를 나누지 않는다**: "차단당했습니다"를 돌려주면 링크를 주운 사람이
+        // 자기가 그 방장에게 차단됐다는 사실을 알게 된다.
+        return Err(ChatError::InviteUnusable);
+    }
+    if !invite_usable(inv, now) {
+        return Err(ChatError::InviteUnusable);
+    }
+    Ok(())
+}
+
+/// 스스로 들어갈 수 있는 대화인가 (순수) — 디렉터리에서 누른 "참여".
+///
+/// 링크 없이 들어가는 유일한 경로라 조건이 가장 좁다: **공개된 채널만**.
+/// 공개 여부만 보고 종류를 보지 않으면, 실수로 공개된 그룹에 아무나 들어온다.
+pub fn authorize_join(
+    kind: Kind,
+    visibility: Visibility,
+    blocked_by_owner: bool,
+) -> Result<(), ChatError> {
+    if kind != Kind::Channel || visibility != Visibility::Public {
+        return Err(ChatError::NotJoinable);
+    }
+    if blocked_by_owner {
+        return Err(ChatError::BlockedFromConversation);
+    }
+    Ok(())
+}
+
+/// 초대 링크를 만들거나 폐기할 수 있는가 (순수).
+///
+/// 방장만. 멤버가 링크를 만들 수 있으면 방장이 모르는 사이에 사람이 들어오고,
+/// 그건 방장에게 초대 권한을 준 것과 같은 일이 된다.
+pub fn can_manage_invites(kind: Kind, my_role: Role) -> bool {
+    match kind {
+        // 1:1 에 초대 링크를 두면 참여자 2명이라는 전제가 링크 한 번에 깨진다.
+        Kind::Direct => false,
+        Kind::Group | Kind::Channel => my_role == Role::Owner,
     }
 }
 
@@ -1223,18 +1449,20 @@ mod tests {
 
     #[test]
     fn invites_drop_existing_members_and_duplicates() {
-        assert_eq!(normalize_invites(&[1, 2], &[2, 3, 3, 4]).unwrap(), vec![3, 4]);
+        assert_eq!(normalize_invites(Kind::Group, &[1, 2], &[2, 3, 3, 4]).unwrap(), vec![3, 4]);
         // 전원이 이미 참여자면 실제로 늘어나는 인원은 없다(오류가 아니라 빈 목록).
-        assert_eq!(normalize_invites(&[1, 2], &[1, 2]).unwrap(), Vec::<i64>::new());
+        assert_eq!(normalize_invites(Kind::Group, &[1, 2], &[1, 2]).unwrap(), Vec::<i64>::new());
     }
 
     #[test]
     fn invite_cap_counts_existing_participants() {
         let current: Vec<i64> = (1..=(MAX_PARTICIPANTS as i64)).collect();
         assert_eq!(
-            normalize_invites(&current, &[9999]).unwrap_err(),
+            normalize_invites(Kind::Group, &current, &[9999]).unwrap_err(),
             ChatError::TooManyParticipants
         );
+        // 채널에는 상한이 없다 — 같은 인원이어도 통과한다 (§11-5).
+        assert_eq!(normalize_invites(Kind::Channel, &current, &[9999]).unwrap(), vec![9999]);
     }
 
     #[test]
@@ -1330,5 +1558,213 @@ mod tests {
             normalize_title(Kind::Group, &"가".repeat(MAX_TITLE_LEN + 1)).unwrap_err(),
             ChatError::TitleTooLong
         );
+    }
+
+    // ───────────── 초대 링크 · 공개 채널 (§11-5) ─────────────
+
+    fn invite() -> InviteState {
+        InviteState {
+            expires_at: NOW + 86_400,
+            max_uses: None,
+            used_count: 0,
+            revoked_at: None,
+        }
+    }
+
+    /// 이름 없는 채널은 디렉터리에서 아무것도 아니다 — 그룹과 달리 참여자 이름으로 대신
+    /// 그릴 수 없다(처음 보는 사람들이다).
+    #[test]
+    fn a_channel_must_be_named_but_a_group_need_not_be() {
+        assert_eq!(normalize_title(Kind::Group, "  ").unwrap(), "");
+        assert_eq!(
+            normalize_title(Kind::Channel, "  ").unwrap_err(),
+            ChatError::TitleRequired
+        );
+        assert_eq!(normalize_title(Kind::Channel, " 공지 ").unwrap(), "공지");
+    }
+
+    #[test]
+    fn a_slug_is_lowercase_ascii_and_bounded() {
+        assert_eq!(normalize_slug("  News-2026 ").unwrap(), "news-2026");
+        // 너무 짧거나 길거나, 하이픈이 끝에 붙거나, 아스키가 아니면 거부한다.
+        for bad in ["ab", &"a".repeat(SLUG_MAX_LEN + 1), "-news", "news-", "뉴스", "ne ws", "ne_ws"] {
+            assert_eq!(normalize_slug(bad).unwrap_err(), ChatError::InvalidSlug, "{bad}");
+        }
+    }
+
+    /// 대소문자를 구분하면 `News` 와 `news` 가 다른 채널이 되어, 링크를 옮겨 적는 사이에
+    /// 엉뚱한 곳으로 간다.
+    #[test]
+    fn slugs_that_differ_only_in_case_are_the_same_slug() {
+        assert_eq!(normalize_slug("NEWS").unwrap(), normalize_slug("news").unwrap());
+    }
+
+    #[test]
+    fn public_needs_a_slug_and_private_must_not_have_one() {
+        assert_eq!(
+            normalize_visibility(Kind::Channel, Visibility::Public, "  ").unwrap_err(),
+            ChatError::SlugRequired
+        );
+        assert_eq!(
+            normalize_visibility(Kind::Channel, Visibility::Public, "News").unwrap(),
+            (Visibility::Public, Some("news".to_string()))
+        );
+        // 비공개는 주소를 버린다 — 남겨 두면 주소를 아는 사람이 비공개 대화를 지목한다.
+        assert_eq!(
+            normalize_visibility(Kind::Channel, Visibility::Private, "news").unwrap(),
+            (Visibility::Private, None)
+        );
+    }
+
+    /// 채널이 아닌 대화는 **공개할 수 없다** — 요청이 public 이어도 private 으로 눌러 담는다.
+    #[test]
+    fn only_a_channel_can_be_public() {
+        for kind in [Kind::Direct, Kind::Group] {
+            assert_eq!(
+                normalize_visibility(kind, Visibility::Public, "news").unwrap(),
+                (Visibility::Private, None),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// 모르는 값은 닫힌 쪽으로 — 오타가 대화를 공개하는 쪽이 훨씬 위험하다.
+    #[test]
+    fn an_unknown_visibility_stays_private() {
+        assert_eq!(Visibility::parse("public"), Visibility::Public);
+        assert_eq!(Visibility::parse("Public"), Visibility::Private);
+        assert_eq!(Visibility::parse(""), Visibility::Private);
+    }
+
+    /// 누구나 들어오는 곳에서 가입 전 대화가 전부 열리면 참여가 곧 열람권이 된다.
+    #[test]
+    fn only_channels_hide_history_from_newcomers_by_default() {
+        assert_eq!(HistoryVisibility::default_for(Kind::Direct), HistoryVisibility::All);
+        assert_eq!(HistoryVisibility::default_for(Kind::Group), HistoryVisibility::All);
+        assert_eq!(
+            HistoryVisibility::default_for(Kind::Channel),
+            HistoryVisibility::SinceJoin
+        );
+    }
+
+    #[test]
+    fn an_invite_is_usable_until_it_expires_is_revoked_or_runs_out() {
+        assert!(invite_usable(&invite(), NOW));
+        assert!(!invite_usable(&InviteState { revoked_at: Some(NOW - 1), ..invite() }, NOW));
+        assert!(!invite_usable(&InviteState { max_uses: Some(3), used_count: 3, ..invite() }, NOW));
+        assert!(invite_usable(&InviteState { max_uses: Some(3), used_count: 2, ..invite() }, NOW));
+    }
+
+    /// 만료 시각을 "아직 유효한 마지막 순간"으로 두면 화면이 "만료됨"을 그리는 동안에도
+    /// 서버는 받아 준다 — 경계에서 이미 닫혀 있어야 한다.
+    #[test]
+    fn an_invite_is_already_closed_at_its_expiry_instant() {
+        let inv = InviteState { expires_at: NOW, ..invite() };
+        assert!(!invite_usable(&inv, NOW));
+        assert!(invite_usable(&inv, NOW - 1));
+    }
+
+    /// 차단이 링크보다 세다 — 그러지 않으면 차단당한 사람이 링크 하나로 차단을 무효화한다.
+    #[test]
+    fn a_block_beats_a_working_invite_link() {
+        assert!(can_accept_invite(&invite(), NOW, false).is_ok());
+        assert_eq!(
+            can_accept_invite(&invite(), NOW, true).unwrap_err(),
+            ChatError::InviteUnusable
+        );
+    }
+
+    /// 거부 사유를 나누면 링크를 주운 사람이 자기가 차단됐다는 사실을 알게 된다 —
+    /// 만료된 링크와 차단된 사람에게 **같은 답**을 준다.
+    #[test]
+    fn a_blocked_user_and_a_dead_link_get_the_same_answer() {
+        let dead = InviteState { revoked_at: Some(NOW - 1), ..invite() };
+        assert_eq!(
+            can_accept_invite(&dead, NOW, false).unwrap_err(),
+            can_accept_invite(&invite(), NOW, true).unwrap_err()
+        );
+    }
+
+    #[test]
+    fn invite_ttl_is_clamped_and_defaults() {
+        assert_eq!(clamp_invite_ttl(None), INVITE_DEFAULT_TTL_DAYS);
+        assert_eq!(clamp_invite_ttl(Some(0)), INVITE_DEFAULT_TTL_DAYS);
+        assert_eq!(clamp_invite_ttl(Some(-3)), INVITE_DEFAULT_TTL_DAYS);
+        assert_eq!(clamp_invite_ttl(Some(3)), 3);
+        // 상한이 없으면 "36500일"로 사실상 무기한 링크가 만들어져,
+        // `expires_at NOT NULL` 이 지키려던 것이 무의미해진다.
+        assert_eq!(clamp_invite_ttl(Some(36_500)), INVITE_MAX_TTL_DAYS);
+    }
+
+    /// 상한의 이유는 팬아웃 증폭이었는데(D-156), 채널은 그 규모를 전제로 만드는 것이라
+    /// 100명에서 막으면 기능이 아니게 된다.
+    #[test]
+    fn only_channels_have_no_participant_ceiling() {
+        assert!(can_admit_participant(Kind::Channel, MAX_PARTICIPANTS * 10, 5));
+        assert!(can_admit_participant(Kind::Group, MAX_PARTICIPANTS - 2, 1));
+        assert!(!can_admit_participant(Kind::Group, MAX_PARTICIPANTS - 1, 1));
+    }
+
+    /// 채널은 혼자 시작한다 — 그룹처럼 상대를 요구하면 아무도 모르는 채널을 열 수 없다.
+    #[test]
+    fn a_channel_can_start_with_nobody_else() {
+        assert_eq!(normalize_participants(Kind::Channel, 7, &[]).unwrap(), vec![7]);
+        assert_eq!(
+            normalize_participants(Kind::Group, 7, &[]).unwrap_err(),
+            ChatError::GroupNeedsPeer
+        );
+    }
+
+    /// 링크 없이 들어가는 유일한 경로라 조건이 가장 좁다 — 공개 여부만 보고 종류를 보지
+    /// 않으면 실수로 공개된 그룹에 아무나 들어온다.
+    #[test]
+    fn joining_requires_both_a_channel_and_public_visibility() {
+        assert!(authorize_join(Kind::Channel, Visibility::Public, false).is_ok());
+        for (k, v) in [
+            (Kind::Channel, Visibility::Private),
+            (Kind::Group, Visibility::Public),
+            (Kind::Direct, Visibility::Public),
+        ] {
+            assert_eq!(
+                authorize_join(k, v, false).unwrap_err(),
+                ChatError::NotJoinable,
+                "{k:?}/{v:?}"
+            );
+        }
+    }
+
+    /// 디렉터리에서 누른 참여에는 링크가 없다 — 숨길 것이 없으므로 차단은 차단이라고 말한다
+    /// (링크 경로와 달리 "그 채널이 있다"는 사실이 이미 공개돼 있다).
+    #[test]
+    fn a_blocked_user_cannot_join_a_public_channel() {
+        assert_eq!(
+            authorize_join(Kind::Channel, Visibility::Public, true).unwrap_err(),
+            ChatError::BlockedFromConversation
+        );
+    }
+
+    #[test]
+    fn only_the_owner_manages_invite_links_and_never_in_a_direct() {
+        assert!(can_manage_invites(Kind::Group, Role::Owner));
+        assert!(can_manage_invites(Kind::Channel, Role::Owner));
+        assert!(!can_manage_invites(Kind::Group, Role::Member));
+        // 1:1 에 링크를 두면 참여자 2명이라는 전제가 링크 한 번에 깨진다.
+        assert!(!can_manage_invites(Kind::Direct, Role::Owner));
+    }
+
+    /// 채널에서도 방장은 초대하고 내보낼 수 있다 — 스스로 들어온 곳이라고 해서
+    /// 조정 수단이 없으면 안 된다.
+    #[test]
+    fn a_channel_owner_still_invites_and_kicks() {
+        assert!(authorize_invite(Kind::Channel, Some(Role::Owner)).is_ok());
+        assert_eq!(
+            authorize_invite(Kind::Channel, Some(Role::Member)).unwrap_err(),
+            ChatError::NotOwner
+        );
+        assert_eq!(
+            authorize_removal(Kind::Channel, Some(Role::Owner), 1, 2).unwrap(),
+            Removal::Kick
+        );
+        assert!(can_rename(Kind::Channel, Role::Owner));
     }
 }

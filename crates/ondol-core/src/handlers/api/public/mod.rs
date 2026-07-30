@@ -14,6 +14,9 @@ pub mod content;
 /// 친구 (§11-2) — 대화와 다른 애그리게이트라 파일도 따로 (D-160)
 #[cfg(feature = "chat")]
 pub mod friends;
+/// 초대 링크·공개 채널 (§11-5) — 대화 밖의 사람을 다루므로 파일도 따로 (D-160)
+#[cfg(feature = "chat")]
+pub mod invites;
 /// 신고·차단 (§11-3) — 짝으로 가는 기능이라 한 파일에
 #[cfg(feature = "chat")]
 pub mod moderation;
@@ -31,6 +34,8 @@ pub use chat::*;
 pub use content::*;
 #[cfg(feature = "chat")]
 pub use friends::*;
+#[cfg(feature = "chat")]
+pub use invites::*;
 #[cfg(feature = "chat")]
 pub use moderation::*;
 pub use openapi::*;

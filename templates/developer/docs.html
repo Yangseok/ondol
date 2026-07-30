@@ -635,6 +635,29 @@
               "created_at": "2026-07-30T…" } ] }</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-chat-invites">
+      <h3>{{ t(key="dv.ep_chat_invites", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}/invites</span><span class="badge">message:read</span></div>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/invites</span><span class="badge">message:write</span></div>
+      <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/conversations/{id}/invites/{code}</span><span class="badge">message:write</span></div>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/invites/{code}</span><span class="badge">message:read</span></div>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/invites/{code}/accept</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_invites_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "code": "Qk3…", "url": "https://…/chat/invite/Qk3…",
+            "expires_at": "2026-08-06T…", "max_uses": null,
+            "used_count": 0, "revoked_at": null } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-chat-channels">
+      <h3>{{ t(key="dv.ep_chat_channels", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/channels</span><span class="badge">message:read</span></div>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/join</span><span class="badge">message:write</span></div>
+      <p class="desc">{{ t(key="dv.chat_channels_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 12, "slug": "news", "title": "…",
+              "participant_count": 340, "read_only": true,
+              "joined": false } ] }</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-chat-unread">
       <h3>{{ t(key="dv.ep_chat_unread", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/unread_count</span><span class="badge">message:read</span></div>

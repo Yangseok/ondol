@@ -671,7 +671,16 @@ CREATE TABLE chat_blocks (
 
 **API**: `DELETE /api/v1/auth/account` — 재인증 증빙 필요, 성공 시 토큰 전량 폐기(`api_tokens.revoked`).
 
-### 11-5. 초대 링크 · 공개 채널
+### 11-5. 초대 링크 · 공개 채널  ✅ 서버 구현 완료 (D-201, 2026-07-31)
+
+> **구현과 달라진 점 두 가지.**
+> ① 폐기 경로가 `DELETE /chat/invites/{code}` 가 아니라
+> **`DELETE /chat/conversations/{id}/invites/{code}`** 다 — 코드만으로 지우면 남의 대화 링크를
+> 코드 추측으로 없앨 수 있다. 앱 `inviteClient.revoke()` 도 대화 id 를 함께 받도록 고쳤다.
+> ② 수락 경로가 `POST /chat/invites/{code}/accept` 인 것은 계획 그대로이고, 목록 조회
+> `GET /chat/conversations/{id}/invites` 가 추가됐다(방장 관리 화면이 필요로 한다).
+>
+> **미룬 것**: 공개 채널 생성 권한의 회원 레벨 제한(설정). ROADMAP M8 에 항목으로 있다.
 
 **초대 링크**란: 방장이 링크를 만들어 앱 밖(문자·메일·다른 메신저)으로 뿌리면, 받은 사람이 그 링크를 열어
 스스로 대화에 들어오는 방식이다. 지금은 방장이 회원을 **검색해 초대**해야만 해서, 상대의 아이디를 모르면

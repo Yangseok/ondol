@@ -270,7 +270,12 @@ export function inviteUsable(invite: InviteState, now: Date): boolean {
 /**
  * 링크로 대화에 들어갈 수 있는가 — **차단이 링크보다 세다** (§11-3 우선).
  *
- * @server domain::chat::can_accept_invite
+ * 서버의 수락 경로는 이 규칙을 **한 조각으로 쓰지 않는다**: 차단만 응용 층이 보고,
+ * 만료·폐기·상한은 어댑터의 한 문장(`UPDATE ... WHERE used_count < max_uses`)이
+ * 원자적으로 판정한다. 여기는 화면이 버튼을 미리 흐리게 하기 위한 짝이므로,
+ * **최종 판정은 언제나 서버 응답**이다(410 `invite_unusable`).
+ *
+ * @server domain::chat::can_accept_invite (명세) · consume_and_join (실제 판정)
  */
 export function canAcceptInvite(
   invite: InviteState,
