@@ -504,7 +504,11 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         .route("/api/v1/chat/friends/pending_count", get(friends_pending_count))
         .route("/api/v1/chat/friends/{user_id}", delete(friend_remove))
         .route("/api/v1/chat/friends/{user_id}/accept", post_to(friend_accept))
-        .route("/api/v1/chat/friends/{user_id}/reject", post_to(friend_reject));
+        .route("/api/v1/chat/friends/{user_id}/reject", post_to(friend_reject))
+        // 신고·차단 (§11-3) — 신고는 스냅샷을 굳히고, 차단은 친구 관계도 해제한다.
+        .route("/api/v1/chat/reports", post_to(create_report))
+        .route("/api/v1/chat/blocks", get(blocks).post(create_block))
+        .route("/api/v1/chat/blocks/{user_id}", delete(delete_block));
 
     // 계정 삭제 (§11-4 2-12) — Bearer 안쪽이다. 본인 토큰 없이 남의 계정을 지울 수는 없다.
     // 채팅 feature 와 무관한 코어 기능이므로 `#[cfg]` 밖에 둔다(D-163).

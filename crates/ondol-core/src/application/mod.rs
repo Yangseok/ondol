@@ -9,6 +9,9 @@ pub mod chat;
 /// 친구·차단 (§11-2/§11-3) — 대화와 다른 애그리게이트라 포트를 따로 둔다 (D-160)
 #[cfg(feature = "chat")]
 pub mod friends;
+/// 채팅 신고·차단 (§11-3) — 스냅샷 박제와 차단의 부수효과(친구 해제)
+#[cfg(feature = "chat")]
+pub mod moderation_chat;
 pub mod edit_post;
 pub mod login_member;
 pub mod manage_member;

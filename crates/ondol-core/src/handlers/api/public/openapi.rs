@@ -495,6 +495,45 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "parameters": [ p("user_id","path","integer",true,"The requester") ],
                 "responses": r_get
             }},
+            // 신고·차단 (§11-3) — 짝으로 간다: 신고만이면 처리될 때까지 계속 당하고,
+            // 차단만이면 가해자가 다음 사람에게 간다.
+            "/chat/reports": { "post": {
+                "tags": ["Write/order"], "summary": "Report a message or conversation",
+                "description": "Freezes a **snapshot** of the reported message plus five messages either side. That copy is the point: the offender can delete the message afterwards, and an administrator should not have to read the whole conversation to judge — the snapshot narrows the disclosure to the reported stretch. Who was reported is decided by the server from the message, never from the request body. Only a participant may report; a non-participant gets 404 rather than 403 so the existence of the conversation is not revealed. Reporting the same message twice answers 409 `already_reported`. The response carries the receipt only — no target details, no handling progress.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "requestBody": body(
+                    json!(["reason"]),
+                    json!({
+                        "reason": {"type":"string","description":"spam|abuse|sexual|illegal|other — an unknown value is refused, not mapped to 'other'"},
+                        "conversation_id": {"type":"integer"},
+                        "message_id": {"type":"integer","description":"Omit to report the conversation; then the latest messages form the snapshot"},
+                        "detail": {"type":"string"}
+                    })
+                ),
+                "responses": r_get
+            }},
+            "/chat/blocks": {
+                "get": {
+                    "tags": ["Read"], "summary": "Members I blocked",
+                    "description": "Only members **I** blocked. Who blocked me is never returned — surfacing it would reveal their block, and a block is deliberately not announced.",
+                    "security": [{ "oauth2": ["message:read"] }],
+                    "responses": r_get
+                },
+                "post": {
+                    "tags": ["Write/order"], "summary": "Block a member",
+                    "description": "Also ends an existing friendship — leaving it would produce a member who is a friend whose messages are hidden, a contradiction visible on screen. The block is **not announced** to the other side, because that would be the signal to create a second account. Blocking yourself answers 400.",
+                    "security": [{ "oauth2": ["message:write"] }],
+                    "requestBody": body(json!(["user_id"]), json!({ "user_id": {"type":"integer"} })),
+                    "responses": r_get
+                }
+            },
+            "/chat/blocks/{user_id}": { "delete": {
+                "tags": ["Write/order"], "summary": "Unblock a member",
+                "description": "Does **not** resurrect the friendship the block ended — an unintended relationship coming back is worse than asking again. Idempotent: unblocking someone who is not blocked still succeeds.",
+                "security": [{ "oauth2": ["message:write"] }],
+                "parameters": [ p("user_id","path","integer",true,"The blocked member") ],
+                "responses": r_get
+            }},
             "/users/search": { "get": {
                 "tags": ["Read"], "summary": "Find members to chat with",
                 "description": "Partial match on nickname/username. Requires a query; results are capped so a token cannot enumerate the member list.",

@@ -11,6 +11,8 @@ pub mod comment_repository;
 #[cfg(feature = "chat")]
 pub mod friend_repository;
 pub mod member_repository;
+#[cfg(feature = "chat")]
+pub mod moderation_chat_repository;
 pub mod merge_repository;
 #[cfg(feature = "shop")]
 pub mod order_repository;
