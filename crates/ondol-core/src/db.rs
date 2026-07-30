@@ -325,6 +325,39 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         .await?;
     }
 
+    // 1st-party 앱 클라이언트 1회 시드 (§11-1) — **없으면 앱은 절대 로그인할 수 없다.**
+    //
+    // `api_clients.first_party` 는 기본값이 FALSE 다(서드파티가 비밀번호 문을 열지 못하게).
+    // 그 결과 시드가 없으면 엔드포인트는 존재하지만 통과할 수 있는 클라이언트가 하나도 없다 —
+    // 파생 사이트마다 손으로 SQL 을 넣게 만들면 뼈대가 아니다(D-026).
+    //
+    // 시크릿이 없는 `public` 클라이언트다: 앱 번들은 뜯어볼 수 있어 시크릿을 숨길 곳이 없고,
+    // 그래서 신뢰는 시크릿이 아니라 `first_party` 플래그가 판정한다.
+    // 한 번만 심고 플래그를 남긴다 — 관리자가 지우거나 비활성화하면 되살리지 않는다.
+    #[cfg(feature = "chat")]
+    if site_settings::Entity::find_by_id("seeded_app_client".to_string()).one(db).await?.is_none() {
+        db.execute(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "INSERT INTO api_clients (client_id, secret_hash, name, description, client_type,
+                                      scopes, write_mode, first_party, verified)
+             VALUES ($1, '', $2, $3, 'public', $4, 'user', TRUE, TRUE)
+             ON CONFLICT (client_id) DO NOTHING",
+            [
+                crate::APP_CLIENT_ID.into(),
+                "Ondol Chat".into(),
+                "First-party mobile app".into(),
+                "message:read message:write".into(),
+            ],
+        ))
+        .await?;
+        site_settings::ActiveModel {
+            key: Set("seeded_app_client".to_string()),
+            value: Set("1".to_string()),
+        }
+        .insert(db)
+        .await?;
+    }
+
     // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다.
     // 문구는 **사이트 기본 언어**로 시드한다 (D-155) — 예전에는 한국어 고정이라
     // `DEFAULT_LANG=en` 으로 띄운 파생 사이트도 가입 화면이 한국어 약관으로 갔다.

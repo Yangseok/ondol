@@ -1,0 +1,324 @@
+//! 앱 로그인 통합 테스트 (§11-1, D-137) — 1st-party 관문·캡차 챌린지·유예 계정.
+//!
+//! 판정 규칙 자체는 `domain::app_auth` 단위 테스트가 지킨다. 여기서 확인하는 것은
+//! **그 규칙이 실제 HTTP 경로와 스키마를 통과해도 그대로인가**다.
+//!
+//! 스로틀 카운터는 `(IP, 아이디)` 키를 쓴다 — 테스트 아이디가 매번 달라(`uniq()`) 서로의
+//! 실패 누적에 끼어들지 않으므로, 같은 IP(127.0.0.1)에서 병렬로 돌아도 간섭이 없다.
+
+mod common;
+use common::{new_client, uniq, TestApp, PW};
+use ondol_core::serde_json::{json, Value};
+
+const SCOPES: &str = "message:read message:write";
+
+/// 1st-party 클라이언트를 하나 만든다 — 시드된 앱 클라이언트를 건드리지 않기 위해서다
+/// (테스트가 공유 자원을 고치면 다른 테스트가 그 영향을 받는다, D-182).
+async fn first_party_client(app: &TestApp) -> String {
+    client_with(app, true, true).await
+}
+
+async fn client_with(app: &TestApp, first_party: bool, is_active: bool) -> String {
+    let client_id = format!("rbc_{}", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO api_clients(client_id, secret_hash, name, scopes, client_type, first_party, is_active)
+         VALUES($1,'',$2,$3,'public',$4,$5)",
+    )
+    .bind(&client_id)
+    .bind("테스트앱")
+    .bind(SCOPES)
+    .bind(first_party)
+    .bind(is_active)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    client_id
+}
+
+async fn login(app: &TestApp, body: Value) -> reqwest::Response {
+    new_client()
+        .post(format!("{}/api/v1/auth/login", app.base))
+        .json(&body)
+        .send()
+        .await
+        .expect("로그인 요청 실패")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_party_client_gets_a_user_delegated_token() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    assert_eq!(res.status(), 200, "1st-party 클라이언트는 통과한다");
+    let body: Value = res.json().await.unwrap();
+
+    assert!(body["access_token"].as_str().unwrap().starts_with("rbt_"));
+    assert!(body["refresh_token"].as_str().unwrap().starts_with("rbr_"));
+    assert_eq!(body["token_type"], "Bearer");
+    // 앱 계약은 **배열**이다(`AuthSession.scopes: string[]`) — OAuth 토큰 응답의 공백 구분
+    // 문자열과 다르다. 앱이 `includes()` 로 판정하므로 여기서 어긋나면 조용히 권한이 없어진다.
+    assert_eq!(body["scopes"], json!(["message:read", "message:write"]));
+    assert_eq!(body["user"]["name"], user.nickname);
+
+    // 발급된 토큰이 **실제로 채팅에 통한다** — 사용자 위임 토큰이어야 "내 대화"가 성립한다.
+    let token = body["access_token"].as_str().unwrap();
+    let res = new_client()
+        .get(format!("{}/api/v1/chat/conversations", app.base))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "발급 토큰으로 채팅 조회가 되어야 한다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn third_party_clients_cannot_use_the_password_door() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    // `first_party` 없이 등록된 평범한 클라이언트 — 여기가 열리면 서드파티가 우리 회원의
+    // 비밀번호를 직접 받게 되고, OAuth 를 둔 이유가 무너진다.
+    let client_id = client_with(&app, false, true).await;
+
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "client_not_first_party");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_client_id_answers_exactly_like_a_third_party_one() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let res = login(
+        &app,
+        json!({ "client_id": format!("없는{}", uniq()), "login_id": user.username, "password": PW }),
+    )
+    .await;
+    // 구분해 답하면 `client_id` 를 하나씩 넣어 보며 **등록된 앱 목록을 알아낼 수 있다.**
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "client_not_first_party");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_suspended_client_says_it_is_suspended() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = client_with(&app, true, false).await;
+
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    // 정지된 1st-party 앱에 `not_first_party` 를 주면 운영자가 "왜 우리 앱이 서드파티냐"를
+    // 쫓느라 정지 사실을 못 본다 — 원인과 다른 증상을 보이면 안 된다.
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "client_disabled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_id_and_wrong_password_are_indistinguishable() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+
+    let bad_password = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": "틀린비밀번호" }),
+    )
+    .await;
+    let no_such_user = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": format!("없는{}", uniq()), "password": PW }),
+    )
+    .await;
+
+    assert_eq!(bad_password.status(), 401);
+    assert_eq!(no_such_user.status(), 401);
+    let a: Value = bad_password.json().await.unwrap();
+    let b: Value = no_such_user.json().await.unwrap();
+    // 같아야 한다 — 다르면 아이디만 넣어 보며 **계정의 존재 여부**를 알아낼 수 있다.
+    assert_eq!(a["error"]["code"], "invalid_credentials");
+    assert_eq!(a, b, "두 실패는 응답이 완전히 같아야 한다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn captcha_arrives_with_the_question_not_just_a_code() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+    let wrong = json!({ "client_id": client_id, "login_id": user.username, "password": "틀림" });
+
+    // 캡차 임계(domain::app_auth::CAPTCHA_AFTER_FAILS)까지 실패를 쌓는다.
+    let mut res = login(&app, wrong.clone()).await;
+    for _ in 0..ondol_core::domain::app_auth::CAPTCHA_AFTER_FAILS {
+        res = login(&app, wrong.clone()).await;
+    }
+    assert_eq!(res.status(), 403, "임계를 넘으면 캡차를 요구한다");
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "captcha_required");
+
+    // **문제가 함께 와야 한다.** 코드만 주면 앱에는 입력칸만 생기고 무엇을 보고 답하는지가 없다.
+    let c = &body["challenge"];
+    assert!(c["id"].as_str().is_some_and(|s| !s.is_empty()), "챌린지 id: {c}");
+    assert_eq!(c["kind"], "arithmetic", "기본 프로바이더는 산술 (D-091)");
+    let question = c["question"].as_str().expect("산술은 문제 문자열이 있어야 한다");
+    assert!(question.contains('+'), "문제 형식 'a + b': {question}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn solving_the_captcha_lets_the_login_through_and_a_wrong_answer_issues_a_new_one() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+    let wrong = json!({ "client_id": client_id, "login_id": user.username, "password": "틀림" });
+
+    let mut res = login(&app, wrong.clone()).await;
+    for _ in 0..ondol_core::domain::app_auth::CAPTCHA_AFTER_FAILS {
+        res = login(&app, wrong.clone()).await;
+    }
+    let body: Value = res.json().await.unwrap();
+    let first_id = body["challenge"]["id"].as_str().unwrap().to_string();
+    let question = body["challenge"]["question"].as_str().unwrap().to_string();
+
+    // ① 틀린 답 → **새 문제**가 온다. 같은 문제를 다시 주면 산술은 후보가 18개뿐이라 전수로 뚫린다.
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW,
+                "captcha": { "id": first_id, "answer": "-1" } }),
+    )
+    .await;
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "captcha_required");
+    let second_id = body["challenge"]["id"].as_str().unwrap().to_string();
+    assert_ne!(second_id, first_id, "틀리면 새 챌린지를 발급한다");
+
+    // ② 맞은 답 + 맞은 비밀번호 → 통과. 캡차는 잠금 앞의 완충이지 벽이 아니다.
+    let answer = solve(body["challenge"]["question"].as_str().unwrap());
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW,
+                "captcha": { "id": second_id, "answer": answer.to_string() } }),
+    )
+    .await;
+    assert_eq!(res.status(), 200, "캡차를 맞히면 로그인이 성립한다 (첫 문제: {question})");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_solved_challenge_cannot_be_replayed() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+    let wrong = json!({ "client_id": client_id, "login_id": user.username, "password": "틀림" });
+
+    let mut res = login(&app, wrong.clone()).await;
+    for _ in 0..ondol_core::domain::app_auth::CAPTCHA_AFTER_FAILS {
+        res = login(&app, wrong.clone()).await;
+    }
+    let body: Value = res.json().await.unwrap();
+    let id = body["challenge"]["id"].as_str().unwrap().to_string();
+    let answer = solve(body["challenge"]["question"].as_str().unwrap()).to_string();
+
+    // 같은 (id, 정답) 쌍을 두 번 쓴다. 두 번째는 통하지 않아야 한다 — 통하면 한 번 푼 캡차로
+    // 무한히 시도할 수 있고, 그건 캡차가 없는 것과 같다.
+    let ok = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": "또틀림",
+                "captcha": { "id": id, "answer": answer } }),
+    )
+    .await;
+    assert_eq!(ok.status(), 401, "캡차는 맞았고 비밀번호가 틀렸다");
+
+    let replay = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW,
+                "captcha": { "id": id, "answer": answer } }),
+    )
+    .await;
+    assert_eq!(replay.status(), 403, "쓴 챌린지는 재사용되지 않는다");
+    let body: Value = replay.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "captcha_required");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn withdrawal_pending_gets_the_purge_date_instead_of_a_token() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+    // 탈퇴 유예 상태를 직접 만든다(웹 탈퇴 플로우를 다시 타지 않는다 — 여기 관심은 로그인 응답이다).
+    ondol_core::sqlx::query("UPDATE users SET deleted_at = now() WHERE username = $1")
+        .bind(&user.username)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW }),
+    )
+    .await;
+    // **조용히 되살리지 않는다** (D-175) — 사용자가 누른 "삭제"가 삭제로 남으려면,
+    // 되돌리는 것도 누군가 명시적으로 눌러야 한다.
+    assert_eq!(res.status(), 403);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "withdrawal_pending");
+    assert!(body["access_token"].is_null(), "토큰을 주면 안 된다");
+    // 언제까지 되돌릴 수 있는지 모르면 사용자가 결정할 수 없다.
+    assert!(
+        body["pending"]["purge_at"].as_str().is_some_and(|s| s.contains('T')),
+        "영구 삭제 예정일이 있어야 한다: {body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requested_scopes_cannot_exceed_what_the_client_was_granted() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let user = app.register().await;
+    let client_id = first_party_client(&app).await;
+
+    let res = login(
+        &app,
+        json!({ "client_id": client_id, "login_id": user.username, "password": PW,
+                // 앱 번들은 뜯어볼 수 있다 — 요청 스코프는 사용자가 고칠 수 있는 값이다.
+                "scope": "message:read board:write admin:all" }),
+    )
+    .await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["scopes"], json!(["message:read"]), "승인된 것 안에서만 고른다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_seeded_app_client_is_first_party_so_the_app_can_actually_log_in() {
+    let Some(app) = TestApp::spawn().await else { return };
+    // 시드가 없으면 엔드포인트는 존재하지만 통과할 수 있는 클라이언트가 하나도 없다 —
+    // 기능이 있으나 닿을 수 없는 상태가 된다.
+    let row: Option<(bool, String)> =
+        ondol_core::sqlx::query_as("SELECT first_party, scopes FROM api_clients WHERE client_id = $1")
+            .bind(ondol_core::APP_CLIENT_ID)
+            .fetch_optional(&app.pool)
+            .await
+            .unwrap();
+    let (first_party, scopes) = row.expect("앱 클라이언트가 시드돼 있어야 한다");
+    assert!(first_party, "시드된 앱 클라이언트는 1st-party 여야 한다");
+    assert!(scopes.contains("message:read"), "채팅 스코프가 있어야 한다: {scopes}");
+}
+
+/// "3 + 4" → 7. 테스트가 캡차를 푸는 유일한 방법이다(정답은 서버만 안다).
+fn solve(question: &str) -> i64 {
+    let (a, b) = question.split_once('+').expect("산술 문제 형식 'a + b'");
+    a.trim().parse::<i64>().unwrap() + b.trim().parse::<i64>().unwrap()
+}

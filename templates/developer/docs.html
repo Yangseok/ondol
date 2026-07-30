@@ -440,6 +440,38 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "removed": 4, "left": false, "new_owner": null, "conversation_deleted": false } }</pre></div>
     </section>
 
+    <section class="api-ep" id="ep-auth-login">
+      <h3>{{ t(key="dv.ep_auth_login", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/auth/login</span><span class="badge">first_party</span></div>
+      <p class="desc">{{ t(key="dv.auth_login_desc", lang=lang) }}</p>
+      <table class="list-table">
+        <thead><tr><th>{{ t(key="dv.th_name", lang=lang) }}</th><th>{{ t(key="dv.th_loc", lang=lang) }}</th><th>{{ t(key="dv.th_type", lang=lang) }}</th><th>{{ t(key="dv.th_req", lang=lang) }}</th><th>{{ t(key="dv.th_desc", lang=lang) }}</th></tr></thead>
+        <tbody>
+          <tr><td><code>client_id</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_client_id", lang=lang) }}</td></tr>
+          <tr><td><code>login_id</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_login_id", lang=lang) }}</td></tr>
+          <tr><td><code>password</code></td><td>body</td><td>string</td><td class="req">✔</td><td>{{ t(key="dv.p_password", lang=lang) }}</td></tr>
+          <tr><td><code>captcha</code></td><td>body</td><td>object</td><td>—</td><td>{{ t(key="dv.p_captcha", lang=lang) }}</td></tr>
+        </tbody>
+      </table>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X POST {{ site_url }}/api/v1/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"client_id":"ondol-chat-app","login_id":"alice","password":"..."}'</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "access_token": "rbt_...", "token_type": "Bearer", "expires_in": 3600,
+  "refresh_token": "rbr_...", "scopes": ["message:read","message:write"],
+  "user": { "id": 7, "name": "alice", "avatar": "" } }</pre></div>
+      <div class="api-ex"><div class="lbl">403 captcha_required</div><pre>{ "error": { "code": "captcha_required", "message": "..." },
+  "challenge": { "id": "…", "kind": "arithmetic", "question": "3 + 4",
+                 "image_url": null, "site_key": null } }</pre></div>
+    </section>
+
+    <section class="api-ep" id="ep-auth-captcha">
+      <h3>{{ t(key="dv.ep_auth_captcha", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/auth/captcha/{id}</span></div>
+      <p class="desc">{{ t(key="dv.auth_captcha_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/auth/captcha/0f3c…</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>&lt;svg xmlns="http://www.w3.org/2000/svg" …&gt;…&lt;/svg&gt;</pre></div>
+    </section>
+
     <section class="api-ep" id="ep-chat-unread">
       <h3>{{ t(key="dv.ep_chat_unread", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/unread_count</span><span class="badge">message:read</span></div>

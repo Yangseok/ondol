@@ -5,7 +5,9 @@
 //! 토큰 발급은 handlers::page_context()에서 수행한다.
 
 
-mod captcha;
+/// 캡차 (D-091) — 세션형(웹)과 챌린지형(앱, §11-1) 두 경로.
+/// 앱 로그인 핸들러가 `issue_stateless`/`verify_stateless` 를 직접 부르므로 공개한다.
+pub mod captcha;
 mod csrf;
 mod headers;
 mod ip;

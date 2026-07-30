@@ -50,6 +50,7 @@ const ERROR_KEYS: Record<AuthErrorCode, MessageKey> = {
   too_many_attempts: 'login.error.too_many_attempts',
   dormant_account: 'login.error.dormant_account',
   client_not_first_party: 'login.error.client_not_first_party',
+  client_disabled: 'login.error.client_disabled',
   // 이 코드는 배너가 아니라 **복구를 묻는 화면**으로 간다(아래 pending 분기).
   withdrawal_pending: 'withdrawal.title',
 };

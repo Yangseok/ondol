@@ -274,7 +274,12 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       + vitest 39건 + CI `npm test` 게이트. 타입만으로는 **판정** 어긋남을 못 잡는다
 
 **M8 — 백엔드** (M7과 병행 가능, 각 항목은 문서화 §5-F를 같은 커밋에서)
-- [ ] `POST /api/v1/auth/login` — 1st-party 자격증명 (`api_clients.first_party` 신설, ROPC 아님)
+- [x] **`POST /api/v1/auth/login` — 1st-party 자격증명 (D-194)**. `api_clients.first_party` 신설(기본 FALSE).
+      클라이언트 판정을 **자격 검증보다 먼저** — 뒤집으면 서드파티가 아이디·비밀번호 유효성을 확인할 수 있다.
+      없는 client_id 와 서드파티는 같은 코드로(앱 목록 유출 방지), 정지된 1st-party 는 `client_disabled` 로 구분.
+      **세션 없는 캡차** `captcha_challenges` — 앱에는 세션이 없으므로 `id` 로 묶는다. 1회용(틀려도 소진),
+      잠금 앞의 완충(임계 2 < 잠금 5, 단위 테스트가 강제). 판정·휴면·유예는 웹의 `LoginService` 그대로.
+      `db::seed` 가 `ondol-chat-app` 을 first_party 로 심는다 — **없으면 기능이 닿을 수 없다**
 - [ ] **Apple 로그인** — `POST /api/v1/auth/social/apple`(JWKS 서명 검증, `sub` 기준 연결) + 웹 OIDC
       경로(ES256 client_secret JWT · form_post 콜백). 별도 핸들러, `OauthProvider` 트레이트 확장 아님
 - [ ] `DELETE /api/v1/auth/account` — 앱 내 탈퇴 (기존 `WithdrawService`·유예 D-023 재사용)

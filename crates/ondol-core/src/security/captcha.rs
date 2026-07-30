@@ -90,6 +90,113 @@ pub async fn captcha_verify(
     })
 }
 
+// ----- 세션 없는 클라이언트용 챌린지 (§11-1, 앱 로그인) -----
+
+/// 앱에 내려보내는 챌린지 — `CaptchaView` 에 **식별자와 이미지 주소**를 더한 것.
+///
+/// 앱에는 세션이 없다(Bearer 토큰으로 다닌다). 정답을 함께 내려보내는 것은 캡차를 없애는 것과
+/// 같으므로, 서버가 정답을 보관하고 앱에는 `id` 만 준다 — 답할 때 그 id 를 되돌려 받는다.
+#[derive(serde::Serialize)]
+pub struct StatelessChallenge {
+    pub id: String,
+    pub kind: String,
+    pub question: Option<String>,
+    pub image_url: Option<String>,
+    pub site_key: Option<String>,
+}
+
+/// 챌린지 발급 — 활성 프로바이더에 맞춰 문제를 만들고 정답을 DB 에 보관한다.
+///
+/// `turnstile` 은 정답이 없다(Cloudflare 가 판정한다). 그래도 행을 남기는 이유는 **1회용**을
+/// 지키기 위해서다 — 같은 토큰을 두 번 쓰는 것을 우리 쪽에서도 막는다.
+pub async fn issue_stateless(state: &AppState) -> crate::error::Result<StatelessChallenge> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let kind = captcha_provider(state).await;
+    let (answer, question) = match kind.as_str() {
+        "image" => (image_code(), None),
+        "turnstile" => (String::new(), None),
+        _ => {
+            let a = rand_1to9();
+            let b = rand_1to9();
+            ((a + b).to_string(), Some(format!("{} + {}", a, b)))
+        }
+    };
+    sqlx::query("INSERT INTO captcha_challenges (id, kind, answer) VALUES ($1, $2, $3)")
+        .bind(&id)
+        .bind(&kind)
+        .bind(&answer)
+        .execute(&state.pool)
+        .await?;
+    Ok(StatelessChallenge {
+        image_url: (kind == "image").then(|| format!("/api/v1/auth/captcha/{id}")),
+        site_key: (kind == "turnstile").then(|| state.config.turnstile_site_key.clone()),
+        id,
+        kind,
+        question,
+    })
+}
+
+/// 챌린지 검증 — **한 번 쓰면 끝이다(틀려도 끝)**.
+///
+/// 소진 표시를 판정 **전에** 한다. 순서를 뒤집으면 같은 id 로 병렬 요청을 던져 한 문제를
+/// 붙잡고 답을 전수로 밀어 넣을 수 있다 — 산술은 후보가 18개뿐이다.
+/// `UPDATE ... WHERE NOT used` 가 그 경쟁을 DB 한 문장으로 끝낸다(D-152 의 규칙).
+pub async fn verify_stateless(state: &AppState, id: &str, answer: &str) -> crate::error::Result<bool> {
+    use crate::domain::app_auth::{answer_matches, challenge_state, ChallengeState};
+
+    let row: Option<(String, String, bool, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "UPDATE captcha_challenges SET used = TRUE
+          WHERE id = $1 AND NOT used
+        RETURNING kind, answer, used, created_at",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    // 없거나 이미 쓰였으면 여기서 끝 — 둘을 구분해 알려 주지 않는다(존재 여부도 정보다).
+    let Some((kind, expected, _used, created_at)) = row else {
+        return Ok(false);
+    };
+    if challenge_state(false, created_at.timestamp(), chrono::Utc::now().timestamp())
+        != ChallengeState::Usable
+    {
+        return Ok(false);
+    }
+    // turnstile 은 순수 함수가 판정하지 못한다 — 토큰을 Cloudflare 에 물어본다.
+    if kind == "turnstile" {
+        return Ok(verify_turnstile(state, answer).await);
+    }
+    Ok(answer_matches(&kind, &expected, answer))
+}
+
+/// 이미지 챌린지의 코드 — SVG 렌더 엔드포인트가 쓴다.
+///
+/// **소진시키지 않는다**: 이미지를 다시 불러오는 것(새로고침·화면 회전)은 답하는 행위가 아니다.
+/// 여기서 `used` 를 세우면 이미지를 두 번 본 사용자가 답할 기회를 잃는다.
+pub async fn challenge_image_code(state: &AppState, id: &str) -> crate::error::Result<Option<String>> {
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT answer FROM captcha_challenges
+          WHERE id = $1 AND kind = 'image' AND NOT used",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    Ok(row.map(|(code,)| code))
+}
+
+/// 만료 챌린지 정리 — 유지보수 워커가 호출. 없으면 답하지 않은 챌린지가 영원히 쌓인다.
+pub async fn cleanup_challenges(pool: &sqlx::PgPool) {
+    let window = format!("{} seconds", crate::domain::app_auth::CHALLENGE_TTL_SECS);
+    if let Err(e) =
+        sqlx::query("DELETE FROM captcha_challenges WHERE now() - created_at >= $1::interval")
+            .bind(&window)
+            .execute(pool)
+            .await
+    {
+        tracing::warn!("[captcha] 챌린지 정리 실패: {e}");
+    }
+}
+
 // ----- arithmetic (D-021 원형) -----
 
 fn rand_1to9() -> i64 {

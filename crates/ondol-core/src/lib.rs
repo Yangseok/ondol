@@ -209,6 +209,16 @@ impl AppState {
 /// 공유 아웃바운드 HTTP 클라이언트의 기본 응답 타임아웃 (D-138).
 /// 요청별 `.timeout()`이 있으면 그쪽이 우선한다(AI 300초 등) — 이 값은 **바닥(floor)**이라,
 /// 개별 지정을 빠뜨린 호출이 무한 대기하는 것을 막는다.
+/// 1st-party 모바일 앱의 클라이언트 id (§11-1) — **공개값**이다.
+///
+/// 앱(`apps/chat/src/config.ts`)의 `EXPO_PUBLIC_CLIENT_ID` 기본값과 같아야 한다.
+/// 여기 상수로 두는 이유: 시드(`db::seed`)와 앱이 같은 문자열을 써야 하고, 문자열이 어긋나면
+/// 로그인이 `client_not_first_party` 로 막히는데 그 증상만으로는 원인을 찾기 어렵다.
+///
+/// 시크릿이 아니라 `first_party` 플래그가 신뢰를 판정한다 — 앱 번들은 뜯어볼 수 있으므로
+/// 이 값을 숨겨서 얻는 것은 없다.
+pub const APP_CLIENT_ID: &str = "ondol-chat-app";
+
 pub const HTTP_DEFAULT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 /// 연결(TCP+TLS) 단계 타임아웃 — 응답 타임아웃과 별개로, 붙지 않는 상대를 빨리 포기한다.
 pub const HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -714,6 +724,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     spawn_periodic("waf-cleanup", 60, state.clone(), |s| async move {
         s.waf_rate.cleanup();
         s.login_throttle.cleanup().await;
+        // 세션 없는 캡차 챌린지 (§11-1) — 발급만 하고 답하지 않은 행이 쌓이는 것을 막는다.
+        crate::security::captcha::cleanup_challenges(&s.pool).await;
         Ok(())
     });
     // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기 처리(HMAC·재시도).

@@ -388,6 +388,30 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "security": [{ "oauth2": ["message:read"] }],
                 "responses": ws_responses
             }},
+            // 앱 로그인 (§11-1) — **security 가 없다**: 토큰을 얻으려는 요청이므로 토큰을
+            // 요구할 수 없다. 인증은 `client_id` + 자격증명이 하고, `first_party` 가 세워진
+            // 클라이언트만 통과한다(ROPC 가 아니다 — 우리 앱 하나에만 열린 문이다).
+            "/auth/login": { "post": {
+                "tags": ["Write/order"], "summary": "First-party app login (ID + password)",
+                "description": "Issues a user-delegated token for the first-party mobile app. Only clients with `first_party` may call this. Failures do not distinguish a wrong ID from a wrong password. After a few failures a captcha challenge is returned with the 403 body; answer it with `captcha.id` + `captcha.answer`. Accounts pending withdrawal get 403 `withdrawal_pending` with the purge date instead of a token.",
+                "requestBody": body(
+                    json!(["client_id", "login_id", "password"]),
+                    json!({
+                        "client_id": {"type":"string"},
+                        "login_id": {"type":"string"},
+                        "password": {"type":"string"},
+                        "scope": {"type":"string","description":"Space separated; empty means every scope granted to the client"},
+                        "captcha": {"type":"object","description":"Present only when retrying after captcha_required","properties":{"id":{"type":"string"},"answer":{"type":"string"}}}
+                    })
+                ),
+                "responses": r_get
+            }},
+            "/auth/captcha/{id}": { "get": {
+                "tags": ["Read"], "summary": "Captcha image (SVG)",
+                "description": "Distorted SVG for an `image` challenge. Fetching it does not consume the challenge — reloading the picture is not answering it.",
+                "parameters": [ p("id","path","string",true,"Challenge ID from the captcha_required response") ],
+                "responses": r_get
+            }},
             "/users/search": { "get": {
                 "tags": ["Read"], "summary": "Find members to chat with",
                 "description": "Partial match on nickname/username. Requires a query; results are capped so a token cannot enumerate the member list.",

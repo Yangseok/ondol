@@ -41,6 +41,7 @@ const ko = {
   'login.error.too_many_attempts': '시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.',
   'login.error.dormant_account': '휴면 계정입니다. 웹에서 휴면 해제 후 이용해 주세요.',
   'login.error.client_not_first_party': '이 앱은 로그인 권한이 없습니다. 앱을 최신 버전으로 업데이트해 주세요.',
+  'login.error.client_disabled': '앱 이용이 중지되었습니다. 잠시 후 다시 시도해 주세요.',
   'login.error.network': '연결하지 못했습니다. 네트워크를 확인해 주세요.',
 
   'login.validation.id_required': '아이디를 입력해 주세요.',
@@ -264,6 +265,7 @@ const en: Catalog = {
   'login.error.too_many_attempts': 'Too many attempts. Please try again shortly.',
   'login.error.dormant_account': 'This account is dormant. Reactivate it on the web to continue.',
   'login.error.client_not_first_party': 'This app is not allowed to sign in. Please update to the latest version.',
+  'login.error.client_disabled': 'This app has been suspended. Please try again later.',
   'login.error.network': 'Could not connect. Please check your network.',
 
   'login.validation.id_required': 'Please enter your username.',
@@ -479,6 +481,7 @@ const ja: Catalog = {
   'login.error.too_many_attempts': '試行回数が多すぎます。しばらくしてからお試しください。',
   'login.error.dormant_account': '休眠アカウントです。ウェブで解除してからご利用ください。',
   'login.error.client_not_first_party': 'このアプリはログインできません。最新版に更新してください。',
+  'login.error.client_disabled': 'アプリの利用が停止されています。しばらくしてからお試しください。',
   'login.error.network': '接続できませんでした。ネットワークをご確認ください。',
 
   'login.validation.id_required': 'ID を入力してください。',

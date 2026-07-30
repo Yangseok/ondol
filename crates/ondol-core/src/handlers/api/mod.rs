@@ -415,10 +415,12 @@ pub(super) fn json_response(status: StatusCode, body: String) -> Response {
 }
 
 
+mod app_auth;
 mod public;
 mod oauth;
 mod developer;
 mod webhooks;
+pub use app_auth::*;
 pub use public::*;
 pub use oauth::*;
 pub use developer::*;
@@ -508,6 +510,10 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
 pub fn oauth_endpoints() -> axum::Router<AppState> {
     use axum::routing::{get, post as post_to};
     axum::Router::new()
+        // 앱 로그인 (§11-1) — Bearer 미들웨어 **밖**이다. 토큰을 얻으려는 요청이므로
+        // 토큰을 요구할 수 없다. 인증은 client_id + 자격증명이 한다.
+        .route("/api/v1/auth/login", post_to(app_login))
+        .route("/api/v1/auth/captcha/{id}", get(app_captcha_image))
         .route("/api/oauth/token", post_to(oauth_token))
         .route("/api/oauth/revoke", post_to(oauth_revoke))
         .route("/api/oauth/introspect", post_to(oauth_introspect))

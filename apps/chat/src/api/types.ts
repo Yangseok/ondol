@@ -303,8 +303,18 @@ export type AuthErrorCode =
   | 'invalid_credentials'
   | 'captcha_required'
   | 'too_many_attempts'
+  /**
+   * **이 서버는 발급하지 않는다** — 휴면 계정은 로그인이 성립하고 그 자리에서 복원된다
+   * (`domain::member::evaluate_login`). 계획서 §11-1 은 "휴면은 해제 안내"를 적었지만,
+   * 웹이 이미 자동 복원이므로 앱만 거부하면 정책이 둘로 갈린다(D-175 의 교훈).
+   *
+   * 코드를 남겨 두는 이유: 파생 사이트가 정책을 바꿀 수 있는 지점이고, 서버가 보내면
+   * 앱이 문구를 갖고 있어야 한다. 지우면 그 사이트에서 알 수 없는 코드가 된다.
+   */
   | 'dormant_account'
   | 'client_not_first_party'
+  /** 등록은 됐지만 정지된 클라이언트 — 1st-party 여부와 **다른 원인**이다 */
+  | 'client_disabled'
   /** 탈퇴 유예 중 — 앱은 자동 철회 대신 복구를 묻는다 (§11-4-A 선결 2) */
   | 'withdrawal_pending';
 
