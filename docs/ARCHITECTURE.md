@@ -271,6 +271,30 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   "나는 친구인데 상대는 아니다"가 생긴다. `outgoing` 계산은 SQL 한 곳에만 있다.
 - `actor`·`infra_500` 은 `handlers/api/public/mod.rs` 에 있다(대화·친구 공용)
 
+### 신고·차단 (D-198) — **스냅샷이 원본보다 오래 산다**
+
+- 테이블 1: `chat_reports`(`snapshot` JSONB) — `chat_blocks` 는 위 친구 절과 공유
+- 계층: `application/moderation_chat.rs`(`ChatModerationRepository`)
+  → `infrastructure/moderation_chat_repository.rs` → `handlers/api/public/moderation.rs`
+- **`message_id` 에 FK 가 없다**: 원본 삭제가 신고를 지우면 지우고 도망가는 것이 통한다.
+  스냅샷도 참조가 아니라 **값**으로 저장한다.
+- 스냅샷 창(`REPORT_SNAPSHOT_CONTEXT`=5)이 **프라이버시 경계**다 — 관리자가 대화 전체를
+  열람하지 않아도 되게 범위를 신고 구간으로 좁힌다
+- 차단은 **친구 관계를 해제한다**(애그리게이트를 넘는 효과라 유스케이스가 조율).
+  차단 사실은 상대·목록·그룹 어느 쪽으로도 새지 않는다
+
+### 메시지 기능 (D-199) — 첨부·소프트 삭제·멱등키·레이트리밋
+
+- 테이블 1 + 컬럼: `chat_attachments` / `chat_messages.deleted_at·deleted_by·client_message_id`
+  / `chat_conversations.history_visibility`
+- **멱등키는 선점**(`ON CONFLICT DO NOTHING`) — 나중 확인으로는 동시 요청이 둘 다 쓴다(D-148).
+  재시도는 기존 메시지를 200 으로 돌려주고 **팬아웃하지 않는다**
+- **레이트리밋 카운터가 메시지 그 자체다** — 별도 저장소 없이 창 안의 건수를 센다.
+  인스턴스가 늘어도 답이 갈리지 않는다(D-179 의 함정을 만들지 않는 쪽)
+- 삭제된 본문 비우기는 `From<MessageRow>` **한 곳**에 있다 — 경로마다 지우면 하나가 빠진다
+- 첨부는 2단계(업로드 → 전송)이고 `uploader_id = 나 AND message_id IS NULL` 로 좁혀 붙인다
+- 열람 범위(2-11)는 **도메인이 자른다**(SQL 아님) — 판정이 두 곳에 살지 않게
+
 ### 앱 인증 (D-194~D-196) — 세션 없는 클라이언트
 
 - `domain/app_auth.rs`(캡차 챌린지·1st-party 판정) · `domain/apple_auth.rs`(id_token 클레임)
