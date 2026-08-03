@@ -44,13 +44,22 @@ wait_200() { # url timeout_sec
 }
 
 recreate_db() { # name
-  if command -v dropdb >/dev/null 2>&1 && dropdb --if-exists "$1" 2>/dev/null && createdb "$1" 2>/dev/null; then
-    echo "  DB 재생성: $1"
-  else
-    docker exec ondol-pg dropdb --if-exists -U ondol "$1"
-    docker exec ondol-pg createdb -U ondol "$1"
-    echo "  DB 재생성(docker): $1"
+  # postgres는 항상 localhost:5432(ondol/ondol)로 열려 있다 — 로컬은 docker-compose.yml의
+  # 포트 매핑("5432:5432"), CI는 GitHub Actions services: 블록의 포트 매핑이 같은 규약을 쓴다.
+  # 예전에는 host를 안 주는 dropdb/createdb를 먼저 시도하고 실패하면 `docker exec ondol-pg`로
+  # 내려갔는데, CI의 services 컨테이너는 이름이 없어(무작위 컨테이너명) 그 폴백도 항상 실패했다 —
+  # 두 경로 다 안 되면 매일 밤 스케줄 E2E가 DB 재생성 단계에서 죽는다.
+  if command -v dropdb >/dev/null 2>&1; then
+    PGPASSWORD=ondol dropdb --if-exists -h localhost -p 5432 -U ondol "$1" 2>/dev/null
+    PGPASSWORD=ondol createdb -h localhost -p 5432 -U ondol "$1" 2>/dev/null && {
+      echo "  DB 재생성: $1"
+      return
+    }
   fi
+  # psql 클라이언트가 없거나 TCP로 못 붙는 드문 로컬 환경을 위한 최후 수단.
+  docker exec ondol-pg dropdb --if-exists -U ondol "$1"
+  docker exec ondol-pg createdb -U ondol "$1"
+  echo "  DB 재생성(docker): $1"
 }
 
 up() {
