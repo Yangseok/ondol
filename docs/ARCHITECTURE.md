@@ -183,6 +183,11 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    1시간 주기로 적용, 한 틱 최대 500건. hard는 첨부를 file_delete_jobs에
                    먼저 적재 후 행 삭제, anonymize는 본문만 비움. 대화별 상한 축은 아직 없음
                    (domain::chat::effective_retention_days가 두 축 합성을 이미 지원)
+  chat_push.rs     채팅 푸시 발송 워커 (§5-E, D-137/D-208, feature chat) — 웹훅 전송 큐와
+                   같은 골격(`chat_push_deliveries`, 20초 주기, advisory lock 없음). 메시지
+                   저장 시 큐에 적재만 하고, 수신자 계산(안읽음·뮤트, domain::chat::should_push)
+                   은 발송 시점에 한다. 수신자 언어를 몰라 DEFAULT_LANG으로 보냄.
+                   DeviceNotRegistered 티켓만 토큰 삭제. Expo 왕복은 자동 테스트로 안 닫힘
   audit.rs         관리자 감사 로그 (D-138) — AuditAction 열거 + best-effort record().
                    권한(is_admin/역할권한)·금전(포인트)·파괴(삭제/병합) 조작만 기록
   demo.rs          파생 포트폴리오 데모 시드 헬퍼 (D-142) — 헤드리스 OAuth 클라이언트 멱등 시드.

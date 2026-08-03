@@ -227,9 +227,12 @@ Redis가 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → **기�
    **WS 재연결 시 클라 refetch + 폴링 폴백**으로 흡수(무해). 리스너/소켓은 끊기면 재연결.
 3. 채널은 단일(`chat_events`), payload의 `conversation_id`로 서버가 대상 참여자만 로컬 전송(팬아웃은 앱 계층).
 
-### 5-E. 푸시 알림
+### 5-E. 푸시 알림 — **구현 완료 (D-208)**
 - `POST /chat/push_token`으로 EAS 토큰 등록(사용자·기기별 `chat_push_tokens` 테이블).
-- 새 메시지 시 오프라인/미구독 참여자에게 Expo Push 발송 — 메일 큐(D-013/D-027) 유사 워커 패턴.
+- 새 메시지 시 오프라인/미구독 참여자에게 Expo Push 발송. 메일 큐가 아니라 **웹훅 전송 큐**
+  (`api_webhook_deliveries`)와 같은 골격(`chat_push_deliveries`, 20초 주기) — 수신자
+  계산(안읽음·뮤트)은 적재 시점이 아니라 **발송 시점**에 한다(§11-4 참고).
+- 앱 쪽 `expo-notifications` 권한·토큰 등록·수신 탭 딥링크는 아직 남아 있다(M9 연결 작업).
 
 ### 5-F. 문서화 — `/developer/docs` + OpenAPI **(reserve·books와 동일 방식)**
 채팅 API 구현과 **같은 커밋에서** 다음을 갱신한다(D-112 때 HTML 문서 누락했던 실수 반복 방지):
@@ -314,8 +317,8 @@ Redis가 우위이나 채팅(초당 수십~수백)에선 PG로 충분 → **기�
 - 앱: WS 연결·재연결(백그라운드 복귀), 이벤트→캐시 갱신, 폴링 폴백
 
 ### M5 — 푸시 알림 (1주)
-- 백엔드: `chat_push_tokens` + Expo Push 발송 워커(오프라인 참여자)
-- 앱: `expo-notifications` 권한·토큰 등록·수신 탭 딥링크
+- 백엔드: `chat_push_tokens` + Expo Push 발송 워커(오프라인 참여자) — **구현 완료 (D-208)**
+- 앱: `expo-notifications` 권한·토큰 등록·수신 탭 딥링크 — 잔여(M9 연결 작업)
 
 ### M6 — 다듬기 & 배포 (1주)
 - 접근성·다크모드·i18n(ko/en/ja), 에러/빈 상태, 오프라인

@@ -376,6 +376,11 @@ pub async fn send_message(
                     .await;
             });
         }
+        // 푸시 발송 대기열에 적재 (§5-E, M5) — 실제 발송·수신자 계산은 백그라운드 워커가 한다.
+        // 적재 실패는 전송 자체를 막지 않는다(알림 하나 못 보내는 것과 메시지 전송 실패는 별개).
+        if let Err(e) = crate::chat_push::enqueue(&state.pool, msg.id).await {
+            tracing::error!("[chat-push] 발송 큐 적재 실패 (message {}): {e}", msg.id);
+        }
     }
     // 새로 만들었으면 201, 멱등키 재시도면 200 — 앱이 "이미 보냈다"를 구분할 수 있어야 한다.
     let status = if created { StatusCode::CREATED } else { StatusCode::OK };

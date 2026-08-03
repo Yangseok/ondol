@@ -232,7 +232,12 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [x] `/api/v1/chat/*` 10경로 (스코프 `message:read` / `message:write`, 사용자 위임 토큰 전용) — D-169
 - [x] 실시간 `/api/v1/chat/ws` — `RealtimeBus` 트레이트(PSA): 기본 PG LISTEN/NOTIFY, `REDIS_URL` 시 Redis
 - [x] 문서화 — `/developer/docs`(HTML) + `/api/openapi.json` + i18n 3언어를 같은 커밋에서 (D-137 §6 규약)
-- [ ] 푸시 발송 워커 (M5) — `chat_push_tokens`는 준비됨, Expo Push 발송은 미구현
+- [x] **푸시 발송 워커 (M5, D-208)** — `chat_push_deliveries` 큐(웹훅 전송 큐와 같은 골격) +
+      20초 주기 워커. 메시지 저장 시 큐에 적재하고, **수신자 계산(안읽음·뮤트)은 발송
+      시점에** 한다(적재와 발송 사이 이미 읽었으면 건너뛴다). 수신자 언어는 아직 알 수
+      없어 사이트 기본 언어로 보낸다. `DeviceNotRegistered` 티켓만 토큰을 지운다.
+      Expo 왕복 자체는 자동 테스트로 닫히지 않는 구간(웹훅과 같은 취급) — 네트워크를
+      부르기 전에 걸러지는 경로와 수신자 계산은 통합 테스트 5건 + 도메인 단위 5건이 본다
 - [x] Expo 앱 `apps/chat/` **화면 6종 완성 (목업, 서버 미연결)** — Expo SDK 57 + Router + nativewind +
       React Query + Zustand, ko/en/ja. gluestack-ui·gifted-chat 은 유보하고 얇은 래퍼로 (D-170)
 

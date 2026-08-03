@@ -39,6 +39,10 @@ pub mod cluster;
 /// `run()`을 직접 부를 수 있어야 하므로 공개한다.
 #[cfg(feature = "chat")]
 pub mod chat_retention;
+/// 채팅 푸시 발송 워커 (§5-E, D-137, M5). `chat_retention`과 같은 이유로 공개한다 —
+/// 통합 테스트가 `enqueue`/`deliver_pending`을 직접 부른다.
+#[cfg(feature = "chat")]
+pub mod chat_push;
 pub mod config;
 pub(crate) mod crypto;
 pub mod db;
@@ -704,6 +708,13 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     #[cfg(feature = "chat")]
     spawn_periodic("chat-retention", 3600, state.clone(), |s| async move {
         chat_retention::run_locked(&s).await
+    });
+    // 채팅 푸시 발송 (§5-E, D-137, M5) — 대기 중인 게 없으면 SELECT 1회. 웹훅(20초)과 같은
+    // 주기: 너무 느리면 "오프라인 참여자에게 알림"이 실시간성을 잃는다.
+    #[cfg(feature = "chat")]
+    spawn_periodic("chat-push", 20, state.clone(), |s| async move {
+        let client = s.http.clone();
+        chat_push::deliver_pending(&s, &client).await
     });
 
     // 인프라 워커도 run()이 소유한다 (D-100) — build_app은 라우터 조립만 하므로

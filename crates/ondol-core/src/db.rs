@@ -51,6 +51,7 @@ fn required_feature(version: &str) -> Option<&'static str> {
         // D-201 때 누락됐던 항목 — 없으면 chat 기능이 꺼져도 이 마이그레이션이 항상 실행된다.
         ("0039_chat_invites_channels", "chat"),
         ("0040_chat_reports_system_flag", "chat"),
+        ("0041_chat_push_deliveries", "chat"),
     ];
     MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
 }
