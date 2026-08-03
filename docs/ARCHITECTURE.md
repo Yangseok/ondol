@@ -178,6 +178,11 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    30초 주기로 물리 삭제(에디터 이미지는 미참조 시에만). 실패는 잡을 남겨
                    재시도하되 5회 후 데드레터(status='failed') — 영구 실패가 배치 창을
                    점유해 뒤의 정상 잡을 굶기지 않게 (D-150)
+  chat_retention.rs 채팅 메시지 보존 워커 (§11-6, D-205, feature chat) — site_settings
+                   `chat_retention_days`(기본 0=무제한)/`chat_retention_mode`(hard|anonymize)를
+                   1시간 주기로 적용, 한 틱 최대 500건. hard는 첨부를 file_delete_jobs에
+                   먼저 적재 후 행 삭제, anonymize는 본문만 비움. 대화별 상한 축은 아직 없음
+                   (domain::chat::effective_retention_days가 두 축 합성을 이미 지원)
   audit.rs         관리자 감사 로그 (D-138) — AuditAction 열거 + best-effort record().
                    권한(is_admin/역할권한)·금전(포인트)·파괴(삭제/병합) 조작만 기록
   demo.rs          파생 포트폴리오 데모 시드 헬퍼 (D-142) — 헤드리스 OAuth 클라이언트 멱등 시드.
@@ -363,7 +368,8 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   `s3`(S3 호환 오브젝트 스토리지, feature `objectstore`). 원격이면 `/uploads`도 함께 옮겨가
   공개 base URL이 있으면 302, 없으면 앱이 읽어 스트리밍한다. NFS 마운트도 여전히 가능
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행),
-  `book::worker`=727005(풀 밖 전용 커넥션, D-154), `reserve-admit`=727006. 잠금/해제는 같은 커넥션에서(`pool.acquire()`).
+  `book::worker`=727005(풀 밖 전용 커넥션, D-154), `reserve-admit`=727006, `chat_retention`=727007(D-205).
+  잠금/해제는 같은 커넥션에서(`pool.acquire()`).
   **키는 DB 전역**이라 겹치면 서로를 막는다 — 유일성은 `tests/workers.rs` 가 소스에서 긁어 고정한다(D-180)
 - **잡 큐는 잠그지 않는다** (D-180): 메일·파일 삭제 큐는 `FOR UPDATE SKIP LOCKED` 로 상태를 바꾸며
   집고(claim), 처리는 트랜잭션 밖에서 한다 → 인스턴스를 늘리면 처리량이 는다. 크래시로 갇힌 claim 은

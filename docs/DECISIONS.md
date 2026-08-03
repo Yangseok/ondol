@@ -4711,6 +4711,133 @@ DB 접속 실패로 `None` 을 돌려 **전부 skip** 된 것이었다(60초는 
 누구나 공개 채널을 만들 수 있어 디렉터리가 스팸에 열려 있다. 정정 수단(관리자 삭제)이 있고
 이 슬라이스가 이미 컸다 — ROADMAP 에 항목으로 남긴다.
 
+## D-202: 채널 생성 문턱 — 설정 하나, 판정 한 줄, 그런데도 도메인에 둔다 (2026-08-03)
+
+D-201 에서 미룬 "공개 채널 생성 권한을 회원 레벨로 제한"을 구현했다. `site_settings.chat_channel_min_level`
+(기본 `1` = 문턱 없음, 지금까지의 동작과 동일)을 넘는 레벨만 채널을 만들 수 있다.
+
+**판정은 핸들러가 아니라 도메인에 둔다.** 그누보드식 게시판 `write_level` 검사는 핸들러가
+직접 SQL 로 읽어 비교하는 방식(`handlers/post/write.rs`, `handlers/wiki.rs`)이지만, 채팅은
+이미 DDD-lite(D-169)라 `create()` 유스케이스 안의 다른 판정(공개범위·주소 짝, 참여자 정규화)과
+같은 자리에 둬야 두 갈래로 갈라지지 않는다. D-201 이 겪은 사고 — "판정을 두 곳에 두면 앞의 것은
+시험되지 않는다" — 를 반복하지 않으려는 선택이다.
+
+- `domain::chat::ensure_channel_level(kind, actor_level, min_level)` — 채널일 때만 본다.
+  그룹·1:1 은 초대로만 사람이 들어와 디렉터리 노출이 없으므로 문턱이 없다.
+- `ChatRepository::channel_creation_gate(user_id) -> (actor_level, min_level)` 포트 메서드 하나로
+  왕복을 한 번에 — 채널이 아닌 생성에서는 아예 부르지 않는다(그룹·1:1 생성이 더 잦다).
+- 새 `ChatError::ChannelLevelTooLow` → `403 channel_level_too_low`. `chat_err` 가 전수 매치라
+  컴파일러가 이 매핑을 요구했다(D-191 과 같은 장치).
+- 관리자 설정(`/admin/settings`)에 위키 작성/편집 레벨과 같은 자리·같은 컴포넌트(`TIERS` 드롭다운)로
+  추가했다 — 새 UI 패턴을 만들지 않았다.
+- 테스트: 도메인 2 + 통합 1(레벨 게이트, `tests/chat_channel_level.rs`) + 설정 폼 왕복 1
+  (`tests/site_settings.rs`). 레벨 게이트 테스트는 전역 `site_settings` 를 바꾸므로 기존
+  채널 테스트(`chat_invites.rs`)와 파일을 분리했다 — 같은 파일이었다면 병렬 실행 중인 다른
+  테스트가 일시적으로 높아진 문턱에 걸려 흔들렸을 것이다.
+
+**대안(기각)**: wiki 처럼 핸들러에서 직접 `setting_value()` + `user.level` 비교. 더 짧지만
+채팅에는 세션 기반 `CurrentUser` 가 없고(토큰 인증, D-165) `ApiAuth` 에 레벨이 없어 결국 DB 를
+다시 물어야 했고, 이 기능만 판정을 응용 층 밖으로 빼면 다음 사람이 어디를 고쳐야 하는지 헷갈린다.
+
+## D-203: 관리자 신고 큐 — 열람 자체가 조작이라 감사 로그가 붙는다 (2026-08-03)
+
+`/admin/chat/reports`(목록·상세·처리)를 배선했다. D-198 이 스냅샷·차단을 만들었지만 그걸 보는
+화면이 없어 신고가 쌓이기만 하고 아무도 처리할 수 없었다 — Phase 16-2 M8 최장기 미착수 항목.
+
+- **상세 화면은 실시간 대화가 아니라 스냅샷만 보여준다.** `chat_reports.snapshot`(JSONB)을
+  `SnapshotMessage` 로 역직렬화해 그대로 렌더한다 — 대화 전체를 열람하지 않는 것이 D-198 이 세운
+  프라이버시 경계이고, 관리자 화면이 그 경계를 어기면 스냅샷을 만든 이유가 없어진다.
+- **처리는 `chat_reports.status`(open/actioned/dismissed)를 쓴다** — 게시판 신고의
+  `resolution_value`(spam/dismissed)와 값 집합이 달라 그대로 재사용할 수 없었다.
+  새 `moderation::chat_report_status_value` 를 짝으로 추가하고, 두 함수가 같은 `is_spam` 에서
+  같은 방향을 가리키는지 테스트로 묶었다(`chat_report_status_pairs_with_report_action`) —
+  board 신고에서 이미 한 번 한 실수(방향 불일치)를 반복하지 않으려는 목적.
+- **스팸 확정 시 라벨은 신고 자체가 아니라 신고된 메시지를 대상으로 남긴다**
+  (`target_kind="chat_message"`, 본문은 스냅샷에서 `target=true` 인 항목의 값). 신고 id 를
+  target으로 쓰면 D-136 재학습 추출기가 다른 target_kind들과 다른 의미의 행을 만난다.
+- **`admin_audit_log` 도 함께 남긴다** — 스냅샷 열람 자체가 사적 대화를 들여다보는 조작이라
+  "누가 언제 봤는지"가 필요하다는 판단. `AuditAction`(D-138, 원래 "권한·금전 조작" 전용)에
+  `ChatReportResolve` 를 추가했다 — 범위가 살짝 넓어지지만 열거를 둘로 쪼개면 호출부마다
+  어느 로그로 가는지 기억해야 한다.
+- **재제출은 조용히 무시한다**(`status != 'open'` 이면 목록으로). 검토 없이 두 번 누르면
+  라벨이 두 번 남거나 `handled_by` 가 나중 사람으로 덮인다 — 통합 테스트가 이 사각을 잡는다
+  (처음엔 없었고, 사보타주 관점에서 추가했다).
+- 네비게이션은 기존 `"reports" in user.caps` 게이트를 그대로 쓴다(새 Capability 없음) —
+  board 신고·D-136 검토 큐와 같은 권한 단위로 취급한다.
+
+**대안(기각)**: 신고 id 를 `moderation_events.target_id` 로 쓰는 안. 관리자가 "이 메시지가
+스팸이었다"를 남기는 것이지 "이 신고가 스팸이었다"가 아니다 — 후자는 재학습 추출기가 읽을 때
+의미가 뒤집힌다.
+
+## D-204: 신고한 사람이 없는 신고 — `reporter_id` 를 비워도 되게 한다 (2026-08-03)
+
+D-136(게시판 스팸 판정)을 채팅 메시지 전송에 연결했다. 게시판은 판정을 라벨로만 적재하고
+끝나지만(`classify_and_record`, Phase 0), 채팅은 로드맵이 처음부터 "임계 초과 시 신고 큐에
+자동 등재"를 요구했다 — 이유는 D-198 이 세운 프라이버시 경계다: 게시판 글은 관리자가
+`/admin/moderation`에서 본문을 바로 볼 수 있지만, 채팅은 열람 자체가 사적 대화를 들여다보는
+일이라 **스냅샷 기반 신고 큐**(D-203) 말고는 관리자가 내용을 볼 방법이 없다. `moderation_events`
+에만 남기면 아무도 못 보는 라벨이 된다.
+
+- **`chat_reports.reporter_id`를 nullable 로 바꿨다**(마이그레이션 0040). NULL = 시스템이
+  등재했다는 뜻 — `moderation_events.actor_id`가 이미 같은 관례(사람이 없으면 `None`)를 쓰고
+  있어 새 개념이 아니라 기존 관례의 연장이다. 새 컬럼(`is_system` 같은) 대신 기존 컬럼을
+  비워 표현했다: 상태 하나를 표현하는 데 컬럼을 늘리면 "둘 다 참인 경우"를 걱정해야 한다.
+- **사람 신고 경로(`ChatModerationService::report`)는 건드리지 않았다.** 참여자 검사·자기 신고
+  차단·중복 방지는 전부 "신고한 사람"을 전제하는 규칙이라 시스템 등재에는 적용할 것이
+  없다 — 대신 `moderation.rs`에 별도 함수(`flag_chat_message`)를 두어 판정(`score_text`)과
+  분리했다. 사람 경로에 `Option<reporter>`를 끼워 넣는 것보다 경로를 나누는 쪽이 "신고자가
+  없을 때 이 검사들은 어떻게 되나"를 코드에서 매번 되묻지 않아도 된다.
+- **목록·상세 SQL을 `JOIN`에서 `LEFT JOIN`으로 바꿨다**(D-203에서 사람 신고만 있다고 가정하고
+  짠 코드). 이걸 놓쳤다면 시스템 등재 신고가 관리자 화면에서 **조용히 사라진다** — 기능은 있는데
+  아무도 볼 수 없는 상태가 D-198이 경계하려던 바로 그 실패다. 화면은 `reporter`가 없으면
+  "시스템(AI 판정)"으로 표시한다.
+- **판정(모델 채점)과 등재(기록+DB 삽입)를 분리**했다(`classify_chat_message_and_record` →
+  `score_text` + `flag_chat_message`). 모델 로딩·외부 LLM 프리셋이 필요한 판정 경로는 이
+  저장소에서 한 번도 통합 테스트로 결정적으로 재현된 적이 없다(게시판의 `classify_and_record`
+  도 마찬가지) — 그래서 새로 추가한 등재 로직만 골라 테스트할 수 있게 나눴다. 판정 자체의
+  정확성은 `domain::classify` 단위 테스트의 몫으로 남긴다.
+- 테스트는 두 결을 확인한다: 기본값(`classify_method=off`)에서는 전송이 신고 큐를 건드리지
+  않는다(Phase 0 전제), 그리고 관리자 큐가 사람 신고자 없는 행도 실제로 보여준다(SQL로 직접
+  등재해 `flag_chat_message`가 만들 행과 같은 모양을 재현). 라이브 판정 경로 자체는 기존
+  게시판 관례를 따라 테스트하지 않는다.
+- 김에 `db.rs`의 마이그레이션→feature 매핑에서 `0039_chat_invites_channels`가 빠져 있던 것도
+  같이 채웠다 — 없으면 `chat` 기능을 꺼도 그 마이그레이션은 항상 실행돼 D-163의 "기능이 꺼지면
+  스키마도 없다" 원칙이 깨진다. D-201 때의 누락으로 보인다.
+
+## D-205: 보존 워커 — 정책을 먼저 켤 수 있게, 대화별 축은 뒤로 (2026-08-03)
+
+`chat_retention` 워커를 만들었다. 조사해 보니 D-193("보존 안내와 아바타")이 결정한 보존
+정책(`retention_days`/`retention_mode`, 두 축 합성 `effectiveRetentionDays`)은 **앱 프런트엔드
+목업에만** 있었다 — `apps/chat/src/data/rules.ts:226`의 `@server domain::chat::effective_retention_days`
+주석은 아직 아무도 안 쓴 약속이었다. `grep -rn "retention" crates/ondol-core/src`가 0건이었다.
+
+- **전역 축만 지금 만든다.** `site_settings`(`chat_retention_days` 기본 0=무제한,
+  `chat_retention_mode` 기본 anonymize) + `/admin/settings`에서 관리자가 켠다. 대화별 상한
+  (`chat_conversations.retention_days` 컬럼, `GET /chat/policy`, 그 값을 정하는 화면/API)은
+  **만들지 않았다** — 만들어도 값을 넣을 방법이 없어(앱 어디에도 그 설정 UI가 없다) 죽은
+  컬럼·죽은 엔드포인트만 남긴다. ROADMAP에 남겨 M9(연결) 작업과 묶기로 했다(D-192 규칙).
+- **그래도 `domain::chat::effective_retention_days(global, conversation)`는 지금 만들었다.**
+  두 축 합성 규칙(0/None=무제한, 둘 다 있으면 작은 쪽) 자체는 이미 D-193이 정해 뒀고 앱
+  `rules.ts`에 그대로 있다 — 나중에 대화별 축이 생겼을 때 워커가 다시 계산 규칙을 새로 짜지
+  않도록, 지금은 두 번째 인자에 `None`만 넘기는 채로 미리 옳게 만들어 둔다. 함수 자체는
+  이번 작업의 범위이지, 그걸 채울 컬럼·화면은 범위 밖이라는 구분이다.
+- **`RetentionMode`는 도메인 열거로**: 모르는 문자열은 `anonymize`(덜 파괴적인 쪽)로 떨어진다
+  — `Role::parse`·`Visibility::parse`가 이미 쓰는 "오타는 안전한 쪽으로" 관례. 관리자 설정
+  폼이 임의 문자열을 보내도 하드 삭제가 오타로 켜지지 않는다(통합 테스트로 확인).
+- **워커는 `maintenance`/`file_jobs`와 같은 골격**: advisory lock(`727_007`, 다음 빈 키),
+  한 틱에 최대 500건(`file_jobs::BATCH`와 같은 이유 — 대량 삭제가 다른 쿼리를 굶기지 않는다),
+  `hard` 모드는 CASCADE로 첨부 행이 사라지기 **전에** `file_delete_jobs`에 경로를 적재한다
+  (D-101과 같은 이유 — 안 하면 DB 행은 지워졌는데 디스크 파일이 고아로 남는다).
+  `anonymize`는 `content <> ''` 조건이 이미 처리한 행의 자연스러운 재처리 방지가 된다 —
+  별도 "처리됨" 컬럼이 필요 없다.
+- **모듈을 `pub`으로 뒀다** — `moderation`(대부분 `pub(crate)`)과 다르다. `maintenance`·
+  `file_jobs`는 이미 `pub`인데, 이유는 통합 테스트가 주기를 기다리지 않고 `run()`을 직접
+  불러 검증하기 때문이다(`tests/workers.rs`). 워커 모듈은 이 저장소에서 공개가 관례고,
+  `moderation`처럼 여러 기능이 공유하는 유틸리티 모음은 비공개가 관례다 — 둘을 구분했다.
+- 테스트는 `tests/workers.rs`와 같이 `lock_worker_queue()`로 프로세스 밖까지 직렬화한다 —
+  `file_delete_jobs`가 여러 워커가 공유하는 전역 큐라, Stop 훅의 `cargo test`와 겹치면
+  서로의 잡을 가로챌 수 있다(D-180).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

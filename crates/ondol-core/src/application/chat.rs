@@ -214,6 +214,10 @@ pub trait ChatRepository: Send + Sync {
     /// 이 주소가 이미 쓰이고 있는가 (§11-5).
     fn slug_taken(&self, slug: &str) -> impl Future<Output = Result<bool>> + Send;
 
+    /// 채널 생성 문턱 — `(행위자의 현재 레벨, 설정된 최소 레벨)`. 채널이 아닌 대화를
+    /// 만들 때는 부르지 않는다 — 그룹·1:1 조회마다 왕복을 늘릴 이유가 없다.
+    fn channel_creation_gate(&self, user_id: i64) -> impl Future<Output = Result<(i64, i64)>> + Send;
+
     /// 대화 생성. `direct_key` 가 있으면 **이미 있는 대화를 원자적으로 재사용**한다.
     fn create(
         &self,
@@ -460,6 +464,13 @@ impl<R: ChatRepository> ChatService<R> {
             Ok(t) => t,
             Err(e) => return Ok(Err(e)),
         };
+        // 채널 생성 레벨 문턱 — 그룹·1:1 은 초대로만 사람이 들어와 대상이 아니다 (§16-2).
+        if kind == Kind::Channel {
+            let (actor_level, min_level) = self.repo.channel_creation_gate(creator).await?;
+            if let Err(e) = dom::ensure_channel_level(kind, actor_level, min_level) {
+                return Ok(Err(e));
+            }
+        }
         // 실존 회원만 참여자가 될 수 있다 — 없는 id 는 FK 위반(500)이 아니라 거절(400)이어야 한다.
         let existing = self.repo.existing_users(&all).await?;
         if existing.len() != all.len() {

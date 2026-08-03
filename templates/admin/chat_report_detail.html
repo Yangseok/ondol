@@ -1,0 +1,50 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.chat_reports_title", lang=lang) }} #{{ r.id }}{% endblock title %}
+{% block content %}
+<p><a href="/admin/chat/reports">&larr; {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
+<h1>{{ t(key="adm.chat_reports_title", lang=lang) }} #{{ r.id }}</h1>
+
+<table class="list-table">
+  <tr><th>{{ t(key="adm.reason", lang=lang) }}</th><td>{{ r.reason }}</td></tr>
+  {% if r.detail %}<tr><th>{{ t(key="adm.chat_report_note", lang=lang) }}</th><td>{{ r.detail }}</td></tr>{% endif %}
+  <tr><th>{{ t(key="adm.reporter", lang=lang) }}</th><td>{{ r.reporter | default(value=t(key="adm.chat_report_system", lang=lang)) }}</td></tr>
+  <tr><th>{{ t(key="adm.chat_report_reported", lang=lang) }}</th><td>{{ r.reported | default(value="—") }}</td></tr>
+  <tr><th>{{ t(key="adm.chat_report_conversation", lang=lang) }}</th><td>{{ r.conversation_title | default(value="—") }}</td></tr>
+  <tr><th>{{ t(key="profile.datetime", lang=lang) }}</th><td>{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td></tr>
+  <tr><th>{{ t(key="shop.status", lang=lang) }}</th><td>
+    {% if r.status == "open" %}<span class="badge">{{ t(key="adm.pending_badge", lang=lang) }}</span>
+    {% elif r.status == "actioned" %}{{ t(key="adm.resolution_spam", lang=lang) }}
+    {% else %}{{ t(key="adm.resolution_dismissed", lang=lang) }}{% endif %}
+  </td></tr>
+  {% if r.handled_by_name %}
+  <tr><th>{{ t(key="adm.chat_report_handled_by", lang=lang) }}</th>
+      <td>{{ r.handled_by_name }} ({{ r.handled_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }})</td></tr>
+  {% endif %}
+</table>
+
+<h2>{{ t(key="adm.chat_report_snapshot", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.chat_report_snapshot_desc", lang=lang) }}</p>
+<ul style="list-style:none;padding:0">
+  {% for m in snapshot %}
+  <li style="padding:10px 12px;margin-bottom:6px;border-radius:var(--radius-sm);{% if m.target %}background:var(--c-pale-green){% else %}background:var(--c-surface-2){% endif %}">
+    <strong>{{ m.sender_name }}</strong>
+    <span class="date">{{ m.created_at }}</span>
+    {% if m.target %}<span class="badge">{{ t(key="adm.chat_report_target_msg", lang=lang) }}</span>{% endif %}
+    <p style="margin:4px 0 0">{{ m.content }}</p>
+  </li>
+  {% endfor %}
+</ul>
+
+{% if r.status == "open" %}
+<form method="post" action="/admin/chat/reports/{{ r.id }}/resolve" class="inline">
+  {% include "partials/csrf.html" %}
+  <input type="hidden" name="verdict" value="spam">
+  <button type="submit" class="btn btn-danger btn-sm">{{ t(key="adm.resolve_spam", lang=lang) }}</button>
+</form>
+<form method="post" action="/admin/chat/reports/{{ r.id }}/resolve" class="inline">
+  {% include "partials/csrf.html" %}
+  <input type="hidden" name="verdict" value="dismiss">
+  <button type="submit" class="btn btn-sm">{{ t(key="adm.resolve_dismiss", lang=lang) }}</button>
+</form>
+{% endif %}
+{% endblock content %}

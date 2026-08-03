@@ -49,6 +49,16 @@ pub fn resolution_value(is_spam: bool) -> &'static str {
     }
 }
 
+/// 채팅 신고 처리 결과 → `chat_reports.status` (§16-2). 게시판 신고(`resolution_value`)와
+/// 값 집합이 달라(open/actioned/dismissed vs open/spam/dismissed) 그대로 재사용할 수 없다.
+pub fn chat_report_status_value(is_spam: bool) -> &'static str {
+    if is_spam {
+        "actioned"
+    } else {
+        "dismissed"
+    }
+}
+
 /// 자동 태깅 예측을 **채택할지** 판정한다 (D-136 F, 순수 — D-143 에서 추출).
 ///
 /// 세 조건이 함께 걸린다:
@@ -321,9 +331,35 @@ async fn llm_score(state: &crate::AppState, text: &str) -> Option<crate::domain:
     }
 }
 
-/// 새 글/댓글의 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음).
+/// 텍스트 스팸 점수만 매긴다 — 기록은 호출부가 한다 (D-136 Phase 2, §16-2 확장의 공유 지점).
 /// 방식은 관리자가 고른다(site_settings `classify_method`, 기본 off): off | hashing | embedding | llm.
-/// - 각 방식은 전제(모델 파일·프리셋)가 없으면 조용히 skip(기본 OFF, 뼈대 성격 D-026).
+/// 방식이 꺼져 있거나 전제(모델 파일·프리셋)가 없으면 `None`(= 조용히 skip, 기본 OFF, D-026).
+async fn score_text(state: &crate::AppState, text: &str) -> Option<(bool, &'static str, String)> {
+    use crate::domain::classify::ClassifyMethod;
+    let method = ClassifyMethod::parse(
+        &crate::handlers::setting_value(state, "classify_method", "off")
+            .await
+            .unwrap_or_default(),
+    );
+    match method {
+        ClassifyMethod::Off => None,
+        ClassifyMethod::Hashing => {
+            let model = hashing_model(&state.config.ml_model_dir)?;
+            let p = model.score_text(text);
+            Some((p >= model.threshold, "ml_spam", format!("hashing score={p:.2}")))
+        }
+        ClassifyMethod::Embedding => {
+            let (p, thr) = embedding_score(state, text).await?;
+            Some((p >= thr, "ml_spam", format!("embedding score={p:.2}")))
+        }
+        ClassifyMethod::Llm => {
+            let v = llm_score(state, text).await?;
+            Some((v.is_flagged(), "llm_spam", format!("llm score={:.2}", v.score)))
+        }
+    }
+}
+
+/// 새 글/댓글의 스팸 여부를 판정해 **기록만** 한다(차단·삭제 없음).
 /// - 플래그된 경우에만 조정 이벤트로 남긴다(clean 전량 기록은 검토 큐 오염).
 /// - best-effort: 실패는 로그만. 호출 측은 `tokio::spawn`으로 요청 흐름을 막지 않는다.
 #[allow(clippy::too_many_arguments)]
@@ -337,39 +373,89 @@ pub async fn classify_and_record(
     title: &str,
     body: &str,
 ) {
-    use crate::domain::classify::ClassifyMethod;
-    let method = ClassifyMethod::parse(
-        &crate::handlers::setting_value(state, "classify_method", "off")
-            .await
-            .unwrap_or_default(),
-    );
     let text = format!("{title}\n{body}");
-
-    let (flagged, action, detail) = match method {
-        ClassifyMethod::Off => return,
-        ClassifyMethod::Hashing => {
-            let Some(model) = hashing_model(&state.config.ml_model_dir) else {
-                return;
-            };
-            let p = model.score_text(&text);
-            (p >= model.threshold, "ml_spam", format!("hashing score={p:.2}"))
-        }
-        ClassifyMethod::Embedding => match embedding_score(state, &text).await {
-            Some((p, thr)) => (p >= thr, "ml_spam", format!("embedding score={p:.2}")),
-            None => return,
-        },
-        ClassifyMethod::Llm => match llm_score(state, &text).await {
-            Some(v) => (v.is_flagged(), "llm_spam", format!("llm score={:.2}", v.score)),
-            None => return,
-        },
+    let Some((flagged, action, detail)) = score_text(state, &text).await else {
+        return;
     };
-
     if flagged {
         record(
             &state.db, target_kind, target_id, action, None, board_id, author_id,
             guest_name, title, body, &detail,
         )
         .await;
+    }
+}
+
+/// 새 채팅 메시지의 스팸 여부를 판정한다. 플래그되면 [`flag_chat_message`]로 기록 + 신고
+/// 큐 등재까지 이어간다 (§16-2, D-136 연결).
+///
+/// best-effort: 실패는 로그만. 호출 측은 `tokio::spawn`으로 전송 흐름을 막지 않는다.
+pub async fn classify_chat_message_and_record(
+    state: &crate::AppState,
+    conversation_id: i64,
+    message_id: i64,
+    sender_id: i64,
+    content: &str,
+) {
+    let Some((flagged, action, detail)) = score_text(state, content).await else {
+        return;
+    };
+    if flagged {
+        flag_chat_message(state, conversation_id, message_id, sender_id, content, action, &detail).await;
+    }
+}
+
+/// 플래그된 채팅 메시지의 기록 + **신고 큐 등재**. 판정(`score_text`, 모델 로딩이 필요해
+/// 통합 테스트로 결정적으로 재현하기 어렵다)과 분리해 이 함수만 직접 테스트할 수 있게 한다 —
+/// 판정 자체의 정확성은 `domain::classify` 단위 테스트의 몫이다.
+///
+/// 게시판과 다른 점: 채팅은 열람 자체가 프라이버시 경계라(D-198) 관리자가 내용을 볼 방법이
+/// 스냅샷 기반 신고 큐(`/admin/chat/reports`)뿐이다 — `moderation_events`에만 남기면 아무도
+/// 못 본다. 사람 신고(`ChatModerationService::report`)와 달리 신고한 사람이 없으므로
+/// 참여자 검사·중복 검사는 적용하지 않는다 — `chat_reports.reporter_id = NULL`이 "시스템이
+/// 등재했다"는 뜻이다(`moderation_events.actor_id`도 같은 관례).
+#[allow(clippy::too_many_arguments)]
+pub async fn flag_chat_message(
+    state: &crate::AppState,
+    conversation_id: i64,
+    message_id: i64,
+    sender_id: i64,
+    content: &str,
+    action: &str,
+    detail: &str,
+) {
+    record(
+        &state.db, "chat_message", message_id, action, None, None, Some(sender_id), "", "", content, detail,
+    )
+    .await;
+
+    use crate::application::moderation_chat::ChatModerationRepository;
+    use crate::infrastructure::moderation_chat_repository::chat_moderation_repository;
+    let repo = chat_moderation_repository(state.pool.clone());
+    let snapshot = match repo
+        .snapshot_around(conversation_id, Some(message_id), crate::domain::chat::REPORT_SNAPSHOT_CONTEXT)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(target: "moderation", "채팅 신고 자동 등재 — 스냅샷 조회 실패: {e:?}");
+            return;
+        }
+    };
+    let snapshot_json = serde_json::to_value(&snapshot).unwrap_or(serde_json::json!([]));
+    let result = sqlx::query(
+        "INSERT INTO chat_reports (reporter_id, reported_user_id, conversation_id, message_id, reason, detail, snapshot)
+         VALUES (NULL, $1, $2, $3, 'spam', $4, $5)",
+    )
+    .bind(sender_id)
+    .bind(conversation_id)
+    .bind(message_id)
+    .bind(detail)
+    .bind(snapshot_json)
+    .execute(&state.pool)
+    .await;
+    if let Err(e) = result {
+        tracing::warn!(target: "moderation", "채팅 신고 자동 등재 실패: {e}");
     }
 }
 
@@ -401,6 +487,12 @@ mod tests {
     fn resolution_column_values() {
         assert_eq!(resolution_value(true), "spam");
         assert_eq!(resolution_value(false), "dismissed");
+    }
+
+    #[test]
+    fn chat_report_status_column_values() {
+        assert_eq!(chat_report_status_value(true), "actioned");
+        assert_eq!(chat_report_status_value(false), "dismissed");
     }
 
     // ── 자동 태깅 채택 규칙 (D-136 F / D-143) ─────────────────────────────
@@ -456,6 +548,19 @@ mod tests {
                 is_negative_label(action),
                 value == "spam",
                 "is_spam={is_spam} 에서 action({action})과 resolution({value})의 방향이 달라졌다"
+            );
+        }
+    }
+
+    #[test]
+    fn chat_report_status_pairs_with_report_action() {
+        for is_spam in [true, false] {
+            let action = report_resolution_action(is_spam);
+            let value = chat_report_status_value(is_spam);
+            assert_eq!(
+                is_negative_label(action),
+                value == "actioned",
+                "is_spam={is_spam} 에서 action({action})과 chat 상태({value})의 방향이 달라졌다"
             );
         }
     }

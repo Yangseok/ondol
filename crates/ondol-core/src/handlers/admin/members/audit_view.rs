@@ -93,6 +93,7 @@ pub async fn audit_log(
             "member_merge",
             "point_adjust",
             "role_caps_change",
+            "chat_report_resolve",
         ],
     );
     Ok(render(&state, "admin/audit.html", &ctx)?.into_response())

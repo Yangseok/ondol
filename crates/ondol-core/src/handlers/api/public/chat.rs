@@ -97,6 +97,11 @@ pub(super) fn chat_err(e: ChatError) -> Response {
             "not_joinable",
             "This conversation cannot be joined.",
         ),
+        ChannelLevelTooLow => (
+            StatusCode::FORBIDDEN,
+            "channel_level_too_low",
+            "Your member level is too low to create a public channel.",
+        ),
     };
     err_json(status, code, msg)
 }
@@ -361,6 +366,16 @@ pub async fn send_message(
             content: msg.content.clone(),
             created_at: msg.created_at,
         });
+        // AI 스팸 판정 (D-136 §16-2) — 'classify' 프리셋/모델 배정 시에만 동작, 기본은 기록만.
+        // 저장·재시도 흐름을 막지 않도록 detach spawn. 재시도(created=false)는 다시 판정하지 않는다.
+        if let Some(sender_id) = msg.sender_id {
+            let st = state.clone();
+            let (conversation_id, message_id, content) = (msg.conversation_id, msg.id, msg.content.clone());
+            tokio::spawn(async move {
+                crate::moderation::classify_chat_message_and_record(&st, conversation_id, message_id, sender_id, &content)
+                    .await;
+            });
+        }
     }
     // 새로 만들었으면 201, 멱등키 재시도면 200 — 앱이 "이미 보냈다"를 구분할 수 있어야 한다.
     let status = if created { StatusCode::CREATED } else { StatusCode::OK };

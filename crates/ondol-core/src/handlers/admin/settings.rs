@@ -85,6 +85,14 @@ pub struct SettingsForm {
     pub wiki_edit_level: String,
     #[serde(default)]
     pub wiki_require_approval: Option<String>,
+    /// 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
+    #[serde(default)]
+    pub chat_channel_min_level: String,
+    /// 채팅 메시지 보존 정책 (§11-6, D-205)
+    #[serde(default)]
+    pub chat_retention_days: String,
+    #[serde(default)]
+    pub chat_retention_mode: String,
     /// 자동 등업 (D-058)
     #[serde(default)]
     pub promotion_allow_demote: Option<String>,
@@ -342,6 +350,11 @@ pub async fn settings_form(State(state): State<AppState>, session: Session, Requ
     ctx.insert("op_wiki_create_level", &crate::handlers::setting_value(&state, "wiki_create_level", "5").await?.parse::<i64>().unwrap_or(5));
     ctx.insert("op_wiki_edit_level", &crate::handlers::setting_value(&state, "wiki_edit_level", "2").await?.parse::<i64>().unwrap_or(2));
     ctx.insert("op_wiki_approval", &(crate::handlers::setting_value(&state, "wiki_require_approval", "0").await? == "1"));
+    // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
+    ctx.insert("op_chat_channel_min_level", &crate::handlers::setting_value(&state, "chat_channel_min_level", "1").await?.parse::<i64>().unwrap_or(1));
+    // 채팅 메시지 보존 정책 (§11-6, D-205)
+    ctx.insert("op_chat_retention_days", &crate::handlers::setting_value(&state, "chat_retention_days", "0").await?.parse::<i64>().unwrap_or(0));
+    ctx.insert("op_chat_retention_mode", &crate::handlers::setting_value(&state, "chat_retention_mode", "anonymize").await?);
     // 자동 등업 (D-058)
     ctx.insert("op_promo_demote", &(crate::handlers::setting_value(&state, "promotion_allow_demote", "0").await? == "1"));
     ctx.insert("op_promo_bonus", &crate::handlers::setting_value(&state, "promotion_bonus_point", "0").await?);
@@ -432,6 +445,18 @@ pub async fn settings_update(
     let we = form.wiki_edit_level.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
     upsert(&state, "wiki_edit_level", &we.to_string()).await?;
     upsert(&state, "wiki_require_approval", if form.wiki_require_approval.is_some() { "1" } else { "0" }).await?;
+    // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
+    let ccl = form.chat_channel_min_level.trim().parse::<i64>().unwrap_or(1).clamp(1, 10);
+    upsert(&state, "chat_channel_min_level", &ccl.to_string()).await?;
+    // 채팅 메시지 보존 정책 (§11-6, D-205) — 모르는 방식 문자열은 도메인이 anonymize 로 눌러 담는다.
+    let crd = form.chat_retention_days.trim().parse::<i64>().unwrap_or(0).max(0);
+    upsert(&state, "chat_retention_days", &crd.to_string()).await?;
+    upsert(
+        &state,
+        "chat_retention_mode",
+        crate::domain::chat::RetentionMode::parse(&form.chat_retention_mode).as_str(),
+    )
+    .await?;
     // 자동 등업 (D-058)
     upsert(&state, "promotion_allow_demote", if form.promotion_allow_demote.is_some() { "1" } else { "0" }).await?;
     let bonus = form.promotion_bonus_point.trim().parse::<i64>().unwrap_or(0).max(0);

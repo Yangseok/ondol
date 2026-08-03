@@ -35,6 +35,10 @@ pub mod ai;
 /// 인스턴스 간 전파 — 설정 버전(D-174, 내부 기전)과 [`cluster::Fanout`](D-181).
 /// 설정 전파는 공개하지 않지만, `Fanout` 은 `AppState` 에 실려 파생 도메인도 쓰므로 공개한다.
 pub mod cluster;
+/// 채팅 메시지 보존 워커 (§11-6, D-205). `maintenance`/`file_jobs`처럼 통합 테스트가
+/// `run()`을 직접 부를 수 있어야 하므로 공개한다.
+#[cfg(feature = "chat")]
+pub mod chat_retention;
 pub mod config;
 pub(crate) mod crypto;
 pub mod db;
@@ -696,6 +700,11 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         let site = sched_site.clone();
         async move { maintenance::run_locked(&s, site.as_ref()).await }
     });
+    // 채팅 메시지 보존 (§11-6, D-205) — 기본은 무제한(끔)이라 평상시 비용은 SELECT 1회.
+    #[cfg(feature = "chat")]
+    spawn_periodic("chat-retention", 3600, state.clone(), |s| async move {
+        chat_retention::run_locked(&s).await
+    });
 
     // 인프라 워커도 run()이 소유한다 (D-100) — build_app은 라우터 조립만 하므로
     // 테스트가 build_app을 반복 호출해도 워커가 프로세스에 누적되지 않는다.
@@ -1206,6 +1215,8 @@ fn core_router() -> Router<AppState> {
     let r = r.merge(handlers::reserve::routes());
     #[cfg(feature = "shop")]
     let r = r.merge(handlers::shop::routes()).merge(handlers::pay::routes());
+    #[cfg(feature = "chat")]
+    let r = r.merge(handlers::admin::chat_routes());
     r
 }
 

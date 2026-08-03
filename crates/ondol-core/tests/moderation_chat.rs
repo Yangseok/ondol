@@ -484,3 +484,252 @@ async fn a_read_token_can_list_blocks_but_not_create_them() {
         .unwrap();
     assert_eq!(res.status(), 403);
 }
+
+// ───────────────────── 관리자 신고 큐 (§16-2, D-171 스냅샷 위에 배선) ─────────────────────
+
+async fn report_and_get_id(app: &TestApp, s: &Scene) -> i64 {
+    let res = report(app, &s.my_token, json!({ "message_id": s.target_message, "reason": "abuse" })).await;
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    body["data"]["id"].as_i64().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_lists_and_views_the_report_snapshot() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let rid = report_and_get_id(&app, &s).await;
+
+    let admin = app.register_admin().await;
+    let list_html = app.cget_text(&admin.client, "/admin/chat/reports").await;
+    assert!(list_html.contains("abuse"), "목록에 신고 사유가 보여야 한다");
+
+    let detail_html = app.cget_text(&admin.client, &format!("/admin/chat/reports/{rid}")).await;
+    assert!(detail_html.contains("메시지 3"), "신고 대상 메시지 본문이 스냅샷에 보여야 한다: {detail_html}");
+    assert!(detail_html.contains("메시지 1"), "앞뒤 맥락도 함께 보여야 한다");
+    // 대화 전체가 아니라 신고 시점 스냅샷(5건)만 — 그 이상은 새지 않는다.
+    assert!(!detail_html.contains("메시지 6"), "박제되지 않은 메시지가 새면 안 된다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resolving_as_spam_records_a_moderation_label_and_an_audit_entry() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let rid = report_and_get_id(&app, &s).await;
+    let admin = app.register_admin().await;
+
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/chat/reports/{rid}/resolve"),
+            &format!("/admin/chat/reports/{rid}"),
+            &[("verdict", "spam")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let (status, handled_by): (String, Option<i64>) =
+        ondol_core::sqlx::query_as("SELECT status, handled_by FROM chat_reports WHERE id = $1")
+            .bind(rid)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "actioned");
+    let admin_id = user_id_of(&app, &admin.username).await;
+    assert_eq!(handled_by, Some(admin_id));
+
+    // 학습 라벨(D-136) — 대상 메시지 본문이 조정 이벤트로 남는다.
+    let (action, body): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT action, body FROM moderation_events WHERE target_kind = 'chat_message' AND target_id = $1",
+    )
+    .bind(s.target_message)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(action, "report_spam");
+    assert_eq!(body, "메시지 3", "신고 대상 그 메시지의 본문이어야 한다");
+
+    // 스냅샷 열람 조작이라 누가 처리했는지 감사 로그에 남아야 한다.
+    let (audit_action,): (String,) = ondol_core::sqlx::query_as(
+        "SELECT action FROM admin_audit_log WHERE target_kind = 'chat_report' AND target_id = $1",
+    )
+    .bind(rid)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(audit_action, "chat_report_resolve");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dismissing_a_report_does_not_create_a_spam_label() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let rid = report_and_get_id(&app, &s).await;
+    let admin = app.register_admin().await;
+
+    app.post_form(
+        &admin.client,
+        &format!("/admin/chat/reports/{rid}/resolve"),
+        &format!("/admin/chat/reports/{rid}"),
+        &[("verdict", "dismiss")],
+    )
+    .await;
+
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM chat_reports WHERE id = $1")
+        .bind(rid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "dismissed");
+
+    let (n,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM moderation_events WHERE target_kind = 'chat_message' AND target_id = $1",
+    )
+    .bind(s.target_message)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 0, "기각은 부정 라벨을 남기지 않는다");
+}
+
+/// 재제출은 라벨을 두 번 남기지 않는다 — 관리자가 같은 화면에서 실수로 두 번 눌러도 안전.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resolving_an_already_handled_report_is_a_noop() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let rid = report_and_get_id(&app, &s).await;
+    let admin = app.register_admin().await;
+
+    // 두 번째 제출 시점엔 이미 처리돼 화면에서 처리 폼 자체가 사라진다(status != open) —
+    // 그래서 토큰은 한 번만 받아 재사용한다(세션 토큰이라 재사용 가능, D-016).
+    let token = app.csrf(&admin.client, &format!("/admin/chat/reports/{rid}")).await;
+    for _ in 0..2 {
+        admin
+            .client
+            .post(format!("{}/admin/chat/reports/{rid}/resolve", app.base))
+            .form(&[("csrf_token", token.as_str()), ("verdict", "spam")])
+            .send()
+            .await
+            .unwrap();
+    }
+
+    let (n,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT COUNT(*) FROM moderation_events WHERE target_kind = 'chat_message' AND target_id = $1",
+    )
+    .bind(s.target_message)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 1, "두 번째 제출은 이미 처리된 신고라 무시돼야 한다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_member_cannot_view_or_resolve_chat_reports() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let rid = report_and_get_id(&app, &s).await;
+
+    let plain = app.register().await;
+    let list_html = app.cget_text(&plain.client, "/admin/chat/reports").await;
+    assert!(!list_html.contains("abuse"), "권한 없으면 신고 목록 미노출");
+
+    app.post_form(
+        &plain.client,
+        &format!("/admin/chat/reports/{rid}/resolve"),
+        "/",
+        &[("verdict", "spam")],
+    )
+    .await;
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM chat_reports WHERE id = $1")
+        .bind(rid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "open", "권한 없는 처리 시도는 무시되어 open 유지");
+}
+
+// ───────────────────── D-136 연결: 스팸 판정 → 신고 큐 자동 등재 (§16-2) ─────────────────────
+//
+// 실제 판정 경로(`classify_method=hashing|embedding|llm`)는 모델 로딩·외부 프리셋이 필요해
+// 결정적인 통합 테스트로 재현하기 어렵다 — 이 저장소의 게시판 판정(`classify_and_record`)도
+// 같은 이유로 라이브 경로는 테스트하지 않고, 판정 자체는 `domain::classify` 단위 테스트가
+// 지킨다. 여기서 확인하는 것은 그 둘레다: 기본(off)일 때 아무 일도 안 일어나는가, 그리고
+// 시스템이 등재한 신고(사람 신고자가 없는)를 관리자 화면이 실제로 보여주는가.
+
+/// 기본값(`classify_method=off`)에서는 전송이 신고 큐를 조용히 건드리지 않아야 한다 —
+/// Phase 0 의 "기본은 기록만, 그마저도 꺼져 있으면 아무 일도 없다"는 전제.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sending_a_message_does_not_auto_report_when_classification_is_off() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+
+    let res = new_client()
+        .post(format!("{}/api/v1/chat/conversations/{}/messages", app.base, s.conversation))
+        .bearer_auth(&s.my_token)
+        .json(&json!({ "content": "평범한 메시지" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    let body: Value = res.json().await.unwrap();
+    let mid = body["data"]["id"].as_i64().unwrap();
+
+    let (n,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM chat_reports WHERE message_id = $1")
+        .bind(mid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0, "classify_method=off 이면 신고가 자동 등재되면 안 된다");
+}
+
+/// 관리자 큐는 **사람 신고자가 없는** 시스템 등재 신고도 보여줘야 한다 — `reporter_id`가
+/// NULL 이라고 목록/상세에서 그 행이 사라지면(원래 INNER JOIN 이었다면 그랬을 것이다)
+/// 자동 등재 기능 자체가 있으나 마나가 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_queue_shows_a_system_flagged_report_with_no_human_reporter() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+
+    // `flag_chat_message`(D-136 연결)가 실제로 만드는 행과 같은 모양 — 사람 신고와 유일하게
+    // 다른 점은 reporter_id 가 없다는 것.
+    let snapshot = json!([{
+        "id": s.target_message, "sender_id": s.peer, "sender_name": "피신고자",
+        "content": "메시지 3", "created_at": "2026-01-01T00:00:00Z", "target": true
+    }]);
+    let (rid,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO chat_reports (reporter_id, reported_user_id, conversation_id, message_id, reason, detail, snapshot)
+         VALUES (NULL, $1, $2, $3, 'spam', 'hashing score=0.90', $4) RETURNING id",
+    )
+    .bind(s.peer)
+    .bind(s.conversation)
+    .bind(s.target_message)
+    .bind(snapshot)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let admin = app.register_admin().await;
+    let list_html = app.cget_text(&admin.client, "/admin/chat/reports").await;
+    assert!(list_html.contains("시스템(AI 판정)"), "사람 신고자가 없으면 시스템으로 표시: {list_html}");
+
+    let detail_html = app.cget_text(&admin.client, &format!("/admin/chat/reports/{rid}")).await;
+    assert!(detail_html.contains("시스템(AI 판정)"), "상세에서도 동일: {detail_html}");
+    assert!(detail_html.contains("메시지 3"), "스냅샷 내용도 그대로 렌더돼야 한다");
+
+    // 처리도 사람 신고와 같은 경로로 동작해야 한다.
+    let res = app
+        .post_form(
+            &admin.client,
+            &format!("/admin/chat/reports/{rid}/resolve"),
+            &format!("/admin/chat/reports/{rid}"),
+            &[("verdict", "spam")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM chat_reports WHERE id = $1")
+        .bind(rid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "actioned");
+}

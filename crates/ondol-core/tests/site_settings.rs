@@ -71,6 +71,109 @@ async fn announce_bar_shows_and_hides() {
     assert!(!app.get_text("/").await.contains("announce-bar"), "공지 비우면 숨김");
 }
 
+/// 채팅 공개 채널 생성 레벨(§16-2, D-201 잔여) — 설정 폼에 드롭다운이 렌더되고, 저장이
+/// 실제로 `site_settings`까지 이어지는가.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_channel_min_level_setting_round_trips() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let _g = GATE.lock().await;
+    let admin = app.register_admin().await;
+
+    let page = app.cget_text(&admin.client, "/admin/settings").await;
+    assert!(page.contains("name=\"chat_channel_min_level\""), "설정 폼에 드롭다운이 있어야 한다");
+
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/settings",
+            "/admin/settings",
+            &[
+                ("theme", "default"),
+                ("site_name", "Ondol"),
+                ("write_interval_sec", "0"),
+                ("chat_channel_min_level", "8"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let saved: String = ondol_core::sqlx::query_scalar(
+        "SELECT value FROM site_settings WHERE key = 'chat_channel_min_level'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, "8");
+
+    app.set_setting("chat_channel_min_level", "1").await; // 복구(기본값 = 문턱 없음)
+}
+
+/// 채팅 보존 정책(§11-6, D-205) — 폼이 렌더되고 저장이 실제로 이어지는가.
+/// 모르는 방식 문자열은 도메인이 anonymize 로 눌러 담아야 한다(하드 삭제가 오타로 켜지면 안 된다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_retention_setting_round_trips_and_unknown_mode_falls_back() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let _g = GATE.lock().await;
+    let admin = app.register_admin().await;
+
+    let page = app.cget_text(&admin.client, "/admin/settings").await;
+    assert!(page.contains("name=\"chat_retention_days\""), "보존 일수 입력란이 있어야 한다");
+    assert!(page.contains("name=\"chat_retention_mode\""), "보존 방식 드롭다운이 있어야 한다");
+
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/settings",
+            "/admin/settings",
+            &[
+                ("theme", "default"),
+                ("site_name", "Ondol"),
+                ("write_interval_sec", "0"),
+                ("chat_retention_days", "90"),
+                ("chat_retention_mode", "hard"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let days: String =
+        ondol_core::sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'chat_retention_days'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(days, "90");
+    let mode: String =
+        ondol_core::sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'chat_retention_mode'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(mode, "hard");
+
+    // 폼이 임의 문자열(오타·조작)을 보내도 저장 값은 hard 아니면 anonymize 뿐이어야 한다.
+    app.post_form(
+        &admin.client,
+        "/admin/settings",
+        "/admin/settings",
+        &[
+            ("theme", "default"),
+            ("site_name", "Ondol"),
+            ("write_interval_sec", "0"),
+            ("chat_retention_days", "90"),
+            ("chat_retention_mode", "Hard"), // 대소문자 오타
+        ],
+    )
+    .await;
+    let mode: String =
+        ondol_core::sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'chat_retention_mode'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(mode, "anonymize", "모르는 값은 덜 파괴적인 쪽으로 떨어져야 한다");
+
+    app.set_setting("chat_retention_days", "0").await; // 복구(기본값 = 무제한)
+    app.set_setting("chat_retention_mode", "anonymize").await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn banned_word_blocks_post() {
     let Some(app) = TestApp::spawn().await else { return };

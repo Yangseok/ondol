@@ -1,0 +1,45 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.chat_reports_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.chat_reports_title", lang=lang) }}</h1>
+<div id="admin-list">
+<table class="list-table">
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>{{ t(key="adm.reason", lang=lang) }}</th>
+      <th>{{ t(key="adm.reporter", lang=lang) }}</th>
+      <th>{{ t(key="adm.chat_report_reported", lang=lang) }}</th>
+      <th>{{ t(key="adm.chat_report_conversation", lang=lang) }}</th>
+      <th>{{ t(key="profile.datetime", lang=lang) }}</th>
+      <th>{{ t(key="shop.status", lang=lang) }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if reports | length == 0 %}
+    <tr><td colspan="8" class="empty">{{ t(key="adm.no_chat_reports", lang=lang) }}</td></tr>
+    {% endif %}
+    {% for r in reports %}
+    <tr {% if r.status != "open" %}style="opacity:.55"{% endif %}>
+      <td>{{ r.id }}</td>
+      <td>{{ r.reason }}</td>
+      <td>{{ r.reporter | default(value=t(key="adm.chat_report_system", lang=lang)) }}</td>
+      <td>{{ r.reported | default(value="—") }}</td>
+      <td>{{ r.conversation_title | default(value="—") }}</td>
+      <td class="date">{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
+      <td>
+        {% if r.status == "open" %}<span class="badge">{{ t(key="adm.pending_badge", lang=lang) }}</span>
+        {% elif r.status == "actioned" %}{{ t(key="adm.resolution_spam", lang=lang) }}
+        {% else %}{{ t(key="adm.resolution_dismissed", lang=lang) }}{% endif %}
+      </td>
+      <td class="actions"><a href="/admin/chat/reports/{{ r.id }}" class="btn btn-sm">{{ t(key="adm.detail", lang=lang) }}</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% set base_url = "/admin/chat/reports?page=" %}
+{% include "partials/pager_admin.html" %}
+</div>
+<p class="desc">{{ t(key="adm.chat_reports_note", lang=lang) }}</p>
+{% endblock content %}

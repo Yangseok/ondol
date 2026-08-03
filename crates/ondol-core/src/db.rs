@@ -48,6 +48,9 @@ fn required_feature(version: &str) -> Option<&'static str> {
         ("0036_chat_reports", "chat"),
         ("0037_chat_messages_phase2", "chat"),
         ("0038_chat_participant_settings", "chat"),
+        // D-201 때 누락됐던 항목 — 없으면 chat 기능이 꺼져도 이 마이그레이션이 항상 실행된다.
+        ("0039_chat_invites_channels", "chat"),
+        ("0040_chat_reports_system_flag", "chat"),
     ];
     MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
 }
@@ -407,6 +410,12 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         ("wiki_create_level", "5"),
         ("wiki_edit_level", "2"),
         ("wiki_require_approval", "0"),
+        // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여): 기본 1 = 문턱 없음(지금까지의 동작 유지)
+        ("chat_channel_min_level", "1"),
+        // 채팅 메시지 보존 정책 (§11-6, D-205): 기본 0 = 무제한(뼈대는 아무것도 지우지 않는다).
+        // 켜졌을 때 기본 방식은 anonymize(본문만 비움) — hard(행 삭제)보다 덜 파괴적이다.
+        ("chat_retention_days", "0"),
+        ("chat_retention_mode", "anonymize"),
         // GEO (D-110): AI 크롤러 차단 정책은 기본 공집합(전부 허용 — 뼈대 중립 D-026),
         // 강제 차단(WAF 연동) 비활성, llms.txt 제공 활성, 소개/추가 마크다운은 빈값
         ("geo_bot_blocked", "[]"),

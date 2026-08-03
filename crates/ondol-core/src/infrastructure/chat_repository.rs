@@ -410,6 +410,22 @@ impl ChatRepository for SqlxChatRepository {
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
+    async fn channel_creation_gate(&self, user_id: i64) -> Result<(i64, i64)> {
+        let actor_level: Option<(i64,)> = sqlx::query_as("SELECT level FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        // 회원이 아니면(있을 수 없는 호출이지만) 가장 낮은 레벨로 — 열어 주는 쪽 아니다.
+        let actor_level = actor_level.map(|(l,)| l).unwrap_or(0);
+        let min_level: Option<(String,)> =
+            sqlx::query_as("SELECT value FROM site_settings WHERE key = 'chat_channel_min_level'")
+                .fetch_optional(&self.pool)
+                .await?;
+        // 설정이 없으면 문턱 없음(1) — 지금까지의 "누구나 채널을 만들 수 있다"와 같은 동작.
+        let min_level = min_level.and_then(|(v,)| v.parse::<i64>().ok()).unwrap_or(1);
+        Ok((actor_level, min_level))
+    }
+
     async fn slug_taken(&self, slug: &str) -> Result<bool> {
         let row: Option<(i64,)> =
             sqlx::query_as("SELECT id FROM chat_conversations WHERE slug = $1")

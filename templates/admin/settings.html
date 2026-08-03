@@ -41,6 +41,23 @@
     {{ t(key="adm.wiki_approval_label", lang=lang) }}
   </label>
 
+  <h2>{{ t(key="adm.chat_perms", lang=lang) }}</h2>
+  <label>{{ t(key="adm.chat_channel_create_perm", lang=lang) }}
+    <select name="chat_channel_min_level">
+      {% for t in tiers %}<option value="{{ t.0 }}" {% if t.0 == op_chat_channel_min_level %}selected{% endif %}>{{ t.1 }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>{{ t(key="adm.chat_retention_days", lang=lang) }}
+    <input type="number" name="chat_retention_days" min="0" value="{{ op_chat_retention_days }}">
+    <span class="desc" style="font-size:12px">{{ t(key="adm.chat_retention_days_hint", lang=lang) }}</span>
+  </label>
+  <label>{{ t(key="adm.chat_retention_mode", lang=lang) }}
+    <select name="chat_retention_mode">
+      <option value="anonymize" {% if op_chat_retention_mode == "anonymize" %}selected{% endif %}>{{ t(key="adm.chat_retention_anonymize", lang=lang) }}</option>
+      <option value="hard" {% if op_chat_retention_mode == "hard" %}selected{% endif %}>{{ t(key="adm.chat_retention_hard", lang=lang) }}</option>
+    </select>
+  </label>
+
   <h2>{{ t(key="adm.auto_promo", lang=lang) }}</h2>
   <p class="desc">{{ t(key="adm.promo_managed_at", lang=lang) | replace(from="{link}", to='<a href="/admin/promotions">' ~ t(key="adm.promotions", lang=lang) ~ '</a>') | safe }}</p>
   <label class="checkbox">

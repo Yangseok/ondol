@@ -106,6 +106,8 @@ pub enum ChatError {
     BlockedFromConversation,
     /// 스스로 들어갈 수 없는 대화다(비공개 그룹·1:1).
     NotJoinable,
+    /// 공개 채널 생성에 필요한 회원 레벨에 못 미친다 (§16-2, ROADMAP D-201 잔여).
+    ChannelLevelTooLow,
 }
 
 /// 메시지 본문 — 트림 후 비어있지 않고 상한 이하.
@@ -217,6 +219,16 @@ pub fn normalize_visibility(
         }
         Visibility::Private => Ok((visibility, None)),
     }
+}
+
+/// 공개 채널 생성은 회원 레벨 문턱을 넘어야 한다 (§16-2, ROADMAP D-201 잔여) — 채널만
+/// 스스로 디렉터리에 열려 스팸 노출 표면이 생긴다. 그룹·1:1 은 초대로만 사람이 들어오니
+/// 문턱이 없다(문턱을 걸면 서로 아는 두 사람의 대화까지 막힌다).
+pub fn ensure_channel_level(kind: Kind, actor_level: i64, min_level: i64) -> Result<(), ChatError> {
+    if kind == Kind::Channel && actor_level < min_level {
+        return Err(ChatError::ChannelLevelTooLow);
+    }
+    Ok(())
 }
 
 
@@ -958,6 +970,50 @@ pub fn can_manage_invites(kind: Kind, my_role: Role) -> bool {
     }
 }
 
+// ───────────────────────────── 보존 (§11-6, D-136 연결) ─────────────────────────────
+
+/// 보존 기간이 지난 메시지를 어떻게 지우는가. `hard`는 행을 없애고, `anonymize`는 본문만
+/// 비우고 시각·발신자는 남긴다 — 앱 `types.ts::RetentionMode`와 같은 값.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetentionMode {
+    Hard,
+    Anonymize,
+}
+
+impl RetentionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RetentionMode::Hard => "hard",
+            RetentionMode::Anonymize => "anonymize",
+        }
+    }
+    /// 모르는 값은 **덜 파괴적인 쪽**으로 — 오타 때문에 복구 불가능한 하드 삭제가 도는 쪽이
+    /// 훨씬 위험하다(그룹·1:1 권한 파싱이 "가장 약한 쪽"으로 떨어지는 것과 같은 이유).
+    pub fn parse(raw: &str) -> Self {
+        if raw == "hard" {
+            RetentionMode::Hard
+        } else {
+            RetentionMode::Anonymize
+        }
+    }
+}
+
+/// 실제로 적용되는 보존 일수. `0`은 무제한(뼈대 기본은 아무것도 지우지 않는다, D-026).
+///
+/// **대화별 설정은 전역보다 짧게만 유효하다** — 운영자가 정한 상한을 방장이 개별적으로
+/// 뚫으면 정책이 정책이 아니게 된다. 그래서 둘 다 켜져 있으면 작은 쪽을 쓴다.
+/// 앱 `rules.ts::effectiveRetentionDays`와 같은 계산 — 화면은 그 함수로, 워커는 이 함수로
+/// 계산해야 두 곳의 답이 갈리지 않는다.
+pub fn effective_retention_days(global_days: i64, conversation_days: Option<i64>) -> i64 {
+    let global = (global_days > 0).then_some(global_days);
+    let per = conversation_days.filter(|d| *d > 0);
+    match (global, per) {
+        (None, per) => per.unwrap_or(0),
+        (Some(g), None) => g,
+        (Some(g), Some(p)) => g.min(p),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1634,6 +1690,61 @@ mod tests {
         assert_eq!(Visibility::parse("public"), Visibility::Public);
         assert_eq!(Visibility::parse("Public"), Visibility::Private);
         assert_eq!(Visibility::parse(""), Visibility::Private);
+    }
+
+    #[test]
+    fn channel_creation_needs_the_configured_level() {
+        assert_eq!(
+            ensure_channel_level(Kind::Channel, 2, 5).unwrap_err(),
+            ChatError::ChannelLevelTooLow
+        );
+        // 문턱과 정확히 같은 레벨은 통과 — "이상"이다.
+        assert_eq!(ensure_channel_level(Kind::Channel, 5, 5), Ok(()));
+        assert_eq!(ensure_channel_level(Kind::Channel, 8, 5), Ok(()));
+    }
+
+    /// 그룹·1:1 은 초대로만 사람이 들어오므로 디렉터리 노출이 없다 — 문턱을 적용하지 않는다.
+    #[test]
+    fn only_channels_are_gated_by_level() {
+        for kind in [Kind::Direct, Kind::Group] {
+            assert_eq!(ensure_channel_level(kind, 1, 10), Ok(()), "{kind:?}");
+        }
+    }
+
+    /// 모르는 값은 덜 파괴적인 anonymize 로 — 오타가 하드 삭제를 켜는 쪽이 훨씬 위험하다.
+    #[test]
+    fn unknown_retention_mode_falls_back_to_anonymize() {
+        assert_eq!(RetentionMode::parse("hard"), RetentionMode::Hard);
+        assert_eq!(RetentionMode::parse("anonymize"), RetentionMode::Anonymize);
+        assert_eq!(RetentionMode::parse("Hard"), RetentionMode::Anonymize);
+        assert_eq!(RetentionMode::parse(""), RetentionMode::Anonymize);
+    }
+
+    #[test]
+    fn zero_on_both_axes_means_unlimited() {
+        assert_eq!(effective_retention_days(0, None), 0);
+        assert_eq!(effective_retention_days(0, Some(0)), 0);
+    }
+
+    #[test]
+    fn only_the_global_axis_set_uses_it_directly() {
+        assert_eq!(effective_retention_days(90, None), 90);
+        assert_eq!(effective_retention_days(90, Some(0)), 90);
+    }
+
+    /// 전역이 무제한이어도 대화별 설정은 독립적으로 적용된다 — 아직 앱에 설정 UI는 없지만
+    /// 워커·도메인 규칙은 미리 맞아야 한다.
+    #[test]
+    fn only_the_conversation_axis_set_uses_it_even_without_a_global_cap() {
+        assert_eq!(effective_retention_days(0, Some(30)), 30);
+    }
+
+    /// 대화별 설정은 전역보다 **짧게만** 유효하다 — 더 길게 설정해도 전역이 상한이다.
+    #[test]
+    fn the_shorter_of_the_two_wins() {
+        assert_eq!(effective_retention_days(90, Some(30)), 30);
+        assert_eq!(effective_retention_days(30, Some(90)), 30, "대화가 전역보다 길면 전역이 상한");
+        assert_eq!(effective_retention_days(30, Some(30)), 30);
     }
 
     /// 누구나 들어오는 곳에서 가입 전 대화가 전부 열리면 참여가 곧 열람권이 된다.

@@ -6,6 +6,8 @@
 //!
 //! 재수출로 라우터(`admin/mod.rs`)의 기존 경로는 그대로 동작한다.
 
+#[cfg(feature = "chat")]
+pub mod chat_reports;
 pub mod faq;
 pub mod inquiry;
 pub mod moderation;
@@ -15,6 +17,8 @@ pub mod posts_bulk;
 pub mod promo;
 pub mod reports;
 
+#[cfg(feature = "chat")]
+pub use chat_reports::*;
 pub use faq::*;
 pub use inquiry::*;
 pub use moderation::*;

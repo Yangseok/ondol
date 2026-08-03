@@ -270,3 +270,14 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/shop/orders/{id}/status", post(shop_order_status));
     r
 }
+
+/// 채팅 신고 큐 (§16-2) — `feature = "chat"`에서만 존재.
+/// `core_router()`가 `routes()`의 결과에 이 `Router`를 merge한다.
+#[cfg(feature = "chat")]
+pub fn chat_routes() -> axum::Router<crate::AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/admin/chat/reports", get(chat_reports_list))
+        .route("/admin/chat/reports/{id}", get(chat_report_detail))
+        .route("/admin/chat/reports/{id}/resolve", post(chat_report_resolve))
+}

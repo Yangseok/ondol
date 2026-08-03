@@ -25,6 +25,8 @@ pub enum AuditAction {
     PointAdjust,
     /// 그룹의 관리 권한 변경
     RoleCapsChange,
+    /// 채팅 신고 처리 — 스냅샷 열람 대상이라 누가 언제 봤는지가 남아야 한다 (§16-2).
+    ChatReportResolve,
 }
 
 impl AuditAction {
@@ -36,6 +38,7 @@ impl AuditAction {
             AuditAction::MemberMerge => "member_merge",
             AuditAction::PointAdjust => "point_adjust",
             AuditAction::RoleCapsChange => "role_caps_change",
+            AuditAction::ChatReportResolve => "chat_report_resolve",
         }
     }
 }
@@ -95,6 +98,7 @@ mod tests {
         assert_eq!(AuditAction::MemberMerge.as_str(), "member_merge");
         assert_eq!(AuditAction::PointAdjust.as_str(), "point_adjust");
         assert_eq!(AuditAction::RoleCapsChange.as_str(), "role_caps_change");
+        assert_eq!(AuditAction::ChatReportResolve.as_str(), "chat_report_resolve");
     }
 
     #[test]
@@ -106,6 +110,7 @@ mod tests {
             AuditAction::MemberMerge,
             AuditAction::PointAdjust,
             AuditAction::RoleCapsChange,
+            AuditAction::ChatReportResolve,
         ]
         .map(|a| a.as_str());
         let mut sorted = keys.to_vec();
