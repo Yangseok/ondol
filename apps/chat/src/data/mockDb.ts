@@ -14,6 +14,7 @@ import type {
   Conversation,
   ConversationCard,
   ConversationSettingsPatch,
+  ConversationUpdatePatch,
   ChannelCard,
   Invite,
   InvitePreview,
@@ -650,12 +651,13 @@ export const mockRoom = {
     return m;
   },
 
-  /** 그룹 제목 변경 (2-3) — 방장만. 서버는 `PATCH /chat/conversations/{id}`. */
-  async updateConversation(id: number, title: string): Promise<void> {
+  /** 그룹 제목·아바타 변경 (2-3) — 방장만, 보낸 필드만. 서버는 `PATCH /chat/conversations/{id}`. */
+  async updateConversation(id: number, patch: ConversationUpdatePatch): Promise<void> {
     await delay(200);
     const c = conversations.find((x) => x.id === id);
     if (!c) throw new Error('not_found');
-    c.title = title.trim();
+    if (patch.title !== undefined) c.title = patch.title.trim();
+    if (patch.avatar !== undefined) c.avatar = patch.avatar;
   },
 
   /** 대화별 알림·고정·숨김 (2-6) — 보낸 필드만 바꾼다. */

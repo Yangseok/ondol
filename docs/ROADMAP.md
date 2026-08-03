@@ -248,7 +248,9 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 **M7 — 앱 화면(목업)**
 - [ ] 로그인 폼 (아이디/비밀번호 + 소셜 4종) — 지금의 버튼 하나를 대체.
       **Apple 버튼은 자리·흐름만**(네이티브 모듈이라 dev build 필요 → 실연동은 M9)
-- [ ] 설정 → 계정 삭제(탈퇴) — App Store 5.1.1(v) 필수, 현재 웹에만 있다
+- [x] ~~설정 → 계정 삭제(탈퇴) — App Store 5.1.1(v) 필수, 현재 웹에만 있다~~ →
+      **아래 D-190(4b)에서 이미 구현됨** — `app/settings/withdraw.tsx`(2026-07-30). 이 줄은
+      그때 지웠어야 할 중복 항목이었다(체크 누락) — 확인 계기: 2026-08-03 다음 작업 점검
 - [x] **친구 — 목록 · 요청함(승인제) · 친구 추가, 탭을 `친구/대화/설정`으로 재편 (D-185)**.
       요청함은 목록 위 한 줄 + 배지, 받은/보낸을 분리(할 수 있는 일이 다르다), 결과는 안내로.
       곁들여 **헤더·탭바 다크모드 결함** 수선 — nativewind 가 닿지 않는 표면이었다
@@ -267,8 +269,10 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       전역 정책은 `GET /chat/policy` 로 따로 받고, 두 축 합성은 `effectiveRetentionDays` 한 곳이 한다.
       아바타는 호출부 9곳 전부 연결 + `displayAvatar`(1:1 은 상대 사진) + 실패 시 첫 글자로 복귀.
       곁들여 `absoluteUrl` 이 `data:` URI 를 망가뜨리던 것을 수선
-- [ ] **그룹 아바타 변경 (§11-4 2-3)** — 표시는 됐고 **바꾸는 쪽**이 남았다.
-      `PATCH ... {title?, avatar?}` 의 뒤쪽 절반 — 업로드 UI 가 필요해 첨부(2-1) 경로를 재사용한다
+- [x] **그룹 아바타 변경 (§11-4 2-3, D-206)** — 표시는 됐고 바꾸는 쪽이 남아 있던 것을 마감.
+      `PATCH ... {title?, avatar?}` 의 뒤쪽 절반 — 첨부(2-1)와 같은 업로드 경로 재사용(고른 즉시
+      업로드→PATCH). **목업 전용**이다 — 실제 `chat_conversations` 테이블에는 avatar 컬럼이 없어
+      서버가 아직 이 값을 저장하지 못한다(M8/M9 잔여로 기록)
 - [x] **계약·규칙 기반 (D-183)** — `src/api/types.ts` Phase 2 DTO 전량 선행 확정(서버가 아직 없으므로
       이 파일이 계약이다, M8 이 여기 맞춘다) + `src/data/rules.ts`(서버 규칙 미러, `@server` 주석으로 대조)
       + vitest 39건 + CI `npm test` 게이트. 타입만으로는 **판정** 어긋남을 못 잡는다
@@ -359,6 +363,10 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [ ] **오프라인 전송 큐 (§11-4 2-8)** — 앱이 실패 메시지를 보관·재시도. 멱등키
       `client_message_id` 는 계약에 있으나 **앱이 아직 채우지 않는다**(항상 null).
       목업에는 전송 실패가 없어 M7 에서 검증할 수 없었다
+- [ ] **그룹 아바타 서버 저장 (D-206 잔여)** — `chat_conversations.avatar` 컬럼 없음 +
+      `PATCH /chat/conversations/{id}` 가 `title` 만 받는다(핸들러는
+      `crates/ondol-core/src/handlers/api/public/chat.rs::rename_conversation`). 앱 쪽(목업)은
+      이미 두 필드를 다 다룬다 — 서버가 따라잡을 차례
 
 **M10 — 배포**
 - [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어

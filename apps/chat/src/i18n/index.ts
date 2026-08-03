@@ -132,6 +132,8 @@ const ko = {
   'info.rename': '이름 변경',
   'info.rename_placeholder': '대화 이름',
   'info.save': '저장',
+  'info.change_avatar': '대화 사진 변경',
+  'info.avatar_upload_failed': '사진을 바꾸지 못했습니다. 다시 시도해 주세요.',
 
   'moderation.actions': '이 메시지',
   'moderation.report': '신고',
@@ -360,6 +362,8 @@ const en: Catalog = {
   'info.rename': 'Rename',
   'info.rename_placeholder': 'Conversation name',
   'info.save': 'Save',
+  'info.change_avatar': 'Change conversation photo',
+  'info.avatar_upload_failed': "Couldn't change the photo. Please try again.",
 
   'moderation.actions': 'This message',
   'moderation.report': 'Report',
@@ -582,6 +586,8 @@ const ja: Catalog = {
   'info.rename': '名前を変更',
   'info.rename_placeholder': '会話の名前',
   'info.save': '保存',
+  'info.change_avatar': '会話写真を変更',
+  'info.avatar_upload_failed': '写真を変更できませんでした。もう一度お試しください。',
 
   'moderation.actions': 'このメッセージ',
   'moderation.report': '通報',

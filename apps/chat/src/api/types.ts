@@ -113,6 +113,15 @@ export interface Conversation {
   retention_days: number | null;
 }
 
+/**
+ * PATCH /chat/conversations/{id} — 보낸 필드만 바뀐다. 방장만(그룹·채널 대표 정보라
+ * `ConversationSettingsPatch`처럼 사람마다 다른 값이 아니다 — 그래서 별도 타입이다).
+ */
+export interface ConversationUpdatePatch {
+  title?: string;
+  avatar?: string;
+}
+
 /** PATCH /chat/conversations/{id}/settings — 보낸 필드만 바뀐다 */
 export interface ConversationSettingsPatch {
   muted_until?: string | null;

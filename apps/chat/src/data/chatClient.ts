@@ -14,6 +14,7 @@ import type {
   Attachment,
   ChatPolicy,
   ConversationSettingsPatch,
+  ConversationUpdatePatch,
   ConversationCard,
   ConversationDetail,
   CreatedConversation,
@@ -57,8 +58,9 @@ export interface ChatClient {
   sendWithAttachments(id: number, content: string, attachments: Attachment[]): Promise<Message>;
   /** 소프트 삭제 — 본인 또는 방장 (2-2) */
   deleteMessage(messageId: number): Promise<Message>;
-  /** 제목 변경 — 방장만 (2-3) */
-  updateConversation(id: number, title: string): Promise<void>;
+  /** 제목·아바타 변경 — 방장만, 보낸 필드만 바뀐다 (2-3). 아바타는 첨부(2-1) 업로드를 먼저
+   *  거쳐 얻은 URL 을 넣는다 — 이 메서드 자체는 파일을 받지 않는다. */
+  updateConversation(id: number, patch: ConversationUpdatePatch): Promise<void>;
   /** 메시지 검색 — 내가 참여한 대화만 (2-7) */
   searchMessages(q: string, conversationId: number | null): Promise<MessageSearchHit[]>;
   /** 대화별 알림·고정·숨김 (2-6) — 보낸 필드만 바뀐다 */
@@ -82,7 +84,7 @@ const mockClient: ChatClient = {
   sendWithAttachments: (id, content, attachments) =>
     mockRoom.sendWithAttachments(id, ME.id, content, attachments),
   deleteMessage: (messageId) => mockRoom.deleteMessage(messageId, ME.id),
-  updateConversation: (id, title) => mockRoom.updateConversation(id, title),
+  updateConversation: (id, patch) => mockRoom.updateConversation(id, patch),
   searchMessages: (q, conversationId) => mockRoom.searchMessages(ME.id, q, conversationId),
   updateSettings: (id, patch) => mockRoom.updateSettings(id, patch),
 };

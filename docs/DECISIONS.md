@@ -4838,6 +4838,35 @@ D-136(게시판 스팸 판정)을 채팅 메시지 전송에 연결했다. 게�
   `file_delete_jobs`가 여러 워커가 공유하는 전역 큐라, Stop 훅의 `cargo test`와 겹치면
   서로의 잡을 가로챌 수 있다(D-180).
 
+## D-206: 그룹 아바타 변경 — 목업이 서버보다 먼저 완결된다 (2026-08-03)
+
+`apps/chat` M7 잔여 두 항목 중 "설정 → 계정 삭제"는 이미 D-190(2026-07-30)에서 끝나 있었다
+(로드맵 체크 누락) — 실제로 남은 것은 그룹 아바타 변경뿐이었다. 표시(`displayAvatar`, D-193)는
+이미 있었고, 바꾸는 쪽만 없었다.
+
+- **첨부(2-1) 업로드 경로를 그대로 재사용한다.** `useUpdateConversationAvatar`가
+  `chatClient.uploadAttachment()`로 먼저 올리고 받은 URL을 `updateConversation(id, {avatar})`로
+  보낸다 — `useSendWithAttachments`와 같은 "업로드 → 사용, 두 단계를 한 뮤테이션으로" 구조다.
+  새 업로드 경로를 만들지 않았다.
+- **`updateConversation`의 시그니처를 `title: string`에서 `patch: ConversationUpdatePatch
+  ({title?, avatar?})`로 바꿨다** — 로드맵이 처음부터 "PATCH ... {title?, avatar?}의 뒤쪽 절반"
+  이라고 불러 온 모양 그대로다. 낙관적 캐시 갱신도 "보낸 필드만 고친다"로 맞췄다 — 패치 객체를
+  그대로 스프레드하면 보내지 않은 필드까지 `undefined`로 덮어쓸 수 있어, 존재하는 키만 골라
+  반영한다.
+- **조사 중 발견**: 실제 백엔드에는 `chat_conversations.avatar` 컬럼 자체가 없고
+  (`crates/ondol-core/migrations/*.sql` 전체에 0건), `PATCH /chat/conversations/{id}`
+  (`rename_conversation`, D-200)도 `title`만 받는다. 즉 그룹·채널 아바타는 **처음부터 목업
+  전용 개념**이었다(1:1의 `displayAvatar`가 쓰는 `users.avatar`는 실재하지만, 그룹 고유
+  아바타는 서버에 저장할 곳이 없다). D-183("계약이 서버보다 먼저 확정된다")가 전제하는
+  정상적인 순서이지 사고가 아니다 — 로드맵에 M9 잔여로 남겼다.
+- 아바타 변경은 방장만(`canManage`, 제목 변경과 같은 조건) — 1:1은 상대 사진을 그대로 쓰므로
+  바꿀 대상이 없다.
+- **웹 프리뷰(`expo start --web`)로 시각 확인을 시도했으나 이 세션에서 만든 변경과 무관하게
+  베이스 코드에서도 같은 크래시가 재현됐다**(`Cannot manually set color scheme, as dark mode
+  is type 'media'` — nativewind 설정 문제로 보인다, `git stash`로 격리 확인). 이 앱의 web
+  타깃 자체가 이 저장소에서 한 번도 검증된 적이 없다는 뜻이라 별도로 다룰 사안이다 — 이번
+  슬라이스 범위 밖이라 손대지 않고 `tsc --noEmit` + `vitest`(55건)로 검증을 대신했다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
@@ -4849,3 +4878,8 @@ D-136(게시판 스팸 판정)을 채팅 메시지 전송에 연결했다. 게�
 - ~~관리자 초기 비밀번호(admin123) 정책~~ → **D-027에서 해소** (미설정 시 랜덤 생성 + 기본값 경고)
 - ~~에디터 이미지 base64 본문 저장~~ → **D-027 업로드 API + D-028 고아 정리 + D-076 에디터 훅으로 전환 완료**
 - 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: 백업/복원(운영 절차 권장), PG(카드) 연동(가맹점 키 선행 — **선행 설계는 D-092/[PAYMENTS.md](PAYMENTS.md) 완료**)
+- `apps/chat`의 `expo start --web` 이 기동 직후 크래시한다(`Cannot manually set color scheme,
+  as dark mode is type 'media'`) — D-206 조사 중 발견, 베이스 코드부터 이미 그랬다(내 변경과
+  무관). nativewind `darkMode` 설정(`class` vs `media`)과 어딘가의 `setColorScheme` 호출이
+  어긋난 것으로 보인다. 네이티브(iOS/Android 시뮬레이터)는 확인하지 못했다 — 거기서도
+  재현되는지가 다음 사람이 먼저 볼 것

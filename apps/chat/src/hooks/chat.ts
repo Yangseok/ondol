@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { chatClient } from '../data/chatClient';
 import { useInvalidate } from './invalidate';
-import type { ConversationCard, ConversationSettingsPatch, Message } from '../api/types';
+import type { ConversationCard, ConversationSettingsPatch, ConversationUpdatePatch, Message } from '../api/types';
 
 export const keys = {
   policy: ['chatPolicy'] as const,
@@ -237,12 +237,42 @@ export function useUpdateConversation(id: number) {
   const qc = useQueryClient();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (title: string) => chatClient.updateConversation(id, title),
-    onSuccess: (_result, title) => {
+    mutationFn: (patch: ConversationUpdatePatch) => chatClient.updateConversation(id, patch),
+    onSuccess: (_result, patch) => {
       // 결과를 **이미 아는** 변경이라 캐시를 먼저 고쳐 놓는다 — 재조회가 늦거나 실패해도
-      // 화면에는 바뀐 이름이 보인다. 재조회는 그 위에 서버의 최종값을 덮는다.
+      // 화면에는 바뀐 값이 보인다. 재조회는 그 위에 서버의 최종값을 덮는다.
+      // 보낸 필드만 고친다 — patch 에 없는 키까지 덮어쓰면 안 보낸 값이 지워진다.
       qc.setQueryData<ConversationCard[]>(keys.conversations, (prev) =>
-        (prev ?? []).map((c) => (c.id === id ? { ...c, title: title.trim() } : c)),
+        (prev ?? []).map((c) => {
+          if (c.id !== id) return c;
+          const next = { ...c };
+          if (patch.title !== undefined) next.title = patch.title.trim();
+          if (patch.avatar !== undefined) next.avatar = patch.avatar;
+          return next;
+        }),
+      );
+      invalidate(keys.conversation(id), keys.conversations);
+    },
+  });
+}
+
+/**
+ * 그룹 아바타 변경 (§11-4 2-3 뒤쪽 절반) — 첨부(2-1)와 같은 업로드 경로를 재사용한다.
+ * 업로드 → PATCH 두 단계를 한 뮤테이션으로 묶는다 — `useSendWithAttachments` 와 같은 이유로,
+ * 업로드가 끝나야 무엇을 바꿨는지 알 수 있다.
+ */
+export function useUpdateConversationAvatar(id: number) {
+  const qc = useQueryClient();
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: async (file: { uri: string; mime: string; size: number }) => {
+      const uploaded = await chatClient.uploadAttachment(file.uri, file.mime, file.size);
+      await chatClient.updateConversation(id, { avatar: uploaded.path });
+      return uploaded.path;
+    },
+    onSuccess: (avatar) => {
+      qc.setQueryData<ConversationCard[]>(keys.conversations, (prev) =>
+        (prev ?? []).map((c) => (c.id === id ? { ...c, avatar } : c)),
       );
       invalidate(keys.conversation(id), keys.conversations);
     },

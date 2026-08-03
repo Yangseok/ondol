@@ -9,17 +9,20 @@ import { useState } from 'react';
 import { FlatList, Pressable, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Avatar, Body, Button, ConfirmSheet, Divider, Field, Muted, Screen, Title } from '../../../src/ui';
+import { Avatar, Body, Button, ConfirmSheet, Divider, ErrorBanner, Field, Muted, Screen, Title } from '../../../src/ui';
 import {
+  displayAvatar,
   displayTitle,
   useChatPolicy,
   useConversation,
   useInvite,
   useRemoveParticipant,
   useUpdateConversation,
+  useUpdateConversationAvatar,
   useUserSearch,
 } from '../../../src/hooks/chat';
 import {
@@ -46,6 +49,8 @@ export default function ConversationInfoScreen() {
   const [q, setQ] = useState('');
   const { data: candidates } = useUserSearch(q);
   const rename = useUpdateConversation(conversationId);
+  const changeAvatar = useUpdateConversationAvatar(conversationId);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   // 초대 링크 (§11-5) — 방장만 만들고 폐기한다.
   const { data: invites } = useInvites(conversationId);
   const createInvite = useCreateInvite(conversationId);
@@ -70,6 +75,22 @@ export default function ConversationInfoScreen() {
     router.replace('/(tabs)');
   }
 
+  /**
+   * 그룹 아바타 변경 (2-3 뒤쪽 절반) — 첨부(2-1)와 같은 방식으로 **고른 즉시** 올린다.
+   * 미리보기 단계를 두지 않는 이유도 같다: 사진은 고르는 순간 의도가 끝나고, 잘못 골랐으면
+   * 다시 누르면 된다(되돌릴 수단이 있으니 단계를 늘리지 않는다).
+   */
+  async function pickAvatar() {
+    const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (picked.canceled || !picked.assets.length) return;
+    const a = picked.assets[0];
+    setAvatarError(null);
+    changeAvatar.mutate(
+      { uri: a.uri, mime: a.mimeType ?? 'image/jpeg', size: a.fileSize ?? 0 },
+      { onError: () => setAvatarError(t('info.avatar_upload_failed')) },
+    );
+  }
+
   return (
     <Screen>
       <Stack.Screen options={{ title: t('room.info') }} />
@@ -81,6 +102,26 @@ export default function ConversationInfoScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom }}
         ListHeaderComponent={
           <View className="gap-2 px-4 py-4">
+            {/* 아바타 변경도 방장만 (2-3 뒤쪽 절반). 1:1 은 상대 사진을 그대로 쓰므로
+                바꿀 것이 없다(`displayAvatar` 가 이미 그 예외를 안다, D-193). */}
+            <View className="items-center py-2">
+              <Pressable
+                accessibilityRole={canManage ? 'button' : undefined}
+                accessibilityLabel={t('info.change_avatar')}
+                disabled={!canManage || changeAvatar.isPending}
+                onPress={canManage ? pickAvatar : undefined}
+                className="relative"
+              >
+                <Avatar name={title} uri={detail ? displayAvatar(detail, me) : ''} size={72} />
+                {canManage ? (
+                  <View className="absolute -bottom-1 -right-1 rounded-full border-2 border-white bg-brand p-1.5 dark:border-neutral-900">
+                    <Ionicons name="camera" size={14} color="#fff" />
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+            <ErrorBanner message={avatarError} />
+
             {/* 제목 변경은 방장만 (2-3). 1:1 은 제목 자체가 없다(상대 이름으로 그린다).
                 **제목 자체를 누를 수 있게** 한다 — 바꾸고 싶은 것을 누르는 것이 가장 짧은 길이다.
                 옆의 연필은 "여기 누를 수 있다"를 보이게 하는 표식이고, 아래 "이름 변경"은
@@ -117,7 +158,7 @@ export default function ConversationInfoScreen() {
                     disabled={rename.isPending}
                     className="px-3 py-2"
                     onPress={() =>
-                      rename.mutate(newTitle, { onSuccess: () => setNewTitle(null) })
+                      rename.mutate({ title: newTitle }, { onSuccess: () => setNewTitle(null) })
                     }
                   />
                 </View>
