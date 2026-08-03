@@ -263,6 +263,9 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   → `infrastructure/chat_repository.rs`(sqlx 어댑터) → `handlers/api/public/chat.rs`(REST + WS)
 - API: `/api/v1/chat/*` + `/api/v1/users/search`. 스코프 `message:read` / `message:write`,
   **사용자 위임 토큰 전용**(앱 토큰은 403 — 대화의 주체가 될 수 없다)
+  - ⚠ 현재 `message:read` 는 회원 개발자 콘솔에서 **즉시 승인**된다(`developer.rs::READ_SCOPES`).
+    동의하지 않은 제3자의 대화가 나가는 경로라 **관리자 전용으로 옮기기로 결정**됐다 —
+    D-207(미구현). 구현되면 이 줄을 갱신한다
 - 실시간: `/api/v1/chat/ws`는 **읽기 전용**(쓰기 경로를 REST 하나로 유지). 팬아웃은 `realtime.rs`
 
 ### 친구·차단 (D-197) — **포트가 따로다**
