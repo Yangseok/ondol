@@ -234,6 +234,119 @@ async fn a_non_participant_gets_404_when_renaming() {
     assert_eq!(res.status(), 404);
 }
 
+// ───────────────────────── 아바타 변경 (2-3 뒤쪽 절반, D-210) ─────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_owner_can_set_the_avatar_and_a_member_cannot() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "방").await;
+    let path = format!("/uploads/chat/{}.jpg", uniq());
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.peer_token)
+        .json(&json!({ "avatar": path }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 403, "멤버는 바꿀 수 없다");
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "avatar": path }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["data"]["avatar"], path);
+
+    let (avatar,): (String,) =
+        ondol_core::sqlx::query_as("SELECT avatar FROM chat_conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(avatar, path);
+}
+
+/// 아바타만 보내면 제목은 그대로여야 한다 — 방금 고친 것이 "보낸 필드만" 규약이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn setting_only_the_avatar_leaves_the_title_alone() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "원래 이름").await;
+    let path = format!("/uploads/chat/{}.jpg", uniq());
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "avatar": path }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let (title, avatar): (String, String) =
+        ondol_core::sqlx::query_as("SELECT title, avatar FROM chat_conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(title, "원래 이름", "제목은 보내지 않았으니 그대로여야 한다");
+    assert_eq!(avatar, path);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_direct_conversation_has_no_avatar_to_set() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "direct", "").await;
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "avatar": "/uploads/chat/x.jpg" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["error"]["code"], "direct_fixed_participants");
+}
+
+/// 목록·상세 응답에도 avatar 가 실려야 한다 — 앱 계약(`Conversation.avatar`)의 일부다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn avatar_appears_in_the_conversation_list_and_detail() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "방").await;
+    let path = format!("/uploads/chat/{}.jpg", uniq());
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "avatar": path }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let rows = list(&app, &c.token).await;
+    let row = rows.iter().find(|r| r["id"].as_i64() == Some(id)).unwrap();
+    assert_eq!(row["avatar"], path, "목록: {row}");
+
+    let res = new_client()
+        .get(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .send()
+        .await
+        .unwrap();
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["data"]["avatar"], path, "상세: {body}");
+}
+
 // ───────────────────────── 설정 (2-6) ─────────────────────────
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

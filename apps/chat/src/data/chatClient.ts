@@ -91,10 +91,9 @@ const mockClient: ChatClient = {
 };
 
 /**
- * 서버가 아직 안 주는 두 필드의 기본값(D-209) — 둘 다 스키마 자체가 없다(잔여 항목):
- * `avatar`(D-206 잔여, `chat_conversations.avatar` 컬럼 없음), `retention_days`
- * (D-205 잔여, 대화별 축 미연결이라 전역 정책만 있다). 빠진 값을 계약대로 채워 둔다 —
- * 화면은 이미 이 필드들을 "값이 있을 수도, null/빈 문자열일 수도" 있는 것으로 다룬다.
+ * `retention_days` 의 기본값(D-209) — 스키마 자체가 없다(D-205 잔여, 대화별 축 미연결이라
+ * 전역 정책만 있다). `avatar` 는 D-210 부터 서버가 실어 보내므로 더 이상 여기서 채울 필요가
+ * 없지만, 함수 이름은 그대로 둔다 — 다음에 또 이런 잔여 필드가 생기면 채울 자리다.
  */
 function normalizeConversation<T extends Partial<Conversation>>(raw: T): T & Conversation {
   return {
@@ -193,13 +192,13 @@ const realClient: ChatClient = {
     return (await apiFetch<Envelope<Message>>(`/chat/messages/${messageId}`, { method: 'DELETE' })).data;
   },
   async updateConversation(id, patch) {
-    if (patch.avatar !== undefined) {
-      // D-206 잔여 — `chat_conversations` 에 avatar 컬럼이 없어 서버가 저장하지 못한다.
-      // 조용히 성공한 척하면 사용자는 바뀐 줄 알고 화면을 나간다 — 차라리 실패로 알린다.
-      throw new Error('Group avatar changes are not saved by the server yet (D-206 remaining work).');
-    }
-    if (patch.title === undefined) return; // 보낼 것이 없다.
-    await apiFetch(`/chat/conversations/${id}`, { method: 'PATCH', body: { title: patch.title } });
+    if (patch.title === undefined && patch.avatar === undefined) return; // 보낼 것이 없다.
+    // 보낸 필드만 담는다 — `patch`에 없는 키까지 body 에 넣으면 서버가 "보냈다"로 읽는다
+    // (PATCH /chat/conversations/{id} 는 D-210 부터 title/avatar 둘 다 부분 갱신이다).
+    const body: { title?: string; avatar?: string } = {};
+    if (patch.title !== undefined) body.title = patch.title;
+    if (patch.avatar !== undefined) body.avatar = patch.avatar;
+    await apiFetch(`/chat/conversations/${id}`, { method: 'PATCH', body });
   },
   async searchMessages(q, conversationId) {
     const qs = new URLSearchParams({ q });

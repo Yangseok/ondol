@@ -338,11 +338,14 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                     "parameters": [ p("id","path","integer",true,"Conversation ID") ], "responses": r_get
                 },
                 "patch": {
-                    "tags": ["Write/order"], "summary": "Rename the conversation",
-                    "description": "This was the API gap: a title could only be set at creation, so there was no way to change it afterwards. Group owners only — a 1:1 conversation has no title of its own (the peer's name is drawn instead), so renaming one answers `direct_fixed_participants`. The title goes through the **same normalisation as creation**, otherwise a title rejected when creating would be accepted when renaming.",
+                    "tags": ["Write/order"], "summary": "Rename the conversation or change its avatar",
+                    "description": "Only the fields you send are changed. Group/channel owners only — a 1:1 conversation has no title or avatar of its own (the peer's name/photo is drawn instead), so either field answers `direct_fixed_participants`. The title goes through the **same normalisation as creation**, otherwise a title rejected when creating would be accepted when renaming. `avatar` is a path obtained from the attachment upload endpoint (§2-1) — this endpoint does not accept file bytes directly.",
                     "security": [{ "oauth2": ["message:write"] }],
                     "parameters": [ p("id","path","integer",true,"Conversation ID") ],
-                    "requestBody": body(json!(["title"]), json!({ "title": {"type":"string","description":"1-100 characters"} })),
+                    "requestBody": body(json!([]), json!({
+                        "title": {"type":"string","description":"1-100 characters"},
+                        "avatar": {"type":"string","description":"Path from a prior attachment upload"}
+                    })),
                     "responses": r_get
                 }
             },

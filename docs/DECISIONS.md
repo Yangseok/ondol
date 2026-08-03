@@ -5112,6 +5112,53 @@ React Query 가 이미 갖고 있다(D-137 §2, 서버 상태는 한 곳만 갖�
 파싱하지 못해 무관한 판정 테스트가 깨졌다. `vitest.config.ts`에 두 모듈을 가벼운 스텁으로
 `resolve.alias`했다 — Metro(실제 앱 번들)는 이 설정을 보지 않으므로 프로덕션 코드는 그대로다.
 
+## D-210: 화면이 두 필드를 다뤄 온 지 얼마인데, 서버는 한 필드만 알았다 (2026-08-04)
+
+D-206 잔여, D-209 가 명시적으로 미룬 항목의 해소 — `chat_conversations`에 `avatar` 컬럼을
+추가하고, `PATCH /chat/conversations/{id}`가 title 뿐 아니라 avatar 도 부분 갱신하게 했다.
+앱은 D-206 때 이미 두 필드를 다 다루는 화면을 완성해 뒀었다(`useUpdateConversationAvatar`).
+
+### 하나로 묶은 이유
+
+제목·아바타를 **같은 방장 판정, 같은 엔드포인트**로 묶었다 — 따로 두면 "제목은 되는데
+아바타는 막힌다" 같은 판정 불일치가 생길 여지가 생기고, 애플리케이션 서비스 메서드도
+`rename()`에서 `update()`로 넓혔다(제목만 바꾸는 호출은 `avatar: None`을 넘기면 그만이다).
+`users.avatar`(`TEXT NOT NULL DEFAULT ''`)와 같은 규약을 그대로 따랐다 — 빈 문자열이
+"사진 없음"이고 화면은 이름 첫 글자로 대신 그린다, `NULL`을 쓰지 않는다(이미 있는 코드
+경로가 `Option<String>` 이 아니라 `String`을 기대한다).
+
+### 요청 바디 형태 — `Option` 한 겹으로 충분했다
+
+설정 갱신(§11-4 2-6, D-171)은 "보냄/안 보냄"과 "값 있음/없음"을 구분해야 해서
+`Option<Option<T>>`(double option)이 필요했다 — `null`이 "지운다"는 뜻이었기 때문이다.
+제목·아바타는 다르다: 둘 다 **"지운다"는 뜻 자체가 없다** — 빈 제목은 애초에 도메인이
+거부하고(`normalize_title`), 빈 아바타는 "사진 없음"이라 이미 값으로 표현된다. 그래서
+`title: Option<String>`/`avatar: Option<String>` 한 겹으로 "보냄/안 보냄"만 가르면 충분했다
+— double option 을 여기도 썼으면 존재하지 않는 상태 하나(`avatar: null`)를 굳이 처리해야
+했다.
+
+### 구현
+
+- 마이그레이션 `0042_chat_conversation_avatar.sql` — `chat_conversations` 조회 쿼리 두 곳
+  (`find`/`list_for_user`)에 `avatar` 컬럼을 더했다. `sqlx::FromRow`가 이름으로 매핑하므로
+  SELECT 목록에서 빠뜨리면 컴파일은 되지만 필드가 항상 빈 문자열로 온다 — 실수하기 쉬운
+  자리라 두 곳 다 통합 테스트로 값을 확인한다.
+- `ChatRepository::set_avatar` — `set_title`과 같은 골격(단일 컬럼 UPDATE).
+- `ChatService::rename` → `ChatService::update(actor, id, title: Option<&str>, avatar: Option<&str>)`
+  로 이름과 시그니처를 바꿨다 — 호출부가 핸들러 하나뿐이라 안전했다(레포지토리 트레이트의
+  유일한 구현도 `SqlxChatRepository`, 페이크가 없어 다른 곳에서 깨질 여지도 없었다).
+- `card_json`/`conversation_json`에 `avatar`를 추가 — 목록·상세·생성 응답 전부 D-209 때
+  고친 `my_settings`와 같은 방식으로 한 번에 반영된다(세 핸들러가 전부 `conversation_json`을
+  거친다).
+- 앱 쪽 `chatClient.updateConversation()`은 D-209 에서 avatar patch 를 받으면 에러를
+  던지던 것을 실제 PATCH 호출로 교체했다 — 보낸 필드만 body 에 담는다.
+- 채널 디렉터리(`GET /chat/channels`)의 `ChannelCard`는 이번에 손대지 않았다 — 같은 테이블의
+  같은 컬럼을 쓸 수 있게 됐지만, `application::chat_invites::ChannelCard` 구조체 자체가
+  avatar 필드를 안 갖고 있고 이번 요청 범위(그룹 아바타 변경 화면)에 포함되지 않았다.
+  채널 찾기 화면에 사진을 보여줄 필요가 생기면 그때 추가한다.
+- 통합 테스트 4건(`tests/chat_settings.rs`): 방장만 바꿀 수 있는지, 아바타만 보내면 제목이
+  그대로인지(부분 갱신 규약), 1:1 대화는 거부되는지, 목록·상세 응답에 실제로 실리는지.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

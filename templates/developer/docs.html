@@ -615,7 +615,7 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl -X PATCH {{ site_url }}/api/v1/chat/conversations/1 \
   -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}" \
   -H "Content-Type: application/json" -d '{"title":"주말 등산"}'</pre></div>
-      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "title": "주말 등산" } }</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "title": "주말 등산", "avatar": null } }</pre></div>
     </section>
     {% endif %}
 

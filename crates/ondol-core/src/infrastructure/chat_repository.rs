@@ -41,6 +41,7 @@ struct ConversationRow {
     id: i64,
     kind: String,
     title: String,
+    avatar: String,
     created_by: Option<i64>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
@@ -56,6 +57,7 @@ impl From<ConversationRow> for Conversation {
             id: r.id,
             kind: r.kind,
             title: r.title,
+            avatar: r.avatar,
             created_by: r.created_by,
             created_at: r.created_at,
             updated_at: r.updated_at,
@@ -205,7 +207,7 @@ impl ChatRepository for SqlxChatRepository {
 
     async fn find(&self, conversation_id: i64) -> Result<Option<Conversation>> {
         let row: Option<ConversationRow> = sqlx::query_as(
-            "SELECT id, kind, title, created_by, created_at,
+            "SELECT id, kind, title, avatar, created_by, created_at,
                     COALESCE(last_message_at, created_at) AS updated_at, history_visibility,
                     read_only, visibility, slug
              FROM chat_conversations WHERE id = $1",
@@ -228,7 +230,7 @@ impl ChatRepository for SqlxChatRepository {
             //
             // 숨김(2-6)은 **여기서 제외한다**: 숨긴 뒤로 새 메시지가 없는 대화만 빠지고,
             // 새 메시지가 오면 조건이 저절로 풀려 목록에 돌아온다(값을 비우지 않는 이유).
-            "SELECT c.id, c.kind, c.title, c.created_by, c.created_at,
+            "SELECT c.id, c.kind, c.title, c.avatar, c.created_by, c.created_at,
                     COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility,
                     c.read_only, c.visibility, c.slug
              FROM chat_conversations c
@@ -635,6 +637,15 @@ impl ChatRepository for SqlxChatRepository {
         sqlx::query("UPDATE chat_conversations SET title = $2 WHERE id = $1")
             .bind(conversation_id)
             .bind(title)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn set_avatar(&self, conversation_id: i64, avatar: &str) -> Result<()> {
+        sqlx::query("UPDATE chat_conversations SET avatar = $2 WHERE id = $1")
+            .bind(conversation_id)
+            .bind(avatar)
             .execute(&self.pool)
             .await?;
         Ok(())

@@ -111,6 +111,7 @@ fn conversation_json(c: &Conversation) -> serde_json::Value {
         "id": c.id,
         "kind": c.kind,
         "title": c.title,
+        "avatar": c.avatar,
         "created_at": c.created_at,
         "updated_at": c.updated_at,
         "visibility": c.visibility,
@@ -421,29 +422,34 @@ pub async fn send_message(
     Ok((status, Json(json!({ "data": message_json(&msg) }))).into_response())
 }
 
-#[derive(Deserialize)]
-pub struct RenameBody {
-    pub title: String,
+/// 보낸 필드만 바뀐다(§11-4 2-3) — 앱 `ConversationUpdatePatch` 와 같은 규약. `Option` 한 겹으로
+/// 충분하다: 제목·아바타 둘 다 "지운다"는 뜻이 없다(빈 문자열 title 은 애초에 도메인이 거부하고,
+/// 빈 아바타는 "사진 없음"이라 값으로 표현된다 — `null` 이 필요한 2-6 설정과 다르다).
+#[derive(Deserialize, Default)]
+pub struct UpdateConversationBody {
+    pub title: Option<String>,
+    pub avatar: Option<String>,
 }
 
-/// PATCH /api/v1/chat/conversations/{id} — 제목 변경 (2-3).
+/// PATCH /api/v1/chat/conversations/{id} — 제목·아바타 변경 (2-3).
 ///
-/// **이것이 API 공백이었다**: 생성 시에만 제목을 지정할 수 있어, 만든 뒤에는 바꿀 방법이 없었다.
+/// 제목은 **API 공백이었다**(생성 시에만 지정 가능했다, D-171). 아바타는 D-206 잔여였다 —
+/// 앱은 그때 이미 화면을 다 만들어 뒀는데 서버에 컬럼이 없어 저장할 곳이 없었다(D-210).
 pub async fn rename_conversation(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
-    Json(body): Json<RenameBody>,
+    Json(body): Json<UpdateConversationBody>,
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    let title = state
+    state
         .chats()
-        .rename(me, id, &body.title)
+        .update(me, id, body.title.as_deref(), body.avatar.as_deref())
         .await
         .map_err(infra_500)?
         .map_err(chat_err)?;
-    Ok(Json(json!({ "data": { "title": title } })).into_response())
+    Ok(Json(json!({ "data": { "title": body.title, "avatar": body.avatar } })).into_response())
 }
 
 /// 설정 부분 갱신의 요청 본문 (2-6).

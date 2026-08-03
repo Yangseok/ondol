@@ -279,8 +279,7 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       곁들여 `absoluteUrl` 이 `data:` URI 를 망가뜨리던 것을 수선
 - [x] **그룹 아바타 변경 (§11-4 2-3, D-206)** — 표시는 됐고 바꾸는 쪽이 남아 있던 것을 마감.
       `PATCH ... {title?, avatar?}` 의 뒤쪽 절반 — 첨부(2-1)와 같은 업로드 경로 재사용(고른 즉시
-      업로드→PATCH). **목업 전용**이다 — 실제 `chat_conversations` 테이블에는 avatar 컬럼이 없어
-      서버가 아직 이 값을 저장하지 못한다(M8/M9 잔여로 기록)
+      업로드→PATCH). 당시엔 **목업 전용**(서버에 avatar 컬럼 없음) — **서버 저장은 D-210 에서 완료**
 - [x] **계약·규칙 기반 (D-183)** — `src/api/types.ts` Phase 2 DTO 전량 선행 확정(서버가 아직 없으므로
       이 파일이 계약이다, M8 이 여기 맞춘다) + `src/data/rules.ts`(서버 규칙 미러, `@server` 주석으로 대조)
       + vitest 39건 + CI `npm test` 게이트. 타입만으로는 **판정** 어긋남을 못 잡는다
@@ -399,11 +398,12 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [ ] **오프라인 전송 큐 (§11-4 2-8)** — 앱이 실패 메시지를 보관·재시도. 멱등키
       `client_message_id` 는 계약에 있으나 **앱이 아직 채우지 않는다**(항상 null).
       목업에는 전송 실패가 없어 M7 에서 검증할 수 없었다
-- [ ] **그룹 아바타 서버 저장 (D-206 잔여)** — `chat_conversations.avatar` 컬럼 없음 +
-      `PATCH /chat/conversations/{id}` 가 `title` 만 받는다(핸들러는
-      `crates/ondol-core/src/handlers/api/public/chat.rs::rename_conversation`). 앱 쪽(목업)은
-      이미 두 필드를 다 다룬다 — 서버가 따라잡을 차례. 실연결 후에는 `updateConversation()`이
-      avatar patch 를 명시적으로 거부한다(D-209) — 조용히 무시하지 않는다
+- [x] **그룹 아바타 서버 저장 (D-206 잔여, D-210)** — `chat_conversations.avatar` 컬럼 신설,
+      `PATCH /chat/conversations/{id}` 가 title·avatar 둘 다 부분 갱신(보낸 필드만). 방장
+      판정을 하나로 묶었다(`ChatService::rename` → `update`). 목록·상세·생성 응답 전부
+      avatar 를 싣는다. 앱 `chatClient.updateConversation()`이 D-209 의 명시적 거부를
+      실제 저장 호출로 교체. 채널 디렉터리(`GET /chat/channels`)는 이번에 포함 안 함 —
+      `ChannelCard` 에 avatar 필드 자체가 없다, 필요해지면 그때 추가
 
 **M10 — 배포**
 - [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어

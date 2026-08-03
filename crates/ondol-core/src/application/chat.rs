@@ -20,6 +20,8 @@ pub struct Conversation {
     /// 'direct' | 'group' | 'channel'
     pub kind: String,
     pub title: String,
+    /// 그룹·채널 사진 경로 (D-210). 1:1 은 항상 빈 문자열 — 화면이 상대 사진으로 대신 그린다.
+    pub avatar: String,
     pub created_by: Option<i64>,
     pub created_at: DateTime<Utc>,
     /// 마지막 메시지 시각(없으면 생성 시각) — 목록 정렬 기준.
@@ -337,6 +339,13 @@ pub trait ChatRepository: Send + Sync {
         &self,
         conversation_id: i64,
         title: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// 아바타 변경 (2-3 뒤쪽 절반, D-210) — `set_title`과 같은 골격.
+    fn set_avatar(
+        &self,
+        conversation_id: i64,
+        avatar: &str,
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// 내 대화 설정 조회 (2-6)
@@ -657,13 +666,18 @@ impl<R: ChatRepository> ChatService<R> {
         Ok(msgs.into_iter().next().map(Ok).unwrap_or(Err(ChatError::NotFound)))
     }
 
-    /// 대화 제목 변경 (2-3) — 그룹 방장만. **1:1 은 제목이 없다.**
-    pub async fn rename(
+    /// 대화 제목·아바타 변경 (2-3) — 그룹/채널 방장만, **보낸 필드만** 바뀐다.
+    /// **1:1 은 제목도 아바타도 없다**(참여자 사진이 대신 그려진다).
+    ///
+    /// 하나의 방장 판정 뒤에 두 필드를 함께 처리한다 — 따로 두면 "제목은 되는데 아바타는
+    /// 막힌다" 같은 판정 불일치가 생길 여지가 생긴다.
+    pub async fn update(
         &self,
         actor: i64,
         conversation_id: i64,
-        raw_title: &str,
-    ) -> Result<std::result::Result<String, ChatError>> {
+        title: Option<&str>,
+        avatar: Option<&str>,
+    ) -> Result<std::result::Result<(), ChatError>> {
         let Some((role, kind)) = self.repo.membership(conversation_id, actor).await? else {
             return Ok(Err(ChatError::NotFound));
         };
@@ -674,14 +688,19 @@ impl<R: ChatRepository> ChatService<R> {
                 ChatError::NotOwner
             }));
         }
-        // 생성과 **같은 정규화**를 쓴다 — 경로가 갈리면 만들 때는 거부되는 제목이 바꿀 때는
-        // 통과한다.
-        let title = match dom::normalize_title(kind, raw_title) {
-            Ok(t) => t,
-            Err(e) => return Ok(Err(e)),
-        };
-        self.repo.set_title(conversation_id, &title).await?;
-        Ok(Ok(title))
+        if let Some(raw_title) = title {
+            // 생성과 **같은 정규화**를 쓴다 — 경로가 갈리면 만들 때는 거부되는 제목이 바꿀
+            // 때는 통과한다.
+            let normalized = match dom::normalize_title(kind, raw_title) {
+                Ok(t) => t,
+                Err(e) => return Ok(Err(e)),
+            };
+            self.repo.set_title(conversation_id, &normalized).await?;
+        }
+        if let Some(avatar) = avatar {
+            self.repo.set_avatar(conversation_id, avatar).await?;
+        }
+        Ok(Ok(()))
     }
 
     /// 내 대화 설정 갱신 (2-6) — 참여자만, 보낸 필드만.
