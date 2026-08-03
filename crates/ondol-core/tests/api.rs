@@ -162,6 +162,119 @@ async fn developer_creates_app_and_admin_approves() {
     assert_eq!(pending2.trim(), "", "대기 비워짐");
 }
 
+// ───────────────────── 채팅 스코프는 회원 셀프서비스에서 뺀다 (D-207) ─────────────────────
+//
+// 동의는 승인하는 한 사람의 것인데 채팅에서 읽히는 것은 그 사람과 상대방 둘의 대화라,
+// 다른 스코프처럼 회원이 고르거나 승인 대기로 요청할 수 없다 — 선택지 자체가 없다.
+
+/// 회원이 `/developer/apps`에 `message:*`를 제출해도 활성·대기 어느 쪽에도 들어가지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_cannot_grant_chat_scopes_via_self_service() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let dev = app.register().await;
+
+    let res = app
+        .post_form(
+            &dev.client,
+            "/developer/apps",
+            "/developer/apps",
+            &[
+                ("name", "채팅 시도앱"),
+                ("scopes", "board:read"),
+                ("scopes", "message:read"),
+                ("scopes", "message:write"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+
+    let (scopes, pending): (String, String) = ondol_core::sqlx::query_as(
+        "SELECT scopes, pending_scopes FROM api_clients WHERE owner_user_id=(SELECT id FROM users WHERE username=$1)",
+    )
+    .bind(&dev.username)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(scopes.trim(), "board:read", "고른 채팅 스코프는 조용히 걸러져야 한다");
+    assert!(!pending.contains("message"), "승인 대기로도 넘어가면 안 된다: {pending}");
+
+    // 생성 폼 자체에 채팅 체크박스가 없어야 한다 — 선택지가 안 보이는 것도 계약의 일부.
+    let page = app.cget_text(&dev.client, "/developer/apps").await;
+    assert!(!page.contains("value=\"message:read\""), "회원 폼에 채팅 스코프 체크박스가 없어야 한다");
+}
+
+/// 일반 회원은 `/admin/api/apps`에 닿을 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn non_admin_cannot_reach_admin_api_apps() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let plain = app.register().await;
+
+    let res = app.cget(&plain.client, "/admin/api/apps").await;
+    assert_eq!(res.status(), 303, "관리자 아니면 리다이렉트");
+
+    let res = app
+        .post_form(&plain.client, "/admin/api/apps", "/", &[("name", "몰래앱"), ("scopes", "message:read")])
+        .await;
+    assert_eq!(res.status(), 303);
+    let (cnt,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM api_clients WHERE name = '몰래앱'")
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 0, "권한 없는 생성 시도는 아무 것도 만들면 안 된다");
+}
+
+/// 관리자는 `/admin/api/apps`에서 채팅 스코프로 앱을 만들 수 있고, 즉시 활성이다(승인 대기 없음).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_creates_chat_scoped_app_and_it_is_active_immediately() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/api/apps",
+            "/admin/api/apps",
+            &[("name", "채팅 연동앱"), ("scopes", "message:read"), ("scopes", "message:write")],
+        )
+        .await;
+    assert_eq!(res.status(), 200);
+    let body = res.text().await.unwrap();
+    assert!(body.contains("client_secret"), "시크릿 1회 노출");
+
+    let (scopes, pending, owner): (String, String, Option<i64>) = ondol_core::sqlx::query_as(
+        "SELECT scopes, pending_scopes, owner_user_id FROM api_clients WHERE name = '채팅 연동앱'",
+    )
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(scopes.contains("message:read") && scopes.contains("message:write"), "즉시 활성: {scopes}");
+    assert_eq!(pending.trim(), "", "관리자 생성은 승인 대기 단계가 없다");
+    assert!(owner.is_some(), "만든 관리자가 owner 로 기록돼야 한다(추적 가능해야 한다)");
+}
+
+/// 채팅 문서 장(`grp_chat`)은 로그인 안 한 방문자·일반 회원에게는 안 보이고, 관리자에게만 보인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_docs_chapter_is_admin_only() {
+    let Some(app) = TestApp::spawn().await else { return };
+
+    // 로그인 안 한 방문자 — 500 이 아니라(널 세이프) 정상 렌더되고, 채팅 장만 없어야 한다.
+    let anon = app.get_text("/developer/docs").await;
+    assert!(anon.contains("curl"), "비-채팅 문서는 여전히 보여야 한다");
+    assert!(!anon.contains("/api/v1/chat/conversations"), "비로그인에게 채팅 엔드포인트가 보이면 안 된다");
+    assert!(!anon.contains("/api/v1/chat/friends"), "친구 API 도 message:* 스코프라 함께 숨어야 한다");
+
+    // 일반 회원 — 마찬가지로 안 보여야 한다.
+    let plain = app.register().await;
+    let member = app.cget_text(&plain.client, "/developer/docs").await;
+    assert!(!member.contains("/api/v1/chat/conversations"), "회원도 채팅 엔드포인트를 못 봐야 한다");
+
+    // 관리자 — 보여야 한다.
+    let admin = app.register_admin().await;
+    let admin_view = app.cget_text(&admin.client, "/developer/docs").await;
+    assert!(admin_view.contains("/api/v1/chat/conversations"), "관리자는 채팅 엔드포인트를 봐야 한다");
+    assert!(admin_view.contains("/api/v1/chat/friends"), "관리자는 친구 API 도 봐야 한다");
+}
+
 /// user 모드 confidential 클라이언트를 직접 만든다(redirect 화이트리스트 + 부여 스코프).
 async fn make_user_client(app: &TestApp, scopes: &str, redirect: &str) -> (String, String) {
     let secret = format!("rbs_{}", uniq());

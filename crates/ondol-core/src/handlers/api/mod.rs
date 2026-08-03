@@ -443,6 +443,10 @@ pub fn web_routes() -> axum::Router<AppState> {
         .route("/admin/api", get(admin_api))
         .route("/admin/api/{id}/approve", post(admin_api_approve))
         .route("/admin/api/{id}/toggle", post(admin_api_toggle))
+        // 채팅(message:*) 스코프 앱은 관리자만 만든다 (D-207) — 관리 대상 목록·정지는
+        // 위 /admin/api(오버사이트)가 이미 다루고, 삭제·시크릿 회전·웹훅은 소유자 기준이라
+        // 관리자가 만든 앱도 /developer/apps/{id}/* 를 그대로 쓴다(owner_user_id 가 그 관리자다).
+        .route("/admin/api/apps", get(admin_api_apps).post(admin_api_apps_create))
         .route("/oauth/authorize", get(authorize_get).post(authorize_post))
 }
 

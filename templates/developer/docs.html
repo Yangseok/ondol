@@ -68,19 +68,35 @@
     <a href="#ep-create-comment">{{ t(key="dv.ep_create_comment", lang=lang) }}</a>
     <a href="#ep-create-order">{{ t(key="dv.ep_create_order", lang=lang) }}</a>
     <a href="#ep-order">{{ t(key="dv.ep_order", lang=lang) }}</a>
+    {% if user and (user.is_admin or "api" in user.caps) %}
+    {# 채팅(message:*)은 관리자 전용 (D-207) — 회원은 이 스코프로 앱을 만들 수 없으므로
+       문서를 보여줘도 forbidden_scope 로 막히는 죽은 문서가 된다. #}
     <div class="grp">{{ t(key="dv.grp_chat", lang=lang) }}</div>
     <a href="#ep-chat-convs">{{ t(key="dv.ep_chat_convs", lang=lang) }}</a>
     <a href="#ep-chat-create">{{ t(key="dv.ep_chat_create", lang=lang) }}</a>
     <a href="#ep-chat-conv">{{ t(key="dv.ep_chat_conv", lang=lang) }}</a>
+    <a href="#ep-chat-rename">{{ t(key="dv.ep_chat_rename", lang=lang) }}</a>
+    <a href="#ep-chat-settings">{{ t(key="dv.ep_chat_settings", lang=lang) }}</a>
     <a href="#ep-chat-messages">{{ t(key="dv.ep_chat_messages", lang=lang) }}</a>
     <a href="#ep-chat-send">{{ t(key="dv.ep_chat_send", lang=lang) }}</a>
     <a href="#ep-chat-read">{{ t(key="dv.ep_chat_read", lang=lang) }}</a>
+    <a href="#ep-chat-search">{{ t(key="dv.ep_chat_search", lang=lang) }}</a>
+    <a href="#ep-chat-message-delete">{{ t(key="dv.ep_chat_msg_delete", lang=lang) }}</a>
+    <a href="#ep-chat-attachments">{{ t(key="dv.ep_chat_attachments", lang=lang) }}</a>
     <a href="#ep-chat-invite">{{ t(key="dv.ep_chat_invite", lang=lang) }}</a>
     <a href="#ep-chat-leave">{{ t(key="dv.ep_chat_leave", lang=lang) }}</a>
+    <a href="#ep-chat-reports">{{ t(key="dv.ep_chat_reports", lang=lang) }}</a>
+    <a href="#ep-chat-blocks">{{ t(key="dv.ep_chat_blocks", lang=lang) }}</a>
+    <a href="#ep-chat-invites">{{ t(key="dv.ep_chat_invites", lang=lang) }}</a>
+    <a href="#ep-chat-channels">{{ t(key="dv.ep_chat_channels", lang=lang) }}</a>
     <a href="#ep-chat-unread">{{ t(key="dv.ep_chat_unread", lang=lang) }}</a>
     <a href="#ep-chat-push">{{ t(key="dv.ep_chat_push", lang=lang) }}</a>
     <a href="#ep-chat-ws">{{ t(key="dv.ep_chat_ws", lang=lang) }}</a>
     <a href="#ep-user-search">{{ t(key="dv.ep_user_search", lang=lang) }}</a>
+    <a href="#ep-friends">{{ t(key="dv.ep_friends", lang=lang) }}</a>
+    <a href="#ep-friends-request">{{ t(key="dv.ep_friends_request", lang=lang) }}</a>
+    <a href="#ep-friends-respond">{{ t(key="dv.ep_friends_respond", lang=lang) }}</a>
+    {% endif %}
     <div class="grp">{{ t(key="dv.grp_auth", lang=lang) }}</div>
     <a href="#ep-token">{{ t(key="dv.ep_token", lang=lang) }}</a>
     <a href="#ep-authorize">{{ t(key="dv.ep_authorize", lang=lang) }}</a>
@@ -302,6 +318,7 @@
             "content": "&lt;p&gt;본문&lt;/p&gt;" } }</pre></div>
     </section>
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-convs">
       <h3>{{ t(key="dv.ep_chat_convs", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations</span><span class="badge">message:read</span></div>
@@ -320,7 +337,9 @@
               "unread": 3, "my_role": "owner" } ],
   "page": { "page": 1, "per_page": 20, "total": 4 } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-create">
       <h3>{{ t(key="dv.ep_chat_create", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations</span><span class="badge">message:write</span></div>
@@ -339,7 +358,9 @@
   -d '{"kind":"group","title":"스터디","participant_ids":[2,3]}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp201", lang=lang) }}</div><pre>{ "data": { "id": 7, "kind": "group", "title": "스터디", "my_role": "owner", "created": true } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-conv">
       <h3>{{ t(key="dv.ep_chat_conv", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}</span><span class="badge">message:read</span></div>
@@ -352,7 +373,9 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 7, "kind": "group", "title": "스터디", "my_role": "owner", "unread": 0,
              "participants": [ { "user_id": 2, "name": "밤톨", "role": "member" } ] } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-messages">
       <h3>{{ t(key="dv.ep_chat_messages", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}/messages</span><span class="badge">message:read</span></div>
@@ -371,7 +394,9 @@
               "content": "안녕하세요", "created_at": "2026-07-28T02:10:00Z" } ],
   "page": { "limit": 30, "next_before": 62 } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-send">
       <h3>{{ t(key="dv.ep_chat_send", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/messages</span><span class="badge">message:write</span></div>
@@ -389,7 +414,9 @@
   -d '{"content":"안녕하세요"}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp201", lang=lang) }}</div><pre>{ "data": { "id": 92, "conversation_id": 7, "sender_id": 1, "content": "안녕하세요" } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-read">
       <h3>{{ t(key="dv.ep_chat_read", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/read</span><span class="badge">message:write</span></div>
@@ -406,7 +433,9 @@
   -H "Content-Type: application/json" -d '{"up_to_message_id":92}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "conversation_id": 7, "last_read_message_id": 92 } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-invite">
       <h3>{{ t(key="dv.ep_chat_invite", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/participants</span><span class="badge">message:write</span></div>
@@ -423,7 +452,9 @@
   -H "Content-Type: application/json" -d '{"user_ids":[4,5]}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "added": [4, 5] } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-leave">
       <h3>{{ t(key="dv.ep_chat_leave", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/conversations/{id}/participants/{user_id}</span><span class="badge">message:write</span></div>
@@ -439,6 +470,7 @@
   -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "removed": 4, "left": false, "new_owner": null, "conversation_deleted": false } }</pre></div>
     </section>
+    {% endif %}
 
     <section class="api-ep" id="ep-auth-login">
       <h3>{{ t(key="dv.ep_auth_login", lang=lang) }}</h3>
@@ -520,6 +552,7 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>&lt;svg xmlns="http://www.w3.org/2000/svg" …&gt;…&lt;/svg&gt;</pre></div>
     </section>
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-friends">
       <h3>{{ t(key="dv.ep_friends", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/friends</span><span class="badge">message:read</span></div>
@@ -535,7 +568,9 @@
               "status": "accepted", "outgoing": true,
               "created_at": "2026-07-20T…", "responded_at": "2026-07-21T…" } ] }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-friends-request">
       <h3>{{ t(key="dv.ep_friends_request", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/friends</span><span class="badge">message:write</span></div>
@@ -545,7 +580,9 @@
   -H "Content-Type: application/json" -d '{"user_id":7}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "outcome": "requested" } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-friends-respond">
       <h3>{{ t(key="dv.ep_friends_respond", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/friends/{user_id}/accept</span><span class="badge">message:write</span></div>
@@ -557,7 +594,9 @@
 { "data": { "removed": true } }   // DELETE
 { "data": { "pending": 2 } }      // pending_count</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-rename">
       <h3>{{ t(key="dv.ep_chat_rename", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">PATCH</span><span class="api-path">/api/v1/chat/conversations/{id}</span><span class="badge">message:write</span></div>
@@ -567,7 +606,9 @@
   -H "Content-Type: application/json" -d '{"title":"주말 등산"}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "title": "주말 등산" } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-settings">
       <h3>{{ t(key="dv.ep_chat_settings", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">PATCH</span><span class="api-path">/api/v1/chat/conversations/{id}/settings</span><span class="badge">message:write</span></div>
@@ -578,7 +619,9 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "muted_until": "2026-08-01T00:00:00+00:00",
               "pinned_at": null, "hidden_at": null } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-search">
       <h3>{{ t(key="dv.ep_chat_search", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/search</span><span class="badge">message:read</span></div>
@@ -587,14 +630,18 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "message": { "id": 42, "content": "자료는 미리 올려둘게요.", … },
               "conversation_id": 1, "conversation_title": "온돌 스터디" } ] }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-message-delete">
       <h3>{{ t(key="dv.ep_chat_msg_delete", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">DELETE</span><span class="api-path">/api/v1/chat/messages/{id}</span><span class="badge">message:write</span></div>
       <p class="desc">{{ t(key="dv.chat_msg_delete_desc", lang=lang) }}</p>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 42, "content": "", "deleted_at": "2026-07-30T…", "deleted_by": 7, … } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-attachments">
       <h3>{{ t(key="dv.ep_chat_attachments", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/conversations/{id}/attachments</span><span class="badge">message:write</span></div>
@@ -605,7 +652,9 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 9, "message_id": null, "path": "/uploads/chat/….jpg",
               "mime": "image/jpeg", "size": 20481, … } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-reports">
       <h3>{{ t(key="dv.ep_chat_reports", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/reports</span><span class="badge">message:write</span></div>
@@ -624,7 +673,9 @@
   -H "Content-Type: application/json" -d '{"message_id":42,"reason":"abuse"}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 3, "created_at": "2026-07-30T…" } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-blocks">
       <h3>{{ t(key="dv.ep_chat_blocks", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/blocks</span><span class="badge">message:read</span></div>
@@ -634,7 +685,9 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "user": { "id": 7, "name": "…", "avatar": "" },
               "created_at": "2026-07-30T…" } ] }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-invites">
       <h3>{{ t(key="dv.ep_chat_invites", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/conversations/{id}/invites</span><span class="badge">message:read</span></div>
@@ -647,7 +700,9 @@
             "expires_at": "2026-08-06T…", "max_uses": null,
             "used_count": 0, "revoked_at": null } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-channels">
       <h3>{{ t(key="dv.ep_chat_channels", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/channels</span><span class="badge">message:read</span></div>
@@ -657,7 +712,9 @@
               "participant_count": 340, "read_only": true,
               "joined": false } ] }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-unread">
       <h3>{{ t(key="dv.ep_chat_unread", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/unread_count</span><span class="badge">message:read</span></div>
@@ -665,7 +722,9 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/chat/unread_count -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "unread": 12 } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-push">
       <h3>{{ t(key="dv.ep_chat_push", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m post">POST</span><span class="api-path">/api/v1/chat/push_token</span><span class="badge">message:write</span></div>
@@ -682,7 +741,9 @@
   -H "Content-Type: application/json" -d '{"token":"ExponentPushToken[xxx]","platform":"ios"}'</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "registered": true } }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-ws">
       <h3>{{ t(key="dv.ep_chat_ws", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/ws</span><span class="badge">message:read</span></div>
@@ -693,7 +754,9 @@
 { "type": "typing", "conversation_id": 7, "user_id": 2 }
 { "type": "participant", "conversation_id": 7, "action": "joined", "user_id": 4 }</pre></div>
     </section>
+    {% endif %}
 
+    {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-user-search">
       <h3>{{ t(key="dv.ep_user_search", lang=lang) }}</h3>
       <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/users/search</span><span class="badge">message:read</span></div>
@@ -708,6 +771,7 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl "{{ site_url }}/api/v1/users/search?q=밤" -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": [ { "id": 2, "name": "밤톨" } ] }</pre></div>
     </section>
+    {% endif %}
 
     <section class="api-ep" id="ep-create-post">
       <h3>{{ t(key="dv.ep_create_post", lang=lang) }}</h3>

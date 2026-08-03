@@ -4875,7 +4875,7 @@ D-136(게시판 스팸 판정)을 채팅 메시지 전송에 연결했다. 게�
   타깃 자체가 이 저장소에서 한 번도 검증된 적이 없다는 뜻이라 별도로 다룰 사안이다 — 이번
   슬라이스 범위 밖이라 손대지 않고 `tsc --noEmit` + `vitest`(55건)로 검증을 대신했다.
 
-## D-207: 채팅 스코프는 회원이 고를 수 없다 — 동의는 한 사람이 하는데 읽히는 건 두 사람의 대화다 (2026-08-03, 설계 확정·미구현)
+## D-207: 채팅 스코프는 회원이 고를 수 없다 — 동의는 한 사람이 하는데 읽히는 건 두 사람의 대화다 (2026-08-03)
 
 D-057(외부 연동 API)이 세운 개발자 콘솔은 **회원 누구나** `/developer/apps` 에서 앱을 만들 수
 있다. D-169 가 채팅 스코프를 얹으면서 `message:read` 를 다른 읽기 스코프와 같은 칸
@@ -4939,6 +4939,31 @@ Slack 이 여는 이유는 대화가 **조직의 자산**이고 워크스페이�
   지금은 사실상 무해하지만, 판단을 미뤘다는 사실 자체는 남긴다).
 - 문서 숨김은 `page_context` 가 이미 넣는 `user.is_admin`/`user.caps` 로 판정한다
   (`templates/admin/_nav.html` 과 같은 패턴) — 새 컨텍스트 키를 만들지 않는다.
+
+### 구현 (같은 날)
+
+- `developer.rs`: `READ_SCOPES` 7→6, `WRITE_SCOPES` 3→2, 새 `MESSAGE_SCOPES`(`message:read`/
+  `message:write`) 상수 추가. `developer_create` 는 이미 `READ_SCOPES.contains`/
+  `WRITE_SCOPES.contains` 로만 걸러 담았으므로 **상수에서 빼는 것 자체가 차단**이다 —
+  별도 거부 로직이 필요 없었다.
+- `admin_api_apps`/`admin_api_apps_create`(`GET/POST /admin/api/apps`) 신설. 관리자의 생성
+  행위 자체가 승인이라 `pending_scopes` 를 거치지 않고 고른 스코프 전부 즉시 활성. 삭제·시크릿
+  회전·웹훅은 새로 만들지 않았다 — `/developer/apps/{id}/*` 가 `owner_user_id` 기준이라 관리자가
+  만든 앱(owner = 그 관리자)도 그대로 관리된다(중복 라우트를 만들지 않는 근거).
+- 문서 숨김은 **`ep-chat-*` 22개가 아니라 24개**를 감쌌다 — `ep-friends`/`ep-friends-request`/
+  `ep-friends-respond`/`ep-user-search` 도 `message:*` 스코프라 같은 처지였다(설계 시점에
+  "11개"로 추정한 건 사이드바에 등록된 링크 수였고, 실제 콘텐츠 섹션과 사이드바가 이미 어긋나
+  있었다 — 사이드바에 없던 친구 API 링크 3개도 이번에 채웠다).
+- **사보타주 아닌 사보타주 하나가 통과했다**: `{% if user.is_admin or "api" in user.caps %}` 로
+  24개 섹션을 감쌌더니 **비로그인 방문자에게 500**이 떴다(`Variable user.caps not found`).
+  `/developer/docs` 는 로그인을 요구하지 않는 페이지라 `user` 가 `None` 일 수 있는데, Tera 는
+  `None` 값의 속성 접근을 "찾을 수 없음" 오류로 취급한다. `admin/_nav.html` 의 같은 패턴이
+  안전했던 이유는 그쪽은 `RequireCap` 이 보장하는 페이지에서만 렌더되기 때문이다(`user` 가
+  항상 `Some`) — 공개 페이지에는 `user and (...)` 널 가드가 필요하다(`post_view.html` 의
+  기존 관례). `cargo test`(정확히는 `openapi_and_docs_are_public`)가 그 자리에서 잡았다.
+- 통합 테스트 4건: 회원 셀프서비스가 채팅 스코프를 조용히 거르는지, 비관리자가 `/admin/api/apps`
+  에 닿지 못하는지, 관리자가 만든 채팅 앱이 즉시 활성인지, 문서 장이 비로그인·회원에게는
+  안 보이고 관리자에게만 보이는지.
 
 ## 미해결 과제 (결정 대기)
 

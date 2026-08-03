@@ -162,7 +162,7 @@
 - [x] 소셜 로그인 (카카오/네이버/구글 OAuth2, 중복계정 link-on-login + 관리자 병합) — D-087 / D-088
 - [x] 캡차 프로바이더 선택제 (산술 / 이미지 / Turnstile) — D-091
 - [x] 외부 연동 API — 계층형 OAuth2(클라이언트별 인증 정책) — D-057
-  - [ ] **채팅 스코프를 회원 개발자 콘솔에서 분리** (D-207) — 상세는 [Phase 16-2 M8](#m8) 항목
+  - [x] **채팅 스코프를 회원 개발자 콘솔에서 분리** (D-207) — 상세는 [Phase 16-2 M8](#m8) 항목
 - [x] 설치 마법사 — 최초 기동(랜덤 admin 비밀번호) 시 `/setup` 브라우저 초기 설정(사이트명·새 비밀번호, 콘솔 비밀번호로 인증) — D-124
 
 ## Phase 14 — 파생 사이트 포트폴리오 ✅
@@ -281,19 +281,21 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       + vitest 39건 + CI `npm test` 게이트. 타입만으로는 **판정** 어긋남을 못 잡는다
 
 **M8 — 백엔드** (M7과 병행 가능, 각 항목은 문서화 §5-F를 같은 커밋에서) {#m8}
-- [ ] 🔒 **채팅 스코프를 회원 개발자 콘솔에서 분리 (D-207)** — 지금은 **회원 누구나**
-      `/developer/apps` 에서 앱을 만들어 `message:read` 를 **즉시** 받는다(`READ_SCOPES`).
-      OAuth 동의는 B 한 사람이 하는데 읽히는 것은 **A 와 B 의 대화**라, 동의하지 않은 A 의
-      사적 메시지가 서드파티 앱으로 나간다 — D-198 이 관리자에게조차 좁혀 둔 열람 범위와 어긋난다.
-      개인 메신저(카카오톡·LINE)는 이 API 를 열지 않는다. 할 일 셋:
-  - [ ] `READ_SCOPES` 에서 `message:read`, `WRITE_SCOPES` 에서 `message:write` **제거**
-        (승인 대기로 내리지 않는다 — 관리자 실수 한 번이면 열리는 문을 남기지 않기 위해)
-  - [ ] `/admin/api/apps` 신설(`Capability::Api`) — 관리자만 채팅 포함 전 스코프로 앱 생성.
-        기존 `/admin/api`(승인·비활성화 오버사이트) 옆에 붙인다
-  - [ ] `/developer/docs` 는 회원에 **남기되** 채팅 장(사이드바 그룹 + `#ep-chat-*` 11개 섹션)을
-        관리자에게만 — 고를 수 없는 스코프의 문서를 남기면 만들었다가 `forbidden_scope` 로 막힌다
-  - 주의: 1st-party `ondol-chat-app` 은 `db::seed` 가 직접 INSERT 하므로 **영향 없음**.
-        이미 발급된 서드파티 토큰 회수 여부는 구현 시 판단(운영 데이터 없어 지금은 무해)
+- [x] 🔒 **채팅 스코프를 회원 개발자 콘솔에서 분리 (D-207)** — 회원 누구나 `/developer/apps`
+      에서 앱을 만들어 `message:read` 를 즉시 받던 것을 마감. OAuth 동의는 B 한 사람이 하는데
+      읽히는 것은 **A 와 B 의 대화**라, 동의하지 않은 A 의 사적 메시지가 서드파티 앱으로
+      나가던 경로였다 — D-198 이 관리자에게조차 좁혀 둔 열람 범위와 어긋났다.
+  - [x] `READ_SCOPES` 에서 `message:read`, `WRITE_SCOPES` 에서 `message:write` **제거**
+        (승인 대기로 내리지 않는다 — 상수에서 빼는 것 자체가 `developer_create` 의 필터를 통과 못 하게 한다)
+  - [x] `/admin/api/apps` 신설(`is_api_admin` — `is_admin` 또는 `Capability::Api`) — 관리자만
+        채팅 포함 전 스코프로 앱 생성. 관리자 생성 = 즉시 활성(승인 대기 없음). 삭제·시크릿
+        회전·웹훅은 새 라우트를 만들지 않고 `/developer/apps/{id}/*` 를 그대로 쓴다(owner 기준이라 자연히 커버됨)
+  - [x] `/developer/docs` 채팅 장(`#ep-chat-*` + `#ep-friends*` + `#ep-user-search`, 실제로는
+        22개가 아니라 **24개** 섹션)을 관리자 전용으로. **사보타주**: 첫 시도가 비로그인
+        방문자에게 500(`user.caps` on null)을 냈다 — `user and (...)` 널 가드로 수정,
+        `cargo test`(`openapi_and_docs_are_public`)가 잡아냄
+  - 1st-party `ondol-chat-app` 은 `db::seed` 직접 INSERT라 영향 없음 확인.
+        기존 서드파티 토큰 회수는 보류(운영 데이터 없어 무해) — 통합 테스트 4건 추가
 - [x] **`POST /api/v1/auth/login` — 1st-party 자격증명 (D-194)**. `api_clients.first_party` 신설(기본 FALSE).
       클라이언트 판정을 **자격 검증보다 먼저** — 뒤집으면 서드파티가 아이디·비밀번호 유효성을 확인할 수 있다.
       없는 client_id 와 서드파티는 같은 코드로(앱 목록 유출 방지), 정지된 1st-party 는 `client_disabled` 로 구분.

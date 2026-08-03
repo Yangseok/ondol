@@ -1,0 +1,76 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.api_apps_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.api_apps_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.api_apps_desc", lang=lang) }}</p>
+<p><a href="/admin/api" class="btn btn-sm">{{ t(key="adm.api_title", lang=lang) }}</a> <a href="/developer/docs" class="btn btn-sm">{{ t(key="dev.api_docs", lang=lang) }}</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if new_secret %}
+<div class="success">
+  <strong>{{ t(key="dev.app_created", lang=lang) }}</strong> {{ t(key="dev.secret_once", lang=lang) }}
+  <table class="list-table" style="margin-top:10px">
+    <tr><th>client_id</th><td><code>{{ new_client_id }}</code></td></tr>
+    <tr><th>client_secret</th><td><code>{{ new_secret }}</code></td></tr>
+  </table>
+</div>
+{% endif %}
+
+<h2>{{ t(key="dev.my_apps", lang=lang) }} ({{ apps | length }})</h2>
+{% if apps | length == 0 %}<p class="empty">{{ t(key="dev.no_apps", lang=lang) }}</p>{% endif %}
+{% for a in apps %}
+<div class="role-card">
+  <div class="role-head">
+    <strong>{{ a.name }}</strong>
+    {% if not a.is_active %}<span class="badge" style="background:var(--c-danger)">{{ t(key="dev.suspended", lang=lang) }}</span>{% endif %}
+    <span class="date">{{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</span>
+  </div>
+  {% if a.description %}<p class="desc">{{ a.description }}</p>{% endif %}
+  <p><code>{{ a.client_id }}</code></p>
+  <p>
+    {{ t(key="dev.active_scopes", lang=lang) }}
+    {% if a.scopes %}{% for s in a.scopes | split(pat=" ") %}<span class="badge">{{ s }}</span> {% endfor %}{% else %}<span class="muted">{{ t(key="common.none", lang=lang) }}</span>{% endif %}
+  </p>
+  <div class="role-actions">
+    <a href="/developer/apps/{{ a.id }}/webhooks" class="btn btn-sm">{{ t(key="dev.webhooks_btn", lang=lang) }}</a>
+    <form method="post" action="/developer/apps/{{ a.id }}/rotate" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_rotate", lang=lang) }}');">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-sm">{{ t(key="dev.rotate", lang=lang) }}</button>
+    </form>
+    <form method="post" action="/developer/apps/{{ a.id }}/delete" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_app_delete", lang=lang) }}');">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
+    </form>
+  </div>
+</div>
+{% endfor %}
+
+<h2>{{ t(key="dev.new_app", lang=lang) }}</h2>
+<p class="desc">{{ t(key="adm.api_apps_message_note", lang=lang) }}</p>
+<form method="post" action="/admin/api/apps" class="form">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="dev.app_name", lang=lang) }} <input type="text" name="name" required maxlength="80"></label>
+  <label>{{ t(key="dev.desc_optional", lang=lang) }} <input type="text" name="description" maxlength="200"></label>
+  <div class="form-checks">
+    <p class="strong">{{ t(key="dev.read_scopes", lang=lang) }}</p>
+    <div class="cap-grid">
+      {% for s in read_scopes %}
+      <label class="checkbox"><input type="checkbox" name="scopes" value="{{ s }}"> {{ s }}</label>
+      {% endfor %}
+    </div>
+    <p class="strong" style="margin-top:8px">{{ t(key="dev.write_scopes", lang=lang) }}</p>
+    <div class="cap-grid">
+      {% for s in write_scopes %}
+      <label class="checkbox"><input type="checkbox" name="scopes" value="{{ s }}"> {{ s }}</label>
+      {% endfor %}
+    </div>
+    <p class="strong" style="margin-top:8px">{{ t(key="adm.api_apps_message_scopes", lang=lang) }}</p>
+    <div class="cap-grid">
+      {% for s in message_scopes %}
+      <label class="checkbox"><input type="checkbox" name="scopes" value="{{ s }}"> {{ s }}</label>
+      {% endfor %}
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary">{{ t(key="dev.create_app", lang=lang) }}</button>
+</form>
+{% endblock content %}

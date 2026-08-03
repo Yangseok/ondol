@@ -11,18 +11,19 @@ use crate::AppState;
 use crate::handlers::{page_context, render};
 use super::*;
 
-const READ_SCOPES: [&str; 7] = [
-    "board:read",
-    "wiki:read",
-    "shop:read",
-    "search:read",
-    "reserve:read",
-    "book:read",
-    // 채팅 조회 (D-169) — 사용자 위임 토큰에서만 동작한다(앱 토큰에는 "나"가 없다).
-    "message:read",
-];
-/// 쓰기 스코프는 관리자 승인을 거친다(`pending_scopes`) — 채팅 전송도 같은 취급이다.
-const WRITE_SCOPES: [&str; 3] = ["board:write", "shop:order", "message:write"];
+/// 읽기 스코프 — 회원 셀프서비스(`/developer/apps`)에서 생성 즉시 활성.
+const READ_SCOPES: [&str; 6] = ["board:read", "wiki:read", "shop:read", "search:read", "reserve:read", "book:read"];
+/// 쓰기 스코프는 관리자 승인을 거친다(`pending_scopes`) — 그래도 회원이 **요청**은 할 수 있다.
+const WRITE_SCOPES: [&str; 2] = ["board:write", "shop:order"];
+/// 채팅 스코프 (D-169) — 회원 셀프서비스에는 **선택지 자체가 없다** (D-207).
+///
+/// OAuth 동의는 승인하는 그 한 사람의 것인데, 채팅에서 읽히는 것은 그 사람과 상대방
+/// **둘의 대화**다. B 가 동의하면 A 와 B 의 1:1 대화가 서드파티 앱으로 나가는데 A 는
+/// 동의한 적이 없다 — 게시판(원래 공개)·주문(본인 것)과 달리 "내 데이터"가 남의 데이터와
+/// 분리되지 않는다. `WRITE_SCOPES` 처럼 승인 대기로도 두지 않는 이유: 관리자의 승인 실수
+/// 한 번이면 열리는 문을 남기지 않기 위해서다. `/admin/api/apps`(관리자 전용, 아래)에서만
+/// 이 스코프로 앱을 만들 수 있다.
+const MESSAGE_SCOPES: [&str; 2] = ["message:read", "message:write"];
 const MAX_APPS_PER_USER: i64 = 10;
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -279,6 +280,98 @@ pub async fn admin_api_toggle(
         .execute(&state.pool)
         .await?;
     Ok(Redirect::to("/admin/api"))
+}
+
+// ───────────────────── 채팅 스코프 앱 생성 (관리자 전용, D-207) ─────────────────────
+//
+// `/developer/apps`(회원 셀프서비스)와 나란한 화면이지만 이 화면에서만 `message:*` 를
+// 고를 수 있다. 관리자의 생성 행위 자체가 승인이므로 `pending_scopes` 단계가 없다 —
+// 고른 스코프는 채팅 포함 전부 즉시 활성.
+
+/// 관리자 앱 생성 화면 렌더 (생성 결과·에러 표시 공용) — `developer_render` 와 같은 골격,
+/// 스코프 목록에 `message_scopes` 가 더해진다.
+async fn admin_api_apps_render(
+    state: &AppState,
+    session: &Session,
+    user: &Option<CurrentUser>,
+    error: Option<&str>,
+    new: Option<(&str, &str)>,
+) -> Result<Response> {
+    let uid = user.as_ref().map(|u| u.id).unwrap_or(0);
+    // 이 관리자가 만든 앱만 — 전체 앱은 이미 /admin/api(오버사이트)에서 본다.
+    let apps = sqlx::query_as::<_, AppRow>(
+        "SELECT id, client_id, name, description, scopes, pending_scopes, write_mode, is_active, created_at,
+                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id) AS calls,
+                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id AND l.status >= 400) AS errors
+         FROM api_clients WHERE owner_user_id = $1 ORDER BY id DESC",
+    )
+    .bind(uid)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(state, session, user).await?;
+    ctx.insert("apps", &apps);
+    ctx.insert("read_scopes", &READ_SCOPES);
+    ctx.insert("write_scopes", &WRITE_SCOPES);
+    ctx.insert("message_scopes", &MESSAGE_SCOPES);
+    if let Some(e) = error {
+        ctx.insert("error", e);
+    }
+    if let Some((cid, secret)) = new {
+        ctx.insert("new_client_id", cid);
+        ctx.insert("new_secret", secret);
+    }
+    Ok(render(state, "admin/api_apps.html", &ctx)?.into_response())
+}
+
+/// GET /admin/api/apps — 관리자 전용 앱 생성 화면.
+pub async fn admin_api_apps(State(state): State<AppState>, session: Session) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_api_admin(&user) {
+        return Ok(Redirect::to("/").into_response());
+    }
+    admin_api_apps_render(&state, &session, &user, None, None).await
+}
+
+/// POST /admin/api/apps — 관리자 전용 앱 생성. 고른 스코프(채팅 포함) 전부 즉시 활성.
+pub async fn admin_api_apps_create(
+    State(state): State<AppState>,
+    session: Session,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<CreateAppForm>,
+) -> Result<Response> {
+    let user = current_user(&state.db, &session).await?;
+    if !is_api_admin(&user) {
+        return Ok(Redirect::to("/").into_response());
+    }
+    let u = user.clone().expect("is_api_admin 이 참이면 세션 사용자가 있다");
+    let name = form.name.trim();
+    if name.is_empty() {
+        return admin_api_apps_render(&state, &session, &user, Some("Please enter an app name."), None).await;
+    }
+    let granted: Vec<&str> = form
+        .scopes
+        .iter()
+        .map(String::as_str)
+        .filter(|s| READ_SCOPES.contains(s) || WRITE_SCOPES.contains(s) || MESSAGE_SCOPES.contains(s))
+        .collect();
+    let client_id = rand_token("rbc");
+    let secret = rand_token("rbs");
+    let Ok(hash) = crate::pwhash::hash(&secret).await else {
+        return admin_api_apps_render(&state, &session, &user, Some("An error occurred while creating the app."), None)
+            .await;
+    };
+    sqlx::query(
+        "INSERT INTO api_clients(client_id, secret_hash, owner_user_id, name, description, scopes)
+         VALUES($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(&client_id)
+    .bind(&hash)
+    .bind(u.id)
+    .bind(name)
+    .bind(form.description.trim())
+    .bind(granted.join(" "))
+    .execute(&state.pool)
+    .await?;
+    admin_api_apps_render(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str()))).await
 }
 
 // ───────────────────── 쓰기 엔드포인트 (Phase 2b) ─────────────────────
