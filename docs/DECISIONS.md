@@ -5159,6 +5159,57 @@ D-206 잔여, D-209 가 명시적으로 미룬 항목의 해소 — `chat_conver
 - 통합 테스트 4건(`tests/chat_settings.rs`): 방장만 바꿀 수 있는지, 아바타만 보내면 제목이
   그대로인지(부분 갱신 규약), 1:1 대화는 거부되는지, 목록·상세 응답에 실제로 실리는지.
 
+## D-211: 웹 실연결을 컴파일까지만 확인하고 "됐다"고 말했다 (2026-08-04)
+
+D-210 확인 중 사용자가 그룹 아바타 변경에서 "사진을 바꾸지 못했습니다"를 만났다 — 원인을
+쫓다가 D-209("실연결")가 실제로는 **브라우저에서 한 번도 끝까지 안 되고 있었다**는 것을
+발견했다. D-209 검증 때 웹 번들이 에러 없이 컴파일되는 것과 로그인 화면 렌더 시도까지만
+확인했고(그 뒤는 D-206 조사 때 이미 발견해 둔 무관한 nativewind 크래시에 막혀 "쫓지 않기로"
+했다), **실제 네트워크 왕복은 한 번도 통과시켜 보지 않았다.** 그 판단이 틀렸다 — 크래시
+너머에 이 저장소 자체의 결함이 하나 더 있었다.
+
+### 원인 하나 — CORS 가 로그인·채팅 API 에 안 걸려 있었다
+
+`tower_http::cors::CorsLayer::permissive()`는 이미 이 크레이트에 있었지만 `public_routes()`
+(`/api/site`, D-066 헤드리스 부트스트랩) 하나에만 걸려 있었다. `oauth_endpoints()`
+(`/api/v1/auth/login`, `/api/oauth/token`)와 `v1_routes()`(Bearer 로 막힌 채팅·친구·초대 API
+전부)에는 없었다 — `curl` 은 Origin 을 안 보내니 통과했고, 브라우저의 `fetch`(JSON body →
+preflight 필수)만 막혔다. 재현: `OPTIONS /api/v1/auth/login`이 CORS 헤더 없이 **405**를
+돌려줬고, 브라우저 콘솔에서 직접 `fetch()`를 실행하면 `TypeError: Failed to fetch`였다.
+
+Bearer 토큰 인증(쿠키 아님)이라 `public_routes()`가 이미 세운 것과 같은 논리로 permissive
+가 안전하다 — 자격증명이 앰비언트(쿠키)가 아니라 앱이 직접 들고 다니는 토큰이라, 아무
+웹사이트나 CORS 를 열어 둔다고 해서 로그인한 사용자의 권한을 훔쳐 쓸 수 없다. 두 라우터
+끝에 같은 레이어를 추가했다 — **가장 바깥**이어야 한다: `route_layer(require_api)` 안쪽에
+두면 토큰 없는 preflight OPTIONS 가 401 로 막혀 정작 실제 요청이 나가지도 못한다.
+
+### 원인 둘 — 웹의 `FormData` 는 RN 의 `FormData` 와 다르다
+
+같은 증상 조사 중 `httpClient.ts::apiUpload`도 함께 고쳤다. `form.append('file', { uri, name,
+type })` 는 React Native 전용 비표준 확장이다 — 브라우저 `fetch`에 그대로 넘기면 파일이
+아니라 `"[object Object]"` 문자열이 실려 서버가 `no_file`로 답한다. 웹에서는 `uri`를
+`fetch(uri).then(r => r.blob())`로 실제 `Blob`으로 바꿔야 한다(`expo-image-picker`가 웹에서
+주는 `data:`/`blob:` URI 모두 이 방법으로 통일해서 다룰 수 있다). `Platform.OS === 'web'`
+로 갈랐다.
+
+### 검증
+
+- 통합 테스트 신설(`tests/api.rs::browser_preflight_is_allowed_on_login_and_chat_api`) —
+  `/api/v1/auth/login`·`/api/oauth/token`·`/api/v1/chat/conversations` 세 곳에 Origin 헤더로
+  preflight OPTIONS 를 보내 CORS 헤더가 실제로 오는지 확인한다. 이게 없었으면 이번 결함도
+  다음 리팩터링에서 조용히 되풀이됐을 것이다.
+- 로컬 서버를 재빌드·재기동해 브라우저(Chrome, Expo web) 로 로그인 → 아바타 업로드 →
+  `PATCH` → DB `chat_conversations.avatar` 반영 → 디스크 파일 존재까지 curl 로 전 구간을
+  재현·확인했다(UI 클릭 경로는 D-206 크래시의 오버레이가 매번 안정적으로 안 닫혀 포기했다 —
+  대신 브라우저가 보낼 요청을 Origin 헤더까지 그대로 재현하는 curl 로 같은 경로를 검증했다).
+
+### 교훈
+
+"컴파일된다"와 "브라우저에서 실제로 왕복한다"는 다른 확인이다. 다음에 웹 타깃을 붙일 때는
+번들 컴파일 확인에서 멈추지 않고, 막힌 화면이 있어도 **네트워크 계층만 따로** 검증한다
+(이번처럼 curl 로 Origin 헤더를 재현하는 것으로 충분하다) — 렌더가 막혔다고 그 밑의
+네트워크 경로까지 안 본 것이 이번 결함을 하루 늦게 발견한 이유다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

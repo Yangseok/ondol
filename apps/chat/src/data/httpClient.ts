@@ -5,6 +5,8 @@
  * refresh token 으로 **한 번만** 갱신해 재시도. 그 이상은 하지 않는다 — 캐싱·재시도 정책은
  * React Query 의 몫이다(D-137 §2, 서버 상태는 한 곳이 갖는다).
  */
+import { Platform } from 'react-native';
+
 import { API_BASE, CLIENT_ID } from '../config';
 import { useSessionStore } from '../stores/session';
 
@@ -124,6 +126,12 @@ export async function apiFetch<T = unknown>(path: string, opts: RequestOptions =
 /**
  * 첨부 업로드 (§11-4 2-1) — multipart 라 `apiFetch` 의 JSON 본문 경로를 못 쓴다.
  * 401 재시도 로직은 그대로 필요해 별도 함수로 두되 갱신 로직은 공유한다.
+ *
+ * **네이티브와 웹의 `FormData`가 다르다**: RN 의 `FormData.append`는 `{ uri, name, type }`
+ * 객체를 파일로 받는 비표준 확장이라, 브라우저 `fetch`에 그대로 넘기면 파일이 아니라
+ * `"[object Object]"` 문자열이 실린다 — 서버는 `no_file`로 답하고 화면엔 "다시 시도"만
+ * 뜬다(원인이 하나도 안 드러난다). 웹에서는 `uri`(`expo-image-picker`가 주는 `data:`/`blob:`)
+ * 를 실제 `Blob`으로 바꿔야 한다.
  */
 export async function apiUpload<T>(
   path: string,
@@ -131,8 +139,12 @@ export async function apiUpload<T>(
 ): Promise<T> {
   const doFetch = async (token: string | null): Promise<Response> => {
     const form = new FormData();
-    // RN 의 FormData 는 `{ uri, name, type }` 객체를 파일로 받는다(웹 File 과 다르다).
-    form.append('file', { uri: file.uri, name: file.name, type: file.mime } as unknown as Blob);
+    if (Platform.OS === 'web') {
+      const blob = await (await fetch(file.uri)).blob();
+      form.append('file', blob, file.name);
+    } else {
+      form.append('file', { uri: file.uri, name: file.name, type: file.mime } as unknown as Blob);
+    }
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
     return fetch(`${API_BASE}/api/v1${path}`, { method: 'POST', headers, body: form });

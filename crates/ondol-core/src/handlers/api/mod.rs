@@ -538,6 +538,11 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
         // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.
         .layer(axum::middleware::from_fn(api_error_envelope))
+        // 브라우저(Expo web)에서 직접 부른다 — 인증이 세션 쿠키가 아니라 Bearer 헤더라
+        // `credentials`를 안 실으므로 permissive여도 `public_routes`(§D-066)와 같은
+        // 위험이 없다(D-211). 가장 바깥 레이어여야 preflight OPTIONS가 require_api 를
+        // 거치지 않고 CorsLayer 가 직접 답한다 — 안 그러면 토큰 없는 OPTIONS 가 401 로 막힌다.
+        .layer(tower_http::cors::CorsLayer::permissive())
 }
 
 /// OAuth2 토큰 발급/철회/검사 + OpenAPI 명세 — client_id/secret로 인증하므로
@@ -555,6 +560,9 @@ pub fn oauth_endpoints() -> axum::Router<AppState> {
         .route("/api/oauth/revoke", post_to(oauth_revoke))
         .route("/api/oauth/introspect", post_to(oauth_introspect))
         .route("/api/openapi.json", get(openapi))
+        // 로그인·refresh 는 토큰이 생기기 **전**이라 v1_routes 의 CorsLayer 가 안 닿는다 —
+        // 브라우저(Expo web)의 로그인 자체가 이 레이어 없이는 preflight 에서 막힌다(D-211).
+        .layer(tower_http::cors::CorsLayer::permissive())
 }
 
 /// 헤드리스 공개 API (D-066 P3) — 토큰 없이 읽기, CORS 허용(브라우저 SPA/SSR가 직접 호출).

@@ -1396,6 +1396,44 @@ async fn failed_request_releases_idempotency_key() {
     assert_eq!(res.status(), 201, "고쳐서 다시 보내면 처리돼야 한다");
 }
 
+/// 브라우저(Expo web)가 크로스 오리진에서 로그인·채팅 API 를 부를 수 있어야 한다 (D-211).
+///
+/// `Authorization: Bearer` 인증이라 쿠키 자격증명이 안 실린다 — `public_routes`(D-066)와
+/// 같은 이유로 permissive CORS 가 안전하다. preflight 는 인증 미들웨어보다 **먼저** 답해야
+/// 한다 — 안 그러면 토큰 없는 OPTIONS 가 401 로 막혀 실제 요청이 나가지도 못한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn browser_preflight_is_allowed_on_login_and_chat_api() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = new_client();
+
+    for path in ["/api/v1/auth/login", "/api/oauth/token"] {
+        let res = c
+            .request(reqwest::Method::OPTIONS, format!("{}{path}", app.base))
+            .header("Origin", "http://localhost:8081")
+            .header("Access-Control-Request-Method", "POST")
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success(), "{path} preflight: {}", res.status());
+        assert!(
+            res.headers().get("access-control-allow-origin").is_some(),
+            "{path} 에 CORS 헤더가 없다"
+        );
+    }
+
+    // Bearer 미들웨어 안쪽(v1_routes)도 같은 레이어를 타야 한다 — 토큰 없는 preflight 가
+    // require_api 의 401 을 맞으면 안 된다.
+    let res = c
+        .request(reqwest::Method::OPTIONS, format!("{}/api/v1/chat/conversations", app.base))
+        .header("Origin", "http://localhost:8081")
+        .header("Access-Control-Request-Method", "GET")
+        .send()
+        .await
+        .unwrap();
+    assert!(res.status().is_success(), "chat API preflight: {}", res.status());
+    assert!(res.headers().get("access-control-allow-origin").is_some());
+}
+
 /// 토큰이 속한 api_clients.id
 async fn client_db_of(app: &TestApp, token: &str) -> i64 {
     let (cdb,): (i64,) =
