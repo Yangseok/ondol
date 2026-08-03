@@ -375,21 +375,35 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       (워커가 지금은 `None`만 넘긴다) — M9 연결 작업과 함께 묶는 편이 자연스럽다
 
 **M9 — 연결** (M7 완료 후)
-- [ ] 로그인 실연결 · `httpClient` · WS 구독 · 푸시 · 목업 삭제 (`IS_MOCK=false`)
+- [x] **로그인 실연결 · `httpClient` · WS 구독 · 목업 삭제 (`IS_MOCK=false`, D-209)** — 5개
+      client(`auth`/`chat`/`friend`/`invite`/`moderation`) 전부 실제 API로 전환, 토큰은
+      `expo-secure-store`(아래 항목과 통합). 연결하며 서버 쪽 배선 누락 3건을 함께 고쳤다:
+      `GET /chat/policy` 엔드포인트 자체가 없었고, `card_json`/`conversation_detail`/
+      `create_conversation`이 응용 층엔 있는 `my_settings`(뮤트·고정·숨김)를 안 실어 보내고
+      있었고, `uploadAttachment`가 대화 id를 안 받아 서버 경로(`/conversations/{id}/attachments`)와
+      계약이 안 맞았다. `avatar`/`retention_days`는 스키마 자체가 없어(D-206/D-205 잔여) 손대지
+      않고 클라이언트에서 기본값으로 채운다 — `updateConversation()`이 avatar patch 를 받으면
+      조용히 성공한 척하지 않고 에러를 던진다.
+- [ ] **푸시 등록 (`expo-notifications`)** — D-209 에서 의도적으로 뺐다. 이 앱의 "네이티브
+      모듈 없이 Expo Go·웹에서 그대로 돈다" 원칙과 충돌한다(SDK 53+ iOS 원격 푸시는 Expo Go
+      미지원 → dev build 필요). 트레이드오프를 받아들일지는 별도 결정. 백엔드 워커는
+      D-208로 이미 완성돼 있다.
 - [ ] **딥링크 × 인증 게이트** — 비로그인 상태에서 `ondolchat://invite/{code}` 로 들어오면 지금은
       로그인 화면으로 튕기며 **초대 맥락을 잃는다**. 참여에 세션이 필요하므로 M7 에서는 그대로 뒀다.
       로그인 후 원래 목적지로 복귀시키는 처리가 필요하다(초대뿐 아니라 모든 딥링크의 공통 문제).
-      Apple 로그인 실연동(dev build)도 이 묶음에서 함께 닫힌다
-- [ ] **토큰을 `expo-secure-store` 로** — 지금은 `stores/session.ts` 가 메모리에만 들고 있다.
-      계획서 §2·§3 에 "토큰은 반드시 SecureStore"라고 적어놓고 체크리스트에는 없었다.
-      "자동 로그인" 토글이 저장 여부를 가른다
+      Apple 로그인 실연동(dev build)도 이 묶음에서 함께 닫힌다 — 소셜 로그인 전체(카카오·네이버·
+      구글·Apple)는 API 자격증명이 없어 D-209 에서도 계속 건너뛴다(`provider_unavailable`)
+- [x] **토큰을 `expo-secure-store` 로 (D-209)** — `rememberMe=false` 면 저장하지 않는다. 웹은
+      SecureStore 자체가 없어 메모리뿐(새로고침하면 로그아웃) — README 의 "Expo Go·웹에서
+      그대로 돈다"는 화면 확인용 전제였지 세션 영속을 약속한 적이 없다는 점을 명시했다
 - [ ] **오프라인 전송 큐 (§11-4 2-8)** — 앱이 실패 메시지를 보관·재시도. 멱등키
       `client_message_id` 는 계약에 있으나 **앱이 아직 채우지 않는다**(항상 null).
       목업에는 전송 실패가 없어 M7 에서 검증할 수 없었다
 - [ ] **그룹 아바타 서버 저장 (D-206 잔여)** — `chat_conversations.avatar` 컬럼 없음 +
       `PATCH /chat/conversations/{id}` 가 `title` 만 받는다(핸들러는
       `crates/ondol-core/src/handlers/api/public/chat.rs::rename_conversation`). 앱 쪽(목업)은
-      이미 두 필드를 다 다룬다 — 서버가 따라잡을 차례
+      이미 두 필드를 다 다룬다 — 서버가 따라잡을 차례. 실연결 후에는 `updateConversation()`이
+      avatar patch 를 명시적으로 거부한다(D-209) — 조용히 무시하지 않는다
 
 **M10 — 배포**
 - [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어

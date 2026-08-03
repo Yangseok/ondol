@@ -304,6 +304,11 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "responses": r_get
             }},
             // 채팅 (D-169) — 모바일 앱 백엔드. 전부 **사용자 위임 토큰** 전용이다.
+            "/chat/policy": { "get": {
+                "tags": ["Read"], "summary": "Site-wide chat policy",
+                "description": "Retention settings (days/mode) shared across every conversation — fetch once, not per conversation.",
+                "security": [{ "oauth2": ["message:read"] }], "responses": r_get
+            }},
             "/chat/conversations": {
                 "get": {
                     "tags": ["Read"], "summary": "My conversations",

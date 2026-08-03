@@ -491,6 +491,7 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
     // (업그레이드 전에 토큰·스코프가 검증되므로 소켓에 별도 인증 경로가 생기지 않는다).
     #[cfg(feature = "chat")]
     let r = r
+        .route("/api/v1/chat/policy", get(chat_policy))
         .route("/api/v1/chat/conversations", get(conversations).post(create_conversation))
         .route("/api/v1/chat/conversations/{id}", get(conversation_detail).patch(rename_conversation))
         .route("/api/v1/chat/conversations/{id}/settings", axum::routing::patch(update_settings))

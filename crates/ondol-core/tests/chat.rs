@@ -489,3 +489,76 @@ async fn push_token_registration_is_idempotent() {
     .await;
     assert_eq!(s, 400, "빈 토큰 거부: {empty}");
 }
+
+/// GET /chat/policy — chat_retention 워커가 읽는 것과 같은 두 설정을 그대로 비춘다 (D-209).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn policy_reflects_retention_settings() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let a = app.register().await;
+    let aid = app.user_id(&a.username).await;
+    let tok = user_token(&app, Some(aid), SCOPES).await;
+
+    app.set_setting("chat_retention_days", "30").await;
+    app.set_setting("chat_retention_mode", "hard").await;
+
+    let (s, body) = get(&app, &tok, "/api/v1/chat/policy").await;
+    assert_eq!(s, 200, "{body}");
+    assert_eq!(body["data"]["retention_days"], 30);
+    assert_eq!(body["data"]["retention_mode"], "hard");
+
+    app.set_setting("chat_retention_days", "0").await; // 복구
+    app.set_setting("chat_retention_mode", "anonymize").await;
+}
+
+/// 목록·상세·생성 응답 모두 `my_settings`를 실어야 한다 — 응용 층은 채워 주는데 DTO 조립에서
+/// 빠뜨리면 뮤트·고정·숨김이 실연결 순간 전부 "꺼짐"으로 보인다 (D-209).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn conversation_responses_include_my_settings_and_joined_at() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let a = app.register().await;
+    let b = app.register().await;
+    let (aid, bid) = (app.user_id(&a.username).await, app.user_id(&b.username).await);
+    let tok = user_token(&app, Some(aid), SCOPES).await;
+
+    let (s, created) = post(
+        &app,
+        &tok,
+        "/api/v1/chat/conversations",
+        ondol_core::serde_json::json!({ "kind": "group", "title": "설정 테스트", "participant_ids": [bid] }),
+    )
+    .await;
+    assert_eq!(s, 201, "{created}");
+    assert!(created["data"]["my_settings"].is_object(), "생성 응답에 my_settings 가 있어야 한다: {created}");
+    assert!(created["data"]["my_joined_at"].is_string(), "생성 응답에 my_joined_at 이 있어야 한다: {created}");
+    assert_eq!(created["data"]["unread"], 0);
+    let id = created["data"]["id"].as_i64().unwrap();
+
+    // 뮤트를 걸어 목록·상세에서 실제 값이 실려 오는지까지 본다(빈 객체가 아니라 값이 맞는지).
+    let far_future = "2999-01-01T00:00:00Z";
+    let patch_res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}/settings", app.base))
+        .header("Authorization", format!("Bearer {tok}"))
+        .json(&ondol_core::serde_json::json!({ "muted_until": far_future }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(patch_res.status(), 200);
+
+    // 응답은 RFC3339 형식만 보장한다(`+00:00` vs `Z` 는 같은 시각의 다른 표기) — 값은 파싱해 비교한다.
+    let is_far_future = |v: &ondol_core::serde_json::Value| {
+        v.as_str()
+            .and_then(|s| ondol_core::chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|t| t.timestamp() > ondol_core::chrono::Utc::now().timestamp() + 365 * 86_400)
+            .unwrap_or(false)
+    };
+
+    let (s, list) = get(&app, &tok, "/api/v1/chat/conversations").await;
+    assert_eq!(s, 200);
+    let row = list["data"].as_array().unwrap().iter().find(|c| c["id"].as_i64() == Some(id)).unwrap();
+    assert!(is_far_future(&row["my_settings"]["muted_until"]), "목록: {list}");
+
+    let (s, detail) = get(&app, &tok, &format!("/api/v1/chat/conversations/{id}")).await;
+    assert_eq!(s, 200);
+    assert!(is_far_future(&detail["data"]["my_settings"]["muted_until"]), "상세: {detail}");
+    assert!(detail["data"]["my_joined_at"].is_string(), "상세: {detail}");
+}

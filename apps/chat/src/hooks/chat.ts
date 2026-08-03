@@ -206,7 +206,7 @@ export function useSendWithAttachments(id: number) {
   return useMutation({
     mutationFn: async (input: { content: string; files: { uri: string; mime: string; size: number }[] }) => {
       const uploaded = await Promise.all(
-        input.files.map((f) => chatClient.uploadAttachment(f.uri, f.mime, f.size)),
+        input.files.map((f) => chatClient.uploadAttachment(id, f.uri, f.mime, f.size)),
       );
       return chatClient.sendWithAttachments(id, input.content, uploaded);
     },
@@ -266,7 +266,7 @@ export function useUpdateConversationAvatar(id: number) {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: async (file: { uri: string; mime: string; size: number }) => {
-      const uploaded = await chatClient.uploadAttachment(file.uri, file.mime, file.size);
+      const uploaded = await chatClient.uploadAttachment(id, file.uri, file.mime, file.size);
       await chatClient.updateConversation(id, { avatar: uploaded.path });
       return uploaded.path;
     },

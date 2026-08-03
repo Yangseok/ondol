@@ -1,18 +1,16 @@
 /**
  * 데이터 접근 한 겹 (D-170) — 화면과 서버 사이의 **유일한 경계**.
  *
- * 지금은 목업이 응답하지만 반환 타입은 서버 계약(`src/api/types.ts`) 그대로다.
- * 서버를 붙일 때 바뀌는 것은 이 파일의 구현 하나이고, 화면·훅은 손대지 않는다.
- *
- * 실제 연결 시 할 일:
- *   1. `httpClient` 를 만들어 `fetch(`${API_BASE}/api/v1/chat/...`)` 로 채운다
- *   2. `Authorization: Bearer <access_token>` 헤더 (expo-secure-store 의 토큰)
- *   3. `chatClient` 가 목업 대신 그것을 내보내게 한다
+ * 반환 타입은 서버 계약(`src/api/types.ts`) 그대로다 — 목업이든 실서버든 화면·훅은
+ * 이 파일 하나만 보고, 어느 쪽을 쓸지는 `config.IS_MOCK`(.env `EXPO_PUBLIC_MOCK`) 하나가 정한다.
  */
 import { mockDb, mockPolicy, mockRoom, ME } from './mockDb';
+import { apiFetch, apiUpload } from './httpClient';
+import { IS_MOCK } from '../config';
 import type {
   Attachment,
   ChatPolicy,
+  Conversation,
   ConversationSettingsPatch,
   ConversationUpdatePatch,
   ConversationCard,
@@ -53,8 +51,11 @@ export interface ChatClient {
   /**
    * 첨부 업로드 — 메시지 전송과 **분리된 단계**다(2-1).
    * 전송이 실패해 재시도할 때 파일을 다시 올리지 않기 위한 분리다.
+   *
+   * `conversationId` 가 필요하다 — 서버 경로가 `/chat/conversations/{id}/attachments`
+   * 이기 때문이다(참여자만 올릴 수 있게 하는 근거, D-209 에서 목업에 없던 이 인자를 채웠다).
    */
-  uploadAttachment(uri: string, mime: string, size: number): Promise<Attachment>;
+  uploadAttachment(conversationId: number, uri: string, mime: string, size: number): Promise<Attachment>;
   sendWithAttachments(id: number, content: string, attachments: Attachment[]): Promise<Message>;
   /** 소프트 삭제 — 본인 또는 방장 (2-2) */
   deleteMessage(messageId: number): Promise<Message>;
@@ -80,7 +81,7 @@ const mockClient: ChatClient = {
   createConversation: (kind, title, ids) => mockDb.createConversation(ME.id, kind, title, ids),
   invite: (id, userIds) => mockDb.invite(id, userIds),
   removeParticipant: (id, userId) => mockDb.removeParticipant(id, userId, ME.id),
-  uploadAttachment: (uri, mime, size) => mockRoom.uploadAttachment(uri, mime, size),
+  uploadAttachment: (_conversationId, uri, mime, size) => mockRoom.uploadAttachment(uri, mime, size),
   sendWithAttachments: (id, content, attachments) =>
     mockRoom.sendWithAttachments(id, ME.id, content, attachments),
   deleteMessage: (messageId) => mockRoom.deleteMessage(messageId, ME.id),
@@ -89,11 +90,130 @@ const mockClient: ChatClient = {
   updateSettings: (id, patch) => mockRoom.updateSettings(id, patch),
 };
 
-export const chatClient: ChatClient = mockClient;
+/**
+ * 서버가 아직 안 주는 두 필드의 기본값(D-209) — 둘 다 스키마 자체가 없다(잔여 항목):
+ * `avatar`(D-206 잔여, `chat_conversations.avatar` 컬럼 없음), `retention_days`
+ * (D-205 잔여, 대화별 축 미연결이라 전역 정책만 있다). 빠진 값을 계약대로 채워 둔다 —
+ * 화면은 이미 이 필드들을 "값이 있을 수도, null/빈 문자열일 수도" 있는 것으로 다룬다.
+ */
+function normalizeConversation<T extends Partial<Conversation>>(raw: T): T & Conversation {
+  return {
+    avatar: '',
+    retention_days: null,
+    ...raw,
+  } as T & Conversation;
+}
 
-/** 화면이 "나"를 알아야 하는 곳(내 말풍선 정렬 등)에서 쓴다. 서버 연결 시 세션 사용자로 대체. */
-export const currentUser = ME;
+interface Envelope<T> {
+  data: T;
+}
+interface PagedEnvelope<T> {
+  data: T[];
+  page: { next_before?: number | null };
+}
 
-/** 지금 어느 구현이 물려 있는지 알리는 **코드용 표식** — 화면에는 노출하지 않는다 (D-170 번복).
-    `httpClient` 로 갈아끼울 때 여기를 false 로 바꾸면 전환 여부가 한 눈에 드러난다. */
-export const IS_MOCK = true;
+async function sendMessage(id: number, content: string, attachmentIds: number[]): Promise<Message> {
+  const res = await apiFetch<Envelope<Message>>(`/chat/conversations/${id}/messages`, {
+    method: 'POST',
+    body: { content, attachment_ids: attachmentIds },
+  });
+  return res.data;
+}
+
+const realClient: ChatClient = {
+  async policy() {
+    return (await apiFetch<Envelope<ChatPolicy>>('/chat/policy')).data;
+  },
+  async listConversations() {
+    const { data } = await apiFetch<PagedEnvelope<ConversationCard>>('/chat/conversations');
+    return data.map(normalizeConversation);
+  },
+  async conversation(id) {
+    const { data } = await apiFetch<Envelope<ConversationDetail>>(`/chat/conversations/${id}`);
+    return normalizeConversation(data);
+  },
+  async messages(id, before, limit) {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (before != null) qs.set('before', String(before));
+    const { data } = await apiFetch<PagedEnvelope<Message>>(`/chat/conversations/${id}/messages?${qs}`);
+    return data;
+  },
+  send: (id, content) => sendMessage(id, content, []),
+  async markRead(id, upToMessageId) {
+    const { data } = await apiFetch<Envelope<{ last_read_message_id: number | null }>>(
+      `/chat/conversations/${id}/read`,
+      { method: 'POST', body: { up_to_message_id: upToMessageId } },
+    );
+    return data.last_read_message_id;
+  },
+  async unreadTotal() {
+    return (await apiFetch<Envelope<{ unread: number }>>('/chat/unread_count')).data.unread;
+  },
+  async searchUsers(q) {
+    const { data } = await apiFetch<Envelope<{ id: number; name: string }[]>>(
+      `/users/search?q=${encodeURIComponent(q)}`,
+    );
+    // 서버는 검색 결과에 아바타를 싣지 않는다 — 이름 첫 글자 대체 표시로 충분한 자리다.
+    return data.map((u): UserSummary => ({ ...u, avatar: '' }));
+  },
+  async createConversation(kind, title, participantIds) {
+    const { data } = await apiFetch<Envelope<CreatedConversation>>('/chat/conversations', {
+      method: 'POST',
+      body: { kind, title, participant_ids: participantIds },
+    });
+    return normalizeConversation(data);
+  },
+  async invite(id, userIds) {
+    const { data } = await apiFetch<Envelope<{ added: number[] }>>(
+      `/chat/conversations/${id}/participants`,
+      { method: 'POST', body: { user_ids: userIds } },
+    );
+    return data.added;
+  },
+  async removeParticipant(id, userId) {
+    return (
+      await apiFetch<Envelope<RemovalResult>>(`/chat/conversations/${id}/participants/${userId}`, {
+        method: 'DELETE',
+      })
+    ).data;
+  },
+  async uploadAttachment(conversationId, uri, mime) {
+    const name = uri.split('/').pop() || `upload-${Date.now()}`;
+    return (
+      await apiUpload<Envelope<Attachment>>(`/chat/conversations/${conversationId}/attachments`, {
+        uri,
+        mime,
+        name,
+      })
+    ).data;
+  },
+  sendWithAttachments: (id, content, attachments) =>
+    sendMessage(id, content, attachments.map((a) => a.id)),
+  async deleteMessage(messageId) {
+    return (await apiFetch<Envelope<Message>>(`/chat/messages/${messageId}`, { method: 'DELETE' })).data;
+  },
+  async updateConversation(id, patch) {
+    if (patch.avatar !== undefined) {
+      // D-206 잔여 — `chat_conversations` 에 avatar 컬럼이 없어 서버가 저장하지 못한다.
+      // 조용히 성공한 척하면 사용자는 바뀐 줄 알고 화면을 나간다 — 차라리 실패로 알린다.
+      throw new Error('Group avatar changes are not saved by the server yet (D-206 remaining work).');
+    }
+    if (patch.title === undefined) return; // 보낼 것이 없다.
+    await apiFetch(`/chat/conversations/${id}`, { method: 'PATCH', body: { title: patch.title } });
+  },
+  async searchMessages(q, conversationId) {
+    const qs = new URLSearchParams({ q });
+    if (conversationId != null) qs.set('conversation_id', String(conversationId));
+    return (await apiFetch<Envelope<MessageSearchHit[]>>(`/chat/search?${qs}`)).data;
+  },
+  async updateSettings(id, patch) {
+    return (
+      await apiFetch<Envelope<MyConversationSettings>>(`/chat/conversations/${id}/settings`, {
+        method: 'PATCH',
+        body: patch,
+      })
+    ).data;
+  },
+};
+
+export const chatClient: ChatClient = IS_MOCK ? mockClient : realClient;

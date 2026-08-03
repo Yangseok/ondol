@@ -3,10 +3,11 @@
 Ondol 채팅 API(D-169)를 백엔드로 쓰는 React Native 앱. 기획은 [`docs/CHAT-APP-PLAN.md`](../../docs/CHAT-APP-PLAN.md),
 구현 결정은 `docs/DECISIONS.md` **D-170**.
 
-> **현재 상태: 화면만 완성 — 서버에 연결하지 않는다.**
-> 데이터는 `src/data/mockDb.ts` 의 인메모리 목업이 만든다. **화면에는 목업이라는 표기를 두지 않는다**
-> (D-170 번복) — 화면 검토가 목적이면 화면은 실제 제품과 같아야 하기 때문이다. 지금이 목업이라는
-> 사실은 이 문단과 `chatClient.IS_MOCK` 에 있고, 서버를 붙이기 전에는 아무에게도 배포되지 않는다.
+> **현재 상태: 실서버에 연결됨 (D-209)** — 로그인·대화·친구·초대·신고·차단·실시간(WS, 네이티브만)
+> 전부 실제 API를 쓴다. 화면만 보고 싶으면 `.env`에 `EXPO_PUBLIC_MOCK=true`를 두면
+> `src/data/mockDb.ts`의 인메모리 목업으로 돌아간다 — 어느 쪽인지는 화면에 표기하지 않는다
+> (D-170 번복). 아직 안 붙은 것: 푸시 등록(`expo-notifications`, 의도적 보류), 소셜 로그인
+> 실연동, 오프라인 전송 큐, 딥링크 × 인증 게이트 — [ROADMAP.md](../../docs/ROADMAP.md) M9 참고.
 
 ## 화면 문구 규칙 (D-184) — **임시 문구를 두지 않는다**
 
@@ -37,7 +38,7 @@ npm test           # vitest — 규칙 거울(src/data/rules.ts) 단위 테스�
 가리킬 수 있어야 한다(D-026). 키 목록은 [`.env.example`](.env.example), 읽는 곳은 `src/config.ts`.
 Expo 는 `EXPO_PUBLIC_` 접두사만 번들에 넣으므로 **여기 있는 값은 전부 공개값**이다 — 비밀은 두지 않는다.
 
-### 목업으로 실패 화면 보기 (연결 시 사라짐)
+### 목업으로 실패 화면 보기 (`EXPO_PUBLIC_MOCK=true` 일 때만)
 
 로그인 화면에서 어려운 것은 성공이 아니라 **실패 경로**다. 아이디에 아래 값을 넣으면 각 화면이 나온다
 (비밀번호는 아무 값이나). 표는 `src/data/authClient.ts` 의 `MOCK_TRIGGERS`:
@@ -52,7 +53,7 @@ Expo 는 `EXPO_PUBLIC_` 접두사만 번들에 넣으므로 **여기 있는 값�
 
 그 밖의 아이디는 전부 성공한다.
 
-### 목업으로 정책·표시 갈래 보기
+### 목업으로 정책·표시 갈래 보기 (`EXPO_PUBLIC_MOCK=true` 일 때만)
 
 | 무엇 | 어디를 바꾸면 | 화면에서 달라지는 것 |
 |---|---|---|
@@ -76,14 +77,17 @@ app/                      Expo Router (파일 = 경로)
   chat/[id]/info.tsx      참여자·초대·나가기
 src/
   api/types.ts            **서버 응답 계약** — 백엔드 DTO 와 같은 모양
-  config.ts               .env(EXPO_PUBLIC_*) 를 읽는 유일한 곳 (D-184)
-  data/chatClient.ts      화면과 서버 사이의 유일한 경계 (지금은 목업)
-  data/authClient.ts      로그인·소셜·탈퇴 재인증 경계 (지금은 목업)
+  config.ts               .env(EXPO_PUBLIC_*) 를 읽는 유일한 곳 (D-184) — IS_MOCK 도 여기
+  data/httpClient.ts       fetch 한 겹 — base URL·인증 헤더·401 refresh (D-209)
+  data/chatSocket.ts       WS 연결(`/api/v1/chat/ws`, 네이티브 전용) + 재연결 (D-209)
+  data/chatClient.ts      화면과 서버 사이의 유일한 경계 — IS_MOCK 에 따라 목업/실서버
+  data/authClient.ts      로그인·소셜·탈퇴 재인증 경계 (소셜은 여전히 자격증명 없어 보류)
   data/rules.ts           **서버 도메인 규칙의 거울** — `@server` 주석으로 대조 (D-183)
   data/rules.test.ts      그 거울의 단위 테스트 (CI 게이트)
-  data/mockDb.ts          인메모리 목업 (연결 시 삭제 대상)
+  data/mockDb.ts          인메모리 목업 (`EXPO_PUBLIC_MOCK=true` 일 때만 쓰인다)
   hooks/chat.ts           React Query 훅 — 서버 상태의 소유자
-  stores/session.ts       Zustand — 토큰·언어처럼 클라이언트 전용 상태만
+  hooks/realtime.ts       WS 이벤트 → 캐시 반영 (D-209) — 배선은 chatSocket, 규칙은 여기
+  stores/session.ts       Zustand — 토큰(secure-store 로 영속)·언어 등 클라이언트 전용 상태
   i18n/                   ko/en/ja 카탈로그 (한국어 하드코딩 금지, D-093)
   ui/                     nativewind 프리미티브
 ```
@@ -108,14 +112,29 @@ src/
 > 도메인 규칙은 `src/data/rules.ts` 에 서버 `domain/chat.rs` 와 **같은 함수명**으로 둬서, 연결할 때
 > 목업과 서버의 판정을 눈으로 대조할 수 있게 한다.
 
-### ② 연결 — M9 (①이 끝난 뒤)
-1. **로그인** — `POST /api/v1/auth/login`(1st-party 폼 로그인, §11-1)으로 토큰을 받아
+### ② 연결 — M9 (①이 끝난 뒤) — **1~3 구현 완료 (D-209)**
+1. ~~**로그인** — `POST /api/v1/auth/login`(1st-party 폼 로그인, §11-1)으로 토큰을 받아
    `expo-secure-store` 에. 소셜은 `expo-auth-session` 으로 브라우저 왕복. 갱신은 기존
-   `/api/oauth/token` `grant_type=refresh_token`.
-2. **데이터** — `src/data/chatClient.ts` 에 `httpClient` 를 만들어 `chatClient` 가 그것을 내보내게 한다.
-   `Authorization: Bearer <access_token>` 만 붙이면 되고, **화면과 훅은 건드리지 않는다**. `IS_MOCK=false`.
-3. **실시간** — `/api/v1/chat/ws` 를 열어 `ChatEvent` 를 받아 `queryClient.setQueryData` 로 캐시에 붙인다
-   (타입은 `src/api/types.ts` 에 이미 있다). 끊기면 재조회로 메운다.
-4. **푸시** — `expo-notifications` 토큰을 `/api/v1/chat/push_token` 에 등록(백엔드 워커는 M5 미구현).
+   `/api/oauth/token` `grant_type=refresh_token`.~~ → `src/data/authClient.ts` +
+   `src/stores/session.ts`(웹은 SecureStore 자체가 없어 메모리뿐). **소셜은 여전히 자격증명이
+   없어 건너뛴다** — `loginWithSocial()` 은 `provider_unavailable` 을 던진다.
+2. ~~**데이터** — `src/data/chatClient.ts` 에 `httpClient` 를 만들어 `chatClient` 가 그것을
+   내보내게 한다.~~ → `src/data/httpClient.ts`(fetch 래퍼 + 401 시 refresh 한 번 + 재시도) +
+   5개 client(`auth`/`chat`/`friend`/`invite`/`moderation`) 전부 전환. `config.IS_MOCK`
+   (`.env EXPO_PUBLIC_MOCK`) 하나로 목업/실서버를 가른다 — 기본은 `false`(실서버).
+3. ~~**실시간** — `/api/v1/chat/ws` 를 열어 `ChatEvent` 를 받아 `queryClient.setQueryData` 로
+   캐시에 붙인다.~~ → `src/data/chatSocket.ts` + `src/hooks/realtime.ts`.
+   **웹에서는 연결하지 않는다** — 인증이 `Authorization` 헤더뿐인데 브라우저 `WebSocket` API
+   는 핸드셰이크에 커스텀 헤더를 못 싣는다(표준의 한계). RN 의 `WebSocket` 세 번째 인자(헤더)
+   는 네이티브 전용 확장이라 iOS/Android 에서만 인증된다.
+4. **푸시** — `expo-notifications` 토큰을 `/api/v1/chat/push_token` 에 등록. **의도적으로
+   보류** — 이 앱의 "네이티브 모듈 없이 Expo Go·웹에서 그대로 돈다" 원칙과 충돌한다
+   (SDK 53+ iOS 원격 푸시는 Expo Go 미지원). 백엔드 워커는 D-208 로 이미 완성돼 있다.
+
+연결하며 서버 쪽 계약 배선 누락 3건도 함께 고쳤다(D-209): `GET /chat/policy` 자체가
+없었고, 대화 목록·상세·생성 응답이 `my_settings`(뮤트·고정·숨김, 응용 층엔 있었다)를
+안 실어 보내고 있었고, `uploadAttachment` 가 대화 id 를 안 받아 서버 경로와 계약이
+안 맞았다. `avatar`/`retention_days` 는 스키마 자체가 없어(D-206/D-205 잔여) 그대로 두고
+클라이언트에서 기본값을 채운다.
 
 API 명세: `/api/openapi.json` · 사람이 읽는 문서: `/developer/docs`

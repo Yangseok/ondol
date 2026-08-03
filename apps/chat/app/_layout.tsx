@@ -10,10 +10,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { View } from 'react-native';
 
-import { useSessionStore } from '../src/stores/session';
+import { hydrateSession, useSessionStore } from '../src/stores/session';
 import { headerOptions, useNavColors } from '../src/ui/theme';
 import { useT } from '../src/i18n';
+import { useChatRealtime } from '../src/hooks/realtime';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,26 +27,39 @@ const queryClient = new QueryClient({
   },
 });
 
-/** 로그인 전에는 (auth) 밖으로 못 나가고, 로그인 후에는 (auth) 에 머물지 않는다. */
+/**
+ * 로그인 전에는 (auth) 밖으로 못 나가고, 로그인 후에는 (auth) 에 머물지 않는다.
+ *
+ * **`hydrated` 가 끝나기 전에는 아무 곳으로도 보내지 않는다** — 저장된 세션을 복원하는
+ * 중인데 `user` 가 아직 `null` 이라고 로그인 화면으로 튕기면, 복원이 끝나는 순간 다시
+ * 탭으로 튕기는 화면 깜빡임이 생긴다.
+ */
 function useAuthGate() {
   const user = useSessionStore((s) => s.user);
+  const hydrated = useSessionStore((s) => s.hydrated);
   const segments = useSegments();
   const router = useRouter();
 
   useEffect(() => {
+    if (!hydrated) return;
     const inAuthGroup = segments[0] === '(auth)';
     if (!user && !inAuthGroup) {
       router.replace('/(auth)/login');
     } else if (user && inAuthGroup) {
       router.replace('/(tabs)');
     }
-  }, [user, segments, router]);
+  }, [user, hydrated, segments, router]);
 }
 
 function RootNavigator() {
   useAuthGate();
+  useChatRealtime();
+  const hydrated = useSessionStore((s) => s.hydrated);
   const t = useT();
   const c = useNavColors();
+  // 복원 중에는 빈 화면(즉시 사라짐, 대부분 SecureStore 조회 한 번) — 로그인/탭 화면이
+  // 잘못된 상태로 잠깐 그려졌다 바뀌는 것보다 낫다.
+  if (!hydrated) return <View style={{ flex: 1, backgroundColor: c.surface }} />;
   return (
     // iOS 뒤로가기 버튼은 **이전 화면의 title** 을 라벨로 쓴다. 탭 그룹에는 title 이 없어
     // 세그먼트 이름인 "(tabs)" 가 그대로 노출된다 — 화면마다 라벨을 못박아야 한다.
@@ -91,6 +106,9 @@ function RootNavigator() {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    void hydrateSession();
+  }, []);
   return (
     <QueryClientProvider client={queryClient}>
       <SafeAreaProvider>

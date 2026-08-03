@@ -168,7 +168,32 @@ fn card_json(c: &ConversationCard) -> serde_json::Value {
     );
     obj.insert("unread".into(), json!(c.unread));
     obj.insert("my_role".into(), json!(c.my_role));
+    // 앱 계약(`ConversationCard.my_settings`)이 요구하는 필드다 — 응용 층은 이미 채워서
+    // 돌려주는데(§11-4 2-6) 여기서 빠뜨리고 있었다. 빠지면 뮤트·고정·숨김이 전부 "꺼짐"으로
+    // 읽혀, 화면은 이미 §11-4에서 완성했는데 실연결 순간 조용히 무너진다.
+    obj.insert("my_settings".into(), settings_json(&c.my_settings));
     v
+}
+
+// ───────────────────── 정책 ─────────────────────
+
+/// GET /api/v1/chat/policy — 사이트 전역 채팅 정책 (§11-6, D-209).
+///
+/// `chat_retention.rs` 워커가 읽는 것과 **같은 두 설정**을 읽는다 — 값이 갈리면 화면이
+/// 보여주는 보존 안내와 실제로 지워지는 시점이 서로 다른 말을 하게 된다. 대화 응답에
+/// 섞지 않고 한 번만 주는 이유는 `ChatPolicy` 타입 주석에 — 관리자가 바꿨을 때 무엇을
+/// 무효화해야 하는지가 대화 수만큼 흩어지지 않게 하기 위해서다.
+pub async fn chat_policy(State(state): State<AppState>, Extension(auth): Extension<ApiAuth>) -> ApiResult {
+    require_scope(&auth, "message:read")?;
+    let days: i64 = crate::handlers::setting_value(&state, "chat_retention_days", "0")
+        .await
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mode = crate::handlers::setting_value(&state, "chat_retention_mode", "anonymize")
+        .await
+        .unwrap_or_else(|_| "anonymize".to_string());
+    Ok(Json(json!({ "data": { "retention_days": days, "retention_mode": mode } })).into_response())
 }
 
 // ───────────────────── 대화 ─────────────────────
@@ -260,6 +285,11 @@ pub async fn create_conversation(
             serde_json::Value::Array(detail.participants.iter().map(participant_json).collect()),
         );
         obj.insert("my_role".into(), json!(detail.my_role));
+        // `CreatedConversation`은 `ConversationDetail`을 확장한다 — 아래 세 필드가 빠지면
+        // 방금 만든 대화 화면에서만 안읽음·설정·가입시각이 undefined 로 온다.
+        obj.insert("unread".into(), json!(detail.unread));
+        obj.insert("my_settings".into(), settings_json(&detail.my_settings));
+        obj.insert("my_joined_at".into(), json!(detail.my_joined_at));
         // false = 이미 있던 direct 대화를 돌려줬다(클라이언트가 화면 전환만 하면 된다).
         obj.insert("created".into(), json!(out.created));
     }
@@ -289,6 +319,10 @@ pub async fn conversation_detail(
         );
         obj.insert("my_role".into(), json!(detail.my_role));
         obj.insert("unread".into(), json!(detail.unread));
+        // card_json 과 같은 누락 — 대화 상세도 my_settings·my_joined_at 을 안 실어 보내고 있었다
+        // (history_visibility='since_join' 판정과 알림 설정 화면이 이 값을 그대로 쓴다).
+        obj.insert("my_settings".into(), settings_json(&detail.my_settings));
+        obj.insert("my_joined_at".into(), json!(detail.my_joined_at));
     }
     Ok(Json(json!({ "data": v })).into_response())
 }

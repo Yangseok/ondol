@@ -8,6 +8,8 @@
  */
 import type { BlockedUser, ReportInput, ReportReceipt } from '../api/types';
 import { mockModeration } from './mockDb';
+import { apiFetch } from './httpClient';
+import { IS_MOCK } from '../config';
 
 export interface ModerationClient {
   /**
@@ -27,4 +29,19 @@ const mockClient: ModerationClient = {
   unblock: (userId) => mockModeration.unblock(userId),
 };
 
-export const moderationClient: ModerationClient = mockClient;
+const realClient: ModerationClient = {
+  async report(input) {
+    return (await apiFetch<{ data: ReportReceipt }>('/chat/reports', { method: 'POST', body: input })).data;
+  },
+  async listBlocks() {
+    return (await apiFetch<{ data: BlockedUser[] }>('/chat/blocks')).data;
+  },
+  async block(userId) {
+    await apiFetch('/chat/blocks', { method: 'POST', body: { user_id: userId } });
+  },
+  async unblock(userId) {
+    await apiFetch(`/chat/blocks/${userId}`, { method: 'DELETE' });
+  },
+};
+
+export const moderationClient: ModerationClient = IS_MOCK ? mockClient : realClient;

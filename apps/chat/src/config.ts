@@ -67,3 +67,12 @@ export function absoluteUrl(path: string): string {
 export function openWeb(path: string): void {
   Linking.openURL(`${WEB_ORIGIN}${path}`).catch(() => {});
 }
+
+/**
+ * 목업 대신 실제 서버에 붙일지 (M9, D-209) — `src/data/*Client.ts` 전부가 여기 하나만 본다.
+ *
+ * 기본값은 `false`(실연결)다: 화면(M7)이 이미 다 있고 서버(M8)도 다 있으므로, 이제부터는
+ * 서버 없이 화면만 볼 때만 명시적으로 켜는 값이 됐다 — 예전엔 반대였다(기본이 목업이고
+ * 서버가 아직 없었다).
+ */
+export const IS_MOCK = env(process.env.EXPO_PUBLIC_MOCK, 'false') === 'true';

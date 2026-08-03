@@ -72,6 +72,7 @@
     {# 채팅(message:*)은 관리자 전용 (D-207) — 회원은 이 스코프로 앱을 만들 수 없으므로
        문서를 보여줘도 forbidden_scope 로 막히는 죽은 문서가 된다. #}
     <div class="grp">{{ t(key="dv.grp_chat", lang=lang) }}</div>
+    <a href="#ep-chat-policy">{{ t(key="dv.ep_chat_policy", lang=lang) }}</a>
     <a href="#ep-chat-convs">{{ t(key="dv.ep_chat_convs", lang=lang) }}</a>
     <a href="#ep-chat-create">{{ t(key="dv.ep_chat_create", lang=lang) }}</a>
     <a href="#ep-chat-conv">{{ t(key="dv.ep_chat_conv", lang=lang) }}</a>
@@ -317,6 +318,16 @@
       <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "id": 5, "title": "1절", "kind": "section",
             "content": "&lt;p&gt;본문&lt;/p&gt;" } }</pre></div>
     </section>
+
+    {% if user and (user.is_admin or "api" in user.caps) %}
+    <section class="api-ep" id="ep-chat-policy">
+      <h3>{{ t(key="dv.ep_chat_policy", lang=lang) }}</h3>
+      <div class="api-sig"><span class="api-m get">GET</span><span class="api-path">/api/v1/chat/policy</span><span class="badge">message:read</span></div>
+      <p class="desc">{{ t(key="dv.chat_policy_desc", lang=lang) }}</p>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.req", lang=lang) }}</div><pre>curl {{ site_url }}/api/v1/chat/policy -H "Authorization: Bearer {{ t(key="dv.ex_token", lang=lang) }}"</pre></div>
+      <div class="api-ex"><div class="lbl">{{ t(key="dv.resp200", lang=lang) }}</div><pre>{ "data": { "retention_days": 0, "retention_mode": "anonymize" } }</pre></div>
+    </section>
+    {% endif %}
 
     {% if user and (user.is_admin or "api" in user.caps) %}
     <section class="api-ep" id="ep-chat-convs">

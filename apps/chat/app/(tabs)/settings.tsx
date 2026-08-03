@@ -2,7 +2,8 @@
  * 설정 — 계정·언어·알림.
  *
  * 화면에는 데이터 출처를 적지 않는다 (D-170 번복): 목업이라도 **실제 제품과 같은 화면**이어야
- * 화면 검토가 제대로 된다. 지금이 목업이라는 사실은 README 와 `chatClient.IS_MOCK` 에 남아 있다.
+ * 화면 검토가 제대로 된다. 목업으로 돌아갈지는 README 와 `config.IS_MOCK`(.env `EXPO_PUBLIC_MOCK`)
+ * 하나로 정한다(D-209).
  */
 import { Pressable, ScrollView, Switch, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';

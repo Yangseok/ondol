@@ -8,6 +8,8 @@
 import type { Friend, FriendListFilter } from '../api/types';
 import { ME, mockFriends } from './mockDb';
 import type { FriendRequestOutcome } from './rules';
+import { apiFetch } from './httpClient';
+import { IS_MOCK } from '../config';
 
 export interface FriendClient {
   list(filter: FriendListFilter): Promise<Friend[]>;
@@ -33,4 +35,29 @@ const mockClient: FriendClient = {
   remove: (userId) => mockFriends.remove(ME.id, userId),
 };
 
-export const friendClient: FriendClient = mockClient;
+const realClient: FriendClient = {
+  async list(filter) {
+    return (await apiFetch<{ data: Friend[] }>(`/chat/friends?status=${filter}`)).data;
+  },
+  async pendingCount() {
+    return (await apiFetch<{ data: { pending: number } }>('/chat/friends/pending_count')).data.pending;
+  },
+  async request(userId) {
+    const { data } = await apiFetch<{ data: { outcome: FriendRequestOutcome } }>('/chat/friends', {
+      method: 'POST',
+      body: { user_id: userId },
+    });
+    return data.outcome;
+  },
+  async accept(userId) {
+    await apiFetch(`/chat/friends/${userId}/accept`, { method: 'POST' });
+  },
+  async reject(userId) {
+    await apiFetch(`/chat/friends/${userId}/reject`, { method: 'POST' });
+  },
+  async remove(userId) {
+    await apiFetch(`/chat/friends/${userId}`, { method: 'DELETE' });
+  },
+};
+
+export const friendClient: FriendClient = IS_MOCK ? mockClient : realClient;

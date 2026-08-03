@@ -5013,6 +5013,105 @@ D-151(메일 다국어)은 그 메일을 **유발한 사람**의 UI 언어를 �
   사람을 실제 DB 상태로 걸러내는지를 통합 테스트 5건이 본다. 도메인 단위 테스트 5건
   (`should_push` 3 + `should_forget_push_token` 2) 은 그 판정 자체의 순수 로직을 본다.
 
+## D-209: 화면이 이미 다 있는데, 서버로 가는 문이 하나도 없었다 (2026-08-04)
+
+M9(연결)의 본체 — 목업(`IS_MOCK=true`)을 걷어내고 `apps/chat`을 실제 백엔드에 붙였다.
+로그인·`httpClient`·WS 구독·목업 삭제까지가 이번 범위이고, **푸시 등록은 뺐다**(이유는 아래).
+
+### 계약을 다시 읽다가 발견한 세 가지 배선 누락
+
+앱의 `src/api/types.ts`는 D-183 때 서버보다 먼저 계약을 확정해 둔 파일이다("M8이 여기 맞춘다").
+실제로 붙여 보니 서버가 그 계약을 못 지키는 자리가 셋 있었다 — 전부 **응용 층은 값을 이미
+갖고 있는데 DTO 조립 함수(`chat.rs`)가 안 실어 보내는** 같은 모양의 결함이다:
+
+1. **`GET /chat/policy` 자체가 없었다.** `chatClient.policy()`가 부를 곳이 없어 대화 화면의
+   보존 안내 배너(D-193)가 실연결 즉시 죽는다. `chat_retention.rs` 워커가 읽는 것과 같은
+   두 설정(`chat_retention_days`/`chat_retention_mode`)을 그대로 비추는 핸들러를 신설했다.
+2. **`card_json`/`conversation_detail`/`create_conversation` 응답 모두 `my_settings`를
+   빠뜨렸다.** `ConversationCard.my_settings`(뮤트·고정·숨김)는 응용 층
+   (`application::chat::ConversationCard`)이 이미 채워서 반환하는데, JSON 조립 시점에
+   담지 않고 있었다 — 실연결하면 모든 대화가 "뮤트 안 함·고정 안 함·숨김 안 함"으로만
+   보인다(§11-4 2-6 화면이 D-198 때 이미 완성돼 있었는데도). `create_conversation`은
+   추가로 `unread`·`my_joined_at`도 빠뜨려 `CreatedConversation`(`ConversationDetail`
+   확장) 계약을 못 지켰다. 세 자리 모두 이미 조회해 둔 `detail`/`c` 값을 얹기만 하면
+   되는 수선이었다 — 응용 층을 다시 쿼리하지 않는다.
+3. **`uploadAttachment`가 대화 id를 안 받았다.** 서버 경로가
+   `/chat/conversations/{id}/attachments`(참여자만 올리게 하는 근거)인데, 앱 인터페이스는
+   `(uri, mime, size)`뿐이었다 — 목업은 대화 구분 없이 그냥 저장해서 드러나지 않았던 계약
+   결함이다. `uploadAttachment(conversationId, uri, mime, size)`로 시그니처를 바꾸고
+   `useSendWithAttachments`/`useUpdateConversationAvatar`(둘 다 이미 `id`를 쥐고 있었다)
+   호출부만 고쳤다.
+
+세 가지 다 통합 테스트로 확인했다(`tests/chat.rs`: `policy_reflects_retention_settings`,
+`conversation_responses_include_my_settings_and_joined_at`).
+
+### `avatar`·`retention_days`는 고치지 않는다 — 스키마가 없다
+
+`Conversation.avatar`(D-206 잔여)와 `retention_days`(D-205 잔여, 대화별 축)는 위 셋과 달리
+**Rust 구조체 자체에 필드가 없다** — 값을 담아 보낼 데이터가 없다, DTO 조립 누락이 아니라
+스키마 공백이다. 이번 라운드는 "그룹 아바타 서버 저장"을 명시적으로 미뤘으므로(사용자가
+메뉴에서 다른 항목을 골랐다), 여기서 컬럼을 추가하지 않는다. 대신 `chatClient.ts`의
+`normalizeConversation()`이 빈 문자열/`null`로 채워 계약 타입은 지키되, `updateConversation()`
+이 `patch.avatar`를 받으면 **조용히 성공한 척하지 않고 에러를 던진다** — 사용자가 그룹 사진을
+바꿨는데 서버가 저장 못 하는 걸 화면이 "성공"으로 보여주는 것이 최악이다.
+
+### `httpClient` — 세 가지 일만 한다
+
+fetch 래퍼(`src/data/httpClient.ts`)는 base URL 붙이기·`Authorization` 주입·401 이면
+refresh 토큰으로 **한 번만** 갱신해 재시도, 그 이상은 하지 않는다. 캐싱·재시도 정책은
+React Query 가 이미 갖고 있다(D-137 §2, 서버 상태는 한 곳만 갖는다는 원칙을 클라이언트
+쪽에도 그대로 적용). refresh 동시 요청은 in-flight Promise 하나로 합친다 — 여러 요청이
+동시에 401을 맞아도 `/api/oauth/token`은 한 번만 나간다.
+
+`ApiClientError`는 서버 오류 봉투 전체(`raw`)를 들고 다닌다 — `captcha_required`의
+`challenge`, `withdrawal_pending`의 `pending`처럼 `error` 옆에 형제 필드로 오는 값을
+호출부(`authClient.login`)가 그대로 꺼내 쓴다.
+
+### 세션은 `expo-secure-store`, 웹은 못 한다
+
+`stores/session.ts`가 토큰을 시큐어스토어에 저장한다(`rememberMe=false`면 저장하지 않는다).
+**웹은 SecureStore 자체가 없다** — 네이티브 키체인/키스토어 전용 API라 웹에서는 항상
+메모리뿐이고 새로고침하면 로그아웃된다. README의 "Expo Go·웹에서 그대로 돈다"는 **화면
+확인용** 전제였지 세션 영속을 약속한 적이 없다 — 이 차이를 코드 주석에 명시했다.
+
+기동 시 복원(`hydrateSession`)이 끝나기 전에는 `useAuthGate`가 아무 곳으로도 보내지 않는다
+(`hydrated` 플래그) — 안 그러면 복원 중 잠깐 `user===null`을 보고 로그인 화면으로 튕겼다가
+복원이 끝나는 순간 다시 탭으로 튕기는 깜빡임이 생긴다.
+
+### WS는 네이티브에서만 인증된다 — 브라우저의 한계이지 이 앱의 선택이 아니다
+
+`/api/v1/chat/ws`의 인증은 `Authorization` 헤더뿐인데, 브라우저 `WebSocket` API는 핸드셰이크에
+커스텀 헤더를 실을 방법이 없다(표준 자체의 제약). React Native의 `WebSocket`은 세 번째 인자로
+헤더를 받는 **네이티브 전용 확장**이라 iOS/Android에서는 그대로 인증된다. 그래서
+`connectChatSocket`은 `Platform.OS === 'web'`이면 아예 열지 않는다 — 실패를 반복하는 재연결
+루프보다, 애초에 시도하지 않는 것이 정직하다.
+
+이벤트 → 캐시 반영은 두 갈래다(D-188과 같은 판단): **지금 화면에 뜬 메시지 목록에는 바로
+끼워 넣는다**(그게 실시간의 요점이다, 열려 있지 않은 대화의 캐시는 미리 만들지 않는다).
+그 밖의 파생값(목록 정렬·안읽음·참여자 변화)은 전부 무효화한다 — 이벤트 하나의 필드만으로
+서버가 무엇을 계산했는지 다 알 수 없고, 잘못 추측해 보여주는 비용이 재조회 한 번보다 크다.
+`typing` 이벤트는 어떤 화면도 그리지 않으므로 처리하지 않는다(쓰지 않는 상태를 미리 만들지 않는다).
+
+### 뺀 것 둘 — 이유가 있다
+
+- **소셜 로그인 실연동**(카카오·네이버·구글·Apple)은 여전히 API 자격증명이 없어 건너뛴다
+  (앞선 세션들과 같은 제약). `authClient.loginWithSocial()`은 `provider_unavailable`을
+  던진다 — 서버가 "이 사이트에 그 제공자가 설정되지 않았다"고 답할 때와 같은 코드라 화면
+  문구가 이미 자연스럽다. 가짜 성공을 만들지 않는다.
+- **푸시 토큰 등록**(`expo-notifications`)은 이번 라운드에서 뺐다. README가 이 앱의 원칙으로
+  못박은 것이 "네이티브 모듈을 쓰지 않아 Expo Go·웹에서 그대로 돈다(dev build 불필요)"인데,
+  Expo SDK 53 이후 iOS 원격 푸시는 Expo Go에서 동작하지 않는다 — 추가하면 이 앱 전체가
+  dev build를 요구하게 된다. 그 트레이드오프를 받아들일지는 사용자가 고를 결정이라 이번에는
+  건드리지 않았다(백엔드 워커는 D-208로 이미 완성돼 있다 — 언제든 이어 붙일 수 있다).
+
+### vitest 가 RN 을 만나다
+
+`rules.test.ts`(순수 판정 함수만 본다는 게 D-183의 전제)가 `hooks/chat.ts`를 거쳐
+`chatClient` → `httpClient` → `session.ts`로 이어지는 import 그래프를 타면서 처음으로
+`react-native`/`expo-secure-store`까지 끌고 들어왔다 — RN 소스는 Flow 문법이라 Vite가
+파싱하지 못해 무관한 판정 테스트가 깨졌다. `vitest.config.ts`에 두 모듈을 가벼운 스텁으로
+`resolve.alias`했다 — Metro(실제 앱 번들)는 이 설정을 보지 않으므로 프로덕션 코드는 그대로다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

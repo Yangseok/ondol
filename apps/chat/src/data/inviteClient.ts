@@ -11,6 +11,8 @@
  */
 import type { ChannelCard, Invite, InvitePreview } from '../api/types';
 import { ME, mockChannels, mockInvites } from './mockDb';
+import { apiFetch } from './httpClient';
+import { IS_MOCK } from '../config';
 
 export interface InviteClient {
   /** 대화의 초대 링크 목록 (방장) */
@@ -33,7 +35,7 @@ export interface ChannelClient {
   join(id: number): Promise<void>;
 }
 
-export const inviteClient: InviteClient = {
+const mockInviteClient: InviteClient = {
   list: (conversationId) => mockInvites.list(conversationId),
   create: (conversationId, ttlDays, maxUses) => mockInvites.create(conversationId, ttlDays, maxUses),
   revoke: (conversationId, code) => mockInvites.revoke(conversationId, code),
@@ -41,7 +43,49 @@ export const inviteClient: InviteClient = {
   accept: (code) => mockInvites.accept(code, ME.id),
 };
 
-export const channelClient: ChannelClient = {
+const mockChannelClient: ChannelClient = {
   list: (q) => mockChannels.list(ME.id, q),
   join: (id) => mockChannels.join(id, ME.id),
 };
+
+const realInviteClient: InviteClient = {
+  async list(conversationId) {
+    return (await apiFetch<{ data: Invite[] }>(`/chat/conversations/${conversationId}/invites`)).data;
+  },
+  async create(conversationId, ttlDays, maxUses) {
+    return (
+      await apiFetch<{ data: Invite }>(`/chat/conversations/${conversationId}/invites`, {
+        method: 'POST',
+        body: { ttl_days: ttlDays, max_uses: maxUses },
+      })
+    ).data;
+  },
+  async revoke(conversationId, code) {
+    await apiFetch(`/chat/conversations/${conversationId}/invites/${code}`, { method: 'DELETE' });
+  },
+  async preview(code) {
+    return (await apiFetch<{ data: InvitePreview }>(`/chat/invites/${code}`)).data;
+  },
+  async accept(code) {
+    return (
+      await apiFetch<{ data: { conversation_id: number } }>(`/chat/invites/${code}/accept`, {
+        method: 'POST',
+      })
+    ).data.conversation_id;
+  },
+};
+
+const realChannelClient: ChannelClient = {
+  async list(q) {
+    const { data } = await apiFetch<{ data: ChannelCard[] }>(`/chat/channels?q=${encodeURIComponent(q)}`);
+    // `chat_conversations` 에 avatar 컬럼이 없다(D-206 잔여) — chatClient 의 normalizeConversation
+    // 과 같은 이유로 빈 문자열을 채운다(이름 첫 글자 대체 표시로 충분한 자리).
+    return data.map((c) => ({ ...c, avatar: '' }));
+  },
+  async join(id) {
+    await apiFetch(`/chat/conversations/${id}/join`, { method: 'POST' });
+  },
+};
+
+export const inviteClient: InviteClient = IS_MOCK ? mockInviteClient : realInviteClient;
+export const channelClient: ChannelClient = IS_MOCK ? mockChannelClient : realChannelClient;

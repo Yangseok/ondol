@@ -23,7 +23,9 @@ import type {
   WithdrawalPending,
   WithdrawalResult,
 } from '../api/types';
+import { CLIENT_ID, IS_MOCK } from '../config';
 import { ME } from './mockDb';
+import { apiFetch, ApiClientError } from './httpClient';
 
 /** 서버 오류 코드를 그대로 들고 다니는 예외 — 화면은 `code` 로만 분기한다. */
 export class AuthError extends Error {
@@ -161,7 +163,95 @@ const mockClient: AuthClient = {
   },
 };
 
-export const authClient: AuthClient = mockClient;
+/** 서버가 아는 코드는 `AuthError` 로, 그 밖(네트워크 등)은 화면이 이미 구분해 처리한다. */
+const KNOWN_CODES = new Set<AuthErrorCode>([
+  'invalid_credentials',
+  'captcha_required',
+  'too_many_attempts',
+  'dormant_account',
+  'client_not_first_party',
+  'client_disabled',
+  'provider_disabled',
+  'provider_unavailable',
+  'invalid_social_token',
+  'social_email_taken',
+  'withdrawal_pending',
+]);
+
+/**
+ * `captcha_required`/`withdrawal_pending` 은 `challenge`/`pending` 이 함께 와야 뜻이 서므로
+ * 각 메서드가 직접 처리한다(위 `login`) — 여기서는 그 밖의 알려진 코드만 옮긴다.
+ */
+function toAuthError(e: unknown): unknown {
+  if (!(e instanceof ApiClientError)) return e;
+  if (KNOWN_CODES.has(e.code as AuthErrorCode)) return new AuthError(e.code as AuthErrorCode);
+  return e;
+}
+
+const realClient: AuthClient = {
+  async login({ loginId, password, captcha }) {
+    try {
+      return await apiFetch<AuthSession>('/auth/login', {
+        method: 'POST',
+        auth: false,
+        body: {
+          client_id: CLIENT_ID,
+          login_id: loginId,
+          password,
+          captcha: captcha ? { id: captcha.id, answer: captcha.answer } : undefined,
+        },
+      });
+    } catch (e) {
+      if (e instanceof ApiClientError && e.code === 'captcha_required') {
+        throw new AuthError('captcha_required', { challenge: e.extra('challenge') as CaptchaChallenge });
+      }
+      if (e instanceof ApiClientError && e.code === 'withdrawal_pending') {
+        throw new AuthError('withdrawal_pending', { pending: e.extra('pending') as WithdrawalPending });
+      }
+      throw toAuthError(e);
+    }
+  },
+
+  async loginWithSocial(_provider) {
+    // 카카오·네이버·구글·Apple 실연동(브라우저/네이티브 시트 왕복)은 아직 없다 — 자격증명이
+    // 없어 API 구현이 불가능한 현재 단계에서는 건너뛴다. 서버가 "이 사이트에 그 제공자가
+    // 설정되지 않았다"고 답할 때와 같은 코드라 화면 문구가 이미 자연스럽다.
+    throw new AuthError('provider_unavailable');
+  },
+
+  async restoreWithdrawal(loginId, password) {
+    try {
+      return await apiFetch<AuthSession>('/auth/restore', {
+        method: 'POST',
+        auth: false,
+        body: { client_id: CLIENT_ID, login_id: loginId, password },
+      });
+    } catch (e) {
+      throw toAuthError(e);
+    }
+  },
+
+  async withdrawalOptions() {
+    // 이 응답은 `{data:...}` 로 감싸지 않는다(핸들러가 그대로 반환) — chat.rs 계열과 다르다.
+    return apiFetch<WithdrawalOptions>('/auth/withdrawal-options');
+  },
+
+  async deleteAccount(proof: ReauthProof) {
+    try {
+      return await apiFetch<WithdrawalResult>('/auth/account', {
+        method: 'DELETE',
+        body:
+          proof.kind === 'password'
+            ? { kind: 'password', password: proof.password }
+            : { kind: 'social' },
+      });
+    } catch (e) {
+      throw toAuthError(e);
+    }
+  },
+};
+
+export const authClient: AuthClient = IS_MOCK ? mockClient : realClient;
 
 /**
  * 회원가입·비밀번호 찾기는 **웹으로 보낸다** (§11-1).
