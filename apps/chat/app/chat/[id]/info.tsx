@@ -87,7 +87,15 @@ export default function ConversationInfoScreen() {
     setAvatarError(null);
     changeAvatar.mutate(
       { uri: a.uri, mime: a.mimeType ?? 'image/jpeg', size: a.fileSize ?? 0 },
-      { onError: () => setAvatarError(t('info.avatar_upload_failed')) },
+      {
+        onError: (e) => {
+          // 화면엔 일반 문구만 보여주지만(D-184, 임시 문구 금지 원칙과 별개로 사용자에게
+          // 서버 내부 사정을 노출하지 않는다), 실제 원인은 Metro 콘솔에 남긴다 — 그래야
+          // "다시 시도해 주세요"만 보고는 알 수 없는 원인(네트워크·형식·권한)을 진단할 수 있다.
+          console.error('[avatar upload failed]', e);
+          setAvatarError(t('info.avatar_upload_failed'));
+        },
+      },
     );
   }
 
