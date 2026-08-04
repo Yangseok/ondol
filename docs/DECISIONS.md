@@ -5447,6 +5447,35 @@ D-211 의 검증 자체가 **부분적으로만 통과된 것을 "됐다"고 기
 "하나로 통일했다"는 결정에는 특히 조심해야 한다 — 통일이 옳으려면 통일한 **양쪽 다** 실제
 경로를 통과시켰어야 한다.
 
+### 후속 6 — 관리자 업로드 파일 관리에 채팅·프로필 아바타 탭 추가 (D-212 잔여, ROADMAP M9)
+
+`/admin/uploads`(D-069)에 두 탭을 추가했다. **채팅 첨부**(`chat_attachments`)는
+`deleted_at` 컬럼이 없어(메시지 자체가 이미 소프트 삭제라 이중으로 안 남긴다) 에디터
+이미지와 같은 하드 삭제(파일+행)로 뒀다. 여기서 새로 넣은 규칙 하나: **지금 어느 대화의
+아바타로 걸려 있는 파일은 삭제 버튼을 주지 않는다**(`chat_conversations.avatar` 와
+`EXISTS` 로 대조) — 안 막으면 관리자가 D-212 의 자동 정리 경로를 벗어나 지워서 그
+그룹의 화면을 그 자리에서 깨뜨린다. **프로필 아바타**(`users.avatar`)는 업로드
+추적 테이블 자체가 없어 갤러리가 아니라 "아바타를 설정한 회원" 목록이고, 삭제는
+파일 삭제 + 컬럼을 빈 문자열로 되돌리는 것(`profile.rs::avatar_upload` 의 자동 정리와
+같은 동작).
+
+`chat` 기능이 꺼진 빌드를 배려했다: 탭은 `cfg!(feature = "chat")` 로 보이지 않게 하고
+(`chat_attachments` 테이블이 그 빌드엔 없다), 삭제 핸들러 자체와 라우트 등록은
+`#[cfg(feature = "chat")]` 로 없앤다 — URL 을 직접 두드리는 것까지 막아야 하므로 `page()`
+의 문자열 비교 가드보다 한 단계 더 확실한 방법을 썼다(`admin::chat_routes()` 의 채팅
+신고 큐와 같은 기준). 이 참에 `--no-default-features` 로 확인해 보니 `moderation.rs`·
+`handlers/admin/settings.rs` 가 `chat` 없이는 이미 컴파일이 안 되는 **기존** 결함을
+발견했다 — 이번 변경과 무관하고 범위 밖이라 손대지 않았다, 다음에 이 근처를 만질 사람을
+위해 여기 남겨 둔다.
+
+**경로 저장 관례가 갈래마다 다르다**는 것도 여기서 다시 문제였다 — `chat_attachments.path`
+는 `/uploads/` 접두 URL, `users.avatar`/`editor_images.stored_name`/`attachments.stored_name`
+은 접두사 없는 상대 경로다. 후속 5 까지 세 번이나 이 지점에서 발이 걸렸던 만큼, 이번엔
+처음부터 각 삭제 핸들러에 접두사 처리를 명시하고 **통합 테스트로 접두사가 실제로 떨어져
+나가는지**(`chat_attachment_delete_removes_row_and_file`)와 **사용 중인 파일은 정말
+안 지워지는지**(`chat_attachment_currently_used_as_an_avatar_is_not_deleted`)를 고정했다.
+i18n 키 8개를 ko/en/ja 세 파일 모두에 추가, 파리티 테스트로 확인.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

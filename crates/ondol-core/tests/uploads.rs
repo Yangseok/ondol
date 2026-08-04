@@ -125,6 +125,130 @@ async fn missing_upload_serves_placeholder_for_images_only() {
     assert_eq!(txt.status(), 404, "없는 비이미지는 404");
 }
 
+// ── D-212 잔여: 채팅 첨부·프로필 아바타 탭 ─────────────────────────────────────
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_attachment_delete_removes_row_and_file() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (uid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(&admin.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    // `chat_attachments.path` 는 다른 갈래와 달리 `/uploads/` 접두 URL 로 저장된다(D-212) —
+    // 그 모양 그대로 심어서 삭제 핸들러가 접두사를 정말로 떼는지까지 확인한다.
+    let rel = format!("chat/attach/{}.jpg", uniq());
+    let path = std::path::Path::new(&app.state.config.upload_dir).join(&rel);
+    tokio::fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+    tokio::fs::write(&path, b"JPEGDATA").await.unwrap();
+    let full_path = format!("/uploads/{rel}");
+    let (id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO chat_attachments (uploader_id, path, mime, size) VALUES ($1,$2,'image/jpeg',8) RETURNING id",
+    )
+    .bind(uid)
+    .bind(&full_path)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    let res = app
+        .post_form(&admin.client, &format!("/admin/uploads/chat/{id}/delete"), "/admin/uploads?tab=chat", &[])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let (cnt,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM chat_attachments WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 0, "추적 행 삭제");
+    assert!(!path.exists(), "물리 파일 삭제(접두사를 떼고 지웠다는 뜻)");
+}
+
+/// 지금 어느 대화의 아바타로 걸려 있으면 관리자 갤러리에서 지워도 안 지워져야 한다 —
+/// D-212 가 앱에 심어 둔 자동 정리 경로를 관리자가 우회해 그 그룹의 화면을 깨면 안 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_attachment_currently_used_as_an_avatar_is_not_deleted() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (uid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(&admin.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let rel = format!("chat/avatar/{}.jpg", uniq());
+    let path = std::path::Path::new(&app.state.config.upload_dir).join(&rel);
+    tokio::fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+    tokio::fs::write(&path, b"JPEGDATA").await.unwrap();
+    let full_path = format!("/uploads/{rel}");
+    let (id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO chat_attachments (uploader_id, path, mime, size) VALUES ($1,$2,'image/jpeg',8) RETURNING id",
+    )
+    .bind(uid)
+    .bind(&full_path)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("INSERT INTO chat_conversations (kind, title, avatar) VALUES ('group','방',$1)")
+        .bind(&full_path)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_form(&admin.client, &format!("/admin/uploads/chat/{id}/delete"), "/admin/uploads?tab=chat", &[])
+        .await;
+    assert_eq!(res.status(), 303, "지울 수 없어도 에러가 아니라 조용히 넘어간다");
+
+    let (cnt,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM chat_attachments WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 1, "행이 남아 있어야 한다");
+    assert!(path.exists(), "사용 중인 아바타 파일은 지워지면 안 된다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn avatar_clear_removes_file_and_resets_the_column() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let member = app.register().await;
+    let (mid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(&member.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    // `users.avatar` 는 다른 회원 컬럼과 같은 관례로 접두사 없이 상대 경로만 저장한다.
+    let rel = format!("avatar/{}.jpg", uniq());
+    let path = std::path::Path::new(&app.state.config.upload_dir).join(&rel);
+    tokio::fs::create_dir_all(path.parent().unwrap()).await.unwrap();
+    tokio::fs::write(&path, b"JPEGDATA").await.unwrap();
+    ondol_core::sqlx::query("UPDATE users SET avatar = $1 WHERE id = $2")
+        .bind(&rel)
+        .bind(mid)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_form(&admin.client, &format!("/admin/uploads/avatar/{mid}/clear"), "/admin/uploads?tab=avatar", &[])
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let (avatar,): (String,) = ondol_core::sqlx::query_as("SELECT avatar FROM users WHERE id = $1")
+        .bind(mid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(avatar, "", "컬럼이 비워져야 한다");
+    assert!(!path.exists(), "물리 파일도 지워져야 한다");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn non_admin_cannot_open_uploads_manager() {
     let Some(app) = TestApp::spawn().await else { return };

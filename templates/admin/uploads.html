@@ -9,6 +9,8 @@
      hx-boost="true" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <a class="btn {% if tab == 'editor' %}btn-primary{% endif %}" href="/admin/uploads?tab=editor">{{ t(key="adm.tab_editor", lang=lang) }}</a>
   <a class="btn {% if tab == 'attach' %}btn-primary{% endif %}" href="/admin/uploads?tab=attach">{{ t(key="adm.tab_attach", lang=lang) }}</a>
+  {% if chat_feature %}<a class="btn {% if tab == 'chat' %}btn-primary{% endif %}" href="/admin/uploads?tab=chat">{{ t(key="adm.tab_chat", lang=lang) }}</a>{% endif %}
+  <a class="btn {% if tab == 'avatar' %}btn-primary{% endif %}" href="/admin/uploads?tab=avatar">{{ t(key="adm.tab_avatar", lang=lang) }}</a>
 </nav>
 
 <style>
@@ -25,7 +27,65 @@
   .badge-del{background:#ffe3e3;color:#c92a2a;border-radius:6px;padding:1px 6px;font-size:12px}
 </style>
 
-{% if tab == 'attach' %}
+{% if tab == 'chat' %}
+  {% if chat_attachments | length == 0 %}<p class="empty">{{ t(key="adm.no_chat_attachments", lang=lang) }}</p>{% endif %}
+  <div class="upl-grid">
+    {% for a in chat_attachments %}
+    <div class="upl-card">
+      <div class="upl-thumb">
+        {% if a.is_image %}<img src="{{ a.path }}" alt="" loading="lazy">
+        {% else %}<span class="fileicon">📄</span>{% endif %}
+      </div>
+      <div class="upl-body">
+        <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}{% if a.uploader %} · {{ a.uploader }}{% endif %}</span>
+        <span class="meta">
+          {% if a.is_current_avatar %}{{ t(key="adm.chat_avatar_in_use", lang=lang) }}
+          {% elif a.conversation_title %}{{ t(key="adm.chat_conversation_label", lang=lang) }}: {{ a.conversation_title }}
+          {% elif a.message_id %}{{ t(key="adm.chat_conversation_label", lang=lang) }}: #{{ a.message_id }}
+          {% else %}<span class="badge-del">{{ t(key="adm.chat_unattached", lang=lang) }}</span>{% endif %}
+        </span>
+      </div>
+      <div class="upl-foot">
+        <a class="btn btn-sm" href="{{ a.path }}" target="_blank">{{ t(key="adm.review_download", lang=lang) }}</a>
+        {% if a.is_current_avatar %}<span class="meta">{{ t(key="adm.chat_avatar_in_use", lang=lang) }}</span>
+        {% else %}
+        <form method="post" action="/admin/uploads/chat/{{ a.id }}/delete" class="inline"
+              onsubmit="return confirm('{{ t(key="adm.confirm_image_delete", lang=lang) }}');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm upl-del">{{ t(key="common.delete", lang=lang) }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% set base_url = "/admin/uploads?tab=chat&page=" %}
+  {% include "partials/pager_admin.html" %}
+{% elif tab == 'avatar' %}
+  {% if avatars | length == 0 %}<p class="empty">{{ t(key="adm.no_avatars", lang=lang) }}</p>{% endif %}
+  <div class="upl-grid">
+    {% for a in avatars %}
+    <div class="upl-card">
+      <div class="upl-thumb"><img src="/uploads/{{ a.avatar }}" alt="" loading="lazy"></div>
+      <div class="upl-body">
+        <span class="fn">{{ a.nickname }}</span>
+        <span class="meta">@{{ a.username }}</span>
+        {% if a.withdrawing %}<span class="badge" style="background:var(--c-muted)">{{ t(key="adm.badge_withdrawing", lang=lang) }}</span>{% endif %}
+      </div>
+      <div class="upl-foot">
+        <a class="btn btn-sm" href="/uploads/{{ a.avatar }}" target="_blank">{{ t(key="adm.review", lang=lang) }}</a>
+        <form method="post" action="/admin/uploads/avatar/{{ a.id }}/clear" class="inline"
+              onsubmit="return confirm('{{ t(key="adm.confirm_avatar_clear", lang=lang) }}');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm upl-del">{{ t(key="common.delete", lang=lang) }}</button>
+        </form>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% set base_url = "/admin/uploads?tab=avatar&page=" %}
+  {% include "partials/pager_admin.html" %}
+{% elif tab == 'attach' %}
   {% if attachments | length == 0 %}<p class="empty">{{ t(key="adm.no_attachments", lang=lang) }}</p>{% endif %}
   <div class="upl-grid">
     {% for a in attachments %}
