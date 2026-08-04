@@ -18,6 +18,7 @@ import {
   canOpenDirect,
   canReportMessage,
   canSendIn,
+  destinationAfterLogin,
   effectiveRetentionDays,
   shouldShowRetentionNotice,
   friendRequestOutcome,
@@ -28,6 +29,7 @@ import {
   isSendable,
   isWithinHistory,
   rejectionCooledDown,
+  shouldRememberDestination,
   sortConversations,
 } from './rules';
 import { displayAvatar, displayTitle } from '../hooks/chat';
@@ -374,5 +376,29 @@ describe('대화별 설정 (§11-4 2-6)', () => {
       { id: 2, updated_at: daysAgo(9), my_settings: settings({ pinned_at: daysAgo(1) }) },
     ];
     expect(sortConversations(cards).map((c) => c.id)).toEqual([2, 1]);
+  });
+});
+
+describe('딥링크 × 인증 게이트 (§11-7 M9 잔여, D-216)', () => {
+  it('인증 그룹 밖의 경로는 기억한다 — 초대·대화방 등 어떤 딥링크든 대상이다', () => {
+    expect(shouldRememberDestination('/invite/abc123', false)).toBe(true);
+    expect(shouldRememberDestination('/chat/42', false)).toBe(true);
+  });
+
+  it('이미 인증 그룹(로그인 화면 자체)이면 기억하지 않는다 — 로그인 화면으로 되돌아가면 안 된다', () => {
+    expect(shouldRememberDestination('/login', true)).toBe(false);
+  });
+
+  it('빈 경로는 기억하지 않는다', () => {
+    expect(shouldRememberDestination('', false)).toBe(false);
+  });
+
+  it('기억해 둔 목적지가 있으면 로그인 뒤 그리로 돌아간다', () => {
+    expect(destinationAfterLogin('/invite/abc123')).toBe('/invite/abc123');
+  });
+
+  it('기억해 둔 것이 없으면(첫 실행 등) 대화 목록이 기본값이다', () => {
+    expect(destinationAfterLogin(null)).toBe('/(tabs)');
+    expect(destinationAfterLogin('')).toBe('/(tabs)');
   });
 });

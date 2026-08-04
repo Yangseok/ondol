@@ -7,12 +7,13 @@ import '../global.css';
 
 import { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, usePathname, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { View } from 'react-native';
 
 import { hydrateSession, useSessionStore } from '../src/stores/session';
+import { destinationAfterLogin, shouldRememberDestination } from '../src/data/rules';
 import { headerOptions, useNavColors } from '../src/ui/theme';
 import { useT } from '../src/i18n';
 import { useChatRealtime } from '../src/hooks/realtime';
@@ -33,22 +34,36 @@ const queryClient = new QueryClient({
  * **`hydrated` 가 끝나기 전에는 아무 곳으로도 보내지 않는다** — 저장된 세션을 복원하는
  * 중인데 `user` 가 아직 `null` 이라고 로그인 화면으로 튕기면, 복원이 끝나는 순간 다시
  * 탭으로 튕기는 화면 깜빡임이 생긴다.
+ *
+ * **딥링크 × 인증 게이트 (§11-7 M9 잔여, D-216)**: 비로그인 상태로 딥링크(초대 등)로
+ * 들어오면 로그인 화면으로 튕기는 것까지는 맞지만, 예전엔 로그인이 끝난 뒤 무조건 `/(tabs)`
+ * 로 보내 **딥링크가 가리킨 곳을 잊었다.** 튕기기 직전 경로를 `pendingRedirect`(세션 스토어,
+ * 비영속)에 기억해 뒀다가 로그인 성공 시 그리로 돌아간다. 초대뿐 아니라 어떤 딥링크든 같은
+ * 경로 하나로 처리된다 — 판정(`shouldRememberDestination`/`destinationAfterLogin`)은
+ * `src/data/rules.ts`.
  */
 function useAuthGate() {
   const user = useSessionStore((s) => s.user);
   const hydrated = useSessionStore((s) => s.hydrated);
+  const pendingRedirect = useSessionStore((s) => s.pendingRedirect);
+  const setPendingRedirect = useSessionStore((s) => s.setPendingRedirect);
   const segments = useSegments();
+  const pathname = usePathname();
   const router = useRouter();
 
   useEffect(() => {
     if (!hydrated) return;
     const inAuthGroup = segments[0] === '(auth)';
     if (!user && !inAuthGroup) {
+      if (shouldRememberDestination(pathname, inAuthGroup)) setPendingRedirect(pathname);
       router.replace('/(auth)/login');
     } else if (user && inAuthGroup) {
-      router.replace('/(tabs)');
+      // 딥링크 복귀 목적지는 런타임에 계산된 임의 경로라 Expo Router 의 정적 타입 라우트
+      // 유니온을 만족시킬 수 없다 — 그 파라미터 타입 자체를 가져와 캐스팅한다.
+      router.replace(destinationAfterLogin(pendingRedirect) as Parameters<typeof router.replace>[0]);
+      setPendingRedirect(null);
     }
-  }, [user, hydrated, segments, router]);
+  }, [user, hydrated, segments, pathname, pendingRedirect, router, setPendingRedirect]);
 }
 
 function RootNavigator() {

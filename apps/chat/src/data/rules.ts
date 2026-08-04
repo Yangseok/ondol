@@ -354,3 +354,22 @@ export function sortConversations<
 
 /** 알림을 끌 수 있는 기간 선택지(시간). `null` = 무기한 */
 export const MUTE_DURATIONS: (number | null)[] = [1, 8, 24 * 7, null];
+
+/**
+ * 딥링크 × 인증 게이트 (§11-7 M9 잔여, D-216) — 비로그인 상태에서 딥링크(초대·푸시 등)로
+ * 들어오면 인증 게이트가 로그인 화면으로 튕긴다. 그 자체는 맞지만, 로그인이 끝난 뒤 원래
+ * 가려던 곳을 잊고 기본 화면(대화 목록)으로 보내면 **딥링크가 가리킨 맥락이 사라진다**.
+ * 초대만의 문제가 아니다 — 어떤 딥링크든 같은 구멍을 공유한다.
+ *
+ * `app/_layout.tsx::useAuthGate`가 튕기기 직전 `usePathname()`을 세션 스토어의
+ * `pendingRedirect`(비영속 — 앱을 다시 켰을 때 낡은 목적지로 돌아가면 안 된다)에 저장해 뒀다가,
+ * 로그인 성공 시 `destinationAfterLogin`으로 복귀 경로를 계산한다.
+ */
+export function shouldRememberDestination(pathname: string, inAuthGroup: boolean): boolean {
+  return !inAuthGroup && pathname.length > 0;
+}
+
+/** 기억해 둔 목적지가 있으면 그리로, 없으면(맨 처음 실행 등) 대화 목록으로 — 기존 기본값. */
+export function destinationAfterLogin(pendingRedirect: string | null): string {
+  return pendingRedirect && pendingRedirect.length > 0 ? pendingRedirect : '/(tabs)';
+}

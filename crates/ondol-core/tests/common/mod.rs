@@ -190,6 +190,7 @@ impl TestApp {
             s3_prefix: String::new(),
             upload_public_base_url: String::new(),
             site_url: "http://127.0.0.1".to_string(),
+            chat_app_scheme: "ondolchat".to_string(),
             trusted_proxies: vec![],
             db_max_connections: 5,
             session_secure: false,

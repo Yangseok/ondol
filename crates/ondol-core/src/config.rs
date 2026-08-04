@@ -75,6 +75,10 @@ pub struct Config {
     pub upload_public_base_url: String,
     /// 외부에서 접근하는 사이트 주소 (비밀번호 재설정 메일 링크 등에 사용)
     pub site_url: String,
+    /// 채팅 앱의 커스텀 URL 스킴 (.env CHAT_APP_SCHEME, feature `chat`) — 초대 링크 웹
+    /// 랜딩 페이지(`/chat/invite/{code}`)가 "앱에서 열기" 버튼을 만들 때 쓴다.
+    /// 파생 사이트마다 앱 번들 id·스킴이 다르므로 하드코딩하지 않는다 (D-026 이식성).
+    pub chat_app_scheme: String,
     /// 신뢰하는 프록시(LB) 목록 — 단일 IP("10.0.0.1") 또는 CIDR("10.0.0.0/24") 혼용 가능.
     /// 비어있지 않고 접속 IP가 여기 속하면 X-Forwarded-For에서 실제 클라이언트 IP를 복원한다 (D-025/D-027)
     pub trusted_proxies: Vec<ipnet::IpNet>,
@@ -181,6 +185,7 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             site_url: env_or("SITE_URL", "http://127.0.0.1:3000"),
+            chat_app_scheme: env_or("CHAT_APP_SCHEME", "ondolchat"),
             trusted_proxies: env_or("TRUSTED_PROXIES", "")
                 .split(',')
                 .map(str::trim)

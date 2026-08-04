@@ -1227,7 +1227,7 @@ fn core_router() -> Router<AppState> {
     #[cfg(feature = "shop")]
     let r = r.merge(handlers::shop::routes()).merge(handlers::pay::routes());
     #[cfg(feature = "chat")]
-    let r = r.merge(handlers::admin::chat_routes());
+    let r = r.merge(handlers::admin::chat_routes()).merge(handlers::chat_invite::routes());
     r
 }
 

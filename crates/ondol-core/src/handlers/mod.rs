@@ -23,6 +23,8 @@ pub mod api;
 pub(crate) mod appearance;
 #[cfg(feature = "studio")]
 pub(crate) mod books;
+#[cfg(feature = "chat")]
+pub(crate) mod chat_invite;
 pub(crate) mod comment;
 pub(crate) mod faq;
 pub(crate) mod feed;

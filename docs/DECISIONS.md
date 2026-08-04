@@ -5693,6 +5693,113 @@ qc.setQueryData<Message[]>(keys.messages(id), (prev) => {
 판단하는 안. 어느 쪽이 검사를 하든 "지금 배열에 이 실제 id 가 있는가"만 물으면 충분하고,
 양쪽에 각각 두면 실패 모드가 하나(순서 가정)에서 둘(양쪽 다 순서를 가정)로 늘 뿐이다.
 
+## D-215: 사람이 읽는 초대 주소는 있는데, 그 주소를 받아 주는 화면이 없었다 (2026-08-05)
+
+앱에서 만든 초대 링크(`http://.../chat/invite/{code}`)를 브라우저로 열면 404였다.
+`handlers/api/public/invites.rs::invite_url`이 이 정확한 주소를 **사람이 읽는 링크**로
+만들어 문자·메신저에 붙여넣도록 설계돼 있었는데(§11-5, D-171: "링크 주소의 도메인은
+`SITE_URL`에서 온다"), 그 경로에 대응하는 라우트 자체가 한 번도 만들어진 적이 없었다 —
+`GET /api/v1/chat/invites/{code}`(미리보기 API)만 있고, 이건 앱 전용 API 클라이언트 토큰이
+있어야 불릴 수 있어 브라우저로 직접 열 수 없다.
+
+### 새 라우트 — API 를 다시 부르지 않고 같은 서비스를 web 에서 그대로 쓴다
+
+`handlers/chat_invite.rs`에 `GET /chat/invite/{code}`를 추가했다(feature `chat`).
+`InviteService::preview()`(application 층)를 API 핸들러와 **그대로 공유**한다 — 판정
+로직(만료·폐기·상한·차단을 `usable` 하나로 뭉개는 것, §11-5)을 두 곳에 복제하면 하나가
+안 시험된다(D-201 이 이미 겪은 실수). 세션 로그인은 선택적이다: 있으면 `viewer`로 넘겨
+차단 여부까지 반영된 `usable`을 받고, 없어도(문자로 링크만 받은 사람) 그대로 본다 — API
+쪽과 같은 "미리보기는 나 없이도" 규칙(D-171)을 웹에도 그대로 적용했다.
+
+없는 코드는 `ChatError::NotFound` 하나뿐이라(다른 사유는 전부 `usable: false`로 표현되지
+오류가 되지 않는다), `Err(_)`를 뭉뚱그려 "찾을 수 없음" 페이지로 렌더한다 — 404 상태 +
+안내 문구가 있는 HTML(공백 404 아님). 페이지가 이미 `Html`(text/html)로 렌더되므로
+`error_page` 미들웨어(4xx/5xx 를 공용 에러 페이지로 덮어쓰는 계층, `handlers/errors.rs`)가
+"이미 HTML"로 보고 건드리지 않는다 — 그 가드를 처음부터 겨냥해 설계했다.
+
+### "앱에서 열기" 버튼의 스킴은 설정에서 온다
+
+`site_url`과 같은 이유(D-171의 "도메인은 SITE_URL에서 온다")로, 앱의 커스텀 URL 스킴도
+하드코딩하지 않는다 — 파생 사이트마다 앱 번들 id·스킴이 다르다(D-026 이식성). `.env`에
+`CHAT_APP_SCHEME`(기본 `ondolchat`, 레퍼런스 앱 `apps/chat/app.json`의 `scheme`과 일치)을
+추가하고 `Config.chat_app_scheme`으로 노출, 버튼은 `{scheme}://invite/{code}`로 연결한다
+(레퍼런스 앱의 `app/invite/[code].tsx`가 받는 경로, ROADMAP M7 §11-5 계획과 같은 스킴).
+
+**주의할 점 하나**: 이 딥링크는 앱이 **standalone/dev-client 빌드**로 설치돼 있을 때만
+동작한다(iOS/Android 가 그 스킴을 그 앱에 등록해 둬야 한다). Expo Go 로 개발 중인 앱은
+커스텀 스킴을 못 받는다 — 그건 `exp://<메트로 호스트>/--/invite/{code}` 형태인데, 서버는
+개발자의 메트로 호스트를 알 방법이 없어 대신 만들어 줄 수 없다. 이 페이지는 **배포된 앱**을
+겨냥한 것이고, Expo Go 개발 중 딥링크 한계는 이미 ROADMAP(§11-6 앞 M9 "딥링크 × 인증 게이트")
+에 별개 항목으로 있다.
+
+### 검증
+
+- `crates/ondol-core/tests/chat_invite_web.rs` 신규 3건: 사용 가능한 초대가 대화명·앱
+  딥링크를 보여주는지, 폐기된 초대가 딥링크 없이 "사용 불가" 문구만 보여주는지, 없는
+  코드가 (빈 화면이 아니라) 안내 문구가 있는 404를 주는지.
+- `Config`에 새 필드를 추가하며 수동으로 struct 리터럴을 쓰던 두 자리
+  (`security/mod.rs::cfg_with_proxies`, `tests/common/mod.rs`)도 함께 채웠다 — `Default`
+  를 안 쓰는 설계라 컴파일러가 누락을 바로 잡아 줬다.
+- i18n 파리티·한국어 하드코딩 게이트 통과, `cargo clippy --workspace --all-targets` 클린.
+
+**대안(기각)**: 딥링크 실패 시 앱스토어로 보내는 스마트 배너까지 이번에 넣는 안. 스토어
+등록 전 단계라 가리킬 주소가 없다 — 나중에 배포되면 그때 `CHAT_APP_STORE_URL` 류의 설정을
+더해 넣을 자리를 남겨 둔다(지금 없는 값을 위해 빈 배너를 만들 이유가 없다).
+
+## D-216: 로그인 화면으로 튕기면서 원래 가려던 곳을 잊었다 — 딥링크 × 인증 게이트 (2026-08-05)
+
+D-215(초대 링크 웹 랜딩)를 만들다가 ROADMAP·`CHAT-APP-PLAN.md §11-7`에 이미 적혀 있던
+M9 잔여 항목을 다시 봤다: 비로그인 상태에서 딥링크(`ondolchat://invite/{code}` 등)로
+앱에 들어오면 `useAuthGate`가 로그인 화면으로 튕기는 것까지는 맞는데, 로그인이 끝나면
+무조건 `/(tabs)`로 보내 **딥링크가 가리킨 곳을 잊었다** — `app/invite/[code].tsx`에
+`TODO(M9)`로 남아 있던 바로 그 구멍이다. M7 에서 안 닫은 이유는 참여(`accept`)에 세션이
+필요해서였고, 목업 단계에는 "로그인 후 복귀"를 검증할 진짜 로그인이 없었다 — 지금은
+있다(D-209 로그인 실연결 이후).
+
+### 경로 하나만 기억한다 — 초대에 종속되지 않는다
+
+세션 스토어(`src/stores/session.ts`)에 `pendingRedirect: string | null`을 추가했다.
+**일부러 영속시키지 않는다** — `persist()`가 담는 `Persisted`(user/accessToken/refreshToken)
+에 넣지 않았다, 다음에 앱을 켰을 때 몇 주 전 목적지로 돌아가면 오히려 혼란스럽다.
+
+`useAuthGate`(`app/_layout.tsx`)가 하는 일은 두 줄뿐이다:
+- 비로그인 + 인증 그룹 밖 → `usePathname()`을 `pendingRedirect`에 담고 로그인으로 보낸다
+- 로그인됨 + 아직 인증 그룹 → `pendingRedirect`가 있으면 그리로, 없으면(첫 실행 등)
+  기존 기본값 `/(tabs)`로 replace 하고 비운다
+
+**초대만을 겨냥해 만들지 않았다** — "지금 이 경로를 기억했다가 로그인 뒤 돌아간다"는 특정
+화면을 모른다. ROADMAP 이 이미 지적한 대로 푸시 알림 진입도 같은 구멍을 공유하는데, 그
+기능은 아직 없다(`expo-notifications`, M9 잔여로 별도). 그게 나중에 붙어도 똑같이 경로
+하나만 던지면 이 메커니즘을 그대로 탄다 — 딥링크 종류별로 복귀 로직을 또 짤 필요가 없다.
+
+### 판정은 순수 함수로 뺐다
+
+이 앱엔 RN 컴포넌트 렌더 테스트 인프라가 없다(§ D-214 세션에서 확인 — jest-expo/RNTL 없이
+vitest만 있고, `rules.test.ts`가 지금까지 순수 로직만 고정해 왔다). `useAuthGate`에 로직을
+전부 인라인하면 이 판정이 테스트 없이 나간다. 그래서 "이 경로를 기억할 가치가 있는가"
+(`shouldRememberDestination`)와 "로그인 뒤 어디로 가는가"(`destinationAfterLogin`) 둘만
+`src/data/rules.ts`로 빼 vitest 5건으로 고정하고, 훅은 그 결과를 `router.replace`에
+넘기기만 한다.
+
+**타입 캐스팅 한 곳**: Expo Router 의 정적 타입 라우트(typed routes)는 런타임에 계산된
+임의 문자열 경로를 받아들이지 않는다(`tsc`가 `Argument of type 'string' is not assignable`
+로 거부). `Href` 타입을 따로 import 하는 대신 `Parameters<typeof router.replace>[0]`으로
+그 자리에서 기대하는 타입을 직접 가져와 캐스팅했다 — 내부 빌드 경로(`expo-router/build/...`)
+를 참조하지 않아도 되고, `router.replace` 시그니처가 바뀌면 캐스트도 같이 바뀐다.
+
+### 검증
+
+- `src/data/rules.test.ts`에 5건 추가: 인증 그룹 밖 경로는 기억하는지, 로그인 화면
+  자체는 기억하지 않는지, 빈 경로는 기억하지 않는지, 기억한 목적지로 복귀하는지, 없으면
+  기존 기본값(`/(tabs)`)으로 떨어지는지.
+- `npm run typecheck`·`npm test`(60건) 통과.
+- `app/invite/[code].tsx`의 `TODO(M9)` 주석을 실제로 닫힌 상태로 갱신.
+
+**대안(기각)**: 초대 화면에서만 `code`를 어딘가(예: 쿼리 파라미터)에 실어 로그인 화면까지
+직접 넘기는 안. 화면마다 "내 딥링크 파라미터를 로그인에 실어 나르는" 코드를 반복해야 하고,
+푸시 알림처럼 나중에 생기는 딥링크는 매번 그 배선을 또 만들어야 한다 — 인증 게이트 한
+곳에서 경로 문자열 하나만 다루는 것이 유일한 진실의 원천이다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

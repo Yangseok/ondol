@@ -387,11 +387,15 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       모듈 없이 Expo Go·웹에서 그대로 돈다" 원칙과 충돌한다(SDK 53+ iOS 원격 푸시는 Expo Go
       미지원 → dev build 필요). 트레이드오프를 받아들일지는 별도 결정. 백엔드 워커는
       D-208로 이미 완성돼 있다.
-- [ ] **딥링크 × 인증 게이트** — 비로그인 상태에서 `ondolchat://invite/{code}` 로 들어오면 지금은
-      로그인 화면으로 튕기며 **초대 맥락을 잃는다**. 참여에 세션이 필요하므로 M7 에서는 그대로 뒀다.
-      로그인 후 원래 목적지로 복귀시키는 처리가 필요하다(초대뿐 아니라 모든 딥링크의 공통 문제).
-      Apple 로그인 실연동(dev build)도 이 묶음에서 함께 닫힌다 — 소셜 로그인 전체(카카오·네이버·
-      구글·Apple)는 API 자격증명이 없어 D-209 에서도 계속 건너뛴다(`provider_unavailable`)
+- [x] **딥링크 × 인증 게이트 (D-216)** — 비로그인 상태에서 딥링크(초대 등)로 들어오면 로그인
+      화면으로 튕기며 **맥락을 잃던** 문제를 닫았다. `useAuthGate`가 튕기기 직전 경로를 세션
+      스토어의 `pendingRedirect`(비영속 — 다음 기동 때 낡은 목적지로 돌아가면 안 된다)에
+      기억해 뒀다가 로그인 성공 시 그 자리로 돌아간다 — 초대뿐 아니라 어떤 딥링크든 경로 하나만
+      기억하는 같은 메커니즘을 탄다(특정 화면에 종속되지 않는다). 순수 판정
+      (`shouldRememberDestination`/`destinationAfterLogin`)은 `src/data/rules.ts` + vitest 5건으로 고정
+- [ ] **Apple 로그인 실연동(dev build)** — 소셜 로그인 전체(카카오·네이버·구글·Apple)는 API
+      자격증명이 없어 D-209 에서도 계속 건너뛴다(`provider_unavailable`). 위 항목과 같은 M9
+      묶음에 있었으나 dev build·자격증명이 필요해 별개로 남긴다
 - [x] **토큰을 `expo-secure-store` 로 (D-209)** — `rememberMe=false` 면 저장하지 않는다. 웹은
       SecureStore 자체가 없어 메모리뿐(새로고침하면 로그아웃) — README 의 "Expo Go·웹에서
       그대로 돈다"는 화면 확인용 전제였지 세션 영속을 약속한 적이 없다는 점을 명시했다

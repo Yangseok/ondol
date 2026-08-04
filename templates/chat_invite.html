@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="invite.landing_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<div style="max-width:420px;margin:40px auto;text-align:center">
+  <h1>{{ t(key="invite.landing_title", lang=lang) }}</h1>
+  {% if found %}
+    <p class="desc">{{ t(key="invite.landing_lead", lang=lang) }}</p>
+    <h2>
+      {{ invite.conversation_title }}
+      <span class="meta">({% if invite.conversation_kind == "channel" %}{{ t(key="invite.landing_kind_channel", lang=lang) }}{% else %}{{ t(key="invite.landing_kind_group", lang=lang) }}{% endif %})</span>
+    </h2>
+    <p>{{ t(key="invite.landing_participants", lang=lang) }}: {{ invite.participant_count }}</p>
+    <p class="meta">{{ t(key="invite.landing_expires", lang=lang) }}: {{ invite.expires_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</p>
+    {% if invite.usable %}
+      <p><a class="btn btn-primary" href="{{ app_scheme }}://invite/{{ invite.code }}">{{ t(key="invite.landing_open_app", lang=lang) }}</a></p>
+      <p class="desc">{{ t(key="invite.landing_no_app_hint", lang=lang) }}</p>
+    {% else %}
+      <p class="desc">{{ t(key="invite.landing_unusable", lang=lang) }}</p>
+    {% endif %}
+  {% else %}
+    <p class="desc">{{ t(key="invite.landing_not_found", lang=lang) }}</p>
+  {% endif %}
+</div>
+{% endblock content %}

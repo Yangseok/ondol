@@ -30,12 +30,19 @@ interface SessionState {
   notificationsEnabled: boolean;
   /** 기동 시 저장된 세션을 복원하는 동안 true — 끝나기 전에는 로그인 화면으로 튕기면 안 된다. */
   hydrated: boolean;
+  /**
+   * 딥링크 × 인증 게이트(§11-7 M9 잔여, D-216) — 비로그인 상태로 딥링크에 들어와 로그인
+   * 화면으로 튕길 때 원래 가려던 경로. **일부러 영속시키지 않는다**(`persist()`가 담는
+   * `Persisted`에 없음) — 다음에 앱을 켰을 때 몇 주 전 목적지로 돌아가면 오히려 혼란스럽다.
+   */
+  pendingRedirect: string | null;
   signIn: (session: AuthSession, rememberMe: boolean) => void;
   signOut: () => void;
   /** httpClient 의 refresh 왕복 전용 — user·rememberMe 는 손대지 않는다. */
   updateTokens: (accessToken: string, refreshToken: string) => void;
   setLang: (lang: Lang) => void;
   setNotifications: (on: boolean) => void;
+  setPendingRedirect: (path: string | null) => void;
 }
 
 /**
@@ -70,6 +77,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   lang: 'ko',
   notificationsEnabled: true,
   hydrated: !canPersist, // 웹은 애초에 복원할 것이 없으니 즉시 "복원 끝"
+  pendingRedirect: null,
   signIn: (session, rememberMe) => {
     set({
       user: session.user,
@@ -94,6 +102,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
   setLang: (lang) => set({ lang }),
   setNotifications: (notificationsEnabled) => set({ notificationsEnabled }),
+  setPendingRedirect: (pendingRedirect) => set({ pendingRedirect }),
 }));
 
 /**

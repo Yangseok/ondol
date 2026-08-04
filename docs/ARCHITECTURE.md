@@ -345,6 +345,11 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 - `application/chat_invites.rs`(포트 + `InviteService`) · `infrastructure/chat_invite_repository.rs`
   · `handlers/api/public/invites.rs`. **대화와 다른 애그리게이트**라 파일도 포트도 따로 (D-160) —
   대화는 "안에 있는 사람들의 것"이고 링크는 "아직 안에 없는 사람"을 다룬다
+- `handlers/chat_invite.rs` → `GET /chat/invite/{code}`(D-215) — `invite_url()`이 만드는
+  **사람이 읽는 주소**의 목적지. API 미리보기(`/api/v1/chat/invites/{code}`)는 앱 전용 토큰이
+  있어야 하지만 이 웹 페이지는 로그인·토큰 없이 열린다 — 같은 `InviteService::preview()`를
+  세션 인증 없이 직접 부른다. "앱에서 열기" 버튼의 스킴은 `.env` `CHAT_APP_SCHEME`(기본
+  `ondolchat`)에서 온다 — 파생 사이트마다 앱 번들이 다르므로 하드코딩하지 않는다(D-026)
 - 테이블: `chat_invites`(`used_count` 는 파생 캐시가 아니라 **경합을 막는 카운터**)
   + `chat_invite_uses`(누가 썼는가는 여기에만; PK 가 (invite, user) 라 재입장이 자리를 또 먹지 않는다)
   + `chat_conversations.visibility·slug·read_only`

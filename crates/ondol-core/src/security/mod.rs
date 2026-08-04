@@ -72,6 +72,7 @@ mod tests {
             s3_prefix: String::new(),
             upload_public_base_url: String::new(),
             site_url: String::new(),
+            chat_app_scheme: String::new(),
             trusted_proxies,
             db_max_connections: 10,
             session_secure: false,
