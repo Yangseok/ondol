@@ -5218,6 +5218,18 @@ implementation`)로 그 전제가 틀렸다는 게 드러났다 — RN 0.86 의 
 실제 코드 경로를 한 번은 통과시킨다. 그리고 실패를 사용자 문구 뒤로 숨기는 화면일수록
 `onError`에 로그를 남겨 둬야 재현 없이도 원인을 알 수 있다.
 
+### 원인 셋 (안드로이드) — 네이티브 모듈 버전이 Expo Go 빌드와 안 맞았다
+
+iOS 시뮬레이터에서 위 수정을 확인한 뒤, 사용자가 안드로이드 에뮬레이터로 넘어가자 앱이
+스플래시만 뜨고 Expo Go 홈으로 되돌아갔다. JS 번들은 iOS·안드로이드 둘 다 에러 없이
+번들됐다(각각 1905·1832 모듈) — **JS 로직 문제가 아니라는 뜻**이다. `npx expo install
+--check`로 확인하니 `react-native`·`react-native-reanimated`·`react-native-worklets`를
+포함해 7개 패키지가 설치된 Expo SDK(57.0.9)가 기대하는 버전보다 낮았다. Reanimated/Worklets
+는 Expo Go 에 **미리 컴파일돼 들어 있는 네이티브 바이너리**와 JS 쪽 버전이 정확히 맞아야
+한다 — 패치 버전 하나만 어긋나도 네이티브 초기화 단계에서 크래시가 나고, 이게 안드로이드에서
+더 두드러졌다(iOS 는 우연히 더 관대했을 뿐 근본 원인은 같았을 수 있다). `npx expo install
+--fix`로 정렬했다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
