@@ -4874,6 +4874,7 @@ D-136(게시판 스팸 판정)을 채팅 메시지 전송에 연결했다. 게�
   is type 'media'` — nativewind 설정 문제로 보인다, `git stash`로 격리 확인). 이 앱의 web
   타깃 자체가 이 저장소에서 한 번도 검증된 적이 없다는 뜻이라 별도로 다룰 사안이다 — 이번
   슬라이스 범위 밖이라 손대지 않고 `tsc --noEmit` + `vitest`(55건)로 검증을 대신했다.
+  (원인·해소는 **D-217** 참고 — `tailwind.config.js`에 `darkMode: 'class'` 누락이었다.)
 
 ## D-207: 채팅 스코프는 회원이 고를 수 없다 — 동의는 한 사람이 하는데 읽히는 건 두 사람의 대화다 (2026-08-03)
 
@@ -5800,6 +5801,60 @@ vitest만 있고, `rules.test.ts`가 지금까지 순수 로직만 고정해 왔
 푸시 알림처럼 나중에 생기는 딥링크는 매번 그 배선을 또 만들어야 한다 — 인증 게이트 한
 곳에서 경로 문자열 하나만 다루는 것이 유일한 진실의 원천이다.
 
+## D-217: `expo start --web`이 기동 직후 죽던 것 — nativewind 가 자기 규칙을 자기가 어겼다 (2026-08-05)
+
+D-206 조사 중 발견해 "미해결 과제"에 원인 불명으로 남겨 뒀던 크래시
+(`Cannot manually set color scheme, as dark mode is type 'media'`)를 사용자가 다시 겪어
+원인을 끝까지 봤다.
+
+### 재현 — 실제 브라우저 콘솔로 정확한 호출부를 잡았다
+
+이전엔 "베이스 코드부터 이미 그랬다"까지만 확인하고 멈췄다. 이번엔 `expo start --web` 을
+띄우고 Chrome(claude-in-chrome)으로 직접 열어 콘솔 예외의 **전체 스택**을 봤다:
+
+```
+Error: Cannot manually set color scheme, as dark mode is type 'media'. ...
+    at Object.set (…/react-native-css-interop 번들 내부)
+    at MutationObserver.observe.attributes (…같은 번들)
+```
+
+`node_modules/react-native-css-interop/src/runtime/web/color-scheme.ts`를 열어 확인했다:
+`darkMode` 플래그가 없을 때(예: 개발 서버가 스타일시트를 늦게 꽂는 순간) 라이브러리가
+**스스로** `<head>` 를 `MutationObserver` 로 지켜보다가, 나중에 플래그가 생기면
+`colorScheme.set(...)`을 **자동으로** 호출해 초기값을 맞춘다. 그런데 그 `colorScheme.set()`
+함수 자체가 `darkMode === "media"` 면 무조건 예외를 던지도록 짜여 있다 — **라이브러리의
+자체 부트스트랩 코드가, 라이브러리 자신이 던지는 가드에 걸려 죽는** 자기모순이었다.
+`darkMode: 'media'`(설정 안 하면 nativewind 기본값)를 쓰는 프로젝트는 전부 이 경로를
+타므로, 이 앱의 코드가 아니라 **설정 하나가 빠진 것**이었다.
+
+### 고침 — 에러 메시지가 이미 답을 주고 있었다
+
+`tailwind.config.js`에 `darkMode: 'class'`를 추가했다 — 정확히 에러 메시지가 안내하는
+값이다. `'class'`에서는 저 부트스트랩 코드가 예외 없이 통과하고, 통과한 뒤
+`colorScheme.set("system")`(`<html>` 에 클래스가 없으면 "system")을 호출해 **관찰값을
+`undefined`로 되돌린다** — `colorScheme.get()`은 그 상태에서 `systemColorScheme`(OS
+`Appearance` 변경을 계속 추적하는 별도 옵저버블)로 폴백하므로, **자동 시스템 다크모드
+추종은 그대로 유지된다.** 앱이 실제 화면 색을 고르는 `src/ui/theme.ts::useNavColors`는
+애초에 react-native 의 `useColorScheme()`(OS 값을 직접 읽는 별개 축)을 쓰므로 이 변경과
+무관하다 — 바뀌는 것은 `dark:` Tailwind 변형(nativewind 전용, 코드베이스에 몇 곳 있다)이
+웹에서 어떤 메커니즘으로 켜지는가뿐이다.
+
+앱 코드 어디에도 `colorScheme.set`/`toggleColorScheme`을 직접 부르는 곳이 없다(수동 다크모드
+전환 기능 자체가 없다) — 그런데도 죽었던 것은 순전히 라이브러리 내부 부트스트랩 때문이었다.
+
+### 검증
+
+- Chrome 콘솔에서 재현 → 고침 → `-c`(캐시 초기화)로 재기동 후 콘솔에 예외 0건, 로그인
+  화면이 정상 렌더되는 것을 스크린샷으로 확인.
+- `npm run typecheck`·`npm test`(60건, 무관한 회귀 없음) 통과.
+- "미해결 과제"에 원인 불명으로 남아 있던 항목을 해소로 갱신.
+
+**대안(기각)**: `react-native-css-interop`/`nativewind` 버전을 올려서 고쳐지길 기다리는 안.
+설정 한 줄로 지금 당장 해소되는데 업스트림 패치를 기다릴 이유가 없다 — 게다가 `'class'`
+모드는 이 프로젝트가 나중에 수동 다크모드 토글(설정 화면 등)을 추가할 때도 필요한
+전제조건이라(D-206 조사 당시에도 이미 그 필요성이 언급됐다), 미루면 언젠가 다시 마주칠
+설정이었다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
@@ -5811,8 +5866,6 @@ vitest만 있고, `rules.test.ts`가 지금까지 순수 로직만 고정해 왔
 - ~~관리자 초기 비밀번호(admin123) 정책~~ → **D-027에서 해소** (미설정 시 랜덤 생성 + 기본값 경고)
 - ~~에디터 이미지 base64 본문 저장~~ → **D-027 업로드 API + D-028 고아 정리 + D-076 에디터 훅으로 전환 완료**
 - 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: 백업/복원(운영 절차 권장), PG(카드) 연동(가맹점 키 선행 — **선행 설계는 D-092/[PAYMENTS.md](PAYMENTS.md) 완료**)
-- `apps/chat`의 `expo start --web` 이 기동 직후 크래시한다(`Cannot manually set color scheme,
-  as dark mode is type 'media'`) — D-206 조사 중 발견, 베이스 코드부터 이미 그랬다(내 변경과
-  무관). nativewind `darkMode` 설정(`class` vs `media`)과 어딘가의 `setColorScheme` 호출이
-  어긋난 것으로 보인다. 네이티브(iOS/Android 시뮬레이터)는 확인하지 못했다 — 거기서도
-  재현되는지가 다음 사람이 먼저 볼 것
+- ~~`apps/chat`의 `expo start --web` 이 기동 직후 크래시한다(`Cannot manually set color scheme,
+  as dark mode is type 'media'`)~~ → **D-217에서 원인 확인 + 해소** (`tailwind.config.js`
+  `darkMode: 'class'`)
