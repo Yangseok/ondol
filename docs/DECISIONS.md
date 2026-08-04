@@ -5560,6 +5560,139 @@ Capability 를 만들면 캡 하나로 두 화면을 가르는 실익이 없다,
 "몇 건을 더 보여줄까"의 숫자놀음이 될 뿐 원하는 질문("이 파일이 왜 여기 있는가", "이 패턴이
 반복되는가")에 답하지 못한다 — 사용자가 요청한 것은 정도의 조정이 아니라 경계 자체의 재검토였다.
 
+### 정정 — 그룹 아바타 전용 업로드가 `conversation_id` 필터·"대화 보기" 링크 양쪽에서 새지 않았다
+
+배포 직후 실사용 데이터(대화 1개, 첨부 1건 — 그 대화의 그룹 아바타)로 확인하다가 바로 드러났다:
+`/admin/chat/conversations/1`에서 "첨부 파일 관리"를 눌러도 그 아바타 첨부가 목록에 안 보였다.
+
+**원인**: `chat_attachments`의 대화 소속을 `chat_messages.conversation_id`를 거쳐서만 찾았는데,
+그룹 아바타로만 쓰인 업로드는 메시지에 붙은 적이 없어 `message_id`가 NULL이다 — 메시지 경유
+join이 애초에 갈 곳이 없다. 그래서 `conversation_id` 필터도 못 걸리고, 갤러리에서도
+`is_current_avatar` 분기가 먼저 걸려 "그룹 아바타로 사용 중"만 보이고 대화 링크 분기(`elif`)로
+넘어가지 못했다 — 두 결함이 겹쳐 있었다.
+
+**고침**: `chat_conversations`를 `avatar = ca.path`로 한 번 더 LEFT JOIN 해서, 대화 소속을
+"메시지 경유 OR 아바타 직접 매치" 둘 중 하나로 판정한다(`COALESCE(c.id, avc.id)`). 갤러리
+템플릿도 `is_current_avatar`와 대화 링크를 배타적(`elif`)이 아니라 **동시에** 보여주도록
+바꿨다 — 아바타로 쓰이는 중이어도 그 대화가 무엇인지는 알아야 한다.
+
+곁들여 신고 상세(`/admin/chat/reports/{id}`)에도 "첨부 파일 관리"(`conversation_id`로 필터링된
+업로드 관리) 링크를 추가했다 — 대화 → 업로드/신고, 신고 → 대화/업로드까지 세 화면이 서로
+막힘없이 오갈 수 있어야 한다는 원칙을 신고 쪽에도 마저 적용했다.
+
+**검증**: `crates/ondol-core/tests/uploads.rs`에 `an_avatar_only_attachment_is_still_linked_to_its_conversation`
+추가 — 메시지 없이 아바타로만 존재하는 첨부가 필터 결과에 나오는지, 갤러리에서 대화 링크가
+함께 보이는지 고정. `moderation_chat.rs`의 `admin_lists_and_views_the_report_snapshot`에도
+신고 상세의 업로드 관리 링크 단언을 추가.
+
+### 정정 2 — "대화로" 만으로는 부족했다, "그 채팅글로" 까지 가야 확인이 끝난다
+
+첨부 하나가 대화 하나에 묶여 있다고 해서 그 대화의 어느 메시지인지까지 아는 것은 아니다 —
+채팅글로 이동을 만들어 두지 않으면 관리자는 대화를 열고 최신 30건씩 뒤로 넘겨 가며 눈으로
+찾아야 한다(대화가 30건보다 길면 특히). `/admin/uploads?tab=chat`의 각 첨부에 "채팅글 보기"
+링크를 추가해 `/admin/chat/conversations/{conv}?message_id={mid}#msg-{mid}`로 바로 간다.
+
+**페이지 계산**: 메시지 목록은 최신순(id DESC)이라, 목표 메시지보다 id가 큰(=더 최신인)
+메시지 수를 세면 그 메시지가 몇 번째 줄인지 나오고 페이지 크기로 나누면 몇 쪽인지 나온다
+(`rank / ADMIN_PER_PAGE + 1`). `message_id`와 `page`가 같이 오면(페이지네이션을 다시 누른
+경우) `page`가 이긴다 — 그렇지 않으면 다음 쪽으로 넘길 때마다 원래 목표로 되돌아간다.
+
+**강조는 서버가 계산하지 않는다.** `<li id="msg-{id}">` + CSS `:target`만으로 프래그먼트가
+가리키는 메시지가 강조된다 — URL의 `#msg-N`이 그 요소를 `:target`으로 만드는 건 브라우저가
+공짜로 해 주는 일이라, "지금 보고 있는 메시지"를 서버 상태로 따로 들고 다닐 이유가 없다.
+
+**검증**: `moderation_chat.rs`에 `jumping_to_a_message_lands_on_the_page_that_actually_contains_it`
+추가 — 35건짜리 대화에서 2쪽에 있는 메시지로 바로 가는지, 1쪽 내용이 안 섞이는지, 앵커가
+실제로 렌더되는지 확인. `uploads_chat_tab_can_be_filtered_to_one_conversation`에도 "채팅글
+보기" 링크 URL 단언을 추가.
+
+### 정정 3 — 링크 글자가 대화명이면 "무엇을 하는 링크인지"보다 "무슨 대화인지"가 먼저 읽힌다
+
+`/admin/uploads?tab=chat`에서 대화 링크의 글자를 그 대화 제목(`conversation_title`)으로 뒀더니,
+카드마다 이름이 들쭉날쭉해 "여기를 누르면 채팅 내역으로 간다"는 게 한눈에 안 들어온다는 피드백.
+글자를 고정 라벨 `adm.chat_history_title`("채팅내역")로 바꾸고 `class="btn btn-sm"`(전역
+`.btn`이 `border-radius: var(--radius-pill)`이라 이미 알약형이다 — 새 CSS 없이 기존 버튼과
+통일)을 입혀 "첨부 파일 관리"·"신고 내역" 버튼과 같은 모양으로 맞췄다. "그룹 아바타로 사용 중"
+표시는 별도 줄로 분리해 버튼과 섞이지 않게 했다.
+
+이 변경으로 갤러리·필터 화면 어디에도 대화 제목 텍스트가 더 이상 렌더되지 않으므로,
+`an_avatar_only_attachment_is_still_linked_to_its_conversation`의 "아바타방"(대화 제목) 문자열
+단언 2건을 링크 URL(`/admin/chat/conversations/{id}`) 단언으로 바꿨다 — 화면이 무엇을
+보여주는지 바뀌었으면 테스트도 같은 것을 보게 맞춰야 한다.
+
+## D-214: 메시지를 보내면 화면이 터졌다 — 실시간과 REST가 같은 메시지를 두 번 끼워 넣었다 (2026-08-05)
+
+`apps/chat` 채팅방에서 메시지를 보내면 FlatList가 "Encountered two children with the same
+key" 로 죽었다. 사용자가 붙여준 에러에는 정작 그 메시지 줄이 없고 코드 프레임과 콜스택만
+있었다 — Metro 터미널로 리다이렉트하면 `console.error`의 멀티 인자 중 첫 줄(정작 중요한
+메시지 본문)이 빈 줄로 삭제되는 표시 결함이 있어서였다(같은 에러를 두 번 받고서야 이 패턴을
+확인했다). 온디바이스 LogBox 에는 전체 문구가 있었는데, 사용자가 보던 화면·터미널 캡처
+어느 쪽에도 그 한 줄이 안 남아 있었던 것으로 보인다.
+
+### 재현 — 터치 자동화 없이
+
+시뮬레이터(부팅된 iPhone 17 Pro, Expo Go)는 있었지만 `osascript`/System Events로 탭을
+흉내 내려 하니 손도 못 대 봤다(macOS 손쉬운 사용 권한이 이 세션에 없다, `-1719`). 대신
+**같은 프로덕션 코드 경로를 터치 없이 태운다**로 방향을 바꿨다: `ChatRoomScreen`에 임시
+`useEffect`를 붙여 마운트 3초 뒤 `send.mutate(...)`를 직접 호출하게 하고,
+`xcrun simctl openurl booted "exp://<lan-ip>:8081/--/chat/{id}"`로 그 방을 깊은 링크로
+열었다 — 사람이 입력창에 타이핑하고 전송 버튼을 누르는 것과 똑같은 뮤테이션이 실행된다.
+DB에 임시 사용자 둘 + 대화 하나를 직접 심어 로그인 화면 자체를 건드릴 필요도 없앴다
+(마침 시뮬레이터에 예전 세션이 남아 있어 그마저 필요 없었다). 재현·검증이 끝난 뒤
+임시 코드·임시 사용자·대화·메시지는 전부 지웠다(diff에 안 남는다).
+
+### 원인 — 서버가 소켓을 HTTP 응답보다 먼저 쏜다
+
+`send_message` 핸들러(`handlers/api/public/chat.rs`)는 메시지를 저장한 뒤 **HTTP 응답을
+만들기 전에** `state.chat_realtime.publish(ChatEvent::Message{..})`부터 부른다(§16-2, D-169
+실시간 팬아웃). 그래서 클라이언트 쪽에서는 REST POST 의 `fetch` 프라미스가 아직 안 풀렸는데
+WebSocket 프레임이 먼저 도착하는 순서가 실제로 일어난다.
+
+`useChatRealtime`(`src/hooks/realtime.ts`)의 `onEvent`는 이미 한쪽 방향의 중복은 막아
+뒀다 — "내가 보낸 메시지는 REST 응답으로 이미 들어와 있다"는 가정으로
+`prev.some(m => m.id === event.id)`면 끼워 넣지 않는다. 그런데 그 가정이 **REST 가 소켓보다
+먼저 도착한다**는 순서를 전제하는데, 실제로는 반대로도 일어난다. 소켓이 먼저 오면:
+
+1. 소켓 핸들러가 실제 id 로 새 행을 배열 끝에 **추가**한다(이 시점엔 낙관적 자리(음수 id)만
+   있어 `some(id===실제id)` 가 거짓이라 막히지 않는다).
+2. 뒤이어 REST 응답이 오면 `useSendMessage`의 `onSuccess`가 낙관적 자리를 실제 메시지로
+   **그 자리에서 바꿔치기**한다(`.map()`) — 이미 1번에서 같은 실제 id 가 배열에 들어와
+   있다는 걸 모른 채로.
+
+결과: 같은 `id`(따라서 같은 `key: m-${id}`)를 가진 행이 배열에 **두 개** 남는다.
+
+### 고침 — `onSuccess` 도 대칭으로 방어한다
+
+`useSendMessage`(`src/hooks/chat.ts`)의 `onSuccess`를 "낙관적 자리를 지우고, 실제 id 가
+이미 있으면 그걸로 끝, 없으면 그제서야 덧붙인다"로 바꿨다:
+
+```ts
+qc.setQueryData<Message[]>(keys.messages(id), (prev) => {
+  const withoutOptimistic = (prev ?? []).filter((m) => m.id !== ctx?.optimisticId);
+  if (withoutOptimistic.some((m) => m.id === saved.id)) return withoutOptimistic;
+  return [...withoutOptimistic, saved];
+});
+```
+
+소켓 쪽 가드("이미 있으면 끼워 넣지 않는다")와 REST 쪽 가드가 **같은 규칙을 서로 다른
+도착 순서에 대해** 적용하는 셈이라, 어느 쪽이 먼저 오든 최종 배열에는 그 메시지가 정확히
+한 번만 남는다. 서버의 발행 순서(소켓이 응답보다 먼저)를 클라이언트가 바꿀 수는 없으니,
+**도착 순서를 가정하지 않는 쪽**으로 고쳤다.
+
+### 검증
+
+- 고치기 전: 시뮬레이터에서 재현 → LogBox에 "Encountered two children with the same key,
+  `.$m-4`" 확인(스크린샷).
+- 고친 뒤: 같은 방식으로 재확인 — 이번엔 백그라운드에 남아 있던 화면 인스턴스까지 Fast
+  Refresh로 같이 반응해 같은 방에 메시지가 두 건(서로 다른 id) 실제로 전송됐는데도
+  중복 key 에러 없이 둘 다 정상 렌더됐다. `npm run typecheck`·`npm test`(55건) 통과.
+- `apps/chat/app/chat/[id]/index.tsx`는 진단용 임시 코드를 넣었다 뺀 것이라 최종 diff에
+  없다 — 실제 변경은 `src/hooks/chat.ts` 한 곳뿐이다.
+
+**대안(기각)**: 소켓 핸들러 쪽에서 "낙관적 배열에도 없고 실제 id 도 없으면"처럼 더 정교하게
+판단하는 안. 어느 쪽이 검사를 하든 "지금 배열에 이 실제 id 가 있는가"만 물으면 충분하고,
+양쪽에 각각 두면 실패 모드가 하나(순서 가정)에서 둘(양쪽 다 순서를 가정)로 늘 뿐이다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

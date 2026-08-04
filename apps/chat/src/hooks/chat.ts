@@ -107,9 +107,16 @@ export function useSendMessage(id: number) {
       if (ctx) qc.setQueryData<Message[]>(keys.messages(id), ctx.previous);
     },
     onSuccess: (saved, _content, ctx) => {
-      qc.setQueryData<Message[]>(keys.messages(id), (prev) =>
-        (prev ?? []).map((m) => (m.id === ctx?.optimisticId ? saved : m)),
-      );
+      // 실시간 이벤트(`useChatRealtime`)가 REST 응답보다 먼저 도착하면, 그쪽이 이미 실제 id로
+      // 한 줄을 끼워 넣어 뒀을 수 있다 — 서버가 소켓 발행을 HTTP 응답보다 먼저 하기 때문에
+      // 순서가 뒤집힐 수 있다(§16-2 실시간 팬아웃). 그 경우 낙관적 자리를 그냥 지우면 되고,
+      // 아직 안 왔으면(보통 경로) 낙관적 자리를 실제 메시지로 바꿔치기한다 — 어느 쪽이든
+      // **결과에 같은 id가 두 번 남으면 안 된다**(FlatList 중복 key 경고+행 두 줄).
+      qc.setQueryData<Message[]>(keys.messages(id), (prev) => {
+        const withoutOptimistic = (prev ?? []).filter((m) => m.id !== ctx?.optimisticId);
+        if (withoutOptimistic.some((m) => m.id === saved.id)) return withoutOptimistic;
+        return [...withoutOptimistic, saved];
+      });
       invalidate(keys.conversations);
     },
   });
