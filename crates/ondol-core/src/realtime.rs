@@ -58,6 +58,17 @@ pub enum ChatEvent {
         action: String,
         user_id: i64,
     },
+    /// 제목·아바타 변경 (§11-4 2-3) — **바꾼 기기 말고 나머지가 알 길이 이것뿐이다.**
+    /// 바꾼 기기는 자기 요청의 응답으로 이미 캐시를 고친다.
+    ///
+    /// 부분 갱신(보낸 필드만)이지만 이벤트는 **갱신 후의 두 값을 모두** 싣는다:
+    /// 받는 쪽이 "안 보낸 필드"를 알 수 없으므로 `Option` 으로 보내면 "안 바뀜"과
+    /// "빈 값으로 바뀜"을 구분하지 못한다.
+    ConversationUpdated {
+        conversation_id: i64,
+        title: String,
+        avatar: String,
+    },
 }
 
 impl ChatEvent {
@@ -67,7 +78,8 @@ impl ChatEvent {
             | ChatEvent::MessageDeleted { conversation_id, .. }
             | ChatEvent::Read { conversation_id, .. }
             | ChatEvent::Typing { conversation_id, .. }
-            | ChatEvent::Participant { conversation_id, .. } => *conversation_id,
+            | ChatEvent::Participant { conversation_id, .. }
+            | ChatEvent::ConversationUpdated { conversation_id, .. } => *conversation_id,
         }
     }
 }

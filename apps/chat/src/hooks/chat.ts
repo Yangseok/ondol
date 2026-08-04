@@ -266,7 +266,7 @@ export function useUpdateConversationAvatar(id: number) {
   const invalidate = useInvalidate();
   return useMutation({
     mutationFn: async (file: { uri: string; mime: string; size: number }) => {
-      const uploaded = await chatClient.uploadAttachment(id, file.uri, file.mime, file.size);
+      const uploaded = await chatClient.uploadAttachment(id, file.uri, file.mime, file.size, 'avatar');
       await chatClient.updateConversation(id, { avatar: uploaded.path });
       return uploaded.path;
     },

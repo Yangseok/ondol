@@ -443,12 +443,43 @@ pub async fn rename_conversation(
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
+    // 교체 전 값을 먼저 봐 둔다 — 성공한 뒤에야 지운다(실패하면 옛 파일이 여전히 참조 중이다).
+    let old_avatar = match &body.avatar {
+        Some(_) => state.chats().repo().find(id).await.map_err(infra_500)?.map(|c| c.avatar),
+        None => None,
+    };
     state
         .chats()
         .update(me, id, body.title.as_deref(), body.avatar.as_deref())
         .await
         .map_err(infra_500)?
         .map_err(chat_err)?;
+
+    // 나머지 참여자에게 알린다 — 이 이벤트가 없으면 **바꾼 기기 말고는 아무도 모른다**
+    // (앱을 껐다 켜야 보였다). 갱신 후 값을 다시 읽어 싣는다: 제목은 도메인이 정규화하므로
+    // 요청 본문의 값이 최종값이라는 보장이 없다.
+    if let Some(after) = state.chats().repo().find(id).await.map_err(infra_500)? {
+        state.chat_realtime.publish(ChatEvent::ConversationUpdated {
+            conversation_id: id,
+            title: after.title,
+            avatar: after.avatar,
+        });
+    }
+    // 아바타 교체 성공 후 옛 파일 정리 (프로필 사진 D-020과 같은 정책) — 안 지우면
+    // 바꿀 때마다 uploads/chat/avatar/ 에 고아 파일이 쌓인다.
+    //
+    // **`/uploads/` 접두사를 떼야 한다**: DB 에는 화면이 그대로 쓸 수 있는 URL 경로
+    // (`/uploads/chat/avatar/x.jpg`)로 저장되지만 `FileStore` 는 업로드 루트 **아래의
+    // 상대 경로**를 받는다. 붙인 채로 넘기면 `root.join("/uploads/...")` 가 절대 경로로
+    // 해석돼 루트를 통째로 갈아치우고, 없는 파일이라 조용히 성공한다(delete 는 멱등이다)
+    // — 지운 줄 알았는데 안 지워지는 실패라 접두사를 못 떼면 아예 건드리지 않는다.
+    if let (Some(new), Some(old)) = (&body.avatar, old_avatar) {
+        if &old != new {
+            if let Some(rel) = old.strip_prefix("/uploads/") {
+                let _ = state.files.delete(rel).await;
+            }
+        }
+    }
     Ok(Json(json!({ "data": { "title": body.title, "avatar": body.avatar } })).into_response())
 }
 
@@ -572,10 +603,21 @@ const ATTACHMENT_MAX: usize = 10 * 1024 * 1024;
 ///
 /// 대화 경로 아래에 두는 것은 **참여자만 올릴 수 있게** 하기 위해서다 — 대화와 무관한
 /// 업로드 엔드포인트를 열면 토큰 하나로 우리 저장소에 파일을 쌓을 수 있다.
+#[derive(Deserialize, Default)]
+pub struct UploadAttachmentQuery {
+    /// `avatar` | 생략(첨부). 그룹 아바타 변경(D-210)이 이 엔드포인트를 재사용하는데,
+    /// 용도가 다른 파일을 같은 폴더에 섞어 두면 "이 그룹의 옛 아바타 몇 개가 아직도
+    /// 참조되고 있나" 같은 질문에 폴더만 보고는 답할 수 없다 — 저장 경로를 갈라 둔다
+    /// (D-212 폴더 세분화). 신뢰 경계를 옮기는 값이 아니라 그저 저장 위치 힌트라,
+    /// 모르는 값은 첨부로 취급한다(화이트리스트가 아니라 인식 실패 시 안전한 기본값).
+    pub purpose: Option<String>,
+}
+
 pub async fn upload_attachment(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
+    Query(q): Query<UploadAttachmentQuery>,
     mut multipart: axum::extract::Multipart,
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
@@ -625,7 +667,8 @@ pub async fn upload_attachment(
         Some(jpeg) => (jpeg.as_slice(), "jpg".to_string()),
         None => (bytes.as_ref(), ext),
     };
-    let stored = format!("chat/{}.{}", uuid::Uuid::new_v4(), ext);
+    let folder = if q.purpose.as_deref() == Some("avatar") { "chat/avatar" } else { "chat/attach" };
+    let stored = format!("{folder}/{}.{}", uuid::Uuid::new_v4(), ext);
     state.files.save(&stored, store_bytes).await.map_err(|e| {
         tracing::error!("[api/chat] 첨부 저장 실패: {e:?}");
         err_json(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Internal server error.")

@@ -299,6 +299,94 @@ async fn setting_only_the_avatar_leaves_the_title_alone() {
     assert_eq!(avatar, path);
 }
 
+/// 아바타를 바꾸면 **교체된 옛 파일이 실제로 지워져야** 한다 — 안 그러면 바꿀 때마다
+/// `uploads/chat/avatar/` 에 고아가 쌓인다(프로필 사진 D-020 과 같은 정책).
+///
+/// 눈으로는 구분되지 않는 실패라 테스트로 고정한다: DB 에는 화면이 그대로 쓰는 URL 경로
+/// (`/uploads/...`)로 저장되지만 `FileStore` 는 업로드 루트 아래 **상대 경로**를 받는다.
+/// 접두사를 안 떼고 넘기면 `root.join("/uploads/...")` 가 절대 경로로 해석돼 엉뚱한 곳을
+/// 지우려 하고, `delete` 는 멱등이라(없으면 성공) **조용히 성공한 것처럼 보인다.**
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn replacing_the_avatar_deletes_the_file_it_replaced() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "방").await;
+
+    let old_rel = format!("chat/avatar/{}.jpg", uniq());
+    let new_rel = format!("chat/avatar/{}.jpg", uniq());
+    app.state.files.save(&old_rel, b"old").await.unwrap();
+    app.state.files.save(&new_rel, b"new").await.unwrap();
+
+    let set = |path: String| {
+        let base = app.base.clone();
+        let token = c.token.clone();
+        async move {
+            let res = new_client()
+                .patch(format!("{base}/api/v1/chat/conversations/{id}"))
+                .bearer_auth(&token)
+                .json(&json!({ "avatar": path }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), 200);
+        }
+    };
+
+    // 첫 지정 — 지울 이전 값이 없다(빈 문자열이라 접두사가 없어 건드리지 않는다).
+    set(format!("/uploads/{old_rel}")).await;
+    assert!(app.state.files.read(&old_rel).await.is_ok(), "방금 지정한 파일은 남아 있어야 한다");
+
+    // 교체 — 이때 옛 파일이 사라져야 한다.
+    set(format!("/uploads/{new_rel}")).await;
+    assert!(app.state.files.read(&old_rel).await.is_err(), "교체된 옛 파일은 지워져야 한다");
+    assert!(app.state.files.read(&new_rel).await.is_ok(), "새로 지정한 파일은 남아 있어야 한다");
+}
+
+/// 제목·아바타를 바꾸면 **나머지 참여자에게 실시간으로 알려야** 한다.
+///
+/// 앱은 `conversation_updated` 를 받아 재조회하도록 M9 때 이미 만들어져 있었는데 서버가
+/// 그 이벤트를 한 번도 쏘지 않았다 — 바꾼 기기는 자기 응답으로 캐시를 고치니 멀쩡해 보였고,
+/// **다른 기기에서만** 앱을 껐다 켜야 새 사진이 보였다. 한쪽만 보면 안 드러나는 결함이라
+/// 테스트로 고정한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changing_the_avatar_tells_the_other_participants() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "원래 이름").await;
+    let path = format!("/uploads/chat/avatar/{}.jpg", uniq());
+
+    // PATCH 보다 **먼저** 구독해야 한다 — 이벤트는 흘러가는 것이라 늦게 붙으면 놓친다.
+    let mut rx = app.state.chat_realtime.subscribe();
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "avatar": path }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+
+    let found = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let ondol_core::realtime::ChatEvent::ConversationUpdated {
+                conversation_id,
+                title,
+                avatar,
+            } = rx.recv().await.unwrap()
+            {
+                return (conversation_id, title, avatar);
+            }
+        }
+    })
+    .await
+    .expect("conversation_updated 이벤트가 오지 않았다");
+
+    assert_eq!(found.0, id);
+    assert_eq!(found.2, path, "바뀐 아바타가 실려야 한다");
+    assert_eq!(found.1, "원래 이름", "안 보낸 필드는 갱신 후의 현재 값이 실린다");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_direct_conversation_has_no_avatar_to_set() {
     let Some(app) = TestApp::spawn().await else { return };

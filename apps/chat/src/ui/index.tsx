@@ -82,18 +82,23 @@ export function Field({ className = '', ...props }: TextInputProps & { className
  *
  * `uri` 는 서버가 준 값을 그대로 넘긴다 — 상대 경로 해석은 `absoluteUrl` 이 한다.
  * 이미지 로드가 실패하면 첫 글자로 되돌아간다: 깨진 이미지 아이콘은 정보가 아니다.
+ *
+ * **실패는 "이 주소가 실패했다"로 기억한다** — `boolean` 으로 두면 한 번 실패한 컴포넌트가
+ * 사진을 바꿔도 영영 첫 글자만 그린다(uri 가 바뀌어도 상태는 그대로이므로). 아바타 교체 시
+ * 옛 파일을 지우기 때문에(D-212) 캐시에 남은 옛 주소가 404 가 되는 일이 실제로 자주 있고,
+ * 그러면 새 사진이 와도 안 보이다가 **앱을 껐다 켜야**(=언마운트) 돌아왔다.
  */
 export function Avatar({ name, uri, size = 44 }: { name: string; uri?: string; size?: number }) {
-  const [failed, setFailed] = useState(false);
+  const [failedUri, setFailedUri] = useState<string | null>(null);
   const initial = name.trim().charAt(0) || '?';
   const src = (uri ?? '').trim();
 
-  if (src.length > 0 && !failed) {
+  if (src.length > 0 && failedUri !== src) {
     return (
       <Image
         accessibilityLabel={name}
         source={{ uri: absoluteUrl(src) }}
-        onError={() => setFailed(true)}
+        onError={() => setFailedUri(src)}
         style={{ width: size, height: size, borderRadius: size / 2 }}
         className="bg-brand-soft dark:bg-brand-ink"
       />

@@ -54,8 +54,18 @@ export interface ChatClient {
    *
    * `conversationId` 가 필요하다 — 서버 경로가 `/chat/conversations/{id}/attachments`
    * 이기 때문이다(참여자만 올릴 수 있게 하는 근거, D-209 에서 목업에 없던 이 인자를 채웠다).
+   *
+   * `purpose` 는 서버 저장 폴더 힌트다(D-212) — 그룹 아바타 변경(2-3)이 이 업로드를
+   * 재사용하므로 `'avatar'`를 넘겨 `uploads/chat/avatar/`에, 보통 메시지 첨부는
+   * 생략하면 `uploads/chat/attach/`에 쌓인다.
    */
-  uploadAttachment(conversationId: number, uri: string, mime: string, size: number): Promise<Attachment>;
+  uploadAttachment(
+    conversationId: number,
+    uri: string,
+    mime: string,
+    size: number,
+    purpose?: 'avatar',
+  ): Promise<Attachment>;
   sendWithAttachments(id: number, content: string, attachments: Attachment[]): Promise<Message>;
   /** 소프트 삭제 — 본인 또는 방장 (2-2) */
   deleteMessage(messageId: number): Promise<Message>;
@@ -81,7 +91,7 @@ const mockClient: ChatClient = {
   createConversation: (kind, title, ids) => mockDb.createConversation(ME.id, kind, title, ids),
   invite: (id, userIds) => mockDb.invite(id, userIds),
   removeParticipant: (id, userId) => mockDb.removeParticipant(id, userId, ME.id),
-  uploadAttachment: (_conversationId, uri, mime, size) => mockRoom.uploadAttachment(uri, mime, size),
+  uploadAttachment: (_conversationId, uri, mime, size, _purpose) => mockRoom.uploadAttachment(uri, mime, size),
   sendWithAttachments: (id, content, attachments) =>
     mockRoom.sendWithAttachments(id, ME.id, content, attachments),
   deleteMessage: (messageId) => mockRoom.deleteMessage(messageId, ME.id),
@@ -176,10 +186,11 @@ const realClient: ChatClient = {
       })
     ).data;
   },
-  async uploadAttachment(conversationId, uri, mime) {
+  async uploadAttachment(conversationId, uri, mime, _size, purpose) {
     const name = uri.split('/').pop() || `upload-${Date.now()}`;
+    const qs = purpose ? `?purpose=${purpose}` : '';
     return (
-      await apiUpload<Envelope<Attachment>>(`/chat/conversations/${conversationId}/attachments`, {
+      await apiUpload<Envelope<Attachment>>(`/chat/conversations/${conversationId}/attachments${qs}`, {
         uri,
         mime,
         name,

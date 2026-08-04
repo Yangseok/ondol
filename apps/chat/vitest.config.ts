@@ -13,6 +13,8 @@
  * import 그래프가 이어진다(M9 실연결로 session.ts 가 그 둘을 쓰게 됐다). RN 소스는 Flow
  * 문법이라 Vite 가 파싱하지 못해 무관한 판정 테스트가 깨진다 — Metro 는 이 설정을 보지
  * 않으므로 실제 앱 번들은 그대로다.
+ * `expo-image-manipulator` 도 같은 이유로 추가됐다(D-212, HEIC 정규화) — 그 패키지가
+ * `expo-modules-core` 를 끌어오는데 `__DEV__` 전역이 Node 환경에 없어 임포트 자체가 깨진다.
  */
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
@@ -27,6 +29,8 @@ export default defineConfig({
     alias: {
       'react-native': path.resolve(__dirname, 'src/test-stubs/react-native.ts'),
       'expo-secure-store': path.resolve(__dirname, 'src/test-stubs/expo-secure-store.ts'),
+      'expo-image-manipulator': path.resolve(__dirname, 'src/test-stubs/expo-image-manipulator.ts'),
+      'expo-file-system': path.resolve(__dirname, 'src/test-stubs/expo-file-system.ts'),
     },
   },
 });

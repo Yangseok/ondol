@@ -404,6 +404,14 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       avatar 를 싣는다. 앱 `chatClient.updateConversation()`이 D-209 의 명시적 거부를
       실제 저장 호출로 교체. 채널 디렉터리(`GET /chat/channels`)는 이번에 포함 안 함 —
       `ChannelCard` 에 avatar 필드 자체가 없다, 필요해지면 그때 추가
+- [ ] **관리자 업로드 파일 관리에 채팅·프로필 아바타 추가 (D-212 잔여)** — `/admin/uploads`
+      (D-069)는 지금 에디터 이미지·게시글 첨부만 다룬다. 그룹 아바타 변경(D-210)이 재사용하는
+      채팅 첨부 업로드는 `uploads/chat/avatar/`·`uploads/chat/attach/`로(D-212 폴더 세분화)
+      쌓이고, 프로필 아바타는 `uploads/avatar/`로 쌓이는데 **셋 다 갈아치울 때 옛 파일은
+      지워도(D-212 정리 완료) 관리자가 들여다보고 지울 도구가 없다** — 지금은 DB+디스크를
+      직접 만져야 한다. `chat_attachments`/`users.avatar` 갤러리 탭을 `files.rs`에 추가하는
+      형태가 기존 D-069 패턴과 맞다(첨부는 소프트 삭제, 아바타 교체는 이미 자동 정리되므로
+      "고아만 남았는데 어디에도 안 걸린 것"을 찾는 용도가 크다).
 
 **M10 — 배포**
 - [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어

@@ -431,9 +431,12 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/chat/conversations/{id}/attachments": { "post": {
                 "tags": ["Write/order"], "summary": "Upload an attachment (step 1 of 2)",
-                "description": "Separate from sending so a failed send can be retried **without uploading the file again**. Pass the returned id in `attachment_ids` when sending. Multipart field name is `file`; max 10 MB (the same limit as editor images, so no file uploads on the web but not in the app). Executable extensions are refused (D-142) — an attachment opens by URL, so `.svg`/`.html` would run scripts for everyone in the conversation. Only a participant may upload; others get 404.",
+                "description": "Separate from sending so a failed send can be retried **without uploading the file again**. Pass the returned id in `attachment_ids` when sending. Multipart field name is `file`; max 10 MB (the same limit as editor images, so no file uploads on the web but not in the app). Executable extensions are refused (D-142) — an attachment opens by URL, so `.svg`/`.html` would run scripts for everyone in the conversation. Only a participant may upload; others get 404. Also reused by the group avatar change (`PATCH .../conversations/{id}` takes the returned path) — pass `?purpose=avatar` then so the file lands under `uploads/chat/avatar/` instead of `uploads/chat/attach/` (D-212).",
                 "security": [{ "oauth2": ["message:write"] }],
-                "parameters": [ p("id","path","integer",true,"Conversation ID") ],
+                "parameters": [
+                    p("id","path","integer",true,"Conversation ID"),
+                    p("purpose","query","string",false,"'avatar' to store under chat/avatar/ instead of chat/attach/ (used by group avatar change)"),
+                ],
                 "responses": r_get
             }},
             "/chat/unread_count": { "get": {

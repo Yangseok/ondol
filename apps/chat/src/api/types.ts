@@ -394,8 +394,10 @@ export type ChatEvent =
   | { type: 'read'; conversation_id: number; user_id: number; up_to_message_id: number }
   | { type: 'typing'; conversation_id: number; user_id: number }
   | { type: 'participant'; conversation_id: number; action: 'joined' | 'left'; user_id: number }
-  /** §11-4 2-2 — 지워진 메시지를 열려 있는 화면에서도 즉시 접는다 */
-  | { type: 'message_deleted'; conversation_id: number; message_id: number }
+  /** §11-4 2-2 — 지워진 메시지를 열려 있는 화면에서도 즉시 접는다.
+   *  필드명이 `id` 인 것에 주의: 서버 `ChatEvent::MessageDeleted` 가 그렇게 보낸다
+   *  (예전엔 여기 `message_id` 로 적혀 있었는데, 쓰는 곳이 없어 드러나지 않았을 뿐 계약 위반이었다). */
+  | { type: 'message_deleted'; conversation_id: number; id: number; deleted_by: number }
   /** §11-4 2-3 — 제목·아바타 변경 */
   | { type: 'conversation_updated'; conversation_id: number; title: string; avatar: string };
 
