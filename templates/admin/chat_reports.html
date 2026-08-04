@@ -2,6 +2,12 @@
 {% block title %}{{ t(key="adm.chat_reports_title", lang=lang) }}{% endblock title %}
 {% block content %}
 <h1>{{ t(key="adm.chat_reports_title", lang=lang) }}</h1>
+{% if conversation_id %}
+<p class="desc">{{ t(key="adm.chat_filtered_by_conversation", lang=lang) }}
+  <a href="/admin/chat/conversations/{{ conversation_id }}">#{{ conversation_id }}</a> ·
+  <a href="/admin/chat/reports">{{ t(key="common.reset", lang=lang) }}</a>
+</p>
+{% endif %}
 <div id="admin-list">
 <table class="list-table">
   <thead>
@@ -38,7 +44,8 @@
     {% endfor %}
   </tbody>
 </table>
-{% set base_url = "/admin/chat/reports?page=" %}
+{% if conversation_id %}{% set base_url = "/admin/chat/reports?conversation_id=" ~ conversation_id ~ "&page=" %}
+{% else %}{% set base_url = "/admin/chat/reports?page=" %}{% endif %}
 {% include "partials/pager_admin.html" %}
 </div>
 <p class="desc">{{ t(key="adm.chat_reports_note", lang=lang) }}</p>

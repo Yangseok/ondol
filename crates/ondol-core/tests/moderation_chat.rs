@@ -733,3 +733,167 @@ async fn admin_queue_shows_a_system_flagged_report_with_no_human_reporter() {
         .unwrap();
     assert_eq!(status, "actioned");
 }
+
+// ───────────────────── 관리자 채팅 내역 열람 (D-213, D-198 번복) ─────────────────────
+//
+// D-198 은 "관리자는 대화 전체를 열람하지 않는다"를 프라이버시 경계로 세웠었다. D-213 이 그
+// 경계를 뒤집었으므로, 신고 스냅샷과 달리 여기서는 **신고되지 않은 메시지까지 전부** 보여야
+// 한다 — 그것이 신고 스냅샷과의 차이점이자 이 기능의 존재 이유다.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_views_the_full_conversation_beyond_the_report_snapshot() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let admin = app.register_admin().await;
+
+    let list_html = app.cget_text(&admin.client, "/admin/chat/conversations").await;
+    assert!(list_html.contains("테스트"), "목록에 대화 제목이 보여야 한다: {list_html}");
+
+    let detail_html =
+        app.cget_text(&admin.client, &format!("/admin/chat/conversations/{}", s.conversation)).await;
+    // 신고 스냅샷(§16-2)은 신고 대상 구간만 보여주지만, 여기는 대화 전체다 — 다섯 건 모두 보여야 한다.
+    for i in 1..=5 {
+        assert!(detail_html.contains(&format!("메시지 {i}")), "메시지 {i}가 보여야 한다: {detail_html}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_deleted_message_shows_blank_content_even_in_the_full_view() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    // 대화의 첫 메시지("메시지 1")를 소프트 삭제(§11-4 2-2)한다.
+    let (deleted_id,): (i64,) = ondol_core::sqlx::query_as(
+        "SELECT id FROM chat_messages WHERE conversation_id = $1 ORDER BY id LIMIT 1",
+    )
+    .bind(s.conversation)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query("UPDATE chat_messages SET deleted_at = now(), deleted_by = $2 WHERE id = $1")
+        .bind(deleted_id)
+        .bind(s.me)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let admin = app.register_admin().await;
+    let detail_html =
+        app.cget_text(&admin.client, &format!("/admin/chat/conversations/{}", s.conversation)).await;
+    assert!(!detail_html.contains("메시지 1"), "삭제된 메시지의 본문은 새면 안 된다: {detail_html}");
+    assert!(detail_html.contains("삭제된 메시지입니다"), "삭제 표식이 보여야 한다");
+    // 삭제되지 않은 메시지는 그대로 보인다 — 대화 맥락은 남아야 한다(D-199).
+    assert!(detail_html.contains("메시지 2"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn viewing_a_conversation_is_recorded_in_the_audit_log() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    let admin = app.register_admin().await;
+
+    app.cget_text(&admin.client, &format!("/admin/chat/conversations/{}", s.conversation)).await;
+
+    let (action,): (String,) = ondol_core::sqlx::query_as(
+        "SELECT action FROM admin_audit_log WHERE target_kind = 'chat_conversation' AND target_id = $1",
+    )
+    .bind(s.conversation)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(action, "chat_conversation_view", "되돌린 프라이버시 경계라 열람 자체가 남아야 한다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_conversation_detail_shows_the_avatar_and_links_to_filtered_uploads_and_reports() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    ondol_core::sqlx::query("UPDATE chat_conversations SET avatar = $2 WHERE id = $1")
+        .bind(s.conversation)
+        .bind("/uploads/chat/avatar/room.jpg")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+    let admin = app.register_admin().await;
+    let detail_html =
+        app.cget_text(&admin.client, &format!("/admin/chat/conversations/{}", s.conversation)).await;
+    // Tera 자동 이스케이프가 속성값의 `/`를 `&#x2F;`로 바꾸므로 슬래시 없는 고유 부분만 확인한다.
+    assert!(detail_html.contains("avatar-lg") && detail_html.contains("room.jpg"), "대화 아바타가 보여야 한다: {detail_html}");
+    assert!(
+        detail_html.contains(&format!("/admin/uploads?tab=chat&conversation_id={}", s.conversation)),
+        "첨부 파일 관리로 가는 링크가 있어야 한다: {detail_html}"
+    );
+    assert!(
+        detail_html.contains(&format!("/admin/chat/reports?conversation_id={}", s.conversation)),
+        "신고 내역으로 가는 링크가 있어야 한다: {detail_html}"
+    );
+
+    let list_html = app.cget_text(&admin.client, "/admin/chat/conversations").await;
+    assert!(list_html.contains("room.jpg"), "목록에서도 아바타가 보여야 한다: {list_html}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uploads_chat_tab_can_be_filtered_to_one_conversation() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let a = scene(&app).await;
+    let b = scene(&app).await;
+    ondol_core::sqlx::query(
+        "INSERT INTO chat_attachments (message_id, uploader_id, path, mime, size) VALUES ($1,$2,$3,'image/png',10)",
+    )
+    .bind(a.target_message)
+    .bind(a.me)
+    .bind("/uploads/chat/a-only.png")
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO chat_attachments (message_id, uploader_id, path, mime, size) VALUES ($1,$2,$3,'image/png',10)",
+    )
+    .bind(b.target_message)
+    .bind(b.me)
+    .bind("/uploads/chat/b-only.png")
+    .execute(&app.pool)
+    .await
+    .unwrap();
+
+    let admin = app.register_admin().await;
+    let filtered = app
+        .cget_text(&admin.client, &format!("/admin/uploads?tab=chat&conversation_id={}", a.conversation))
+        .await;
+    assert!(filtered.contains("a-only.png"), "필터링된 대화의 첨부는 보여야 한다: {filtered}");
+    assert!(!filtered.contains("b-only.png"), "다른 대화의 첨부는 새면 안 된다: {filtered}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn chat_reports_list_can_be_filtered_to_one_conversation() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let a = scene(&app).await;
+    let b = scene(&app).await;
+    let rid_a = report_and_get_id(&app, &a).await;
+    let res_b = report(&app, &b.my_token, ondol_core::serde_json::json!({ "message_id": b.target_message, "reason": "abuse" }))
+        .await;
+    assert_eq!(res_b.status(), 200);
+
+    let admin = app.register_admin().await;
+    let filtered = app
+        .cget_text(&admin.client, &format!("/admin/chat/reports?conversation_id={}", a.conversation))
+        .await;
+    assert!(filtered.contains(&format!("/admin/chat/reports/{rid_a}")), "필터링된 대화의 신고는 보여야 한다: {filtered}");
+    // b 대화의 신고 id는 다른 페이지에 있으므로, 적어도 "테스트" 대화명이 두 번 나열되지 않는지로 간접 확인.
+    let unfiltered_count = filtered.matches("href=\"/admin/chat/reports/").count();
+    assert_eq!(unfiltered_count, 1, "conversation_id 필터가 걸리면 그 대화의 신고만 나와야 한다: {filtered}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_member_cannot_view_chat_history() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+
+    let plain = app.register().await;
+    let list_html = app.cget_text(&plain.client, "/admin/chat/conversations").await;
+    assert!(!list_html.contains("테스트"), "권한 없으면 대화방 목록 미노출");
+
+    let detail_html =
+        app.cget_text(&plain.client, &format!("/admin/chat/conversations/{}", s.conversation)).await;
+    assert!(!detail_html.contains("메시지 1"), "권한 없으면 대화 내용 미노출: {detail_html}");
+}

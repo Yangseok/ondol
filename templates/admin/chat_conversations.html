@@ -1,0 +1,59 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.chat_history_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.chat_history_title", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.chat_history_desc", lang=lang) }}</p>
+
+<div id="admin-list">
+<form method="get" action="/admin/chat/conversations" class="admin-search"
+      hx-get="/admin/chat/conversations" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.search_chat_conversation_ph", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/chat/conversations" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+</form>
+
+<table class="list-table">
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th></th>
+      <th>{{ t(key="common.name", lang=lang) }}</th>
+      <th>{{ t(key="adm.chat_conversation_participants", lang=lang) }}</th>
+      <th class="num">{{ t(key="adm.chat_conversation_message_count", lang=lang) }}</th>
+      <th>{{ t(key="adm.created_at", lang=lang) }}</th>
+      <th>{{ t(key="adm.chat_last_message_at", lang=lang) }}</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% if conversations | length == 0 %}
+    <tr><td colspan="8" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="adm.no_chat_conversations", lang=lang) }}{% endif %}</td></tr>
+    {% endif %}
+    {% for c in conversations %}
+    {% set c_label = c.title | default(value=c.participants_label | default(value="?")) %}
+    <tr>
+      <td>{{ c.id }}</td>
+      <td>
+        {% if c.avatar %}<img class="avatar" src="{{ c.avatar }}" alt="">
+        {% else %}<span class="avatar avatar-fallback" style="width:24px;height:24px;font-size:13px">{{ c_label | truncate(length=1, end="") }}</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if c.title %}{{ c.title }}{% else %}{{ c.participants_label | default(value="—") }}{% endif %}
+        <span class="meta">({% if c.kind == "group" %}{{ t(key="adm.chat_conversation_kind_group", lang=lang) }}{% else %}{{ t(key="adm.chat_conversation_kind_direct", lang=lang) }}{% endif %})</span>
+      </td>
+      <td>{{ c.participants_label | default(value="—") }} ({{ c.participant_count }})</td>
+      <td class="num">{{ c.message_count }}</td>
+      <td class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
+      <td class="date">{% if c.last_message_at %}{{ c.last_message_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% else %}—{% endif %}</td>
+      <td class="actions"><a href="/admin/chat/conversations/{{ c.id }}" class="btn btn-sm">{{ t(key="adm.chat_view_conversation", lang=lang) }}</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% set q_enc = q | urlencode %}
+{% set base_url = "/admin/chat/conversations?q=" ~ q_enc ~ "&page=" %}
+{% include "partials/pager_admin.html" %}
+</div>
+<p class="desc">{{ t(key="adm.chat_history_audit_note", lang=lang) }}</p>
+{% endblock content %}

@@ -28,6 +28,12 @@
 </style>
 
 {% if tab == 'chat' %}
+  {% if conversation_id %}
+  <p class="desc">{{ t(key="adm.chat_filtered_by_conversation", lang=lang) }}
+    <a href="/admin/chat/conversations/{{ conversation_id }}">#{{ conversation_id }}</a> ·
+    <a href="/admin/uploads?tab=chat">{{ t(key="common.reset", lang=lang) }}</a>
+  </p>
+  {% endif %}
   {% if chat_attachments | length == 0 %}<p class="empty">{{ t(key="adm.no_chat_attachments", lang=lang) }}</p>{% endif %}
   <div class="upl-grid">
     {% for a in chat_attachments %}
@@ -40,7 +46,8 @@
         <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}{% if a.uploader %} · {{ a.uploader }}{% endif %}</span>
         <span class="meta">
           {% if a.is_current_avatar %}{{ t(key="adm.chat_avatar_in_use", lang=lang) }}
-          {% elif a.conversation_title %}{{ t(key="adm.chat_conversation_label", lang=lang) }}: {{ a.conversation_title }}
+          {% elif a.conversation_id %}{{ t(key="adm.chat_conversation_label", lang=lang) }}:
+            <a href="/admin/chat/conversations/{{ a.conversation_id }}">{{ a.conversation_title | default(value="#" ~ a.conversation_id) }}</a>
           {% elif a.message_id %}{{ t(key="adm.chat_conversation_label", lang=lang) }}: #{{ a.message_id }}
           {% else %}<span class="badge-del">{{ t(key="adm.chat_unattached", lang=lang) }}</span>{% endif %}
         </span>
@@ -59,7 +66,8 @@
     </div>
     {% endfor %}
   </div>
-  {% set base_url = "/admin/uploads?tab=chat&page=" %}
+  {% if conversation_id %}{% set base_url = "/admin/uploads?tab=chat&conversation_id=" ~ conversation_id ~ "&page=" %}
+  {% else %}{% set base_url = "/admin/uploads?tab=chat&page=" %}{% endif %}
   {% include "partials/pager_admin.html" %}
 {% elif tab == 'avatar' %}
   {% if avatars | length == 0 %}<p class="empty">{{ t(key="adm.no_avatars", lang=lang) }}</p>{% endif %}

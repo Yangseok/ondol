@@ -37,6 +37,8 @@ pub struct UploadsQuery {
     /// 등록과 같은 기준, `cfg!` 로 판정).
     pub tab: Option<String>,
     pub page: Option<i64>,
+    /// 채팅 내역(D-213)에서 "첨부 파일 관리"로 넘어올 때 붙는 필터 — `chat` 탭에서만 쓰인다.
+    pub conversation_id: Option<i64>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -75,6 +77,8 @@ struct ChatAttachmentItem {
     /// 메시지에 안 붙었으면(전송 전에 끊겼거나, 그룹 아바타로만 쓰인 업로드) null.
     message_id: Option<i64>,
     conversation_title: Option<String>,
+    /// 채팅 내역 열람(D-213)으로 넘어가는 링크 근거 — 메시지가 없으면 대화도 없다.
+    conversation_id: Option<i64>,
     is_image: bool,
     /// 어느 대화의 **현재** 아바타로 걸려 있는가 — 그렇다면 지우기를 막는다(위 모듈 문서 참고).
     is_current_avatar: bool,
@@ -128,26 +132,37 @@ pub async fn page(
         ctx.insert("attachments", &rows);
         ctx.insert("pager", &pager);
     } else if tab == "chat" {
-        let (total,): (i64,) =
-            sqlx::query_as("SELECT COUNT(*) FROM chat_attachments").fetch_one(&state.pool).await?;
+        // 채팅 내역(D-213)에서 "이 대화의 첨부만" 눌러 넘어오면 대화 하나로 좁힌다.
+        let (total,): (i64,) = sqlx::query_as(
+            r#"SELECT COUNT(*) FROM chat_attachments ca
+               LEFT JOIN chat_messages m ON m.id = ca.message_id
+               WHERE $1::bigint IS NULL OR m.conversation_id = $1"#,
+        )
+        .bind(q.conversation_id)
+        .fetch_one(&state.pool)
+        .await?;
         let pager = paginate(q.page.unwrap_or(1), total, ADMIN_PER_PAGE);
         let rows = sqlx::query_as::<_, ChatAttachmentItem>(
             r#"SELECT ca.id, ca.path, ca.mime, ca.size, ca.created_at,
                       u.nickname AS uploader, ca.message_id, c.title AS conversation_title,
+                      c.id AS conversation_id,
                       (ca.mime LIKE 'image/%') AS is_image,
                       EXISTS(SELECT 1 FROM chat_conversations cc WHERE cc.avatar = ca.path) AS is_current_avatar
                FROM chat_attachments ca
                LEFT JOIN users u ON u.id = ca.uploader_id
                LEFT JOIN chat_messages m ON m.id = ca.message_id
                LEFT JOIN chat_conversations c ON c.id = m.conversation_id
+               WHERE $3::bigint IS NULL OR m.conversation_id = $3
                ORDER BY ca.id DESC LIMIT $1 OFFSET $2"#,
         )
         .bind(pager.per_page)
         .bind(pager.offset)
+        .bind(q.conversation_id)
         .fetch_all(&state.pool)
         .await?;
         ctx.insert("chat_attachments", &rows);
         ctx.insert("pager", &pager);
+        ctx.insert("conversation_id", &q.conversation_id);
     } else if tab == "avatar" {
         let (total,): (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM users WHERE avatar <> ''").fetch_one(&state.pool).await?;

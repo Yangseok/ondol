@@ -1,0 +1,63 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.chat_history_title", lang=lang) }} #{{ conv.id }}{% endblock title %}
+{% block content %}
+<style>
+  .badge-del{background:#ffe3e3;color:#c92a2a;border-radius:6px;padding:1px 6px;font-size:12px}
+  .chat-att-grid{display:flex;flex-wrap:wrap;gap:8px}
+  .chat-att-grid .fileicon{font-size:32px;color:#adb5bd}
+</style>
+<p><a href="/admin/chat/conversations">&larr; {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
+<div class="avatar-row">
+  {% if conv.avatar %}<img class="avatar-lg" src="{{ conv.avatar }}" alt="">
+  {% else %}<span class="avatar-lg avatar-fallback">{{ conv.title | default(value="?") | truncate(length=1, end="") }}</span>
+  {% endif %}
+  <div>
+    <h1 style="margin:0">
+      {% if conv.title %}{{ conv.title }}{% else %}{{ t(key="adm.chat_conversation_label", lang=lang) }} #{{ conv.id }}{% endif %}
+      <span class="meta">({% if conv.kind == "group" %}{{ t(key="adm.chat_conversation_kind_group", lang=lang) }}{% else %}{{ t(key="adm.chat_conversation_kind_direct", lang=lang) }}{% endif %})</span>
+    </h1>
+    <p class="desc" style="margin:4px 0 0">{{ t(key="adm.created_at", lang=lang) }}: {{ conv.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</p>
+  </div>
+</div>
+
+<p>
+  <a href="/admin/uploads?tab=chat&conversation_id={{ conv.id }}" class="btn btn-sm">{{ t(key="adm.chat_manage_attachments", lang=lang) }}</a>
+  <a href="/admin/chat/reports?conversation_id={{ conv.id }}" class="btn btn-sm">{{ t(key="adm.chat_view_reports", lang=lang) }}</a>
+</p>
+
+<h2>{{ t(key="adm.chat_conversation_participants", lang=lang) }}</h2>
+<ul>
+  {% for p in participants %}
+  <li>{{ p.nickname }} (@{{ p.username }}){% if p.role == "owner" %} <span class="badge">{{ t(key="adm.chat_conversation_owner_badge", lang=lang) }}</span>{% endif %}</li>
+  {% endfor %}
+</ul>
+
+<h2>{{ t(key="adm.chat_conversation_label", lang=lang) }} ({{ pager.total }})</h2>
+{% if messages | length == 0 %}<p class="empty">{{ t(key="adm.no_chat_messages", lang=lang) }}</p>{% endif %}
+<ul style="list-style:none;padding:0">
+  {% for m in messages %}
+  <li style="padding:10px 12px;margin-bottom:6px;border-radius:var(--radius-sm);background:var(--c-surface-2)">
+    <strong>{{ m.sender_name | default(value="—") }}</strong>
+    <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
+    {% if m.deleted_at %}<span class="badge-del">{{ t(key="adm.chat_message_deleted_badge", lang=lang) }}</span>
+    {% else %}
+      {% if m.content %}<p style="margin:4px 0 0">{{ m.content }}</p>{% endif %}
+      {% if m.attachments | length > 0 %}
+      <div class="chat-att-grid" style="margin-top:6px">
+        {% for a in m.attachments %}
+        <a href="{{ a.path }}" target="_blank">
+          {% if a.is_image %}<img src="{{ a.path }}" alt="" style="max-height:100px;max-width:140px" loading="lazy">
+          {% else %}<span class="fileicon">📄</span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+      {% endif %}
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% set base_url = "/admin/chat/conversations/" ~ conv.id ~ "?page=" %}
+{% include "partials/pager_admin.html" %}
+
+<p class="desc">{{ t(key="adm.chat_history_audit_note", lang=lang) }}</p>
+{% endblock content %}

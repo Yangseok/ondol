@@ -1,7 +1,7 @@
 {# 관리자 메뉴 — 헤더 통합 카테고리 드롭다운 (D-052). 카테고리명 hover/focus 시 하위 항목 드롭다운.
    권한 있는 항목만, 항목이 0개인 카테고리는 숨김 #}
 {% set su = user.is_admin or "superadmin" in user.caps %}
-{% set show_content  = su or "boards" in user.caps or "pages" in user.caps or "settings" in user.caps %}
+{% set show_content  = su or "boards" in user.caps or "pages" in user.caps or "settings" in user.caps or "reports" in user.caps %}
 {% set show_member   = su or "members" in user.caps or "roles" in user.caps or "inquiries" in user.caps or "reports" in user.caps %}
 {% set show_shop     = su or "shop" in user.caps %}
 {% set show_ops      = su or "polls" in user.caps or "promo" in user.caps or "faqs" in user.caps or "wiki" in user.caps or "waf" in user.caps or "mail" in user.caps or "stats" in user.caps or "api" in user.caps or "reservations" in user.caps %}
@@ -16,6 +16,7 @@
       {% if su or "boards" in user.caps %}<a href="/admin/groups">{{ t(key="adm.board_groups", lang=lang) }}</a>{% endif %}
       {% if su or "boards" in user.caps %}<a href="/admin/posts">{{ t(key="adm.posts", lang=lang) }}</a>{% endif %}
       {% if su or "boards" in user.caps %}<a href="/admin/uploads">{{ t(key="adm.uploads", lang=lang) }}</a>{% endif %}
+      {% if su or "reports" in user.caps %}<a href="/admin/chat/conversations">{{ t(key="adm.chat_history_title", lang=lang) }}</a>{% endif %}
       {% if su or "pages" in user.caps %}<a href="/admin/pages">{{ t(key="adm.pages", lang=lang) }}</a>{% endif %}
       {% if su or "settings" in user.caps %}<a href="/admin/menus">{{ t(key="adm.menus", lang=lang) }}</a>{% endif %}
     </span>

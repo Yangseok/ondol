@@ -291,10 +291,25 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   → `infrastructure/moderation_chat_repository.rs` → `handlers/api/public/moderation.rs`
 - **`message_id` 에 FK 가 없다**: 원본 삭제가 신고를 지우면 지우고 도망가는 것이 통한다.
   스냅샷도 참조가 아니라 **값**으로 저장한다.
-- 스냅샷 창(`REPORT_SNAPSHOT_CONTEXT`=5)이 **프라이버시 경계**다 — 관리자가 대화 전체를
-  열람하지 않아도 되게 범위를 신고 구간으로 좁힌다
+- 스냅샷은 **원본이 지워져도 판단할 수 있어야 한다**는 목적은 그대로 유지한다 — 삭제된
+  메시지는 실시간 화면에서도 본문이 비므로, 신고 시점 원문은 지금도 스냅샷에만 남는다.
+  다만 "관리자는 대화 전체를 열람하지 않는다"는 경계는 **D-213 이 번복**했다
+  (`/admin/chat/conversations/{id}`, 아래 참고) — 신고 상세는 여전히 스냅샷을 그대로
+  보여주고, 그 옆에 전체 대화로 가는 링크만 추가됐다
 - 차단은 **친구 관계를 해제한다**(애그리게이트를 넘는 효과라 유스케이스가 조율).
   차단 사실은 상대·목록·그룹 어느 쪽으로도 새지 않는다
+
+### 관리자 채팅 내역 열람 (D-213) — 되돌린 프라이버시 경계
+
+- `handlers/admin/content/chat_history.rs` → `/admin/chat/conversations`(목록·검색, 아바타) /
+  `/admin/chat/conversations/{id}`(아바타 + 참여자 + 메시지 전체 + 첨부, 삭제된 메시지는 배지만)
+- 권한은 신고 큐와 같은 `"reports"` 캡. `admin/uploads?tab=chat`의 대화명과
+  `/admin/chat/reports/{id}`의 스냅샷 옆에서 이 화면으로 링크되고, 대화 상세에서도 반대로
+  "첨부 파일 관리"·"신고 내역" 버튼이 `conversation_id` 쿼리 파라미터로 두 화면을 그 대화
+  하나로 필터링해 되돌아간다(`UploadsQuery.conversation_id`, `ListQuery.conversation_id`)
+- 열람 자체가 되돌린 경계라 **상세를 열 때마다(페이지 이동 포함) `admin_audit_log`**
+  (`AuditAction::ChatConversationView`)에 남는다 — D-203 이 신고 처리에 붙인 것과 같은 최소
+  안전장치
 
 ### 메시지 기능 (D-199) — 첨부·소프트 삭제·멱등키·레이트리밋
 

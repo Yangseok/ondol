@@ -94,6 +94,7 @@ pub async fn audit_log(
             "point_adjust",
             "role_caps_change",
             "chat_report_resolve",
+            "chat_conversation_view",
         ],
     );
     Ok(render(&state, "admin/audit.html", &ctx)?.into_response())

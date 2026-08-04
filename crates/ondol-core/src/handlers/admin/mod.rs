@@ -280,4 +280,7 @@ pub fn chat_routes() -> axum::Router<crate::AppState> {
         .route("/admin/chat/reports", get(chat_reports_list))
         .route("/admin/chat/reports/{id}", get(chat_report_detail))
         .route("/admin/chat/reports/{id}/resolve", post(chat_report_resolve))
+        // 채팅 내역 열람 (D-213, D-198 번복) — 신고 큐와 같은 기준으로 feature 게이팅.
+        .route("/admin/chat/conversations", get(chat_conversations_list))
+        .route("/admin/chat/conversations/{id}", get(chat_conversation_detail))
 }

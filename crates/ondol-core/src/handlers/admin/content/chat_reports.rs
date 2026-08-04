@@ -40,9 +40,13 @@ pub async fn chat_reports_list(
     RequireCap { user, .. }: RequireCap<caps::Reports>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM chat_reports")
-        .fetch_one(&state.pool)
-        .await?;
+    // 채팅 내역(D-213)에서 "이 대화의 신고만" 눌러 넘어오면 대화 하나로 좁힌다.
+    let (total,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM chat_reports WHERE $1::bigint IS NULL OR conversation_id = $1",
+    )
+    .bind(params.conversation_id)
+    .fetch_one(&state.pool)
+    .await?;
     let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     let rows = sqlx::query_as::<_, ChatReportRow>(
         r#"SELECT r.id, r.reason, r.status, r.created_at,
@@ -52,16 +56,19 @@ pub async fn chat_reports_list(
            LEFT JOIN users ru ON ru.id = r.reporter_id
            LEFT JOIN users tu ON tu.id = r.reported_user_id
            LEFT JOIN chat_conversations c ON c.id = r.conversation_id
+           WHERE $3::bigint IS NULL OR r.conversation_id = $3
            ORDER BY (r.status = 'open') DESC, r.id DESC
            LIMIT $1 OFFSET $2"#,
     )
     .bind(pager.per_page)
     .bind(pager.offset)
+    .bind(params.conversation_id)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("reports", &rows);
     ctx.insert("pager", &pager);
+    ctx.insert("conversation_id", &params.conversation_id);
     Ok(render(&state, "admin/chat_reports.html", &ctx)?.into_response())
 }
 

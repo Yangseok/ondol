@@ -58,6 +58,8 @@ pub struct ListQuery {
     pub channel: Option<String>,
     /// 가입 제공자 필터 (D-172)
     pub provider: Option<String>,
+    /// 채팅 내역(D-213)에서 특정 대화로 좁혀 볼 때 — 신고 큐·대화 목록이 공용으로 쓴다.
+    pub conversation_id: Option<i64>,
 }
 
 #[cfg(test)]

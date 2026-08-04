@@ -27,6 +27,9 @@ pub enum AuditAction {
     RoleCapsChange,
     /// 채팅 신고 처리 — 스냅샷 열람 대상이라 누가 언제 봤는지가 남아야 한다 (§16-2).
     ChatReportResolve,
+    /// 채팅 대화 전체 열람 (D-213, D-198 번복) — 되돌린 프라이버시 경계라 누가 언제
+    /// 어느 대화를 봤는지가 남아야 한다.
+    ChatConversationView,
 }
 
 impl AuditAction {
@@ -39,6 +42,7 @@ impl AuditAction {
             AuditAction::PointAdjust => "point_adjust",
             AuditAction::RoleCapsChange => "role_caps_change",
             AuditAction::ChatReportResolve => "chat_report_resolve",
+            AuditAction::ChatConversationView => "chat_conversation_view",
         }
     }
 }
@@ -99,6 +103,7 @@ mod tests {
         assert_eq!(AuditAction::PointAdjust.as_str(), "point_adjust");
         assert_eq!(AuditAction::RoleCapsChange.as_str(), "role_caps_change");
         assert_eq!(AuditAction::ChatReportResolve.as_str(), "chat_report_resolve");
+        assert_eq!(AuditAction::ChatConversationView.as_str(), "chat_conversation_view");
     }
 
     #[test]
@@ -111,6 +116,7 @@ mod tests {
             AuditAction::PointAdjust,
             AuditAction::RoleCapsChange,
             AuditAction::ChatReportResolve,
+            AuditAction::ChatConversationView,
         ]
         .map(|a| a.as_str());
         let mut sorted = keys.to_vec();
