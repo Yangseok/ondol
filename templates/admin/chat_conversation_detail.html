@@ -5,6 +5,9 @@
   .badge-del{background:#ffe3e3;color:#c92a2a;border-radius:6px;padding:1px 6px;font-size:12px}
   .chat-att-grid{display:flex;flex-wrap:wrap;gap:8px}
   .chat-att-grid .fileicon{font-size:32px;color:#adb5bd}
+  /* 업로드 관리에서 "채팅글로 이동"으로 들어오면 그 메시지의 URL 프래그먼트(#msg-N)가
+     :target 이 된다 — 서버가 값을 계산할 필요 없이 CSS만으로 강조할 수 있다. */
+  .chat-msg:target{outline:2px solid var(--c-primary);background:var(--c-primary-soft)!important}
 </style>
 <p><a href="/admin/chat/conversations">&larr; {{ t(key="adm.back_to_list", lang=lang) }}</a></p>
 <div class="avatar-row">
@@ -36,7 +39,7 @@
 {% if messages | length == 0 %}<p class="empty">{{ t(key="adm.no_chat_messages", lang=lang) }}</p>{% endif %}
 <ul style="list-style:none;padding:0">
   {% for m in messages %}
-  <li style="padding:10px 12px;margin-bottom:6px;border-radius:var(--radius-sm);background:var(--c-surface-2)">
+  <li id="msg-{{ m.id }}" class="chat-msg" style="padding:10px 12px;margin-bottom:6px;border-radius:var(--radius-sm);background:var(--c-surface-2)">
     <strong>{{ m.sender_name | default(value="—") }}</strong>
     <span class="date">{{ m.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span>
     {% if m.deleted_at %}<span class="badge-del">{{ t(key="adm.chat_message_deleted_badge", lang=lang) }}</span>

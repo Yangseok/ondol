@@ -11,7 +11,10 @@
   <tr><th>{{ t(key="adm.chat_report_reported", lang=lang) }}</th><td>{{ r.reported | default(value="—") }}</td></tr>
   <tr><th>{{ t(key="adm.chat_report_conversation", lang=lang) }}</th><td>
     {{ r.conversation_title | default(value="—") }}
-    {% if r.conversation_id %}<a href="/admin/chat/conversations/{{ r.conversation_id }}" class="btn btn-sm">{{ t(key="adm.chat_view_conversation", lang=lang) }}</a>{% endif %}
+    {% if r.conversation_id %}
+    <a href="/admin/chat/conversations/{{ r.conversation_id }}" class="btn btn-sm">{{ t(key="adm.chat_view_conversation", lang=lang) }}</a>
+    <a href="/admin/uploads?tab=chat&conversation_id={{ r.conversation_id }}" class="btn btn-sm">{{ t(key="adm.chat_manage_attachments", lang=lang) }}</a>
+    {% endif %}
   </td></tr>
   <tr><th>{{ t(key="profile.datetime", lang=lang) }}</th><td>{{ r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td></tr>
   <tr><th>{{ t(key="shop.status", lang=lang) }}</th><td>

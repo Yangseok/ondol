@@ -140,6 +140,7 @@
   "adm.chat_retention_mode": "保存期間経過後の処理方式",
   "adm.chat_unattached": "未送信",
   "adm.chat_view_conversation": "会話を見る",
+  "adm.chat_view_message": "メッセージを見る",
   "adm.chat_view_reports": "通報履歴",
   "adm.confirm_attach_delete": "この添付ファイルを削除します。ファイルは削除され、投稿には[削除されたファイル]と表示されます。続行しますか？",
   "adm.confirm_avatar_clear": "この会員のプロフィール写真を削除します。ファイルは削除され、代わりに名前の頭文字が表示されます。続行しますか？",

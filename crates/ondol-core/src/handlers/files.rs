@@ -133,10 +133,16 @@ pub async fn page(
         ctx.insert("pager", &pager);
     } else if tab == "chat" {
         // 채팅 내역(D-213)에서 "이 대화의 첨부만" 눌러 넘어오면 대화 하나로 좁힌다.
+        //
+        // 대화 소속은 **두 경로**로 정해진다: 메시지에 붙은 첨부는 `chat_messages.conversation_id`
+        // 를 따라가고, 그룹 아바타로만 쓰인 업로드는 `message_id`가 NULL이라 그 경로가 없다 —
+        // `chat_conversations.avatar = ca.path`로 직접 맞대야 한다. 전자만 보면 아바타 전용
+        // 업로드는 어느 필터·"대화 보기" 링크에서도 영영 안 걸린다(실제로 걸렸던 자리).
         let (total,): (i64,) = sqlx::query_as(
             r#"SELECT COUNT(*) FROM chat_attachments ca
                LEFT JOIN chat_messages m ON m.id = ca.message_id
-               WHERE $1::bigint IS NULL OR m.conversation_id = $1"#,
+               LEFT JOIN chat_conversations avc ON avc.avatar = ca.path
+               WHERE $1::bigint IS NULL OR m.conversation_id = $1 OR avc.id = $1"#,
         )
         .bind(q.conversation_id)
         .fetch_one(&state.pool)
@@ -144,15 +150,17 @@ pub async fn page(
         let pager = paginate(q.page.unwrap_or(1), total, ADMIN_PER_PAGE);
         let rows = sqlx::query_as::<_, ChatAttachmentItem>(
             r#"SELECT ca.id, ca.path, ca.mime, ca.size, ca.created_at,
-                      u.nickname AS uploader, ca.message_id, c.title AS conversation_title,
-                      c.id AS conversation_id,
+                      u.nickname AS uploader, ca.message_id,
+                      COALESCE(c.title, avc.title) AS conversation_title,
+                      COALESCE(c.id, avc.id) AS conversation_id,
                       (ca.mime LIKE 'image/%') AS is_image,
-                      EXISTS(SELECT 1 FROM chat_conversations cc WHERE cc.avatar = ca.path) AS is_current_avatar
+                      (avc.id IS NOT NULL) AS is_current_avatar
                FROM chat_attachments ca
                LEFT JOIN users u ON u.id = ca.uploader_id
                LEFT JOIN chat_messages m ON m.id = ca.message_id
                LEFT JOIN chat_conversations c ON c.id = m.conversation_id
-               WHERE $3::bigint IS NULL OR m.conversation_id = $3
+               LEFT JOIN chat_conversations avc ON avc.avatar = ca.path
+               WHERE $3::bigint IS NULL OR m.conversation_id = $3 OR avc.id = $3
                ORDER BY ca.id DESC LIMIT $1 OFFSET $2"#,
         )
         .bind(pager.per_page)

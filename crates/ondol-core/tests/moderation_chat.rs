@@ -509,6 +509,11 @@ async fn admin_lists_and_views_the_report_snapshot() {
     assert!(detail_html.contains("메시지 1"), "앞뒤 맥락도 함께 보여야 한다");
     // 대화 전체가 아니라 신고 시점 스냅샷(5건)만 — 그 이상은 새지 않는다.
     assert!(!detail_html.contains("메시지 6"), "박제되지 않은 메시지가 새면 안 된다");
+    // 신고 상세에서 그 대화의 첨부 파일 관리로도 넘어갈 수 있어야 한다.
+    assert!(
+        detail_html.contains(&format!("/admin/uploads?tab=chat&conversation_id={}", s.conversation)),
+        "신고 상세에 첨부 파일 관리 링크가 있어야 한다: {detail_html}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -862,6 +867,11 @@ async fn uploads_chat_tab_can_be_filtered_to_one_conversation() {
         .await;
     assert!(filtered.contains("a-only.png"), "필터링된 대화의 첨부는 보여야 한다: {filtered}");
     assert!(!filtered.contains("b-only.png"), "다른 대화의 첨부는 새면 안 된다: {filtered}");
+    // 첨부에 메시지가 붙어 있으면 대화방뿐 아니라 그 메시지로 바로 가는 링크도 있어야 한다.
+    assert!(
+        filtered.contains(&format!("/admin/chat/conversations/{}?message_id={}#msg-{}", a.conversation, a.target_message, a.target_message)),
+        "채팅글로 바로 가는 링크가 있어야 한다: {filtered}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -882,6 +892,38 @@ async fn chat_reports_list_can_be_filtered_to_one_conversation() {
     // b 대화의 신고 id는 다른 페이지에 있으므로, 적어도 "테스트" 대화명이 두 번 나열되지 않는지로 간접 확인.
     let unfiltered_count = filtered.matches("href=\"/admin/chat/reports/").count();
     assert_eq!(unfiltered_count, 1, "conversation_id 필터가 걸리면 그 대화의 신고만 나와야 한다: {filtered}");
+}
+
+/// 업로드 관리에서 "채팅글로 이동"을 누르면 `message_id`가 붙는데, 그 메시지가 1쪽(최신
+/// 30건)보다 뒤에 있으면 페이지 계산이 틀려서 엉뚱한 쪽을 보여줄 수 있다 — 그 자리를
+/// 정확히 잡는지 여러 쪽에 걸친 대화로 확인한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn jumping_to_a_message_lands_on_the_page_that_actually_contains_it() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let s = scene(&app).await;
+    // scene()이 이미 5건("메시지 1".."메시지 5")을 만들어 뒀다 — 그 뒤로 30건을 더 보내
+    // 1쪽(ADMIN_PER_PAGE=30, 최신순)을 채우면, 원래 5건은 전부 2쪽으로 밀려난다.
+    for i in 0..30 {
+        ondol_core::sqlx::query(
+            "INSERT INTO chat_messages (conversation_id, sender_id, content) VALUES ($1,$2,$3)",
+        )
+        .bind(s.conversation)
+        .bind(s.me)
+        .bind(format!("새메시지 {i}"))
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    }
+    // 신고 대상이었던 "메시지 3"(scene의 세 번째)을 목표로 — 이제 2쪽에 있다.
+    let target = s.target_message;
+
+    let admin = app.register_admin().await;
+    let html = app
+        .cget_text(&admin.client, &format!("/admin/chat/conversations/{}?message_id={target}", s.conversation))
+        .await;
+    assert!(html.contains("메시지 3"), "그 메시지가 있는 2쪽으로 바로 가야 한다: {html}");
+    assert!(html.contains(&format!("id=\"msg-{target}\"")), "프래그먼트로 스크롤할 앵커가 있어야 한다");
+    assert!(!html.contains("새메시지 29"), "1쪽(최신 30건)의 내용이 섞이면 안 된다: {html}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

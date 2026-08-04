@@ -157,7 +157,23 @@ pub async fn chat_conversation_detail(
             .bind(id)
             .fetch_one(&state.pool)
             .await?;
-    let pager = paginate(params.page.unwrap_or(1), total, ADMIN_PER_PAGE);
+    // 업로드 관리에서 "채팅글로 이동"을 누르면 `message_id`로 들어온다 — 목록은 최신순(id DESC)
+    // 이라, 그 메시지보다 id가 큰(=더 최신인) 메시지 수를 세면 그 메시지가 몇 번째 줄인지 나오고,
+    // 페이지 크기로 나누면 몇 쪽인지 나온다. `page`가 같이 오면(페이지네이션 링크) 그쪽을 따른다.
+    let page = match params.message_id {
+        Some(mid) if params.page.is_none() => {
+            let (rank,): (i64,) = sqlx::query_as(
+                "SELECT COUNT(*) FROM chat_messages WHERE conversation_id = $1 AND id > $2",
+            )
+            .bind(id)
+            .bind(mid)
+            .fetch_one(&state.pool)
+            .await?;
+            rank / ADMIN_PER_PAGE + 1
+        }
+        _ => params.page.unwrap_or(1),
+    };
+    let pager = paginate(page, total, ADMIN_PER_PAGE);
     let messages = sqlx::query_as::<_, MessageRow>(
         r#"SELECT m.id, m.sender_id, u.nickname AS sender_name, m.created_at, m.deleted_at,
                   CASE WHEN m.deleted_at IS NOT NULL THEN '' ELSE m.content END AS content,

@@ -140,6 +140,7 @@
   "adm.chat_retention_mode": "보존 기간 경과 시 처리 방식",
   "adm.chat_unattached": "미전송",
   "adm.chat_view_conversation": "대화 보기",
+  "adm.chat_view_message": "채팅글 보기",
   "adm.chat_view_reports": "신고 내역",
   "adm.confirm_attach_delete": "이 첨부파일을 삭제합니다. 파일은 제거되고 글에는 [삭제된 파일입니다]로 표시됩니다. 계속할까요?",
   "adm.confirm_avatar_clear": "이 회원의 프로필 사진을 삭제합니다. 파일이 제거되고 화면에는 이름 첫 글자로 표시됩니다. 계속할까요?",

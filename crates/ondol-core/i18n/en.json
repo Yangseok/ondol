@@ -140,6 +140,7 @@
   "adm.chat_retention_mode": "What happens once the retention period passes",
   "adm.chat_unattached": "Not sent",
   "adm.chat_view_conversation": "View conversation",
+  "adm.chat_view_message": "View message",
   "adm.chat_view_reports": "View reports",
   "adm.confirm_attach_delete": "Delete this attachment. The file is removed and the post shows [deleted file]. Continue?",
   "adm.confirm_avatar_clear": "Delete this member's profile picture. The file is removed and their initial letter will show instead. Continue?",

@@ -60,6 +60,9 @@ pub struct ListQuery {
     pub provider: Option<String>,
     /// 채팅 내역(D-213)에서 특정 대화로 좁혀 볼 때 — 신고 큐·대화 목록이 공용으로 쓴다.
     pub conversation_id: Option<i64>,
+    /// 업로드 관리의 첨부에서 "이 첨부가 붙은 메시지로" 이동할 때 — 대화 상세가 이 값으로
+    /// 그 메시지가 있는 페이지를 계산해 바로 그 자리로 스크롤한다(D-213 후속).
+    pub message_id: Option<i64>,
 }
 
 #[cfg(test)]

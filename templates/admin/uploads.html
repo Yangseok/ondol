@@ -45,17 +45,21 @@
       <div class="upl-body">
         <span class="meta">{{ a.size }} bytes · {{ a.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}{% if a.uploader %} · {{ a.uploader }}{% endif %}</span>
         <span class="meta">
-          {% if a.is_current_avatar %}{{ t(key="adm.chat_avatar_in_use", lang=lang) }}
-          {% elif a.conversation_id %}{{ t(key="adm.chat_conversation_label", lang=lang) }}:
-            <a href="/admin/chat/conversations/{{ a.conversation_id }}">{{ a.conversation_title | default(value="#" ~ a.conversation_id) }}</a>
+          {% if a.is_current_avatar %}{{ t(key="adm.chat_avatar_in_use", lang=lang) }}{% endif %}
+        </span>
+        <span class="meta">
+          {% if a.conversation_id %}
+            <a href="/admin/chat/conversations/{{ a.conversation_id }}" class="btn btn-sm">{{ t(key="adm.chat_history_title", lang=lang) }}</a>
+            {% if a.message_id %}
+            <a href="/admin/chat/conversations/{{ a.conversation_id }}?message_id={{ a.message_id }}#msg-{{ a.message_id }}" class="btn btn-sm">{{ t(key="adm.chat_view_message", lang=lang) }}</a>
+            {% endif %}
           {% elif a.message_id %}{{ t(key="adm.chat_conversation_label", lang=lang) }}: #{{ a.message_id }}
-          {% else %}<span class="badge-del">{{ t(key="adm.chat_unattached", lang=lang) }}</span>{% endif %}
+          {% elif not a.is_current_avatar %}<span class="badge-del">{{ t(key="adm.chat_unattached", lang=lang) }}</span>{% endif %}
         </span>
       </div>
       <div class="upl-foot">
         <a class="btn btn-sm" href="{{ a.path }}" target="_blank">{{ t(key="adm.review_download", lang=lang) }}</a>
-        {% if a.is_current_avatar %}<span class="meta">{{ t(key="adm.chat_avatar_in_use", lang=lang) }}</span>
-        {% else %}
+        {% if not a.is_current_avatar %}
         <form method="post" action="/admin/uploads/chat/{{ a.id }}/delete" class="inline"
               onsubmit="return confirm('{{ t(key="adm.confirm_image_delete", lang=lang) }}');">
           {% include "partials/csrf.html" %}

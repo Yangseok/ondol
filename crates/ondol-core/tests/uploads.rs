@@ -212,6 +212,52 @@ async fn chat_attachment_currently_used_as_an_avatar_is_not_deleted() {
     assert!(path.exists(), "사용 중인 아바타 파일은 지워지면 안 된다");
 }
 
+/// 그룹 아바타로만 쓰인 업로드는 `message_id`가 NULL이라 메시지 경유 join으로는 대화를 찾을
+/// 수 없다 — `chat_conversations.avatar = ca.path`로 직접 맞대야 한다(D-213 후속). 이 경로가
+/// 빠지면 conversation_id로 필터링해도 안 뜨고, 갤러리에서도 "대화 보기" 링크가 안 걸린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_avatar_only_attachment_is_still_linked_to_its_conversation() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (uid,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM users WHERE username = $1")
+        .bind(&admin.username)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let path = format!("/uploads/chat/avatar/{}.jpg", uniq());
+    ondol_core::sqlx::query(
+        "INSERT INTO chat_attachments (uploader_id, path, mime, size) VALUES ($1,$2,'image/jpeg',8)",
+    )
+    .bind(uid)
+    .bind(&path)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let (conv_id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO chat_conversations (kind, title, avatar) VALUES ('group','아바타방',$1) RETURNING id",
+    )
+    .bind(&path)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+
+    // conversation_id로 필터링해도 아바타 전용 업로드가 나와야 한다 — 대화 링크(고정 라벨
+    // "채팅내역", 대화명이 아니다)로 걸린 conv_id가 그 증거다.
+    let filtered = app.cget_text(&admin.client, &format!("/admin/uploads?tab=chat&conversation_id={conv_id}")).await;
+    assert!(
+        filtered.contains(&format!("/admin/chat/conversations/{conv_id}")),
+        "아바타 전용 업로드가 필터 결과에 나와야 한다: {filtered}"
+    );
+
+    // 갤러리에서도 "그룹 아바타로 사용 중" 표시와 별개로 대화 링크가 같이 보여야 한다.
+    let gallery = app.cget_text(&admin.client, "/admin/uploads?tab=chat").await;
+    assert!(
+        gallery.contains(&format!("/admin/chat/conversations/{conv_id}")),
+        "아바타 전용 업로드에서도 대화 보기 링크가 걸려야 한다: {gallery}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn avatar_clear_removes_file_and_resets_the_column() {
     let Some(app) = TestApp::spawn().await else { return };
