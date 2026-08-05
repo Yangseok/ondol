@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Friend, Message, UserSummary } from '../api/types';
 import {
+  FRIEND_REJECT_STRIKES,
   FRIEND_REREQUEST_DAYS,
   MAX_FRIENDS,
   MAX_MESSAGE_LENGTH,
@@ -41,12 +42,15 @@ const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000).toISOStr
 
 const peer: UserSummary = { id: 2, name: '김온돌', avatar: '' };
 
-const relation = (over: Partial<Friend> = {}): Friend => ({
+const relation = (
+  over: Partial<Friend & { reject_streak: number }> = {},
+): Friend & { reject_streak: number } => ({
   user: peer,
   status: 'pending',
   outgoing: true,
   created_at: daysAgo(1),
   responded_at: null,
+  reject_streak: 0,
   ...over,
 });
 
@@ -109,22 +113,41 @@ describe('친구 요청 (§11-2)', () => {
     expect(outcome).toBe('blocked');
   });
 
-  it('거절당한 직후에는 다시 요청할 수 없다 — 지우면 거절이 무의미해진다', () => {
-    const rejected = relation({ status: 'rejected', outgoing: true, responded_at: daysAgo(1) });
+  it('거절이 3번 미만 연속이면 곧장 다시 요청할 수 있다 — 실수로 거절했을 수도 있다 (D-226)', () => {
+    const once = relation({ status: 'rejected', outgoing: true, responded_at: daysAgo(1), reject_streak: 1 });
+    expect(friendRequestOutcome(friendCtx({ existing: once }))).toBe('requested');
+
+    const twice = relation({ status: 'rejected', outgoing: true, responded_at: daysAgo(1), reject_streak: 2 });
+    expect(friendRequestOutcome(friendCtx({ existing: twice }))).toBe('requested');
+  });
+
+  it(`연속 ${FRIEND_REJECT_STRIKES}번째 거절부터 유예가 걸린다 — "패턴"으로 본다 (D-226)`, () => {
+    const rejected = relation({
+      status: 'rejected',
+      outgoing: true,
+      responded_at: daysAgo(1),
+      reject_streak: FRIEND_REJECT_STRIKES,
+    });
     expect(friendRequestOutcome(friendCtx({ existing: rejected }))).toBe('rejected_recently');
   });
 
-  it(`거절 후 ${FRIEND_REREQUEST_DAYS}일이 지나면 다시 요청할 수 있다`, () => {
+  it(`연속 ${FRIEND_REJECT_STRIKES}번째부터라도 ${FRIEND_REREQUEST_DAYS}일이 지나면 다시 요청할 수 있다`, () => {
     const rejected = relation({
       status: 'rejected',
       outgoing: true,
       responded_at: daysAgo(FRIEND_REREQUEST_DAYS),
+      reject_streak: FRIEND_REJECT_STRIKES,
     });
     expect(friendRequestOutcome(friendCtx({ existing: rejected }))).toBe('requested');
   });
 
-  it('거절한 쪽이 먼저 요청하면 유예 없이 즉시 성립한다 — 마음이 바뀐 경우다', () => {
-    const iRejected = relation({ status: 'rejected', outgoing: false, responded_at: daysAgo(0) });
+  it('거절한 쪽이 먼저 요청하면 스트릭과 무관하게 유예 없이 즉시 성립한다 — 마음이 바뀐 경우다', () => {
+    const iRejected = relation({
+      status: 'rejected',
+      outgoing: false,
+      responded_at: daysAgo(0),
+      reject_streak: 5,
+    });
     expect(friendRequestOutcome(friendCtx({ existing: iRejected }))).toBe('requested');
   });
 

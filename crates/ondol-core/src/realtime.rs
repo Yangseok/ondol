@@ -69,17 +69,43 @@ pub enum ChatEvent {
         title: String,
         avatar: String,
     },
+    /// 친구(연결) 요청 도착 (§11-2/§16-3-F) — **대화가 아니라 특정 회원 앞으로** 간다.
+    /// 그래서 `conversation_id()` 가 아니라 [`ChatEvent::target_user_id`] 로 대상을 가른다.
+    FriendRequest {
+        target_user_id: i64,
+        from_user_id: i64,
+        from_name: String,
+    },
+    /// 내가 보낸 요청이 수락됨(명시적 수락 또는 교차 요청 즉시 성립 둘 다) — 요청을 보냈던
+    /// 쪽에 알린다. `from_*` 는 **수락한 사람**이다.
+    FriendAccepted {
+        target_user_id: i64,
+        from_user_id: i64,
+        from_name: String,
+    },
 }
 
 impl ChatEvent {
-    pub fn conversation_id(&self) -> i64 {
+    /// 대화 단위로 도착하는 이벤트만 `Some` — [`Self::target_user_id`] 가 있는 이벤트는
+    /// 대화가 없으므로 `None` 이다(ws_loop 는 먼저 `target_user_id` 를 본다).
+    pub fn conversation_id(&self) -> Option<i64> {
         match self {
             ChatEvent::Message { conversation_id, .. }
             | ChatEvent::MessageDeleted { conversation_id, .. }
             | ChatEvent::Read { conversation_id, .. }
             | ChatEvent::Typing { conversation_id, .. }
             | ChatEvent::Participant { conversation_id, .. }
-            | ChatEvent::ConversationUpdated { conversation_id, .. } => *conversation_id,
+            | ChatEvent::ConversationUpdated { conversation_id, .. } => Some(*conversation_id),
+            ChatEvent::FriendRequest { .. } | ChatEvent::FriendAccepted { .. } => None,
+        }
+    }
+
+    /// 참여자 명단이 아니라 **회원 id 하나**로 대상을 정하는 이벤트만 `Some`.
+    pub fn target_user_id(&self) -> Option<i64> {
+        match self {
+            ChatEvent::FriendRequest { target_user_id, .. }
+            | ChatEvent::FriendAccepted { target_user_id, .. } => Some(*target_user_id),
+            _ => None,
         }
     }
 }
@@ -379,7 +405,7 @@ mod tests {
         let mut rx = bus.subscribe();
         bus.publish(sample());
         let got = rx.recv().await.unwrap();
-        assert_eq!(got.conversation_id(), 7);
+        assert_eq!(got.conversation_id(), Some(7));
     }
 
     #[test]
@@ -393,7 +419,7 @@ mod tests {
         let json = serde_json::to_string(&sample()).unwrap();
         assert!(json.contains("\"type\":\"message\""), "클라이언트 계약: type 태그 — {json}");
         let back: ChatEvent = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.conversation_id(), 7);
+        assert_eq!(back.conversation_id(), Some(7));
     }
 
     #[test]
@@ -402,15 +428,37 @@ mod tests {
         let raw = serde_json::to_string(&env).unwrap();
         let back: Envelope = serde_json::from_str(&raw).unwrap();
         assert_eq!(back.origin, "abc");
-        assert_eq!(back.event.conversation_id(), 7);
+        assert_eq!(back.event.conversation_id(), Some(7));
     }
 
     #[test]
     fn read_and_participant_events_expose_conversation() {
         let read = ChatEvent::Read { conversation_id: 9, user_id: 1, up_to_message_id: 5 };
-        assert_eq!(read.conversation_id(), 9);
+        assert_eq!(read.conversation_id(), Some(9));
         let joined =
             ChatEvent::Participant { conversation_id: 11, action: "joined".into(), user_id: 2 };
-        assert_eq!(joined.conversation_id(), 11);
+        assert_eq!(joined.conversation_id(), Some(11));
+        assert_eq!(read.target_user_id(), None, "대화 이벤트는 회원 대상이 아니다");
+    }
+
+    #[test]
+    fn friend_events_target_a_user_not_a_conversation() {
+        let req = ChatEvent::FriendRequest { target_user_id: 5, from_user_id: 1, from_name: "밤톨".into() };
+        assert_eq!(req.target_user_id(), Some(5), "대화가 아니라 회원 앞으로 가야 한다");
+        assert_eq!(req.conversation_id(), None, "대화 소속이 없다");
+
+        let accepted =
+            ChatEvent::FriendAccepted { target_user_id: 1, from_user_id: 5, from_name: "달래".into() };
+        assert_eq!(accepted.target_user_id(), Some(1));
+        assert_eq!(accepted.conversation_id(), None);
+    }
+
+    #[test]
+    fn friend_request_round_trips_as_tagged_json() {
+        let event = ChatEvent::FriendRequest { target_user_id: 5, from_user_id: 1, from_name: "밤톨".into() };
+        let json = serde_json::to_string(&event).unwrap();
+        assert!(json.contains("\"type\":\"friend_request\""), "클라이언트 계약: type 태그 — {json}");
+        let back: ChatEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.target_user_id(), Some(5));
     }
 }

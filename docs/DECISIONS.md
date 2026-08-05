@@ -6376,6 +6376,190 @@ limit_reached/rejected_recently)을 돌려주면 그걸 그대로 안내 문구�
 경로가 없으면 모델이 안 닫힌다). 이번 D는 "지운다"가 아니라 "부른다"만 바꾸는
 작업이었다는 걸 재확인.
 
+## D-225: Phase 16-3 F — 방 찾기 정렬 · 연결 요청 실시간화 (2026-08-06)
+
+앱을 써 보고 나온 요청 넷을 구현했다 — 서버 계약이 걸린 둘(정렬·실시간 연결 요청)과
+앱 전용인 둘(당겨서 새로고침, 정원 기본값 항상 표시).
+
+### 방 찾기 정렬 — 기본을 인기순으로
+
+`GET /chat/channels`가 항상 `created_at DESC`(최신순)로만 답하던 것을, `sort=popular`
+(기본)/`recent` 둘로 갈랐다. **모르는 값은 400이 아니라 인기순으로 본다**
+(`ChannelSort::parse`, `FriendFilter::parse`·D-171과 같은 관용).
+
+```rust
+pub enum ChannelSort { Popular, Recent }
+impl ChannelSort {
+    pub fn parse(raw: &str) -> Self {
+        match raw { "recent" => Self::Recent, _ => Self::Popular }
+    }
+}
+```
+
+인기순은 `participant_count DESC`(동률은 최신순으로 타이브레이크). SQL 은 서브쿼리를
+반복하지 않는다 — `participant_count`를 SELECT 목록의 별칭으로 두고 `ORDER BY`에서
+그 별칭을 그대로 참조했다(PostgreSQL 은 SELECT 목록을 먼저 평가한 뒤 정렬하므로
+가능하다). `ChannelCard`에 `created_at`을 추가해 최신순 정렬 근거와 앱의 "최신순"
+표시 자료를 함께 실었다.
+
+**정렬은 서버가 한다 — 앱에서 한 페이지만 다시 정렬하지 않는다.** 목록이
+`page`/`per_page`로 나뉘는데, 앱이 받은 페이지 하나만 클라이언트에서 재정렬하면
+"인기 20위 방"이 1페이지에 없다는 이유로 통째로 안 보인다 — 페이지 경계와 정렬 기준이
+어긋나면 목록이 사용자 눈에 "뒤죽박죽"으로 보인다. 그래서 정렬 파라미터를 쿼리 문자열에
+그대로 실어 서버가 전체 정렬 후 자르게 했다.
+
+### 실시간 이벤트 — "대화 앞"이 아니라 "회원 한 명 앞"으로 가는 이벤트가 처음 생겼다
+
+친구(연결) 요청은 **대화의 사건이 아니다** — 지금까지 `ChatEvent`의 모든 변형은
+`conversation_id`를 갖고, `ws_loop`는 그 대화의 참여자인지만 확인했다(D-209). 연결
+요청은 참여자 명단이 없는 두 사람 사이의 사건이라 이 모델이 안 맞는다.
+
+**선택한 모델**: `ChatEvent`에 `target_user_id()`를 추가해 "이 이벤트는 대화가 아니라
+회원 한 명 앞으로 간다"는 것을 표현했다. `conversation_id()`는 `i64` 대신 `Option<i64>`로
+바꿔 대화 소속이 없는 이벤트를 정직하게 `None`으로 표현한다. `ws_loop`의 라우팅 순서:
+
+```rust
+let allowed = if let Some(target) = event.target_user_id() {
+    target == me                      // 회원 대상 — DB 조회 없이 바로 비교
+} else if let Some(conv) = event.conversation_id() {
+    /* 기존 참여자 캐시·조회 경로 */
+} else {
+    false
+};
+```
+
+새 변형 둘: `FriendRequest`(요청 도착 — 받는 쪽에), `FriendAccepted`(수락 — **보냈던
+쪽**에, 명시적 수락과 교차 요청 즉시 성립 둘 다 해당). `friends.rs` 핸들러가 쓰기가
+끝난 뒤에만 발행한다(메시지 전송과 같은 순서, D-209 — 먼저 보내면 재조회로도 안 메워지는
+유령 알림이 뜬다). 알리는 경우를 **상대 쪽 상태가 실제로 바뀐 두 결과**로만 좁혔다
+(`Requested`/`Accepted`) — 이미 친구·차단·자기 자신 등은 상대에게 새 소식이 없으므로
+발행하지 않는다.
+
+`from_name`이 필요해 `FriendRepository`에 `nickname(id) -> String`을 추가했다(없으면
+빈 문자열 — 이름 하나 비었다고 알림 자체를 막을 이유는 아니다).
+
+### 대안(기각) — 친구 요청도 "대화"로 감싸서 기존 라우팅을 재사용
+
+친구 관계마다 숨은 대화를 하나 만들어 `conversation_id`로 흘려보내는 안을 생각했지만
+기각했다. 친구 관계는 이미 `chat_friends` 테이블이 있고 애그리게이트가 다르다
+(D-171: "대화와 다른 애그리게이트"). 가짜 대화를 만들면 그 대화의 참여자 관리(나가기,
+삭제 등 대화가 원래 갖는 부수 규칙)를 친구 관계에 억지로 얹어야 해 모델이 더 복잡해진다.
+`target_user_id` 하나를 더하는 쪽이 훨씬 싸고 정직하다.
+
+### 앱 — 정렬 토글 · 당겨서 새로고침 · 정원 표시
+
+`useChannels(q, sort)`로 바뀌었고 쿼리 키도 `['channels', q, sort]`라 정렬을 바꾸면
+독립된 캐시를 쓴다(전환마다 다시 물을 필요는 없지만 서로 오염되지도 않는다). 정렬은
+**서버가 한다**(위 "서버" 절 참고) — 화면은 토글 상태만 들고 있다가 쿼리 파라미터로
+흘려보낸다. 당겨서 새로고침은 `chats.tsx`/`friends.tsx`가 이미 쓰던
+`usePullToRefresh` + `RefreshControl` 배선을 그대로 재사용했다(D-189, 새 패턴 아님).
+정원 표시는 `max_members == null` 분기를 없애고 항상 `effectiveCapacity()`로 계산한
+값을 보여주도록 단순화했다 — `channels.members`(정원 없는 방용 문구)가 죽은 키가 되어
+3개 언어에서 함께 지웠다.
+
+### 검증
+
+- 서버: `cargo build -p ondol-core --features chat` 클린. `realtime.rs` 단위 테스트
+  — 기존 `conversation_id()` 테스트를 `Option` 반환에 맞춰 갱신,
+  `friend_events_target_a_user_not_a_conversation`·
+  `friend_request_round_trips_as_tagged_json` 신규 추가.
+  `application/chat_invites.rs`에 `an_unknown_channel_sort_falls_back_to_popular_not_to_a_400`
+  추가(`FriendFilter::parse`와 같은 관용의 테스트). `cargo clean` 이후 전체 재빌드로
+  `cargo test -p ondol-core --features chat` 재확인(기존 채널 디렉터리 통합 테스트는
+  전부 고유 slug/제목으로 단일 행만 조회해 정렬 기준 변경의 영향을 받지 않음).
+- 앱: `npm run typecheck`·`npm test`(66건, 룰 자체는 안 바뀌어 신규 케이스 없음) 클린.
+- Chrome(mock 모드, `expo start --web -c` 재기동 후) 확인: 방 찾기에서 정렬 토글이
+  즉시 반영(인기순 ↔ 최신순 하이라이트 전환), 정원 미설정 방("개발 잡담"·"온돌 공지")도
+  "n/100명"으로 표시, "사람" 탭 정상 렌더(요청함 배지 2 유지) — 콘솔 에러 0건.
+  **당겨서 새로고침과 실시간 소켓 전달은 mock/웹에서 재현 불가**
+  (`RefreshControl`은 웹에 사실상 없다 — `pullToRefresh.ts` 자체 문서화 D-189; 소켓은
+  `IS_MOCK`일 때 아예 연결하지 않는다, D-209) — 코드 리뷰와 단위 테스트로 대신 확인했고,
+  실제 확인은 네이티브 dev client + 실서버 연결이 필요한 항목으로 남겨 둔다.
+- `docs/ROADMAP.md` Phase 16-3에 F 항목 추가.
+
+## D-226: 친구 재요청 유예 — 연속 3번 거절부터 (2026-08-06)
+
+D-225 실시간 연결 요청을 실사용(테스트)하다가 나온 문제: 요청을 **한 번** 거절당하면
+곧장 `FRIEND_REREQUEST_DAYS`(7일) 유예가 걸렸다. 그런데 거절은 실수로 누를 수 있는
+버튼이다 — 한 번의 실수가 일주일짜리 벌칙으로 이어지면 사용자는 자기가 뭘 잘못했는지도
+모른 채 갇힌다. **"패턴"(연속 3번 거절)이 보일 때만 진짜로 막는 쪽으로 바꿨다.**
+
+### 도메인 — `reject_streak` 하나로 표현
+
+`FriendRelation`에 `reject_streak: i32`를 추가하고, `friend_request_outcome`의 거절
+분기를 스트릭 문턱으로 한 번 더 가른다:
+
+```rust
+FriendStatus::Rejected => {
+    if !rel.outgoing { return O::Requested; } // 거절한 쪽은 스트릭과 무관 — 마음이 바뀐 경우
+    if rel.reject_streak >= FRIEND_REJECT_STRIKES && !rejection_cooled_down(rel, f.now_unix) {
+        return O::RejectedRecently;
+    }
+}
+```
+
+`FRIEND_REJECT_STRIKES = 3`(앱 `rules.ts` 미러와 값을 맞춘다). 연속 1~2번 거절은
+`reject_streak < 3`이라 유예 자체를 안 보고 곧장 재요청이 통과한다 — 3번째부터 비로소
+`rejection_cooled_down`(기존 7일 로직, 손대지 않음)이 개입한다.
+
+### 인프라 — 카운터 증감을 `set_status` SQL 한 문장에 얹었다
+
+응용 층(`FriendService`)은 **전혀 수정하지 않았다** — `request()`/`accept()`/`reject()`가
+호출하는 `set_status(pair_key, status)`는 원래도 상태 전이의 유일한 경로였고, 그 SQL에
+CASE 하나만 더했다:
+
+```sql
+UPDATE chat_friends
+   SET status = $2,
+       responded_at = CASE WHEN $2='pending' THEN NULL ELSE now() END,
+       reject_streak = CASE
+           WHEN $2='rejected' THEN reject_streak + 1
+           WHEN $2='accepted' THEN 0
+           ELSE reject_streak   -- pending 복귀(재요청 허용)는 스트릭을 안 건드린다
+       END
+ WHERE pair_key = $1
+```
+
+`reject()`가 부르면 +1, `accept()`(또는 교차 요청 즉시 성립)가 부르면 0으로 리셋,
+"유예 지난 재요청"이 `Pending`으로 되돌릴 때는 그대로 둔다 — 지금까지 몇 번
+거절당했는지의 기억은 **유예 재계산에만** 쓰이므로, 되살리기 자체가 그 기억을 지우면
+"3번째 거절 뒤 재요청 → 또 거절 → 이번엔 곧장 통과"처럼 스트릭이 무의미해진다.
+마이그레이션은 컬럼 하나(`chat_friends.reject_streak SMALLINT NOT NULL DEFAULT 0`).
+
+### 대안(기각) — 응용 층에서 스트릭을 세기
+
+`FriendService::reject()`에서 명시적으로 카운터를 증가시키는 안을 생각했지만, `set_status`
+가 상태 전이의 **유일한 문**이라는 기존 불변식(D-171)을 그대로 활용하는 쪽이 응용 층을
+전혀 안 건드리고 끝난다 — 새 브랜치 하나 없이 SQL 문장 하나로 끝나는 변경을 응용 층까지
+끌고 올라갈 이유가 없었다.
+
+### 앱 — `rules.ts` 미러, `Friend`(API 응답)엔 안 흘린다
+
+`FriendRequestContext.existing`의 타입을 `(Friend & { reject_streak: number }) | null`로
+좁혀서 이 판정 함수(§11-0 방어 3, 목업 전용)에서만 스트릭을 보게 했다 — 서버 `friend_json`
+응답에는 넣지 않았다(D-165 전용 DTO 원칙과 같은 이유: 실제 판정은 서버가 하므로 클라가
+스트릭 숫자 자체를 몰라도 된다). 목업 저장소(`MockFriendRow`)에 `reject_streak` 필드를
+추가하고 `reject()`/`accept()`/교차-성립 분기에서 서버와 같은 증감·리셋 규칙을 그대로 미러링했다.
+
+### 검증
+
+- 서버: `domain::chat` 단위 테스트 — 기존 "거절 직후 재요청 차단" 테스트를
+  `a_single_rejection_does_not_block_re_requesting`(스트릭 1·2 → 통과)와
+  `a_third_consecutive_rejection_blocks_re_requesting`(스트릭 3 → 차단)으로 재작성,
+  `the_one_who_rejected_may_ask_without_waiting`은 스트릭 5를 줘도 무관함을 확인.
+  통합 테스트(`tests/friends.rs`)도 같은 방식으로 갱신 —
+  `three_consecutive_rejections_trigger_the_cooldown`이 거절→재요청을 세 번 반복해
+  세 번째부터 `rejected_recently`가 뜨는 것과, 그 뒤 유예(8일 경과)를 인위로 지나게 해
+  `requested`로 되돌아오는 것까지 실 DB로 확인. `cargo test -p ondol-core --features chat`
+  전체 통과(마이그레이션 0044 포함).
+- 앱: `rules.test.ts`에 대응 케이스 추가(67건), `npm run typecheck` 클린.
+- 실사용 확인: 이 기능을 만든 계기가 된 실제 dev DB 행(테스터1→관리자, 1회 거절 뒤
+  7일 유예에 걸림)은 **다음 서버 기동 때(마이그레이션 0044 자동 적용, D-073) 저절로
+  풀린다** — 기존 행에 `reject_streak` 기본값 0이 채워지므로, 스트릭 도입 이전 거절은
+  전부 "1회 미만"으로 취급되어 곧장 재요청이 통과한다(별도 DB 정리 불필요, 소급 적용이
+  자연스럽게 된 경우). 서버를 재기동하지 않았다면 이 행은 여전히 옛 무조건 유예 로직
+  결과(구버전 바이너리 기준)를 들고 있을 뿐 — 재기동 후에는 코드도 데이터도 함께 갱신된다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

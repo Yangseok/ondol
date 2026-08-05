@@ -538,7 +538,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 },
                 "post": {
                     "tags": ["Write/order"], "summary": "Send a friend request",
-                    "description": "Answers 200 with an `outcome` rather than an error, because every result is a normal flow the screen must word differently: `requested`, `accepted` (a crossing request settled on the spot), `already_friends`, `self`, `blocked`, `limit_reached`, `rejected_recently`. An unknown member answers exactly like a blocked one so member IDs cannot be probed. Requires the write scope because a request notifies the other person.",
+                    "description": "Answers 200 with an `outcome` rather than an error, because every result is a normal flow the screen must word differently: `requested`, `accepted` (a crossing request settled on the spot), `already_friends`, `self`, `blocked`, `limit_reached`, `rejected_recently`. An unknown member answers exactly like a blocked one so member IDs cannot be probed. Requires the write scope because a request notifies the other person. `rejected_recently` only applies after 3 consecutive rejections from the same requester (a single or double rejection may have been accidental, so re-requesting right away is allowed); once the streak reaches 3, a cooldown applies until 7 days after the latest rejection.",
                     "security": [{ "oauth2": ["message:write"] }],
                     "requestBody": body(json!(["user_id"]), json!({ "user_id": {"type":"integer"} })),
                     "responses": r_get
@@ -564,7 +564,7 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/chat/friends/{user_id}/reject": { "post": {
                 "tags": ["Write/order"], "summary": "Reject an incoming request",
-                "description": "Keeps the row so a re-request can be held off for a cooldown period; deleting it would make rejection meaningless. The rejecting side may ask again without waiting — that is a change of mind, not a bypass.",
+                "description": "Keeps the row so a re-request can be held off for a cooldown period once a pattern shows (3 consecutive rejections); deleting it would make rejection meaningless. The rejecting side may ask again without waiting — that is a change of mind, not a bypass.",
                 "security": [{ "oauth2": ["message:write"] }],
                 "parameters": [ p("user_id","path","integer",true,"The requester") ],
                 "responses": r_get
@@ -656,9 +656,9 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/chat/channels": { "get": {
                 "tags": ["Read"], "summary": "Public channel directory",
-                "description": "Public channels only — a private conversation never appears here. Matches on both name and address, because a user recalls whichever of the two stuck. `joined` lets the screen show 'open' instead of 'join'. `max_members` (null = global default) and `locked` (password set) let the list show capacity and a lock icon before joining (§16-3-A) — the password itself is never sent.",
+                "description": "Public channels only — a private conversation never appears here. Matches on both name and address, because a user recalls whichever of the two stuck. `joined` lets the screen show 'open' instead of 'join'. `max_members` (null = global default) and `locked` (password set) let the list show capacity and a lock icon before joining (§16-3-A) — the password itself is never sent. `sort=popular` (default, by participant count) or `sort=recent` (by creation time); an unrecognized value falls back to `popular` rather than 400 (§16-3-F).",
                 "security": [{ "oauth2": ["message:read"] }],
-                "parameters": [ p("q","query","string",false,"Search name or address"), p("page","query","integer",false,"Page"), p("per_page","query","integer",false,"Page size") ],
+                "parameters": [ p("q","query","string",false,"Search name or address"), p("sort","query","string",false,"'popular' (default) or 'recent'"), p("page","query","integer",false,"Page"), p("per_page","query","integer",false,"Page size") ],
                 "responses": r_get
             }},
             "/chat/conversations/{id}/join": { "post": {

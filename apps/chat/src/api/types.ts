@@ -274,7 +274,12 @@ export interface ChannelCard {
   max_members: number | null;
   /** 비밀번호가 걸려 있는가 — 목록의 자물쇠 표시. */
   locked: boolean;
+  /** 최신순 정렬 기준(§16-3-F). */
+  created_at: string;
 }
+
+/** 방 찾기 정렬 기준(§16-3-F) — 서버가 정렬한다(페이지 경계와 어긋나지 않게). */
+export type ChannelSort = 'popular' | 'recent';
 
 // ── 검색 (§11-4 2-7) ──────────────────────────────────────────────────────────
 
@@ -410,7 +415,12 @@ export type ChatEvent =
    *  (예전엔 여기 `message_id` 로 적혀 있었는데, 쓰는 곳이 없어 드러나지 않았을 뿐 계약 위반이었다). */
   | { type: 'message_deleted'; conversation_id: number; id: number; deleted_by: number }
   /** §11-4 2-3 — 제목·아바타 변경 */
-  | { type: 'conversation_updated'; conversation_id: number; title: string; avatar: string };
+  | { type: 'conversation_updated'; conversation_id: number; title: string; avatar: string }
+  /** §16-3-F — 연결 요청 도착. **대화가 아니라 나(로그인한 회원) 앞으로** 온다 —
+   *  서버가 이미 나를 대상으로 걸러 보내므로 화면은 `target_user_id` 를 보지 않는다. */
+  | { type: 'friend_request'; target_user_id: number; from_user_id: number; from_name: string }
+  /** §16-3-F — 내가 보낸 요청이 수락됨(명시적 수락 또는 교차 요청 즉시 성립 모두 포함). */
+  | { type: 'friend_accepted'; target_user_id: number; from_user_id: number; from_name: string };
 
 /** 서버 오류 봉투 — `{ "error": { "code", "message" } }` */
 export interface ApiError {

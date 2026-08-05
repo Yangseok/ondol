@@ -79,6 +79,26 @@ pub struct ChannelCard {
     pub max_members: Option<i64>,
     /// 비밀번호가 걸려 있는가 — 목록의 자물쇠 표시.
     pub locked: bool,
+    /// 최신순 정렬 기준(§16-3-F).
+    pub created_at: DateTime<Utc>,
+}
+
+/// 디렉터리 정렬 기준(§16-3-F) — 기본은 **인기순**이다. 갓 만든 빈 방보다 사람이 있는 방이
+/// 먼저 보여야 "들어가 볼 만한 방"을 바로 찾는다. 최신순은 원하는 사람만 눌러서 본다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelSort {
+    Popular,
+    Recent,
+}
+
+impl ChannelSort {
+    /// 모르는 값은 **기본(인기순)** 으로 본다 — 목록 조회가 400 으로 죽을 이유가 없다.
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "recent" => Self::Recent,
+            _ => Self::Popular,
+        }
+    }
 }
 
 /// 참여 판정에 필요한 방의 사실들(§16-3-A) — `conversation_facts` 의 반환 타입.
@@ -165,6 +185,7 @@ pub trait InviteRepository: Send + Sync {
         &self,
         q: &str,
         me: i64,
+        sort: ChannelSort,
         limit: i64,
         offset: i64,
     ) -> impl Future<Output = Result<Vec<ChannelCard>>> + Send;
@@ -347,10 +368,11 @@ impl<R: InviteRepository, G: CodeGenerator> InviteService<R, G> {
         &self,
         me: i64,
         q: &str,
+        sort: ChannelSort,
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<ChannelCard>, i64)> {
-        let rows = self.repo.channels(q, me, limit, offset).await?;
+        let rows = self.repo.channels(q, me, sort, limit, offset).await?;
         let total = self.repo.count_channels(q).await?;
         Ok((rows, total))
     }
@@ -417,6 +439,14 @@ mod tests {
 
     /// 대화 사실 한 줄 — (id, 종류, 공개범위, 방장, 정원, 비밀번호 해시).
     type ConvRow = (i64, Kind, Visibility, Option<i64>, Option<i64>, Option<String>);
+
+    #[test]
+    fn an_unknown_channel_sort_falls_back_to_popular_not_to_a_400() {
+        assert_eq!(ChannelSort::parse("recent"), ChannelSort::Recent);
+        assert_eq!(ChannelSort::parse("popular"), ChannelSort::Popular);
+        assert_eq!(ChannelSort::parse(""), ChannelSort::Popular);
+        assert_eq!(ChannelSort::parse("없는값"), ChannelSort::Popular);
+    }
 
     #[derive(Default)]
     struct Fake {
@@ -542,7 +572,14 @@ mod tests {
         async fn is_blocked(&self, blocker: i64, target: i64) -> Result<bool> {
             Ok(self.blocks.borrow().contains(&(blocker, target)))
         }
-        async fn channels(&self, _q: &str, _me: i64, _l: i64, _o: i64) -> Result<Vec<ChannelCard>> {
+        async fn channels(
+            &self,
+            _q: &str,
+            _me: i64,
+            _sort: ChannelSort,
+            _l: i64,
+            _o: i64,
+        ) -> Result<Vec<ChannelCard>> {
             Ok(vec![])
         }
         async fn count_channels(&self, _q: &str) -> Result<i64> {

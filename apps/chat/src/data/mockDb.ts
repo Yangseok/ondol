@@ -16,6 +16,7 @@ import type {
   ConversationSettingsPatch,
   ConversationUpdatePatch,
   ChannelCard,
+  ChannelSort,
   Invite,
   InvitePreview,
   ConversationDetail,
@@ -424,16 +425,18 @@ interface MockFriendRow {
   status: FriendStatus;
   created_at: string;
   responded_at: string | null;
+  /** 연속 거절 횟수(D-226) — `Friend`(API 응답)엔 없다, 목업 판정에만 쓴다. */
+  reject_streak: number;
 }
 
 let friends: MockFriendRow[] = [
-  { requester_id: 1, addressee_id: 2, status: 'accepted', created_at: minutesAgo(20000), responded_at: minutesAgo(19000) },
-  { requester_id: 3, addressee_id: 1, status: 'accepted', created_at: minutesAgo(15000), responded_at: minutesAgo(14000) },
+  { requester_id: 1, addressee_id: 2, status: 'accepted', created_at: minutesAgo(20000), responded_at: minutesAgo(19000), reject_streak: 0 },
+  { requester_id: 3, addressee_id: 1, status: 'accepted', created_at: minutesAgo(15000), responded_at: minutesAgo(14000), reject_streak: 0 },
   // 받은 요청 — 요청함 배지가 보이도록
-  { requester_id: 4, addressee_id: 1, status: 'pending', created_at: minutesAgo(600), responded_at: null },
-  { requester_id: 5, addressee_id: 1, status: 'pending', created_at: minutesAgo(120), responded_at: null },
+  { requester_id: 4, addressee_id: 1, status: 'pending', created_at: minutesAgo(600), responded_at: null, reject_streak: 0 },
+  { requester_id: 5, addressee_id: 1, status: 'pending', created_at: minutesAgo(120), responded_at: null, reject_streak: 0 },
   // 내가 보낸 요청
-  { requester_id: 1, addressee_id: 6, status: 'pending', created_at: minutesAgo(300), responded_at: null },
+  { requester_id: 1, addressee_id: 6, status: 'pending', created_at: minutesAgo(300), responded_at: null, reject_streak: 0 },
 ];
 
 /** 차단 목록 (§11-3) — 화면은 묶음 3에서 붙지만, **규칙은 지금부터 이 값을 본다**. */
@@ -492,7 +495,7 @@ export const mockFriends = {
     const outcome = friendRequestOutcome({
       meId: me,
       targetId,
-      existing: existing ? toFriend(existing, me) : null,
+      existing: existing ? { ...toFriend(existing, me), reject_streak: existing.reject_streak } : null,
       blocked: blocks.includes(targetId),
       myFriendCount: friends.filter(
         (f) => f.status === 'accepted' && (f.requester_id === me || f.addressee_id === me),
@@ -504,6 +507,8 @@ export const mockFriends = {
     if (outcome === 'requested') {
       if (existing) {
         // 거절 뒤 재요청 — 방향을 요청한 쪽으로 돌리고 다시 pending 으로.
+        // `reject_streak` 은 건드리지 않는다 — 지금까지 몇 번 거절당했는지의 기억은
+        // 유예 재계산(연속 3번부터, D-226)에만 쓰이고, 되살리기 자체가 그 기억을 지우진 않는다.
         existing.requester_id = me;
         existing.addressee_id = targetId;
         existing.status = 'pending';
@@ -512,13 +517,15 @@ export const mockFriends = {
       } else {
         friends = [
           ...friends,
-          { requester_id: me, addressee_id: targetId, status: 'pending', created_at: now, responded_at: null },
+          { requester_id: me, addressee_id: targetId, status: 'pending', created_at: now, responded_at: null, reject_streak: 0 },
         ];
       }
     } else if (outcome === 'accepted' && existing) {
-      // 교차 요청 — **새 행을 만들지 않고** 그 행이 성립한다.
+      // 교차 요청 — **새 행을 만들지 않고** 그 행이 성립한다. 스트릭도 리셋 — 성사됐으니
+      // 과거 거절 횟수는 다음 관계 판정에 영향을 주면 안 된다.
       existing.status = 'accepted';
       existing.responded_at = now;
+      existing.reject_streak = 0;
     }
     return outcome;
   },
@@ -529,6 +536,7 @@ export const mockFriends = {
     if (!row || row.status !== 'pending' || row.requester_id === me) throw new Error('not_pending');
     row.status = 'accepted';
     row.responded_at = new Date().toISOString();
+    row.reject_streak = 0;
   },
 
   async reject(me: number, userId: number): Promise<void> {
@@ -538,6 +546,7 @@ export const mockFriends = {
     // 거절은 행을 **남긴다** — 지우면 즉시 재요청이 가능해 거절이 무의미해진다.
     row.status = 'rejected';
     row.responded_at = new Date().toISOString();
+    row.reject_streak += 1;
   },
 
   /** 내가 보낸 요청 취소 · 친구 끊기 — 둘 다 행을 지운다(취소는 흔적을 남길 이유가 없다). */
@@ -771,11 +780,13 @@ conversations = [
 const mockPasswords = new Map<number, string>([[22, 'letmein']]);
 
 export const mockChannels = {
-  /** 공개 채널 디렉터리 — 참여 여부를 함께 준다(화면이 "참여"와 "열기"를 가른다). */
-  async list(me: number, q: string): Promise<ChannelCard[]> {
+  /** 공개 채널 디렉터리 — 참여 여부를 함께 준다(화면이 "참여"와 "열기"를 가른다).
+   *  정렬은 서버와 같은 기본(인기순=참여자 수, 동률은 최신순 타이브레이크) — `sort=recent` 는
+   *  생성 시각만 본다. */
+  async list(me: number, q: string, sort: ChannelSort): Promise<ChannelCard[]> {
     await delay(200);
     const needle = q.trim().toLowerCase();
-    return conversations
+    const rows = conversations
       .filter((c) => c.kind === 'channel' && c.visibility === 'public')
       .filter((c) => !needle || c.title.toLowerCase().includes(needle) || (c.slug ?? '').includes(needle))
       .map((c) => ({
@@ -788,7 +799,14 @@ export const mockChannels = {
         joined: c.participants.some((p) => p.user_id === me),
         max_members: c.max_members,
         locked: c.locked,
+        created_at: c.created_at,
       }));
+    return rows.sort((a, b) => {
+      if (sort === 'popular' && a.participant_count !== b.participant_count) {
+        return b.participant_count - a.participant_count;
+      }
+      return b.created_at.localeCompare(a.created_at);
+    });
   },
 
   /** 공개 채널 참여 (§16-3-A) — 정원·비밀번호를 본다. `canAdmitParticipant` 가 서버와 같은 공식. */

@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::application::chat_invites::{
-    AcceptOutcome, ChannelCard, Invite, InviteRepository, InviteTarget, RoomFacts,
+    AcceptOutcome, ChannelCard, ChannelSort, Invite, InviteRepository, InviteTarget, RoomFacts,
 };
 use crate::domain::chat::{Kind, Role, Visibility};
 use crate::error::Result;
@@ -255,32 +255,48 @@ impl InviteRepository for SqlxInviteRepository {
         Ok(row.is_some())
     }
 
-    async fn channels(&self, q: &str, me: i64, limit: i64, offset: i64) -> Result<Vec<ChannelCard>> {
-        #[allow(clippy::type_complexity)]
-        let rows: Vec<(i64, Option<String>, String, i64, bool, bool, Option<i32>, bool)> = sqlx::query_as(
+    async fn channels(
+        &self,
+        q: &str,
+        me: i64,
+        sort: ChannelSort,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<ChannelCard>> {
+        // `participant_count` 는 SELECT 목록의 별칭이지만 ORDER BY 에서 그대로 참조할 수 있다
+        // (Postgres 는 SELECT 목록을 먼저 평가한 뒤 정렬한다) — 서브쿼리를 또 안 써도 된다.
+        let order = match sort {
+            ChannelSort::Popular => "participant_count DESC, c.created_at DESC, c.id DESC",
+            ChannelSort::Recent => "c.created_at DESC, c.id DESC",
+        };
+        let sql = format!(
             // 검색은 제목과 주소 둘 다 — 사용자는 둘 중 기억나는 쪽으로 찾는다.
             "SELECT c.id, c.slug, c.title,
-                    (SELECT count(*) FROM chat_participants WHERE conversation_id = c.id),
+                    (SELECT count(*) FROM chat_participants WHERE conversation_id = c.id) AS participant_count,
                     c.read_only,
                     EXISTS(SELECT 1 FROM chat_participants
-                            WHERE conversation_id = c.id AND user_id = $2),
-                    c.max_members, (c.password_hash IS NOT NULL)
+                            WHERE conversation_id = c.id AND user_id = $2) AS joined,
+                    c.max_members, (c.password_hash IS NOT NULL) AS locked,
+                    c.created_at
              FROM chat_conversations c
              WHERE c.visibility = 'public' AND c.kind = 'channel'
                AND ($1 = '' OR c.title ILIKE '%' || $1 || '%' OR c.slug ILIKE '%' || $1 || '%')
-             ORDER BY c.created_at DESC, c.id DESC
-             LIMIT $3 OFFSET $4",
-        )
-        .bind(q)
-        .bind(me)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(&self.pool)
-        .await?;
+             ORDER BY {order}
+             LIMIT $3 OFFSET $4"
+        );
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(i64, Option<String>, String, i64, bool, bool, Option<i32>, bool, DateTime<Utc>)> =
+            sqlx::query_as(&sql)
+                .bind(q)
+                .bind(me)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(&self.pool)
+                .await?;
         Ok(rows
             .into_iter()
             .map(
-                |(id, slug, title, participant_count, read_only, joined, max_members, locked)| ChannelCard {
+                |(id, slug, title, participant_count, read_only, joined, max_members, locked, created_at)| ChannelCard {
                     id,
                     // 공개 채널은 주소가 있어야 목록에 뜬다(생성 시 강제). 결손은 빈 문자열로.
                     slug: slug.unwrap_or_default(),
@@ -290,6 +306,7 @@ impl InviteRepository for SqlxInviteRepository {
                     joined,
                     max_members: max_members.map(i64::from),
                     locked,
+                    created_at,
                 },
             )
             .collect())

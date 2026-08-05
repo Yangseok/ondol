@@ -95,6 +95,10 @@ pub trait FriendRepository: Send + Sync {
 
     /// 회원이 실제로 있는가 — 없는 id 는 FK 위반(500)이 아니라 거절이어야 한다.
     fn user_exists(&self, id: i64) -> impl Future<Output = Result<bool>> + Send;
+
+    /// 실시간 이벤트(§16-3-F)의 `from_name` 에 쓸 표시 이름. 탈퇴 등으로 없으면 빈 문자열 —
+    /// 이벤트 발행 자체를 막을 이유는 아니다(이름 하나 비어 있다고 알림을 안 보낼 순 없다).
+    fn nickname(&self, id: i64) -> impl Future<Output = Result<String>> + Send;
 }
 
 pub struct FriendService<R: FriendRepository> {
@@ -206,11 +210,16 @@ impl<R: FriendRepository> FriendService<R> {
     pub async fn incoming_count(&self, me: i64) -> Result<i64> {
         self.repo.incoming_count(me).await
     }
+
+    pub async fn nickname(&self, id: i64) -> Result<String> {
+        self.repo.nickname(id).await
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::chat::FRIEND_REJECT_STRIKES;
     use std::sync::Mutex;
 
     /// 가짜 리포지토리 — DB 없이 **순서와 부수효과**를 검증한다 (D-035/D-159).
@@ -277,12 +286,21 @@ mod tests {
         async fn user_exists(&self, _id: i64) -> Result<bool> {
             Ok(self.exists)
         }
+        async fn nickname(&self, _id: i64) -> Result<String> {
+            Ok("tester".into())
+        }
     }
 
     const NOW: i64 = 1_700_000_000;
 
     fn rel(status: FriendStatus, outgoing: bool, responded_at: Option<i64>) -> FriendRelation {
-        FriendRelation { status, outgoing, responded_at }
+        FriendRelation { status, outgoing, responded_at, reject_streak: 0 }
+    }
+
+    /// 유예(D-226: 연속 3번 이상 거절) 경로를 실제로 태우고 싶을 때 — `rel()` 은 항상
+    /// `reject_streak: 0`(유예 미적용 경로)이라 그 문턱을 넘는 시나리오는 이걸 쓴다.
+    fn rel_streak(status: FriendStatus, outgoing: bool, responded_at: Option<i64>, reject_streak: i32) -> FriendRelation {
+        FriendRelation { status, outgoing, responded_at, reject_streak }
     }
 
     #[tokio::test]
@@ -335,7 +353,11 @@ mod tests {
     async fn re_requesting_after_the_cooldown_revives_the_rejected_row() {
         // 거절 행이 남아 있으므로 새로 삽입할 수 없다 — pending 으로 되돌려야 한다.
         // 되돌리지 않으면 "요청됨"이라고 답하고 아무 일도 일어나지 않는다.
-        let cooled = rel(FriendStatus::Rejected, true, Some(NOW - 8 * 86_400));
+        // 스트릭을 문턱(3) 이상으로 둬야 이 시나리오가 실제로 유예 경로를 태운다 —
+        // `rel()`(streak=0)이면 유예 자체를 안 봐서 "cooldown 이 지나서"가 아니라
+        // "애초에 유예가 없어서" 통과한 것이 되어 이 테스트의 의도가 사라진다.
+        let cooled =
+            rel_streak(FriendStatus::Rejected, true, Some(NOW - 8 * 86_400), FRIEND_REJECT_STRIKES);
         let repo = Fake { relation: Some(cooled), ..Fake::new() };
         let svc = FriendService::new(repo);
         assert_eq!(svc.request(1, 2, NOW).await.unwrap(), FriendRequestOutcome::Requested);

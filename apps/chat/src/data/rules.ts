@@ -94,11 +94,23 @@ export type FriendRequestOutcome =
   /** 거절당한 뒤 유예 기간이 안 지났다 */
   | 'rejected_recently';
 
+/**
+ * 연속 거절이 이 값 미만이면 유예(`FRIEND_REREQUEST_DAYS`)를 아예 안 본다 (D-226) —
+ * 실수로 한두 번 거절했을 수도 있는데 곧장 막으면 사용자는 자기가 뭘 잘못했는지도 모른
+ * 채 갇힌다. "패턴"(연속 3번)이 보일 때만 진짜로 막는다.
+ * @server domain::chat::FRIEND_REJECT_STRIKES
+ */
+export const FRIEND_REJECT_STRIKES = 3;
+
 export interface FriendRequestContext {
   meId: number;
   targetId: number;
-  /** 나와 상대 사이에 이미 있는 관계(없으면 null) */
-  existing: Friend | null;
+  /**
+   * 나와 상대 사이에 이미 있는 관계(없으면 null). `reject_streak` 은 API 응답(`Friend`)엔
+   * 없다 — 실제 판정은 서버가 하므로 굳이 안 흘린다(D-165 전용 DTO 원칙과 같은 이유).
+   * 이 판정 함수는 **목업 전용**이라 목업이 자기 저장소에서 채워 넣는다.
+   */
+  existing: (Friend & { reject_streak: number }) | null;
   /** 어느 방향이든 차단이 있으면 true — 차단은 친구보다 세다 */
   blocked: boolean;
   myFriendCount: number;
@@ -126,7 +138,9 @@ export function friendRequestOutcome(ctx: FriendRequestContext): FriendRequestOu
     // 단 **거절한 쪽이 먼저 요청하면 즉시 성립**한다 — 마음이 바뀐 경우다.
     if (existing.status === 'rejected') {
       if (!existing.outgoing) return 'requested'; // 내가 거절했던 상대에게 내가 요청
-      if (!rejectionCooledDown(existing, ctx.now)) return 'rejected_recently';
+      if (existing.reject_streak >= FRIEND_REJECT_STRIKES && !rejectionCooledDown(existing, ctx.now)) {
+        return 'rejected_recently';
+      }
     }
   }
 

@@ -41,8 +41,8 @@ struct RowRaw {
 impl FriendRepository for SqlxFriendRepository {
     async fn relation(&self, me: i64, other: i64) -> Result<Option<FriendRelation>> {
         // 방향 무관하게 한 행을 찾고, **내 기준**으로 outgoing 을 계산한다.
-        let row: Option<(String, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT status, requester_id = $1 AS outgoing, responded_at
+        let row: Option<(String, bool, Option<DateTime<Utc>>, i16)> = sqlx::query_as(
+            "SELECT status, requester_id = $1 AS outgoing, responded_at, reject_streak
                FROM chat_friends
               WHERE (requester_id = $1 AND addressee_id = $2)
                  OR (requester_id = $2 AND addressee_id = $1)",
@@ -52,13 +52,14 @@ impl FriendRepository for SqlxFriendRepository {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.and_then(|(status, outgoing, responded_at)| {
+        Ok(row.and_then(|(status, outgoing, responded_at, reject_streak)| {
             // 모르는 상태 값은 **관계가 없는 것으로 본다**. CHECK 제약이 막고 있으므로 여기
             // 도달하면 데이터가 깨진 것이고, 그때 임의로 해석하면 판정이 엉뚱해진다.
             FriendStatus::parse(&status).map(|status| FriendRelation {
                 status,
                 outgoing,
                 responded_at: responded_at.map(|t| t.timestamp()),
+                reject_streak: reject_streak as i32,
             })
         }))
     }
@@ -110,10 +111,19 @@ impl FriendRepository for SqlxFriendRepository {
         //
         // pending 으로 되돌릴 때(유예 지난 재요청)는 `responded_at` 을 비운다:
         // 그 값이 남아 있으면 새 요청이 옛 응답 시각을 기준으로 판정된다.
+        //
+        // `reject_streak`(D-226)도 같은 문장에서 함께 바뀐다: 거절이면 +1, 수락이면 0으로
+        // 리셋, pending 복귀(재요청 허용)는 건드리지 않는다 — 지금까지 몇 번 거절당했는지의
+        // 기억은 유예 재계산(연속 3번부터)에만 쓰이므로 되살리기 자체는 그 기억을 지우지 않는다.
         sqlx::query(
             "UPDATE chat_friends
                 SET status = $2,
-                    responded_at = CASE WHEN $2 = 'pending' THEN NULL ELSE now() END
+                    responded_at = CASE WHEN $2 = 'pending' THEN NULL ELSE now() END,
+                    reject_streak = CASE
+                        WHEN $2 = 'rejected' THEN reject_streak + 1
+                        WHEN $2 = 'accepted' THEN 0
+                        ELSE reject_streak
+                    END
               WHERE pair_key = $1",
         )
         .bind(pair_key)
@@ -199,6 +209,14 @@ impl FriendRepository for SqlxFriendRepository {
                 .fetch_optional(&self.pool)
                 .await?;
         Ok(row.is_some())
+    }
+
+    async fn nickname(&self, id: i64) -> Result<String> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT nickname FROM users WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|(n,)| n).unwrap_or_default())
     }
 }
 

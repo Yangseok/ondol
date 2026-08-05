@@ -498,6 +498,11 @@ pub const MAX_FRIENDS: i64 = 2000;
 /// 거절당한 뒤 다시 요청하기까지의 유예(일).
 pub const FRIEND_REREQUEST_DAYS: i64 = 7;
 
+/// 이 값 미만의 연속 거절은 유예를 걸지 않는다(D-226) — 실수로 한 번 거절했을 수도
+/// 있으니, "패턴"이 보일 때(연속 3번)만 진짜로 막는다. 앱 `src/data/rules.ts` 의
+/// `FRIEND_REJECT_STRIKES` 와 같은 값이어야 한다.
+pub const FRIEND_REJECT_STRIKES: i32 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FriendStatus {
     Pending,
@@ -531,6 +536,9 @@ pub struct FriendRelation {
     pub outgoing: bool,
     /// 수락·거절이 일어난 시각(unix secs). 아직 응답이 없으면 `None`.
     pub responded_at: Option<i64>,
+    /// 연속 거절 횟수(D-226) — 수락되면 0으로 리셋, 재요청 허용(pending 복귀)은 건드리지
+    /// 않는다. `FRIEND_REJECT_STRIKES` 미만이면 [`rejection_cooled_down`] 을 아예 안 본다.
+    pub reject_streak: i32,
 }
 
 /// 친구 요청을 보냈을 때 무슨 일이 일어나는가.
@@ -603,7 +611,12 @@ pub fn friend_request_outcome(f: &FriendRequestFacts) -> FriendRequestOutcome {
                 if !rel.outgoing {
                     return O::Requested;
                 }
-                if !rejection_cooled_down(rel, f.now_unix) {
+                // 연속 거절이 FRIEND_REJECT_STRIKES 미만이면 유예를 아예 안 본다 — 실수로
+                // 한두 번 거절했을 수도 있는데 곧장 7일을 막으면 사용자는 자기가 뭘
+                // 잘못했는지도 모른 채 갇힌다. "패턴"(연속 3번)이 보일 때만 진짜로 막는다.
+                if rel.reject_streak >= FRIEND_REJECT_STRIKES
+                    && !rejection_cooled_down(rel, f.now_unix)
+                {
                     return O::RejectedRecently;
                 }
             }
@@ -1124,7 +1137,16 @@ mod tests {
     }
 
     fn rel(status: FriendStatus, outgoing: bool, responded_at: Option<i64>) -> FriendRelation {
-        FriendRelation { status, outgoing, responded_at }
+        rel_with_streak(status, outgoing, responded_at, 0)
+    }
+
+    fn rel_with_streak(
+        status: FriendStatus,
+        outgoing: bool,
+        responded_at: Option<i64>,
+        reject_streak: i32,
+    ) -> FriendRelation {
+        FriendRelation { status, outgoing, responded_at, reject_streak }
     }
 
     #[test]
@@ -1181,10 +1203,28 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_rejection_blocks_re_requesting() {
-        // 거절 행을 지우면 즉시 재요청이 가능해 거절이 무의미해진다.
+    fn a_single_rejection_does_not_block_re_requesting() {
+        // D-226: 실수로 한 번(또는 두 번) 거절했을 수도 있다 — 패턴(연속 3번)이 보이기
+        // 전에는 유예를 안 건다. `rejection_cooled_down` 을 아예 안 보므로 응답 직후라도 통과한다.
         let f = FriendRequestFacts {
-            existing: Some(rel(FriendStatus::Rejected, true, Some(days_ago(1)))),
+            existing: Some(rel_with_streak(FriendStatus::Rejected, true, Some(days_ago(1)), 1)),
+            ..facts()
+        };
+        assert_eq!(friend_request_outcome(&f), FriendRequestOutcome::Requested);
+
+        let f2 = FriendRequestFacts {
+            existing: Some(rel_with_streak(FriendStatus::Rejected, true, Some(days_ago(1)), 2)),
+            ..facts()
+        };
+        assert_eq!(friend_request_outcome(&f2), FriendRequestOutcome::Requested);
+    }
+
+    #[test]
+    fn a_third_consecutive_rejection_blocks_re_requesting() {
+        // 연속 3번째부터 "패턴"으로 보고 유예를 건다 — 지우면 즉시 재요청이 가능해
+        // 거절이 무의미해진다.
+        let f = FriendRequestFacts {
+            existing: Some(rel_with_streak(FriendStatus::Rejected, true, Some(days_ago(1)), 3)),
             ..facts()
         };
         assert_eq!(friend_request_outcome(&f), FriendRequestOutcome::RejectedRecently);
@@ -1193,7 +1233,12 @@ mod tests {
     #[test]
     fn after_the_cooldown_you_may_ask_again() {
         let f = FriendRequestFacts {
-            existing: Some(rel(FriendStatus::Rejected, true, Some(days_ago(FRIEND_REREQUEST_DAYS)))),
+            existing: Some(rel_with_streak(
+                FriendStatus::Rejected,
+                true,
+                Some(days_ago(FRIEND_REREQUEST_DAYS)),
+                FRIEND_REJECT_STRIKES,
+            )),
             ..facts()
         };
         assert_eq!(friend_request_outcome(&f), FriendRequestOutcome::Requested);
@@ -1202,8 +1247,9 @@ mod tests {
     #[test]
     fn the_one_who_rejected_may_ask_without_waiting() {
         // 내가 거절했던 상대에게 내가 요청하는 경우 — 마음이 바뀐 것이므로 유예가 없다.
+        // 스트릭이 상한을 넘겨도(5) 무관하다는 것까지 확인한다 — 이 분기는 스트릭을 안 본다.
         let f = FriendRequestFacts {
-            existing: Some(rel(FriendStatus::Rejected, false, Some(NOW))),
+            existing: Some(rel_with_streak(FriendStatus::Rejected, false, Some(NOW), 5)),
             ..facts()
         };
         assert_eq!(friend_request_outcome(&f), FriendRequestOutcome::Requested);

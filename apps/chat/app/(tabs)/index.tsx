@@ -8,17 +8,24 @@
  * 뒤따랐다 — 목록에 "12/30 🔒" 을 보여주고, 잠긴 방은 입장 전에 비밀번호를 받는다.
  */
 import { useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { FlatList, RefreshControl, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
-import type { ChannelCard } from '../../src/api/types';
+import type { ChannelCard, ChannelSort } from '../../src/api/types';
 import { ApiClientError } from '../../src/data/httpClient';
 import { effectiveCapacity } from '../../src/data/rules';
 import { Avatar, Body, Button, Divider, ErrorBanner, Field, Muted, Screen, Sheet, SheetItem } from '../../src/ui';
 import { useChannels, useJoinChannel } from '../../src/hooks/invites';
+import { usePullToRefresh } from '../../src/hooks/pullToRefresh';
 import { useT } from '../../src/i18n';
 import type { MessageKey } from '../../src/i18n';
+
+/** 정렬 토글에 쓰는 순서 — **인기순이 먼저**다(기본값과 같은 자리에 있어야 헷갈리지 않는다). */
+const SORTS: { key: ChannelSort; label: MessageKey }[] = [
+  { key: 'popular', label: 'channels.sort.popular' },
+  { key: 'recent', label: 'channels.sort.recent' },
+];
 
 /** 서버 오류 코드 → 문구 키. `ApiClientError` 가 아니면(목업은 `Error.message`가 코드다) 그대로 읽는다. */
 function errorCode(e: unknown): string {
@@ -35,7 +42,11 @@ export default function RoomsScreen() {
   const t = useT();
   const router = useRouter();
   const [q, setQ] = useState('');
-  const { data, isLoading } = useChannels(q);
+  /** 기본은 **인기순** — 갓 만든 빈 방보다 사람이 있는 방이 먼저 보여야 들어가 볼 만한 방이 바로 보인다. */
+  const [sort, setSort] = useState<ChannelSort>('popular');
+  const { data, isLoading, refetch } = useChannels(q, sort);
+  // 스피너는 **당겼을 때만** — 배경 재조회에 물리면 iOS 에서 사라지지 않는다 (D-189).
+  const { refreshing, onRefresh } = usePullToRefresh(refetch);
   const join = useJoinChannel();
   /** 비밀번호를 물어보는 중인 방 — null 이면 시트가 닫혀 있다. */
   const [locked, setLocked] = useState<ChannelCard | null>(null);
@@ -94,7 +105,7 @@ export default function RoomsScreen() {
         </View>
       ) : null}
 
-      <View className="px-4 py-3">
+      <View className="gap-2 px-4 py-3">
         <Field
           placeholder={t('channels.search_placeholder')}
           autoCapitalize="none"
@@ -102,11 +113,23 @@ export default function RoomsScreen() {
           value={q}
           onChangeText={setQ}
         />
+        <View className="flex-row gap-2">
+          {SORTS.map((s) => (
+            <Button
+              key={s.key}
+              label={t(s.label)}
+              variant={sort === s.key ? 'primary' : 'ghost'}
+              className="px-3 py-1.5"
+              onPress={() => setSort(s.key)}
+            />
+          ))}
+        </View>
       </View>
 
       <FlatList
         data={data ?? []}
         keyExtractor={(c) => String(c.id)}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         renderItem={({ item }) => (
           <View className="flex-row items-center gap-3 px-4 py-3">
             <Avatar name={item.title} uri={item.avatar} />
@@ -127,12 +150,12 @@ export default function RoomsScreen() {
                 ) : null}
               </View>
               <Muted className="text-xs">
-                {item.max_members != null
-                  ? t('channels.members_capacity', {
-                      n: item.participant_count,
-                      max: effectiveCapacity(item.max_members),
-                    })
-                  : t('channels.members', { n: item.participant_count })}
+                {/* 정원을 안 정한 방도 전역 기본(100명)을 그대로 보여준다 — 방 만들기 폼의
+                    "정원 (선택, 비우면 100명)" 안내와 목록 표시가 어긋나지 않아야 한다. */}
+                {t('channels.members_capacity', {
+                  n: item.participant_count,
+                  max: effectiveCapacity(item.max_members),
+                })}
                 {item.read_only ? ` · ${t('channels.read_only')}` : ''}
               </Muted>
             </View>

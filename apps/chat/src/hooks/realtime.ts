@@ -14,6 +14,7 @@ import { IS_MOCK } from '../config';
 import { connectChatSocket } from '../data/chatSocket';
 import { useSessionStore } from '../stores/session';
 import { keys } from './chat';
+import { friendKeys } from './friends';
 import { useInvalidate } from './invalidate';
 
 export function useChatRealtime() {
@@ -73,6 +74,12 @@ function onEvent(event: ChatEvent, { qc, invalidate }: { qc: ReturnType<typeof u
       break;
     case 'typing':
       // 어떤 화면도 타이핑 표시를 그리지 않는다 — 쓰지 않는 상태를 미리 만들지 않는다.
+      break;
+    case 'friend_request':
+    case 'friend_accepted':
+      // 배지·목록·요청함 전부 같은 접두사 아래 있다 — 새로 뜨거나(요청함) 옮겨야(친구
+      // 목록) 할 때 어느 화면이 지금 떠 있는지 몰라도 하나로 다 갱신된다.
+      invalidate(friendKeys.all);
       break;
   }
 }

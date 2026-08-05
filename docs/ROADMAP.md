@@ -442,7 +442,7 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 **M10 — 배포**
 - [ ] EAS 빌드(iOS/Android) → 내부 배포 → 스토어
 
-## Phase 16-3 — 로비 모델로 전환 (D-219) — **B1/A/B2/C/D 완료(D-220~D-224), E는 착수 전 별도 결정**
+## Phase 16-3 — 로비 모델로 전환 (D-219) — **B1/A/B2/C/D/F/G 완료(D-220~D-226), E는 착수 전 별도 결정**
 
 Phase 16-2를 마치고 앱을 써 보니 **순서가 뒤집혀 있었다**: 친구가 대화의 *전제조건*이라
 아이디를 모르면 아무것도 시작되지 않는다. 목표는 네이트온 토크온형 로비 —
@@ -510,6 +510,22 @@ Phase 16-2를 마치고 앱을 써 보니 **순서가 뒤집혀 있었다**: 친
 - [x] 키 이름도 중립화 (`nav.friends` → `nav.people`은 D-220에서 이미, `friends.*`/
       `add_friend.*` → `people.*`은 이번에). 부수 발견: `nav.back_to_friends`·
       `moderation.block_confirm`·죽은 키 2개(`friends.title`/`friends.chat`)도 정리
+
+**F — 방 찾기 다듬기 · 연결 요청 실시간화 (써 보고 나온 요청)** — ✅ **완료 (D-225)** {#p163-f}
+- [x] 방 찾기 정렬 — `GET /chat/channels?sort=popular|recent`, 기본 인기순(참여자 수 내림차순),
+      모르는 값은 400 대신 인기순 폴백. `ChannelCard`에 `created_at` 추가. 앱은
+      `useChannels(q, sort)` + 정렬 토글 UI(인기순/최신순)
+- [x] 연결 요청 실시간 알림 — `ChatEvent`에 `target_user_id()` 개념 도입(대화가 아니라 회원
+      한 명 앞으로 가는 이벤트), `FriendRequest`/`FriendAccepted` 신설. 요청 도착·수락(명시적·
+      교차 성립 모두) 두 경우만 발행. 앱은 `hooks/realtime.ts`에서 `friendKeys.all` 무효화
+      (당겨서 새로고침·소켓 수신은 mock/웹에서 재현 불가 — 네이티브+실서버로 확인 남김)
+- [x] 방 찾기 화면 당겨서 새로고침, 정원 미설정 방도 목록에 "n/100명"으로 항상 표시
+
+**G — 친구 재요청 유예 완화 (실사용 중 발견)** — ✅ **완료 (D-226)** {#p163-g}
+- [x] 한 번(또는 두 번) 거절은 실수일 수 있으니 곧장 재요청을 막지 않는다 — 연속
+      3번(`FRIEND_REJECT_STRIKES`) 거절부터 기존 `FRIEND_REREQUEST_DAYS`(7일) 유예 적용.
+      `chat_friends.reject_streak` 컬럼, 증감/리셋은 `set_status` SQL 한 문장에서(응용
+      층 무변경). 앱 `rules.ts` 미러 갱신(API 응답엔 안 흘림, D-165와 같은 이유)
 
 **E — WebRTC 화상채팅 (부가 기능, 위가 끝난 뒤)** {#p163-e}
 > **순서를 지킨다** — 로비 모델과 같이 하면 둘 다 어중간해진다. 근거는 D-219.

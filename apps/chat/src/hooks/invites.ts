@@ -5,6 +5,7 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 
+import type { ChannelSort } from '../api/types';
 import { channelClient, inviteClient } from '../data/inviteClient';
 import { keys as chatKeys } from './chat';
 import { useInvalidate } from './invalidate';
@@ -12,7 +13,7 @@ import { useInvalidate } from './invalidate';
 export const inviteKeys = {
   list: (conversationId: number) => ['invites', conversationId] as const,
   preview: (code: string) => ['invitePreview', code] as const,
-  channels: (q: string) => ['channels', q] as const,
+  channels: (q: string, sort: ChannelSort) => ['channels', q, sort] as const,
 };
 
 export function useInvites(conversationId: number) {
@@ -56,8 +57,11 @@ export function useAcceptInvite() {
   });
 }
 
-export function useChannels(q: string) {
-  return useQuery({ queryKey: inviteKeys.channels(q), queryFn: () => channelClient.list(q) });
+export function useChannels(q: string, sort: ChannelSort) {
+  return useQuery({
+    queryKey: inviteKeys.channels(q, sort),
+    queryFn: () => channelClient.list(q, sort),
+  });
 }
 
 export function useJoinChannel() {

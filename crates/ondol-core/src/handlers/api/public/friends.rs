@@ -22,7 +22,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::application::friends::{FriendFilter, FriendRow, FriendService};
+use crate::domain::chat::FriendRequestOutcome;
 use crate::infrastructure::friend_repository::friend_repository;
+use crate::realtime::ChatEvent;
 use crate::AppState;
 use super::*;
 
@@ -84,10 +86,35 @@ pub async fn friend_request(
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    let outcome = service(&state)
+    let svc = service(&state);
+    let outcome = svc
         .request(me, body.user_id, chrono::Utc::now().timestamp())
         .await
         .map_err(infra_500)?;
+    // 실시간 알림(§16-3-F) — **쓰기가 끝난 뒤에만** 보낸다(메시지 전송과 같은 순서, D-209).
+    // 먼저 보내면 재조회로도 확인되지 않는 유령 알림이 뜬다. 상대에게 실제로 새 소식이
+    // 생긴 두 경우만 알린다: 새 요청이 도착했거나(Requested), 교차 요청으로 상대의
+    // 보낸 요청이 그 자리에서 수락됐거나(Accepted) — 그 밖의 결과(이미 친구·차단 등)는
+    // 상대 쪽 상태가 바뀌지 않으므로 알릴 것이 없다.
+    match outcome {
+        FriendRequestOutcome::Requested => {
+            let from_name = svc.nickname(me).await.map_err(infra_500)?;
+            state.chat_realtime.publish(ChatEvent::FriendRequest {
+                target_user_id: body.user_id,
+                from_user_id: me,
+                from_name,
+            });
+        }
+        FriendRequestOutcome::Accepted => {
+            let from_name = svc.nickname(me).await.map_err(infra_500)?;
+            state.chat_realtime.publish(ChatEvent::FriendAccepted {
+                target_user_id: body.user_id,
+                from_user_id: me,
+                from_name,
+            });
+        }
+        _ => {}
+    }
     // 결과 코드는 **오류가 아니라 값**이다 — 화면이 문구를 고를 수 있어야 한다.
     Ok(Json(json!({ "data": { "outcome": outcome.as_str() } })).into_response())
 }
@@ -100,7 +127,17 @@ pub async fn friend_accept(
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    let ok = service(&state).accept(me, user_id).await.map_err(infra_500)?;
+    let svc = service(&state);
+    let ok = svc.accept(me, user_id).await.map_err(infra_500)?;
+    if ok {
+        // 요청을 보냈던 쪽(user_id)에 알린다 — 수락 사실은 받는 사람(me)이 아니라 그쪽에 새 소식이다.
+        let from_name = svc.nickname(me).await.map_err(infra_500)?;
+        state.chat_realtime.publish(ChatEvent::FriendAccepted {
+            target_user_id: user_id,
+            from_user_id: me,
+            from_name,
+        });
+    }
     respond_to_request(ok)
 }
 

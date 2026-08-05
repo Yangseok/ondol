@@ -9,7 +9,7 @@
  * 연결(M9): `POST/DELETE /chat/conversations/{id}/invites` · `GET/POST /chat/invites/{code}` ·
  * `GET /chat/channels` · `POST /chat/conversations/{id}/join`
  */
-import type { ChannelCard, Invite, InvitePreview } from '../api/types';
+import type { ChannelCard, ChannelSort, Invite, InvitePreview } from '../api/types';
 import { ME, mockChannels, mockInvites } from './mockDb';
 import { apiFetch } from './httpClient';
 import { generateRoomSlug } from './rules';
@@ -32,7 +32,8 @@ export interface InviteClient {
 }
 
 export interface ChannelClient {
-  list(q: string): Promise<ChannelCard[]>;
+  /** `sort` 기본은 인기순(참여자 수) — 서버가 정렬한다(페이지 경계와 어긋나지 않게). */
+  list(q: string, sort: ChannelSort): Promise<ChannelCard[]>;
   /** `password` 는 비밀방(§16-3-A)에서만 뜻이 있다. */
   join(id: number, password?: string): Promise<void>;
   /**
@@ -52,7 +53,7 @@ const mockInviteClient: InviteClient = {
 };
 
 const mockChannelClient: ChannelClient = {
-  list: (q) => mockChannels.list(ME.id, q),
+  list: (q, sort) => mockChannels.list(ME.id, q, sort),
   join: (id, password) => mockChannels.join(id, ME.id, password),
   create: (input) => mockChannels.create(ME.id, input.title, input.maxMembers, input.password),
 };
@@ -85,8 +86,10 @@ const realInviteClient: InviteClient = {
 };
 
 const realChannelClient: ChannelClient = {
-  async list(q) {
-    const { data } = await apiFetch<{ data: ChannelCard[] }>(`/chat/channels?q=${encodeURIComponent(q)}`);
+  async list(q, sort) {
+    const { data } = await apiFetch<{ data: ChannelCard[] }>(
+      `/chat/channels?q=${encodeURIComponent(q)}&sort=${sort}`,
+    );
     // `chat_conversations` 에 avatar 컬럼이 없다(D-206 잔여) — chatClient 의 normalizeConversation
     // 과 같은 이유로 빈 문자열을 채운다(이름 첫 글자 대체 표시로 충분한 자리).
     return data.map((c) => ({ ...c, avatar: '' }));

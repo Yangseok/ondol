@@ -174,13 +174,38 @@ async fn only_the_receiver_can_accept() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rejecting_keeps_the_row_and_holds_off_a_re_request() {
+async fn a_single_rejection_lets_you_ask_again_right_away() {
+    // D-226: 실수로 한 번 거절했을 수도 있다 — 곧장 7일을 막으면 사용자는 자기가 뭘
+    // 잘못했는지도 모른 채 갇힌다. 연속 3번(FRIEND_REJECT_STRIKES) 전까지는 유예가 없다.
     let Some(app) = TestApp::spawn().await else { return };
     let ((ida, ta), (idb, tb)) = two_members(&app).await;
     request(&app, &ta, idb).await;
     assert_eq!(respond(&app, &tb, ida, "reject").await, 200);
 
-    // 거절 직후 재요청은 막힌다 — 행을 지웠다면 즉시 재요청이 가능해 거절이 무의미해진다.
+    assert_eq!(request(&app, &ta, idb).await, "requested");
+    let inbox = list(&app, &tb, "incoming").await;
+    assert_eq!(inbox.len(), 1, "받은함에 다시 나타나야 한다");
+    // 되살릴 때 `responded_at` 을 비운다 — 남아 있으면 새 요청이 옛 응답 시각으로 판정된다.
+    assert!(inbox[0]["responded_at"].is_null(), "실제 값: {}", inbox[0]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn three_consecutive_rejections_trigger_the_cooldown() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let ((ida, ta), (idb, tb)) = two_members(&app).await;
+
+    // 1번째: 거절 → 곧장 재요청 가능.
+    request(&app, &ta, idb).await;
+    assert_eq!(respond(&app, &tb, ida, "reject").await, 200);
+    assert_eq!(request(&app, &ta, idb).await, "requested");
+
+    // 2번째: 거절 → 아직도 곧장 재요청 가능(연속 2번은 "패턴"이 아니다).
+    assert_eq!(respond(&app, &tb, ida, "reject").await, 200);
+    assert_eq!(request(&app, &ta, idb).await, "requested");
+
+    // 3번째: 거절 → 이제부터 진짜로 막힌다. 행을 지웠다면 즉시 재요청이 가능해
+    // 거절이 무의미해진다.
+    assert_eq!(respond(&app, &tb, ida, "reject").await, 200);
     assert_eq!(request(&app, &ta, idb).await, "rejected_recently");
 
     // 유예를 인위적으로 지나게 한다(시간을 기다릴 수는 없다).
@@ -197,7 +222,6 @@ async fn rejecting_keeps_the_row_and_holds_off_a_re_request() {
     assert_eq!(request(&app, &ta, idb).await, "requested");
     let inbox = list(&app, &tb, "incoming").await;
     assert_eq!(inbox.len(), 1, "받은함에 다시 나타나야 한다");
-    // 되살릴 때 `responded_at` 을 비운다 — 남아 있으면 새 요청이 옛 응답 시각으로 판정된다.
     assert!(inbox[0]["responded_at"].is_null(), "실제 값: {}", inbox[0]);
 }
 

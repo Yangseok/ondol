@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::application::chat_invites::{
-    ChannelCard, Invite, InviteRepository, InviteService, RandomCode,
+    ChannelCard, ChannelSort, Invite, InviteRepository, InviteService, RandomCode,
 };
 use crate::infrastructure::chat_invite_repository::invite_repository;
 use crate::realtime::ChatEvent;
@@ -57,6 +57,7 @@ fn channel_json(c: &ChannelCard) -> serde_json::Value {
         "joined": c.joined,
         "max_members": c.max_members,
         "locked": c.locked,
+        "created_at": c.created_at.to_rfc3339(),
     })
 }
 
@@ -226,11 +227,14 @@ fn announce_join(state: &AppState, conversation_id: i64, user_id: i64, joined: b
 pub struct ChannelQuery {
     #[serde(default)]
     pub q: String,
+    /// `popular`(기본) | `recent` — 모르는 값은 인기순으로 본다(§16-3-F).
+    #[serde(default)]
+    pub sort: String,
     pub page: Option<i64>,
     pub per_page: Option<i64>,
 }
 
-/// GET /api/v1/chat/channels?q= — 공개 채널 디렉터리.
+/// GET /api/v1/chat/channels?q=&sort= — 공개 채널 디렉터리.
 pub async fn channels(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
@@ -240,8 +244,9 @@ pub async fn channels(
     let me = actor(&auth)?;
     let pq = PageQuery { page: q.page, per_page: q.per_page, ..Default::default() };
     let (page, per, offset) = paging(&pq);
+    let sort = ChannelSort::parse(&q.sort);
     let (rows, total) = service(&state)
-        .channels(me, q.q.trim(), per, offset)
+        .channels(me, q.q.trim(), sort, per, offset)
         .await
         .map_err(infra_500)?;
     Ok(Json(json!({

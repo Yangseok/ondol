@@ -972,24 +972,31 @@ async fn ws_loop(
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
-                let conv = event.conversation_id();
-                let fresh = membership
-                    .get(&conv)
-                    .filter(|(_, at)| at.elapsed() < MEMBERSHIP_TTL)
-                    .map(|(ok, _)| *ok);
-                let allowed = match fresh {
-                    Some(ok) => ok,
-                    None => {
-                        let ok = state
-                            .chats()
-                            .repo()
-                            .membership(conv, me)
-                            .await
-                            .map(|m| m.is_some())
-                            .unwrap_or(false);
-                        membership.insert(conv, (ok, std::time::Instant::now()));
-                        ok
+                // 친구 요청처럼 **회원 하나** 앞으로 가는 이벤트는 대화 참여 여부와 무관하다 —
+                // 먼저 이걸로 가른다(참여자 캐시 조회 자체가 뜻이 없는 이벤트라 DB 도 안 친다).
+                let allowed = if let Some(target) = event.target_user_id() {
+                    target == me
+                } else if let Some(conv) = event.conversation_id() {
+                    let fresh = membership
+                        .get(&conv)
+                        .filter(|(_, at)| at.elapsed() < MEMBERSHIP_TTL)
+                        .map(|(ok, _)| *ok);
+                    match fresh {
+                        Some(ok) => ok,
+                        None => {
+                            let ok = state
+                                .chats()
+                                .repo()
+                                .membership(conv, me)
+                                .await
+                                .map(|m| m.is_some())
+                                .unwrap_or(false);
+                            membership.insert(conv, (ok, std::time::Instant::now()));
+                            ok
+                        }
                     }
+                } else {
+                    false
                 };
                 if !allowed {
                     continue;
