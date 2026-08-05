@@ -11,10 +11,11 @@ export type Lang = 'ko' | 'en' | 'ja';
 
 const ko = {
   'app.name': 'Ondol Chat',
+  'nav.rooms': '방 찾기',
   'nav.conversations': '대화',
   'nav.new': '새 대화',
   'nav.settings': '설정',
-  'nav.friends': '친구',
+  'nav.people': '사람',
   /** iOS 뒤로가기 버튼 라벨 — 짧아야 잘리지 않는다. */
   'nav.back_to_list': '대화 목록',
   'nav.back_to_friends': '친구 목록',
@@ -195,7 +196,6 @@ const ko = {
   'invite.unusable': '만료되었거나 사용할 수 없는 링크입니다.',
   'invite.not_found': '링크를 찾을 수 없습니다.',
 
-  'channels.title': '채널 찾기',
   'channels.search_placeholder': '채널 이름으로 찾기',
   'channels.empty': '공개 채널이 없습니다',
   'channels.join': '참여',
@@ -245,10 +245,11 @@ export type Catalog = Record<keyof typeof ko, string>;
 
 const en: Catalog = {
   'app.name': 'Ondol Chat',
+  'nav.rooms': 'Rooms',
   'nav.conversations': 'Chats',
   'nav.new': 'New',
   'nav.settings': 'Settings',
-  'nav.friends': 'Friends',
+  'nav.people': 'People',
   'nav.back_to_list': 'Chats',
   'nav.back_to_friends': 'Friends',
 
@@ -421,7 +422,6 @@ const en: Catalog = {
   'invite.unusable': 'This link has expired or cannot be used.',
   'invite.not_found': 'Link not found.',
 
-  'channels.title': 'Find channels',
   'channels.search_placeholder': 'Search by channel name',
   'channels.empty': 'No public channels',
   'channels.join': 'Join',
@@ -469,10 +469,11 @@ const en: Catalog = {
 
 const ja: Catalog = {
   'app.name': 'Ondol Chat',
+  'nav.rooms': 'ルームを探す',
   'nav.conversations': 'チャット',
   'nav.new': '新規',
   'nav.settings': '設定',
-  'nav.friends': '友だち',
+  'nav.people': '知り合い',
   'nav.back_to_list': 'チャット一覧',
   'nav.back_to_friends': '友だち一覧',
 
@@ -645,7 +646,6 @@ const ja: Catalog = {
   'invite.unusable': '期限切れ、または使用できないリンクです。',
   'invite.not_found': 'リンクが見つかりません。',
 
-  'channels.title': 'チャンネルを探す',
   'channels.search_placeholder': 'チャンネル名で検索',
   'channels.empty': '公開チャンネルはありません',
   'channels.join': '参加',

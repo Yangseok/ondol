@@ -1,183 +1,83 @@
 /**
- * 대화 목록 — 1:1/그룹을 한 목록에 두고 최근 활동 순으로 보여준다.
- * 서버의 `GET /api/v1/chat/conversations` 응답 한 줄이 그대로 한 행이다.
+ * 방 찾기 (§13, D-219) — 목록에서 검색해 **누구나 들어올 수 있는 방**. 첫 탭이다.
+ *
+ * 초대라는 행위 자체가 없다: 방장이 아이디를 알아야 부를 수 있는 그룹과 달리, 공개 방은
+ * 찾아오게 둔다. `read_only` 인 방은 방장만 쓰므로 사실상 **방송 채널**이 된다.
+ *
+ * §11-5 의 "채널 찾기"를 그대로 승격한 화면이다(내용은 아직 안 바뀜 — 정원·비밀방은
+ * Phase 16-3 A/B2에서 뒤따른다). 참여자 상한(100, D-169)을 적용하지 않는 유일한 대화
+ * 종류다 — 대신 참여 레이트리밋으로 막는다.
  */
-import { useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { useState } from 'react';
+import { FlatList, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 
-import type { ConversationCard, ConversationSettingsPatch } from '../../src/api/types';
-import { Avatar, Body, Divider, EmptyState, Muted, Screen, Sheet, SheetItem, UnreadBadge } from '../../src/ui';
-import { MUTE_DURATIONS, isHiddenFromList, isMuted, sortConversations } from '../../src/data/rules';
-import {
-  displayAvatar,
-  displayTitle,
-  useConversationSettings,
-  useConversations,
-} from '../../src/hooks/chat';
-import { usePullToRefresh } from '../../src/hooks/pullToRefresh';
-import { listStamp } from '../../src/ui/time';
-import { useSessionStore } from '../../src/stores/session';
+import { Avatar, Body, Button, Divider, Field, Muted, Screen } from '../../src/ui';
+import { useChannels, useJoinChannel } from '../../src/hooks/invites';
 import { useT } from '../../src/i18n';
-import type { MessageKey } from '../../src/i18n';
 
-/** 알림 끄기 기간 → 문구 키. 기간이 늘면 여기서 컴파일이 깨진다. */
-const MUTE_LABELS: Record<string, MessageKey> = {
-  '1': 'convo.mute_1h',
-  '8': 'convo.mute_8h',
-  '168': 'convo.mute_1w',
-  null: 'convo.mute_forever',
-};
-
-function Row({ card, me, onLongPress }: { card: ConversationCard; me: number; onLongPress: () => void }) {
+export default function ChannelsScreen() {
   const t = useT();
-  const lang = useSessionStore((s) => s.lang);
   const router = useRouter();
-  const title = displayTitle(card, me);
-  const avatar = displayAvatar(card, me);
-  const preview = card.last_message?.content ?? t('list.no_messages');
-  const muted = isMuted(card.my_settings, new Date());
-  const pinned = !!card.my_settings.pinned_at;
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      className="flex-row items-center gap-3 px-4 py-3 active:bg-neutral-50 dark:active:bg-neutral-900"
-      onPress={() => router.push(`/chat/${card.id}`)}
-      onLongPress={onLongPress}
-      delayLongPress={350}
-    >
-      <Avatar name={title} uri={avatar} />
-      <View className="flex-1">
-        <View className="flex-row items-center gap-2">
-          {/* 고정·알림 끔은 **아이콘으로만** 알린다 — 글자를 넣으면 제목이 밀린다. */}
-          {pinned ? <Ionicons name="pin" size={13} color="#9ca3af" /> : null}
-          <Body className="flex-1 font-semibold" numberOfLines={1}>
-            {title}
-          </Body>
-          {muted ? <Ionicons name="notifications-off-outline" size={14} color="#9ca3af" /> : null}
-          <Muted>{listStamp(card.updated_at, lang)}</Muted>
-        </View>
-        <View className="mt-0.5 flex-row items-center gap-2">
-          <Muted className="flex-1" numberOfLines={1}>
-            {preview}
-          </Muted>
-          <UnreadBadge count={card.unread} />
-        </View>
-        {/* 참여자 수는 여럿이 있는 대화에서만 뜻이 있다 — 1:1 에는 적지 않는다. */}
-        {card.kind !== 'direct' ? (
-          <Muted className="mt-0.5 text-xs">
-            {t('list.group_members', { n: card.participants.length })}
-          </Muted>
-        ) : null}
-      </View>
-    </Pressable>
-  );
-}
-
-export default function ConversationsScreen() {
-  const t = useT();
-  const me = useSessionStore((s) => s.user?.id ?? 0);
-  const { data, isLoading, refetch } = useConversations();
-  // 스피너는 **당겼을 때만** — 배경 재조회에 물리면 iOS 에서 사라지지 않는다 (D-189).
-  const { refreshing, onRefresh } = usePullToRefresh(refetch);
-
-  // 대화별 설정 (2-6) — 롱프레스로 연다.
-  const [target, setTarget] = useState<ConversationCard | null>(null);
-  const [muting, setMuting] = useState<ConversationCard | null>(null);
-  const settings = useConversationSettings();
-
-  /** 숨긴 대화는 빼고, 고정을 위로 — 판정과 정렬은 전부 `rules.ts` 다 (§11-0 방어 3). */
-  const shown = useMemo(
-    () =>
-      sortConversations(
-        (data ?? []).filter(
-          (c) => !isHiddenFromList(c.my_settings, c.last_message?.created_at ?? null),
-        ),
-      ),
-    [data],
-  );
-
-  /** 대상을 **먼저 집어** 보내고 그다음 시트를 닫는다 — 순서가 반대면 대상이 사라진 뒤에 부른다. */
-  function patchTarget(patch: ConversationSettingsPatch) {
-    const id = target?.id ?? muting?.id;
-    setTarget(null);
-    setMuting(null);
-    if (id != null) settings.mutate({ id, patch });
-  }
-
-  if (!isLoading && data && data.length === 0) {
-    return (
-      <Screen>
-        <EmptyState title={t('list.empty_title')} body={t('list.empty_body')} />
-      </Screen>
-    );
-  }
+  const [q, setQ] = useState('');
+  const { data, isLoading } = useChannels(q);
+  const join = useJoinChannel();
 
   return (
     <Screen>
+      <View className="px-4 py-3">
+        <Field
+          placeholder={t('channels.search_placeholder')}
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={q}
+          onChangeText={setQ}
+        />
+      </View>
+
       <FlatList
-        data={shown}
+        data={data ?? []}
         keyExtractor={(c) => String(c.id)}
-        renderItem={({ item }) => <Row card={item} me={me} onLongPress={() => setTarget(item)} />}
-        ItemSeparatorComponent={Divider}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
-        ListEmptyComponent={
-          isLoading ? (
-            <View className="p-6">
-              <Muted>{t('list.loading')}</Muted>
+        renderItem={({ item }) => (
+          <View className="flex-row items-center gap-3 px-4 py-3">
+            <Avatar name={item.title} uri={item.avatar} />
+            <View className="flex-1">
+              <View className="flex-row items-center gap-1.5">
+                <Body className="font-semibold" numberOfLines={1}>
+                  {item.title}
+                </Body>
+                {/* 공지 채널은 들어가기 전에 알린다 — 못 쓰는 곳인 줄 모르고 들어가면 안 된다. */}
+                {item.read_only ? <Ionicons name="megaphone-outline" size={13} color="#9ca3af" /> : null}
+              </View>
+              <Muted className="text-xs">
+                {t('channels.members', { n: item.participant_count })}
+                {item.read_only ? ` · ${t('channels.read_only')}` : ''}
+              </Muted>
             </View>
-          ) : null
+            {/* 이미 참여 중이면 "열기" — 같은 버튼이 다른 일을 하지 않게 문구를 가른다. */}
+            <Button
+              label={item.joined ? t('channels.open') : t('channels.join')}
+              variant={item.joined ? 'ghost' : 'primary'}
+              disabled={join.isPending}
+              className="px-3 py-2"
+              onPress={() => {
+                if (item.joined) {
+                  router.push(`/chat/${item.id}`);
+                  return;
+                }
+                join.mutate(item.id, { onSuccess: () => router.push(`/chat/${item.id}`) });
+              }}
+            />
+          </View>
+        )}
+        ItemSeparatorComponent={Divider}
+        ListEmptyComponent={
+          <View className="p-6">
+            <Muted>{isLoading ? t('list.loading') : t('channels.empty')}</Muted>
+          </View>
         }
       />
-
-      {/* 대화 롱프레스 → 고정 · 알림 · 숨기기 (2-6) */}
-      <Sheet visible={!!target} onClose={() => setTarget(null)} title={t('convo.actions')}>
-        <SheetItem
-          label={target?.my_settings.pinned_at ? t('convo.unpin') : t('convo.pin')}
-          onPress={() =>
-            patchTarget({ pinned_at: target?.my_settings.pinned_at ? null : new Date().toISOString() })
-          }
-        />
-        {target && isMuted(target.my_settings, new Date()) ? (
-          <SheetItem label={t('convo.unmute')} onPress={() => patchTarget({ muted_until: null })} />
-        ) : (
-          <SheetItem
-            label={t('convo.mute')}
-            onPress={() => {
-              setMuting(target);
-              setTarget(null);
-            }}
-          />
-        )}
-        <SheetItem
-          label={t('convo.hide')}
-          onPress={() => patchTarget({ hidden_at: new Date().toISOString() })}
-        />
-        {/* 숨김이 나가기가 아니라는 사실을 **누르기 전에** 알린다. */}
-        <Muted className="px-4 pb-1 text-xs">{t('convo.hide_hint')}</Muted>
-        <SheetItem label={t('common.cancel')} onPress={() => setTarget(null)} />
-      </Sheet>
-
-      {/* 알림 끄기는 **기간을 고른다** — 끄고 켜는 두 상태로는 "잠깐만 조용히"가 표현되지 않는다. */}
-      <Sheet visible={!!muting} onClose={() => setMuting(null)} title={t('convo.mute_for')}>
-        {MUTE_DURATIONS.map((hours) => (
-          <SheetItem
-            key={String(hours)}
-            label={t(MUTE_LABELS[String(hours)])}
-            onPress={() =>
-              patchTarget({
-                muted_until:
-                  hours === null
-                    ? new Date(Date.now() + 100 * 365 * 86_400_000).toISOString()
-                    : new Date(Date.now() + hours * 3_600_000).toISOString(),
-              })
-            }
-          />
-        ))}
-        <SheetItem label={t('common.cancel')} onPress={() => setMuting(null)} />
-      </Sheet>
     </Screen>
   );
 }

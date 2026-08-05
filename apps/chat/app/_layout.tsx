@@ -91,10 +91,6 @@ function RootNavigator() {
         name="chat/search"
         options={{ title: t('room.search'), headerBackTitle: t('nav.back_to_list') }}
       />
-      <Stack.Screen
-        name="chat/channels"
-        options={{ title: t('channels.title'), headerBackTitle: t('nav.new') }}
-      />
       {/* 딥링크 ondolchat://invite/{code} 의 도착지 — 앱 밖에서 바로 들어온다. */}
       <Stack.Screen
         name="invite/[code]"

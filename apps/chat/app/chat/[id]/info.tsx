@@ -72,7 +72,9 @@ export default function ConversationInfoScreen() {
   async function doLeave() {
     setLeaving(false);
     await remove.mutateAsync(me);
-    router.replace('/(tabs)');
+    // '/(tabs)' 는 이제 방 찾기(§13, D-219)로 간다 — 방을 나간 직후엔 남은 내 대화 목록으로
+    // 돌아가는 게 맞으므로 그 탭을 직접 지정한다.
+    router.replace('/chats');
   }
 
   /**
