@@ -108,6 +108,18 @@ pub enum ChatError {
     NotJoinable,
     /// 공개 채널 생성에 필요한 회원 레벨에 못 미친다 (§16-2, ROADMAP D-201 잔여).
     ChannelLevelTooLow,
+    /// 방 정원을 2 미만으로 요청했다 (§16-3-A) — 혼자만 들어가는 "방"은 모순이다.
+    CapacityTooLow,
+    /// 방 정원을 상한의 상한(`MAX_PARTICIPANTS`)보다 크게 요청했다.
+    CapacityTooHigh,
+    /// 비밀번호가 걸린 방인데 입장 시 비밀번호를 안 보냈다.
+    PasswordRequired,
+    /// 보낸 비밀번호가 틀렸다.
+    WrongPassword,
+    /// 방 비밀번호가 너무 짧다.
+    PasswordTooShort,
+    /// 방 비밀번호가 너무 길다.
+    PasswordTooLong,
 }
 
 /// 메시지 본문 — 트림 후 비어있지 않고 상한 이하.
@@ -196,6 +208,28 @@ pub fn normalize_slug(raw: &str) -> Result<String, ChatError> {
     if ok { Ok(s) } else { Err(ChatError::InvalidSlug) }
 }
 
+/// 방 비밀번호 길이 한계 (§16-3-A). 계정 비밀번호가 아니라 **방 입장 확인**이라 짧아도
+/// 된다 — 4자는 무차별 대입에 약하지만, 여기서 지키는 것은 "우연히 들어오는 것"이지
+/// "작정하고 뚫는 것"이 아니다(작정한 시도는 레이트리밋이 막는다, 인프라 계층).
+pub const ROOM_PASSWORD_MIN_LEN: usize = 4;
+pub const ROOM_PASSWORD_MAX_LEN: usize = 64;
+
+/// 방 비밀번호 형식 검증 (순수) — 해시는 하지 않는다(그건 async 라 인프라 몫이다, `pwhash`).
+///
+/// 빈 문자열/제거는 "비밀번호 없음"(자유 입장)과 다른 뜻이라 호출부가 `Option` 바깥 껍질로
+/// 구분한다 — 이 함수는 **비밀번호를 걸겠다고 이미 결정된** 경우에만 불린다.
+pub fn normalize_room_password(raw: &str) -> Result<String, ChatError> {
+    let trimmed = raw.trim();
+    let len = trimmed.chars().count();
+    if len < ROOM_PASSWORD_MIN_LEN {
+        return Err(ChatError::PasswordTooShort);
+    }
+    if len > ROOM_PASSWORD_MAX_LEN {
+        return Err(ChatError::PasswordTooLong);
+    }
+    Ok(trimmed.to_string())
+}
+
 /// 공개 범위와 주소는 **짝이다** (순수).
 ///
 /// 공개인데 주소가 없으면 디렉터리에서 눌러도 갈 곳이 없고, 비공개인데 주소가 있으면
@@ -243,10 +277,16 @@ pub fn direct_key(a: i64, b: i64) -> String {
 ///
 /// 반환값은 **대화에 들어갈 전체 인원**(나 포함)이다. 클라이언트가 나를 빼고 보내든
 /// 넣어서 보내든 같은 결과가 되도록 여기서 흡수한다.
+///
+/// `custom_cap` 은 방장이 정한 정원(§16-3-A) — direct·group 생성 경로는 항상 `None` 을
+/// 넘긴다(그 둘은 정원을 정하지 않는다). channel 은 애초에 혼자 시작해 여기서는 사실상
+/// 항상 통과하지만, 시그니처를 하나로 두어 `can_admit_participant` 를 부르는 곳이 갈리지
+/// 않게 한다.
 pub fn normalize_participants(
     kind: Kind,
     creator: i64,
     requested: &[i64],
+    custom_cap: Option<i64>,
 ) -> Result<Vec<i64>, ChatError> {
     let mut peers: Vec<i64> = requested
         .iter()
@@ -280,7 +320,7 @@ pub fn normalize_participants(
         // 요구하면 아무도 모르는 채널을 열 수 없고, 그건 공개 채널의 목적과 반대다.
         Kind::Channel => {}
     }
-    if !can_admit_participant(kind, 0, peers.len()) {
+    if !can_admit_participant(0, peers.len(), custom_cap) {
         return Err(ChatError::TooManyParticipants);
     }
     let mut all = Vec::with_capacity(peers.len() + 1);
@@ -290,25 +330,48 @@ pub fn normalize_participants(
     Ok(all)
 }
 
-/// 참여자를 더 받을 수 있는가 (순수) — 앱 `rules.ts::canAdmitParticipant` 의 짝.
+/// 방의 유효 정원(§16-3-A) — `custom_cap`(방장이 정한 값)과 `MAX_PARTICIPANTS`(상한의
+/// 상한) 중 더 작은 쪽. `custom_cap` 이 없거나 0 이하면 전역 기본을 그대로 쓴다.
 ///
-/// **공개 채널에는 상한을 적용하지 않는다** (§11-5). 상한의 이유는 팬아웃 증폭이었는데
-/// (D-156), 채널은 애초에 그 규모를 전제로 만드는 것이라 100명에서 막으면 기능이 아니게 된다.
-/// 대신 참여 레이트리밋과 `read_only` 로 쏟아지는 쪽을 막는다.
-pub fn can_admit_participant(kind: Kind, current: usize, adding: usize) -> bool {
-    match kind {
-        Kind::Channel => true,
-        // 나 자신을 포함한 전체 인원으로 센다.
-        Kind::Direct | Kind::Group => current + adding < MAX_PARTICIPANTS,
+/// 커스텀 값이 상한의 상한을 넘어 저장되는 일은 `normalize_capacity` 가 생성·수정
+/// 시점에 막지만, 혹시 모를 결손 데이터에도 안전하도록 여기서 한 번 더 자른다.
+pub fn effective_capacity(custom_cap: Option<i64>) -> usize {
+    match custom_cap {
+        Some(c) if c > 0 => (c as usize).min(MAX_PARTICIPANTS),
+        _ => MAX_PARTICIPANTS,
     }
 }
 
+/// 방장이 요청한 정원을 검증한다(§16-3-A). `None`(무제한 → 전역 기본)은 항상 허용하지만,
+/// **명시적으로 값을 보냈다면** 상식적인 범위여야 한다 — 1명짜리 "방"은 모순이고(자기
+/// 자신만 들어가는 방을 만들 이유가 없다), 상한의 상한을 넘는 값은 `effective_capacity`가
+/// 어차피 잘라내므로 그 사실을 조용히 숨기지 않고 여기서 먼저 알려준다.
+pub fn normalize_capacity(requested: Option<i64>) -> Result<Option<i64>, ChatError> {
+    match requested {
+        None => Ok(None),
+        Some(c) if c < 2 => Err(ChatError::CapacityTooLow),
+        Some(c) if c > MAX_PARTICIPANTS as i64 => Err(ChatError::CapacityTooHigh),
+        Some(c) => Ok(Some(c)),
+    }
+}
+
+/// 참여자를 더 받을 수 있는가 (순수) — 앱 `rules.ts::canAdmitParticipant` 의 짝.
+///
+/// 예전엔 공개 채널에 상한을 아예 안 걸었다(§11-5 최초 결정, D-156의 팬아웃 우려 때문에
+/// direct·group 만 막았다). 이제 방장이 채널 정원을 직접 정할 수 있게 되면서(D-219,
+/// §16-3-A) 채널도 이 규칙을 함께 탄다 — `custom_cap` 을 안 정하면 지금까지와 동일하게
+/// `MAX_PARTICIPANTS`(100)가 상한이라 기존 채널의 동작은 바뀌지 않는다.
+pub fn can_admit_participant(current: usize, adding: usize, custom_cap: Option<i64>) -> bool {
+    current + adding < effective_capacity(custom_cap)
+}
+
 /// 초대 대상 정규화 — 이미 있는 사람과 중복을 걸러 **실제로 늘어나는 인원**만 남긴다.
-/// 상한은 "기존 + 새로 들어올 사람" 합계로 판정한다.
+/// 상한은 "기존 + 새로 들어올 사람" 합계로 판정한다. `custom_cap` 은 이 대화에 **이미
+/// 저장돼 있는** 정원(호출부가 조회해 넘긴다) — 여기서 새로 검증하지 않는다.
 pub fn normalize_invites(
-    kind: Kind,
     current: &[i64],
     requested: &[i64],
+    custom_cap: Option<i64>,
 ) -> Result<Vec<i64>, ChatError> {
     let mut add: Vec<i64> = requested
         .iter()
@@ -318,7 +381,7 @@ pub fn normalize_invites(
     add.sort_unstable();
     add.dedup();
     // `current` 는 나를 포함한 기존 전원이라 여기서는 +1 을 빼고 센다.
-    if !can_admit_participant(kind, current.len().saturating_sub(1), add.len()) {
+    if !can_admit_participant(current.len().saturating_sub(1), add.len(), custom_cap) {
         return Err(ChatError::TooManyParticipants);
     }
     Ok(add)
@@ -1499,51 +1562,112 @@ mod tests {
 
     #[test]
     fn direct_needs_exactly_one_peer() {
-        assert_eq!(normalize_participants(Kind::Direct, 1, &[2]).unwrap(), vec![1, 2]);
+        assert_eq!(normalize_participants(Kind::Direct, 1, &[2], None).unwrap(), vec![1, 2]);
         // 나를 함께 보내도 결과는 같다
-        assert_eq!(normalize_participants(Kind::Direct, 1, &[1, 2]).unwrap(), vec![1, 2]);
+        assert_eq!(normalize_participants(Kind::Direct, 1, &[1, 2], None).unwrap(), vec![1, 2]);
         // 중복도 흡수한다
-        assert_eq!(normalize_participants(Kind::Direct, 1, &[2, 2]).unwrap(), vec![1, 2]);
+        assert_eq!(normalize_participants(Kind::Direct, 1, &[2, 2], None).unwrap(), vec![1, 2]);
         assert_eq!(
-            normalize_participants(Kind::Direct, 1, &[2, 3]).unwrap_err(),
+            normalize_participants(Kind::Direct, 1, &[2, 3], None).unwrap_err(),
             ChatError::DirectNeedsOnePeer
         );
         assert_eq!(
-            normalize_participants(Kind::Direct, 1, &[1]).unwrap_err(),
+            normalize_participants(Kind::Direct, 1, &[1], None).unwrap_err(),
             ChatError::SelfConversation
         );
     }
 
     #[test]
     fn group_needs_at_least_one_peer_and_respects_cap() {
-        assert_eq!(normalize_participants(Kind::Group, 1, &[3, 2]).unwrap(), vec![1, 2, 3]);
+        assert_eq!(normalize_participants(Kind::Group, 1, &[3, 2], None).unwrap(), vec![1, 2, 3]);
         assert_eq!(
-            normalize_participants(Kind::Group, 1, &[1]).unwrap_err(),
+            normalize_participants(Kind::Group, 1, &[1], None).unwrap_err(),
             ChatError::GroupNeedsPeer
         );
         let many: Vec<i64> = (2..=(MAX_PARTICIPANTS as i64 + 1)).collect();
         assert_eq!(
-            normalize_participants(Kind::Group, 1, &many).unwrap_err(),
+            normalize_participants(Kind::Group, 1, &many, None).unwrap_err(),
             ChatError::TooManyParticipants
         );
     }
 
     #[test]
     fn invites_drop_existing_members_and_duplicates() {
-        assert_eq!(normalize_invites(Kind::Group, &[1, 2], &[2, 3, 3, 4]).unwrap(), vec![3, 4]);
+        assert_eq!(normalize_invites(&[1, 2], &[2, 3, 3, 4], None).unwrap(), vec![3, 4]);
         // 전원이 이미 참여자면 실제로 늘어나는 인원은 없다(오류가 아니라 빈 목록).
-        assert_eq!(normalize_invites(Kind::Group, &[1, 2], &[1, 2]).unwrap(), Vec::<i64>::new());
+        assert_eq!(normalize_invites(&[1, 2], &[1, 2], None).unwrap(), Vec::<i64>::new());
     }
 
     #[test]
     fn invite_cap_counts_existing_participants() {
         let current: Vec<i64> = (1..=(MAX_PARTICIPANTS as i64)).collect();
         assert_eq!(
-            normalize_invites(Kind::Group, &current, &[9999]).unwrap_err(),
+            normalize_invites(&current, &[9999], None).unwrap_err(),
             ChatError::TooManyParticipants
         );
-        // 채널에는 상한이 없다 — 같은 인원이어도 통과한다 (§11-5).
-        assert_eq!(normalize_invites(Kind::Channel, &current, &[9999]).unwrap(), vec![9999]);
+        // 커스텀 정원이 있어도 `MAX_PARTICIPANTS`(상한의 상한)를 넘어서지는 못한다 —
+        // 이미 100명이면 정원을 아무리 크게 불러도(101) `effective_capacity`가 100으로 자른다.
+        assert_eq!(
+            normalize_invites(&current, &[9999], Some(MAX_PARTICIPANTS as i64 + 1)).unwrap_err(),
+            ChatError::TooManyParticipants
+        );
+    }
+
+    /// 커스텀 정원은 전역 기본보다 **더 좁게** 잡을 때 실제로 뜻이 있다(§16-3-A) — 방장이
+    /// "20명짜리 방"을 만들면 20명째부터는 전역 기본(100)보다 훨씬 먼저 막힌다.
+    #[test]
+    fn a_custom_cap_smaller_than_the_default_kicks_in_earlier() {
+        let current: Vec<i64> = (1..=19).collect();
+        assert_eq!(normalize_invites(&current, &[9999], Some(20)).unwrap(), vec![9999]);
+        let current: Vec<i64> = (1..=20).collect();
+        assert_eq!(
+            normalize_invites(&current, &[9999], Some(20)).unwrap_err(),
+            ChatError::TooManyParticipants
+        );
+        // 같은 인원이어도 커스텀 정원이 없으면(전역 기본 100) 아직 여유가 있다.
+        assert_eq!(normalize_invites(&current, &[9999], None).unwrap(), vec![9999]);
+    }
+
+    #[test]
+    fn a_channel_with_no_custom_cap_still_maxes_at_the_global_ceiling() {
+        // 예전엔 "채널은 상한이 없다"였다 — 방장이 정원을 정할 수 있게 되면서(D-219) 안 정한
+        // 채널도 이제 전역 기본(100명)을 탄다. 기존 채널(커스텀 정원 없음)의 동작은 그대로다.
+        let current: Vec<i64> = (1..=(MAX_PARTICIPANTS as i64)).collect();
+        assert_eq!(
+            normalize_invites(&current, &[9999], None).unwrap_err(),
+            ChatError::TooManyParticipants
+        );
+    }
+
+    #[test]
+    fn effective_capacity_is_the_smaller_of_custom_and_the_global_ceiling() {
+        assert_eq!(effective_capacity(None), MAX_PARTICIPANTS);
+        assert_eq!(effective_capacity(Some(20)), 20);
+        // 상한의 상한을 넘겨 저장된 결손 데이터가 있어도 여기서 한 번 더 자른다.
+        assert_eq!(effective_capacity(Some(MAX_PARTICIPANTS as i64 + 50)), MAX_PARTICIPANTS);
+        // 0 이하는 "정원 없음"과 같게 다룬다.
+        assert_eq!(effective_capacity(Some(0)), MAX_PARTICIPANTS);
+        assert_eq!(effective_capacity(Some(-5)), MAX_PARTICIPANTS);
+    }
+
+    #[test]
+    fn normalize_capacity_rejects_absurd_requests() {
+        assert_eq!(normalize_capacity(None).unwrap(), None);
+        assert_eq!(normalize_capacity(Some(20)).unwrap(), Some(20));
+        assert_eq!(normalize_capacity(Some(2)).unwrap(), Some(2));
+        assert_eq!(normalize_capacity(Some(1)).unwrap_err(), ChatError::CapacityTooLow);
+        assert_eq!(
+            normalize_capacity(Some(MAX_PARTICIPANTS as i64 + 1)).unwrap_err(),
+            ChatError::CapacityTooHigh
+        );
+    }
+
+    #[test]
+    fn room_password_has_sane_length_bounds() {
+        assert_eq!(normalize_room_password("  1234  ").unwrap(), "1234");
+        assert_eq!(normalize_room_password("abc").unwrap_err(), ChatError::PasswordTooShort);
+        let too_long = "a".repeat(ROOM_PASSWORD_MAX_LEN + 1);
+        assert_eq!(normalize_room_password(&too_long).unwrap_err(), ChatError::PasswordTooLong);
     }
 
     #[test]
@@ -1832,21 +1956,22 @@ mod tests {
         assert_eq!(clamp_invite_ttl(Some(36_500)), INVITE_MAX_TTL_DAYS);
     }
 
-    /// 상한의 이유는 팬아웃 증폭이었는데(D-156), 채널은 그 규모를 전제로 만드는 것이라
-    /// 100명에서 막으면 기능이 아니게 된다.
+    /// 방장이 정원을 크게 잡으면(§16-3-A) 전역 기본을 넘는 인원도 받을 수 있다 — 단
+    /// `MAX_PARTICIPANTS`(상한의 상한)를 넘지는 못한다.
     #[test]
-    fn only_channels_have_no_participant_ceiling() {
-        assert!(can_admit_participant(Kind::Channel, MAX_PARTICIPANTS * 10, 5));
-        assert!(can_admit_participant(Kind::Group, MAX_PARTICIPANTS - 2, 1));
-        assert!(!can_admit_participant(Kind::Group, MAX_PARTICIPANTS - 1, 1));
+    fn a_custom_cap_allows_more_than_the_default_but_not_past_the_ceiling() {
+        assert!(can_admit_participant(MAX_PARTICIPANTS - 2, 1, Some(MAX_PARTICIPANTS as i64)));
+        assert!(!can_admit_participant(MAX_PARTICIPANTS - 1, 1, Some(MAX_PARTICIPANTS as i64)));
+        assert!(can_admit_participant(MAX_PARTICIPANTS - 2, 1, None));
+        assert!(!can_admit_participant(MAX_PARTICIPANTS - 1, 1, None));
     }
 
     /// 채널은 혼자 시작한다 — 그룹처럼 상대를 요구하면 아무도 모르는 채널을 열 수 없다.
     #[test]
     fn a_channel_can_start_with_nobody_else() {
-        assert_eq!(normalize_participants(Kind::Channel, 7, &[]).unwrap(), vec![7]);
+        assert_eq!(normalize_participants(Kind::Channel, 7, &[], None).unwrap(), vec![7]);
         assert_eq!(
-            normalize_participants(Kind::Group, 7, &[]).unwrap_err(),
+            normalize_participants(Kind::Group, 7, &[], None).unwrap_err(),
             ChatError::GroupNeedsPeer
         );
     }

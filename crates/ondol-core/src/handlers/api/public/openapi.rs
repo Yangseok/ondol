@@ -318,14 +318,19 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 },
                 "post": {
                     "tags": ["Write/order"], "summary": "Create conversation",
-                    "description": "kind='direct' reuses the existing conversation between the same two members and answers 200 with created=false; a new one answers 201.",
+                    "description": "kind='direct' reuses the existing conversation between the same two members and answers 200 with created=false; a new one answers 201. kind='channel' starts with only the creator (others self-join later) and needs `visibility`/`slug` if it should be public. `max_members`/`password` are channel-only (§16-3-A) and silently ignored for direct/group — omit both for the old unlimited/open behaviour.",
                     "security": [{ "oauth2": ["message:write"] }],
                     "requestBody": body(
                         json!(["kind","participant_ids"]),
                         json!({
-                            "kind": {"type":"string","enum":["direct","group"]},
-                            "title": {"type":"string","description":"Group name (ignored for direct)"},
-                            "participant_ids": {"type":"array","items":{"type":"integer"},"description":"Other members; the caller is added automatically"}
+                            "kind": {"type":"string","enum":["direct","group","channel"]},
+                            "title": {"type":"string","description":"Group/channel name (ignored for direct)"},
+                            "participant_ids": {"type":"array","items":{"type":"integer"},"description":"Other members; the caller is added automatically (ignored for channel — it always starts solo)"},
+                            "visibility": {"type":"string","enum":["private","public"],"description":"Channel only; default private"},
+                            "slug": {"type":"string","description":"Channel address, required when visibility=public"},
+                            "read_only": {"type":"boolean","description":"Channel only — announcement-style, only the owner can post"},
+                            "max_members": {"type":"integer","description":"Channel only. 2-100; omit for the global default (100)"},
+                            "password": {"type":"string","description":"Channel only. 4-64 chars; omit for open (no password) join"}
                         })
                     ),
                     "responses": chat_create_responses
@@ -338,13 +343,15 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                     "parameters": [ p("id","path","integer",true,"Conversation ID") ], "responses": r_get
                 },
                 "patch": {
-                    "tags": ["Write/order"], "summary": "Rename the conversation or change its avatar",
-                    "description": "Only the fields you send are changed. Group/channel owners only — a 1:1 conversation has no title or avatar of its own (the peer's name/photo is drawn instead), so either field answers `direct_fixed_participants`. The title goes through the **same normalisation as creation**, otherwise a title rejected when creating would be accepted when renaming. `avatar` is a path obtained from the attachment upload endpoint (§2-1) — this endpoint does not accept file bytes directly.",
+                    "tags": ["Write/order"], "summary": "Rename the conversation, change its avatar, or (channel) its capacity/password",
+                    "description": "Only the fields you send are changed. Group/channel owners only — a 1:1 conversation has no title or avatar of its own (the peer's name/photo is drawn instead), so either field answers `direct_fixed_participants`. The title goes through the **same normalisation as creation**, otherwise a title rejected when creating would be accepted when renaming. `avatar` is a path obtained from the attachment upload endpoint (§2-1) — this endpoint does not accept file bytes directly. `max_members`/`password` are channel-only (§16-3-A); send `null` to clear either (unlimited capacity / open join) — `null` and \"not sent\" are distinguishable, same as `/settings` below.",
                     "security": [{ "oauth2": ["message:write"] }],
                     "parameters": [ p("id","path","integer",true,"Conversation ID") ],
                     "requestBody": body(json!([]), json!({
                         "title": {"type":"string","description":"1-100 characters"},
-                        "avatar": {"type":"string","description":"Path from a prior attachment upload"}
+                        "avatar": {"type":"string","description":"Path from a prior attachment upload"},
+                        "max_members": {"type":"integer","description":"Channel only. 2-100, or null to remove the custom cap"},
+                        "password": {"type":"string","description":"Channel only. 4-64 chars, or null to remove the password"}
                     })),
                     "responses": r_get
                 }
@@ -649,16 +656,19 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
             }},
             "/chat/channels": { "get": {
                 "tags": ["Read"], "summary": "Public channel directory",
-                "description": "Public channels only — a private conversation never appears here. Matches on both name and address, because a user recalls whichever of the two stuck. `joined` lets the screen show 'open' instead of 'join'.",
+                "description": "Public channels only — a private conversation never appears here. Matches on both name and address, because a user recalls whichever of the two stuck. `joined` lets the screen show 'open' instead of 'join'. `max_members` (null = global default) and `locked` (password set) let the list show capacity and a lock icon before joining (§16-3-A) — the password itself is never sent.",
                 "security": [{ "oauth2": ["message:read"] }],
                 "parameters": [ p("q","query","string",false,"Search name or address"), p("page","query","integer",false,"Page"), p("per_page","query","integer",false,"Page size") ],
                 "responses": r_get
             }},
             "/chat/conversations/{id}/join": { "post": {
                 "tags": ["Write/order"], "summary": "Join a public channel",
-                "description": "Requires **both** a channel and public visibility; checking visibility alone would let anyone walk into a group that was made public by accident. Anything else answers 404 `not_joinable`. Unlike the link path a block is stated plainly here (403), because the channel's existence is already public and there is nothing left to conceal. Idempotent — a second call answers 200 with `joined: false` and no 'joined' event is published, so nobody sees the arrival twice.",
+                "description": "Requires **both** a channel and public visibility; checking visibility alone would let anyone walk into a group that was made public by accident. Anything else answers 404 `not_joinable`. Unlike the link path a block is stated plainly here (403), because the channel's existence is already public and there is nothing left to conceal. Idempotent — a second call answers 200 with `joined: false` and no 'joined' event is published, so nobody sees the arrival twice. A locked room (§16-3-A) answers 400 `password_required` with no body, or 403 `wrong_password`; a full room answers 400 `too_many_participants`.",
                 "security": [{ "oauth2": ["message:write"] }],
                 "parameters": [ p("id","path","integer",true,"Conversation id") ],
+                "requestBody": body(json!([]), json!({
+                    "password": {"type":"string","description":"Required only if the channel is locked (§16-3-A)"}
+                })),
                 "responses": r_get
             }},
             "/users/search": { "get": {

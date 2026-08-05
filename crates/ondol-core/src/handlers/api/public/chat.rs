@@ -102,6 +102,34 @@ pub(super) fn chat_err(e: ChatError) -> Response {
             "channel_level_too_low",
             "Your member level is too low to create a public channel.",
         ),
+        CapacityTooLow => (
+            StatusCode::BAD_REQUEST,
+            "capacity_too_low",
+            "A room needs room for at least 2 people.",
+        ),
+        CapacityTooHigh => (
+            StatusCode::BAD_REQUEST,
+            "capacity_too_high",
+            "Requested capacity exceeds the maximum.",
+        ),
+        // 방장이 아직 안 물어봤다는 뜻이라 400 이 아니라 "다시 물어보라"는 신호에 가깝다 —
+        // 그래도 사용자가 낸 잘못된 요청은 아니므로 401/403 보다는 400 이 맞다.
+        PasswordRequired => (
+            StatusCode::BAD_REQUEST,
+            "password_required",
+            "This room requires a password.",
+        ),
+        WrongPassword => (StatusCode::FORBIDDEN, "wrong_password", "Incorrect room password."),
+        PasswordTooShort => (
+            StatusCode::BAD_REQUEST,
+            "password_too_short",
+            "Room password is too short.",
+        ),
+        PasswordTooLong => (
+            StatusCode::BAD_REQUEST,
+            "password_too_long",
+            "Room password is too long.",
+        ),
     };
     err_json(status, code, msg)
 }
@@ -118,6 +146,9 @@ fn conversation_json(c: &Conversation) -> serde_json::Value {
         "slug": c.slug,
         "read_only": c.read_only,
         "history_visibility": c.history_visibility,
+        // 정원 없으면 null(=전역 기본, `MAX_PARTICIPANTS`) — 해시는 절대 안 나간다, `locked`만.
+        "max_members": c.max_members,
+        "locked": c.locked,
     })
 }
 
@@ -235,6 +266,12 @@ pub struct CreateConversationBody {
     /// 공지형 — 방장만 쓴다.
     #[serde(default)]
     pub read_only: bool,
+    /// 방 정원(§16-3-A) — 채널이 아니면 무시된다. 미지정=전역 기본.
+    #[serde(default)]
+    pub max_members: Option<i64>,
+    /// 방 비밀번호(§16-3-A) — 채널이 아니면 무시된다. 미지정=자유 입장.
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// POST /api/v1/chat/conversations — 대화 생성. direct 는 기존 대화를 재사용한다.
@@ -256,6 +293,8 @@ pub async fn create_conversation(
         visibility: crate::domain::chat::Visibility::parse(&body.visibility),
         slug: body.slug.clone(),
         read_only: body.read_only,
+        max_members: body.max_members,
+        password: body.password.clone(),
     };
     let svc = state.chats();
     let out = svc
@@ -429,6 +468,13 @@ pub async fn send_message(
 pub struct UpdateConversationBody {
     pub title: Option<String>,
     pub avatar: Option<String>,
+    /// `Option<Option<_>>`(§16-3-A, `SettingsBody`와 같은 규약) — 바깥 `None`은 "안 보냄",
+    /// 안쪽 `None`은 "정원 해제(전역 기본으로)". 채널이 아니면 무시된다.
+    #[serde(default, deserialize_with = "double_option")]
+    pub max_members: Option<Option<i64>>,
+    /// 안쪽 `None` = "비밀번호 제거(자유 입장으로)". 채널이 아니면 무시된다.
+    #[serde(default, deserialize_with = "double_option")]
+    pub password: Option<Option<String>>,
 }
 
 /// PATCH /api/v1/chat/conversations/{id} — 제목·아바타 변경 (2-3).
@@ -450,7 +496,14 @@ pub async fn rename_conversation(
     };
     state
         .chats()
-        .update(me, id, body.title.as_deref(), body.avatar.as_deref())
+        .update(
+            me,
+            id,
+            body.title.as_deref(),
+            body.avatar.as_deref(),
+            body.max_members,
+            body.password.as_ref().map(|inner| inner.as_deref()),
+        )
         .await
         .map_err(infra_500)?
         .map_err(chat_err)?;
@@ -498,9 +551,11 @@ pub struct SettingsBody {
 }
 
 /// `null` 과 "없음"을 구분해 받는다 — serde 기본값은 둘을 같게 만든다.
-fn double_option<'de, D>(d: D) -> std::result::Result<Option<Option<String>>, D::Error>
+/// `SettingsBody`(String)와 `UpdateConversationBody`(정원은 i64)가 함께 쓴다.
+fn double_option<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
 {
     serde::Deserialize::deserialize(d).map(Some)
 }

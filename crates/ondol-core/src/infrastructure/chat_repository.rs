@@ -49,6 +49,9 @@ struct ConversationRow {
     read_only: bool,
     visibility: String,
     slug: Option<String>,
+    // 컬럼은 INT(i32) — 도메인 층은 i64(다른 상한 값들과 맞춤)라 여기서 폭을 넓힌다.
+    max_members: Option<i32>,
+    password_hash: Option<String>,
 }
 
 impl From<ConversationRow> for Conversation {
@@ -65,6 +68,9 @@ impl From<ConversationRow> for Conversation {
             read_only: r.read_only,
             visibility: r.visibility,
             slug: r.slug,
+            max_members: r.max_members.map(i64::from),
+            // 해시 자체는 응용/응답까지 들고 가지 않는다 — 잠겼는지 여부만.
+            locked: r.password_hash.is_some(),
         }
     }
 }
@@ -209,7 +215,7 @@ impl ChatRepository for SqlxChatRepository {
         let row: Option<ConversationRow> = sqlx::query_as(
             "SELECT id, kind, title, avatar, created_by, created_at,
                     COALESCE(last_message_at, created_at) AS updated_at, history_visibility,
-                    read_only, visibility, slug
+                    read_only, visibility, slug, max_members, password_hash
              FROM chat_conversations WHERE id = $1",
         )
         .bind(conversation_id)
@@ -232,7 +238,7 @@ impl ChatRepository for SqlxChatRepository {
             // 새 메시지가 오면 조건이 저절로 풀려 목록에 돌아온다(값을 비우지 않는 이유).
             "SELECT c.id, c.kind, c.title, c.avatar, c.created_by, c.created_at,
                     COALESCE(c.last_message_at, c.created_at) AS updated_at, c.history_visibility,
-                    c.read_only, c.visibility, c.slug
+                    c.read_only, c.visibility, c.slug, c.max_members, c.password_hash
              FROM chat_conversations c
              JOIN chat_participants p ON p.conversation_id = c.id AND p.user_id = $1
              WHERE p.hidden_at IS NULL
@@ -451,8 +457,9 @@ impl ChatRepository for SqlxChatRepository {
         // 눌러도 대화는 하나다. 충돌하면 만들지 않고 **있던 것을 돌려준다**.
         let inserted: Option<(i64,)> = sqlx::query_as(
             "INSERT INTO chat_conversations(kind, title, created_by, direct_key,
-                                            visibility, slug, read_only, history_visibility)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+                                            visibility, slug, read_only, history_visibility,
+                                            max_members, password_hash)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (direct_key) DO NOTHING
              RETURNING id",
         )
@@ -464,6 +471,8 @@ impl ChatRepository for SqlxChatRepository {
         .bind(options.slug.as_deref())
         .bind(options.read_only)
         .bind(options.history_visibility.as_str())
+        .bind(options.max_members.map(|v| v as i32))
+        .bind(options.password_hash.as_deref())
         .fetch_optional(&mut *tx)
         .await?;
 
@@ -646,6 +655,24 @@ impl ChatRepository for SqlxChatRepository {
         sqlx::query("UPDATE chat_conversations SET avatar = $2 WHERE id = $1")
             .bind(conversation_id)
             .bind(avatar)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn set_capacity(&self, conversation_id: i64, max_members: Option<i64>) -> Result<()> {
+        sqlx::query("UPDATE chat_conversations SET max_members = $2 WHERE id = $1")
+            .bind(conversation_id)
+            .bind(max_members.map(|v| v as i32))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn set_password_hash(&self, conversation_id: i64, password_hash: Option<String>) -> Result<()> {
+        sqlx::query("UPDATE chat_conversations SET password_hash = $2 WHERE id = $1")
+            .bind(conversation_id)
+            .bind(password_hash)
             .execute(&self.pool)
             .await?;
         Ok(())

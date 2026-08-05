@@ -6060,6 +6060,146 @@ D-219 결정의 첫 단계(서버 변경 0). [ROADMAP.md Phase 16-3 B1](ROADMAP.
   타이틀(방 찾기/대화/사람/설정)이 올바른 것을 스크린샷으로 확인. 콘솔 에러 0건.
   확인 후 서버 프로세스 종료 + 탭 정리.
 
+## D-221: Phase 16-3 A 구현 — 방의 정원 · 비밀번호 (2026-08-05)
+
+D-219 로비 모델의 두 번째 단계(서버). [ROADMAP.md Phase 16-3 A](ROADMAP.md#p163-a)를
+TDD로(D-035/D-036/D-103) 구현했다 — 도메인 규칙과 테스트를 먼저 쓰고 응용·인프라·핸들러
+순으로 얹었다.
+
+### 스키마 — 컬럼 둘, `chat_conversations` 전체에 (`0043_chat_room_capacity.sql`)
+
+`max_members INT`(NULL=무제한)·`password_hash TEXT`(NULL=자유 입장). 실제로 값을 갖는 건
+`kind='channel'` 뿐이지만(direct·group은 각자 고정 규칙), kind별 테이블을 새로 만들 이유가
+없어 대화 전체에 뒀다 — §13-3 스펙과 동일.
+
+### 도메인 — `effective_capacity` 하나로 세 종류를 통일했다
+
+예전엔 `can_admit_participant(kind, current, adding)`가 `Kind::Channel => true`(무제한)로
+분기했다. 이번에 **분기를 없앴다**:
+
+```rust
+pub fn effective_capacity(custom_cap: Option<i64>) -> usize {
+    match custom_cap {
+        Some(c) if c > 0 => (c as usize).min(MAX_PARTICIPANTS),
+        _ => MAX_PARTICIPANTS,
+    }
+}
+pub fn can_admit_participant(current: usize, adding: usize, custom_cap: Option<i64>) -> bool {
+    current + adding < effective_capacity(custom_cap)
+}
+```
+
+direct·group은 항상 `custom_cap=None`을 넘겨 예전과 동일하게 동작한다(회귀 없음, 테스트로
+고정). 채널은 `custom_cap`을 안 정하면 **이제 100명이 상한**이다 — 예전엔 무제한이었다.
+이 변경 자체가 D-219의 목적("방장이 정원을 정한다")이라 의도된 것이지만, **기존에 100명을
+넘긴 채널이 있었다면 이 배포 이후 초대·참여가 막힌다**는 뜻이라 여기 명시해 둔다(이 저장소는
+실사용자가 없어 해당 사례가 없다 — 파생 사이트가 실서버에 적용할 때 확인할 항목).
+
+`normalize_capacity(requested: Option<i64>) -> Result<Option<i64>, ChatError>`가 방장의
+요청값을 검증한다 — `None`은 항상 통과, `Some(1)`은 `CapacityTooLow`(혼자만 들어가는 "방"은
+모순), `Some(101)`은 `CapacityTooHigh`. **커스텀 정원은 절대 전역 기본(100)을 넘어설 수
+없다** — "상한의 상한"이 정확히 이 뜻이다(테스트 작성 중 `Some(101)`을 넘겨 "상한을 넘겼으니
+통과해야 한다"고 잘못 기대한 테스트를 하나 썼다가 즉시 실패로 잡아냈다 — 상한의 상한이라는
+개념을 글로만 알고 코드로는 반대로 짜기 쉬웠다는 뜻이라 여기 남겨 둔다).
+
+`normalize_room_password(raw: &str) -> Result<String, ChatError>`는 형식만 본다(4~64자) —
+해시는 안 한다(async라 인프라 몫, `pwhash::hash`/`pwhash::verify` 재사용 — 계정 비밀번호와
+같은 bcrypt 경로).
+
+### 응용 — 정원·비밀번호는 채널에서만 뜻이 있다, 그룹·1:1은 조용히 무시
+
+`read_only`가 이미 쓰던 규칙(`req.read_only && kind == Kind::Channel`)을 그대로 따랐다 —
+그룹 생성 요청에 `max_members`/`password`를 실수로 보내도 에러가 아니라 무시로 답한다.
+`ChatService::update()`는 `SettingsPatch`와 같은 `Option<Option<_>>` 규약을 하나 더
+받는다(`max_members`/`password`) — 바깥 `None`은 "안 보냄", 안쪽 `None`은 "해제"(무제한/
+자유 입장). 권한은 기존 `can_rename`(방장만, 1:1은 애초에 거부)을 그대로 재사용했다 —
+"이름 바꾸기"와 "정원 바꾸기"가 같은 권한 등급이라는 판단.
+
+`InviteService::join()`(디렉터리 참여)은 순서가 있다: **차단 → 비밀번호 → 정원**. 비밀번호를
+정원보다 먼저 본 이유는 사용자 관점에서다 — "정원이 찼습니다"보다 "여긴 잠겨 있습니다"가
+먼저 알아야 할 사실이다(비번을 몰라서 못 들어가는 사람에게 정원 얘기부터 하면 헷갈린다).
+
+### 동시 입장 경합 — 카운터 컬럼 대신 행 잠금
+
+`chat_invites.used_count`(D-152)는 "판정과 증가를 한 UPDATE로" 묶어 원자성을 얻는다. 참여자
+정원은 그 패턴을 그대로 못 쓴다 — 세는 대상(`chat_participants`)이 정원을 든 테이블
+(`chat_conversations`)과 다른 테이블이라 카운터 컬럼을 새로 만들어 참여·나가기마다 동기화해야
+하는데, 이는 `chat_participants`가 이미 갖고 있는 정보를 중복시켜 드리프트 버그의 씨앗이
+된다. 대신 **대화 행을 `FOR UPDATE`로 잠가 직렬화**했다:
+
+```sql
+BEGIN;
+SELECT id FROM chat_conversations WHERE id = $1 FOR UPDATE;  -- 동시 요청을 여기서 줄세운다
+SELECT count(*) FROM chat_participants WHERE conversation_id = $1;  -- 잠금 이후라 정확하다
+INSERT INTO chat_participants(...) VALUES(...) ON CONFLICT DO NOTHING;  -- 정원 안이면
+COMMIT;
+```
+
+`repo.join()`(디렉터리 참여)에 적용했다. `chat_invite_repository::consume_and_join`(초대
+링크 수락)에는 **적용하지 않았다** — 아래 스코프 결정 참고.
+
+### 스코프 결정 — 초대 링크 경로는 이번에 정원을 안 본다
+
+**대안(기각 아님, 유예)**: `consume_and_join`(초대 링크 수락)에도 같은 정원 검사를 넣는 안.
+당장 넣지 않은 이유:
+
+1. `max_members`는 이번에 **새로 생긴 컬럼**이라, 이 배포 전에는 모든 대화가 `NULL`(무제한
+   상당)이었다 — 오늘 이 순간까지는 이 갭이 아무 실효가 없다.
+2. 초대 링크는 원래 **그룹**(§11-5 표: "종류 | 그룹·채널")의 주 진입로다. 정원을 쓰는
+   채널의 주 진입로는 디렉터리(`/chat/channels` → 참여)지 링크가 아니다 — B2(방 만들기 폼)가
+   나오기 전엔 정원을 가진 채널 자체가 실질적으로 존재하지 않는다.
+3. `consume_and_join`은 이미 `tx` 안에서 다단계 문장을 쓰므로 기술적으로 어렵지 않다 —
+   **막혀서** 미룬 게 아니라 지금 리스크가 0인 일에 트랜잭션을 하나 더 복잡하게 만들 이유가
+   없어서 미뤘다. 채널에 정원을 걸고 초대 링크로도 공유하는 조합이 실제로 쓰이기 시작하면
+   (B2 이후) `join()`과 같은 `FOR UPDATE` 패턴을 `consume_and_join`에도 넣는다.
+
+### 핸들러 — 기존 몸통 없는 POST를 깨지 않았다
+
+`POST /chat/conversations/{id}/join`은 원래 몸통이 없었다(비밀방이 생기기 전엔 보낼 게
+없었다). `Json<JoinBody>`로 바로 바꿨더니 **통합 테스트 4개가 415로 깨졌다** —
+`Content-Type: application/json` 없이 부르던 기존 호출을 axum의 `Json` 추출기가 거부한다.
+`axum::body::Bytes`로 원시 바이트를 받아, 비어 있으면(기존 호출) `JoinBody::default()`로,
+있으면 JSON으로 파싱하는 방식으로 바꿔 하위 호환을 지켰다. **테스트가 실제로 이 회귀를
+잡아냈다** — 앱(`apps/chat`) 쪽 `inviteClient.ts::join()`은 아직 몸통 없이 부르고 있어(B2
+전까지는 비밀방 UI가 없다), 여기서 깨졌으면 배포 후에야 발견했을 사안이다.
+
+`PATCH /chat/conversations/{id}`의 `max_members`/`password`도 `settings` 엔드포인트와 같은
+`double_option` 역직렬화(§ D-171 계열 규약)를 쓴다 — 기존 `String` 전용이던 헬퍼를 제네릭
+(`T: Deserialize`)으로 넓혀 `i64`에도 재사용했다.
+
+### 응답에서 해시는 절대 나가지 않는다
+
+`Conversation`/`ChannelCard`엔 `password_hash: Option<String>`을 아예 안 둔다 — `locked: bool`
+(해시 존재 여부)만 응용 층에서 계산해 넘긴다. 리포지토리의 `From<ConversationRow>`가 유일한
+변환 지점이라 "해시를 JSON에 실었다"는 실수가 나려면 그 한 곳을 고쳐야 한다(D-165 "전용
+DTO" 원칙의 실행).
+
+### 검증
+
+- 도메인 12개 신규/수정 테스트(`effective_capacity`·`normalize_capacity`·
+  `normalize_room_password`·경계값 회귀 포함) + 기존 스위트 전체 — `cargo test -p ondol-core
+  --features chat --lib` 637건 통과(0 실패).
+- `application::chat_invites` 단위 테스트에 정원/비밀번호 조합 6건 추가(Fake 리포지토리,
+  실제 `pwhash::hash`/`verify` 사용).
+- 통합 테스트(`tests/chat_invites.rs`, 실 PostgreSQL) 6건 신규: 그룹은 정원/비번을
+  무시한다·정원 범위 검증(1→400, 101→400)·비밀번호 길이 검증·잠긴 방 전체 흐름(목록
+  locked→비번 없이 400→오답 403→정답 201)·정원 꽉 찬 방 거부·방장만 수정 가능. 기존
+  19건 포함 25건 전부 통과. `chat_messages`·`chat_settings`·`chat_retention`·`chat_push`·
+  `chat_invite_web`·`moderation_chat`·`uploads`·`api` 전 스위트 회귀 없음.
+- `cargo clippy -p ondol-core --features chat --all-targets -D warnings` 클린(신규 튜플
+  반환 타입 2곳에 `#[allow(clippy::type_complexity)]`).
+- `/developer/docs`(OpenAPI JSON, D-207로 관리자 전용) 창조/수정/참여 세 엔드포인트에
+  새 필드·에러 코드 반영. 겸사겸사 create 엔드포인트 문서에 빠져 있던 `channel` kind와
+  `visibility`/`slug`/`read_only`도 채웠다(이번 변경과 무관한 기존 문서 결손이었지만, 같은
+  블록을 고치는 김에 정직하게 채우지 않으면 새로 추가한 필드만 붕 떠 보인다).
+
+**대안(기각) — `chat_conversations`에 `participant_count` 캐시 컬럼 추가**: 정원 판정마다
+`COUNT(*)` 서브쿼리 대신 캐시된 카운터를 쓰는 안. 위 "카운터 컬럼" 문단과 같은 이유로
+기각 — 참여·나가기·방장 승계(여러 경로)마다 캐시를 갱신해야 하는데 하나라도 빠뜨리면
+드리프트가 조용히 쌓인다. `FOR UPDATE` 행 잠금은 매 참여마다 대화 행 하나를 잠그는 비용이
+있지만(참여는 메시지 전송보다 훨씬 드문 이벤트라 무시할 만하다), 실수로 어긋날 데이터가
+없다.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

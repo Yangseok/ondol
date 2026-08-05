@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 
 use crate::application::chat_invites::{
-    AcceptOutcome, ChannelCard, Invite, InviteRepository, InviteTarget,
+    AcceptOutcome, ChannelCard, Invite, InviteRepository, InviteTarget, RoomFacts,
 };
 use crate::domain::chat::{Kind, Role, Visibility};
 use crate::error::Result;
@@ -256,13 +256,15 @@ impl InviteRepository for SqlxInviteRepository {
     }
 
     async fn channels(&self, q: &str, me: i64, limit: i64, offset: i64) -> Result<Vec<ChannelCard>> {
-        let rows: Vec<(i64, Option<String>, String, i64, bool, bool)> = sqlx::query_as(
+        #[allow(clippy::type_complexity)]
+        let rows: Vec<(i64, Option<String>, String, i64, bool, bool, Option<i32>, bool)> = sqlx::query_as(
             // 검색은 제목과 주소 둘 다 — 사용자는 둘 중 기억나는 쪽으로 찾는다.
             "SELECT c.id, c.slug, c.title,
                     (SELECT count(*) FROM chat_participants WHERE conversation_id = c.id),
                     c.read_only,
                     EXISTS(SELECT 1 FROM chat_participants
-                            WHERE conversation_id = c.id AND user_id = $2)
+                            WHERE conversation_id = c.id AND user_id = $2),
+                    c.max_members, (c.password_hash IS NOT NULL)
              FROM chat_conversations c
              WHERE c.visibility = 'public' AND c.kind = 'channel'
                AND ($1 = '' OR c.title ILIKE '%' || $1 || '%' OR c.slug ILIKE '%' || $1 || '%')
@@ -277,15 +279,19 @@ impl InviteRepository for SqlxInviteRepository {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, slug, title, participant_count, read_only, joined)| ChannelCard {
-                id,
-                // 공개 채널은 주소가 있어야 목록에 뜬다(생성 시 강제). 결손은 빈 문자열로.
-                slug: slug.unwrap_or_default(),
-                title,
-                participant_count,
-                read_only,
-                joined,
-            })
+            .map(
+                |(id, slug, title, participant_count, read_only, joined, max_members, locked)| ChannelCard {
+                    id,
+                    // 공개 채널은 주소가 있어야 목록에 뜬다(생성 시 강제). 결손은 빈 문자열로.
+                    slug: slug.unwrap_or_default(),
+                    title,
+                    participant_count,
+                    read_only,
+                    joined,
+                    max_members: max_members.map(i64::from),
+                    locked,
+                },
+            )
             .collect())
     }
 
@@ -301,30 +307,49 @@ impl InviteRepository for SqlxInviteRepository {
         Ok(n)
     }
 
-    async fn conversation_facts(
-        &self,
-        conversation_id: i64,
-    ) -> Result<Option<(Kind, Visibility, Option<i64>)>> {
-        let row: Option<(String, String, Option<i64>)> = sqlx::query_as(
+    async fn conversation_facts(&self, conversation_id: i64) -> Result<Option<RoomFacts>> {
+        #[allow(clippy::type_complexity)]
+        let row: Option<(String, String, Option<i64>, Option<i32>, Option<String>)> = sqlx::query_as(
             "SELECT c.kind, c.visibility,
                     (SELECT user_id FROM chat_participants
                       WHERE conversation_id = c.id AND role = 'owner'
-                      ORDER BY joined_at, user_id LIMIT 1)
+                      ORDER BY joined_at, user_id LIMIT 1),
+                    c.max_members, c.password_hash
              FROM chat_conversations c WHERE c.id = $1",
         )
         .bind(conversation_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(kind, visibility, owner)| {
-            (
-                Kind::parse(&kind).unwrap_or(Kind::Group),
-                Visibility::parse(&visibility),
-                owner,
-            )
+        Ok(row.map(|(kind, visibility, owner_id, max_members, password_hash)| RoomFacts {
+            kind: Kind::parse(&kind).unwrap_or(Kind::Group),
+            visibility: Visibility::parse(&visibility),
+            owner_id,
+            max_members: max_members.map(i64::from),
+            password_hash,
         }))
     }
 
-    async fn join(&self, conversation_id: i64, user_id: i64) -> Result<bool> {
+    async fn join(&self, conversation_id: i64, user_id: i64, capacity: i64) -> Result<bool> {
+        // 정원 판정과 삽입을 한 트랜잭션에서 — 대화 행을 `FOR UPDATE` 로 잠가 동시 입장
+        // 둘이 같은 마지막 자리를 먹지 않게 한다(§16-3-A, D-152 의 "판정과 증가를 한
+        // 문장으로" 원칙을 카운터 컬럼 대신 행 잠금으로 구현한 버전).
+        let mut tx = self.pool.begin().await?;
+        let locked: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM chat_conversations WHERE id = $1 FOR UPDATE")
+                .bind(conversation_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if locked.is_none() {
+            return Ok(false);
+        }
+        let (count,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM chat_participants WHERE conversation_id = $1")
+                .bind(conversation_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if count >= capacity {
+            return Ok(false);
+        }
         // 두 번 눌러도 두 번 들어가지 않는다 — 확인 후 쓰기가 아니라 **선점**이다 (D-148).
         let n = sqlx::query(
             "INSERT INTO chat_participants(conversation_id, user_id, role)
@@ -332,9 +357,10 @@ impl InviteRepository for SqlxInviteRepository {
         )
         .bind(conversation_id)
         .bind(user_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
         Ok(n > 0)
     }
 }

@@ -75,6 +75,23 @@ pub struct ChannelCard {
     pub read_only: bool,
     /// 이미 참여 중이면 화면이 "참여"를 "열기"로 바꾼다.
     pub joined: bool,
+    /// 정원(§16-3-A) — `None` 이면 전역 기본. 목록의 "12/30" 표시에 쓴다.
+    pub max_members: Option<i64>,
+    /// 비밀번호가 걸려 있는가 — 목록의 자물쇠 표시.
+    pub locked: bool,
+}
+
+/// 참여 판정에 필요한 방의 사실들(§16-3-A) — `conversation_facts` 의 반환 타입.
+///
+/// 튜플로 두면 필드가 늘 때마다 호출부 전부를 고쳐야 한다 — 이름 있는 구조체로 그 비용을 없앤다.
+#[derive(Debug, Clone)]
+pub struct RoomFacts {
+    pub kind: Kind,
+    pub visibility: Visibility,
+    /// 방장 회원 id — 차단 판정의 기준이다.
+    pub owner_id: Option<i64>,
+    pub max_members: Option<i64>,
+    pub password_hash: Option<String>,
 }
 
 /// 링크 수락 결과.
@@ -158,13 +175,17 @@ pub trait InviteRepository: Send + Sync {
     fn conversation_facts(
         &self,
         conversation_id: i64,
-    ) -> impl Future<Output = Result<Option<(Kind, Visibility, Option<i64>)>>> + Send;
+    ) -> impl Future<Output = Result<Option<RoomFacts>>> + Send;
 
-    /// 채널 참여. 이미 참여 중이면 `false`(멱등).
+    /// 채널 참여. 호출 시점엔 이미 참여자가 아님이 확인된 상태다(응용 층의 `membership`
+    /// 선확인) — 여기서 보는 것은 오직 정원이다(§16-3-A). 자리가 있으면 `true`, 그새
+    /// 다른 사람들이 자리를 채웠으면(동시 입장 경합) `false`. 판정과 삽입을 한 트랜잭션
+    /// 안에서 `FOR UPDATE` 로 직렬화해 두 사람이 같은 마지막 자리를 먹지 않게 한다.
     fn join(
         &self,
         conversation_id: i64,
         user_id: i64,
+        capacity: i64,
     ) -> impl Future<Output = Result<bool>> + Send;
 }
 
@@ -335,24 +356,40 @@ impl<R: InviteRepository, G: CodeGenerator> InviteService<R, G> {
     }
 
     /// 디렉터리에서 누른 참여 — 공개 채널만.
+    /// `password` 는 비밀방(§16-3-A, `visibility=public` + 비밀번호)에서만 뜻이 있다 —
+    /// 잠기지 않은 방에는 넘겨도 무시된다.
     pub async fn join(
         &self,
         actor: i64,
         conversation_id: i64,
+        password: Option<&str>,
     ) -> Result<std::result::Result<AcceptOutcome, ChatError>> {
-        let Some((kind, visibility, owner_id)) =
-            self.repo.conversation_facts(conversation_id).await?
-        else {
+        let Some(facts) = self.repo.conversation_facts(conversation_id).await? else {
             return Ok(Err(ChatError::NotFound));
         };
         if self.repo.membership(conversation_id, actor).await?.is_some() {
             return Ok(Ok(AcceptOutcome { conversation_id, joined: false }));
         }
-        let blocked = self.blocked_by_owner(owner_id, Some(actor)).await?;
-        if let Err(e) = dom::authorize_join(kind, visibility, blocked) {
+        let blocked = self.blocked_by_owner(facts.owner_id, Some(actor)).await?;
+        if let Err(e) = dom::authorize_join(facts.kind, facts.visibility, blocked) {
             return Ok(Err(e));
         }
-        let joined = self.repo.join(conversation_id, actor).await?;
+        // 비밀번호는 차단 다음, 정원보다 먼저 본다 — 정원이 찼다는 사실보다 "여긴 잠겨
+        // 있다"를 먼저 알려주는 게 사용자에게 더 쓸모 있는 정보다.
+        if let Some(hash) = &facts.password_hash {
+            let supplied = password.map(str::trim).filter(|p| !p.is_empty());
+            let Some(pw) = supplied else {
+                return Ok(Err(ChatError::PasswordRequired));
+            };
+            if !crate::pwhash::verify(pw, hash).await {
+                return Ok(Err(ChatError::WrongPassword));
+            }
+        }
+        let capacity = dom::effective_capacity(facts.max_members) as i64;
+        let joined = self.repo.join(conversation_id, actor, capacity).await?;
+        if !joined {
+            return Ok(Err(ChatError::TooManyParticipants));
+        }
         Ok(Ok(AcceptOutcome { conversation_id, joined }))
     }
 
@@ -378,8 +415,8 @@ mod tests {
         }
     }
 
-    /// 대화 사실 한 줄 — (id, 종류, 공개범위, 방장).
-    type ConvRow = (i64, Kind, Visibility, Option<i64>);
+    /// 대화 사실 한 줄 — (id, 종류, 공개범위, 방장, 정원, 비밀번호 해시).
+    type ConvRow = (i64, Kind, Visibility, Option<i64>, Option<i64>, Option<String>);
 
     #[derive(Default)]
     struct Fake {
@@ -400,7 +437,14 @@ mod tests {
         fn with_group(owner: i64) -> Self {
             let f = Fake::default();
             f.members.borrow_mut().push((1, owner, Role::Owner, Kind::Group));
-            f.conversations.borrow_mut().push((1, Kind::Group, Visibility::Private, Some(owner)));
+            f.conversations.borrow_mut().push((
+                1,
+                Kind::Group,
+                Visibility::Private,
+                Some(owner),
+                None,
+                None,
+            ));
             f
         }
         fn invite(&self, id: i64, code: &str, expires_in_days: i64, max_uses: Option<i32>) {
@@ -468,7 +512,7 @@ mod tests {
                     .borrow()
                     .iter()
                     .find(|(id, ..)| *id == invite.conversation_id)
-                    .and_then(|(_, _, _, o)| *o);
+                    .and_then(|(_, _, _, o, ..)| *o);
                 InviteTarget {
                     invite,
                     title: "팀방".into(),
@@ -504,18 +548,23 @@ mod tests {
         async fn count_channels(&self, _q: &str) -> Result<i64> {
             Ok(0)
         }
-        async fn conversation_facts(
-            &self,
-            c: i64,
-        ) -> Result<Option<(Kind, Visibility, Option<i64>)>> {
-            Ok(self
-                .conversations
-                .borrow()
-                .iter()
-                .find(|(id, ..)| *id == c)
-                .map(|(_, k, v, o)| (*k, *v, *o)))
+        async fn conversation_facts(&self, c: i64) -> Result<Option<RoomFacts>> {
+            Ok(self.conversations.borrow().iter().find(|(id, ..)| *id == c).map(
+                |(_, k, v, o, mm, ph)| RoomFacts {
+                    kind: *k,
+                    visibility: *v,
+                    owner_id: *o,
+                    max_members: *mm,
+                    password_hash: ph.clone(),
+                },
+            ))
         }
-        async fn join(&self, c: i64, u: i64) -> Result<bool> {
+        async fn join(&self, c: i64, u: i64, capacity: i64) -> Result<bool> {
+            // 실제 어댑터(FOR UPDATE + COUNT)를 흉내낸다 — 현재 인원이 정원 미만일 때만 넣는다.
+            let current = self.members.borrow().iter().filter(|(cc, ..)| *cc == c).count() as i64;
+            if current >= capacity {
+                return Ok(false);
+            }
             self.members.borrow_mut().push((c, u, Role::Member, Kind::Group));
             self.joined.borrow_mut().push((c, u));
             Ok(true)
@@ -701,23 +750,23 @@ mod tests {
     #[tokio::test]
     async fn joining_needs_a_public_channel() {
         let f = Fake::default();
-        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10)));
-        f.conversations.borrow_mut().push((8, Kind::Channel, Visibility::Private, Some(10)));
-        f.conversations.borrow_mut().push((9, Kind::Group, Visibility::Public, Some(10)));
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
+        f.conversations.borrow_mut().push((8, Kind::Channel, Visibility::Private, Some(10), None, None));
+        f.conversations.borrow_mut().push((9, Kind::Group, Visibility::Public, Some(10), None, None));
         let s = svc(f);
-        assert!(s.join(20, 7).await.unwrap().unwrap().joined);
-        assert_eq!(s.join(21, 8).await.unwrap().unwrap_err(), ChatError::NotJoinable);
-        assert_eq!(s.join(21, 9).await.unwrap().unwrap_err(), ChatError::NotJoinable);
+        assert!(s.join(20, 7, None).await.unwrap().unwrap().joined);
+        assert_eq!(s.join(21, 8, None).await.unwrap().unwrap_err(), ChatError::NotJoinable);
+        assert_eq!(s.join(21, 9, None).await.unwrap().unwrap_err(), ChatError::NotJoinable);
     }
 
     /// 디렉터리 경로에는 숨길 것이 없다 — 채널이 있다는 사실은 이미 공개돼 있다.
     #[tokio::test]
     async fn a_blocked_user_is_told_plainly_they_cannot_join_a_public_channel() {
         let f = Fake::default();
-        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10)));
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
         f.blocks.borrow_mut().push((10, 20));
         assert_eq!(
-            svc(f).join(20, 7).await.unwrap().unwrap_err(),
+            svc(f).join(20, 7, None).await.unwrap().unwrap_err(),
             ChatError::BlockedFromConversation
         );
     }
@@ -726,19 +775,68 @@ mod tests {
     #[tokio::test]
     async fn joining_twice_is_idempotent() {
         let f = Fake::default();
-        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10)));
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
         let s = svc(f);
-        assert!(s.join(20, 7).await.unwrap().unwrap().joined);
-        assert!(!s.join(20, 7).await.unwrap().unwrap().joined);
+        assert!(s.join(20, 7, None).await.unwrap().unwrap().joined);
+        assert!(!s.join(20, 7, None).await.unwrap().unwrap().joined);
     }
 
     /// 방장이 자기 채널에 참여하는 상황에서 "자기 자신을 차단했는가"를 묻지 않는다.
     #[tokio::test]
     async fn the_owner_is_never_checked_against_their_own_block_list() {
         let f = Fake::default();
-        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10)));
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
         f.blocks.borrow_mut().push((10, 10));
-        assert!(svc(f).join(10, 7).await.unwrap().is_ok());
+        assert!(svc(f).join(10, 7, None).await.unwrap().is_ok());
+    }
+
+    /// 정원이 찬 방은 참여를 거부한다(§16-3-A) — 커스텀 정원을 낮게 잡아 두면 그 값을 쓴다.
+    #[tokio::test]
+    async fn a_full_room_rejects_new_joins() {
+        let f = Fake::default();
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), Some(2), None));
+        f.members.borrow_mut().push((7, 10, Role::Owner, Kind::Channel));
+        f.members.borrow_mut().push((7, 11, Role::Member, Kind::Channel));
+        assert_eq!(
+            svc(f).join(20, 7, None).await.unwrap().unwrap_err(),
+            ChatError::TooManyParticipants
+        );
+    }
+
+    /// 정원을 안 정한 방은 전역 기본(`MAX_PARTICIPANTS`)까지는 받는다 — 방금 만든 방에서
+    /// 바로 막히면 안 된다.
+    #[tokio::test]
+    async fn a_room_without_a_custom_cap_still_uses_the_global_default() {
+        let f = Fake::default();
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
+        f.members.borrow_mut().push((7, 10, Role::Owner, Kind::Channel));
+        assert!(svc(f).join(20, 7, None).await.unwrap().unwrap().joined);
+    }
+
+    /// 비밀방은 비밀번호 없이 들어갈 수 없다.
+    #[tokio::test]
+    async fn a_locked_room_needs_the_right_password() {
+        let f = Fake::default();
+        let hash = crate::pwhash::hash("open-sesame").await.unwrap();
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, Some(hash)));
+        let s = svc(f);
+        assert_eq!(
+            s.join(20, 7, None).await.unwrap().unwrap_err(),
+            ChatError::PasswordRequired
+        );
+        assert_eq!(
+            s.join(20, 7, Some("wrong")).await.unwrap().unwrap_err(),
+            ChatError::WrongPassword
+        );
+        assert!(s.join(20, 7, Some("open-sesame")).await.unwrap().unwrap().joined);
+    }
+
+    /// 비밀번호가 없는 방은 아무거나 보내도(또는 안 보내도) 그냥 들어간다.
+    #[tokio::test]
+    async fn an_unlocked_room_ignores_whatever_password_is_sent() {
+        let f = Fake::default();
+        f.conversations.borrow_mut().push((7, Kind::Channel, Visibility::Public, Some(10), None, None));
+        assert!(svc(f).join(20, 7, Some("whatever")).await.unwrap().unwrap().joined);
     }
 
     // ── 폐기 ──────────────────────────────────────────────────────────────

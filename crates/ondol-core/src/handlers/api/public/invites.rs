@@ -55,6 +55,8 @@ fn channel_json(c: &ChannelCard) -> serde_json::Value {
         "participant_count": c.participant_count,
         "read_only": c.read_only,
         "joined": c.joined,
+        "max_members": c.max_members,
+        "locked": c.locked,
     })
 }
 
@@ -169,14 +171,36 @@ pub async fn accept_invite(
 }
 
 /// POST /api/v1/chat/conversations/{id}/join — 공개 채널 참여.
+#[derive(Deserialize, Default)]
+pub struct JoinBody {
+    /// 비밀방(§16-3-A)에서만 뜻이 있다 — 잠기지 않은 방에는 안 보내도 된다.
+    #[serde(default)]
+    pub password: Option<String>,
+}
+
 pub async fn join_channel(
     State(state): State<AppState>,
     Extension(auth): Extension<ApiAuth>,
     Path(id): Path<i64>,
+    // 원래 몸통이 없는 POST 였다(비밀방이 생기기 전엔 보낼 게 없었다) — `Json<JoinBody>`로
+    // 바꾸면 `Content-Type` 없이 부르던 기존 호출이 전부 415 로 깨진다. 원시 바이트로 받아
+    // 몸통이 비어 있으면(기존 호출) 조용히 기본값으로, 있으면 JSON 으로 파싱한다.
+    raw_body: axum::body::Bytes,
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    let out = service(&state).join(me, id).await.map_err(infra_500)?.map_err(chat_err)?;
+    let body: JoinBody = if raw_body.is_empty() {
+        JoinBody::default()
+    } else {
+        serde_json::from_slice(&raw_body).map_err(|_| {
+            err_json(StatusCode::BAD_REQUEST, "invalid_json", "Request body must be valid JSON.")
+        })?
+    };
+    let out = service(&state)
+        .join(me, id, body.password.as_deref())
+        .await
+        .map_err(infra_500)?
+        .map_err(chat_err)?;
     announce_join(&state, out.conversation_id, me, out.joined);
     let status = if out.joined { StatusCode::CREATED } else { StatusCode::OK };
     Ok((

@@ -34,6 +34,11 @@ pub struct Conversation {
     pub visibility: String,
     /// 공개 채널 주소. 그 외에는 None.
     pub slug: Option<String>,
+    /// 방 정원(§16-3-A) — `None` 이면 전역 기본(`effective_capacity`)을 쓴다.
+    pub max_members: Option<i64>,
+    /// 비밀번호가 걸려 있는가 — 해시 자체는 **여기 담지 않는다**(응답에 그대로 실리면
+    /// 클라이언트가 해시를 받게 된다, D-165 "전용 DTO"). 잠겼는지 여부만 필요하다.
+    pub locked: bool,
 }
 
 impl Conversation {
@@ -139,9 +144,13 @@ pub struct CreateRequest {
     pub visibility: dom::Visibility,
     pub slug: String,
     pub read_only: bool,
+    /// 방 정원(§16-3-A) — 채널이 아니면 무시한다(`read_only`와 같은 규칙).
+    pub max_members: Option<i64>,
+    /// 방 비밀번호(날것, 아직 해시 전) — 채널이 아니면 무시한다.
+    pub password: Option<String>,
 }
 
-/// 생성 시점에만 정해지는 것들 (§11-5) — 공개 범위·주소·공지형·열람 범위.
+/// 생성 시점에만 정해지는 것들 (§11-5) — 공개 범위·주소·공지형·열람 범위·정원·비밀번호.
 ///
 /// **기본값이 전부 닫힌 쪽**이다: 이 구조체를 `Default` 로 만들면 예전과 똑같은 비공개
 /// 그룹이 나온다. 새 필드가 늘어나도 부르는 쪽이 모르는 사이에 대화가 열리지 않는다.
@@ -151,6 +160,10 @@ pub struct CreateOptions {
     pub slug: Option<String>,
     pub read_only: bool,
     pub history_visibility: dom::HistoryVisibility,
+    pub max_members: Option<i64>,
+    /// **이미 해시된** 값 — 이 구조체에는 날것 비밀번호가 닿지 않는다(해시는 `create()`가
+    /// 만들기 직전에 한다).
+    pub password_hash: Option<String>,
 }
 
 impl Default for CreateOptions {
@@ -160,6 +173,8 @@ impl Default for CreateOptions {
             slug: None,
             read_only: false,
             history_visibility: dom::HistoryVisibility::All,
+            max_members: None,
+            password_hash: None,
         }
     }
 }
@@ -348,6 +363,20 @@ pub trait ChatRepository: Send + Sync {
         avatar: &str,
     ) -> impl Future<Output = Result<()>> + Send;
 
+    /// 정원 변경 (§16-3-A) — `None` = 해제(전역 기본으로 복귀).
+    fn set_capacity(
+        &self,
+        conversation_id: i64,
+        max_members: Option<i64>,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// 비밀번호 변경 (§16-3-A) — **이미 해시된 값**을 받는다. `None` = 제거(자유 입장으로).
+    fn set_password_hash(
+        &self,
+        conversation_id: i64,
+        password_hash: Option<String>,
+    ) -> impl Future<Output = Result<()>> + Send;
+
     /// 내 대화 설정 조회 (2-6)
     fn my_settings(
         &self,
@@ -465,7 +494,17 @@ impl<R: ChatRepository> ChatService<R> {
         participant_ids: &[i64],
         req: &CreateRequest,
     ) -> Result<std::result::Result<CreatedConversation, ChatError>> {
-        let all = match dom::normalize_participants(kind, creator, participant_ids) {
+        // 정원·비밀번호는 채널에서만 뜻이 있다 — `read_only` 와 같은 규칙(비채널 요청은
+        // 조용히 무시한다, 사용자가 실수로 그룹에 정원을 보내도 에러가 아니라 무시로 답한다).
+        let max_members = if kind == Kind::Channel {
+            match dom::normalize_capacity(req.max_members) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            }
+        } else {
+            None
+        };
+        let all = match dom::normalize_participants(kind, creator, participant_ids, max_members) {
             Ok(v) => v,
             Err(e) => return Ok(Err(e)),
         };
@@ -480,6 +519,22 @@ impl<R: ChatRepository> ChatService<R> {
                 return Ok(Err(e));
             }
         }
+        // 비밀번호도 채널 전용 — 형식 검증 후 여기서 해시한다(async, `CreateOptions`에는
+        // 해시만 넣는다).
+        let password_hash = if kind == Kind::Channel {
+            match &req.password {
+                Some(raw) => {
+                    let normalized = match dom::normalize_room_password(raw) {
+                        Ok(p) => p,
+                        Err(e) => return Ok(Err(e)),
+                    };
+                    Some(crate::pwhash::hash(&normalized).await?)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
         // 실존 회원만 참여자가 될 수 있다 — 없는 id 는 FK 위반(500)이 아니라 거절(400)이어야 한다.
         let existing = self.repo.existing_users(&all).await?;
         if existing.len() != all.len() {
@@ -508,6 +563,8 @@ impl<R: ChatRepository> ChatService<R> {
             // 공지형은 채널에서만 뜻이 있다 — 그룹을 공지형으로 만들면 그건 그냥 방장의 독백이다.
             read_only: req.read_only && kind == Kind::Channel,
             history_visibility: dom::HistoryVisibility::default_for(kind),
+            max_members,
+            password_hash,
         };
         let out = self.repo.create(kind, &title, creator, &all, key.as_deref(), &options).await?;
         Ok(Ok(out))
@@ -671,12 +728,18 @@ impl<R: ChatRepository> ChatService<R> {
     ///
     /// 하나의 방장 판정 뒤에 두 필드를 함께 처리한다 — 따로 두면 "제목은 되는데 아바타는
     /// 막힌다" 같은 판정 불일치가 생길 여지가 생긴다.
+    /// `max_members`/`password` 는 `Option<Option<_>>` 이다 — 바깥은 "보냈는가", 안쪽은
+    /// "값이 있는가"(§16-3-A, `SettingsPatch`와 같은 규약). `Some(None)` 은 "정원 해제"/
+    /// "비밀번호 제거(자유 입장으로)"를 뜻한다.
+    #[allow(clippy::too_many_arguments)]
     pub async fn update(
         &self,
         actor: i64,
         conversation_id: i64,
         title: Option<&str>,
         avatar: Option<&str>,
+        max_members: Option<Option<i64>>,
+        password: Option<Option<&str>>,
     ) -> Result<std::result::Result<(), ChatError>> {
         let Some((role, kind)) = self.repo.membership(conversation_id, actor).await? else {
             return Ok(Err(ChatError::NotFound));
@@ -699,6 +762,30 @@ impl<R: ChatRepository> ChatService<R> {
         }
         if let Some(avatar) = avatar {
             self.repo.set_avatar(conversation_id, avatar).await?;
+        }
+        // 정원·비밀번호는 채널에서만 뜻이 있다 — 그룹·1:1 방장이 보내도 조용히 무시한다
+        // (`read_only`·생성 시점과 같은 규칙).
+        if kind == Kind::Channel {
+            if let Some(requested) = max_members {
+                let normalized = match dom::normalize_capacity(requested) {
+                    Ok(c) => c,
+                    Err(e) => return Ok(Err(e)),
+                };
+                self.repo.set_capacity(conversation_id, normalized).await?;
+            }
+            if let Some(requested) = password {
+                let hash = match requested {
+                    Some(raw) => {
+                        let normalized = match dom::normalize_room_password(raw) {
+                            Ok(p) => p,
+                            Err(e) => return Ok(Err(e)),
+                        };
+                        Some(crate::pwhash::hash(&normalized).await?)
+                    }
+                    None => None,
+                };
+                self.repo.set_password_hash(conversation_id, hash).await?;
+            }
         }
         Ok(Ok(()))
     }
@@ -793,7 +880,10 @@ impl<R: ChatRepository> ChatService<R> {
             .into_iter()
             .map(|p| p.user_id)
             .collect();
-        let add = match dom::normalize_invites(kind, &current, user_ids) {
+        // 커스텀 정원은 direct·group 에서는 항상 None(그 둘은 정원을 안 쓴다) — `find()` 한
+        // 번으로 충분하다(정원이 없는 대화가 훨씬 많아 왕복을 아낄 특수 경로를 따로 두지 않는다).
+        let max_members = self.repo.find(conversation_id).await?.and_then(|c| c.max_members);
+        let add = match dom::normalize_invites(&current, user_ids, max_members) {
             Ok(v) => v,
             Err(e) => return Ok(Err(e)),
         };

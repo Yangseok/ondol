@@ -151,6 +151,44 @@ async fn join(app: &TestApp, tok: &str, conv: i64) -> (u16, Value) {
     (status, res.json().await.unwrap_or(Value::Null))
 }
 
+/// 몸통이 있는 참여 — 비밀방(§16-3-A) 테스트 전용. `join()`은 기존 몸통 없는 호출을
+/// 흉내내려고 일부러 남겨 뒀다(핸들러가 둘 다 받는지도 그렇게 확인된다).
+async fn join_with_password(app: &TestApp, tok: &str, conv: i64, password: &str) -> (u16, Value) {
+    let res = new_client()
+        .post(format!("{}/api/v1/chat/conversations/{conv}/join", app.base))
+        .bearer_auth(tok)
+        .json(&json!({ "password": password }))
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    (status, res.json().await.unwrap_or(Value::Null))
+}
+
+async fn create_channel(app: &TestApp, tok: &str, body: Value) -> (u16, Value) {
+    let res = new_client()
+        .post(format!("{}/api/v1/chat/conversations", app.base))
+        .bearer_auth(tok)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    (status, res.json::<Value>().await.unwrap_or(Value::Null))
+}
+
+async fn patch_conversation(app: &TestApp, tok: &str, conv: i64, body: Value) -> (u16, Value) {
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{conv}", app.base))
+        .bearer_auth(tok)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    let status = res.status().as_u16();
+    (status, res.json::<Value>().await.unwrap_or(Value::Null))
+}
+
 async fn channels(app: &TestApp, tok: &str, q: &str) -> Vec<Value> {
     let res = new_client()
         .get(format!("{}/api/v1/chat/channels?q={q}", app.base))
@@ -649,4 +687,175 @@ async fn a_channel_can_be_created_with_nobody_else() {
     let body: Value = res.json().await.unwrap();
     assert_eq!(body["data"]["kind"], "channel");
     assert_eq!(body["data"]["visibility"], "private");
+}
+
+// ── 방의 정원 · 비밀번호 (§16-3-A, D-221) ─────────────────────────────────
+
+/// 정원·비밀번호는 그룹에는 안 붙는다(§16-3-A 스코프 밖) — 채널에서만 뜻이 있다.
+#[tokio::test]
+async fn capacity_and_password_are_channel_only_and_ignored_for_groups() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let peer = actor(&app).await;
+    let (status, body) = create_channel(
+        &app,
+        &owner.token,
+        json!({
+            "kind": "group", "title": "팀방", "participant_ids": [peer.id],
+            "max_members": 2, "password": "1234"
+        }),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["data"]["max_members"], Value::Null);
+    assert_eq!(body["data"]["locked"], false);
+}
+
+/// 정원 밖 요청은 생성 시점에 거절한다 — 1명은 모순이고 100 초과는 상한의 상한을 넘는다.
+#[tokio::test]
+async fn absurd_capacity_requests_are_rejected_at_creation() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let slug = format!("cap{}", uniq()).to_lowercase();
+
+    let (status, body) = create_channel(
+        &app,
+        &owner.token,
+        json!({ "kind": "channel", "title": "방", "visibility": "public", "slug": slug, "max_members": 1 }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "capacity_too_low");
+
+    let (status, body) = create_channel(
+        &app,
+        &owner.token,
+        json!({ "kind": "channel", "title": "방", "visibility": "public", "slug": slug, "max_members": 101 }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "capacity_too_high");
+}
+
+/// 너무 짧거나 너무 긴 비밀번호는 생성 시점에 거절한다.
+#[tokio::test]
+async fn absurd_passwords_are_rejected_at_creation() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let slug = format!("pw{}", uniq()).to_lowercase();
+
+    let (status, body) = create_channel(
+        &app,
+        &owner.token,
+        json!({ "kind": "channel", "title": "방", "visibility": "public", "slug": slug, "password": "abc" }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "password_too_short");
+}
+
+/// 비밀방은 목록에 "locked" 로 뜨지만, 비밀번호 없이는 못 들어간다. 틀린 비밀번호는
+/// 403, 맞는 비밀번호는 통과 — 해시는 절대 응답에 실리지 않는다.
+#[tokio::test]
+async fn a_locked_room_shows_up_locked_and_needs_the_right_password() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let stranger = actor(&app).await;
+    let slug = format!("secret{}", uniq()).to_lowercase();
+    let (status, created) = create_channel(
+        &app,
+        &owner.token,
+        json!({
+            "kind": "channel", "title": "비밀방", "visibility": "public", "slug": slug,
+            "password": "let-me-in"
+        }),
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    assert_eq!(created["data"]["locked"], true);
+    // 응답 어디에도 해시 문자열이 없어야 한다 — `locked` 불리언만.
+    assert!(created["data"].get("password_hash").is_none());
+    assert!(created["data"].get("password").is_none());
+    let conv = created["data"]["id"].as_i64().unwrap();
+
+    let list = channels(&app, &stranger.token, &slug).await;
+    assert_eq!(list[0]["locked"], true);
+
+    let (status, body) = join(&app, &stranger.token, conv).await; // 몸통 없음
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "password_required");
+
+    let (status, body) = join_with_password(&app, &stranger.token, conv, "wrong").await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "wrong_password");
+
+    let (status, body) = join_with_password(&app, &stranger.token, conv, "let-me-in").await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(body["data"]["joined"], true);
+}
+
+/// 정원이 찬 방은 더 못 들어간다 — 방장 포함 2명이 정원이면 세 번째는 거절.
+#[tokio::test]
+async fn a_full_room_refuses_the_next_join() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let first = actor(&app).await;
+    let second = actor(&app).await;
+    let slug = format!("small{}", uniq()).to_lowercase();
+    let (status, created) = create_channel(
+        &app,
+        &owner.token,
+        json!({
+            "kind": "channel", "title": "작은방", "visibility": "public", "slug": slug,
+            "max_members": 2
+        }),
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    let conv = created["data"]["id"].as_i64().unwrap();
+
+    // 방장(1) + first(2) = 정원. second 는 못 들어간다.
+    let (status, body) = join(&app, &first.token, conv).await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = join(&app, &second.token, conv).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "too_many_participants");
+}
+
+/// 방장만 정원·비밀번호를 바꾼다. `null` 은 "해제"(무제한/자유 입장)다.
+#[tokio::test]
+async fn only_the_owner_changes_capacity_and_password() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = actor(&app).await;
+    let member = actor(&app).await;
+    let slug = format!("edit{}", uniq()).to_lowercase();
+    let (_, created) = create_channel(
+        &app,
+        &owner.token,
+        json!({ "kind": "channel", "title": "방", "visibility": "public", "slug": slug }),
+    )
+    .await;
+    let conv = created["data"]["id"].as_i64().unwrap();
+    join(&app, &member.token, conv).await;
+
+    // 멤버는 못 바꾼다.
+    let (status, body) = patch_conversation(&app, &member.token, conv, json!({ "max_members": 5 })).await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "not_owner");
+
+    // 방장은 정원을 걸고, 비밀번호를 건다.
+    let (status, _) =
+        patch_conversation(&app, &owner.token, conv, json!({ "max_members": 5, "password": "guarded" })).await;
+    assert_eq!(status, 200);
+
+    let (status, body) = join(&app, &actor(&app).await.token, conv).await; // 몸통 없음, 비밀번호 안 보냄
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "password_required");
+
+    // `null` 로 해제하면 다시 자유 입장이다.
+    let (status, _) =
+        patch_conversation(&app, &owner.token, conv, json!({ "password": Value::Null })).await;
+    assert_eq!(status, 200);
+    let (status, body) = join(&app, &actor(&app).await.token, conv).await;
+    assert_eq!(status, 201, "{body}");
 }
