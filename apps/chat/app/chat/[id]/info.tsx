@@ -29,10 +29,28 @@ import {
   INVITE_DEFAULT_TTL_DAYS,
   effectiveRetentionDays,
   inviteUsable,
+  type FriendRequestOutcome,
 } from '../../../src/data/rules';
 import { useCreateInvite, useInvites, useRevokeInvite } from '../../../src/hooks/invites';
+import { useRequestFriend } from '../../../src/hooks/friends';
 import { useSessionStore } from '../../../src/stores/session';
 import { useT } from '../../../src/i18n';
+import type { MessageKey } from '../../../src/i18n';
+
+/**
+ * 친구 요청 결과 → 문구 키 (§16-3-C, D-223) — `friends/add.tsx` 와 같은 맵. 상태를
+ * 미리 조회해 버튼을 가리지 않는다 — **눌러 보면 서버가 결과를 알려준다**는 같은 패턴을
+ * 그대로 잇는다(요청/이미 친구/차단됨 전부 오류가 아니라 안내다).
+ */
+const FRIEND_RESULT_KEYS: Record<FriendRequestOutcome, MessageKey> = {
+  requested: 'add_friend.result.requested',
+  accepted: 'add_friend.result.accepted',
+  already_friends: 'add_friend.result.already_friends',
+  self: 'add_friend.result.self',
+  blocked: 'add_friend.result.blocked',
+  limit_reached: 'add_friend.result.limit_reached',
+  rejected_recently: 'add_friend.result.rejected_recently',
+};
 
 export default function ConversationInfoScreen() {
   const t = useT();
@@ -51,6 +69,9 @@ export default function ConversationInfoScreen() {
   const rename = useUpdateConversation(conversationId);
   const changeAvatar = useUpdateConversationAvatar(conversationId);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  // 방에서 만난 사람과 이어가기 (§16-3-C, D-223) — 이름을 붙이지 않는다(D-219).
+  const requestFriend = useRequestFriend();
+  const [friendNotice, setFriendNotice] = useState<string | null>(null);
   // 초대 링크 (§11-5) — 방장만 만들고 폐기한다.
   const { data: invites } = useInvites(conversationId);
   const createInvite = useCreateInvite(conversationId);
@@ -187,6 +208,12 @@ export default function ConversationInfoScreen() {
               </Body>
             </View>
 
+            {friendNotice ? (
+              <View className="rounded-xl bg-neutral-100 px-4 py-3 dark:bg-neutral-800">
+                <Body>{friendNotice}</Body>
+              </View>
+            ) : null}
+
             <Muted>{t('info.participants')}</Muted>
           </View>
         }
@@ -195,6 +222,27 @@ export default function ConversationInfoScreen() {
             <Avatar name={item.name} uri={item.avatar} size={36} />
             <Body className="flex-1">{item.name}</Body>
             <Muted>{item.role === 'owner' ? t('info.owner') : t('info.member')}</Muted>
+            {/* 방에서 만난 사람과 이어가기(§16-3-C) — 방장 여부와 무관하게 누구나 누를 수
+                있다(내보내기와 달리 관리 권한이 아니라 "나와 이 사람" 사이의 일이다).
+                상태를 미리 조회하지 않는다 — 눌러 보면 서버가 결과(이미 친구/차단됨 등)를
+                안내로 알려준다(friends/add.tsx 와 같은 패턴). */}
+            {item.user_id !== me ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('info.add_person')}
+                disabled={requestFriend.isPending}
+                onPress={() => {
+                  setFriendNotice(null);
+                  requestFriend.mutate(item.user_id, {
+                    onSuccess: (outcome) =>
+                      setFriendNotice(t(FRIEND_RESULT_KEYS[outcome], { name: item.name })),
+                  });
+                }}
+                className="rounded-lg bg-neutral-100 p-1.5 dark:bg-neutral-800"
+              >
+                <Ionicons name="person-add-outline" size={16} color="#2563eb" />
+              </Pressable>
+            ) : null}
             {canManage && item.user_id !== me ? (
               <Pressable
                 accessibilityRole="button"

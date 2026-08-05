@@ -87,6 +87,7 @@ const ko = {
   'info.leave': '나가기',
   'info.leave_confirm': '이 대화에서 나가시겠어요?',
   'info.remove': '내보내기',
+  'info.add_person': '추가',
   'info.owner_only': '초대와 내보내기는 방장만 할 수 있습니다.',
   'info.direct_fixed': '1:1 대화는 참여자를 바꿀 수 없습니다.',
 
@@ -346,6 +347,7 @@ const en: Catalog = {
   'info.leave': 'Leave',
   'info.leave_confirm': 'Leave this conversation?',
   'info.remove': 'Remove',
+  'info.add_person': 'Add',
   'info.owner_only': 'Only the owner can invite or remove members.',
   'info.direct_fixed': 'Direct conversations have fixed participants.',
 
@@ -598,6 +600,7 @@ const ja: Catalog = {
   'info.leave': '退出',
   'info.leave_confirm': 'この会話から退出しますか？',
   'info.remove': '退出させる',
+  'info.add_person': '追加',
   'info.owner_only': '招待と退出させる操作は方長のみ可能です。',
   'info.direct_fixed': '1:1 の会話は参加者を変更できません。',
 
