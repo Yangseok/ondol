@@ -74,7 +74,7 @@ export default function FriendsScreen() {
       <View className="flex-row gap-2 px-4 pb-2 pt-1">
         <Field
           className="flex-1"
-          placeholder={t('friends.search_placeholder')}
+          placeholder={t('people.search_placeholder')}
           autoCapitalize="none"
           autoCorrect={false}
           value={q}
@@ -89,7 +89,7 @@ export default function FriendsScreen() {
         onPress={() => router.push('/friends/requests')}
       >
         <Ionicons name="person-add-outline" size={20} color="#6b7280" />
-        <Body className="flex-1">{t('friends.requests')}</Body>
+        <Body className="flex-1">{t('people.requests')}</Body>
         <UnreadBadge count={pending ?? 0} />
         <Ionicons name="chevron-forward" size={18} color="#9ca3af" />
       </Pressable>
@@ -109,11 +109,11 @@ export default function FriendsScreen() {
             </View>
           ) : q.trim() ? (
             <View className="p-6">
-              <Muted>{t('friends.no_match')}</Muted>
+              <Muted>{t('people.no_match')}</Muted>
             </View>
           ) : (
             <View className="pt-16">
-              <EmptyState title={t('friends.empty_title')} body={t('friends.empty_body')} />
+              <EmptyState title={t('people.empty_title')} body={t('people.empty_body')} />
             </View>
           )
         }
@@ -122,9 +122,9 @@ export default function FriendsScreen() {
       {/* 친구 끊기 — 되돌릴 수 있지만(다시 요청하면 된다) 상대에게 보이는 변화라 한 번 묻는다. */}
       <ConfirmSheet
         visible={!!removing}
-        title={t('friends.remove')}
-        message={t('friends.remove_confirm', { name: removing?.user.name ?? '' })}
-        confirmLabel={t('friends.remove')}
+        title={t('people.remove')}
+        message={t('people.remove_confirm', { name: removing?.user.name ?? '' })}
+        confirmLabel={t('people.remove')}
         cancelLabel={t('common.cancel')}
         destructive
         onConfirm={doRemove}

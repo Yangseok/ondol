@@ -98,7 +98,7 @@ export default function TabsLayout() {
           tabBarAccessibilityLabel: t('nav.people'),
           tabBarBadge: pending && pending > 0 ? pending : undefined,
           tabBarIcon: ({ color, size }) => <Ionicons name="people-outline" color={color} size={size} />,
-          headerRight: () => <HeaderAction icon="person-add-outline" label={t('friends.add')} href="/friends/add" />,
+          headerRight: () => <HeaderAction icon="person-add-outline" label={t('people.add')} href="/friends/add" />,
         }}
       />
       <Tabs.Screen

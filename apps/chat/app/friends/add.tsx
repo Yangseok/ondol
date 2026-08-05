@@ -21,13 +21,13 @@ import type { FriendRequestOutcome } from '../../src/data/rules';
 
 /** 결과 코드 → 문구 키. 코드가 늘면 여기서 컴파일이 깨진다. */
 const RESULT_KEYS: Record<FriendRequestOutcome, MessageKey> = {
-  requested: 'add_friend.result.requested',
-  accepted: 'add_friend.result.accepted',
-  already_friends: 'add_friend.result.already_friends',
-  self: 'add_friend.result.self',
-  blocked: 'add_friend.result.blocked',
-  limit_reached: 'add_friend.result.limit_reached',
-  rejected_recently: 'add_friend.result.rejected_recently',
+  requested: 'people.result.requested',
+  accepted: 'people.result.accepted',
+  already_friends: 'people.result.already_friends',
+  self: 'people.result.self',
+  blocked: 'people.result.blocked',
+  limit_reached: 'people.result.limit_reached',
+  rejected_recently: 'people.result.rejected_recently',
 };
 
 export default function AddFriendScreen() {
@@ -48,7 +48,7 @@ export default function AddFriendScreen() {
     <Screen>
       <View className="gap-1 px-4 py-3">
         <Field
-          placeholder={t('add_friend.placeholder')}
+          placeholder={t('people.add_placeholder')}
           autoCapitalize="none"
           autoCorrect={false}
           autoFocus
@@ -58,7 +58,7 @@ export default function AddFriendScreen() {
             setNotice(null);
           }}
         />
-        <Muted>{t('add_friend.hint')}</Muted>
+        <Muted>{t('people.add_hint')}</Muted>
       </View>
 
       {notice ? (
@@ -77,7 +77,7 @@ export default function AddFriendScreen() {
               {item.name}
             </Body>
             <Button
-              label={t('add_friend.send')}
+              label={t('people.send_request')}
               disabled={request.isPending}
               onPress={() => send(item)}
               className="px-3 py-2"
@@ -88,7 +88,7 @@ export default function AddFriendScreen() {
         ListEmptyComponent={
           q.trim() && !isFetching ? (
             <View className="p-6">
-              <Muted>{t('friends.no_match')}</Muted>
+              <Muted>{t('people.no_match')}</Muted>
             </View>
           ) : null
         }

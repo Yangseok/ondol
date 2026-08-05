@@ -43,13 +43,13 @@ import type { MessageKey } from '../../../src/i18n';
  * 그대로 잇는다(요청/이미 친구/차단됨 전부 오류가 아니라 안내다).
  */
 const FRIEND_RESULT_KEYS: Record<FriendRequestOutcome, MessageKey> = {
-  requested: 'add_friend.result.requested',
-  accepted: 'add_friend.result.accepted',
-  already_friends: 'add_friend.result.already_friends',
-  self: 'add_friend.result.self',
-  blocked: 'add_friend.result.blocked',
-  limit_reached: 'add_friend.result.limit_reached',
-  rejected_recently: 'add_friend.result.rejected_recently',
+  requested: 'people.result.requested',
+  accepted: 'people.result.accepted',
+  already_friends: 'people.result.already_friends',
+  self: 'people.result.self',
+  blocked: 'people.result.blocked',
+  limit_reached: 'people.result.limit_reached',
+  rejected_recently: 'people.result.rejected_recently',
 };
 
 export default function ConversationInfoScreen() {

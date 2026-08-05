@@ -102,11 +102,11 @@ function RootNavigator() {
       />
       <Stack.Screen
         name="friends/requests"
-        options={{ title: t('friends.requests'), headerBackTitle: t('nav.back_to_friends') }}
+        options={{ title: t('people.requests'), headerBackTitle: t('nav.people') }}
       />
       <Stack.Screen
         name="friends/add"
-        options={{ title: t('friends.add'), headerBackTitle: t('nav.back_to_friends') }}
+        options={{ title: t('people.add'), headerBackTitle: t('nav.people') }}
       />
       <Stack.Screen
         name="settings/blocks"
