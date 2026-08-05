@@ -5855,6 +5855,56 @@ Error: Cannot manually set color scheme, as dark mode is type 'media'. ...
 전제조건이라(D-206 조사 당시에도 이미 그 필요성이 언급됐다), 미루면 언젠가 다시 마주칠
 설정이었다.
 
+## D-218: 백업 복원 스크립트 — `scripts/restore.sh` 신설 + 두 스크립트 모두 `.env` 자동 로드 (2026-08-05)
+
+D-122에서 `scripts/backup.sh`(pg_dump gzip + uploads tar + `KEEP_DAYS` 보존)를 만들었지만
+**복원은 `docs/OPERATIONS.md`에 수동 커맨드로만** 적혀 있었다. 사용자가 "백업 스크립트처럼
+복원도 스크립트로, 백업 목록 중 골라서 복원되게" 요청해 `scripts/restore.sh`를 추가했다.
+
+### 설계
+
+- **안전 기본값**: 인수 없이 실행하면 `docs/OPERATIONS.md` 「복원」 절이 이미 권장하던 절차 —
+  운영 DB(`PG_DB`)를 직접 건드리지 않고 `${PG_DB}_restore` 라는 별도 DB에 먼저 복원한다.
+  uploads도 `UPLOADS_DIR`을 바꾸지 않고 `uploads-restore-<타임스탬프>/`에 풀어, 사람이
+  내용을 검증한 뒤 수동으로 교체하게 한다.
+- **`--live` 플래그**: 실제 장애 복구처럼 운영 DB/디렉터리를 직접 교체해야 할 때만 쓴다.
+  `PG_DB` 값을 그대로 타이핑해야 진행되는 확인 프롬프트를 넣어 스크립트 실수(엔터 한 번)로
+  운영 DB가 지워지는 사고를 막았다 — `AGENTS.md`/`CLAUDE.md`의 "파괴적 작업은 확인 후"
+  원칙을 셸 스크립트 레벨에도 그대로 적용.
+  두 경로를 한 스크립트의 인수 분기로 합친 것: cron이 매일 자동 실행하는 `backup.sh`에
+  복원 로직까지 넣으면(백업/복원 모드를 인수로 받는 단일 스크립트) 인수 실수 한 번의
+  블라스트 반경이 "DB 전체 삭제"가 돼버려 위험하다고 판단해, 복원은 처음부터 사람이
+  직접 실행하는 **별도 스크립트**로 뗐다.
+- **타임스탬프 매칭**: `ondol-db-<ts>.sql.gz`을 고르면 같은 `<ts>`의 `ondol-uploads-<ts>.tar.gz`를
+  자동으로 찾아 같이 복원 대상에 포함한다(둘 다 `backup.sh`가 같은 `$ts`로 동시에 찍기 때문에
+  항상 쌍을 이룬다).
+- **`.env` 자동 로드**: 사용자가 원래 요청한 "스크립트가 `.env`를 읽어서 DB 접속 정보·백업
+  폴더·보존 일수를 가져오게" 방식대로, `backup.sh`/`restore.sh` 둘 다 시작 시 프로젝트 루트의
+  `.env`(또는 `ENV_FILE`로 지정한 경로)를 `source`해 `BACKUP_DIR`/`PG_CONTAINER`/`PG_USER`/
+  `PG_DB`/`UPLOADS_DIR`/`KEEP_DAYS`/`DATABASE_URL`을 자동으로 채운다. cron처럼 환경변수를
+  미리 export해 둔 경우도 여전히 그대로 동작(`.env` 값보다 이미 export된 값이 우선하도록
+  `${VAR:-기본값}` 패턴 유지, `.env`는 `set -a`로 로드해 이미 export된 값을 덮어쓰지 않음).
+- 두 스크립트 상단에 실제로 실행 가능한 사용 예시(기본 실행/디렉터리 즉석 지정/`ENV_FILE`
+  지정/`--live`)와 `.env` 항목별 설명을 주석으로 넣었다 — `.env.example`에도
+  `BACKUP_DIR`/`PG_CONTAINER`/`PG_USER`/`PG_DB`/`KEEP_DAYS` 절을 추가.
+
+### 검증
+
+- `bash -n scripts/backup.sh` / `bash -n scripts/restore.sh` 통과.
+- `restore.sh`를 실제 gzip 더미 백업 2개(타임스탬프 다름, 하나는 uploads tar 동반)로 실행 —
+  최신순 목록·번호 선택·타임스탬프 매칭 uploads 자동 포함·안전 모드 메시지가 의도대로 나오는
+  것을 확인. `PG_CONTAINER`/`DATABASE_URL` 둘 다 없는 환경에서 의도한 에러 메시지로
+  종료하는 것도 확인(실제 DB 접속이 필요한 마지막 단계는 이 환경엔 postgres 컨테이너가
+  없어 end-to-end로는 못 돌렸다 — `docs/OPERATIONS.md`가 요구하는 분기 1회 복원
+  리허설로 실제 postgres 대상 검증은 대체).
+- `backup.sh`도 동일하게 `.env` 로드 실패 시(파일 없음) 조용히 건너뛰고 기존 폴백 로직대로
+  동작하는 것을 확인.
+
+**대안(기각)**: 웹 관리자 화면에 백업/복원 버튼을 넣는 안 — ROADMAP.md/D-022가 이미
+"앱 내 구현 비권장, `pg_dump`/`pg_restore` 운영 절차 권장"으로 못 박아 뒀고, 이번 요청도
+셸 스크립트 형태라 그 결정과 배치되지 않는다(뒤집은 게 아니라 그 운영 절차를 스크립트로
+자동화한 것).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)
@@ -5865,7 +5915,8 @@ Error: Cannot manually set color scheme, as dark mode is type 'media'. ...
 - ~~대량 메일 발송 큐/비동기화~~ → **D-027에서 구현 완료** (mail_queue 워커, 60초 배치)
 - ~~관리자 초기 비밀번호(admin123) 정책~~ → **D-027에서 해소** (미설정 시 랜덤 생성 + 기본값 경고)
 - ~~에디터 이미지 base64 본문 저장~~ → **D-027 업로드 API + D-028 고아 정리 + D-076 에디터 훅으로 전환 완료**
-- 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: 백업/복원(운영 절차 권장), PG(카드) 연동(가맹점 키 선행 — **선행 설계는 D-092/[PAYMENTS.md](PAYMENTS.md) 완료**)
+- ~~백업/복원(운영 절차 권장)~~ → **D-122(백업 자동화) + D-218(복원 스크립트)로 완료** (`scripts/backup.sh`/`scripts/restore.sh`, 분기 1회 복원 리허설은 여전히 운영자 몫)
+- 다음 작업은 [ROADMAP.md](ROADMAP.md) 참고 — 남은 보류: PG(카드) 연동(가맹점 키 선행 — **선행 설계는 D-092/[PAYMENTS.md](PAYMENTS.md) 완료**)
 - ~~`apps/chat`의 `expo start --web` 이 기동 직후 크래시한다(`Cannot manually set color scheme,
   as dark mode is type 'media'`)~~ → **D-217에서 원인 확인 + 해소** (`tailwind.config.js`
   `darkMode: 'class'`)

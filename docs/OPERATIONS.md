@@ -194,6 +194,22 @@ docker compose -f docker-compose.prod.yml exec -T postgres \
 
 ## 복원 (백업은 복원해 봐야 백업이다)
 
+**권장: `scripts/restore.sh`** (D-218) — `BACKUP_DIR`의 백업 목록을 보여주고 번호로 고르면
+복원한다. 사용법은 스크립트 상단 주석 참고, 요약:
+
+```bash
+./scripts/restore.sh          # 안전 모드: 운영 DB를 안 건드리고 ondol_restore로 복원
+./scripts/restore.sh --live   # 앱을 먼저 내린 뒤: 운영 DB/uploads를 직접 교체(타이핑 확인 필요)
+```
+
+- 안전 모드(기본)는 아래 수동 절차의 1~2단계를 대신 해준다 — 고른 덤프를 `${PG_DB}_restore`
+  DB에 풀고, 같은 시각의 uploads 백업이 있으면 `uploads-restore-<타임스탬프>/`에 풀어둔다.
+  3~4단계(검증·교체)는 여전히 사람이 판단한다.
+- `--live`는 확인 프롬프트에 `PG_DB` 값을 그대로 입력해야 진행되는 안전장치가 있지만, 그래도
+  파괴적이다 — 반드시 앱을 먼저 내리고(`docker compose stop app`) 쓴다.
+
+수동으로 하려면(스크립트가 하는 일을 그대로 손으로):
+
 ```bash
 # 1) 앱 정지 (쓰기 유입 차단)
 docker compose -f docker-compose.prod.yml stop app
@@ -207,7 +223,7 @@ gunzip -c /work/backups/ondol-<날짜>.sql.gz | \
 # 4) uploads/ 복원 (rsync 역방향) → 앱 기동
 docker compose -f docker-compose.prod.yml start app
 ```
-- **복원 리허설을 분기 1회** — 빈 DB에 최신 덤프를 실제로 복원해 기동까지 확인한다. 복원이 안 되는 백업은 없는 것과 같다.
+- **복원 리허설을 분기 1회** — 빈 DB에 최신 덤프를 실제로 복원해 기동까지 확인한다. 복원이 안 되는 백업은 없는 것과 같다. (`scripts/restore.sh` 안전 모드로 하면 운영 DB에 영향 없이 리허설 가능)
 - 마이그레이션 러너(D-073)가 기동 시 스키마 차이를 전진 적용하므로, 구버전 덤프를 신버전 앱에 물려도 된다(역방향은 불가 — 롤백 절 참고).
 
 ## 성능 점검 루틴 (주 1회 권장)

@@ -1,14 +1,38 @@
 #!/usr/bin/env bash
 # Ondol 정기 백업 (프로덕션 하드닝) — DB(pg_dump) + 업로드 파일 + 보존(retention).
-#   scripts/backup.sh
-# cron 예시 (매일 03:30):
-#   30 3 * * *  cd /opt/ondol && ./scripts/backup.sh >> /var/log/ondol-backup.log 2>&1
+#
+# ── 사용 예시 ──
+#   ./scripts/backup.sh                       # .env(또는 ENV_FILE)를 읽어 기본 설정으로 1회 백업
+#   BACKUP_DIR=/mnt/nas/ondol-backups ./scripts/backup.sh   # 저장 위치만 즉석에서 덮어쓰기
+#   ENV_FILE=/opt/ondol/.env.prod ./scripts/backup.sh       # 다른 .env를 명시적으로 지정
+#
+#   cron 예시 (매일 03:30, /opt/ondol 에 저장소가 있다고 가정):
+#     30 3 * * *  cd /opt/ondol && ./scripts/backup.sh >> /var/log/ondol-backup.log 2>&1
+#
+# ── env 설정 (.env에 아래 값을 두면 자동으로 읽는다 — 없으면 스크립트 상단 기본값 사용) ──
+#   BACKUP_DIR    백업 저장 위치 (기본 /data/ondol/backups). DB와 다른 디스크/오프사이트 권장.
+#   PG_CONTAINER  postgres 컨테이너명 (기본 ondol-pg, docker-compose.prod.yml 기준)
+#   PG_USER       DB 사용자 (기본 ondol)
+#   PG_DB         DB 이름 (기본 ondol)
+#   UPLOADS_DIR   업로드 디렉터리 (기본 ./uploads) — compose의 UPLOADS_DIR과 일치시킬 것
+#   KEEP_DAYS     보존 일수 — 이 일수를 초과한 백업 파일은 자동 삭제 (기본 14)
+#   DATABASE_URL  PG_CONTAINER가 없을 때(로컬 postgres) pg_dump 폴백 접속 문자열 — .env에 이미 있음
 #
 # 동작: docker compose 의 ondol-pg 에서 gzip 압축 덤프 + uploads/ tar + N일 초과분 정리.
-# "백업은 복원해 봐야 백업이다" — 복원 절차는 docs/OPERATIONS.md 참고.
+# "백업은 복원해 봐야 백업이다" — 복원은 scripts/restore.sh (docs/OPERATIONS.md 참고).
 set -euo pipefail
 
-# ── 설정 (환경변수로 덮어쓰기 가능) ──
+# ── .env 로드 (있으면) — BACKUP_DIR/PG_*/KEEP_DAYS/DATABASE_URL 등을 여기서 읽는다.
+#    다른 파일을 쓰려면 ENV_FILE=/path/to/.env 로 지정.
+ENV_FILE="${ENV_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+
+# ── 설정 (환경변수 또는 위 .env로 덮어쓰기 가능) ──
 BACKUP_DIR="${BACKUP_DIR:-/data/ondol/backups}"     # 백업 저장 위치(가급적 DB와 다른 디스크/오프사이트 동기 대상)
 PG_CONTAINER="${PG_CONTAINER:-ondol-pg}"            # postgres 컨테이너명(compose.prod)
 PG_USER="${PG_USER:-ondol}"
