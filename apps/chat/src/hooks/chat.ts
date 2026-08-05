@@ -6,6 +6,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { chatClient } from '../data/chatClient';
+import { ApiClientError } from '../data/httpClient';
+import { useOfflineQueue } from '../stores/offlineQueue';
 import { useInvalidate } from './invalidate';
 import type { ConversationCard, ConversationSettingsPatch, ConversationUpdatePatch, Message } from '../api/types';
 
@@ -76,37 +78,62 @@ export function useLoadOlderMessages(id: number) {
 }
 
 /**
- * 낙관적 전송 — 보낸 즉시 화면에 올리고, 실패하면 되돌린다.
+ * 낙관적 전송 — 보낸 즉시 화면에 올린다. 실패하면 **서버가 답했는지**로 갈린다(2-8):
+ * 서버가 거부했으면(레이트리밋·읽기전용 등 `ApiClientError`) 되돌린다 — 재시도해도 같은
+ * 답이 반복될 뿐이다. 네트워크 자체가 끊겨 응답을 못 받았으면 **오프라인 전송 큐**에
+ * 남겨 화면에 그대로 두고, 사용자가 눌러서 재시도할 수 있게 한다.
+ *
+ * 재시도는 `content`(변수)를 다시 부르는 게 아니라 **저장해 둔 `client_message_id`를
+ * 그대로 재사용**해야 한다 — 그래야 실제로는 도착했는데 응답만 유실된 경우에도 서버가
+ * 같은 메시지를 돌려준다(D-148 선점).
+ *
  * 임시 메시지는 **음수 id** 로 구분한다(서버 id 와 절대 겹치지 않는다).
  */
 export function useSendMessage(id: number) {
   const qc = useQueryClient();
   const invalidate = useInvalidate();
+  const markFailed = useOfflineQueue((s) => s.markFailed);
+  const clearFailed = useOfflineQueue((s) => s.clearFailed);
   return useMutation({
-    mutationFn: (content: string) => chatClient.send(id, content),
-    onMutate: async (content: string) => {
+    mutationFn: (vars: { content: string; clientMessageId: string }) =>
+      chatClient.send(id, vars.content, vars.clientMessageId),
+    onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: keys.messages(id) });
       const previous = qc.getQueryData<Message[]>(keys.messages(id)) ?? [];
+      // 재시도라면 이 client_message_id 를 가진 낙관적 자리가 이미 있다 — 새로 만들지 않고
+      // 그 자리를 그대로 쓴다(실패 표시만 잠깐 걷어 "전송 중"으로 되돌아간다).
+      const existing = previous.find((m) => m.client_message_id === vars.clientMessageId);
+      if (existing) {
+        clearFailed(vars.clientMessageId);
+        return { previous, optimisticId: existing.id };
+      }
       const optimistic: Message = {
         id: -Date.now(),
         conversation_id: id,
         sender_id: null,
         sender_name: '',
         sender_avatar: '',
-        content: content.trim(),
+        content: vars.content.trim(),
         created_at: new Date().toISOString(),
         deleted_at: null,
         deleted_by: null,
         attachments: [],
-        client_message_id: null,
+        client_message_id: vars.clientMessageId,
       };
       qc.setQueryData<Message[]>(keys.messages(id), [...previous, optimistic]);
       return { previous, optimisticId: optimistic.id };
     },
-    onError: (_err, _content, ctx) => {
-      if (ctx) qc.setQueryData<Message[]>(keys.messages(id), ctx.previous);
+    onError: (err, vars, ctx) => {
+      if (err instanceof ApiClientError) {
+        // 서버가 거부했다 — 오프라인이 아니다. 되돌린다(기존 동작).
+        if (ctx) qc.setQueryData<Message[]>(keys.messages(id), ctx.previous);
+        return;
+      }
+      // 네트워크 실패 — 낙관적 자리는 화면에 남기고, 재전송 대상으로 표시만 해 둔다.
+      markFailed(vars.clientMessageId, { conversationId: id, content: vars.content });
     },
-    onSuccess: (saved, _content, ctx) => {
+    onSuccess: (saved, vars, ctx) => {
+      clearFailed(vars.clientMessageId);
       // 실시간 이벤트(`useChatRealtime`)가 REST 응답보다 먼저 도착하면, 그쪽이 이미 실제 id로
       // 한 줄을 끼워 넣어 뒀을 수 있다 — 서버가 소켓 발행을 HTTP 응답보다 먼저 하기 때문에
       // 순서가 뒤집힐 수 있다(§16-2 실시간 팬아웃). 그 경우 낙관적 자리를 그냥 지우면 되고,

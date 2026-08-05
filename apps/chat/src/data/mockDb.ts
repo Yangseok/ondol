@@ -230,6 +230,10 @@ function msg(
 let nextMessageId = 100;
 let nextConversationId = 10;
 
+/** 오프라인 전송 큐(§11-4 2-8) 목업 트리거 — 이 본문 그대로 보내면 첫 시도만 실패한다. */
+export const NETWORK_FAIL_TRIGGER = '__offline__';
+const failedOnce = new Set<string>();
+
 /** 서버의 `is_unread` 와 같은 규칙 — 커서보다 뒤이고 내가 보낸 것이 아닌 메시지. */
 function unreadOf(c: MockConversation, me: number): number {
   const cursor = c.cursors[me] ?? 0;
@@ -286,8 +290,28 @@ export const mockDb = {
     return all.slice(0, limit);
   },
 
-  async send(id: number, me: number, content: string): Promise<Message> {
+  /**
+   * `clientMessageId`(§11-4 2-8)가 이미 이 대화에 있으면 **새로 만들지 않고 그 행을
+   * 그대로 돌려준다** — 서버의 `UNIQUE(conversation_id, client_message_id)` + 선점(D-148)을
+   * 목업에서도 미러링한다. 재시도가 실제로는 이미 도착했던 전송이어도 두 번 남지 않는다.
+   *
+   * 본문이 `NETWORK_FAIL_TRIGGER` 면 **네트워크 실패를 흉내 낸다**(`ApiClientError`가 아닌
+   * 평범한 `Error`) — 오프라인 전송 큐(2-8)는 실패 경로가 진짜 어려운 부분이라, 로그인의
+   * `MOCK_TRIGGERS`(authClient.ts)와 같은 이유로 목업이 그 경로를 낼 수 있어야 한다.
+   * 이 표도 실서버 연결과 동시에 사라진다(파일째 교체).
+   */
+  async send(id: number, me: number, content: string, clientMessageId?: string): Promise<Message> {
     await delay(150);
+    // 같은 client_message_id 의 **첫 시도만** 실패한다 — 재시도(같은 id, 2번째 호출)는
+    // 성공해야 "재전송이 실제로 되는지"까지 확인할 수 있다.
+    if (content.trim() === NETWORK_FAIL_TRIGGER && clientMessageId && !failedOnce.has(clientMessageId)) {
+      failedOnce.add(clientMessageId);
+      throw new Error('network_error');
+    }
+    if (clientMessageId) {
+      const dup = messages.find((m) => m.conversation_id === id && m.client_message_id === clientMessageId);
+      if (dup) return dup;
+    }
     const trimmed = content.trim();
     if (!trimmed) throw new Error('empty_content');
     const m: Message = {
@@ -301,7 +325,7 @@ export const mockDb = {
       deleted_at: null,
       deleted_by: null,
       attachments: [],
-      client_message_id: null,
+      client_message_id: clientMessageId ?? null,
     };
     messages = [...messages, m];
     const c = conversations.find((x) => x.id === id);

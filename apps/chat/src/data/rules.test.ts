@@ -16,6 +16,7 @@ import {
   canAcceptInvite,
   canAdmitParticipant,
   effectiveCapacity,
+  generateClientMessageId,
   generateRoomSlug,
   canDeleteMessage,
   canOpenDirect,
@@ -370,6 +371,17 @@ describe('generateRoomSlug (§16-3-A)', () => {
 
   it('매번 다른 값을 만든다', () => {
     expect(generateRoomSlug()).not.toBe(generateRoomSlug());
+  });
+});
+
+describe('generateClientMessageId (§11-4 2-8)', () => {
+  it('서버 uuid::Uuid 가 파싱할 수 있는 형식으로 만든다', () => {
+    const id = generateClientMessageId();
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+
+  it('매번 다른 값을 만든다 — 재시도 때는 이 함수를 다시 부르지 않고 저장해 둔 값을 재사용해야 한다', () => {
+    expect(generateClientMessageId()).not.toBe(generateClientMessageId());
   });
 });
 

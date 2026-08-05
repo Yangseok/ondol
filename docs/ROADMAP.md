@@ -398,9 +398,9 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
 - [x] **토큰을 `expo-secure-store` 로 (D-209)** — `rememberMe=false` 면 저장하지 않는다. 웹은
       SecureStore 자체가 없어 메모리뿐(새로고침하면 로그아웃) — README 의 "Expo Go·웹에서
       그대로 돈다"는 화면 확인용 전제였지 세션 영속을 약속한 적이 없다는 점을 명시했다
-- [ ] **오프라인 전송 큐 (§11-4 2-8)** — 앱이 실패 메시지를 보관·재시도. 멱등키
-      `client_message_id` 는 계약에 있으나 **앱이 아직 채우지 않는다**(항상 null).
-      목업에는 전송 실패가 없어 M7 에서 검증할 수 없었다
+- [x] **오프라인 전송 큐 (§11-4 2-8)** — D-228. 서버는 이미 준비돼 있었다(D-199 멱등키
+      선점) — 앱이 `client_message_id`를 생성·전송하지 않던 것과, 네트워크 실패를 되돌리기만
+      하고 재시도 수단을 안 남기던 것 둘을 마감
 - [x] **그룹 아바타 서버 저장 (D-206 잔여, D-210)** — `chat_conversations.avatar` 컬럼 신설,
       `PATCH /chat/conversations/{id}` 가 title·avatar 둘 다 부분 갱신(보낸 필드만). 방장
       판정을 하나로 묶었다(`ChatService::rename` → `update`). 목록·상세·생성 응답 전부

@@ -120,6 +120,7 @@ const ko = {
   'people.result.rejected_recently': '지금은 다시 요청할 수 없습니다.',
 
   'room.attach': '사진 첨부',
+  'room.send_failed': '전송 실패 — 눌러서 다시 보내기',
   'room.deleted': '삭제된 메시지입니다',
   'room.delete': '삭제',
   'room.delete_confirm': '이 메시지를 삭제할까요? 모두에게 보이지 않게 됩니다.',
@@ -377,6 +378,7 @@ const en: Catalog = {
   'people.result.rejected_recently': 'You cannot request again right now.',
 
   'room.attach': 'Attach photo',
+  'room.send_failed': 'Send failed — tap to retry',
   'room.deleted': 'This message was deleted',
   'room.delete': 'Delete',
   'room.delete_confirm': 'Delete this message? It will disappear for everyone.',
@@ -628,6 +630,7 @@ const ja: Catalog = {
   'people.result.rejected_recently': '今はもう一度リクエストできません。',
 
   'room.attach': '写真を添付',
+  'room.send_failed': '送信失敗 — タップして再送信',
   'room.deleted': '削除されたメッセージです',
   'room.delete': '削除',
   'room.delete_confirm': 'このメッセージを削除しますか？ 全員に表示されなくなります。',

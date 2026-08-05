@@ -35,7 +35,13 @@ export interface ChatClient {
   conversation(id: number): Promise<ConversationDetail>;
   /** 최신순. `before` 보다 작은 id 를 `limit` 건 — 서버의 커서 페이지네이션과 동일. */
   messages(id: number, before: number | null, limit: number): Promise<Message[]>;
-  send(id: number, content: string): Promise<Message>;
+  /**
+   * `clientMessageId` 는 오프라인 전송 큐(§11-4 2-8)의 멱등키 — 재시도는 **같은 값**을
+   * 다시 실어 보내야 한다(`generateClientMessageId()`는 보내는 쪽이 최초 1회만 부른다).
+   * 서버가 `UNIQUE(conversation_id, client_message_id)`로 중복을 걸러 기존 메시지를
+   * 그대로 돌려준다(D-148 선점) — 실제로는 도착했는데 응답만 유실된 재시도도 안전하다.
+   */
+  send(id: number, content: string, clientMessageId: string): Promise<Message>;
   markRead(id: number, upToMessageId: number): Promise<number | null>;
   unreadTotal(): Promise<number>;
   searchUsers(q: string): Promise<UserSummary[]>;
@@ -84,7 +90,7 @@ const mockClient: ChatClient = {
   listConversations: () => mockDb.listConversations(ME.id),
   conversation: (id) => mockDb.conversation(id, ME.id),
   messages: (id, before, limit) => mockDb.messages(id, before, limit),
-  send: (id, content) => mockDb.send(id, ME.id, content),
+  send: (id, content, clientMessageId) => mockDb.send(id, ME.id, content, clientMessageId),
   markRead: (id, upTo) => mockDb.markRead(id, ME.id, upTo),
   unreadTotal: () => mockDb.unreadTotal(ME.id),
   searchUsers: (q) => mockDb.searchUsers(q, ME.id),
@@ -120,10 +126,15 @@ interface PagedEnvelope<T> {
   page: { next_before?: number | null };
 }
 
-async function sendMessage(id: number, content: string, attachmentIds: number[]): Promise<Message> {
+async function sendMessage(
+  id: number,
+  content: string,
+  attachmentIds: number[],
+  clientMessageId?: string,
+): Promise<Message> {
   const res = await apiFetch<Envelope<Message>>(`/chat/conversations/${id}/messages`, {
     method: 'POST',
-    body: { content, attachment_ids: attachmentIds },
+    body: { content, attachment_ids: attachmentIds, client_message_id: clientMessageId },
   });
   return res.data;
 }
@@ -146,7 +157,7 @@ const realClient: ChatClient = {
     const { data } = await apiFetch<PagedEnvelope<Message>>(`/chat/conversations/${id}/messages?${qs}`);
     return data;
   },
-  send: (id, content) => sendMessage(id, content, []),
+  send: (id, content, clientMessageId) => sendMessage(id, content, [], clientMessageId),
   async markRead(id, upToMessageId) {
     const { data } = await apiFetch<Envelope<{ last_read_message_id: number | null }>>(
       `/chat/conversations/${id}/read`,

@@ -33,11 +33,13 @@ import {
   canReportMessage,
   canSendIn,
   effectiveRetentionDays,
+  generateClientMessageId,
   isHiddenByBlock,
   isSendable,
   shouldShowRetentionNotice,
 } from '../../../src/data/rules';
 import { useBlockUser, useBlockedIds, useReport } from '../../../src/hooks/moderation';
+import { useOfflineQueue } from '../../../src/stores/offlineQueue';
 import {
   PAGE_SIZE,
   displayTitle,
@@ -86,13 +88,18 @@ function Bubble({
   mine,
   showName,
   blocked,
+  failed,
   onLongPress,
+  onRetry,
 }: {
   message: Message;
   mine: boolean;
   showName: boolean;
   blocked: boolean;
+  /** 네트워크 실패로 오프라인 전송 큐에 남은 메시지인가 (§11-4 2-8). */
+  failed: boolean;
   onLongPress: () => void;
+  onRetry: () => void;
 }) {
   const t = useT();
   const lang = useSessionStore((s) => s.lang);
@@ -130,21 +137,29 @@ function Bubble({
 
   return (
     <Pressable
-      onLongPress={onLongPress}
+      // 실패한 전송은 눌러서 재시도한다(2-8) — 아직 서버에 없는 자리(전송 중·실패)는
+      // 길게 눌러도 삭제·신고 메뉴를 띄우지 않는다(그 메뉴는 실제 메시지 id 가 있어야 뜻이 있다).
+      onPress={failed ? onRetry : undefined}
+      onLongPress={pending ? undefined : onLongPress}
       delayLongPress={350}
       className={`px-4 py-1 ${mine ? 'items-end' : 'items-start'}`}
     >
       {showName && !mine ? <Muted className="mb-0.5 ml-1 text-xs">{message.sender_name}</Muted> : null}
       <View className={`max-w-[78%] flex-row items-end gap-1 ${mine ? '' : 'flex-row-reverse'}`}>
-        {/* 시각은 줄어들면 안 된다 — 줄어들면 "오후 07:06" 이 두 줄로 접힌다. */}
-        <Muted className="mb-0.5 shrink-0 text-[10px]">{timeStamp(message.created_at, lang)}</Muted>
+        {/* 실패했으면 시각 대신 "!" — 눌러서 다시 보낸다는 신호. 시각은 줄어들면 안 된다 —
+            줄어들면 "오후 07:06" 이 두 줄로 접힌다. */}
+        {failed ? (
+          <Ionicons name="alert-circle" size={14} color="#dc2626" accessibilityLabel={t('room.send_failed')} />
+        ) : (
+          <Muted className="mb-0.5 shrink-0 text-[10px]">{timeStamp(message.created_at, lang)}</Muted>
+        )}
         {/* `shrink` 가 핵심이다: React Native 는 flexShrink 기본값이 **0** 이라(웹 CSS 는 1),
             이게 없으면 긴 메시지가 위 `max-w-[78%]` 를 무시하고 한 줄로 뻗어 화면 밖으로 잘린다.
             줄어들 수 있어야 비로소 안쪽 Text 가 줄바꿈한다. */}
         <View
           className={`shrink rounded-2xl px-3 py-2 ${
             mine ? 'bg-brand' : 'bg-neutral-100 dark:bg-neutral-800'
-          } ${pending ? 'opacity-60' : ''}`}
+          } ${pending || failed ? 'opacity-60' : ''}`}
         >
           {message.attachments.map((a) => (
             <Image
@@ -207,6 +222,8 @@ export default function ChatRoomScreen() {
   const markRead = useMarkRead(conversationId);
   const loadOlder = useLoadOlderMessages(conversationId);
   const [draft, setDraft] = useState('');
+  // 오프라인 전송 큐(2-8) — 어느 낙관적 자리가 재전송 대기 중인지.
+  const failedByClientId = useOfflineQueue((s) => s.byClientMessageId);
 
   // 신고·차단 (§11-3) — 둘은 **짝으로 간다**: 신고만 있으면 처리될 때까지 계속 당하고,
   // 차단만 있으면 가해자가 다음 사람에게 간다. 그래서 같은 시트에서 함께 제안한다.
@@ -285,8 +302,15 @@ export default function ChatRoomScreen() {
     // 본문도 첨부도 없으면 보내지 않는다 — 규칙은 `rules.isSendable` 하나다 (2-1).
     if (!isSendable(content, 0)) return;
     setDraft('');
-    send.mutate(content);
+    // 여기서 한 번만 만든다 — 재시도는 이 값을 그대로 재사용해야 멱등키 구실을 한다 (2-8).
+    send.mutate({ content, clientMessageId: generateClientMessageId() });
   };
+
+  /** 오프라인 전송 큐(2-8) 재시도 — 실패했던 그 메시지의 client_message_id 를 그대로 쓴다. */
+  function retry(message: Message) {
+    if (!message.client_message_id) return;
+    send.mutate({ content: message.content, clientMessageId: message.client_message_id });
+  }
 
   /**
    * 사진 첨부 (2-1) — 고른 즉시 보낸다.
@@ -367,13 +391,16 @@ export default function ChatRoomScreen() {
             const showName =
               !above || above.kind === 'day' || above.message.sender_id !== item.message.sender_id;
             void separators;
+            const clientId = item.message.client_message_id;
             return (
               <Bubble
                 message={item.message}
                 mine={item.message.sender_id === me || item.message.id < 0}
                 showName={showName}
                 blocked={isHiddenByBlock(item.message, blockedIds)}
+                failed={clientId != null && clientId in failedByClientId}
                 onLongPress={() => setTarget(item.message)}
+                onRetry={() => retry(item.message)}
               />
             );
           }}

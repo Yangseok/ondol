@@ -193,6 +193,26 @@ export function isSendable(content: string, attachmentCount: number): boolean {
 }
 
 /**
+ * 오프라인 전송 큐(§11-4 2-8)의 멱등키 — 보내기 전에 만들어 두면, 네트워크 실패로
+ * 재시도해도 **같은 값**을 다시 실어 보낼 수 있다. 서버가 `UNIQUE(conversation_id,
+ * client_message_id)`로 중복을 걸러 기존 메시지를 그대로 돌려주므로(D-148 선점), 실제로
+ * 도착했는데 응답만 유실된 경우에도 메시지가 두 번 남지 않는다.
+ *
+ * CSPRNG 가 아니다 — `generateRoomSlug()` 와 같은 판단이다: 이 값은 비밀이 아니라 "같은
+ * 전송인지"만 구분하면 충분하고, 충돌 확률은 이미 무시할 수준이다(v4 UUID ≈ 2^122).
+ *
+ * @server (화면 전용 — 서버는 값을 받기만 한다, `uuid::Uuid`가 형식만 본다)
+ */
+export function generateClientMessageId(): string {
+  const hex = () => Math.floor(Math.random() * 16).toString(16);
+  const bytes = Array.from({ length: 32 }, hex);
+  bytes[12] = '4'; // 버전 4
+  bytes[16] = ((Math.floor(Math.random() * 4) + 8)).toString(16); // 변형 비트(8~b)
+  const s = bytes.join('');
+  return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`;
+}
+
+/**
  * 이 대화에 쓸 수 있는가 (§11-5 read_only → 403 read_only_conversation).
  *
  * @server domain::chat::can_send_in
