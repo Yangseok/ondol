@@ -475,7 +475,9 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                         "login_id": {"type":"string"},
                         "password": {"type":"string"},
                         "scope": {"type":"string","description":"Space separated; empty means every scope granted to the client"},
-                        "captcha": {"type":"object","description":"Present only when retrying after captcha_required","properties":{"id":{"type":"string"},"answer":{"type":"string"}}}
+                        "captcha": {"type":"object","description":"Present only when retrying after captcha_required","properties":{"id":{"type":"string"},"answer":{"type":"string"}}},
+                        "device": {"type":"object","description":"Registers/refreshes this device (§12-2). Omit to skip device management for this session.","properties":{"device_id":{"type":"string"},"platform":{"type":"string","description":"ios | android | web"},"model":{"type":"string"},"os_version":{"type":"string"},"app_version":{"type":"string"}}},
+                        "lang": {"type":"string","description":"UI language of the caller — used for the new-device-login email, if one is sent"}
                     })
                 ),
                 "responses": r_get
@@ -491,7 +493,9 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                         "identity_token": {"type":"string","description":"JWT from expo-apple-authentication"},
                         "nonce": {"type":"string","description":"Must match the token's nonce when the app sent one"},
                         "name": {"type":"string","description":"Apple gives the name on first sign-in only"},
-                        "scope": {"type":"string"}
+                        "scope": {"type":"string"},
+                        "device": {"type":"object","description":"Same shape as /auth/login's device field (§12-2)"},
+                        "lang": {"type":"string"}
                     })
                 ),
                 "responses": r_get
@@ -501,10 +505,37 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
                 "description": "Logging in is not by itself consent to undo a deletion, so the login endpoint stops at `withdrawal_pending`; the undo happens only here, when the user explicitly asks. Credentials are verified again because the app has no session to remember that the password was just accepted. Returns 409 `not_withdrawing` if there is nothing to undo.",
                 "requestBody": body(
                     json!(["client_id", "login_id", "password"]),
-                    json!({ "client_id": {"type":"string"}, "login_id": {"type":"string"}, "password": {"type":"string"} })
+                    json!({
+                        "client_id": {"type":"string"}, "login_id": {"type":"string"}, "password": {"type":"string"},
+                        "device": {"type":"object","description":"Same shape as /auth/login's device field (§12-2)"},
+                        "lang": {"type":"string"}
+                    })
                 ),
                 "responses": r_get
             }},
+            "/auth/devices": { "get": {
+                "tags": ["Read"], "summary": "My registered devices (§12-2)",
+                "description": "Devices are registered via the `device` field on /auth/login, /auth/social/apple and /auth/restore — there is no separate registration call. Lists active (non-revoked) devices, most recently used first; `current` marks the device this very request's token belongs to. Web sessions and third-party app tokens have no device, so this list is empty for them.",
+                "security": [{ "oauth2": [] }],
+                "responses": r_get
+            }},
+            "/auth/devices/{device_id}": {
+                "patch": {
+                    "tags": ["Write/order"], "summary": "Rename a device (label only)",
+                    "description": "Only the label changes — platform/model/versions are set by the device itself at login. 404 if the device is not mine or already revoked.",
+                    "security": [{ "oauth2": [] }],
+                    "parameters": [ p("device_id","path","string",true,"Device ID") ],
+                    "requestBody": body(json!(["label"]), json!({ "label": {"type":"string"} })),
+                    "responses": r_get
+                },
+                "delete": {
+                    "tags": ["Write/order"], "summary": "Remote sign-out for this device",
+                    "description": "Marks the device revoked and, in the same transaction, revokes every `api_tokens` row tied to it — a 'remote logout' that only removed the device from the list without also killing its tokens would be lying (D-157). Revoking the device this very request authenticated with signs that device out immediately (its next request answers 401). 404 if the device is not mine or already revoked.",
+                    "security": [{ "oauth2": [] }],
+                    "parameters": [ p("device_id","path","string",true,"Device ID") ],
+                    "responses": r_get
+                }
+            },
             "/auth/withdrawal-options": { "get": {
                 "tags": ["Read"], "summary": "Re-authentication methods and grace policy",
                 "description": "What the account actually has. Social-only members cannot know their password (a random UUID is stored at signup), so drawing a password field alone would leave them unable to delete their account. `grace_days` comes from the same setting the web uses — the policy is not split in two.",

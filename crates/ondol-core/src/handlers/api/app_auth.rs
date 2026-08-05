@@ -40,6 +40,13 @@ pub struct LoginBody {
     /// 비우면 클라이언트에 승인된 스코프 전부.
     #[serde(default)]
     pub scope: String,
+    /// 기기 등록(§12-2, D-172) — 없으면(웹 등) 기기 관리 대상에서 빠진다.
+    #[serde(default)]
+    pub device: Option<super::devices::DeviceInfo>,
+    /// 이 로그인을 보낸 사람의 UI 언어 — 새 기기 알림 메일이 이 언어로 나간다(D-151과 같은
+    /// 원칙: 메일은 그 메일을 유발한 요청 안에서 나가므로 별도 저장 없이 요청값을 쓴다).
+    #[serde(default)]
+    pub lang: String,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +138,10 @@ pub async fn app_login(
         LoginOutcome::Granted(grant) => {
             state.login_throttle.reset(&throttle_key).await;
             let scopes = grant_scopes(&granted, &body.scope);
-            let session = issue_session(&state, client_db, grant.user_id, &scopes).await?;
+            let session = issue_session(
+                &state, client_db, grant.user_id, &scopes, body.device.as_ref(), &ip, &body.lang,
+            )
+            .await?;
             Ok(Json(session).into_response())
         }
     }
@@ -208,18 +218,44 @@ async fn purge_at(state: &AppState, user_id: i64) -> Result<Option<String>, sqlx
 ///
 /// `api_tokens.user_id` 가 채워진 **사용자 토큰**이다 — 채팅이 요구하는 그것(D-169).
 /// 앱 토큰(client_credentials)으로는 "내 대화"가 성립하지 않는다.
+///
+/// `device`가 있으면 기기를 등록/갱신하고(§12-2, D-172) 발급하는 토큰에 `device_id`를
+/// 같이 찍는다 — 그래야 나중에 이 기기를 원격 로그아웃할 때 이 토큰까지 폐기된다.
+/// 처음 보는 기기면 새 기기 로그인 알림을 큐잉한다(로그인 응답을 SMTP 왕복으로 늦추지
+/// 않도록 백그라운드로 던진다 — `moderation::score_signup_and_record`와 같은 패턴).
 async fn issue_session(
     state: &AppState,
     client_db: i64,
     user_id: i64,
     scopes: &str,
+    device: Option<&super::devices::DeviceInfo>,
+    ip: &str,
+    lang: &str,
 ) -> std::result::Result<serde_json::Value, Response> {
+    // 기기 등록을 **토큰 삽입보다 먼저** 한다 — 그래야 검증을 통과한 device_id 를 그 토큰의
+    // device_id 컬럼에 바로 찍는다(등록 실패·형식 오류면 device_id 없는 보통 토큰이 된다).
+    let mut device_id: Option<String> = None;
+    if let Some(info) = device {
+        match super::devices::register_device(state, user_id, info, ip).await {
+            Ok(Some((id, is_new))) => {
+                device_id = Some(id);
+                if is_new {
+                    notify_new_device(state, user_id, info, lang);
+                }
+            }
+            Ok(None) => {} // 형식이 잘못됨 — 로그인은 계속하되 기기 없는 토큰이 된다
+            // 기기 등록 실패는 로그인 자체를 막지 않는다 — 부가 기능이다. 다만 삼키지
+            // 않는다(D-102): 스키마 문제 등 실제 결함이라면 로그로 드러나야 한다.
+            Err(e) => tracing::warn!("[app_auth] 기기 등록 실패(user {user_id}): {e}"),
+        }
+    }
+
     let access = rand_token("rbt");
     let refresh = rand_token("rbr");
     let now = Utc::now();
     sqlx::query(
-        "INSERT INTO api_tokens(token_hash, refresh_hash, client_id, user_id, scopes, expires_at, refresh_expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO api_tokens(token_hash, refresh_hash, client_id, user_id, scopes, expires_at, refresh_expires_at, device_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(sha256_hex(&access))
     .bind(sha256_hex(&refresh))
@@ -228,6 +264,7 @@ async fn issue_session(
     .bind(scopes)
     .bind(now + chrono::Duration::hours(1))
     .bind(now + chrono::Duration::days(30))
+    .bind(&device_id)
     .execute(&state.pool)
     .await
     .map_err(db_500)?;
@@ -251,6 +288,59 @@ async fn issue_session(
         "scopes": scopes.split_whitespace().collect::<Vec<_>>(),
         "user": { "id": id, "name": name, "avatar": avatar },
     }))
+}
+
+/// 새 기기 로그인 알림(§12-2, D-172) — `site_settings.device_login_notify` 로 끈다.
+/// 로그인 응답을 SMTP 왕복만큼 늦추지 않도록 백그라운드로 던진다
+/// (`moderation::score_signup_and_record` 와 같은 패턴).
+fn notify_new_device(state: &AppState, user_id: i64, info: &super::devices::DeviceInfo, lang: &str) {
+    let state = state.clone();
+    let info = info.clone();
+    let lang = lang.to_string();
+    tokio::spawn(async move {
+        if let Err(e) = send_new_device_mail(&state, user_id, &info, &lang).await {
+            tracing::warn!("[app_auth] 새 기기 알림 발송 실패(user {user_id}): {e}");
+        }
+    });
+}
+
+async fn send_new_device_mail(
+    state: &AppState,
+    user_id: i64,
+    info: &super::devices::DeviceInfo,
+    lang: &str,
+) -> anyhow::Result<()> {
+    let enabled = crate::handlers::setting_value(state, "device_login_notify", "1")
+        .await
+        .unwrap_or_else(|_| "1".to_string());
+    if enabled != "1" {
+        return Ok(());
+    }
+    let user: Option<(String, String)> =
+        sqlx::query_as("SELECT email, nickname FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((email, nickname)) = user else { return Ok(()) };
+    if email.is_empty() {
+        return Ok(()); // 소셜 전용 회원 등 이메일이 없으면 보낼 곳이 없다
+    }
+    let device_label = if info.model.trim().is_empty() {
+        info.platform.clone()
+    } else {
+        info.model.clone()
+    };
+    let site_name = crate::handlers::setting_value(state, "site_name", "Ondol")
+        .await
+        .unwrap_or_else(|_| "Ondol".to_string());
+    let (subject, body) = crate::mail::render_template(
+        &state.pool,
+        "new_device_login",
+        lang,
+        &[("nickname", &nickname), ("device", &device_label), ("site_name", &site_name)],
+    )
+    .await?;
+    state.mailer.send(&email, &subject, &body).await
 }
 
 // ─────────────────── 계정 삭제 (§11-4 2-12 · App Store 5.1.1(v)) ───────────────────
@@ -370,6 +460,10 @@ pub struct RestoreBody {
     pub client_id: String,
     pub login_id: String,
     pub password: String,
+    #[serde(default)]
+    pub device: Option<super::devices::DeviceInfo>,
+    #[serde(default)]
+    pub lang: String,
 }
 
 /// POST /api/v1/auth/restore — 유예 중인 계정을 되살리고 로그인한다.
@@ -427,14 +521,18 @@ pub async fn app_restore(
     state.login_throttle.reset(&format!("{}|{}", ip, login_id.to_lowercase())).await;
 
     let scopes = grant_scopes(&granted, "");
-    Ok(Json(issue_session(&state, client_db, user_id, &scopes).await?).into_response())
+    let session = issue_session(
+        &state, client_db, user_id, &scopes, body.device.as_ref(), &ip, &body.lang,
+    )
+    .await?;
+    Ok(Json(session).into_response())
 }
 
 /// 사용자 위임 토큰인가 — 앱 토큰(client_credentials)에는 "나"가 없다.
 // Err 에 완성된 JSON 응답을 담는 것이 이 계층의 관례다(`require_scope` 와 같은 이유) —
 // Box 로 줄이면 모든 호출부가 역참조로 오염돼 실익이 없다.
 #[allow(clippy::result_large_err)]
-fn require_user(auth: &ApiAuth) -> std::result::Result<i64, Response> {
+pub(super) fn require_user(auth: &ApiAuth) -> std::result::Result<i64, Response> {
     auth.user_id.ok_or_else(|| {
         err_json(
             StatusCode::FORBIDDEN,
@@ -501,6 +599,10 @@ pub struct AppleLoginBody {
     pub name: String,
     #[serde(default)]
     pub scope: String,
+    #[serde(default)]
+    pub device: Option<super::devices::DeviceInfo>,
+    #[serde(default)]
+    pub lang: String,
 }
 
 /// POST /api/v1/auth/social/apple — 네이티브 시트로 받은 `identityToken` 을 세션으로 바꾼다.
@@ -578,7 +680,11 @@ pub async fn app_login_apple(
     match verdict {
         Ok(LoginOutcome::Granted(grant)) => {
             let scopes = grant_scopes(&granted, &body.scope);
-            Ok(Json(issue_session(&state, client_db, grant.user_id, &scopes).await?).into_response())
+            let session = issue_session(
+                &state, client_db, grant.user_id, &scopes, body.device.as_ref(), &ip, &body.lang,
+            )
+            .await?;
+            Ok(Json(session).into_response())
         }
         Ok(LoginOutcome::WithdrawalPending { user_id }) => {
             let purge_at = purge_at(&state, user_id).await.map_err(db_500)?;

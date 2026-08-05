@@ -6676,6 +6676,77 @@ D-227에서 막 배운 "필요해지기 전에 만들지 않는다"를 바로 �
 - 서버는 이번에 변경하지 않았다(D-199에서 이미 완성) — 기존 `tests/chat_messages.rs`의
   멱등키 통합 테스트가 계속 그 계약을 지킨다.
 
+## D-229: 기기 API 3종 — 마지막 조각만 비어 있었다 (2026-08-06)
+
+Phase 18-0 잔여, 외부 자격증명 없이 바로 착수 가능한 항목이었다. 조사해 보니 D-172가
+이미 도메인 규칙 8종(`domain::device`, 순수 함수·테스트 완비)과 스키마
+(`user_devices`, `api_tokens.device_id`, `chat_push_tokens.device_id`)를 다 만들어
+뒀는데, **아무 데서도 호출되지 않고 있었다** — `grep "domain::device"`가 테스트 밖에서
+0건. 로그인이 기기를 등록하지 않으니 목록도 항상 비고, API 3개도 당연히 없었다.
+
+### 서버 — 등록은 로그인 요청에 얹는다, 별도 API가 아니다
+
+스펙 그대로: `POST /auth/login`(+ Apple·restore) 의 `device` 필드가 유일한 등록 경로다.
+`issue_session()`이 토큰을 만들기 **전에** `register_device()`를 불러 검증된
+`device_id`를 얻고, 그 값을 그대로 새 토큰의 `device_id` 컬럼에 찍는다 — 그래야 나중에
+이 기기를 원격 로그아웃할 때 이 토큰까지 함께 폐기된다.
+
+- **폐기는 트랜잭션 하나**: `user_devices.revoked_at` 을 찍는 것과 그 기기의
+  `api_tokens.revoked = true` 를 같은 트랜잭션에서 한다. 목록에서만 사라지고 세션이
+  살아 있으면 "원격 로그아웃"이 거짓말이 된다(D-157).
+- **`require_api` 미들웨어에 기기 폐기 검사를 얹었다**: 토큰 조회 쿼리에
+  `LEFT JOIN user_devices ... AND (t.device_id IS NULL OR d.revoked_at IS NULL)`.
+  `device_id` 가 없는 토큰(웹 세션·서드파티 앱)은 판정 대상이 아니다.
+- **refresh 토큰 회전에 구멍이 있었다**: `token_refresh`는 옛 토큰을 revoke 하고 새
+  행을 INSERT 하는데, 원래 코드는 `device_id` 를 안 이어받았다 — 회전된 토큰이
+  기기 연결 없이 발급되어, 그 기기를 원격 로그아웃해도 **다음 refresh 로 다시
+  살아나는** 구멍이었다. 옛 행에서 `device_id` 를 함께 SELECT 해 새 행에 그대로
+  넣는 것으로 고쳤다(새로 등록하지 않는다 — refresh 요청엔 애초에 기기 필드가 없다).
+- **상한(20대) 초과 시 축출도 트랜잭션 안에서**: `devices_to_evict`(이미 있던 순수
+  함수)가 고른 기기들을 `revoked_at` + `api_tokens.revoked` 둘 다 찍는다.
+- **새 기기 로그인 알림**: `mail.rs`에 `new_device_login` 시나리오 추가(`MAIL_SCENARIOS`
+  + i18n 카탈로그 3언어). 로그인 응답을 SMTP 왕복만큼 늦추지 않도록
+  `tokio::spawn`으로 던진다(`moderation::score_signup_and_record`와 같은 패턴).
+  메일 언어는 **로그인 요청에 실어 온 `lang`** 을 쓴다 — D-151("메일 언어는 그 메일을
+  유발한 요청 안에서 정해진다")과 같은 원칙, 이번에도 새 컬럼을 안 만들었다.
+  `site_settings.device_login_notify`(기본 켜짐)로 끈다.
+- **유령 기기 정리**: `maintenance.rs`에 6번째 단계로 추가 — 180일 미접속
+  `user_devices` 행을 지운다. `api_tokens.device_id`는 따로 revoke 하지 않는다 —
+  refresh 토큰이 30일에 만료되므로 180일 미접속 기기가 아직 유효한 토큰을 들고
+  있을 수 없다(만료가 이미 그 몫을 한다).
+
+### 대안(기각) — `device_login_notify` 관리자 UI 체크박스
+
+`/admin/settings`에 토글 체크박스를 추가하는 안을 생각했지만 이번엔 만들지 않았다 —
+DB 시드 기본값(켜짐)으로 이미 동작하고, 관리자가 끄고 싶으면 직접 값을 바꿀 수 있다.
+템플릿 편집까지 손대는 건 "기기 API 3종"이라는 원래 스코프를 넘는다고 판단했다.
+필요해지면(관리자가 실제로 이 설정을 만지고 싶어 하면) 그때 추가한다.
+
+### 앱 — `device_id` 는 SecureStore, 재전송 큐와는 다른 판단
+
+`getOrCreateDeviceId()`가 `expo-secure-store`에 UUID 하나를 저장한다 — D-228(오프라인
+전송 큐)에서 SecureStore를 "여러 건 쌓이는 텍스트 큐엔 안 맞는다"고 봤던 것과 달리,
+이번엔 **값 하나**(작고 안 자란다)라 SecureStore가 정확히 맞는 도구다. 웹은 D-209와
+같은 이유로 1차 범위 밖(SecureStore 자체가 없다) — `device` 필드 없이 로그인한다.
+
+설정 → 기기 관리 화면(목록·이름 변경·원격 로그아웃)을 새로 만들었다. **지금 이 기기를
+지우면 서버가 그 토큰을 이미 죽였으므로, 화면도 조용히 다음 401을 기다리지 않고
+`signOut()`을 바로 불러** 로그인 화면으로 돌린다 — 사용자가 로그아웃을 눈으로
+확인해야 한다(D-157, 다른 곳에서도 반복된 원칙).
+
+### 검증
+
+- 서버: `cargo build`/`clippy -D warnings` 클린. `domain::device`·`mail`·`i18n` 단위
+  테스트 전체 통과(파리티 테스트 `catalogs_loaded_with_key_parity` 포함). 신규
+  `tests/devices.rs` 8건(등록·중복 방지·이름 변경·소유자 아님 404·현재 기기 폐기 시
+  즉시 401·refresh 토큰도 함께 폐기·**refresh 로 회전된 토큰도 여전히 폐기 대상**·
+  상한 초과 축출) 전부 통과. `openapi_and_html_docs_cover_every_v1_route`(OpenAPI +
+  개발자 HTML 문서 커버리지 게이트)까지 통과 확인 — 새 라우트 문서화 누락이 있었으면
+  여기서 잡혔다. 전체 스위트(`cargo test -p ondol-core --features chat`) 회귀 없음.
+- 앱: `npm run typecheck`/`test`(65건) 클린. Chrome(mock)에서 실제 확인 — 기기 목록에
+  플랫폼 아이콘·"이 기기" 배지 표시, 이름 변경 반영, 다른 기기 로그아웃(목록에서
+  제거), **지금 기기 로그아웃 → 그 자리에서 로그인 화면으로 전환** 확인. 콘솔 에러 0건.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

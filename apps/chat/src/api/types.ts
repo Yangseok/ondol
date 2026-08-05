@@ -315,6 +315,21 @@ export interface AuthSession {
   user: UserSummary;
 }
 
+/** GET /chat/../auth/devices 한 줄 (§12-2, D-172) — 등록은 로그인 요청의 `device` 필드로만 한다. */
+export interface Device {
+  device_id: string;
+  platform: string;
+  model: string;
+  os_version: string;
+  app_version: string;
+  /** 사용자가 붙인 이름(선택) — 비어 있으면 화면이 platform/model로 대신 그린다. */
+  label: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  /** 지금 이 요청에 쓰인 토큰이 속한 기기인가. */
+  current: boolean;
+}
+
 /**
  * 로그인 실패 코드 — **아이디 오류와 비밀번호 오류를 구분하지 않는다**(계정 존재 여부 유출).
  * 화면은 이 코드로만 분기하고, 문구는 i18n 카탈로그에서 가져온다.

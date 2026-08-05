@@ -24,8 +24,10 @@ import type {
   WithdrawalResult,
 } from '../api/types';
 import { CLIENT_ID, IS_MOCK } from '../config';
+import { currentDeviceMeta, getOrCreateDeviceId } from './device';
 import { ME } from './mockDb';
 import { apiFetch, ApiClientError } from './httpClient';
+import { useSessionStore } from '../stores/session';
 
 /** 서버 오류 코드를 그대로 들고 다니는 예외 — 화면은 `code` 로만 분기한다. */
 export class AuthError extends Error {
@@ -188,6 +190,17 @@ function toAuthError(e: unknown): unknown {
   return e;
 }
 
+/**
+ * 로그인 요청에 실을 기기·언어 필드 (§12-2, D-172) — 웹에서는 `device_id`가 빈 문자열이라
+ * 아예 안 싣는다(서버가 그 경우 기기 등록을 건너뛴다, 굳이 빈 값을 보낼 이유가 없다).
+ */
+async function deviceFields(): Promise<{ device?: object; lang: string }> {
+  const deviceId = await getOrCreateDeviceId();
+  const lang = useSessionStore.getState().lang;
+  if (!deviceId) return { lang };
+  return { device: { device_id: deviceId, ...currentDeviceMeta() }, lang };
+}
+
 const realClient: AuthClient = {
   async login({ loginId, password, captcha }) {
     try {
@@ -199,6 +212,7 @@ const realClient: AuthClient = {
           login_id: loginId,
           password,
           captcha: captcha ? { id: captcha.id, answer: captcha.answer } : undefined,
+          ...(await deviceFields()),
         },
       });
     } catch (e) {
@@ -224,7 +238,7 @@ const realClient: AuthClient = {
       return await apiFetch<AuthSession>('/auth/restore', {
         method: 'POST',
         auth: false,
-        body: { client_id: CLIENT_ID, login_id: loginId, password },
+        body: { client_id: CLIENT_ID, login_id: loginId, password, ...(await deviceFields()) },
       });
     } catch (e) {
       throw toAuthError(e);

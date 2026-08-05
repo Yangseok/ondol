@@ -21,6 +21,7 @@ import type {
   InvitePreview,
   ConversationDetail,
   CreatedConversation,
+  Device,
   Friend,
   FriendListFilter,
   FriendStatus,
@@ -119,6 +120,57 @@ function conv(
 }
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+/**
+ * 내 기기 (§12-2, D-172) — 실서버에서는 로그인 요청의 `device` 필드로 등록되지만, 목업은
+ * 등록 왕복이 없으므로 앱이 들고 있는 device_id로 "지금 이 기기" 행을 하나 미리 심어 둔다.
+ * 나머지는 다른 기기에서 로그인한 것처럼 보이도록 시드로 채운다.
+ */
+let mockDeviceRows: Device[] = [
+  {
+    device_id: '__mock_current__',
+    platform: 'ios',
+    model: 'iPhone 15 (시뮬레이터)',
+    os_version: '17.2',
+    app_version: '1.0.0',
+    label: '',
+    first_seen_at: minutesAgo(20000),
+    last_seen_at: minutesAgo(3),
+    current: true,
+  },
+  {
+    device_id: 'mock-android-1',
+    platform: 'android',
+    model: 'Pixel 8',
+    os_version: '14',
+    app_version: '1.0.0',
+    label: '회사 폰',
+    first_seen_at: minutesAgo(50000),
+    last_seen_at: minutesAgo(4000),
+    current: false,
+  },
+];
+
+export const mockDevices = {
+  /** `myDeviceId` — 앱이 들고 있는 실제 device_id 를 "지금 기기" 시드 행에 **한 번 박아 둔다**
+   *  (그 뒤로는 이 값으로 rename/revoke 를 호출해도 같은 행을 가리킨다). */
+  async list(myDeviceId: string): Promise<Device[]> {
+    await delay(150);
+    if (myDeviceId) {
+      const cur = mockDeviceRows.find((d) => d.current);
+      if (cur) cur.device_id = myDeviceId;
+    }
+    return [...mockDeviceRows].sort((a, b) => b.last_seen_at.localeCompare(a.last_seen_at));
+  },
+  async rename(deviceId: string, label: string): Promise<void> {
+    await delay(120);
+    mockDeviceRows = mockDeviceRows.map((d) => (d.device_id === deviceId ? { ...d, label } : d));
+  },
+  async revoke(deviceId: string): Promise<void> {
+    await delay(120);
+    mockDeviceRows = mockDeviceRows.filter((d) => d.device_id !== deviceId);
+  },
+};
 
 const participant = (u: UserSummary, role: 'owner' | 'member', joinedMinutesAgo: number): Participant => ({
   user_id: u.id,

@@ -98,6 +98,9 @@ pub struct ApiAuth {
     pub client_db_id: i64,
     pub user_id: Option<i64>,
     pub scopes: Vec<String>,
+    /// 이 토큰이 등록된 기기(D-172) — 앱 로그인이 아니면(웹 세션, 서드파티 앱) `None`.
+    /// 기기 목록 화면이 "현재 기기"를 가리는 데 쓴다.
+    pub device_id: Option<String>,
 }
 
 impl ApiAuth {
@@ -146,10 +149,17 @@ pub async fn require_api(State(state): State<AppState>, mut request: Request, ne
             err_json(StatusCode::UNAUTHORIZED, "invalid_token", "Access token required (Authorization: Bearer).")).await;
     };
 
-    let row: Option<(i64, Option<i64>, String, i32, bool)> = sqlx::query_as(
-        r#"SELECT c.id, t.user_id, t.scopes, c.rate_limit_per_min, c.is_active
+    // 기기 폐기(D-172, "원격 로그아웃")는 즉시 유효해야 그 이름값을 한다 — 그래서 여기서
+    // 막는다. `t.device_id`가 없는 토큰(웹 세션·서드파티 앱)은 애초에 판정 대상이 아니다.
+    // 이미 지워진 기기 행(유령 기기 정리)을 가리키는 토큰은 여기까지 살아남지 못한다
+    // — refresh 토큰이 30일 안에 만료되므로 180일 정리 주기와 겹칠 수 없다.
+    #[allow(clippy::type_complexity)]
+    let row: Option<(i64, Option<i64>, String, i32, bool, Option<String>)> = sqlx::query_as(
+        r#"SELECT c.id, t.user_id, t.scopes, c.rate_limit_per_min, c.is_active, t.device_id
            FROM api_tokens t JOIN api_clients c ON c.id = t.client_id
-           WHERE t.token_hash = $1 AND NOT t.revoked AND t.expires_at > now()"#,
+           LEFT JOIN user_devices d ON d.user_id = t.user_id AND d.device_id = t.device_id
+           WHERE t.token_hash = $1 AND NOT t.revoked AND t.expires_at > now()
+             AND (t.device_id IS NULL OR d.revoked_at IS NULL)"#,
     )
     .bind(sha256_hex(&token))
     .fetch_optional(&state.pool)
@@ -157,7 +167,7 @@ pub async fn require_api(State(state): State<AppState>, mut request: Request, ne
     .ok()
     .flatten();
 
-    let Some((cdb, uid, scopes, rate, active)) = row else {
+    let Some((cdb, uid, scopes, rate, active, device_id)) = row else {
         return finish(&state, None, None, &method, &path, &ip, &request_id,
             err_json(StatusCode::UNAUTHORIZED, "invalid_token", "Invalid or expired token.")).await;
     };
@@ -179,6 +189,7 @@ pub async fn require_api(State(state): State<AppState>, mut request: Request, ne
         client_db_id: cdb,
         user_id: uid,
         scopes: scopes.split_whitespace().map(String::from).collect(),
+        device_id,
     });
     let _ = sqlx::query("UPDATE api_clients SET last_used_at = now() WHERE id = $1")
         .bind(cdb)
@@ -416,11 +427,13 @@ pub(super) fn json_response(status: StatusCode, body: String) -> Response {
 
 
 mod app_auth;
+mod devices;
 mod public;
 mod oauth;
 mod developer;
 mod webhooks;
 pub use app_auth::*;
+pub use devices::*;
 pub use public::*;
 pub use oauth::*;
 pub use developer::*;
@@ -533,7 +546,11 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
     // 채팅 feature 와 무관한 코어 기능이므로 `#[cfg]` 밖에 둔다(D-163).
     let r = r
         .route("/api/v1/auth/withdrawal-options", get(app_withdrawal_options))
-        .route("/api/v1/auth/account", axum::routing::delete(app_delete_account));
+        .route("/api/v1/auth/account", axum::routing::delete(app_delete_account))
+        // 내 기기 목록·이름 변경·원격 로그아웃 (D-172) — 채팅과 무관한 코어 기능이라
+        // #[cfg] 밖에 둔다(D-163과 같은 이유).
+        .route("/api/v1/auth/devices", get(list_devices))
+        .route("/api/v1/auth/devices/{device_id}", axum::routing::patch(rename_device).delete(revoke_device));
 
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
         // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.

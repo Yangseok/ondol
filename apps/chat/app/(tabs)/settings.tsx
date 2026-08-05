@@ -49,6 +49,8 @@ export default function SettingsScreen() {
           {/* 차단 해제는 여기에만 있다 — 차단하면 그 사람의 메시지가 접혀서
               대화방에서는 해제 버튼을 찾을 수가 없다. */}
           <LinkRow label={t('blocks.title')} onPress={() => router.push('/settings/blocks')} />
+          {/* 폰을 잃어버리면 그 기기만 끊을 수 있어야 한다 (§12-2, D-172). */}
+          <LinkRow label={t('devices.title')} onPress={() => router.push('/settings/devices')} />
           {/* 앱 안에서 계정을 지울 수 있어야 한다 — App Store 5.1.1(v) 필수 (§11-4 2-12). */}
           <LinkRow label={t('withdraw.title')} onPress={() => router.push('/settings/withdraw')} />
         </Section>

@@ -210,15 +210,15 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> ApiResult {
 }
 
 /// refresh_token → 새 access 토큰(refresh 유지).
-/// refresh 조회 결과: (client_db_id, user_id, scopes, client_id, secret_hash, secret_hash_prev)
-type RefreshRow = (i64, Option<i64>, String, String, String, Option<String>);
+/// refresh 조회 결과: (client_db_id, user_id, scopes, client_id, secret_hash, secret_hash_prev, device_id)
+type RefreshRow = (i64, Option<i64>, String, String, String, Option<String>, Option<String>);
 
 async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
     let (Some(rt), Some(cid)) = (form.refresh_token.as_deref(), form.client_id.as_deref()) else {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "refresh_token and client_id are required."));
     };
     let row: Option<RefreshRow> = sqlx::query_as(
-        "SELECT t.client_id, t.user_id, t.scopes, c.client_id, c.secret_hash, c.secret_hash_prev
+        "SELECT t.client_id, t.user_id, t.scopes, c.client_id, c.secret_hash, c.secret_hash_prev, t.device_id
          FROM api_tokens t JOIN api_clients c ON c.id = t.client_id
          WHERE t.refresh_hash = $1 AND NOT t.revoked AND t.refresh_expires_at > now()",
     )
@@ -226,7 +226,7 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
     .fetch_optional(&state.pool)
     .await
     .map_err(db_500)?;
-    let Some((client_db, user_id, scopes, cid_text, secret_hash, secret_prev)) = row else {
+    let Some((client_db, user_id, scopes, cid_text, secret_hash, secret_prev, device_id)) = row else {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid refresh_token."));
     };
     if cid_text != cid {
@@ -262,9 +262,12 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
         // 동시 사용(재생 공격 또는 경합) — 한쪽만 성공시킨다
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Invalid refresh_token."));
     }
+    // device_id 는 **옛 토큰에서 그대로 이어받는다** (D-172) — 새로 등록하지 않는다(refresh
+    // 요청엔 기기 필드가 없다). 이걸 안 하면 회전된 토큰이 device_id 없는 채로 발급되어,
+    // 그 기기를 원격 로그아웃해도 다음 refresh 로 다시 살아나는 구멍이 생긴다.
     sqlx::query(
-        "INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at, refresh_hash, refresh_expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7)",
+        "INSERT INTO api_tokens(token_hash, client_id, user_id, scopes, expires_at, refresh_hash, refresh_expires_at, device_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
     )
     .bind(sha256_hex(&access))
     .bind(client_db)
@@ -273,10 +276,19 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
     .bind(Utc::now() + chrono::Duration::hours(1))
     .bind(sha256_hex(&refresh))
     .bind(Utc::now() + chrono::Duration::days(30))
+    .bind(&device_id)
     .execute(&mut *tx)
     .await
     .map_err(db_500)?;
     tx.commit().await.map_err(db_500)?;
+
+    // 기기의 last_seen_at 을 스로틀 적용해 갱신 — 실패해도 발급 자체는 이미 끝났다(부가 기능).
+    if let (Some(uid), Some(did)) = (user_id, device_id.as_deref()) {
+        if let Err(e) = crate::handlers::api::devices::touch_device_on_refresh(state, uid, did).await {
+            tracing::warn!("[oauth] 기기 last_seen_at 갱신 실패: {e}");
+        }
+    }
+
     Ok(Json(json!({
         "access_token": access, "token_type": "Bearer", "expires_in": 3600,
         "refresh_token": refresh, "scope": scopes

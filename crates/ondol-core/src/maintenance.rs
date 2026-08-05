@@ -123,6 +123,20 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
 
     // 5. 로그성 테이블 보존기간 정리 (D-157)
     purge_logs(state).await?;
+
+    // 6. 유령 기기 정리 (§12-2, D-172) — 재설치하면 새 device_id 가 생겨 옛 줄이 남는다.
+    // 180일 미접속 기기는 자동으로 지운다. `api_tokens.device_id` 를 별도로 revoke 하지
+    // 않는다 — refresh 토큰이 30일에 만료되므로 180일 미접속 기기가 아직 유효한 토큰을
+    // 들고 있을 수 없다(만료가 이미 그 몫을 한다).
+    let n = sqlx::query(
+        "DELETE FROM user_devices WHERE last_seen_at < now() - interval '180 days'",
+    )
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    if n > 0 {
+        tracing::info!("[maintenance] 유령 기기 {n}건 정리(180일 미접속)");
+    }
     Ok(())
 }
 

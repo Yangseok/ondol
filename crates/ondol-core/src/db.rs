@@ -400,6 +400,9 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         ("require_email_verification", "0"),
         ("dormant_days", "365"),
         ("withdraw_grace_days", "7"),
+        // 새 기기 로그인 알림 (§12-2, D-172): 기본 켜짐 — 정보성 알림이라 SMTP 미설정이면
+        // LogMailer 가 조용히 건너뛴다(D-026 자격증명 없이도 정상 동작).
+        ("device_login_notify", "1"),
         // WAF (D-040): 보편적 스캐너 함정 경로는 기본 차단(실제 앱이 안 쓰는 경로),
         // UA 차단·레이트리밋은 기본 비활성(오탐 방지) — 관리자가 /admin/waf에서 조정
         ("waf_ua_block", ""),

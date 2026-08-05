@@ -113,6 +113,10 @@ function RootNavigator() {
         options={{ title: t('blocks.title'), headerBackTitle: t('nav.settings') }}
       />
       <Stack.Screen
+        name="settings/devices"
+        options={{ title: t('devices.title'), headerBackTitle: t('nav.settings') }}
+      />
+      <Stack.Screen
         name="settings/withdraw"
         options={{ title: t('withdraw.title'), headerBackTitle: t('nav.settings') }}
       />
