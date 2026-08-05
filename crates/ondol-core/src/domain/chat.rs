@@ -1074,22 +1074,6 @@ impl RetentionMode {
     }
 }
 
-/// 실제로 적용되는 보존 일수. `0`은 무제한(뼈대 기본은 아무것도 지우지 않는다, D-026).
-///
-/// **대화별 설정은 전역보다 짧게만 유효하다** — 운영자가 정한 상한을 방장이 개별적으로
-/// 뚫으면 정책이 정책이 아니게 된다. 그래서 둘 다 켜져 있으면 작은 쪽을 쓴다.
-/// 앱 `rules.ts::effectiveRetentionDays`와 같은 계산 — 화면은 그 함수로, 워커는 이 함수로
-/// 계산해야 두 곳의 답이 갈리지 않는다.
-pub fn effective_retention_days(global_days: i64, conversation_days: Option<i64>) -> i64 {
-    let global = (global_days > 0).then_some(global_days);
-    let per = conversation_days.filter(|d| *d > 0);
-    match (global, per) {
-        (None, per) => per.unwrap_or(0),
-        (Some(g), None) => g,
-        (Some(g), Some(p)) => g.min(p),
-    }
-}
-
 // ───────────── 푸시 발송 (§5-E, D-137, M5) ─────────────
 
 /// 이 참여자에게 푸시를 보낼지 (순수) — **안읽음이면서 음소거가 아닐 때만**.
@@ -1913,33 +1897,6 @@ mod tests {
         assert_eq!(RetentionMode::parse("anonymize"), RetentionMode::Anonymize);
         assert_eq!(RetentionMode::parse("Hard"), RetentionMode::Anonymize);
         assert_eq!(RetentionMode::parse(""), RetentionMode::Anonymize);
-    }
-
-    #[test]
-    fn zero_on_both_axes_means_unlimited() {
-        assert_eq!(effective_retention_days(0, None), 0);
-        assert_eq!(effective_retention_days(0, Some(0)), 0);
-    }
-
-    #[test]
-    fn only_the_global_axis_set_uses_it_directly() {
-        assert_eq!(effective_retention_days(90, None), 90);
-        assert_eq!(effective_retention_days(90, Some(0)), 90);
-    }
-
-    /// 전역이 무제한이어도 대화별 설정은 독립적으로 적용된다 — 아직 앱에 설정 UI는 없지만
-    /// 워커·도메인 규칙은 미리 맞아야 한다.
-    #[test]
-    fn only_the_conversation_axis_set_uses_it_even_without_a_global_cap() {
-        assert_eq!(effective_retention_days(0, Some(30)), 30);
-    }
-
-    /// 대화별 설정은 전역보다 **짧게만** 유효하다 — 더 길게 설정해도 전역이 상한이다.
-    #[test]
-    fn the_shorter_of_the_two_wins() {
-        assert_eq!(effective_retention_days(90, Some(30)), 30);
-        assert_eq!(effective_retention_days(30, Some(90)), 30, "대화가 전역보다 길면 전역이 상한");
-        assert_eq!(effective_retention_days(30, Some(30)), 30);
     }
 
     /// 누구나 들어오는 곳에서 가입 전 대화가 전부 열리면 참여가 곧 열람권이 된다.

@@ -101,14 +101,13 @@ const mockClient: ChatClient = {
 };
 
 /**
- * `retention_days` 의 기본값(D-209) — 스키마 자체가 없다(D-205 잔여, 대화별 축 미연결이라
- * 전역 정책만 있다). `avatar` 는 D-210 부터 서버가 실어 보내므로 더 이상 여기서 채울 필요가
- * 없지만, 함수 이름은 그대로 둔다 — 다음에 또 이런 잔여 필드가 생기면 채울 자리다.
+ * `avatar` 결손 보정 — 스키마에 없던 시절의 잔여 호환용 자리(D-209). D-210 부터 서버가
+ * 실어 보내므로 지금은 사실상 no-op 이지만, 다음에 또 이런 잔여 필드가 생기면 채울 자리라
+ * 함수는 남겨 둔다.
  */
 function normalizeConversation<T extends Partial<Conversation>>(raw: T): T & Conversation {
   return {
     avatar: '',
-    retention_days: null,
     ...raw,
   } as T & Conversation;
 }

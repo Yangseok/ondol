@@ -85,8 +85,7 @@ export default function ConversationInfoScreen() {
   const isOwner = detail?.my_role === 'owner';
   const canManage = isGroup && isOwner;
   const title = detail ? displayTitle(detail, me) : '';
-  // 전역·대화별 두 축의 합성은 규칙 함수 하나가 정한다 — 화면이 다시 계산하지 않는다.
-  const retentionDays = effectiveRetentionDays(policy?.retention_days ?? 0, detail?.retention_days ?? null);
+  const retentionDays = effectiveRetentionDays(policy?.retention_days ?? 0);
 
   // 되돌릴 수 없는 동작이라 확인을 받는다 — 마지막 참여자면 대화 자체가 정리된다.
   // `Alert` 이 아니라 `ConfirmSheet` 인 이유는 D-186: Alert 은 웹에서 아무 일도 하지 않는다.

@@ -41,14 +41,13 @@ async fn setting_i64(state: &AppState, key: &str, default: i64) -> i64 {
         .unwrap_or(default)
 }
 
-/// 한 배치 처리. 전역 보존일수만 본다 — 대화별 상한(`domain::chat::effective_retention_days`
-/// 의 두 번째 축)은 아직 그 값을 설정할 화면·API 가 없어 항상 `None`이다. 함수를 미리 그
-/// 모양으로 둔 이유는 화면(`rules.ts::effectiveRetentionDays`)과 계산이 갈리지 않게 —
-/// 나중에 대화별 설정이 생기면 이 한 줄만 바뀐다.
+/// 한 배치 처리. **전역 보존일수 하나뿐이다** — 대화별(방장) 축은 D-227에서 없앴다:
+/// 운영자가 정한 값을 개별 대화가 더 짧게 뚫는 것까지 이 뼈대가 미리 대비할 이유가 없다고
+/// 판단했다(과설계). 전역 정책만으로 §11-6의 목적(무한 적재 방지·개인정보 최소화·유출
+/// 피해 축소)은 충분히 달성된다.
 pub async fn run(state: &AppState) -> anyhow::Result<()> {
     let days = setting_i64(state, "chat_retention_days", 0).await;
-    let effective = crate::domain::chat::effective_retention_days(days, None);
-    if effective <= 0 {
+    if days <= 0 {
         return Ok(()); // 무제한 — 아무 일도 하지 않는다.
     }
     let mode = crate::domain::chat::RetentionMode::parse(
@@ -57,8 +56,8 @@ pub async fn run(state: &AppState) -> anyhow::Result<()> {
             .unwrap_or_default(),
     );
     match mode {
-        crate::domain::chat::RetentionMode::Hard => hard_delete_batch(state, effective).await,
-        crate::domain::chat::RetentionMode::Anonymize => anonymize_batch(state, effective).await,
+        crate::domain::chat::RetentionMode::Hard => hard_delete_batch(state, days).await,
+        crate::domain::chat::RetentionMode::Anonymize => anonymize_batch(state, days).await,
     }
 }
 

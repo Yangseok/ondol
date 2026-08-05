@@ -230,39 +230,21 @@ describe('열람 범위 (§11-4 2-11)', () => {
   });
 });
 
-describe('보존 기간 (§11-6)', () => {
-  it('둘 다 꺼져 있으면 무제한 — 뼈대 기본은 아무것도 지우지 않는다', () => {
-    expect(effectiveRetentionDays(0, null)).toBe(0);
+describe('보존 기간 (§11-6, D-227 — 전역 정책 하나뿐)', () => {
+  it('꺼져 있으면 무제한 — 뼈대 기본은 아무것도 지우지 않는다', () => {
+    expect(effectiveRetentionDays(0)).toBe(0);
   });
 
-  it('전역만 켜져 있으면 전역을 따른다', () => {
-    expect(effectiveRetentionDays(90, null)).toBe(90);
-  });
-
-  it('대화별이 더 짧으면 대화별을 쓴다', () => {
-    expect(effectiveRetentionDays(90, 30)).toBe(30);
-  });
-
-  it('대화별이 더 길어도 전역을 넘지 못한다 — 방장이 운영자의 상한을 뚫으면 정책이 아니다', () => {
-    expect(effectiveRetentionDays(30, 365)).toBe(30);
-  });
-
-  it('전역이 꺼져 있으면 대화별 설정만으로도 켜진다', () => {
-    expect(effectiveRetentionDays(0, 30)).toBe(30);
-  });
-
-  it('0 을 명시한 대화별 설정은 "무제한"이 아니라 미설정으로 본다 — 전역을 뚫는 수단이 되면 안 된다', () => {
-    expect(effectiveRetentionDays(90, 0)).toBe(90);
+  it('켜져 있으면 그 값을 그대로 쓴다', () => {
+    expect(effectiveRetentionDays(90)).toBe(90);
   });
 
   it('보존이 켜져 있으면 안내를 띄운다 — 지워지는데 알리지 않으면 사고로 여긴다', () => {
-    expect(shouldShowRetentionNotice(180, null)).toBe(true);
-    expect(shouldShowRetentionNotice(0, 30)).toBe(true);
+    expect(shouldShowRetentionNotice(180)).toBe(true);
   });
 
   it('무제한이면 안내를 띄우지 않는다 — 일어나지 않는 일을 경고하면 다음 경고도 무시된다', () => {
-    expect(shouldShowRetentionNotice(0, null)).toBe(false);
-    expect(shouldShowRetentionNotice(0, 0)).toBe(false);
+    expect(shouldShowRetentionNotice(0)).toBe(false);
   });
 });
 

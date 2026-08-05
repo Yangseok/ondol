@@ -245,32 +245,23 @@ export function isWithinHistory(
 // ── 보존 (§11-6) ──────────────────────────────────────────────────────────────
 
 /**
- * 실제로 적용되는 보존 일수. `0`/null 은 무제한(뼈대 기본은 아무것도 지우지 않는다).
+ * 실제로 적용되는 보존 일수. `0`은 무제한(뼈대 기본은 아무것도 지우지 않는다).
  *
- * **대화별 설정은 전역보다 짧게만** 유효하다 — 운영자가 정한 상한을 방장이 개별적으로 뚫으면
- * 정책이 정책이 아니게 된다. 그래서 둘 다 켜져 있으면 작은 쪽을 쓴다.
- *
- * @server domain::chat::effective_retention_days
+ * 전역 정책 하나뿐이다 — 대화별(방장) 축은 D-227에서 없앴다: 운영자가 정한 값을 개별
+ * 대화가 뚫을 수 있게 미리 대비하는 것은 이 뼈대에 과한 설계였다.
  */
-export function effectiveRetentionDays(
-  globalDays: number,
-  conversationDays: number | null,
-): number {
-  const global = globalDays > 0 ? globalDays : null;
-  const per = conversationDays != null && conversationDays > 0 ? conversationDays : null;
-  if (global == null) return per ?? 0;
-  if (per == null) return global;
-  return Math.min(global, per);
+export function effectiveRetentionDays(globalDays: number): number {
+  return globalDays > 0 ? globalDays : 0;
 }
 
 /**
- * 보존 기간이 켜진 대화는 상단에 **항상** 안내를 띄운다 —
+ * 보존 기간이 켜지면 상단에 **항상** 안내를 띄운다 —
  * 지워지는데 알리지 않으면 사용자는 그것을 사고로 여긴다 (D-157).
  *
  * @server (화면 전용 — 서버 짝 없음)
  */
-export function shouldShowRetentionNotice(globalDays: number, conversationDays: number | null): boolean {
-  return effectiveRetentionDays(globalDays, conversationDays) > 0;
+export function shouldShowRetentionNotice(globalDays: number): boolean {
+  return effectiveRetentionDays(globalDays) > 0;
 }
 
 // ── 초대 링크 (§11-5) ─────────────────────────────────────────────────────────

@@ -6560,6 +6560,55 @@ UPDATE chat_friends
   자연스럽게 된 경우). 서버를 재기동하지 않았다면 이 행은 여전히 옛 무조건 유예 로직
   결과(구버전 바이너리 기준)를 들고 있을 뿐 — 재기동 후에는 코드도 데이터도 함께 갱신된다.
 
+## D-227: 메시지 보존 정책 — 대화별(방장) 축을 없앴다 (2026-08-06)
+
+ROADMAP의 "보존 정책 대화별 축 연결(D-205 잔여)"에 착수하려다 나온 논의. 원래 §11-6 스펙
+(CHAT-APP-PLAN.md, 이번 세션보다 훨씬 전에 확정)은 축이 둘이었다 — 전역(관리자,
+`site_settings.chat_retention_days`)과 대화별(방장, `chat_conversations.retention_days`,
+전역보다 짧게만 유효). **후자를 만들지 않기로 했다** — 방장이 자기 방만 더 짧게 보존
+기간을 정하는 기능은 이 뼈대 규모에 비해 과한 설계라고 판단했다. 전역 정책 하나로도
+§11-6이 원래 대던 세 목적(무한 적재 방지·개인정보 최소화·유출 피해 축소)은 충분하다.
+
+### 정정 — 이건 "문서 오류"가 아니었다
+
+논의 초반엔 ROADMAP의 "방장이 그 값을 정하는 화면/API"라는 문구가 잘못된 줄 알았다(관리자가
+정하고 목적은 조회 성능·저장 용량 관리를 위한 별도 아카이브 테이블이라고 생각했다). 확인해
+보니 그건 처음부터 다른 기능이었다 — 아카이브-성능 개념은 이 스펙 어디에도 없었고, §11-6은
+시작부터 "삭제/익명화를 통한 개인정보 최소화"가 목적이었다. 문서는 스펙과 일관됐다 — 이번
+결정은 "문서를 바로잡는" 게 아니라 **기존에 잘 정의된 기능의 일부를 접는** 것이다.
+
+### 무엇을 지웠는가
+
+- 서버: `domain::chat::effective_retention_days(global_days, conversation_days)` 함수와
+  그 테스트 4건 삭제 — `conversation_days`가 항상 `None`이 될 유일한 호출부(`chat_retention.rs`
+  워커)만 남아 있어, 이 함수는 사실상 `if global_days > 0 { global_days } else { 0 }`의
+  항등 함수로 죽어 있었다. 워커는 이제 `chat_retention_days` 설정값을 직접 비교한다
+  (`if days <= 0 { return Ok(()); }`).
+- 앱: `rules.ts::effectiveRetentionDays`/`shouldShowRetentionNotice`에서 `conversationDays`
+  매개변수 제거(1-인자 함수로). `Conversation.retention_days` 필드 자체를 API 계약(`types.ts`)
+  에서 삭제 — 서버에 대응 컬럼이 없었으니(D-205: "만들지 않았다") 애초에 실제 응답에
+  채워진 적 없는 죽은 필드였다. `chatClient.ts`의 결손 보정 기본값, `mockDb.ts`의 대화별
+  시드값(30일 등)도 함께 정리.
+- 화면(`app/chat/[id]/index.tsx`·`info.tsx`): `policy.retention_days`(전역) 하나만 넘긴다.
+- 문서: `CHAT-APP-PLAN.md §11-6`의 "정책 축 3개" 표에서 대화별 행 삭제 + 대화별 축을
+  안 만드는 이유 명시. `ROADMAP.md`의 해당 미완료 항목을 완료가 아니라 **기각**으로 표시
+  (D-192 "미룬 것은 목록에" 규칙과 구분 — 이건 미룬 게 아니라 접은 것이다).
+
+### 대안(기각) — 사용자가 제안한 "아카이브 테이블로 조회 성능 관리"
+
+이 세션에서 실제로 논의됐던 다른 방향: 오래된 메시지를 관리자가 정한 기간 뒤 별도
+아카이브 테이블로 옮겨 메인 `chat_messages`를 가볍게 유지하는 안. **이번엔 채택하지
+않았다** — 지금 규모(뼈대, 실사용자 없음)에서 조회 성능이 실제 병목이라는 근거가 없고,
+필요해지면 그때 별도 결정으로 다룬다(§11-6과는 목적이 다른 기능이라 같은 축에 끼워
+넣지 않는 편이 낫다 — 삭제/익명화와 아카이브는 되돌릴 수 있는 정도도, 규정 근거도 다르다).
+
+### 검증
+
+- 서버: `cargo build -p ondol-core --features chat` 클린. `cargo test --lib domain::chat`
+  (99건) 통과. `cargo test --test chat_retention`(3건, 전역 정책 하드/익명화/기본값 각각)
+  통과 — 함수 제거가 워커의 실제 동작을 바꾸지 않았음을 확인.
+- 앱: `npm run typecheck` 클린. `npm test`(63건, 보존 관련 6건 → 4건으로 정리) 통과.
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

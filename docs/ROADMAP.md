@@ -367,12 +367,10 @@ MVP 기획·마일스톤(M0~M6)은 [CHAT-APP-PLAN.md](CHAT-APP-PLAN.md) §8, **�
       (기본 1=문턱 없음) + `domain::chat::ensure_channel_level`(채널에만 적용, 그룹·1:1은 무관) —
       D-202
 - [x] 보존 워커 `chat_retention` — advisory lock · 배치 상한 · 첨부는 file_jobs 큐 — D-205.
-      전역 정책만 구현(기본 무제한); 대화별 상한 축(`GET /chat/policy`,
-      `chat_conversations.retention_days`, 설정 UI)은 그 값을 정할 화면이 아직 없어 미룬다
-- [ ] 보존 정책 대화별 축 연결 (D-205 잔여) — `GET /chat/policy`(전역 노출) ·
-      `chat_conversations.retention_days` 컬럼 · 방장이 그 값을 정하는 화면/API.
-      `domain::chat::effective_retention_days`는 이미 두 축을 합성할 준비가 돼 있다
-      (워커가 지금은 `None`만 넘긴다) — M9 연결 작업과 함께 묶는 편이 자연스럽다
+      전역 정책만 구현(기본 무제한)
+- ~~보존 정책 대화별 축 연결 (D-205 잔여)~~ → **D-227에서 기각(과설계 판단)**. 방장이
+  자기 방만 더 짧게 설정하는 축은 만들지 않는다 — 전역 정책 하나로 끝. `effective_retention_days`
+  합성 함수(서버 `domain::chat`/앱 `rules.ts`)도 정리해 전역 값을 그대로 쓰도록 단순화했다
 
 **M9 — 연결** (M7 완료 후)
 - [x] **로그인 실연결 · `httpClient` · WS 구독 · 목업 삭제 (`IS_MOCK=false`, D-209)** — 5개

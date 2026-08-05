@@ -106,11 +106,6 @@ export interface Conversation {
   /** 공지형 — 방장만 쓴다 (§11-5) */
   read_only: boolean;
   history_visibility: HistoryVisibility;
-  /**
-   * 이 대화의 보존 기간 (§11-6). null = 전역 설정을 따름.
-   * **표시용으로 이미 해석된 값**이 아니다 — 실제 적용 일수는 `effectiveRetentionDays()` 로 구한다.
-   */
-  retention_days: number | null;
   /** 방 정원(§16-3-A) — 채널에서만 값을 갖는다. null = 전역 기본(100명). */
   max_members: number | null;
   /** 비밀번호가 걸려 있는가 — 해시는 절대 오지 않는다, 이 불리언만. */

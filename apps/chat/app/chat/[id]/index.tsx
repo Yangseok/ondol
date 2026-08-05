@@ -338,11 +338,8 @@ export default function ChatRoomScreen() {
         }}
       />
       {/* 정책이 아직 안 왔으면 그리지 않는다 — 잠깐 떴다 사라지는 경고는 경고가 아니다. */}
-      {policy && detail && shouldShowRetentionNotice(policy.retention_days, detail.retention_days) ? (
-        <RetentionNotice
-          days={effectiveRetentionDays(policy.retention_days, detail.retention_days)}
-          mode={policy.retention_mode}
-        />
+      {policy && shouldShowRetentionNotice(policy.retention_days) ? (
+        <RetentionNotice days={effectiveRetentionDays(policy.retention_days)} mode={policy.retention_mode} />
       ) : null}
 
       <KeyboardAvoidingView
