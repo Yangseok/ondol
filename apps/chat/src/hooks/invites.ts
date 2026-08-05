@@ -63,7 +63,18 @@ export function useChannels(q: string) {
 export function useJoinChannel() {
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: (id: number) => channelClient.join(id),
-    onSuccess: (_r, id) => invalidate(chatKeys.conversations, chatKeys.conversation(id)),
+    mutationFn: (input: { id: number; password?: string }) =>
+      channelClient.join(input.id, input.password),
+    onSuccess: (_r, { id }) => invalidate(chatKeys.conversations, chatKeys.conversation(id)),
+  });
+}
+
+/** 방 만들기(§16-3-A) — 성공하면 방 목록도 무효화한다(방금 만든 방이 바로 보여야 한다). */
+export function useCreateRoom() {
+  const invalidate = useInvalidate();
+  return useMutation({
+    mutationFn: (input: { title: string; maxMembers: number | null; password: string | null }) =>
+      channelClient.create(input),
+    onSuccess: () => invalidate(['channels']),
   });
 }

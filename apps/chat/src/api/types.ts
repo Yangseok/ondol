@@ -111,15 +111,22 @@ export interface Conversation {
    * **표시용으로 이미 해석된 값**이 아니다 — 실제 적용 일수는 `effectiveRetentionDays()` 로 구한다.
    */
   retention_days: number | null;
+  /** 방 정원(§16-3-A) — 채널에서만 값을 갖는다. null = 전역 기본(100명). */
+  max_members: number | null;
+  /** 비밀번호가 걸려 있는가 — 해시는 절대 오지 않는다, 이 불리언만. */
+  locked: boolean;
 }
 
 /**
  * PATCH /chat/conversations/{id} — 보낸 필드만 바뀐다. 방장만(그룹·채널 대표 정보라
  * `ConversationSettingsPatch`처럼 사람마다 다른 값이 아니다 — 그래서 별도 타입이다).
+ * `max_members`/`password`는 채널 전용(§16-3-A) — `null`은 "해제"(무제한/자유 입장).
  */
 export interface ConversationUpdatePatch {
   title?: string;
   avatar?: string;
+  max_members?: number | null;
+  password?: string | null;
 }
 
 /** PATCH /chat/conversations/{id}/settings — 보낸 필드만 바뀐다 */
@@ -263,6 +270,10 @@ export interface ChannelCard {
   read_only: boolean;
   /** 이미 참여 중이면 화면이 "열기"로 바꾼다 */
   joined: boolean;
+  /** 방 정원(§16-3-A) — null = 전역 기본(100명). 목록의 "12/30" 표시. */
+  max_members: number | null;
+  /** 비밀번호가 걸려 있는가 — 목록의 자물쇠 표시. */
+  locked: boolean;
 }
 
 // ── 검색 (§11-4 2-7) ──────────────────────────────────────────────────────────

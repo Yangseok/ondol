@@ -88,6 +88,10 @@ function RootNavigator() {
       <Stack.Screen name="chat/[id]/info" options={{ title: '' }} />
       <Stack.Screen name="chat/new" options={{ title: t('nav.new'), headerBackTitle: t('nav.back_to_list') }} />
       <Stack.Screen
+        name="chat/room-new"
+        options={{ title: t('room.create.title'), headerBackTitle: t('nav.rooms') }}
+      />
+      <Stack.Screen
         name="chat/search"
         options={{ title: t('room.search'), headerBackTitle: t('nav.back_to_list') }}
       />

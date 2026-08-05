@@ -242,12 +242,10 @@ export function Sheet({
 }) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={title}
-        className="flex-1 justify-end bg-black/40"
-        onPress={onClose}
-      >
+      {/* accessibilityRole="button" 을 주지 않는다 — 웹에서 <button> 으로 렌더되는데, 안쪽에
+          진짜 버튼(Button/SheetItem)이 있으면 <button> 안에 <button> 이 되어 하이드레이션
+          경고가 난다("In HTML, <button> cannot be a descendant of <button>", D-221에서 발견). */}
+      <Pressable className="flex-1 justify-end bg-black/40" onPress={onClose}>
         {/* 안쪽을 눌렀을 때 닫히지 않도록 이벤트를 여기서 멈춘다. */}
         <Pressable
           className="gap-1 rounded-t-3xl bg-white px-4 pb-8 pt-4 dark:bg-neutral-900"

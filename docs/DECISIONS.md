@@ -6200,6 +6200,77 @@ DTO" 원칙의 실행).
 있지만(참여는 메시지 전송보다 훨씬 드문 이벤트라 무시할 만하다), 실수로 어긋날 데이터가
 없다.
 
+## D-222: Phase 16-3 B2 구현 — 방 만들기 폼 + 비밀방 입장 시트 (2026-08-05)
+
+D-221(서버)에 이어 앱 쪽. [ROADMAP.md Phase 16-3 B2](ROADMAP.md#p163-b2)를 구현했다.
+
+### 항상 공개 채널로 만든다 — 화면이 안 받는 값이 둘
+
+방 만들기 폼(`app/chat/room-new.tsx`)은 §13-3 스펙대로 **이름 + 정원(선택) + 비밀번호(선택)**
+뿐이다. 서버 `POST /chat/conversations`가 요구하는 `visibility`/`slug`는 화면이 받지
+않고 호출부가 채운다:
+
+- `visibility`는 항상 `'public'` — 로비 모델의 "방"은 찾아지는 것이 핵심이라(D-219) 비공개로
+  만들 이유가 없다. 아는 사람끼리 대화는 "새 대화"(그룹)의 몫으로 남는다.
+- `slug`는 `generateRoomSlug()`(영숫자 10자, `room-` 접두사)가 클라이언트에서 임의로
+  만든다 — 사람이 아니라 URL이 읽을 값이라 한글 제목을 트랜스리터레이션할 필요가 없다.
+  실서버·목업 양쪽에 같은 함수를 둬 형식(서버 `normalize_slug` 규칙: 소문자·숫자·하이픈,
+  3~30자)이 갈리지 않게 했다.
+
+### 클라이언트 미러가 서버보다 먼저 낡아 있었다
+
+`src/data/rules.ts::canAdmitParticipant`가 D-221 이전 서버 규칙("채널은 상한 없음")을 그대로
+미러링하고 있었다 — 실제로 쓰이는 곳은 없었지만(어디서도 호출되지 않는 죽은 미러), 서버가
+바뀐 뒤에도 앱 쪽 계약 문서 역할을 하는 이 파일은 그대로였다. `effectiveCapacity`를 새로
+추가하고 `canAdmitParticipant(kind, current, customCap?)`로 시그니처를 서버와 맞췄다 —
+드리프트가 눈에 띄지 않게 오래 남을 뻔한 사례라 §11-0("M8은 이 파일을 먼저 읽고 구현한다")의
+계약 미러링 규약이 실제로 지켜야 할 이유를 보여준다.
+
+### 오류 코드 매핑 — 기존 관행을 그대로 따랐다
+
+이 앱엔 서버 오류를 `.code`로 분기하는 화면이 로그인(`AuthError`) 하나뿐이었다. 채팅 쪽
+목업은 전부 `throw new Error('코드_문자열')`(메시지 자체가 코드)이고, 실서버는
+`ApiClientError.code`(별도 필드, `.message`는 사람이 읽는 영문)다 — 이 둘을 하나로 묶는
+`ChatError` 류의 새 타입을 만들지 않고, 화면 쪽에 짧은 `errorCode(e)` 헬퍼
+(`e instanceof ApiClientError ? e.code : (e as Error).message`)를 둬 기존 두 관행을
+그대로 이었다. 방 만들기·비밀번호 입장 두 화면이 각자 이 헬퍼를 갖는다(공유 유틸로
+빼기엔 아직 두 곳뿐이라 이르다고 판단).
+
+### 발견한 것 — `Sheet`의 웹 하이드레이션 버그 (D-186 잔여)
+
+비밀번호 입장 시트를 처음 구현하고 Chrome으로 확인하는 중, 콘솔에 "In HTML, `<button>`
+cannot be a descendant of `<button>`. This will cause a hydration error."가 떴다.
+`Sheet`(D-186, `ConfirmSheet`가 얹혀 있는 그 컴포넌트)의 배경 `Pressable`이
+`accessibilityRole="button"`을 갖고 있었다 — 웹에서 실제 `<button>` 태그로 렌더되는데,
+그 안에 `Button`/`SheetItem`(둘 다 `Pressable`, 마찬가지로 `<button>`)을 넣으면 **버튼
+안에 버튼**이라는 무효 HTML이 된다. `ConfirmSheet`는 지금까지 `SheetItem`만 안에 뒀어도
+같은 문제를 안고 있었을 것이나, 실행 중 크래시가 아니라 콘솔 경고라 아무도 못 봤을
+가능성이 높다 — 이번 화면이 처음으로 `Sheet` 안에 `Button`을 넣은 사례라 마주쳤다.
+
+고침: 배경 `Pressable`에서 `accessibilityRole="button"`/`accessibilityLabel`을 뺐다
+(`onPress={onClose}`는 그대로 — 탭하면 닫히는 동작엔 영향 없다). 배경(스크림)은 원래
+스크린리더가 포커스로 찾아가는 대상이 아니라 시각적 닫기 영역이라, 역할을 안 주는 쪽이
+오히려 맞는 시맨틱이었다.
+
+**디버깅 메모**: 고친 뒤 Chrome 콘솔에서 옛 경고가 계속 보여 처음엔 "안 고쳐졌다"고
+오판했다 — Metro fast refresh가 이미 열려 있던 페이지 세션에 반영이 안 됐던 것이었다.
+서버를 완전히 내렸다 새로 띄우고(`-c` 캐시 초기화) 새 탭에서 열자 경고가 사라졌다.
+D-217에서도 같은 종류의 "고쳤는데 그대로 보임" 함정을 겪었다 — **fast refresh를 믿지
+말고 콘솔 확인 전엔 서버를 완전히 재기동**하는 걸 이 프로젝트의 웹 디버깅 루틴으로 굳힌다.
+
+### 검증
+
+- `npm run typecheck`·`npm test`(66건, 신규 8건: `canAdmitParticipant` 커스텀 정원
+  2건 + 재작성, `effectiveCapacity` 3건, `generateRoomSlug` 형식·유일성 2건) 통과.
+- Chrome(mock 모드, 서버 완전 재기동 후)으로 전체 흐름 확인: 방 목록에 정원("2/3명")·
+  자물쇠 아이콘 표시 → 잠긴 방 참여 시도 → 비밀번호 시트 → 오답(403 매핑 오류 문구) →
+  정답 → 입장 및 이동. "+"로 방 만들기 → 빈 이름이면 제출 버튼 비활성 → 정원 1 제출 시
+  `capacity_too_low` 오류 문구 → 정상 값으로 생성 → 새 방으로 이동 → 목록에 "1/5명"·
+  "열기"로 반영. 콘솔 에러 0건.
+- 시연용 목업 시드 1건 추가(`작은 독서모임`, id 22, 정원 3·비밀번호 `letmein`) — 향후
+  개발자가 서버 없이도 잠긴 방 UI를 바로 볼 수 있게 영구 시드로 남겼다(일회성 테스트
+  데이터가 아니라 §11-0 목업 목적에 맞는 상시 시연 데이터).
+
 ## 미해결 과제 (결정 대기)
 
 - ~~`api/oauth.rs`·`api/webhooks.rs`·`api/developer.rs`의 DB 오류 스왈로(`.ok()`/`unwrap_or_default`) 정리~~ → **D-100 후속으로 같은 날 완료** (의도된 best-effort는 로그 추가로 유지)

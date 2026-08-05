@@ -34,8 +34,21 @@ export const MAX_MESSAGE_LENGTH = 4000;
 /** 친구 수 상한 (§11-2) — 무제한이면 목록 화면과 스팸 방어가 동시에 무너진다 */
 export const MAX_FRIENDS = 2000;
 
-/** 그룹 참여자 상한 (D-169). **공개 채널에는 적용하지 않는다** (§11-5) */
-export const MAX_GROUP_PARTICIPANTS = 100;
+/**
+ * 참여자 상한의 상한 (D-169) — 방장이 정원(§16-3-A)을 아무리 크게 불러도 이걸 넘지 못한다.
+ * @server domain::chat::MAX_PARTICIPANTS
+ */
+export const MAX_PARTICIPANTS = 100;
+
+/**
+ * 방의 유효 정원 — 방장이 정한 값(`customCap`)과 전역 상한 중 더 작은 쪽.
+ * `customCap` 이 없거나 0 이하면 전역 상한을 그대로 쓴다.
+ * @server domain::chat::effective_capacity
+ */
+export function effectiveCapacity(customCap: number | null | undefined): number {
+  if (customCap != null && customCap > 0) return Math.min(customCap, MAX_PARTICIPANTS);
+  return MAX_PARTICIPANTS;
+}
 
 /** 거절당한 뒤 다시 요청하기까지 (§11-2) */
 export const FRIEND_REREQUEST_DAYS = 7;
@@ -289,14 +302,33 @@ export function canAcceptInvite(
 
 /**
  * 참여자를 더 받을 수 있는가.
- * **공개 채널은 상한을 적용하지 않는다** (§11-5) — 대신 참여 레이트리밋으로 막는다.
+ * 예전엔 공개 채널에 상한을 아예 안 걸었다(§11-5 최초 결정) — 이제 방장이 채널 정원을
+ * 직접 정할 수 있게 되면서(§16-3-A) 채널도 같은 공식을 탄다. 정원을 안 정하면 지금까지와
+ * 동일하게 전역 상한(100명)이 상한이다.
  *
  * @server domain::chat::can_admit_participant
  */
-export function canAdmitParticipant(kind: Conversation['kind'], currentCount: number): boolean {
-  if (kind === 'channel') return true;
+export function canAdmitParticipant(
+  kind: Conversation['kind'],
+  currentCount: number,
+  customCap?: number | null,
+): boolean {
   if (kind === 'direct') return false; // 1:1 은 참여자를 바꿀 수 없다
-  return currentCount < MAX_GROUP_PARTICIPANTS;
+  return currentCount < effectiveCapacity(customCap);
+}
+
+/**
+ * 방 만들기 화면이 쓸 임의 주소 — 사용자가 직접 고르지 않는다(§16-3-A 스펙: 폼은 이름 +
+ * 정원 + 공개/비밀번호뿐, 주소는 안 받는다). 사람이 아니라 URL이 읽을 값이라 충돌
+ * 확률만 낮으면 충분하다(영숫자 10자 ≈ 36^10 조합).
+ *
+ * @server (화면 전용 — 서버는 값을 받기만 한다, domain::chat::normalize_slug 가 형식만 본다)
+ */
+export function generateRoomSlug(): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let s = '';
+  for (let i = 0; i < 10; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return `room-${s}`;
 }
 
 // ── 대화별 설정 (§11-4 2-6) ───────────────────────────────────────────────────

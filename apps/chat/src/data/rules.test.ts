@@ -14,6 +14,8 @@ import {
   MAX_MESSAGE_LENGTH,
   canAcceptInvite,
   canAdmitParticipant,
+  effectiveCapacity,
+  generateRoomSlug,
   canDeleteMessage,
   canOpenDirect,
   canReportMessage,
@@ -310,18 +312,59 @@ describe('초대 링크 (§11-5)', () => {
   });
 });
 
-describe('참여자 상한', () => {
+describe('참여자 상한 (§16-3-A, D-221)', () => {
   it('그룹은 100명에서 멈춘다', () => {
     expect(canAdmitParticipant('group', 99)).toBe(true);
     expect(canAdmitParticipant('group', 100)).toBe(false);
   });
 
-  it('공개 채널에는 상한을 적용하지 않는다 — 대신 참여 레이트리밋으로 막는다', () => {
-    expect(canAdmitParticipant('channel', 100_000)).toBe(true);
+  it('채널은 정원을 안 정하면 그룹과 같은 전역 상한(100명)을 탄다 — 예전엔 무제한이었다', () => {
+    expect(canAdmitParticipant('channel', 99)).toBe(true);
+    expect(canAdmitParticipant('channel', 100)).toBe(false);
+  });
+
+  it('방장이 정원을 정하면 그 값을 쓴다 — 전역 상한보다 좁게도 넓게도 못 벗어난다', () => {
+    expect(canAdmitParticipant('channel', 19, 20)).toBe(true);
+    expect(canAdmitParticipant('channel', 20, 20)).toBe(false);
+    // 100을 넘겨 불러도 전역 상한(100)에서 멈춘다.
+    expect(canAdmitParticipant('channel', 99, 500)).toBe(true);
+    expect(canAdmitParticipant('channel', 100, 500)).toBe(false);
   });
 
   it('1:1 대화는 참여자를 바꿀 수 없다', () => {
     expect(canAdmitParticipant('direct', 1)).toBe(false);
+  });
+});
+
+describe('effectiveCapacity (§16-3-A, D-221)', () => {
+  it('정원이 없으면 전역 상한이다', () => {
+    expect(effectiveCapacity(null)).toBe(100);
+    expect(effectiveCapacity(undefined)).toBe(100);
+  });
+
+  it('정원이 있으면 그 값과 전역 상한 중 더 작은 쪽이다', () => {
+    expect(effectiveCapacity(20)).toBe(20);
+    expect(effectiveCapacity(500)).toBe(100);
+  });
+
+  it('0 이하는 "정원 없음"과 같게 다룬다', () => {
+    expect(effectiveCapacity(0)).toBe(100);
+    expect(effectiveCapacity(-5)).toBe(100);
+  });
+});
+
+describe('generateRoomSlug (§16-3-A)', () => {
+  it('서버 normalize_slug 가 받아주는 형식으로 만든다 — 소문자·숫자·하이픈만, 3~30자', () => {
+    const slug = generateRoomSlug();
+    expect(slug.length).toBeGreaterThanOrEqual(3);
+    expect(slug.length).toBeLessThanOrEqual(30);
+    expect(slug).toMatch(/^[a-z0-9-]+$/);
+    expect(slug.startsWith('-')).toBe(false);
+    expect(slug.endsWith('-')).toBe(false);
+  });
+
+  it('매번 다른 값을 만든다', () => {
+    expect(generateRoomSlug()).not.toBe(generateRoomSlug());
   });
 });
 

@@ -34,7 +34,9 @@ import type {
 } from '../api/types';
 import {
   canAcceptInvite,
+  canAdmitParticipant,
   friendRequestOutcome,
+  generateRoomSlug,
   inviteUsable,
   isWithinHistory,
   type FriendRequestOutcome,
@@ -107,6 +109,8 @@ function conv(
     // 공개 채널만 가입 이후로 제한한다 (§11-4 2-11).
     history_visibility: seed.kind === 'channel' ? 'since_join' : 'all',
     retention_days: null,
+    max_members: null,
+    locked: false,
     cursors: {},
     settings: { muted_until: null, pinned_at: null, hidden_at: null },
     ...seed,
@@ -747,7 +751,24 @@ conversations = [
     updated_at: minutesAgo(600),
     participants: [participant(user(3), 'owner', 40000), participant(user(5), 'member', 30000)],
   }),
+  // 정원·비밀방 시연용(§16-3-A) — 비밀번호는 아래 mockPasswords.set 참고("letmein").
+  conv({
+    id: 22,
+    kind: 'channel',
+    title: '작은 독서모임',
+    slug: 'small-book-club',
+    visibility: 'public',
+    created_at: minutesAgo(20000),
+    updated_at: minutesAgo(1000),
+    max_members: 3,
+    locked: true,
+    participants: [participant(user(4), 'owner', 20000), participant(user(6), 'member', 15000)],
+  }),
 ];
+
+/** 방 비밀번호 — 실서버는 해시로 저장하니 `Conversation` 에 안 둔다(D-165 와 같은 이유로
+ *  목업도 따로 둔다). id → 원문(목업 전용, 비교만 하면 된다). */
+const mockPasswords = new Map<number, string>([[22, 'letmein']]);
 
 export const mockChannels = {
   /** 공개 채널 디렉터리 — 참여 여부를 함께 준다(화면이 "참여"와 "열기"를 가른다). */
@@ -765,17 +786,59 @@ export const mockChannels = {
         participant_count: c.participants.length,
         read_only: c.read_only,
         joined: c.participants.some((p) => p.user_id === me),
+        max_members: c.max_members,
+        locked: c.locked,
       }));
   },
 
-  /** 공개 채널 참여 — **상한을 적용하지 않는다** (§11-5, `canAdmitParticipant`). */
-  async join(id: number, me: number): Promise<void> {
+  /** 공개 채널 참여 (§16-3-A) — 정원·비밀번호를 본다. `canAdmitParticipant` 가 서버와 같은 공식. */
+  async join(id: number, me: number, password?: string): Promise<void> {
     await delay(220);
     const c = conversations.find((x) => x.id === id);
     if (!c) throw new Error('not_found');
-    if (!c.participants.some((p) => p.user_id === me)) {
-      c.participants = [...c.participants, joinedNow(me, new Date().toISOString())];
+    if (c.participants.some((p) => p.user_id === me)) return; // 이미 참여 중 — 멱등
+    if (c.locked) {
+      const supplied = password?.trim();
+      if (!supplied) throw new Error('password_required');
+      // 목업은 진짜 비밀번호를 안 든다 — 방 만들 때 넣은 값과 그대로 비교(해시가 아니다).
+      if (supplied !== mockPasswords.get(id)) throw new Error('wrong_password');
     }
+    if (!canAdmitParticipant('channel', c.participants.length, c.max_members)) {
+      throw new Error('too_many_participants');
+    }
+    c.participants = [...c.participants, joinedNow(me, new Date().toISOString())];
+  },
+
+  /** 방 만들기 (§16-3-A) — 항상 공개 채널로, 주소는 화면이 안 받고 여기서 임의로 만든다. */
+  async create(me: number, title: string, maxMembers: number | null, password: string | null): Promise<number> {
+    await delay(240);
+    const trimmed = title.trim();
+    if (!trimmed) throw new Error('title_required');
+    if (maxMembers != null && maxMembers < 2) throw new Error('capacity_too_low');
+    if (maxMembers != null && maxMembers > 100) throw new Error('capacity_too_high');
+    const pw = password?.trim() || null;
+    if (pw != null && pw.length < 4) throw new Error('password_too_short');
+    if (pw != null && pw.length > 64) throw new Error('password_too_long');
+
+    const now = new Date().toISOString();
+    const id = ++nextConversationId;
+    const created = conv({
+      id,
+      kind: 'channel',
+      title: trimmed,
+      visibility: 'public',
+      slug: generateRoomSlug(),
+      created_at: now,
+      updated_at: now,
+      max_members: maxMembers,
+      locked: pw != null,
+      participants: [
+        { user_id: me, name: user(me).name, avatar: user(me).avatar, role: 'owner', joined_at: now },
+      ],
+    });
+    conversations = [created, ...conversations];
+    if (pw != null) mockPasswords.set(id, pw);
+    return id;
   },
 };
 

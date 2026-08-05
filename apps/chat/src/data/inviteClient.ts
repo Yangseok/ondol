@@ -12,6 +12,7 @@
 import type { ChannelCard, Invite, InvitePreview } from '../api/types';
 import { ME, mockChannels, mockInvites } from './mockDb';
 import { apiFetch } from './httpClient';
+import { generateRoomSlug } from './rules';
 import { IS_MOCK } from '../config';
 
 export interface InviteClient {
@@ -32,7 +33,14 @@ export interface InviteClient {
 
 export interface ChannelClient {
   list(q: string): Promise<ChannelCard[]>;
-  join(id: number): Promise<void>;
+  /** `password` 는 비밀방(§16-3-A)에서만 뜻이 있다. */
+  join(id: number, password?: string): Promise<void>;
+  /**
+   * 방 만들기(§16-3-A) — 항상 공개 채널로 만든다(로비 모델의 "방"은 찾아지는 것이 핵심이라
+   * 비공개로 만들 이유가 없다 — 아는 사람끼리 대화는 "새 대화"(그룹) 쪽 몫이다). 주소는
+   * 화면이 안 받고 클라이언트가 임의로 만든다. 성공하면 들어간 대화 id.
+   */
+  create(input: { title: string; maxMembers: number | null; password: string | null }): Promise<number>;
 }
 
 const mockInviteClient: InviteClient = {
@@ -45,7 +53,8 @@ const mockInviteClient: InviteClient = {
 
 const mockChannelClient: ChannelClient = {
   list: (q) => mockChannels.list(ME.id, q),
-  join: (id) => mockChannels.join(id, ME.id),
+  join: (id, password) => mockChannels.join(id, ME.id, password),
+  create: (input) => mockChannels.create(ME.id, input.title, input.maxMembers, input.password),
 };
 
 const realInviteClient: InviteClient = {
@@ -82,8 +91,26 @@ const realChannelClient: ChannelClient = {
     // 과 같은 이유로 빈 문자열을 채운다(이름 첫 글자 대체 표시로 충분한 자리).
     return data.map((c) => ({ ...c, avatar: '' }));
   },
-  async join(id) {
-    await apiFetch(`/chat/conversations/${id}/join`, { method: 'POST' });
+  async join(id, password) {
+    // 몸통 없이도 여전히 통한다(서버가 빈 몸통을 기본값으로 읽는다) — 비밀번호가 있을 때만 싣는다.
+    await apiFetch(`/chat/conversations/${id}/join`, {
+      method: 'POST',
+      ...(password ? { body: { password } } : {}),
+    });
+  },
+  async create(input) {
+    const { data } = await apiFetch<{ data: { id: number } }>('/chat/conversations', {
+      method: 'POST',
+      body: {
+        kind: 'channel',
+        title: input.title,
+        visibility: 'public',
+        slug: generateRoomSlug(),
+        max_members: input.maxMembers,
+        password: input.password,
+      },
+    });
+    return data.id;
   },
 };
 

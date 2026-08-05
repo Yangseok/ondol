@@ -75,6 +75,9 @@ export default function TabsLayout() {
           tabBarAccessibilityLabel: t('nav.rooms'),
           // 아래 "내 대화"와 같은 말풍선 계열이면 탭바에서 구분이 안 된다 — 나침반으로 가른다.
           tabBarIcon: ({ color, size }) => <Ionicons name="compass-outline" color={color} size={size} />,
+          headerRight: () => (
+            <HeaderAction icon="add-circle-outline" label={t('channels.create')} href="/chat/room-new" />
+          ),
         }}
       />
       <Tabs.Screen
