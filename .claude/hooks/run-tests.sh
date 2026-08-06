@@ -12,6 +12,14 @@ if [ "$(echo "$input" | jq -r '.stop_hook_active // false')" = "true" ]; then
   exit 0
 fi
 
+# git 워킹트리 기준 감시 대상 경로에 uncommitted 변경이 전혀 없으면 즉시 스킵.
+# (mtime만 보면 다른 세션의 과거 커밋 때문에 파일이 마커보다 "최신"으로 보여
+#  아무것도 안 고친 세션에서도 오탐 재실행되는 문제가 있었음)
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  dirty=$(git status --porcelain -- crates sites templates skins static 2>/dev/null)
+  [ -z "$dirty" ] && exit 0
+fi
+
 marker=".claude/.last-test-ok"
 # 마지막 성공 이후 감시 대상 변경이 없으면 재실행하지 않는다
 if [ -f "$marker" ]; then
