@@ -1,0 +1,118 @@
+# 데모 회원 12명 — 글·댓글의 작성자가 된다.
+#
+# 실존 인물 사진을 쓰지 않는다(04 §4). 아바타는 코어의 이니셜 폴백(.avatar-fallback)이
+# 닉네임 앞글자로 자동 생성한다.
+#
+# heavy = true 인 3명이 전체 글의 절반쯤을 쓴다 — 균등하게 흩으면 커뮤니티가 아니라
+# 표본처럼 보인다(04 §5).
+
+[[user]]
+username = "jinwoo"
+nickname = "진우"
+email = "jinwoo@example.com"
+level = 3
+point = 6420
+joined_days_ago = 412
+heavy = true
+bio = "백엔드. 게시판을 세 번 갈아엎었고 아직도 갈아엎고 싶다."
+
+[[user]]
+username = "seoyeon"
+nickname = "서연"
+email = "seoyeon@example.com"
+level = 3
+point = 5180
+joined_days_ago = 366
+heavy = true
+bio = "문서를 먼저 쓰는 사람. 위키 관리자."
+
+[[user]]
+username = "min"
+nickname = "민"
+email = "min@example.com"
+level = 3
+point = 4790
+joined_days_ago = 298
+heavy = true
+bio = "디자인 시스템과 토큰. CSS 를 오래 봤다."
+
+[[user]]
+username = "hanbit"
+nickname = "한빛"
+email = "hanbit@example.com"
+level = 2
+point = 2310
+joined_days_ago = 240
+bio = "DB 와 쿼리 계획을 좋아함."
+
+[[user]]
+username = "jaehyun"
+nickname = "재현"
+email = "jaehyun@example.com"
+level = 2
+point = 1870
+joined_days_ago = 205
+bio = "필름 카메라. 주말마다 어딘가 있음."
+
+[[user]]
+username = "yuna"
+nickname = "유나"
+email = "yuna@example.com"
+level = 2
+point = 1640
+joined_days_ago = 188
+bio = "사이드 프로젝트 6개월차. 아직 수익은 없다."
+
+[[user]]
+username = "taeho"
+nickname = "태호"
+email = "taeho@example.com"
+level = 2
+point = 1420
+joined_days_ago = 171
+bio = "인프라. 되돌리는 결정을 자주 한다."
+
+[[user]]
+username = "alexpark"
+nickname = "Alex Park"
+email = "alex@example.com"
+level = 2
+point = 980
+joined_days_ago = 143
+bio = "Writes in English. Testing and release engineering."
+
+[[user]]
+username = "sato"
+nickname = "佐藤"
+email = "sato@example.com"
+level = 2
+point = 860
+joined_days_ago = 129
+bio = "古い家を直しています。"
+
+[[user]]
+username = "dohyun"
+nickname = "김도현"
+email = "dohyun@example.com"
+level = 2
+point = 2040
+joined_days_ago = 121
+bio = "1인 개발. 기능을 줄이는 연습 중."
+
+[[user]]
+username = "narae"
+nickname = "나래"
+email = "narae@example.com"
+level = 2
+point = 640
+joined_days_ago = 74
+bio = "프런트엔드 입문. 질문이 많습니다."
+
+[[user]]
+username = "kyubin"
+nickname = "규빈"
+email = "kyubin@example.com"
+level = 2
+point = 310
+joined_days_ago = 21
+bio = "최근에 가입했습니다. 잘 부탁드려요."

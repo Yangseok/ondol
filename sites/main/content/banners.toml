@@ -1,0 +1,24 @@
+# 홈 하단 배너 띠 — preview.html ⑥ 그대로.
+#
+# 높이 고정(132px) + object-fit:cover 라 **가로가 긴 사진**을 쓴다(01 §2-2).
+# 세로 사진을 넣으면 가운데만 잘려 무엇인지 알 수 없게 된다.
+#
+# 0건이면 띠 자체를 안 그린다 — 갓 설치한 사이트의 정상 상태다(02 §5).
+
+[[banner]]
+title = "가을 홈웨어 기획전 — 최대 30%"
+image = "shop-blanket.webp"
+link = "/shop?cat=패브릭"
+sort_order = 1
+
+[[banner]]
+title = "관심 지역 신규 매물, 뜨면 바로 알림"
+image = "re-4.webp"
+link = "/board/free"
+sort_order = 2
+
+[[banner]]
+title = "이번 달 신간 3권, 매주 화요일 연재"
+image = "shop-bookend.webp"
+link = "/books"
+sort_order = 3

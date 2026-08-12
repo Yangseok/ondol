@@ -1,0 +1,183 @@
+# 공연·전시·투어 — 홈 ④ "이번 주 무대" 2개가 아래 1~2번이다(preview.html).
+#
+# 날짜는 **상대값**(days_ahead)이다 — 시드를 언제 돌려도 "이번 주"가 성립해야 하기 때문.
+# 그래서 미리보기의 "8/16 토" 같은 날짜 라벨은 시드 날짜에 따라 달라진다.
+# 패리티 검사는 날짜가 아니라 **제목**으로 한다 (05 §5).
+
+[[event]]
+title = "한여름 밤의 실내악"
+venue = "예술의전당 IBK챔버홀"
+category = "공연"
+image = "rsv-concert.webp"
+kind = "seated"          # 지정석 — reservation_seats 사용
+summary = "현악 사중주 · 90분 · 인터미션 없음"
+body = """
+여름밤에 어울리는 실내악 세 곡을 골랐습니다. 인터미션 없이 90분간 이어집니다.
+
+만 7세 이상 입장 가능하며, 공연 시작 후에는 곡과 곡 사이에만 입장하실 수 있습니다.
+"""
+[[event.slot]]
+days_ahead = 3
+time = "19:30"
+open_days_ago = 21
+grades = [
+  { name = "R석", price = 85000, seats = 120 },
+  { name = "S석", price = 65000, seats = 180 },
+  { name = "A석", price = 45000, seats = 200 },
+]
+[[event.slot]]
+days_ahead = 4
+time = "17:00"
+open_days_ago = 21
+grades = [
+  { name = "R석", price = 85000, seats = 120 },
+  { name = "S석", price = 65000, seats = 180 },
+  { name = "A석", price = 45000, seats = 200 },
+]
+[[event.slot]]
+days_ahead = 10
+time = "19:30"
+open_days_ago = 14
+grades = [
+  { name = "R석", price = 85000, seats = 120 },
+  { name = "S석", price = 65000, seats = 180 },
+  { name = "A석", price = 45000, seats = 200 },
+]
+
+[[event]]
+title = "해안선 트레킹 1박"
+venue = "동해안 · 집결지 별도 안내"
+category = "투어"
+image = "rsv-tour.webp"
+kind = "capacity"        # 정원형 — capacity 로 관리
+summary = "1박 2일 · 도보 18km · 숙박 포함"
+body = """
+첫날 오후에 걷기 시작해 둘째 날 아침에 마무리합니다. 총 18km 로 급한 오르막은 없습니다.
+
+숙박과 조식이 포함되어 있고, 중식은 각자 준비하셔야 합니다. 우천 시에도 진행하며 태풍 경보 시에만 취소됩니다.
+"""
+[[event.slot]]
+days_ahead = 6
+time = "14:00"
+open_days_ago = 30
+capacity = 24
+remaining = 6
+price = 129000
+[[event.slot]]
+days_ahead = 20
+time = "14:00"
+open_days_ago = 30
+capacity = 24
+remaining = 19
+price = 129000
+[[event.slot]]
+days_ahead = 34
+time = "14:00"
+open_days_ago = 14
+capacity = 24
+remaining = 24
+price = 129000
+
+[[event]]
+title = "오래된 집을 고치는 사람들 — 사진전"
+venue = "성수 소규모 전시장"
+category = "전시"
+image = "re-5.webp"
+kind = "capacity"
+summary = "무료 · 사전 예약제 · 회차당 20명"
+body = """
+개보수 과정을 3년간 기록한 사진 60여 점을 겁니다. 관람은 40분 단위 회차제로 운영합니다.
+"""
+[[event.slot]]
+days_ahead = 8
+time = "11:00"
+open_days_ago = 10
+capacity = 20
+remaining = 14
+price = 0
+[[event.slot]]
+days_ahead = 8
+time = "15:00"
+open_days_ago = 10
+capacity = 20
+remaining = 3
+price = 0
+[[event.slot]]
+days_ahead = 9
+time = "11:00"
+open_days_ago = 10
+capacity = 20
+remaining = 20
+price = 0
+
+[[event]]
+title = "주말 목공 워크숍 — 트레이 만들기"
+venue = "합정 공방"
+category = "워크숍"
+image = "shop-tray.webp"
+kind = "capacity"
+summary = "4시간 · 재료비 포함 · 완성품 지참"
+body = """
+물푸레나무 트레이 하나를 처음부터 끝까지 만듭니다. 공구 사용은 처음이어도 괜찮습니다.
+
+만든 트레이는 당일 가져가실 수 있습니다.
+"""
+[[event.slot]]
+days_ahead = 12
+time = "13:00"
+open_days_ago = 20
+capacity = 8
+remaining = 2
+price = 95000
+[[event.slot]]
+days_ahead = 26
+time = "13:00"
+open_days_ago = 20
+capacity = 8
+remaining = 8
+price = 95000
+
+[[event]]
+title = "야간 별 관측 (초보 환영)"
+venue = "가평 관측지"
+category = "투어"
+image = "mag-1.webp"
+kind = "capacity"
+summary = "3시간 · 망원경 대여 포함 · 우천 시 순연"
+body = """
+망원경을 처음 보는 분 기준으로 진행합니다. 담요와 따뜻한 옷을 챙겨 오세요.
+"""
+[[event.slot]]
+days_ahead = 15
+time = "20:00"
+open_days_ago = 25
+capacity = 30
+remaining = 11
+price = 48000
+
+[[event]]
+title = "겨울 숙소 얼리버드 — 산장 1박"
+venue = "평창"
+category = "숙박"
+image = "rsv-stay.webp"
+kind = "capacity"
+summary = "조식 포함 · 체크인 15시 / 아웃 11시"
+body = """
+객실 6개뿐인 작은 산장입니다. 겨울 시즌 예약을 미리 엽니다.
+
+반려동물 동반은 어렵습니다.
+"""
+[[event.slot]]
+days_ahead = 62
+time = "15:00"
+open_days_ago = 3
+capacity = 6
+remaining = 6
+price = 180000
+[[event.slot]]
+days_ahead = 63
+time = "15:00"
+open_days_ago = 3
+capacity = 6
+remaining = 5
+price = 180000

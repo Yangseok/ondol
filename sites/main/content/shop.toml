@@ -1,0 +1,187 @@
+# 상품 — 홈 ④ "새로 들어온 것" 4개가 아래 1~4번이다(preview.html).
+#
+# 상표·실존 브랜드를 쓰지 않는다(04 §4). 가격은 정수(원) — 부동소수점 금지.
+# sale_price 가 있으면 목록에 취소선 원가와 함께 표시된다.
+
+[[product]]
+name = "무광 세라믹 머그"
+category = "주방"
+price = 18000
+stock = 42
+image = "shop-mug.webp"
+summary = "손에 닿는 면만 유약을 뺐다. 300ml."
+body = """
+바닥이 두꺼워 온도가 오래 갑니다. 손잡이 안쪽 각도를 두 번 고쳐 잡았을 때 검지가 닿는 자리를 만들었습니다.
+
+전자레인지·식기세척기 사용 가능. 색은 굽는 온도에 따라 개체차가 있습니다.
+"""
+options = ["아이보리", "그레이", "차콜"]
+
+[[product.review]]
+author = "서연"
+rating = 5
+body = "생각보다 묵직해서 좋습니다. 아침에 커피 식는 속도가 확실히 느려요."
+days_ago = 12
+
+[[product.review]]
+author = "유나"
+rating = 4
+body = "색이 사진보다 조금 밝습니다. 그래도 마음에 들어요."
+days_ago = 26
+
+[[product]]
+name = "황동 테이블 램프"
+category = "조명"
+price = 142000
+sale_price = 119000
+badge = "NEW"
+stock = 8
+image = "shop-lamp.webp"
+summary = "각도만 바꾸는 조명. 전구는 따로."
+body = """
+갓 각도를 손으로 돌려 빛의 방향만 바꿉니다. 밝기 조절은 없습니다 — 조절 스위치를 넣으면 목이 두꺼워져서 뺐습니다.
+
+황동은 시간이 지나면 색이 앉습니다. 닦아내면 처음 색으로 돌아옵니다.
+
+E26 소켓, 전구 미포함.
+"""
+options = ["황동", "블랙"]
+
+[[product.review]]
+author = "민"
+rating = 5
+body = "밝기 조절이 없는 게 오히려 좋습니다. 전구를 고르면 되니까요."
+days_ago = 5
+
+[[product]]
+name = "원목 서빙 트레이"
+category = "주방"
+price = 46000
+stock = 23
+image = "shop-tray.webp"
+summary = "물푸레나무. 38 × 26cm."
+body = """
+손잡이를 파내지 않고 옆면을 깎아 잡게 했습니다. 쌓아 둘 때 걸리지 않습니다.
+
+오일 마감이라 반년에 한 번쯤 덧발라 주면 오래 씁니다.
+"""
+
+[[product.review]]
+author = "김도현"
+rating = 5
+body = "책상 위 잡동사니가 여기로 다 모입니다. 그게 목적이었어요."
+days_ago = 15
+
+[[product]]
+name = "캔버스 데일리 백"
+category = "가방"
+price = 62000
+stock = 31
+image = "shop-bag.webp"
+summary = "16인치 노트북이 들어간다. 안주머니 둘."
+body = """
+바닥에 심을 넣어 세워 둘 수 있게 했습니다. 어깨끈은 길이만 조절되고 탈착은 안 됩니다.
+
+세탁기 사용 가능. 처음 몇 번은 색이 조금 빠집니다.
+"""
+options = ["에크루", "네이비"]
+
+[[product.review]]
+author = "재현"
+rating = 4
+body = "가볍고 튼튼합니다. 다만 비 오는 날은 좀 걱정되네요."
+days_ago = 33
+
+[[product]]
+name = "리넨 블랭킷"
+category = "패브릭"
+price = 89000
+stock = 14
+image = "shop-blanket.webp"
+summary = "여름용 얇은 것. 130 × 180cm."
+body = """
+빨수록 부드러워집니다. 처음엔 조금 뻣뻣하다고 느끼실 수 있습니다.
+"""
+
+[[product]]
+name = "참나무 북엔드 (2개 1조)"
+category = "문구"
+price = 38000
+stock = 19
+image = "shop-bookend.webp"
+summary = "바닥에 미끄럼 방지 패드."
+body = """
+무게로 버티는 방식이라 책이 적을 때도 넘어지지 않습니다.
+"""
+
+[[product.review]]
+author = "서연"
+rating = 5
+body = "무거워서 확실히 잡아 줍니다."
+days_ago = 41
+
+[[product]]
+name = "스테인리스 텀블러 350ml"
+category = "주방"
+price = 32000
+stock = 0
+image = "shop-mug.webp"
+summary = "품절 — 재입고 미정"
+body = """
+이중 진공. 뚜껑은 분리 세척됩니다.
+"""
+
+[[product]]
+name = "린넨 앞치마"
+category = "패브릭"
+price = 54000
+stock = 11
+image = "shop-blanket.webp"
+summary = "목끈 길이 조절. 앞주머니 둘."
+body = """
+어깨에 걸리는 폭을 넓게 잡아 목이 덜 아픕니다.
+"""
+
+[[product]]
+name = "황동 도어 스토퍼"
+category = "잡화"
+price = 26000
+stock = 27
+image = "shop-lamp.webp"
+summary = "1.2kg. 바닥 흠집 방지 펠트."
+body = """
+문을 열어 두는 용도입니다. 생각보다 무겁습니다.
+"""
+
+[[product]]
+name = "원목 코스터 4개 세트"
+category = "주방"
+price = 22000
+stock = 38
+image = "shop-tray.webp"
+summary = "트레이와 같은 물푸레나무."
+body = """
+물기가 배지 않도록 오일을 여러 번 먹였습니다.
+"""
+
+[[product]]
+name = "캔버스 파우치 (소)"
+category = "가방"
+price = 19000
+stock = 46
+image = "shop-bag.webp"
+summary = "케이블·충전기용. 18 × 12cm."
+body = """
+가방 안에서 자리를 잡아 주는 크기로 만들었습니다.
+"""
+
+[[product]]
+name = "무광 세라믹 접시 (중)"
+category = "주방"
+price = 24000
+stock = 21
+image = "shop-mug.webp"
+summary = "지름 22cm. 머그와 같은 유약."
+body = """
+가장자리를 살짝 세워 국물 있는 음식도 담깁니다.
+"""

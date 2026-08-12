@@ -1,0 +1,273 @@
+# 질문답변 — 카테고리: 질문|답변
+#
+# 1번 글이 홈 ② 커뮤니티 인기글 4위다(preview.html).
+# 20건 중 6건은 **답변이 없다** — 전부 해결된 질답 게시판은 없다 (04 §5).
+
+[[post]]
+author = "한빛"
+title = "PostgreSQL advisory lock, 언제 쓰고 언제 쓰면 안 되나"
+category = "질문"
+days_ago = 7
+likes = 54
+views = 1408
+body = """
+백그라운드 워커를 여러 인스턴스로 띄우려는데, 같은 작업을 두 번 하지 않게 막는 방법을 찾다가 advisory lock 을 알게 됐습니다.
+
+써 보니 잘 되는데, 어떤 경우에 쓰면 안 되는지가 궁금합니다. 검색하면 "쓰지 마라"는 글도 나와서요.
+"""
+
+[[post.comment]]
+author = "진우"
+body = "\"한 번에 하나만 돌면 되는 주기 작업\"에는 좋습니다. 반대로 **잡 큐**에는 쓰지 마세요 — 인스턴스를 늘려도 처리량이 안 늘어납니다. 큐는 FOR UPDATE SKIP LOCKED 가 맞습니다."
+days_ago = 7
+
+[[post.comment]]
+author = "한빛"
+body = "아 그 차이군요. 주기 작업이라 advisory lock 이 맞겠네요. 감사합니다."
+days_ago = 6
+parent = 1
+
+[[post.comment]]
+author = "태호"
+body = "하나 더 주의하실 점은 **키가 DB 전역**이라는 겁니다. 다른 팀이 같은 숫자를 쓰면 서로를 막습니다. 저희는 상수로 모아 두고 중복을 테스트로 막습니다."
+days_ago = 6
+
+[[post]]
+author = "나래"
+title = "폼 제출 후 새로고침하면 중복 등록되는 걸 어떻게 막나요"
+category = "질문"
+days_ago = 9
+likes = 26
+views = 892
+body = """
+글쓰기 폼을 만들었는데, 제출하고 F5 누르면 같은 글이 또 등록됩니다. 알림창은 뜨는데 확인 누르면 들어가 버려요.
+"""
+
+[[post.comment]]
+author = "서연"
+body = "POST 처리 후 **리다이렉트**를 보내면 됩니다(PRG 패턴). 응답으로 바로 HTML 을 그리지 말고 303 으로 상세 페이지로 보내세요. 새로고침해도 GET 만 다시 됩니다."
+days_ago = 9
+
+[[post.comment]]
+author = "나래"
+body = "해결됐습니다! 이런 이름이 있는 줄 몰랐네요."
+days_ago = 9
+parent = 1
+
+[[post]]
+author = "규빈"
+title = "비밀번호를 어떻게 저장해야 하나요"
+category = "질문"
+days_ago = 12
+likes = 33
+views = 1147
+body = """
+공부용 프로젝트인데, 지금은 SHA-256 으로 해싱해서 넣고 있습니다. 이러면 안 된다는 글을 봤는데 왜 안 되는지 정확히 모르겠습니다.
+"""
+
+[[post.comment]]
+author = "진우"
+body = "SHA-256 은 **너무 빠른 게** 문제입니다. 공격자가 초당 수십억 번 시도할 수 있어요. bcrypt·argon2 처럼 일부러 느린 함수를 쓰셔야 합니다. 소금(salt)도 자동으로 붙습니다."
+days_ago = 12
+
+[[post.comment]]
+author = "민"
+body = "덧붙이면 해싱은 요청 스레드를 막으므로 비동기 런타임에서는 별도 스레드로 빼는 게 좋습니다."
+days_ago = 11
+
+[[post]]
+author = "유나"
+title = "이미지 업로드 용량 제한을 클라이언트에서도 막아야 할까요"
+category = "질문"
+days_ago = 15
+likes = 14
+views = 508
+body = """
+서버에서 막고 있는데, 큰 파일을 올리면 한참 올라가다가 에러가 납니다. 사용자 입장에서 답답할 것 같아서요.
+"""
+
+[[post.comment]]
+author = "민"
+body = "둘 다 하는 게 맞습니다. 클라이언트 검사는 UX, 서버 검사는 보안입니다. 클라이언트만 믿으면 안 되고, 서버만 있으면 지금처럼 답답합니다."
+days_ago = 14
+
+[[post.comment]]
+author = "태호"
+body = "추가로, 서버가 거부할 때 **남은 본문을 읽고 버리는** 처리를 안 하면 브라우저가 연결 리셋으로 받아서 에러 페이지도 못 보여줍니다."
+days_ago = 14
+
+[[post]]
+author = "김도현"
+title = "타임존은 DB에 뭘로 저장하는 게 맞나요"
+category = "질문"
+days_ago = 18
+likes = 29
+views = 763
+body = """
+지금은 KST 기준 로컬 시각을 그냥 넣고 있는데, 해외 사용자가 생기면서 문제가 보이기 시작했습니다.
+"""
+
+[[post.comment]]
+author = "한빛"
+body = "UTC 로 저장하고 **표시할 때만** 사용자 시간대로 바꾸는 게 정석입니다. 저장 타입도 timestamptz 를 쓰세요."
+days_ago = 18
+
+[[post.comment]]
+author = "김도현"
+body = "이미 쌓인 데이터는 어떻게 옮기셨나요?"
+days_ago = 17
+parent = 1
+
+[[post.comment]]
+author = "한빛"
+body = "기존 값이 전부 KST 라는 게 확실하면 한 번에 -9시간 해서 옮길 수 있습니다. 확실하지 않으면 그게 제일 어려운 부분입니다."
+days_ago = 17
+parent = 1
+
+[[post]]
+author = "나래"
+title = "CSS 에서 높이 100% 가 왜 안 먹을까요"
+category = "질문"
+days_ago = 24
+likes = 17
+views = 1024
+body = """
+div 에 height: 100% 를 줬는데 아무 일도 안 일어납니다. 부모에도 줘 봤는데 마찬가지입니다.
+"""
+
+[[post.comment]]
+author = "민"
+body = "부모의 높이가 정해져 있지 않으면 100% 가 계산될 기준이 없습니다. html·body 까지 올라가면서 높이를 주거나, 요즘이면 `height: 100dvh` 나 flex/grid 로 푸는 게 낫습니다."
+days_ago = 23
+
+[[post]]
+author = "규빈"
+title = "테스트를 어디서부터 써야 할지 모르겠습니다"
+category = "질문"
+days_ago = 28
+likes = 22
+views = 690
+body = """
+테스트가 중요하다는 건 알겠는데, 막상 빈 파일을 열면 뭘 써야 할지 모르겠습니다. 전부 다 쓰기엔 시간이 없고요.
+"""
+
+[[post.comment]]
+author = "서연"
+body = "**틀리면 제일 아픈 것**부터 쓰세요. 결제 금액 계산, 권한 판정 같은 것들이요. 화면 렌더링은 나중에 해도 됩니다."
+days_ago = 27
+
+[[post.comment]]
+author = "Alex Park"
+body = "그리고 버그가 나면 고치기 전에 그 버그를 재현하는 테스트를 먼저 쓰세요. 자연스럽게 필요한 곳에만 쌓입니다."
+days_ago = 27
+
+[[post]]
+author = "태호"
+title = "Redis 를 꼭 써야 하는 순간은 언제인가요"
+category = "질문"
+days_ago = 33
+likes = 25
+views = 812
+body = """
+세션 저장용으로 Redis 를 썼다가 최근에 Postgres 로 되돌렸습니다. 운영할 게 하나 줄어서 편한데, 그럼 애초에 Redis 는 언제 필요한 건지 궁금해졌습니다.
+"""
+
+[[post.comment]]
+author = "진우"
+body = "저는 **경합을 짧게 중재해야 할 때**만 씁니다. 예매 좌석 선점 같은 거요. 세션이나 캐시 정도는 DB 로 충분한 경우가 많습니다."
+days_ago = 32
+
+[[post]]
+author = "유나"
+title = "결제 연동 전에 준비해야 할 것들이 뭘까요"
+category = "질문"
+days_ago = 38
+likes = 16
+views = 549
+body = """
+다음 달에 결제를 붙이려 합니다. PG 선택 말고, 코드 쪽에서 미리 준비해 두면 좋은 게 있을까요.
+"""
+
+[[post.comment]]
+author = "김도현"
+body = "**금액을 정수로** 다루세요. 부동소수점 쓰면 언젠가 1원이 사라집니다. 그리고 주문 상태 전이를 미리 그려 두시면 나중에 편합니다."
+days_ago = 37
+
+[[post]]
+author = "재현"
+title = "webp 로 바꾸면 화질이 얼마나 떨어지나요"
+category = "질문"
+days_ago = 44
+likes = 11
+views = 437
+body = """
+사진 게시판을 운영 중인데 용량이 부담됩니다. webp 전환을 고민하는데 사진 하시는 분들 보시기에 티가 많이 날까요.
+"""
+
+# ── 아래 6건은 답변이 없다 (04 §5) ──────────────────────────────
+
+[[post]]
+author = "규빈"
+title = "도커 컨테이너 안에서 로컬 DB에 접속이 안 됩니다"
+category = "질문"
+days_ago = 4
+likes = 3
+views = 187
+body = """
+호스트에서는 되는데 컨테이너 안에서 localhost:5432 로 붙으면 연결이 거부됩니다. 뭘 봐야 할까요.
+"""
+
+[[post]]
+author = "나래"
+title = "모바일에서만 폰트가 다르게 보이는 이유가 뭔가요"
+category = "질문"
+days_ago = 6
+likes = 2
+views = 143
+body = """
+데스크톱에선 의도한 대로 나오는데 아이폰에서만 다른 글꼴로 보입니다. 웹폰트는 같은 걸 쓰고 있습니다.
+"""
+
+[[post]]
+author = "유나"
+title = "CI 에서만 테스트가 깨지는데 로컬에선 통과합니다"
+category = "질문"
+days_ago = 10
+likes = 6
+views = 298
+body = """
+같은 커밋인데 CI 에서만 두 개가 실패합니다. 순서 문제인가 싶어 여러 번 돌려봤는데 항상 같은 둘이 깨집니다.
+"""
+
+[[post]]
+author = "규빈"
+title = "git 에서 이미 푸시한 커밋 메시지를 고쳐도 되나요"
+category = "질문"
+days_ago = 17
+likes = 4
+views = 221
+body = """
+오타를 냈는데 이미 푸시했습니다. 혼자 쓰는 브랜치인데 amend 해서 강제 푸시해도 괜찮을까요.
+"""
+
+[[post]]
+author = "재현"
+title = "EXIF 방향 정보 때문에 사진이 돌아가서 올라갑니다"
+category = "질문"
+days_ago = 26
+likes = 7
+views = 312
+body = """
+아이폰으로 찍은 세로 사진이 업로드하면 가로로 눕습니다. 브라우저에서 미리보기는 정상인데요.
+"""
+
+[[post]]
+author = "태호"
+title = "nginx 뒤에 두면 클라이언트 IP 가 전부 127.0.0.1 로 찍힙니다"
+category = "질문"
+days_ago = 39
+likes = 9
+views = 401
+body = """
+접속 통계가 전부 로컬호스트로 잡힙니다. X-Forwarded-For 를 봐야 한다는 건 알겠는데, 그대로 믿어도 되는 건지 모르겠습니다.
+"""
