@@ -101,6 +101,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   auth.rs          CurrentUser, current_user() + 권한 판정 순수 함수(level_of/has_cap/is_board_admin, D-143 테스트)
   error.rs         AppError(status+안전메시지+source) 예외 변환 — 기본 500, 생성자로 4xx 명시 (D-034)
   domain/          순수 도메인 (DDD, D-035~D-040) — shop/order/post/comment/member/point/promotion/profile/blog/wiki/waf/geo
+                   **chat/ 은 디렉터리다** (D-230) — 애그리거트별 7모듈(friend/moderation/message/
+                   settings/invite/retention/push) + mod.rs(대화 코어 + 전부 재수출).
+                   응용·어댑터·핸들러가 이미 같은 경계로 갈려 있어 도메인만 맞춘 것
                    (값 객체·애그리거트·불변식, DB/HTTP 무의존). wiki.rs: 제목 정규화·[[링크]] 파싱/렌더(D-038). waf.rs: 봇 판정 규칙(D-040).
                    geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
   application/     유스케이스 — 리포지토리 **포트(트레이트) + 서비스**. sqlx·AppState 무의존 (D-159 전수 적용)
@@ -264,7 +267,7 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 
 - 대화 테이블 4: `chat_conversations`(kind/title/`direct_key` UNIQUE) · `chat_participants`(role/읽음 커서)
   · `chat_messages` · `chat_push_tokens`
-- 계층: `domain/chat.rs`(권한·승계·읽음 규칙, 순수) → `application/chat.rs`(`ChatRepository` 포트)
+- 계층: `domain/chat/`(권한·승계·읽음 규칙, 순수 — 애그리거트별 모듈, D-230) → `application/chat.rs`(`ChatRepository` 포트)
   → `infrastructure/chat_repository.rs`(sqlx 어댑터) → `handlers/api/public/chat.rs`(REST + WS)
 - API: `/api/v1/chat/*` + `/api/v1/users/search`. 스코프 `message:read` / `message:write`,
   **사용자 위임 토큰 전용**(앱 토큰은 403 — 대화의 주체가 될 수 없다)
@@ -279,7 +282,7 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 ### 친구·차단 (D-197) — **포트가 따로다**
 
 - 테이블 2: `chat_friends`(`pair_key` UNIQUE) · `chat_blocks`
-- 계층: 판정은 `domain/chat.rs`(친구 절) → `application/friends.rs`(`FriendRepository` 포트)
+- 계층: 판정은 `domain/chat/friend.rs` → `application/friends.rs`(`FriendRepository` 포트)
   → `infrastructure/friend_repository.rs` → `handlers/api/public/friends.rs`
 - **왜 `ChatRepository` 에 넣지 않았나**: 대화는 "누가 참여하는가", 친구는 "누가 서로를 아는가"의
   문제다(D-160). 한 트레이트면 대화를 고칠 때 친구 리포지토리까지 다시 구현해야 한다.
