@@ -67,12 +67,16 @@
 
 ```
 Cargo.toml         워크스페이스 (default-member = sites/main → 루트 cargo run 그대로)
-sites/main/        레퍼런스 사이트 (bin "ondol") — SiteHooks 확장 예시 주석 포함
+sites/main/        레퍼런스 사이트 (bin "ondol") — **기능을 전부 켠 종합 데모**(D-238).
+                   src/demo/(콘텐츠 로더) + content/**.toml(글 73·상품 12·위키 14·책 3·사진 21)
+                   + src/about.rs(/about 파생 소개). 파생을 시작하면 init_db() 의
+                   `demo::seed_all` 한 줄과 함께 지운다 — docs/DERIVED-SITES.md §1
 sites/<id>/        파생 포트폴리오 스타터 ×10 (D-111: community/forum/blog/magazine/wiki/
                    shop/jobs/realestate/reserve/studio) — 각각 SiteHooks로 시드+테마 활성만.
                    members에만 등록(default 아님) → `cargo run -p <id>`. scripts/catalog.sh 참고
 themes/<id>/       유형별 트랙 A 테마 패키지 (D-066 포맷: theme.toml+assets/, 화면별
-                   templates/ 오버라이드 + assets/photos/ 실사진). 파생 10테마는 Tailwind
+                   templates/ 오버라이드 + assets/photos/ 실사진). themes/main 은 메인의
+                   편집형 홈·헤더·푸터·about (D-237). 파생 10테마는 Tailwind
                    정적 빌드(D-116): src/input.css → themes/build.mjs → assets/style.css
                    커밋(런타임 node 불요). 수정 시 `cd themes && npm i && npm run build`
 fronts/            유형별 트랙 B 헤드리스 프런트 (Next.js, pnpm workspace) ×10 +
@@ -202,10 +206,15 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     api/           외부 연동 API (D-057) — oauth(토큰)·public(v1 읽기/쓰기)·developer(콘솔)·
                    webhooks. 공용 인증 인프라는 mod.rs (D-080)
     studio/        AI 저작 스튜디오 (D-070) — projects·outline·bible·publish·nodes (D-080)
+    home/          홈 — mod.rs(조립) + sections.rs(편집형 홈 섹션 9종 쿼리, D-235).
+                   읽기 전용 쿼리 모델이라 application 층을 두지 않는다
 templates/         Tera. base.html(헤더는 {% block header %}로 교체 가능)
   admin/base.html  관리자 전용 레이아웃 — 헤더 블록을 관리자 헤더+메뉴 바로 교체 (D-052)
                    관리자 페이지는 admin/base.html 상속, _nav.html은 헤더 바에 포함
-static/style.css   CSS 변수 기반 (D-014)
+static/style.css   CSS 변수 기반 (D-014) + 편집형 컴포넌트 11종 (D-234) —
+                   .section-head/.hero-split/.cover/.hot/.card-grid/.card/.row-list/
+                   .read-list/.chip-row/.banner-strip/.duo. 카탈로그는
+                   docs/design-preview/components.html (실제 이 파일을 읽어 렌더한다)
 static/themes/     default.css, dark.css, forest.css
 uploads/           업로드 저장소 (gitignore, uuid 파일명) — 용도별 하위 폴더 (D-027):
   attach/          게시판 첨부파일

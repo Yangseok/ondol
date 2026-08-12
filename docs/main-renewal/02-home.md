@@ -83,18 +83,18 @@
 
 ## 3. 섹션별 데이터 소스
 
-`state.pool`(sqlx) 로 각 섹션 하나씩 조회한다. 홈은 읽기 전용 쿼리 모델이라
+`state.pool`(sqlx) 로 각 섹션 하나씩 조회한다(구현: `handlers/home/sections.rs`, D-235). 홈은 읽기 전용 쿼리 모델이라
 application 층을 두지 않는다(D-036 과설계 금지 · DDD-MIGRATION "읽기 전용은 쿼리 모델로").
 
 | # | 섹션 | 소스 | 조건 | feature |
 |---|---|---|---|---|
 | ① | 오늘의 픽 | `posts` | `cover_image <> ''` 인 최신 1건. `boards.list_level <= 내 레벨` | — |
-| ① | 지금 뜨는 글 | `posts` + `post_votes` | 최근 14일 인기 상위 3건. ② 의 상위 3건과 **같은 쿼리를 나눠 쓴다**(7건 조회 → 앞 3건) | — |
-| ② | 커뮤니티 인기글 | `posts` + `post_votes` | 최근 14일, `likes - dislikes` 내림차순 7건 | — |
-| ② | 갤러리 썸네일 | `posts` + `attachments` | `boards.slug='gallery'`, 이미지 첨부 있는 최신 4건 | — |
+| ① | 지금 뜨는 글 | `posts` | 최근 14일 인기 상위 3건. ② 의 상위 3건과 **같은 쿼리를 나눠 쓴다**(7건 조회 → 앞 3건) | — |
+| ② | 커뮤니티 인기글 | `posts` | 최근 14일, `likes - dislikes` 내림차순 7건. **사진 있는 글 제외**(③이 가져간다) | — |
+| ② | 갤러리 썸네일 | `posts` + `attachments` | **`boards.skin='gallery'`**, 이미지 첨부 있는 최신 4건 | — |
 | ③ | 읽을거리 | `posts` | `cover_image <> ''`, ① 제외, 최신 6건 | — |
 | ④ | 새로 들어온 것 | `shop_products` | 판매중, `id` 내림차순 4건 | `shop` |
-| ④ | 이번 주 무대 | `reservation_slots` | `is_active` AND `starts_at` 미래, 가까운 순 2건 | `reserve` |
+| ④ | 이번 주 무대 | `reservation_slots` | `is_active` AND `starts_at` 미래, 가까운 순 2건. **공연당 1회차**(`DISTINCT ON (title)`) | `reserve` |
 | ⑤ | 방금 정리된 문서 | `wiki_revisions` + `wiki_pages` | `NOT pending`, 최신 5건(문서 중복 제거) | `wiki` |
 | ⑤ | 서재 신간 | `book_projects` | `status = 'published'`, 최신 3건 | `studio` |
 | ⑥ | 배너 | `banners` | `is_active`, `sort_order` 순 | — |

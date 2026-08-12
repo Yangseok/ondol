@@ -37,7 +37,7 @@ title       = "..."
 category    = "후기"           # boards.categories 안의 값
 body        = """..."""        # HTML 아님 — 시드가 문단을 <p> 로 감싼다
 days_ago    = 2                # 작성 시각 = now - days_ago (분 단위는 시드가 흩는다)
-likes       = 218              # post_votes 를 이 수만큼 생성
+likes       = 218              # posts.likes 에 그대로 (post_votes 는 만들지 않는다 — D-238)
 views       = 3120             # posts.hit
 cover       = "magazine-1.webp"  # 선택. posts.cover_image (매거진·블로그)
 summary     = "..."              # 선택. posts.summary
@@ -61,3 +61,7 @@ parent   = 0                   # 선택. 같은 글 안 댓글의 1-기반 순�
 - **분포는 일부러 비대칭이다** — 추천은 롱테일, 댓글 0건인 글이 40%, 헤비 작성자 3명이 절반.
   균일하면 채워도 가짜로 보인다([04 §5](../../../docs/main-renewal/04-seed-data.md)).
 - **파생 사이트는 이 폴더를 지운다.** `init_db()` 의 `demo::seed_all()` 한 줄과 함께.
+- **파일의 첫 항목이 가장 새 것이다.** 상품·책 목록은 `created_at DESC` 라, 로더가 뒤로 갈수록
+  오래된 시각을 준다. 위에서부터 읽는 사람의 기대와 화면이 같아진다.
+- `users.toml` 의 `bio` 는 **코어 스키마에 대응 컬럼이 없다.** 데이터를 쓰는 사람이 인물의
+  목소리를 일관되게 유지하도록 파일에만 남겨 둔 메모다(로더가 무시한다).

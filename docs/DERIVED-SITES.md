@@ -17,6 +17,13 @@ cp -r sites/main sites/mysite
 #    sites/mysite/Cargo.toml: name = "mysite" 로 변경
 #    루트 Cargo.toml: members/default-members에 "sites/mysite" 추가(또는 교체)
 
+#    ★ 데모 콘텐츠를 지운다 (D-238) — sites/main 은 기능을 전부 켠 종합 데모다.
+#      init_db() 안의 `demo::seed_all(db).await` **한 줄**을 지우면 빈 사이트가 된다.
+rm -rf sites/mysite/src/demo sites/mysite/src/about.rs sites/mysite/content
+#      main.rs 에서 `mod demo;` `mod about;` 과 routes()/init_db() 의 해당 줄을 지우고,
+#      Cargo.toml 의 toml/include_dir/uuid/tracing 의존성도 함께 지운다(데모 전용).
+#      themes/main 은 남겨도 되고(중립 톤 편집형 홈), 자기 테마를 만들 거면 지운다.
+
 # 3) .env 구성 (사이트별 DB/포트/업로드 경로)
 cp .env.example .env
 #    DATABASE_URL=postgres://...:5432/mysite  ← 사이트 전용 DB

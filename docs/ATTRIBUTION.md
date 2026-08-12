@@ -28,3 +28,27 @@
 | `themes/shop/assets/photos/mug.webp` | cafeconcetto ([@cafeconcetto](https://unsplash.com/@cafeconcetto)) | [4fXPCj0_828](https://unsplash.com/photos/4fXPCj0_828) | 84KB |
 | `themes/shop/assets/photos/tray.webp` | Ben Schnell ([@ben1](https://unsplash.com/@ben1)) | [UvdavRxRZ3c](https://unsplash.com/photos/UvdavRxRZ3c) | 72KB |
 | `themes/studio/assets/photos/cover.webp` | Suhyeon Choi ([@by_syeoni](https://unsplash.com/@by_syeoni)) | [HCDugQDdtfc](https://unsplash.com/photos/HCDugQDdtfc) | 143KB |
+| `themes/shop/assets/photos/blanket.webp` | *(출처 기록 누락 — 확인 필요)* | — | 152KB |
+| `themes/shop/assets/photos/bookend.webp` | *(출처 기록 누락 — 확인 필요)* | — | 177KB |
+
+## 사본 (D-238)
+
+`sites/main/content/photos/` 의 21장과 `themes/main/assets/photos/` 의 3장은 **위 원본의
+바이트 단위 사본**이다 — 새로 받은 사진이 아니다. 이름 규약이 곧 대응표다:
+
+| 사본 | 원본 |
+|---|---|
+| `sites/main/content/photos/mag-N.webp` | `themes/magazine/assets/photos/N.webp` |
+| `sites/main/content/photos/blog-N.webp` | `themes/blog/assets/photos/N.webp` |
+| `sites/main/content/photos/re-N.webp` | `themes/realestate/assets/photos/N.webp` |
+| `sites/main/content/photos/rsv-NAME.webp` | `themes/reserve/assets/photos/NAME.webp` |
+| `sites/main/content/photos/shop-NAME.webp` | `themes/shop/assets/photos/NAME.webp` |
+| `sites/main/content/photos/studio-cover.webp` | `themes/studio/assets/photos/cover.webp` |
+| `themes/main/assets/photos/NAME.webp` | `themes/reserve/assets/photos/NAME.webp` |
+
+**왜 복제했나**: 데모 시드와 메인 테마가 **다른 테마의 자산을 런타임에 읽지 않게** 하기
+위해서다. 테마는 관리자가 zip 으로 갈아끼우는 교체 가능한 패키지라(D-066), 남의 테마
+경로를 참조하면 그 테마를 지우는 순간 사진이 사라진다.
+
+새 사진을 받으면 **위 표에 그 자리에서 적는다.** 나중에 몰아서 적으면 어느 사진이 어디서
+왔는지 잃는다. `cargo test -p ondol-core --test attribution` 이 누락을 잡는다.

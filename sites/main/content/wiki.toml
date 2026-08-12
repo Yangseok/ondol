@@ -8,7 +8,7 @@ title = "배포 체크리스트"
 editor = "서연"
 hours_ago = 3
 edit_comment = "문단 2개 추가"
-added_chars = 412
+added_chars = 148
 body = """
 배포 전에 확인한다. 항목이 늘면 자동화 후보다.
 
@@ -66,7 +66,7 @@ title = "디자인 토큰 사전"
 editor = "민"
 days_ago = 2
 edit_comment = "신규 문서"
-added_chars = 1204
+added_chars = 540
 body = """
 색·간격·라운드·그림자를 토큰으로 정의하고, 컴포넌트는 토큰만 참조한다.
 테마는 토큰을 재정의하는 것으로 끝난다.
@@ -135,7 +135,7 @@ title = "용어집"
 editor = "재현"
 days_ago = 6
 edit_comment = "12개 항목 추가"
-added_chars = 560
+added_chars = 240
 body = """
 사내에서만 쓰는 말과 헷갈리는 말을 모은다.
 
