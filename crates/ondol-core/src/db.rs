@@ -229,10 +229,15 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         }
     }
 
+    // 시드가 넣는 이름표는 **운영자가 지은 것이 아니라 우리가 넣는 초기값**이다 (D-236).
+    // 그래서 설치 시점의 기본 언어로 번역해 넣는다 — 그러지 않으면 3언어 사이트인데
+    // 게시판·메뉴만 영원히 한국어로 남는다. 설치 후 운영자가 고치면 그때부터는 운영자 것이다.
+    let t = |k: &str| crate::i18n::translate(default_lang, k);
+
     if board_groups::Entity::find().count(db).await? == 0 {
-        for (name, order) in [("안내", 1), ("커뮤니티", 2)] {
+        for (key, order) in [("seed.group.guide", 1), ("seed.group.community", 2)] {
             board_groups::ActiveModel {
-                name: Set(name.to_string()),
+                name: Set(t(key)),
                 sort_order: Set(order),
                 ..Default::default()
             }
@@ -244,18 +249,18 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
     if boards::Entity::find().count(db).await? == 0 {
         let groups = board_groups::Entity::find().all(db).await?;
         let gid = |name: &str| groups.iter().find(|g| g.name == name).map(|g| g.id);
-        // (slug, 이름, 설명, 그룹, 카테고리, 쓰기레벨)
+        // (slug, 이름키, 설명키, 그룹키, 카테고리키, 쓰기레벨)
         for (slug, name, desc, group, cats, write_level) in [
-            ("notice", "공지사항", "사이트 공지사항 게시판입니다.", "안내", "", 10),
-            ("free", "자유게시판", "자유롭게 글을 쓰는 공간입니다.", "커뮤니티", "잡담|정보|후기", 2),
-            ("qna", "질문답변", "질문과 답변을 나누는 게시판입니다.", "커뮤니티", "질문|답변", 2),
+            ("notice", "seed.board.notice_name", "seed.board.notice_desc", "seed.group.guide", "", 10),
+            ("free", "seed.board.free_name", "seed.board.free_desc", "seed.group.community", "seed.board.free_cats", 2),
+            ("qna", "seed.board.qna_name", "seed.board.qna_desc", "seed.group.community", "seed.board.qna_cats", 2),
         ] {
             boards::ActiveModel {
                 slug: Set(slug.to_string()),
-                name: Set(name.to_string()),
-                description: Set(desc.to_string()),
-                group_id: Set(gid(group)),
-                categories: Set(cats.to_string()),
+                name: Set(t(name)),
+                description: Set(t(desc)),
+                group_id: Set(gid(&t(group))),
+                categories: Set(if cats.is_empty() { String::new() } else { t(cats) }),
                 skin: Set("list".to_string()),
                 list_level: Set(1),
                 read_level: Set(1),
@@ -273,22 +278,71 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         }
     }
 
+    // 메뉴 IA (D-236) — 평면 5개에서 묶음 구조로. 세 가지를 한꺼번에 고친다:
+    //   1. 한국어 하드코딩 → 위 `t()` 로 설치 언어에 맞춰 넣는다
+    //   2. feature 를 모르는 링크 → 꺼진 기능의 메뉴는 아예 만들지 않는다(D-163 스키마 매니페스트와 같은 원칙)
+    //   3. 평면 → `parent_id` 2뎁스(D-050). 게시판이 늘어도 헤더가 터지지 않는다
+    //
+    // "홈"은 넣지 않는다 — 로고가 이미 `/` 다. 메뉴 한 칸을 로고와 같은 일에 쓰지 않는다.
+    // 1뎁스는 링크가 아니라 묶음이지만 `url` 은 대표 자식과 같게 둔다 — 모바일에서 부모를
+    // 눌러도 어딘가로 가야 하기 때문이다.
+    //
+    // 코어는 **자기가 시드한 게시판(notice/free/qna)** 과 코어 기능 화면만 가리킨다.
+    // 갤러리·토론·매거진·블로그처럼 사이트가 만드는 게시판의 메뉴는 그 사이트가 더한다
+    // (docs/main-renewal/03-navigation.md §5) — 없는 게시판을 가리키면 그것도 죽은 링크다.
     if menus::Entity::find().count(db).await? == 0 {
-        for (title, url, order) in [
-            ("홈", "/", 1),
-            ("공지사항", "/board/notice", 2),
-            ("자유게시판", "/board/free", 3),
-            ("상점", "/shop", 4),
-            ("예매", "/reserve", 5),
-        ] {
-            menus::ActiveModel {
-                title: Set(title.to_string()),
+        // (부모키 또는 None, 제목키, url, 정렬)
+        type Item = (Option<&'static str>, &'static str, &'static str, i64);
+        let mut items: Vec<Item> = vec![
+            (None, "seed.menu.community", "/board/free", 10),
+            (Some("seed.menu.community"), "seed.menu.free", "/board/free", 11),
+            (Some("seed.menu.community"), "seed.menu.qna", "/board/qna", 12),
+        ];
+        #[cfg(feature = "studio")]
+        items.push((None, "seed.menu.books", "/books", 20));
+        #[cfg(feature = "shop")]
+        items.extend([
+            (None, "seed.menu.store", "/shop", 30),
+            (Some("seed.menu.store"), "seed.menu.shop_all", "/shop", 31),
+            (Some("seed.menu.store"), "seed.menu.shop_orders", "/shop/orders", 32),
+        ]);
+        #[cfg(feature = "reserve")]
+        items.extend([
+            (None, "seed.menu.reserve", "/reserve", 40),
+            (Some("seed.menu.reserve"), "seed.menu.rsv_events", "/reserve", 41),
+            (Some("seed.menu.reserve"), "seed.menu.rsv_mine", "/reserve/mine", 42),
+        ]);
+        items.push((None, "seed.menu.knowledge", "/faq", 50));
+        #[cfg(feature = "wiki")]
+        items.push((Some("seed.menu.knowledge"), "seed.menu.wiki", "/wiki", 51));
+        items.extend([
+            (Some("seed.menu.knowledge"), "seed.menu.faq", "/faq", 52),
+            (Some("seed.menu.knowledge"), "seed.menu.inquiry", "/inquiry", 53),
+            (None, "seed.menu.notice", "/board/notice", 60),
+        ]);
+
+        let mut parents: std::collections::HashMap<&str, i64> = std::collections::HashMap::new();
+        for (parent, title_key, url, order) in items {
+            let id = menus::ActiveModel {
+                title: Set(t(title_key)),
                 url: Set(url.to_string()),
+                parent_id: Set(parent.and_then(|p| parents.get(p).copied())),
                 sort_order: Set(order),
                 ..Default::default()
             }
             .insert(db)
-            .await?;
+            .await?
+            .id;
+            if parent.is_none() {
+                parents.insert(title_key, id);
+            }
+        }
+        // 아래 두 "1회 보강"(D-045/D-108)은 **기존 설치**를 위한 것이다. 갓 만든 DB 는
+        // 위에서 이미 심었으므로 플래그를 함께 세워 중복 추가를 막는다.
+        for key in ["seeded_wiki_menu", "seeded_books_menu"] {
+            site_settings::ActiveModel { key: Set(key.to_string()), value: Set("1".to_string()) }
+                .insert(db)
+                .await?;
         }
     }
 
@@ -298,9 +352,9 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
     #[cfg(feature = "wiki")]
     if site_settings::Entity::find_by_id("seeded_wiki_menu".to_string()).one(db).await?.is_none() {
         menus::ActiveModel {
-            title: Set("위키".to_string()),
+            title: Set(t("seed.menu.wiki")),
             url: Set("/wiki".to_string()),
-            sort_order: Set(5),
+            sort_order: Set(51),
             ..Default::default()
         }
         .insert(db)
@@ -319,9 +373,9 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
     #[cfg(feature = "studio")]
     if site_settings::Entity::find_by_id("seeded_books_menu".to_string()).one(db).await?.is_none() {
         menus::ActiveModel {
-            title: Set("서재".to_string()),
+            title: Set(t("seed.menu.books")),
             url: Set("/books".to_string()),
-            sort_order: Set(6),
+            sort_order: Set(20),
             ..Default::default()
         }
         .insert(db)

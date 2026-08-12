@@ -38,7 +38,9 @@
   {# 디자인 리뉴얼 (D-063): 디스플레이=Space Grotesk, 본문=Inter, 모노=Space Mono. 한글은 Pretendard/시스템 폴백 #}
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@400;500&family=Space+Mono&display=swap" rel="stylesheet">
+  {# 700 은 장식이 아니라 필수다 (D-234) — 승격 컴포넌트(.section-title/.row-rank/.price/.kicker/로고)가
+     700 을 쓴다. 없는 굵기는 브라우저가 가짜 볼드로 합성해 획이 뭉개지고 자간이 틀어진다. #}
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/style.css?v={{ asset_version }}">
   <link rel="stylesheet" href="{{ theme_css | safe }}?v={{ asset_version }}">

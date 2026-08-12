@@ -50,10 +50,48 @@ pub struct MenuNode {
     pub title: String,
     pub url: String,
     pub children: Vec<MenuNode>,
+    /// 지금 이 메뉴 안에 있는가 (D-236) — 헤더가 `.menu-item.on` 을 붙이는 기준.
+    pub active: bool,
 }
 
 fn node(m: &menus::Model) -> MenuNode {
-    MenuNode { id: m.id, title: m.title.clone(), url: m.url.clone(), children: Vec::new() }
+    MenuNode {
+        id: m.id,
+        title: m.title.clone(),
+        url: m.url.clone(),
+        children: Vec::new(),
+        active: false,
+    }
+}
+
+/// 메뉴 URL 이 현재 경로를 품는가 (D-236).
+///
+/// 접두 비교를 문자열 그대로 하면 `/board/free` 가 `/board/freetalk` 까지 잡는다.
+/// 그래서 경계는 반드시 `/` 여야 한다. 쿼리(`?page=2`)와 끝 슬래시는 비교 전에 떼어 낸다.
+/// 루트(`/`)는 접두가 전부와 일치하므로 완전 일치일 때만 참이다.
+pub fn menu_matches(path: &str, url: &str) -> bool {
+    let cut = |s: &str| {
+        let s = s.split(['?', '#']).next().unwrap_or(s);
+        s.trim_end_matches('/').to_string()
+    };
+    let (path, url) = (cut(path), cut(url));
+    if url.is_empty() {
+        return path.is_empty();
+    }
+    path == url || path.strip_prefix(&url).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// 현재 경로에 해당하는 메뉴에 `active` 를 세운다 (D-236).
+///
+/// 1뎁스는 링크가 아니라 묶음이므로 **자식 중 하나라도 맞으면 부모도 켠다** —
+/// `/board/qna` 에 있을 때 "커뮤니티"가 꺼져 있으면 지금 어디 있는지 알 수 없다.
+pub fn mark_active_menu(nodes: &mut [MenuNode], path: &str) {
+    for top in nodes.iter_mut() {
+        for child in top.children.iter_mut() {
+            child.active = menu_matches(path, &child.url);
+        }
+        top.active = menu_matches(path, &top.url) || top.children.iter().any(|c| c.active);
+    }
 }
 
 /// 평면 메뉴 목록(정렬 완료) → 2뎁스 트리. 부모 없는 항목은 최상위, parent_id가 가리키면 자식.
@@ -110,7 +148,9 @@ pub async fn page_context(
         .order_by_asc(menus::Column::Id)
         .all(&state.db)
         .await?;
-    ctx.insert("menus", &build_menu_tree(&menu_list));
+    let mut menu_tree = build_menu_tree(&menu_list);
+    mark_active_menu(&mut menu_tree, &super::current_request_path());
+    ctx.insert("menus", &menu_tree);
 
     // 사이트 설정 일괄 로드 (이름/설명/푸터/테마)
     let settings: std::collections::HashMap<String, String> = site_settings::Entity::find()
@@ -233,4 +273,53 @@ pub async fn mark_write(session: &Session) -> Result<()> {
         .insert("last_write_at", chrono::Utc::now().timestamp())
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mark_active_menu, menu_matches, MenuNode};
+
+    fn n(url: &str, children: Vec<MenuNode>) -> MenuNode {
+        MenuNode {
+            id: 0,
+            title: url.to_string(),
+            url: url.to_string(),
+            children,
+            active: false,
+        }
+    }
+
+    #[test]
+    fn menu_match_needs_a_slash_boundary() {
+        assert!(menu_matches("/board/free", "/board/free"));
+        // 쿼리·끝 슬래시는 판정에 끼어들지 않는다
+        assert!(menu_matches("/board/free?page=2", "/board/free"));
+        assert!(menu_matches("/board/free/", "/board/free"));
+        // 하위 경로는 같은 메뉴 안이다
+        assert!(menu_matches("/shop/orders", "/shop"));
+        // **접두가 걸치기만 한 것은 아니다** — 이것 때문에 경계 검사가 있다
+        assert!(!menu_matches("/board/freetalk", "/board/free"));
+        assert!(!menu_matches("/shopping", "/shop"));
+        // 루트는 완전 일치일 때만 — 아니면 모든 경로가 "홈"이 된다
+        assert!(menu_matches("/", "/"));
+        assert!(!menu_matches("/board/free", "/"));
+    }
+
+    #[test]
+    fn parent_lights_up_when_a_child_matches() {
+        let mut menus = vec![
+            n("/board/free", vec![n("/board/free", vec![]), n("/board/qna", vec![])]),
+            n("/board/notice", vec![]),
+        ];
+        mark_active_menu(&mut menus, "/board/qna");
+        assert!(menus[0].active, "자식(질문답변)이 맞으면 묶음(커뮤니티)도 켜져야 한다");
+        assert!(!menus[0].children[0].active);
+        assert!(menus[0].children[1].active);
+        assert!(!menus[1].active);
+
+        // 아무 데도 속하지 않는 경로(홈 등)에서는 전부 꺼진다
+        let mut menus = vec![n("/board/free", vec![n("/board/free", vec![])])];
+        mark_active_menu(&mut menus, "/");
+        assert!(!menus[0].active);
+    }
 }

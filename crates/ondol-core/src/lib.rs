@@ -342,6 +342,49 @@ pub fn register_template_filters(tera: &mut Tera) {
             ))
         },
     );
+    // {{ p.price | num }} → "45,000". 가격·수치의 천 단위 구분 (D-235).
+    // 언어마다 구분 기호가 다르지만(de 는 마침표) 사이트가 쓰는 세 언어(ko/en/ja)는 모두
+    // 쉼표라 여기서는 나누지 않는다 — 필요해지면 그때 lang 인자를 받는다.
+    tera.register_filter(
+        "num",
+        |v: &tera::Value, _: &std::collections::HashMap<String, tera::Value>| {
+            let Some(n) = v.as_i64() else { return Ok(v.clone()) };
+            let (sign, digits) = if n < 0 { ("-", (-n).to_string()) } else { ("", n.to_string()) };
+            let grouped: String = digits
+                .as_bytes()
+                .rchunks(3)
+                .rev()
+                .map(|c| std::str::from_utf8(c).unwrap_or_default())
+                .collect::<Vec<_>>()
+                .join(",");
+            Ok(tera::Value::String(format!("{sign}{grouped}")))
+        },
+    );
+    // {{ p.created_at | ago(lang=lang) }} → "2일 전" 같은 상대 시각 (D-235).
+    // 편집형 화면은 "2026-08-11" 보다 "2일 전"이 읽기 쉽다. 문구는 카탈로그 키(time.*)라
+    // 언어를 따라간다 — 여기서 한국어를 만들지 않는다(D-093).
+    tera.register_filter(
+        "ago",
+        |v: &tera::Value, args: &std::collections::HashMap<String, tera::Value>| {
+            let lang = args.get("lang").and_then(|v| v.as_str()).unwrap_or(i18n::DEFAULT_LANG);
+            let raw = v.as_str().unwrap_or("");
+            let Ok(t) = chrono::DateTime::parse_from_rfc3339(raw) else {
+                return Ok(tera::Value::String(raw.to_string()));
+            };
+            let secs = (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_seconds().max(0);
+            // 경계는 사람이 말하는 단위로 끊는다 — 90분을 "1시간 전"이라 하지 "90분 전"이라 하지 않는다.
+            let (key, n) = match secs {
+                s if s < 60 => ("time.now", 0),
+                s if s < 3600 => ("time.min", s / 60),
+                s if s < 86_400 => ("time.hour", s / 3600),
+                s if s < 604_800 => ("time.day", s / 86_400),
+                s if s < 2_592_000 => ("time.week", s / 604_800),
+                s if s < 31_536_000 => ("time.month", s / 2_592_000),
+                s => ("time.year", s / 31_536_000),
+            };
+            Ok(tera::Value::String(i18n::translate(lang, key).replace("{n}", &n.to_string())))
+        },
+    );
     // {{ t(key="nav.home", lang=lang) }} → i18n 번역 (D-075). lang 생략 시 기본(ko).
     tera.register_function("t", |args: &std::collections::HashMap<String, tera::Value>| {
         let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("");
@@ -1012,7 +1055,11 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
             let slow_ms = state.config.slow_request_ms;
             move |req, next| request_timing(slow_ms, req, next)
         }))
-        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 언어감지 → 방문자기록 → CSRF (세션이 필요한 층은 세션 안쪽)
+        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 언어감지 → 방문자기록 → CSRF → 경로기억
+        // (세션이 필요한 층은 세션 안쪽)
+        // 현재 경로 기억 (D-236) — 헤더의 "지금 여기" 표시 전용. page_context 는 요청을 받지 않는데
+        // 110곳의 호출 시그니처를 바꾸는 대신 태스크 로컬로 실어 준다.
+        .layer(axum::middleware::from_fn(handlers::track_request_path))
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
         // 첫 방문 Accept-Language 감지 → 세션에 언어 고정 (D-096). 세션 바로 안쪽(세션 필요).

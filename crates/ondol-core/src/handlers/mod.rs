@@ -68,11 +68,14 @@ pub(crate) mod render;
 
 // 기존 경로 호환 재수출 — 파생 사이트와 코어 110여 곳의 호출부가 이걸 쓴다.
 pub use context::{
-    asset_version, build_menu_tree, check_write_interval, find_banned_word, mark_write,
-    page_context, setting_value, ui_lang, MenuNode, SiteInfo, UI_LANG_KEY,
+    asset_version, build_menu_tree, check_write_interval, find_banned_word, mark_active_menu,
+    mark_write, menu_matches, page_context, setting_value, ui_lang, MenuNode, SiteInfo, UI_LANG_KEY,
 };
 pub use errors::{error_page, not_found};
-pub use middleware::{detect_lang, pick_accept_language, upload_limit_guard, visitor_track};
+pub use middleware::{
+    current_request_path, detect_lang, pick_accept_language, track_request_path,
+    upload_limit_guard, visitor_track,
+};
 pub use ops::{health, metrics};
 pub use pager::{paginate, ListQuery, Pager, ADMIN_PER_PAGE};
 pub use render::{invalidate_skin_features, render, skin_features, skin_has, skin_template};

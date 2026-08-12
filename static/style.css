@@ -45,6 +45,20 @@
   --font-display: "Space Grotesk", "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif;
   --font-body: "Inter", "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --font-mono: "Space Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  /* 세리프 (D-234) — blog/magazine/studio 테마가 각자 같은 문자열로 선언하던 것을 여기로 */
+  --font-serif: "Iowan Old Style", "Apple SD Gothic Neo", Georgia, "Nanum Myeongjo", serif;
+  /* 미디어 비율 (D-234) — 카드가 쓰임새마다 다른 비율을 쓴다. .card[data-ratio]가 고른다 */
+  --ratio-wide: 21 / 9;     /* 와이드 커버 */
+  --ratio-hero: 16 / 10;    /* 히어로 커버 */
+  --ratio-card: 16 / 10;    /* 일반 카드 (기본) */
+  --ratio-book: 3 / 4;      /* 책 표지·공연 포스터 */
+  --ratio-square: 1 / 1;    /* 상품·갤러리 */
+  /* 편집 리듬 (D-234) — 테마가 재정의한다 */
+  --section-gap: 56px;
+  --card-min: 230px;        /* .card-grid 한 칸의 최소폭 */
+  /* 액센트 (D-234) — 기본은 주조색과 같다. 테마가 자기 색을 주면 승격 컴포넌트가 전부 따라간다 */
+  --c-accent: var(--c-primary);
+  --c-accent-soft: var(--c-primary-soft);
   /* 형태 — 라운드 스케일 */
   --radius-xs: 4px;
   --radius-sm: 8px;
@@ -669,3 +683,237 @@ ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix
 .lang-nav { display: inline-flex; gap: 6px; align-items: center; margin-left: 10px; }
 .lang-nav .lang-link { font-size: 11px; letter-spacing: .04em; opacity: .5; text-decoration: none; }
 .lang-nav .lang-link.on { opacity: 1; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+
+/* ============================================================
+   편집형 컴포넌트 (D-234) — 파생 테마가 각자 다시 만들던 것을 코어로
+   ------------------------------------------------------------
+   파생 10종 감사 결과(docs/main-renewal/01-design-system.md §1): 섹션 머리말이 7번,
+   사진 카드 그리드가 6번, 빈 상태가 5번 다시 만들어져 있었다. 특히 `.empty`는
+   **코어에 있는데도** 5번 다시 만들어졌다 — 없어서가 아니라 있는 줄 몰라서다.
+   그래서 승격과 함께 카탈로그(docs/design-preview/components.html)를 둔다.
+
+   기존 클래스명은 하나도 바꾸지 않는다 — 추가만 한다. 파생 10종은 코드 변경 없이 그대로 뜬다.
+   색은 전부 토큰(--c-accent 등)을 통하므로 테마가 톤을 바꾸면 함께 바뀐다.
+   주석에 경로를 적을 때 별표를 쓰지 않는다 — 별표+슬래시가 주석을 끝내 :root가 통째로
+   날아간 사고가 있었다(01-design-system.md §5). 경로는 themes/<id>/ 처럼 쓴다.
+   ============================================================ */
+
+/* ── 섹션 리듬 ──
+   본문 최상위 `<section>` 사이에만 준다. 바깥 요소 선택자로 두면 댓글 목록·관련글처럼
+   안쪽에 있는 section 까지 벌어지고, 그건 이미 자기 여백을 갖고 있다.
+   `.duo` 안의 두 섹션은 나란히 서므로 위 여백을 지운다 — 안 그러면 좌우 높이가 어긋난다. */
+main.container > section { margin-top: var(--section-gap); }
+.duo > section { margin-top: 0; }
+
+/* ── 섹션 머리말 — .fbanner .blog-masthead .mag-masthead .jobs-head .re-head .bk-h 를 대체 ── */
+.section-head {
+  display: flex; align-items: flex-end; gap: 16px;
+  padding-bottom: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--c-ink);
+}
+.section-head.thin { border-bottom-color: var(--c-border); }
+.section-title {
+  font-family: var(--font-display); font-size: 19px; font-weight: 700;
+  letter-spacing: -.02em; color: var(--c-ink); margin: 0;
+}
+.section-head.lead .section-title { font-size: 23px; }
+.section-desc { font-size: 13px; color: var(--c-muted); margin: 0 0 2px; }
+.section-more { margin-left: auto; font-size: 13px; color: var(--c-muted); white-space: nowrap; }
+.section-more:hover { color: var(--c-accent); }
+/* .kicker 는 이미 코어에 있다(여백만). 승격 컴포넌트가 쓰는 모노 소제목 성격을 여기서 부여한다 —
+   기존 사용처는 안쪽 .mono-label 이 글꼴/색을 다시 선언하므로 보이는 변화가 없다. */
+.kicker {
+  display: block; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: .13em; text-transform: uppercase; color: var(--c-accent);
+}
+
+/* 그리드 칸은 기본 최소폭이 `auto` 라 내용보다 좁아지지 않는다 — 제목 한 줄이 길면
+   칸이 부풀어 페이지가 가로로 스크롤된다. 승격 그리드의 칸은 전부 줄어들 수 있게 한다. */
+.hero-split > *, .duo > *, .card-grid > *, .read-list > * { min-width: 0; }
+
+/* ── 히어로 — 좌 커버 / 우 사이드 패널 2단 ── */
+.hero-split { display: grid; grid-template-columns: 1.62fr 1fr; gap: 26px; margin-top: 34px; align-items: stretch; }
+
+/* ── 커버 아트 — .mag-cover-art .bk-cv-art .sp-hero 를 대체 ── */
+.cover {
+  position: relative; display: block; overflow: hidden;
+  border-radius: var(--radius); background: #111;
+}
+.cover-art {
+  width: 100%; height: 100%; object-fit: cover;
+  aspect-ratio: var(--ratio-hero);
+  transition: transform .6s cubic-bezier(.2,.7,.3,1);
+}
+.cover[data-ratio="wide"] .cover-art { aspect-ratio: var(--ratio-wide); }
+.cover:hover .cover-art { transform: scale(1.03); }
+.cover-scrim {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(10,10,14,0) 30%, rgba(10,10,14,.6) 66%, rgba(10,10,14,.92) 100%);
+}
+.cover-text { position: absolute; left: 0; right: 0; bottom: 0; padding: 30px 32px; }
+.cover-text .kicker { color: #8fe3c4; }
+.cover-title {
+  font-family: var(--font-serif); font-size: clamp(24px, 2.7vw, 34px); font-weight: 400;
+  line-height: 1.15; letter-spacing: -.02em; color: #fff; margin: 9px 0; max-width: 19ch;
+}
+.cover-excerpt { font-size: 14.5px; line-height: 1.6; color: #d2d2da; margin: 0; max-width: 52ch; }
+.cover-meta { display: block; margin-top: 12px; font-family: var(--font-mono); font-size: 12px; color: #9c9ca6; }
+
+/* ── 순위 사이드 패널 — 히어로 우측(짧은 순위 목록 + 행동 버튼) ── */
+.hot { display: flex; flex-direction: column; padding: 22px 24px; border-radius: var(--radius); background: var(--c-surface-2); }
+.hot-head { display: flex; align-items: center; gap: 8px; padding-bottom: 13px; margin-bottom: 4px; border-bottom: 1px solid var(--c-border); }
+.hot-head h2 { font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -.01em; color: var(--c-ink); margin: 0; }
+.hot-head .live { width: 6px; height: 6px; border-radius: 50%; background: var(--c-danger); box-shadow: 0 0 0 3px rgba(179,0,0,.14); }
+.hot-head a { margin-left: auto; font-size: 12px; color: var(--c-muted); }
+.hot-item { display: flex; gap: 11px; padding: 13px 0; border-bottom: 1px solid var(--c-border-light); }
+.hot-item:last-of-type { border-bottom: 0; }
+.hot-item > span:last-child { display: block; min-width: 0; }
+.hot-rank { flex: none; width: 13px; font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--c-accent); }
+.hot-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 14px; font-weight: 500; line-height: 1.4; color: var(--c-ink);
+}
+.hot-item:hover .hot-title { color: var(--c-accent); }
+.hot-meta { display: block; margin-top: 4px; font-family: var(--font-mono); font-size: 11.5px; color: var(--c-muted); }
+.hot-cta { margin-top: auto; padding-top: 16px; }
+
+/* ── 카드 그리드 — .mag-grid .re-grid .gallery .bk-shelf .rsv-card 를 대체 ──
+   한 칸의 최소폭은 --card-min. 인라인 style 로 칸마다 다르게 줄 수 있다. */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr)); gap: 26px 22px; }
+.card-grid.cols-2 { grid-template-columns: 1fr 1fr; }
+
+/* ── 카드 — .mag-card .re-card .gallery-card .bk-card 를 대체 ──
+   자식이 전부 <span>(카드 전체가 <a> 라서)이므로 display:block 을 반드시 준다.
+   빠뜨리면 "제목 발췌 가격"이 한 줄로 이어져 붙는다. */
+.card { display: block; }
+.card-media {
+  display: block; position: relative; overflow: hidden; margin-bottom: 11px;
+  border-radius: var(--radius-sm); background: var(--c-surface-2);
+}
+.card-media img {
+  width: 100%; aspect-ratio: var(--ratio-card); object-fit: cover;
+  transition: transform .45s cubic-bezier(.2,.7,.3,1);
+}
+.card:hover .card-media img { transform: scale(1.045); }
+.card[data-ratio="book"] .card-media img { aspect-ratio: var(--ratio-book); }
+.card[data-ratio="square"] .card-media img { aspect-ratio: var(--ratio-square); }
+.card[data-ratio="wide"] .card-media img { aspect-ratio: var(--ratio-wide); }
+.card-title {
+  display: block; margin: 6px 0 5px; font-size: 15.5px; font-weight: 600;
+  line-height: 1.34; letter-spacing: -.01em; color: var(--c-ink); transition: color .15s ease;
+}
+.card:hover .card-title { color: var(--c-accent); }
+.card-excerpt { display: block; margin: 0 0 5px; font-size: 13.5px; line-height: 1.55; color: var(--c-text); }
+/* 메타는 본문 글꼴 — 모노는 좁은 카드에서 줄바꿈된다 */
+.card-meta { display: block; font-size: 11.8px; line-height: 1.45; color: var(--c-muted); }
+.card.editorial .card-title { font-family: var(--font-serif); font-size: 17.5px; font-weight: 400; line-height: 1.28; }
+/* 사진만 있는 카드(캡션이 곧 제목) — 미디어 아래 여백이 필요 없다 */
+.card.media-only .card-media { margin-bottom: 0; }
+/* 사진 위 캡션(갤러리) — 캡션이 곧 제목인 경우 .card-title 대신 쓴다 */
+.card-cap {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 10px 8px;
+  background: linear-gradient(180deg, transparent, rgba(10,10,14,.8));
+  color: #fff; font-size: 11.5px; font-weight: 500; line-height: 1.3;
+}
+/* 미디어 위 배지 — 코어 .badge(연녹 알약)를 카드 안에서만 오버레이로 되돌린다.
+   바깥의 .badge 사용처(글 목록·스튜디오 등 70여 곳)는 그대로다. */
+.card-media .badge {
+  position: absolute; top: 9px; left: 9px; padding: 3px 8px;
+  font-family: var(--font-body); font-size: 10.5px; font-weight: 600; letter-spacing: 0;
+  background: rgba(10,10,14,.78); color: #fff; backdrop-filter: blur(4px);
+}
+.card-media .badge.accent { background: var(--c-accent); }
+/* 가격/수치 강조 — .shop-price .re-price 를 대체 */
+.price {
+  display: block; font-family: var(--font-mono); font-size: 13.5px; font-weight: 700;
+  color: var(--c-ink); font-variant-numeric: tabular-nums;
+}
+.price s { margin-right: 4px; font-size: 11.5px; font-weight: 400; color: var(--c-muted); }
+
+/* ── 리스트 행 — .fthread .job-card .blog-item 을 대체 ── */
+.row-list { display: flex; flex-direction: column; }
+.row { display: flex; align-items: center; gap: 14px; padding: 13px 4px; border-bottom: 1px solid var(--c-border-light); }
+.row:last-child { border-bottom: 0; }
+.row:hover .row-title { color: var(--c-accent); }
+.row-rank { flex: none; width: 18px; text-align: center; font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--c-border); }
+.row:nth-child(-n+3) .row-rank { color: var(--c-accent); }
+.row-avatar {
+  flex: none; width: 32px; height: 32px; display: grid; place-items: center;
+  border-radius: var(--radius-pill); background: var(--c-surface-2);
+  font-family: var(--font-display); font-size: 12px; font-weight: 700; color: var(--c-muted);
+}
+.row-main { flex: 1; min-width: 0; }
+.row-title {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 14.6px; font-weight: 500; color: var(--c-ink); transition: color .15s ease;
+}
+.row-meta { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 2px; font-size: 11.8px; color: var(--c-muted); }
+/* 행 안의 분류 꼬리표 — 코어 .cat(코랄 카테고리 탭)과 이름이 겹치므로 행 안에서만 눌러 쓴다 */
+.row-meta .cat {
+  display: inline-block; padding: 1px 6px; border: 0; border-radius: var(--radius-xs);
+  background: var(--c-surface-2); font-size: 11px; font-weight: 600; color: var(--c-muted);
+}
+.row-meta .dot { opacity: .4; }
+.row-stat { flex: none; text-align: right; font-family: var(--font-mono); font-size: 11.5px; color: var(--c-muted); }
+.row-stat b { display: block; font-size: 13.5px; font-weight: 700; color: var(--c-danger); }
+.row.compact { gap: 11px; padding: 10px 2px; }
+.row.compact .row-title { font-size: 14px; }
+.row.compact .row-stat { font-size: 11px; }
+
+/* ── 읽을거리 리스트 — .blog-item .blog-thumb 를 대체 ──
+   사진이 있지만 주가 아닐 때. 카드 그리드와의 차이는 이미지 면적이다 —
+   큰 커버 아래에서 또 사진 그리드를 깔면 이미지가 겹쳐 화면을 먹는다(02-home.md §2). */
+.read-list { display: grid; grid-template-columns: 1fr; }
+.read-list.cols-2 { grid-template-columns: 1fr 1fr; column-gap: 36px; }
+.read-item { display: flex; gap: 14px; align-items: flex-start; padding: 13px 2px; border-bottom: 1px solid var(--c-border-light); }
+.read-thumb { flex: none; width: 96px; height: 64px; overflow: hidden; border-radius: var(--radius-xs); background: var(--c-surface-2); }
+.read-thumb img { width: 100%; height: 100%; object-fit: cover; transition: transform .4s cubic-bezier(.2,.7,.3,1); }
+.read-item:hover .read-thumb img { transform: scale(1.07); }
+.read-main { display: block; min-width: 0; padding-top: 1px; }
+.read-title {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin: 3px 0 4px; font-family: var(--font-serif); font-size: 15.5px;
+  line-height: 1.34; letter-spacing: -.01em; color: var(--c-ink); transition: color .15s ease;
+}
+.read-item:hover .read-title { color: var(--c-accent); }
+.read-meta { display: block; font-family: var(--font-mono); font-size: 11.5px; color: var(--c-muted); }
+.read-item .kicker { font-size: 10px; letter-spacing: .11em; }
+
+/* ── 칩 줄 — .jobs-chips .re-chips .cat-tabs 를 대체 ──
+   기존 두 테마는 .re-chips .chip 처럼 한 단계 안쪽에서 선언하므로 이 규칙을 계속 이긴다. */
+.chip-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 18px; }
+.chip { padding: 5px 13px; border: 1px solid var(--c-border); border-radius: var(--radius-pill); background: var(--c-surface); font-size: 12.5px; color: var(--c-muted); }
+.chip:hover { border-color: var(--c-ink); color: var(--c-ink); text-decoration: none; }
+.chip.on { background: var(--c-ink); border-color: var(--c-ink); color: #fff; }
+
+/* ── 배너 띠 — 운영자 등록 배너의 큰 배치 ──
+   기존 .banner-row(상단 작은 띠)는 그대로 둔다. 이건 같은 banners 데이터의 다른 배치다.
+   운영자 업로드 이미지는 비율을 알 수 없다 → 비율이 아니라 높이를 고정하고 cover 로 채운다.
+   비율로 잡으면 1장일 때 화면 절반을 먹는다. */
+.banner-strip {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px;
+  margin-top: var(--section-gap); padding-top: 26px; border-top: 1px solid var(--c-border-light);
+}
+.banner { display: block; position: relative; height: 132px; overflow: hidden; border-radius: var(--radius-sm); background: var(--c-surface-2); }
+.banner img { width: 100%; height: 100%; object-fit: cover; transition: transform .45s cubic-bezier(.2,.7,.3,1); }
+.banner:hover img { transform: scale(1.04); }
+.banner-cap {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 14px 11px;
+  background: linear-gradient(180deg, transparent, rgba(10,10,14,.78));
+  color: #fff; font-size: 13px; font-weight: 600;
+}
+
+/* ── 2단 병렬 (레이아웃 유틸) — 사이드바 없이 두 섹션을 같은 급으로 나란히 ── */
+.duo { display: grid; gap: 44px; align-items: start; }
+.duo.wide-left { grid-template-columns: 1.75fr 1fr; }
+.duo.even { grid-template-columns: 1fr 1fr; }
+
+@media (max-width: 940px) {
+  .hero-split, .duo.wide-left, .duo.even { grid-template-columns: 1fr; }
+  .duo { gap: var(--section-gap); }
+  .read-list.cols-2 { grid-template-columns: 1fr; }
+  .card-grid.cols-2 { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 760px) {
+  .cover-text { padding: 20px; }
+  .banner { height: 112px; }
+}

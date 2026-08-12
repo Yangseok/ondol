@@ -15,6 +15,30 @@ use crate::AppState;
 use super::context::UI_LANG_KEY;
 use super::errors::error_page_html;
 
+tokio::task_local! {
+    /// 처리 중인 요청의 경로 (D-236). **헤더의 "지금 여기" 표시 전용**이다 —
+    /// 권한·라우팅 판단에 쓰지 않는다(그건 추출자와 라우터의 일이다).
+    static REQUEST_PATH: String;
+}
+
+/// 요청 경로를 태스크 로컬에 실어 두는 미들웨어 (D-236).
+///
+/// `page_context` 는 요청을 받지 않는다 — 코어에서만 110곳이 부르는 함수라 시그니처에
+/// 경로를 하나 더 얹으면 그 110곳과 파생 사이트가 전부 따라 바뀐다. 메뉴 하이라이트 하나에
+/// 치를 값이 아니라서, 요청 수명 동안만 사는 태스크 로컬로 건넨다.
+pub async fn track_request_path(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let path = request.uri().path().to_string();
+    REQUEST_PATH.scope(path, next.run(request)).await
+}
+
+/// 현재 요청 경로 — 미들웨어 밖(백그라운드 워커·단위 테스트)에서는 빈 문자열.
+pub fn current_request_path() -> String {
+    REQUEST_PATH.try_with(|p| p.clone()).unwrap_or_default()
+}
+
 /// 방문자 기록 미들웨어 (D-021, 상세 기록은 D-029): 세션당 하루 1회,
 /// IP(신뢰 프록시면 XFF 복원)/브라우저(User-Agent)/유입경로(Referer)를 함께 남긴다.
 /// page_context가 아닌 미들웨어인 이유: 헤더와 접속 주소는 요청 단계에서만 접근 가능.

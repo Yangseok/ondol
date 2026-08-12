@@ -12,6 +12,8 @@ use crate::AppState;
 
 use super::{page_context, render};
 
+mod sections;
+
 // 게시판별 글 수, 최근 글의 작성자/게시판 조인은 sqlx로 처리한다.
 #[derive(Serialize, sqlx::FromRow)]
 struct BoardRow {
@@ -125,9 +127,47 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
         .all(&state.db)
         .await?;
 
+    // ── 편집형 홈 섹션 (D-235) ──
+    // 코어 기본 홈(index.html)은 게시판 목록형이라 이 중 아무것도 안 쓴다. 그래도 항상 실어
+    // 주는 이유: 테마가 홈을 갈아끼울 때 Rust 코드를 함께 가져갈 수는 없기 때문이다(D-066).
+    // 템플릿은 길이로 분기한다 — `{% if stages | length > 0 %}` 하나로 "feature 가 꺼짐"과
+    // "켜졌지만 데이터가 아직 없음"이 같은 처리가 된다.
+    let level = level_of(&user);
+    let cover = sections::cover_pick(&state.pool, level, &gs).await?;
+    let hot = sections::hot_posts(&state.pool, level, &gs, 7).await?;
+    let read_items =
+        sections::read_items(&state.pool, level, &gs, cover.as_ref().map(|c| c.id), 6).await?;
+
+    #[cfg(feature = "shop")]
+    let products = sections::new_products(&state.pool, 4).await?;
+    #[cfg(not(feature = "shop"))]
+    let products: Vec<sections::ProductCard> = Vec::new();
+    #[cfg(feature = "reserve")]
+    let stages = sections::upcoming_stages(&state.pool, 2).await?;
+    #[cfg(not(feature = "reserve"))]
+    let stages: Vec<sections::StageCard> = Vec::new();
+    #[cfg(feature = "wiki")]
+    let wiki_edits = sections::recent_wiki_edits(&state.pool, 5).await?;
+    #[cfg(not(feature = "wiki"))]
+    let wiki_edits: Vec<sections::WikiEdit> = Vec::new();
+    #[cfg(feature = "studio")]
+    let books = sections::new_books(&state.pool, 3).await?;
+    #[cfg(not(feature = "studio"))]
+    let books: Vec<sections::BookCard> = Vec::new();
+
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("board_groups", &groups);
     ctx.insert("recent_posts", &recent);
+    ctx.insert("cover_pick", &cover);
+    ctx.insert("hot_posts", &hot);
+    ctx.insert("board_chips", &sections::board_chips(&state.pool, level).await?);
+    ctx.insert("gallery_shots", &sections::gallery_shots(&state.pool, level, 4).await?);
+    ctx.insert("read_items", &read_items);
+    ctx.insert("today", &sections::today_stat(&state.pool, level).await?);
+    ctx.insert("products", &products);
+    ctx.insert("stages", &stages);
+    ctx.insert("wiki_edits", &wiki_edits);
+    ctx.insert("new_books", &books);
     ctx.insert("poll", &poll);
     ctx.insert("poll_items", &poll_items_list);
     ctx.insert("poll_voted", &poll_voted);

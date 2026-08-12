@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ondol 컴포넌트 카탈로그 — 코어에 이미 있는 것들</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<!-- 목업용 사본이 아니라 **실제 코어 CSS** 를 그대로 읽는다 — 카탈로그가 코드와 어긋날 수 없다 -->
+<link rel="stylesheet" href="../../static/style.css">
+<style>
+  /* 카탈로그 자체의 껍데기만. 컴포넌트에는 손대지 않는다. */
+  body { padding: 0 0 80px; }
+  .cat-wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+  .cat-lead { max-width: 62ch; color: var(--c-muted); }
+  .cat-block { margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--c-border-light); }
+  .cat-name { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: .1em; color: var(--c-accent); }
+  .cat-why { margin: 6px 0 16px; font-size: 14px; color: var(--c-muted); max-width: 70ch; }
+  .cat-demo { padding: 20px; border: 1px dashed var(--c-border); border-radius: var(--radius-sm); }
+  .cat-code { margin: 12px 0 0; padding: 12px 14px; overflow-x: auto; background: var(--c-surface-2); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 12px; line-height: 1.6; white-space: pre; }
+  .cat-ph { width: 100%; aspect-ratio: 16/10; background: linear-gradient(135deg, #ddd8d0, #f0ece6); }
+  .cat-ph.sq { aspect-ratio: 1/1; }
+  .cat-ph.bk { aspect-ratio: 3/4; }
+  .cat-ph.hero { aspect-ratio: 16/10; background: linear-gradient(135deg, #2a2a33, #55555f); }
+  .cat-ph.wide { width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div class="cat-wrap">
+  <div style="padding-top:44px">
+    <span class="kicker">코어 컴포넌트 카탈로그</span>
+    <h1 style="margin:10px 0 12px">새 테마를 만들기 전에 여기를 먼저 본다</h1>
+    <p class="cat-lead">
+      파생 10종을 감사해 보니 <b>섹션 머리말이 7번, 사진 카드 그리드가 6번</b> 다시 만들어져 있었다.
+      가장 뼈아픈 건 <code>.empty</code> 다 — <b>코어에 있는데도</b> 5번 다시 만들어졌다.
+      없어서가 아니라 <b>있는 줄 몰라서</b>다. 이 페이지는 그 하나를 고치려고 있다.
+      <br><br>
+      스타일은 목업 사본이 아니라 <code>static/style.css</code> 를 직접 읽는다 — 코드가 바뀌면 이 화면도 바뀐다.
+      토큰(<code>--c-accent</code> 등)을 재정의하면 아래가 전부 그 색을 따라간다.
+    </p>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.section-head</div>
+    <p class="cat-why">섹션 머리말 + "더 보기". <code>.lead</code> 로 크게, <code>.thin</code> 으로 경계선을 옅게.</p>
+    <div class="cat-demo">
+      <div class="section-head lead">
+        <div>
+          <h2 class="section-title">커뮤니티</h2>
+          <p class="section-desc">오늘 42개의 글이 올라왔습니다</p>
+        </div>
+        <a href="#" class="section-more">전체 게시판 →</a>
+      </div>
+      <div class="section-head thin"><div><h2 class="section-title">서재 신간</h2></div><a href="#" class="section-more">서재 →</a></div>
+    </div>
+    <pre class="cat-code">&lt;div class="section-head lead"&gt;
+  &lt;div&gt;&lt;h2 class="section-title"&gt;…&lt;/h2&gt;&lt;p class="section-desc"&gt;…&lt;/p&gt;&lt;/div&gt;
+  &lt;a class="section-more"&gt;더 보기 →&lt;/a&gt;
+&lt;/div&gt;</pre>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.hero-split · .cover · .hot</div>
+    <p class="cat-why">홈 최상단. 좌측 커버 아트, 우측 순위 패널. 커버가 없으면 우측을 전폭으로 쓴다.</p>
+    <div class="cat-demo">
+      <div class="hero-split" style="margin-top:0">
+        <a href="#" class="cover">
+          <span class="cover-art cat-ph hero" style="display:block"></span>
+          <span class="cover-scrim"></span>
+          <span class="cover-text">
+            <span class="kicker">오늘의 픽</span>
+            <h2 class="cover-title">커버 제목이 여기 들어간다</h2>
+            <p class="cover-excerpt">발췌 두 줄. 최대 52ch 로 잘린다.</p>
+            <span class="cover-meta">작성자 · 8월 11일</span>
+          </span>
+        </a>
+        <div class="hot">
+          <div class="hot-head"><span class="live"></span><h2>지금 뜨는 글</h2><a href="#">더 보기 →</a></div>
+          <a href="#" class="hot-item"><span class="hot-rank">1</span><span><span class="hot-title">첫 번째 글 제목</span><span class="hot-meta">자유게시판 · ▲218</span></span></a>
+          <a href="#" class="hot-item"><span class="hot-rank">2</span><span><span class="hot-title">두 번째 글 제목</span><span class="hot-meta">토론 · ▲147</span></span></a>
+          <div class="hot-cta"><a href="#" class="btn btn-sm btn-block">글쓰기</a></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.card-grid · .card</div>
+    <p class="cat-why">
+      한 칸의 최소폭은 <code>--card-min</code>(기본 230px). 비율은 <code>data-ratio</code> 로 고른다 —
+      기본 16:10, <code>square</code>(상품·갤러리), <code>book</code>(표지·포스터), <code>wide</code>.
+      <code>.cols-2</code> 는 2열 고정, <code>.media-only</code> 는 캡션이 곧 제목인 카드.
+      <b>자식이 전부 <code>&lt;span&gt;</code> 이므로 <code>display:block</code> 이 필수다</b> — 빠뜨리면 한 줄로 붙는다.
+    </p>
+    <div class="cat-demo">
+      <div class="card-grid" style="--card-min:150px">
+        <a href="#" class="card"><span class="card-media"><span class="cat-ph"></span></span><span class="card-title">기본 카드</span><span class="card-meta">16:10 · 메타</span></a>
+        <a href="#" class="card" data-ratio="square"><span class="card-media"><span class="cat-ph sq"></span><span class="badge accent">NEW</span></span><span class="card-title">상품 카드</span><span class="price">18,000원</span></a>
+        <a href="#" class="card" data-ratio="book"><span class="card-media"><span class="cat-ph bk"></span></span><span class="card-title">표지 카드</span><span class="card-meta">3:4</span></a>
+        <a href="#" class="card media-only" data-ratio="square"><span class="card-media"><span class="cat-ph sq"></span><span class="card-cap">캡션이 곧 제목</span></span></a>
+        <a href="#" class="card editorial"><span class="card-media"><span class="cat-ph"></span></span><span class="card-title">세리프 제목 카드</span><span class="card-excerpt">.editorial 은 제목을 세리프로 세운다.</span></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.row-list · .row</div>
+    <p class="cat-why">순위·아바타·제목·메타·수치 한 줄. <code>.compact</code> 는 아바타 없는 촘촘한 변형.</p>
+    <div class="cat-demo">
+      <div class="row-list">
+        <a href="#" class="row">
+          <span class="row-rank">1</span><span class="row-avatar">진우</span>
+          <span class="row-main"><span class="row-title">제목이 길면 한 줄에서 잘린다</span>
+            <span class="row-meta"><span class="cat">후기</span> 자유게시판 <span class="dot">·</span> 2일 전</span></span>
+          <span class="row-stat"><b>218</b>추천</span>
+        </a>
+        <a href="#" class="row compact">
+          <span class="row-main"><span class="row-title">배포 체크리스트</span>
+            <span class="row-meta">서연 <span class="dot">·</span> 3시간 전</span></span>
+          <span class="row-stat">+148</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.read-list · .read-item</div>
+    <p class="cat-why">작은 썸네일 + 제목. 사진이 있지만 <b>주가 아닐 때</b> 쓴다 — 카드 그리드와의 차이는 이미지 면적이다. <code>.cols-2</code> 로 2열.</p>
+    <div class="cat-demo">
+      <div class="read-list cols-2">
+        <a href="#" class="read-item"><span class="read-thumb"><span class="cat-ph wide"></span></span>
+          <span class="read-main"><span class="kicker">인터뷰</span><span class="read-title">썸네일 96×64, 제목이 주다</span><span class="read-meta">서연 · 8월 9일</span></span></a>
+        <a href="#" class="read-item"><span class="read-thumb"><span class="cat-ph wide"></span></span>
+          <span class="read-main"><span class="kicker">회고</span><span class="read-title">두 줄까지 보이고 잘린다</span><span class="read-meta">김도현 · 8월 6일</span></span></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.chip-row · .chip</div>
+    <p class="cat-why">필터·카테고리 줄. 선택은 <code>.on</code>.</p>
+    <div class="cat-demo">
+      <div class="chip-row" style="margin-bottom:0">
+        <a href="#" class="chip on">전체</a><a href="#" class="chip">자유게시판</a><a href="#" class="chip">질문답변</a><a href="#" class="chip">갤러리</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.banner-strip · .banner</div>
+    <p class="cat-why">
+      운영자 배너 띠. 업로드 이미지는 <b>비율을 알 수 없으므로</b> 비율이 아니라 높이(132px)를 고정하고 채운다 —
+      비율로 잡으면 1장일 때 화면 절반을 먹는다. 기존 <code>.banner-row</code>(상단 작은 띠)는 그대로 있다.
+    </p>
+    <div class="cat-demo">
+      <div class="banner-strip" style="margin-top:0;padding-top:0;border-top:0">
+        <a href="#" class="banner"><span class="cat-ph wide"></span><span class="banner-cap">배너 문구</span></a>
+        <a href="#" class="banner"><span class="cat-ph wide"></span><span class="banner-cap">개수가 몇이든 모양이 유지된다</span></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">.duo</div>
+    <p class="cat-why">사이드바 없이 두 섹션을 같은 급으로. <code>.wide-left</code>(1.75:1) / <code>.even</code>(1:1). 940px 아래에서 한 줄로 접힌다.</p>
+    <div class="cat-demo">
+      <div class="duo even">
+        <section><div class="section-head thin"><div><h2 class="section-title">왼쪽</h2></div></div><p class="empty">.empty — 코어에 이미 있다</p></section>
+        <section><div class="section-head thin"><div><h2 class="section-title">오른쪽</h2></div></div><p class="empty">다시 만들지 말 것</p></section>
+      </div>
+    </div>
+  </div>
+
+  <div class="cat-block">
+    <div class="cat-name">이미 있는 것들 — 다시 만들지 않는다</div>
+    <p class="cat-why">아래는 승격 이전부터 코어에 있던 것들이다. 새 테마에서 <code>.xx-empty</code>·<code>.xx-badge</code> 를 만들기 전에 확인한다.</p>
+    <div class="cat-demo">
+      <p><span class="badge">배지 .badge</span> &nbsp; <span class="price">45,000원</span> &nbsp; <span class="kicker">.kicker</span></p>
+      <p class="empty">.empty — 목록이 비었을 때</p>
+      <div class="pagination"><a href="#" class="page">1</a><a href="#" class="page current">2</a><a href="#" class="page">3</a></div>
+      <p style="margin-top:14px"><a href="#" class="btn">.btn</a> <a href="#" class="btn btn-primary">.btn-primary</a> <a href="#" class="btn btn-sm">.btn-sm</a></p>
+    </div>
+  </div>
+</div>
+</body>
+</html>
