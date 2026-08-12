@@ -3,6 +3,11 @@
 //! 게시판과 결합하지 않는다(`book_*` 도메인). 접근은 `Capability::Studio`(관리자 자동 보유 +
 //! RBAC '작가 그룹' 부여). 이 모듈은 프로젝트/기획을 담당하고, 목차·집필·발행은 후속 모듈에서.
 
+use std::collections::HashMap;
+
+use axum::extract::{FromRequestParts, Path};
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Redirect, Response};
 use serde::Serialize;
 use tower_sessions::Session;
 
@@ -45,11 +50,13 @@ pub struct ProjectFull {
     pub published_upto: Option<i64>,
 }
 
-pub(super) fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
+/// **이 모듈 밖으로 내보내지 않는다** (D-231) — 판정을 직접 부를 수 있으면
+/// 부르는 것을 잊을 수도 있다. 밖에서 쓸 수 있는 것은 `StudioProject` 와 `guard_project` 뿐이다.
+fn can_access(created_by: Option<i64>, u: &CurrentUser) -> bool {
     u.is_admin || (created_by.is_some() && created_by == Some(u.id))
 }
 
-pub(super) async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
+async fn load_project(state: &AppState, id: i64) -> Result<Option<ProjectFull>> {
     Ok(sqlx::query_as::<_, ProjectFull>(
         "SELECT id, title, kind, genre, seed, logline, synopsis, tone, audience, pov,
                 target_chars, status, paused, pause_on_review, created_by, writing_lang,
@@ -59,6 +66,83 @@ pub(super) async fn load_project(state: &AppState, id: i64) -> Result<Option<Pro
     .bind(id)
     .fetch_optional(&state.pool)
     .await?)
+}
+
+/// 권한 + 프로젝트를 한 번에 — `gate` → `load_project` → `can_access` 세 단계의 단일 경로.
+///
+/// 반환이 `None` 인 세 이유(권한 없음·프로젝트 없음·남의 것)를 **구분하지 않는다**:
+/// 구분해 답하면 남의 프로젝트 id가 존재하는지가 새어 나간다.
+pub(super) async fn guard_project(
+    state: &AppState,
+    session: &Session,
+    id: i64,
+) -> Result<Option<(CurrentUser, ProjectFull)>> {
+    let Some(user) = gate(state, session).await? else {
+        return Ok(None);
+    };
+    project_for(state, id, user).await
+}
+
+/// 권한을 **이미 확인한** 사용자에게 프로젝트를 준다 — 소유 판정까지.
+///
+/// `gate` 를 다시 부르지 않는 갈래가 따로 있는 이유: 추출기는 "권한 없음"과 "내 것이 아님"의
+/// 행선지가 달라 `gate` 를 직접 불러야 하는데, 그러고 나서 `guard_project` 를 부르면
+/// 요청마다 세션→회원 조회가 두 번 돈다.
+async fn project_for(
+    state: &AppState,
+    id: i64,
+    user: CurrentUser,
+) -> Result<Option<(CurrentUser, ProjectFull)>> {
+    let Some(project) = load_project(state, id).await? else {
+        return Ok(None);
+    };
+    Ok(can_access(project.created_by, &user).then_some((user, project)))
+}
+
+/// 프로젝트 접근 가드 **추출기** (D-231) — 스튜디오의 인가를 핸들러 시그니처로 끌어올린다.
+///
+/// D-080이 관리자 화면에 `RequireCap`/`Staff`로 한 것을 스튜디오에 한 것이다. 예전에는
+/// 핸들러 본문마다 `gate → load_project → can_access` 세 줄을 반복했고(47곳),
+/// **빠뜨려도 컴파일이 통과했다** — 인가 누락이 실행해 봐야만 드러났다. 이제 `project`를
+/// 얻는 길이 이 추출기뿐이라 누락은 타입 오류가 된다 (AOP, D-034).
+///
+/// 실패는 한 가지 모양이다: 권한이 없으면 홈, 그 밖엔 `/studio`. 예전에는 같은 인가 실패가
+/// 리다이렉트 2종·JSON 2종·403 텍스트로 갈라져 있었다.
+///
+/// 경로의 `{id}`를 읽는다 — 스튜디오의 프로젝트 스코프 라우트는 전부 이 이름을 쓴다.
+/// 핸들러가 `Path<(i64, i64)>` 등으로 다시 꺼내 쓰는 것과 공존한다(경로 파라미터는
+/// 소비되지 않는다).
+pub struct StudioProject {
+    pub user: CurrentUser,
+    pub project: ProjectFull,
+}
+
+impl FromRequestParts<AppState> for StudioProject {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        let session = Session::from_request_parts(parts, state)
+            .await
+            .map_err(|e| e.into_response())?;
+        // 권한 부족과 "그런 프로젝트 없음"의 행선지를 나누는 것은 의도적이다 —
+        // 스튜디오 자체가 막힌 사람을 `/studio`로 보내면 거기서 다시 튕겨 두 번 돈다.
+        let Some(user) = gate(state, &session).await.map_err(|e| e.into_response())? else {
+            return Err(Redirect::to("/").into_response());
+        };
+        let to_studio = || Redirect::to("/studio").into_response();
+        let id = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .ok()
+            .and_then(|Path(p)| p.get("id")?.parse::<i64>().ok())
+            .ok_or_else(to_studio)?;
+        match project_for(state, id, user).await.map_err(|e| e.into_response())? {
+            Some((user, project)) => Ok(StudioProject { user, project }),
+            None => Err(to_studio()),
+        }
+    }
 }
 
 /// POST /studio/{id}/outline/generate — 기획으로 목차 트리를 AI 생성(기존 목차 교체).
@@ -118,7 +202,6 @@ pub(super) async fn project_busy(state: &AppState, project_id: i64) -> Result<bo
     Ok(n > 0)
 }
 
-
 mod projects;
 mod outline;
 mod bible;
@@ -133,7 +216,6 @@ pub use publish::*;
 pub use nodes::*;
 pub use critique::*;
 pub use media::*;
-
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {

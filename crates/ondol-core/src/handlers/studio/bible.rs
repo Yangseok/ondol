@@ -26,17 +26,9 @@ struct BeatRow { id: i64, label: String, description: String }
 pub async fn bible_page(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     // 대기(모델 제안) 캐논을 먼저 보여준다 — 승인 전에는 프롬프트에 주입되지 않는다 (D-158).
     let canon = sqlx::query_as::<_, CanonRow>(
         "SELECT id, statement, status, source FROM book_canon WHERE project_id=$1
@@ -56,39 +48,28 @@ pub async fn bible_page(
     Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
 }
 
-/// 바이블 항목 추가/삭제는 공통 가드 후 콜백만 다르다.
-async fn bible_guard(state: &AppState, session: &Session, id: i64) -> Result<bool> {
-    if let Some(user) = gate(state, session).await? {
-        if let Some(project) = load_project(state, id).await? {
-            return Ok(can_access(project.created_by, &user));
-        }
-    }
-    Ok(false)
-}
-
 /// POST .../bible/canon/{item}/approve — 모델이 제안한 캐논을 승인한다 (D-158).
 ///
 /// 승인 전에는 프롬프트에 주입되지 않는다. "삭제" 대신 "승인"을 기본 동작으로 둔 이유 —
 /// 자동 승격은 오탐이 섞이므로, 사람이 한 번 읽고 통과시킨 것만 불변 설정이 되어야 한다.
 pub async fn canon_approve(
     State(state): State<AppState>,
-    session: Session,
+    StudioProject { .. }: StudioProject,
     Path((id, item)): Path<(i64, i64)>,
 ) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? {
-        sqlx::query("UPDATE book_canon SET status='approved' WHERE id=$2 AND project_id=$1")
-            .bind(id)
-            .bind(item)
-            .execute(&state.pool)
-            .await?;
-    }
+    sqlx::query("UPDATE book_canon SET status='approved' WHERE id=$2 AND project_id=$1")
+        .bind(id)
+        .bind(item)
+        .execute(&state.pool)
+        .await?;
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
 #[derive(Deserialize)]
 pub struct CanonAddForm { pub statement: String }
-pub async fn canon_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.statement.trim().is_empty() {
+pub async fn canon_add(State(state): State<AppState>, StudioProject { project, .. }: StudioProject, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
+    let id = project.id;
+    if !f.statement.trim().is_empty() {
         sqlx::query("INSERT INTO book_canon (project_id, statement, source) VALUES ($1,$2,'plan')").bind(id).bind(f.statement.trim()).execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
@@ -106,8 +87,9 @@ pub struct CharacterAddForm {
     #[serde(default)] pub voice: String,
     #[serde(default)] pub relationships: String,
 }
-pub async fn character_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.name.trim().is_empty() {
+pub async fn character_add(State(state): State<AppState>, StudioProject { project, .. }: StudioProject, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
+    let id = project.id;
+    if !f.name.trim().is_empty() {
         sqlx::query("INSERT INTO book_characters (project_id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
             .bind(id).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
             .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
@@ -118,8 +100,9 @@ pub async fn character_add(State(state): State<AppState>, session: Session, Path
 
 #[derive(Deserialize)]
 pub struct LoreAddForm { #[serde(default)] pub kind: String, pub key: String, #[serde(default)] pub value: String }
-pub async fn lore_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.key.trim().is_empty() {
+pub async fn lore_add(State(state): State<AppState>, StudioProject { project, .. }: StudioProject, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
+    let id = project.id;
+    if !f.key.trim().is_empty() {
         let kind = if f.kind.trim().is_empty() { "setting" } else { f.kind.trim() };
         sqlx::query(r#"INSERT INTO book_lore (project_id, kind, "key", value) VALUES ($1,$2,$3,$4)"#).bind(id).bind(kind).bind(f.key.trim()).bind(f.value.trim()).execute(&state.pool).await?;
     }
@@ -128,8 +111,9 @@ pub async fn lore_add(State(state): State<AppState>, session: Session, Path(id):
 
 #[derive(Deserialize)]
 pub struct BeatAddForm { pub label: String, #[serde(default)] pub description: String }
-pub async fn beat_add(State(state): State<AppState>, session: Session, Path(id): Path<i64>, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.label.trim().is_empty() {
+pub async fn beat_add(State(state): State<AppState>, StudioProject { project, .. }: StudioProject, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
+    let id = project.id;
+    if !f.label.trim().is_empty() {
         // 새 비트는 맨 끝 순서로
         sqlx::query("INSERT INTO book_plot_beats (project_id, label, description, order_index) VALUES ($1,$2,$3, COALESCE((SELECT MAX(order_index)+1 FROM book_plot_beats WHERE project_id=$1),0))")
             .bind(id).bind(f.label.trim()).bind(f.description.trim()).execute(&state.pool).await?;
@@ -140,8 +124,8 @@ pub async fn beat_add(State(state): State<AppState>, session: Session, Path(id):
 // ── 바이블 항목 수정 (D-107 후속) — add와 같은 폼 구조, 행별 펼침 편집에서 제출 ──
 
 /// POST /studio/{id}/bible/canon/{item} — 캐논 문장 수정(source·locked는 불변).
-pub async fn canon_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.statement.trim().is_empty() {
+pub async fn canon_update(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CanonAddForm>) -> Result<Redirect> {
+    if !f.statement.trim().is_empty() {
         sqlx::query("UPDATE book_canon SET statement=$3 WHERE id=$2 AND project_id=$1")
             .bind(id).bind(item).bind(f.statement.trim()).execute(&state.pool).await?;
     }
@@ -149,8 +133,8 @@ pub async fn canon_update(State(state): State<AppState>, session: Session, Path(
 }
 
 /// POST /studio/{id}/bible/character/{item} — 캐릭터 전 필드 수정.
-pub async fn character_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.name.trim().is_empty() {
+pub async fn character_update(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
+    if !f.name.trim().is_empty() {
         sqlx::query("UPDATE book_characters SET name=$3, role=$4, appearance=$5, personality=$6, motivation=$7, flaw=$8, arc=$9, voice=$10, relationships=$11 WHERE id=$2 AND project_id=$1")
             .bind(id).bind(item).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
             .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
@@ -160,8 +144,8 @@ pub async fn character_update(State(state): State<AppState>, session: Session, P
 }
 
 /// POST /studio/{id}/bible/lore/{item} — 세계관 항목 수정.
-pub async fn lore_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.key.trim().is_empty() {
+pub async fn lore_update(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, item)): Path<(i64, i64)>, Form(f): Form<LoreAddForm>) -> Result<Redirect> {
+    if !f.key.trim().is_empty() {
         let kind = if f.kind.trim().is_empty() { "setting" } else { f.kind.trim() };
         sqlx::query(r#"UPDATE book_lore SET kind=$3, "key"=$4, value=$5 WHERE id=$2 AND project_id=$1"#)
             .bind(id).bind(item).bind(kind).bind(f.key.trim()).bind(f.value.trim()).execute(&state.pool).await?;
@@ -170,8 +154,8 @@ pub async fn lore_update(State(state): State<AppState>, session: Session, Path((
 }
 
 /// POST /studio/{id}/bible/beat/{item} — 플롯 비트 수정(순서는 불변).
-pub async fn beat_update(State(state): State<AppState>, session: Session, Path((id, item)): Path<(i64, i64)>, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? && !f.label.trim().is_empty() {
+pub async fn beat_update(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, item)): Path<(i64, i64)>, Form(f): Form<BeatAddForm>) -> Result<Redirect> {
+    if !f.label.trim().is_empty() {
         sqlx::query("UPDATE book_plot_beats SET label=$3, description=$4 WHERE id=$2 AND project_id=$1")
             .bind(id).bind(item).bind(f.label.trim()).bind(f.description.trim()).execute(&state.pool).await?;
     }
@@ -179,17 +163,15 @@ pub async fn beat_update(State(state): State<AppState>, session: Session, Path((
 }
 
 /// 바이블 항목 삭제 — 종류(table)를 경로로 받아 공통 처리.
-pub async fn bible_delete(State(state): State<AppState>, session: Session, Path((id, kind, item)): Path<(i64, String, i64)>) -> Result<Redirect> {
-    if bible_guard(&state, &session, id).await? {
-        let table = match kind.as_str() {
-            "canon" => "book_canon",
-            "character" => "book_characters",
-            "lore" => "book_lore",
-            "beat" => "book_plot_beats",
-            _ => return Ok(Redirect::to(&format!("/studio/{id}/bible"))),
-        };
-        sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
-    }
+pub async fn bible_delete(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, kind, item)): Path<(i64, String, i64)>) -> Result<Redirect> {
+    let table = match kind.as_str() {
+        "canon" => "book_canon",
+        "character" => "book_characters",
+        "lore" => "book_lore",
+        "beat" => "book_plot_beats",
+        _ => return Ok(Redirect::to(&format!("/studio/{id}/bible"))),
+    };
+    sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
 }
 
@@ -213,15 +195,12 @@ pub async fn bible_suggest(
     Path(id): Path<i64>,
     Form(form): Form<SuggestForm>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
+    // 여기도 `StudioProject` 추출기를 쓰지 않는다 (D-231) — 이 응답은 폼 위의 JS 가
+    // `r.json()` 으로 읽고 `d.error` 로 분기하는 계약이다(`bible.html`/`plan.html`).
+    // 리다이렉트를 돌려주면 파싱이 깨져 버튼이 눌린 채로 멎는다.
+    let Some((user, project)) = guard_project(&state, &session, id).await? else {
         return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
     };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
-    }
     let target = form.target.trim();
     // 카테고리별 기존 항목 한 줄 요약(중복 회피용).
     let existing: Vec<String> = match target {
@@ -281,11 +260,8 @@ pub async fn bible_suggest(
 pub async fn report_page(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("report", &Option::<String>::None);
@@ -298,12 +274,9 @@ pub async fn report_page(
 pub async fn report_run(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
-
+    let id = project.id;
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let report: String = match studio_preset_opt(&state, "planner").await {
         None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
@@ -356,15 +329,12 @@ pub async fn plan_draft(
     Path(id): Path<i64>,
     Form(form): Form<PlanForm>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
+    // 여기도 `StudioProject` 추출기를 쓰지 않는다 (D-231) — 이 응답은 폼 위의 JS 가
+    // `r.json()` 으로 읽고 `d.error` 로 분기하는 계약이다(`bible.html`/`plan.html`).
+    // 리다이렉트를 돌려주면 파싱이 깨져 버튼이 눌린 채로 멎는다.
+    let Some((user, project)) = guard_project(&state, &session, id).await? else {
         return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
     };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(axum::Json(serde_json::json!({"error":"auth"})).into_response());
-    }
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
     };
@@ -428,17 +398,9 @@ async fn section_options(state: &AppState, project_id: i64) -> Result<Vec<Sectio
 pub async fn threads_page(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     let threads = sqlx::query_as::<_, ThreadRow>(
         r#"SELECT t.id, t.label, t.status, t.planted_node, t.resolved_node,
                   p.title AS planted_title, r.title AS resolved_title
@@ -468,18 +430,14 @@ pub struct ThreadAddForm {
 
 pub async fn thread_add(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<ThreadAddForm>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) && !form.label.trim().is_empty() {
-                sqlx::query("INSERT INTO book_threads (project_id, label, planted_node, status) VALUES ($1,$2,$3,'open')")
-                    .bind(id).bind(form.label.trim()).bind(form.planted_node)
-                    .execute(&state.pool).await?;
-            }
-        }
+    let id = project.id;
+    if !form.label.trim().is_empty() {
+        sqlx::query("INSERT INTO book_threads (project_id, label, planted_node, status) VALUES ($1,$2,$3,'open')")
+            .bind(id).bind(form.label.trim()).bind(form.planted_node)
+            .execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/threads")))
 }
@@ -492,51 +450,33 @@ pub struct ThreadResolveForm {
 
 pub async fn thread_resolve(
     State(state): State<AppState>,
-    session: Session,
     Path((id, tid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
     Form(form): Form<ThreadResolveForm>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$3 WHERE id=$2 AND project_id=$1")
-                    .bind(id).bind(tid).bind(form.resolved_node)
-                    .execute(&state.pool).await?;
-            }
-        }
-    }
+    sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$3 WHERE id=$2 AND project_id=$1")
+        .bind(id).bind(tid).bind(form.resolved_node)
+        .execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/threads")))
 }
 
 pub async fn thread_reopen(
     State(state): State<AppState>,
-    session: Session,
     Path((id, tid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                sqlx::query("UPDATE book_threads SET status='open', resolved_node=NULL WHERE id=$2 AND project_id=$1")
-                    .bind(id).bind(tid).execute(&state.pool).await?;
-            }
-        }
-    }
+    sqlx::query("UPDATE book_threads SET status='open', resolved_node=NULL WHERE id=$2 AND project_id=$1")
+        .bind(id).bind(tid).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/threads")))
 }
 
 pub async fn thread_delete(
     State(state): State<AppState>,
-    session: Session,
     Path((id, tid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                sqlx::query("DELETE FROM book_threads WHERE id=$2 AND project_id=$1")
-                    .bind(id).bind(tid).execute(&state.pool).await?;
-            }
-        }
-    }
+    sqlx::query("DELETE FROM book_threads WHERE id=$2 AND project_id=$1")
+        .bind(id).bind(tid).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/threads")))
 }
 

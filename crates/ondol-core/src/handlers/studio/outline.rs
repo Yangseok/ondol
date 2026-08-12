@@ -40,7 +40,6 @@ struct VolumeGroup {
     groups: Vec<ChapterGroup>,
 }
 
-
 #[derive(Deserialize)]
 pub struct OutlineQuery {
     #[serde(default)]
@@ -53,18 +52,10 @@ pub struct OutlineQuery {
 pub async fn outline(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
     axum::extract::Query(q): axum::extract::Query<OutlineQuery>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     // 목차 생성 실패 사유를 사람이 읽을 수 있는 안내로 (카탈로그 키 → 현재 UI 언어; D-093 후속).
     let err_key = q.err.as_deref().and_then(|e| match e {
         "ai" => Some("st.banner.err_ai"),
@@ -192,13 +183,11 @@ pub async fn outline_status(
     session: Session,
     Path(id): Path<i64>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
-    };
-    if !can_access(project.created_by, &user) {
+    // 여기만 `StudioProject` 추출기를 쓰지 않는다 (D-231) — 인가 실패의 **모양이 클라이언트
+    // 계약**이기 때문이다. 이 응답은 `outline.html` 의 폴링 루프가 `r.json()` 으로 읽고
+    // `.some()` 을 돌린다. 추출기의 리다이렉트를 받으면 파싱이 깨져 폴링이 멎지 않는다.
+    // 빈 목록은 "진행 중인 것이 없다" = 폴링 종료라, 세션이 끊겨도 조용히 멈춘다.
+    if guard_project(&state, &session, id).await?.is_none() {
         return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
     }
     let ui = crate::handlers::ui_lang(&state, &session).await;
@@ -237,19 +226,10 @@ async fn node_status_snapshot(state: &AppState, id: i64) -> Vec<NodeStatus> {
 /// 폴링(`/outline/status`)은 폴백으로 유지 — WS 실패/종료 시 프런트가 자동 전환.
 pub async fn outline_ws(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     let rx = state.book_progress.subscribe();
     Ok(ws.on_upgrade(move |socket| outline_ws_loop(socket, state, id, rx)))
 }
@@ -338,20 +318,10 @@ fn checkbox_on<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bo
 
 pub async fn outline_generate(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<OutlineGenForm>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
-
+    let id = project.id;
     // 진행 중 보호 (D-138) — 워커가 `DELETE FROM book_nodes` 후 새 목차를 넣으므로,
     // 이 핸들러는 clear/delete/move/reset 과 같은 계열의 **파괴적 조작**이다.
     // 그런데 유일하게 busy 가드가 없어, 집필 중에 눌리면 워커가 처리하던 노드가 사라졌다.
@@ -423,9 +393,9 @@ pub async fn outline_gen_status(
     Path(id): Path<i64>,
 ) -> Result<axum::response::Response> {
     let none = || axum::Json(serde_json::json!({"state": "none"})).into_response();
-    let Some(user) = gate(&state, &session).await? else { return Ok(none()) };
-    let Some(project) = load_project(&state, id).await? else { return Ok(none()) };
-    if !can_access(project.created_by, &user) {
+    // `outline_status` 와 같은 이유로 추출기를 쓰지 않는다 (D-231) — "잡 없음"으로 답하면
+    // 배너 폴링이 스스로 멈추고 새로고침해 로그인 화면으로 간다. 리다이렉트면 3초마다 계속 돈다.
+    if guard_project(&state, &session, id).await?.is_none() {
         return Ok(none());
     }
     let st: Option<(String,)> = sqlx::query_as(
@@ -452,55 +422,44 @@ pub struct NodeEdit {
 /// POST /studio/{id}/outline/node/{nid} — 절/장 제목·brief·목표 글자수 수정.
 pub async fn node_update(
     State(state): State<AppState>,
-    session: Session,
     Path((id, nid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
     Form(form): Form<NodeEdit>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                // 목표 분량은 상식 범위로 클램프(목차 생성 폼의 최소 300자와 동일 하한).
-                let target = form.target_chars.filter(|n| *n > 0).map(|n| n.clamp(300, 100_000));
-                sqlx::query(
-                    "UPDATE book_nodes SET title=$3, brief=$4, target_chars=COALESCE($5, target_chars)
-                     WHERE id=$2 AND project_id=$1",
-                )
-                .bind(id)
-                .bind(nid)
-                .bind(form.title.trim())
-                .bind(form.brief.trim())
-                .bind(target)
-                .execute(&state.pool)
-                .await?;
-            }
-        }
-    }
+    // 목표 분량은 상식 범위로 클램프(목차 생성 폼의 최소 300자와 동일 하한).
+    let target = form.target_chars.filter(|n| *n > 0).map(|n| n.clamp(300, 100_000));
+    sqlx::query(
+        "UPDATE book_nodes SET title=$3, brief=$4, target_chars=COALESCE($5, target_chars)
+         WHERE id=$2 AND project_id=$1",
+    )
+    .bind(id)
+    .bind(nid)
+    .bind(form.title.trim())
+    .bind(form.brief.trim())
+    .bind(target)
+    .execute(&state.pool)
+    .await?;
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
 pub async fn outline_clear(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
-                if project_busy(&state, id).await? {
-                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
-                }
-                sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
-                // 노드에 붙은 표지·BGM 파일 정리(책 레벨 표지·테마는 보존, D-108 ③).
-                enqueue_media_files(&state.pool, id, None, false).await?;
-                sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
-                sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
-                    .bind(id)
-                    .execute(&state.pool)
-                    .await?;
-            }
-        }
+    let id = project.id;
+
+    // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
+    if project_busy(&state, id).await? {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
+    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    // 노드에 붙은 표지·BGM 파일 정리(책 레벨 표지·테마는 보존, D-108 ③).
+    enqueue_media_files(&state.pool, id, None, false).await?;
+    sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 

@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::{Deserialize, Serialize};
@@ -121,22 +121,17 @@ pub struct WritingLangForm {
 /// POST /studio/{id}/writing-lang — 프로젝트 집필 언어 변경 (D-094).
 pub async fn writing_lang_set(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<WritingLangForm>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                let wlang = norm_writing_lang(&state, &form.writing_lang);
-                sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1")
-                    .bind(id)
-                    .bind(&wlang)
-                    .execute(&state.pool)
-                    .await?;
-            }
-        }
-    }
+    let id = project.id;
+
+    let wlang = norm_writing_lang(&state, &form.writing_lang);
+    sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1")
+        .bind(id)
+        .bind(&wlang)
+        .execute(&state.pool)
+        .await?;
     Ok(Redirect::to(&format!("/studio/{id}/plan")))
 }
 
@@ -144,17 +139,9 @@ pub async fn writing_lang_set(
 pub async fn dashboard(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     #[derive(Serialize, sqlx::FromRow)]
     struct Counts {
         total: i64,
@@ -248,83 +235,78 @@ async fn reset_plan_for(state: &AppState, project_id: i64) -> Result<crate::book
 /// 보관 후 비운다 — 앞이 새로 쓰이면 어차피 문맥이 안 맞아 보존이 무의미하기 때문.
 pub async fn project_reset(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                // 워커가 어떤 절을 쓰는 중이면 거부(삭제·이동과 동일 보호) — 정지 후 실행.
-                if project_busy(&state, id).await? {
-                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
-                }
-                let plan = reset_plan_for(&state, id).await?;
-                if plan.reset.is_empty() {
-                    return Ok(Redirect::to(&format!("/studio/{id}")));
-                }
-                let mut tx = state.pool.begin().await?;
-                // 리셋 절의 수정 이력 삭제 → 섬(중간 완료)만 현재 본문을 스냅숏 1건으로 보관.
-                sqlx::query("DELETE FROM book_node_revisions WHERE node_id = ANY($1)")
-                    .bind(&plan.reset)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query(
-                    "INSERT INTO book_node_revisions (node_id, content, summary, source, reason)
-                     SELECT id, content, summary, 'human', 'st.rev.reset_kept'
-                     FROM book_nodes WHERE id = ANY($1) AND content <> ''",
-                )
-                .bind(&plan.islands)
-                .execute(&mut *tx)
-                .await?;
-                // 지워질 본문에서 자동 승격된 캐논 제거(출처 미상 포함) — 유령 설정 방지.
-                // 사용자가 직접 넣은 캐논(source≠'writing')과 보존 구간 출처는 남긴다.
-                sqlx::query(
-                    "DELETE FROM book_canon WHERE project_id=$1 AND source='writing'
-                     AND (node_id IS NULL OR node_id = ANY($2))",
-                )
-                .bind(id)
-                .bind(&plan.reset)
-                .execute(&mut *tx)
-                .await?;
-                // 리셋 절이 회수했던 복선은 다시 연다(회수 근거 텍스트가 사라지므로).
-                sqlx::query(
-                    "UPDATE book_threads SET status='open', resolved_node=NULL
-                     WHERE project_id=$1 AND status='resolved' AND resolved_node = ANY($2)",
-                )
-                .bind(id)
-                .bind(&plan.reset)
-                .execute(&mut *tx)
-                .await?;
-                // 잡 큐 전량 비움(집필·퇴고) — 재시작은 이어가기/전체 집필이 새로 적재.
-                sqlx::query("DELETE FROM book_jobs WHERE project_id=$1")
-                    .bind(id)
-                    .execute(&mut *tx)
-                    .await?;
-                sqlx::query(
-                    "UPDATE book_nodes SET content='', summary='', char_count=0,
-                            status='pending', review_reason='', updated_at=now()
-                     WHERE id = ANY($1)",
-                )
-                .bind(&plan.reset)
-                .execute(&mut *tx)
-                .await?;
-                sqlx::query("UPDATE book_projects SET status=$2, paused=false WHERE id=$1")
-                    .bind(id)
-                    .bind(if plan.keep.is_empty() { "outlined" } else { "writing" })
-                    .execute(&mut *tx)
-                    .await?;
-                tx.commit().await?;
-                // 임베딩은 트랜잭션 밖 best-effort — pgvector 미설치 환경엔 테이블 자체가 없다.
-                // 남으면 RAG가 지워진 본문을 계속 참조하므로 실패는 로그로 드러낸다(D-101).
-                if let Err(e) = sqlx::query("DELETE FROM book_embeddings WHERE node_id = ANY($1)")
-                    .bind(&plan.reset)
-                    .execute(&state.pool)
-                    .await
-                {
-                    tracing::warn!("[book] 초기화 임베딩 정리 실패(project {id}): {e}");
-                }
-            }
-        }
+    let id = project.id;
+
+    // 워커가 어떤 절을 쓰는 중이면 거부(삭제·이동과 동일 보호) — 정지 후 실행.
+    if project_busy(&state, id).await? {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+    }
+    let plan = reset_plan_for(&state, id).await?;
+    if plan.reset.is_empty() {
+        return Ok(Redirect::to(&format!("/studio/{id}")));
+    }
+    let mut tx = state.pool.begin().await?;
+    // 리셋 절의 수정 이력 삭제 → 섬(중간 완료)만 현재 본문을 스냅숏 1건으로 보관.
+    sqlx::query("DELETE FROM book_node_revisions WHERE node_id = ANY($1)")
+        .bind(&plan.reset)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason)
+         SELECT id, content, summary, 'human', 'st.rev.reset_kept'
+         FROM book_nodes WHERE id = ANY($1) AND content <> ''",
+    )
+    .bind(&plan.islands)
+    .execute(&mut *tx)
+    .await?;
+    // 지워질 본문에서 자동 승격된 캐논 제거(출처 미상 포함) — 유령 설정 방지.
+    // 사용자가 직접 넣은 캐논(source≠'writing')과 보존 구간 출처는 남긴다.
+    sqlx::query(
+        "DELETE FROM book_canon WHERE project_id=$1 AND source='writing'
+         AND (node_id IS NULL OR node_id = ANY($2))",
+    )
+    .bind(id)
+    .bind(&plan.reset)
+    .execute(&mut *tx)
+    .await?;
+    // 리셋 절이 회수했던 복선은 다시 연다(회수 근거 텍스트가 사라지므로).
+    sqlx::query(
+        "UPDATE book_threads SET status='open', resolved_node=NULL
+         WHERE project_id=$1 AND status='resolved' AND resolved_node = ANY($2)",
+    )
+    .bind(id)
+    .bind(&plan.reset)
+    .execute(&mut *tx)
+    .await?;
+    // 잡 큐 전량 비움(집필·퇴고) — 재시작은 이어가기/전체 집필이 새로 적재.
+    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE book_nodes SET content='', summary='', char_count=0,
+                status='pending', review_reason='', updated_at=now()
+         WHERE id = ANY($1)",
+    )
+    .bind(&plan.reset)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE book_projects SET status=$2, paused=false WHERE id=$1")
+        .bind(id)
+        .bind(if plan.keep.is_empty() { "outlined" } else { "writing" })
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    // 임베딩은 트랜잭션 밖 best-effort — pgvector 미설치 환경엔 테이블 자체가 없다.
+    // 남으면 RAG가 지워진 본문을 계속 참조하므로 실패는 로그로 드러낸다(D-101).
+    if let Err(e) = sqlx::query("DELETE FROM book_embeddings WHERE node_id = ANY($1)")
+        .bind(&plan.reset)
+        .execute(&state.pool)
+        .await
+    {
+        tracing::warn!("[book] 초기화 임베딩 정리 실패(project {id}): {e}");
     }
     Ok(Redirect::to(&format!("/studio/{id}")))
 }
@@ -333,18 +315,10 @@ pub async fn project_reset(
 pub async fn plan(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
     axum::extract::Query(q): axum::extract::Query<OutlineQuery>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     let err_msg = match q.err.as_deref() {
         Some("ai") => {
             let ui = crate::handlers::ui_lang(&state, &session).await;
@@ -395,19 +369,10 @@ pub struct PlanForm {
 
 pub async fn plan_save(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<PlanForm>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
+    let id = project.id;
     let kind = if form.kind == "nonfiction" { "nonfiction" } else { "fiction" };
     sqlx::query(
         "UPDATE book_projects SET title=$2, kind=$3, genre=$4, logline=$5, tone=$6,
@@ -440,43 +405,33 @@ pub struct ReviewGateForm {
 /// 끄면 예전처럼 끝까지 진행(문제 절의 꼬리를 이어받는 연쇄 오염 위험은 사용자가 감수).
 pub async fn review_gate(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<ReviewGateForm>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                sqlx::query("UPDATE book_projects SET pause_on_review=$2 WHERE id=$1")
-                    .bind(id)
-                    .bind(form.on == "1")
-                    .execute(&state.pool)
-                    .await?;
-            }
-        }
-    }
+    let id = project.id;
+
+    sqlx::query("UPDATE book_projects SET pause_on_review=$2 WHERE id=$1")
+        .bind(id)
+        .bind(form.on == "1")
+        .execute(&state.pool)
+        .await?;
     Ok(Redirect::to(&format!("/studio/{id}")))
 }
 
 /// POST /studio/{id}/delete — 프로젝트(책) 통째 삭제(목차·본문·설정 CASCADE).
 pub async fn project_delete(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
-                if project_busy(&state, id).await? {
-                    return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
-                }
-                // 표지·BGM 파일 정리(책 레벨 포함) — 행은 CASCADE로 사라지므로 먼저(D-108 ③).
-                enqueue_media_files(&state.pool, id, None, true).await?;
-                sqlx::query("DELETE FROM book_projects WHERE id=$1").bind(id).execute(&state.pool).await?;
-            }
-        }
+    let id = project.id;
+
+    // 안전장치: 집필/퇴고 진행 중이면 삭제 거부.
+    if project_busy(&state, id).await? {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
+    // 표지·BGM 파일 정리(책 레벨 포함) — 행은 CASCADE로 사라지므로 먼저(D-108 ③).
+    enqueue_media_files(&state.pool, id, None, true).await?;
+    sqlx::query("DELETE FROM book_projects WHERE id=$1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to("/studio"))
 }
 

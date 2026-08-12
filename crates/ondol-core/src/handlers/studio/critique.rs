@@ -11,7 +11,6 @@ use axum::extract::{Path, State};
 use axum::response::Redirect;
 use axum::Form;
 use serde::{Deserialize, Serialize};
-use tower_sessions::Session;
 
 use crate::error::Result;
 use crate::AppState;
@@ -66,19 +65,10 @@ pub struct CritiqueForm {
 /// POST /studio/{id}/critique — 이 장 비평 실행(동기 LLM 호출, 리포트와 동형).
 pub async fn critique_run(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
     Form(form): Form<CritiqueForm>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
+    let id = project.id;
     let outline_url = format!("/studio/{id}/outline");
     // 장 확인 + 본문 있는 절(서사 순서) — 비평 대상은 쓰인 글이다.
     let chapter: Option<(String,)> = sqlx::query_as(
@@ -190,45 +180,40 @@ pub struct CritiqueApplyForm {
 /// POST /studio/{id}/critique/{cid}/apply — 비평을 퇴고 지시로 전환(D-107 ③).
 pub async fn critique_apply(
     State(state): State<AppState>,
-    session: Session,
     Path((id, cid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
     Form(form): Form<CritiqueApplyForm>,
 ) -> Result<Redirect> {
     let mut started = 0u64;
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                let row: Option<(i64, String, String)> = sqlx::query_as(
-                    "SELECT chapter_id, overall, findings FROM book_critiques WHERE id=$1 AND project_id=$2",
-                )
-                .bind(cid)
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await?;
-                if let Some((chapter_id, overall, findings)) = row {
-                    if form.scope == "chapter" {
-                        // 장 전체 소견 → 그 장의 완료 절 전부에 같은 지시문(문체처럼 전 절 공통 문제).
-                        if !overall.trim().is_empty() {
-                            started =
-                                crate::book::enqueue_reviews(&state.pool, id, Some(chapter_id), overall.trim(), "model")
-                                    .await?;
-                        }
-                    } else {
-                        // 지적된 절만 — 각 절에 자기 지적(issue+suggestion)만 지시문으로. 멀쩡한 절 불변.
-                        let findings: Vec<FindingView> =
-                            serde_json::from_str(&findings).unwrap_or_default();
-                        for f in findings {
-                            let directive = if f.suggestion.is_empty() {
-                                f.issue.clone()
-                            } else {
-                                format!("{} — {}", f.issue, f.suggestion)
-                            };
-                            // 비평은 **모델 산출물** — 퇴고 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
-                            started += crate::book::enqueue_review_one(&state.pool, id, f.node_id, &directive, "model")
-                                .await?;
-                        }
-                    }
-                }
+
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT chapter_id, overall, findings FROM book_critiques WHERE id=$1 AND project_id=$2",
+    )
+    .bind(cid)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some((chapter_id, overall, findings)) = row {
+        if form.scope == "chapter" {
+            // 장 전체 소견 → 그 장의 완료 절 전부에 같은 지시문(문체처럼 전 절 공통 문제).
+            if !overall.trim().is_empty() {
+                started =
+                    crate::book::enqueue_reviews(&state.pool, id, Some(chapter_id), overall.trim(), "model")
+                        .await?;
+            }
+        } else {
+            // 지적된 절만 — 각 절에 자기 지적(issue+suggestion)만 지시문으로. 멀쩡한 절 불변.
+            let findings: Vec<FindingView> =
+                serde_json::from_str(&findings).unwrap_or_default();
+            for f in findings {
+                let directive = if f.suggestion.is_empty() {
+                    f.issue.clone()
+                } else {
+                    format!("{} — {}", f.issue, f.suggestion)
+                };
+                // 비평은 **모델 산출물** — 퇴고 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
+                started += crate::book::enqueue_review_one(&state.pool, id, f.node_id, &directive, "model")
+                    .await?;
             }
         }
     }

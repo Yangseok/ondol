@@ -1,4 +1,4 @@
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::{Deserialize, Serialize};
@@ -19,17 +19,9 @@ struct BoardOpt {
 pub async fn publish(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards ORDER BY id")
         .fetch_all(&state.pool)
         .await?;
@@ -66,19 +58,10 @@ pub struct ExportQuery {
 /// GET .../export/markdown[?chapter=id] — 전문(또는 장 하나) 마크다운 다운로드.
 pub async fn export_markdown(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     axum::extract::Query(q): axum::extract::Query<ExportQuery>,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     let (title, md) = match q.chapter {
         Some(chap) => match crate::book::compile_chapter_markdown(&state.pool, id, chap).await? {
             Some((ctitle, md)) => (format!("{} - {ctitle}", project.title), md),
@@ -106,17 +89,9 @@ pub async fn export_markdown(
 pub async fn export_print(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/").into_response());
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio").into_response());
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio").into_response());
-    }
+    let id = project.id;
     #[derive(Serialize, sqlx::FromRow)]
     struct PNode {
         kind: String,
@@ -204,13 +179,9 @@ async fn render_pdf(state: &AppState, project_id: i64) -> Option<(String, Vec<u8
 /// GET .../export/pdf — Typst CLI로 서버 PDF 생성. 미설치/실패 시 인쇄 HTML로 폴백(의존성 0).
 pub async fn export_pdf(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
 ) -> Result<Response> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/").into_response()); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio").into_response()); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio").into_response()); }
-
+    let id = project.id;
     match render_pdf(&state, id).await {
         Some((title, bytes)) => {
             let fname = percent_encoding::utf8_percent_encode(&format!("{title}.pdf"), percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -235,19 +206,10 @@ pub struct PublishBoard {
 /// POST .../publish/board — 요약본 게시글(초안) + 전문 md 첨부로 게시판 발행.
 pub async fn publish_board(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
     Form(form): Form<PublishBoard>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
+    let id = project.id;
     // 게시판 쓰기 레벨 검사 (D-138) — 예전에는 boards.write_level 을 보지 않아 Studio 권한만으로
     // 쓰기 제한 게시판에 글을 넣을 수 있었다. 같은 저장소의 ai::compose 는 정확히 검사하고 있다.
     let Some((board_id, write_level)): Option<(i64, i64)> =
@@ -322,19 +284,10 @@ pub struct ReaderForm {
 /// 다시 비공개가 되고(예전에는 비공개로 되돌릴 수단이 아예 없었다), 연재분 경계도 정한다.
 pub async fn publish_reader(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     Form(form): Form<ReaderForm>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
+    let id = project.id;
     let public = form.public.is_some();
     // 빈 값·0 이하·숫자 아님 = 제한 없음(NULL). 사용자가 실수로 0을 넣어 "표지만 공개"가
     // 되는 것보다, 명시적으로 비운 것과 같게 다루는 편이 덜 놀랍다.
@@ -368,12 +321,10 @@ async fn record_export(state: &crate::AppState, project_id: i64, format: &str, r
 pub async fn publish_serial(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
     Form(form): Form<PublishBoard>,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
+    let id = project.id;
     // 게시판 쓰기 레벨 검사 (D-138) — publish_board 와 같은 규칙
     let Some((board_id, write_level)): Option<(i64, i64)> =
         sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
@@ -410,12 +361,9 @@ pub async fn publish_serial(
 pub async fn publish_wiki(
     State(state): State<AppState>,
     session: Session,
-    Path(id): Path<i64>,
+    StudioProject { user, project }: StudioProject,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else { return Ok(Redirect::to("/")); };
-    let Some(project) = load_project(&state, id).await? else { return Ok(Redirect::to("/studio")); };
-    if !can_access(project.created_by, &user) { return Ok(Redirect::to("/studio")); }
-
+    let id = project.id;
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let toc = crate::i18n::translate(&ui, "st.pub_toc");
     let (book_title, chapters) = crate::book::compile_chapters(&state.pool, id).await?;

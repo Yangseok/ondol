@@ -1123,6 +1123,134 @@ async fn studio_group_member_enters_and_access_is_isolated() {
     );
 }
 
+/// 프로젝트 스코프 엔드포인트 **전 범위**가 남의 프로젝트를 막는가 (D-231).
+///
+/// 위 테스트는 대시보드 한 곳만 봤다. 그런데 인가가 핸들러 본문의 복붙 세 줄이던 시절에는
+/// **한 핸들러만 그 세 줄을 빠뜨려도** 조용히 열렸고, 실제로 D-231 리팩터 도중
+/// `bible_delete` 가 일괄 변환의 정규식 사각지대에 걸려 가드를 통째로 잃은 채
+/// `cargo check` 를 경고 없이 통과했다. 화면별로 한 곳씩 훑는 테스트가 필요한 이유다.
+///
+/// 읽기는 "200이 아니다"로, 쓰기는 **DB가 안 바뀌었는가**로 확인한다 — 폼 POST 는 인가
+/// 실패도 리다이렉트(303)로 답하므로 상태코드만 보면 성공과 구별되지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn another_writer_cannot_reach_any_project_scoped_endpoint() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let a = app.register().await;
+    app.grant_caps(&a.username, &["studio"]).await;
+    let res = app
+        .post_form(&a.client, "/studio", "/studio/new", &[("title", "A의 책"), ("model_preset", "local")])
+        .await;
+    let pid: i64 = location(&res)
+        .trim_start_matches("/studio/")
+        .trim_end_matches("/plan")
+        .parse()
+        .unwrap();
+    // A 가 캐논 하나를 만들어 둔다 — B 의 삭제 시도가 정말 실패했는지 셀 대상.
+    app.post_form(
+        &a.client,
+        &format!("/studio/{pid}/bible/canon/add"),
+        &format!("/studio/{pid}/bible"),
+        &[("statement", "A만의 설정")],
+    )
+    .await;
+    // 절도 하나 — 폴링 엔드포인트가 "빈 답"과 "진짜 내용"으로 구별되게 하려면 내용이 있어야 한다.
+    app.post_form(
+        &a.client,
+        &format!("/studio/{pid}/outline/add"),
+        &format!("/studio/{pid}/outline"),
+        &[("kind", "chapter"), ("title", "A의 1장")],
+    )
+    .await;
+    let ch: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='chapter'")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .expect("A의 장");
+    app.post_form(
+        &a.client,
+        &format!("/studio/{pid}/outline/add"),
+        &format!("/studio/{pid}/outline"),
+        &[("kind", "section"), ("parent_id", &ch.to_string()), ("title", "A의 1절")],
+    )
+    .await;
+    let canon_id: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM book_canon WHERE project_id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .expect("A의 캐논");
+
+    // B 도 작가 그룹이다 — 막히는 이유가 "권한 없음"이 아니라 "남의 것"이어야 한다.
+    let b = app.register().await;
+    app.grant_caps(&b.username, &["studio"]).await;
+
+    // ── 읽기: 화면·조각·JSON 을 화면당 하나씩
+    for path in [
+        format!("/studio/{pid}"),
+        format!("/studio/{pid}/plan"),
+        format!("/studio/{pid}/bible"),
+        format!("/studio/{pid}/threads"),
+        format!("/studio/{pid}/outline"),
+        format!("/studio/{pid}/report"),
+        format!("/studio/{pid}/publish"),
+        format!("/studio/{pid}/export/markdown"),
+    ] {
+        let res = app.cget(&b.client, &path).await;
+        assert_ne!(res.status(), 200, "{path} — 남의 프로젝트가 열렸다");
+    }
+    // 패널 조각은 응답 모양이 달라(403 + 문구) 별도로 본다.
+    let panel = app.cget(&b.client, &format!("/studio/{pid}/node/1/panel")).await;
+    assert_ne!(panel.status(), 200, "패널 조각이 열렸다");
+
+    // 폴링 엔드포인트 2종은 **일부러 200 을 준다** (D-231) — 리다이렉트를 주면 클라이언트의
+    // `r.json()` 이 깨져 폴링이 안 멎기 때문이다. 그래서 상태코드가 아니라 **내용이 비었는가**로
+    // 본다: A 에게는 절이 보이고 B 에게는 안 보여야 한다.
+    let a_status = app.cget_text(&a.client, &format!("/studio/{pid}/outline/status")).await;
+    let b_status = app.cget_text(&b.client, &format!("/studio/{pid}/outline/status")).await;
+    assert!(a_status.contains("\"id\""), "A 본인에게는 절이 보여야 한다: {a_status}");
+    assert_eq!(b_status.trim(), "[]", "폴링 응답으로 남의 목차가 샜다");
+    let b_gen = app.cget_text(&b.client, &format!("/studio/{pid}/outline/gen-status")).await;
+    assert!(b_gen.contains("\"none\""), "생성 상태가 샜다: {b_gen}");
+
+    // ── 쓰기: 상태코드가 아니라 결과로 확인한다
+    app.post_form(
+        &b.client,
+        &format!("/studio/{pid}/bible/canon/add"),
+        "/studio/new",
+        &[("statement", "B가 끼워넣은 설정")],
+    )
+    .await;
+    app.post_form(
+        &b.client,
+        &format!("/studio/{pid}/bible/canon/{canon_id}/delete"),
+        "/studio/new",
+        &[],
+    )
+    .await;
+    app.post_form(&b.client, &format!("/studio/{pid}/outline/clear"), "/studio/new", &[]).await;
+    app.post_form(&b.client, &format!("/studio/{pid}/delete"), "/studio/new", &[]).await;
+    app.post_form(
+        &b.client,
+        &format!("/studio/{pid}/plan"),
+        "/studio/new",
+        &[("title", "B가 바꾼 제목"), ("kind", "novel"), ("genre", ""), ("synopsis", "")],
+    )
+    .await;
+
+    let (canon_n,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM book_canon WHERE project_id=$1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(canon_n, 1, "B의 캐논 추가/삭제가 통했다");
+    let title: Option<String> = ondol_core::sqlx::query_scalar("SELECT title FROM book_projects WHERE id=$1")
+        .bind(pid)
+        .fetch_optional(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(title.as_deref(), Some("A의 책"), "B가 프로젝트를 지웠거나 제목을 바꿨다");
+}
+
 // ── D-105: 목차·본문 라이프사이클 정비 ───────────────────────────────────────
 
 /// 본문 비우기: 삭제가 아니라 "버전 보관 → 비움 → pending" + 하류 stale.

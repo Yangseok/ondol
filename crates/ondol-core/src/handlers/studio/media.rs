@@ -8,7 +8,6 @@
 use axum::extract::{Multipart, Path, State};
 use axum::response::Redirect;
 use serde::Serialize;
-use tower_sessions::Session;
 
 use crate::error::Result;
 use crate::AppState;
@@ -102,19 +101,10 @@ fn back_to(id: i64, back: &str, err: Option<&str>) -> Redirect {
 /// node_id 없으면 책 레벨. 같은 (노드, 종류)의 기존 파일은 교체(이전 파일은 잡큐로 정리).
 pub async fn media_upload(
     State(state): State<AppState>,
-    session: Session,
-    Path(id): Path<i64>,
+    StudioProject { project, .. }: StudioProject,
     mut mp: Multipart,
 ) -> Result<Redirect> {
-    let Some(user) = gate(&state, &session).await? else {
-        return Ok(Redirect::to("/"));
-    };
-    let Some(project) = load_project(&state, id).await? else {
-        return Ok(Redirect::to("/studio"));
-    };
-    if !can_access(project.created_by, &user) {
-        return Ok(Redirect::to("/studio"));
-    }
+    let id = project.id;
     let mut back = String::from("outline");
     let mut node_id: Option<i64> = None;
     let mut kind = String::new();
@@ -227,28 +217,22 @@ pub struct MediaDeleteForm {
 /// POST /studio/{id}/media/{mid}/delete — 미디어 제거(파일은 잡큐로 정리).
 pub async fn media_delete(
     State(state): State<AppState>,
-    session: Session,
     Path((id, mid)): Path<(i64, i64)>,
+    StudioProject { .. }: StudioProject,
     axum::Form(form): axum::Form<MediaDeleteForm>,
 ) -> Result<Redirect> {
-    if let Some(user) = gate(&state, &session).await? {
-        if let Some(project) = load_project(&state, id).await? {
-            if can_access(project.created_by, &user) {
-                sqlx::query(
-                    "INSERT INTO file_delete_jobs (stored_name, kind)
-                     SELECT stored_name, 'attachment' FROM book_node_media WHERE id=$1 AND project_id=$2",
-                )
-                .bind(mid)
-                .bind(id)
-                .execute(&state.pool)
-                .await?;
-                sqlx::query("DELETE FROM book_node_media WHERE id=$1 AND project_id=$2")
-                    .bind(mid)
-                    .bind(id)
-                    .execute(&state.pool)
-                    .await?;
-            }
-        }
-    }
+    sqlx::query(
+        "INSERT INTO file_delete_jobs (stored_name, kind)
+         SELECT stored_name, 'attachment' FROM book_node_media WHERE id=$1 AND project_id=$2",
+    )
+    .bind(mid)
+    .bind(id)
+    .execute(&state.pool)
+    .await?;
+    sqlx::query("DELETE FROM book_node_media WHERE id=$1 AND project_id=$2")
+        .bind(mid)
+        .bind(id)
+        .execute(&state.pool)
+        .await?;
     Ok(back_to(id, &form.back, None))
 }
