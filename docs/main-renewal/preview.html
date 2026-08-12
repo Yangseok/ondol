@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ondol 메인 리뉴얼 — 홈 미리보기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* ==========================================================================
+   Ondol 메인 리뉴얼 미리보기 — docs/main-renewal/
+   코어 토큰(static/style.css) + 01-design-system.md 의 승격 컴포넌트 +
+   themes/main 토큰. 영역 배분 원칙은 02-home.md §2.
+   사진은 저장소 실제 자산(themes 하위 각 테마의 assets/photos)을 상대 경로로 참조한다.
+   ※ 주석 안에 별표+슬래시를 쓰지 말 것 — 주석이 거기서 끝나 :root 가 통째로 날아간다.
+   ========================================================================== */
+:root{
+  /* — 코어 토큰 (static/style.css 현행) — */
+  --c-bg:#fff; --c-surface:#fff; --c-surface-2:#f6f5f2;
+  --c-text:#212121; --c-muted:#6c6c76; --c-ink:#17171c;
+  --c-border:#d9d9dd; --c-border-light:#e5e7eb;
+  --c-danger:#b30000;
+  --font-display:"Space Grotesk","Pretendard","Apple SD Gothic Neo",system-ui,sans-serif;
+  --font-body:"Inter","Pretendard","Apple SD Gothic Neo",system-ui,sans-serif;
+  --font-mono:"Space Mono",ui-monospace,Menlo,monospace;
+  --radius-xs:4px; --radius-sm:8px; --radius:16px; --radius-pill:999px;
+
+  /* — 신규 토큰 (01-design-system.md §2-1) — */
+  --font-serif:"Iowan Old Style","Apple SD Gothic Neo",Georgia,"Nanum Myeongjo",serif;
+  --ratio-wide:21/9; --ratio-hero:16/10; --ratio-card:16/10; --ratio-book:3/4; --ratio-square:1/1;
+  --section-gap:60px;
+
+  /* — themes/main 토큰 (01-design-system.md §3) — */
+  --c-primary:#17171c; --c-accent:#0f6b52; --c-accent-soft:#eaf5f0;
+  --card-min:250px;
+  --icon-search:url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.6-3.6'/%3E%3C/svg%3E");
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:var(--font-body);color:var(--c-text);background:var(--c-bg);line-height:1.6;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+img{display:block;max-width:100%}
+.container{max-width:1160px;margin:0 auto;padding:0 24px}
+
+
+/* ── 헤더 ───────────────────────────────────────────────── */
+.site-header{position:sticky;top:0;z-index:40;background:rgba(255,255,255,.88);backdrop-filter:saturate(1.6) blur(12px);border-bottom:1px solid var(--c-border-light)}
+.header-inner{display:flex;align-items:center;gap:26px;height:62px}
+.logo{font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.02em;color:var(--c-ink)}
+.logo span{color:var(--c-accent)}
+.main-menu{display:flex;gap:2px;margin-right:auto}
+.menu-item{position:relative;display:block;padding:8px 13px;font-size:14.5px;font-weight:500;color:#43434c;border-radius:var(--radius-pill);transition:background .15s,color .15s}
+.menu-item:hover{background:var(--c-surface-2);color:var(--c-ink)}
+.menu-item.on{color:var(--c-ink);font-weight:600}
+.menu-item.on::after{content:"";position:absolute;left:13px;right:13px;bottom:-1px;height:2px;background:var(--c-accent);border-radius:2px}
+.has-sub{position:relative}
+.caret{font-size:9px;opacity:.45;margin-left:2px}
+.submenu{position:absolute;top:calc(100% + 8px);left:0;min-width:184px;background:#fff;border:1px solid var(--c-border-light);border-radius:var(--radius-sm);box-shadow:0 12px 34px rgba(17,23,41,.11);padding:6px;opacity:0;visibility:hidden;transform:translateY(-4px);transition:.16s}
+.has-sub:hover .submenu{opacity:1;visibility:visible;transform:none}
+.submenu a{display:block;padding:8px 11px;font-size:14px;color:#43434c;border-radius:var(--radius-xs)}
+.submenu a:hover{background:var(--c-accent-soft);color:var(--c-accent)}
+.nav-search{position:relative}
+.nav-search::before{
+  content:"";position:absolute;left:13px;top:50%;width:14px;height:14px;margin-top:-7px;
+  background:var(--c-muted);pointer-events:none;
+  -webkit-mask:var(--icon-search) center/contain no-repeat;mask:var(--icon-search) center/contain no-repeat
+}
+.nav-search input{
+  width:196px;height:38px;padding:0 14px 0 34px;font-size:13.5px;font-family:inherit;color:var(--c-ink);
+  border:1px solid #c7c7cf;border-radius:var(--radius-pill);background:#fff;outline:none;
+  transition:border-color .15s,box-shadow .15s
+}
+.nav-search input::placeholder{color:#8b8b95}
+.nav-search input:focus{border-color:var(--c-accent);box-shadow:0 0 0 3px var(--c-accent-soft)}
+
+/* 모바일 햄버거 — JS 없이 체크박스만으로 (코어 header.html 과 같은 방식, D-054) */
+.nav-toggle{position:absolute;opacity:0;width:0;height:0}
+.nav-burger{display:none;flex-direction:column;justify-content:center;gap:5px;width:38px;height:38px;padding:0 8px;margin-left:auto;border-radius:var(--radius-sm);cursor:pointer}
+.nav-burger span{display:block;height:2px;background:var(--c-ink);border-radius:2px;transition:transform .22s,opacity .18s}
+.nav-toggle:focus-visible + .nav-burger{outline:2px solid var(--c-accent);outline-offset:2px}
+.nav-toggle:checked + .nav-burger span:nth-child(1){transform:translateY(7px) rotate(45deg)}
+.nav-toggle:checked + .nav-burger span:nth-child(2){opacity:0}
+.nav-toggle:checked + .nav-burger span:nth-child(3){transform:translateY(-7px) rotate(-45deg)}
+.account-nav{display:flex;align-items:center;gap:15px;font-size:13.5px;color:var(--c-muted)}
+.account-nav a:hover{color:var(--c-ink)}
+.lang-nav{display:flex;gap:6px;font-family:var(--font-mono);font-size:11px;padding-left:13px;border-left:1px solid var(--c-border-light)}
+.lang-nav .on{color:var(--c-ink);font-weight:700}
+.btn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 16px;border-radius:var(--radius-pill);border:1px solid var(--c-border);background:#fff;font:inherit;font-size:13.5px;font-weight:500;cursor:pointer}
+.btn-primary{background:var(--c-ink);border-color:var(--c-ink);color:#fff}
+.btn-sm{height:31px;padding:0 13px;font-size:12.5px}
+
+/* ── 섹션 머리말 ────────────────────────────────────────── */
+section{margin-top:var(--section-gap)}
+.section-head{display:flex;align-items:flex-end;gap:16px;padding-bottom:12px;margin-bottom:20px;border-bottom:1px solid var(--c-ink)}
+.section-head.thin{border-bottom-color:var(--c-border)}
+.section-title{font-family:var(--font-display);font-size:19px;font-weight:700;letter-spacing:-.02em;color:var(--c-ink);margin:0}
+.section-head.lead .section-title{font-size:23px}
+.section-desc{font-size:13px;color:var(--c-muted);margin:0 0 2px}
+.section-more{margin-left:auto;font-size:13px;color:var(--c-muted);white-space:nowrap}
+.section-more:hover{color:var(--c-accent)}
+.kicker{display:block;font-family:var(--font-mono);font-size:11px;font-weight:700;letter-spacing:.13em;text-transform:uppercase;color:var(--c-accent)}
+
+/* ── ① 히어로 (.hero-split) ─────────────────────────────── */
+.hero-split{display:grid;grid-template-columns:1.62fr 1fr;gap:26px;margin-top:34px;align-items:stretch}
+.cover{position:relative;display:block;border-radius:var(--radius);overflow:hidden;background:#111;min-height:100%}
+.cover-art{width:100%;height:100%;min-height:376px;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.3,1)}
+.cover:hover .cover-art{transform:scale(1.03)}
+.cover-scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,10,14,0) 30%,rgba(10,10,14,.6) 66%,rgba(10,10,14,.92) 100%)}
+.cover-text{position:absolute;left:0;right:0;bottom:0;padding:30px 32px}
+.cover-text .kicker{color:#8fe3c4}
+.cover-title{font-family:var(--font-serif);font-size:clamp(24px,2.7vw,34px);line-height:1.15;letter-spacing:-.02em;color:#fff;margin:9px 0 9px;max-width:19ch}
+.cover-excerpt{font-size:14.5px;line-height:1.6;color:#d2d2da;margin:0;max-width:52ch}
+.cover-meta{margin-top:12px;font-size:12px;color:#9c9ca6;font-family:var(--font-mono)}
+
+/* 히어로 우측 — 지금 뜨는 글 */
+.hot{background:var(--c-surface-2);border-radius:var(--radius);padding:22px 24px;display:flex;flex-direction:column}
+.hot-head{display:flex;align-items:center;gap:8px;padding-bottom:13px;margin-bottom:4px;border-bottom:1px solid #e3e1dc}
+.hot-head h2{font-family:var(--font-display);font-size:15px;font-weight:700;color:var(--c-ink);margin:0;letter-spacing:-.01em}
+.hot-head .live{width:6px;height:6px;border-radius:50%;background:var(--c-danger);box-shadow:0 0 0 3px rgba(179,0,0,.14)}
+.hot-head a{margin-left:auto;font-size:12px;color:var(--c-muted)}
+.hot-item > span:last-child{display:block;min-width:0}
+.hot-item{display:flex;gap:11px;padding:13px 0;border-bottom:1px solid #e9e7e2}
+.hot-item:last-of-type{border-bottom:0}
+.hot-rank{font-family:var(--font-mono);font-size:13px;font-weight:700;color:var(--c-accent);flex:none;width:13px}
+.hot-title{font-size:14px;font-weight:500;line-height:1.4;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.hot-item:hover .hot-title{color:var(--c-accent)}
+.hot-meta{display:block;font-size:11.5px;color:var(--c-muted);margin-top:4px;font-family:var(--font-mono)}
+.hot-cta{margin-top:auto;padding-top:16px}
+
+/* ── ② 커뮤니티 — 가장 큰 블록 ─────────────────────────── */
+.community-body{display:grid;grid-template-columns:1fr 296px;gap:34px;align-items:start}
+.row-list{display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:13px 4px;border-bottom:1px solid var(--c-border-light)}
+.row:last-child{border-bottom:0}
+.row:hover .row-title{color:var(--c-accent)}
+.row-rank{font-family:var(--font-mono);font-size:14px;font-weight:700;color:#c3c3cb;width:18px;flex:none;text-align:center}
+.row:nth-child(-n+3) .row-rank{color:var(--c-accent)}
+.row-avatar{width:32px;height:32px;flex:none;border-radius:var(--radius-pill);background:var(--c-surface-2);display:grid;place-items:center;font-size:12px;font-weight:700;color:#7a7a86;font-family:var(--font-display)}
+.row-main{min-width:0;flex:1}
+.row-title{font-size:14.6px;font-weight:500;color:var(--c-ink);display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .15s}
+.row-meta{font-size:11.8px;color:var(--c-muted);margin-top:2px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.dot{opacity:.4}
+.row-stat{flex:none;text-align:right;font-family:var(--font-mono);font-size:11.5px;color:var(--c-muted)}
+.row-stat b{display:block;font-size:13.5px;color:var(--c-danger);font-weight:700}
+.cat{display:inline-block;padding:1px 6px;border-radius:var(--radius-xs);background:var(--c-surface-2);font-size:11px;font-weight:600;color:#5d5d68}
+.row.compact{gap:11px;padding:10px 2px}
+.row.compact .row-title{font-size:14px}
+.row.compact .row-stat{font-size:11px}
+
+/* 커뮤니티 우측 갤러리 2×2 */
+.gal-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gal{display:block;border-radius:var(--radius-sm);overflow:hidden;position:relative;background:var(--c-surface-2)}
+.gal img{width:100%;aspect-ratio:1/1;object-fit:cover;transition:transform .45s cubic-bezier(.2,.7,.3,1)}
+.gal:hover img{transform:scale(1.06)}
+.gal-cap{position:absolute;left:0;right:0;bottom:0;padding:20px 10px 8px;background:linear-gradient(180deg,transparent,rgba(10,10,14,.8));color:#fff;font-size:11.5px;font-weight:500;line-height:1.3}
+
+/* ── 카드 그리드 ────────────────────────────────────────── */
+.card-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--card-min),1fr));gap:26px 22px}
+.card{display:block}
+.card-media{display:block;position:relative;border-radius:var(--radius-sm);overflow:hidden;background:var(--c-surface-2);margin-bottom:11px}
+.card-media img{width:100%;aspect-ratio:var(--ratio-card);object-fit:cover;transition:transform .45s cubic-bezier(.2,.7,.3,1)}
+.card:hover .card-media img{transform:scale(1.045)}
+.card[data-ratio=book] .card-media img{aspect-ratio:var(--ratio-book)}
+.card[data-ratio=square] .card-media img{aspect-ratio:var(--ratio-square)}
+.card-title{display:block;font-size:15.5px;font-weight:600;line-height:1.34;letter-spacing:-.01em;color:var(--c-ink);margin:6px 0 5px;transition:color .15s}
+.card:hover .card-title{color:var(--c-accent)}
+.card-meta{display:block;font-size:11.8px;color:var(--c-muted);line-height:1.45}  /* 본문 폰트 — mono 는 좁은 카드에서 줄바꿈된다 */
+.card.editorial .card-title{font-family:var(--font-serif);font-size:17.5px;line-height:1.28}
+.badge{position:absolute;top:9px;left:9px;padding:3px 8px;border-radius:var(--radius-pill);background:rgba(10,10,14,.78);color:#fff;font-size:10.5px;font-weight:600;backdrop-filter:blur(4px)}
+.badge.accent{background:var(--c-accent)}
+.price{display:block;font-family:var(--font-mono);font-size:13.5px;font-weight:700;color:var(--c-ink);font-variant-numeric:tabular-nums}
+.price s{color:#a9a9b3;font-weight:400;font-size:11.5px;margin-right:4px}
+
+/* ── ③ 읽을거리 — 썸네일 리스트 ─────────────────────────
+   커버(①)가 이미 큰 사진을 쓴다. 여기서 또 사진 그리드를 깔면 이미지가 겹쳐
+   화면을 먹는다. 썸네일은 작게, 제목이 주가 되게 한다. (02-home.md §2) */
+.read-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 36px}
+.read-item{display:flex;gap:14px;padding:13px 2px;border-bottom:1px solid var(--c-border-light);align-items:flex-start}
+.read-thumb{width:96px;height:64px;flex:none;border-radius:var(--radius-xs);overflow:hidden;background:var(--c-surface-2)}
+.read-thumb img{width:100%;height:100%;object-fit:cover;transition:transform .4s cubic-bezier(.2,.7,.3,1)}
+.read-item:hover .read-thumb img{transform:scale(1.07)}
+.read-main{display:block;min-width:0;padding-top:1px}
+.read-title{font-family:var(--font-serif);font-size:15.5px;line-height:1.34;letter-spacing:-.01em;color:var(--c-ink);margin:3px 0 4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;transition:color .15s}
+.read-item:hover .read-title{color:var(--c-accent)}
+.read-meta{display:block;font-size:11.5px;color:var(--c-muted);font-family:var(--font-mono)}
+.read-item .kicker{font-size:10px;letter-spacing:.11em}
+
+/* ── 칩 줄 ──────────────────────────────────────────────── */
+.chip-row{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:18px}
+.chip{padding:5px 13px;border-radius:var(--radius-pill);border:1px solid var(--c-border);font-size:12.5px;color:#5d5d68;background:#fff}
+.chip:hover{border-color:#b9b9c2;color:var(--c-ink)}
+.chip.on{background:var(--c-ink);border-color:var(--c-ink);color:#fff}
+
+/* ── 2단 병렬 (.duo) ────────────────────────────────────── */
+.duo{display:grid;gap:44px;align-items:start}
+.duo.wide-left{grid-template-columns:1.75fr 1fr}
+.duo.even{grid-template-columns:1fr 1fr}
+.duo > section{margin-top:0}
+
+/* ── 배너 띠 (.banner-strip) ────────────────────────────
+   운영자가 올리는 이미지라 비율을 알 수 없다 → 비율이 아니라 **높이를 고정**하고
+   object-fit:cover 로 채운다. 1장이면 전폭 띠, 3장이면 1/3씩 — 개수가 몇이든 의도한 모양이 된다. */
+.banner-strip{margin-top:var(--section-gap);padding-top:26px;border-top:1px solid var(--c-border-light);
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.banner{display:block;position:relative;height:132px;border-radius:var(--radius-sm);overflow:hidden;background:var(--c-surface-2)}
+.banner img{width:100%;height:100%;object-fit:cover;transition:transform .45s cubic-bezier(.2,.7,.3,1)}
+.banner:hover img{transform:scale(1.04)}
+.banner-cap{position:absolute;left:0;right:0;bottom:0;padding:22px 14px 11px;
+  background:linear-gradient(180deg,transparent,rgba(10,10,14,.78));color:#fff;font-size:13px;font-weight:600}
+
+/* ── 푸터 ───────────────────────────────────────────────── */
+.site-footer{margin-top:var(--section-gap);padding:40px 0 56px;border-top:1px solid var(--c-border-light);color:var(--c-muted);font-size:13px}
+.footer-inner{display:flex;gap:30px;flex-wrap:wrap;align-items:center}
+.footer-inner nav{display:flex;gap:18px;margin-left:auto}
+
+@media(max-width:940px){
+  .hero-split,.community-body,.duo.wide-left,.duo.even{grid-template-columns:1fr}
+  .duo{gap:var(--section-gap)}
+  .cover-art{min-height:280px}
+  .read-grid{grid-template-columns:1fr;gap:0}
+
+  /* ── 접힌 메뉴: 햄버거 + 펼침 패널 ── */
+  .nav-burger{display:flex}
+  .main-menu{
+    position:absolute;left:0;right:0;top:62px;
+    display:none;flex-direction:column;gap:0;
+    background:#fff;border-bottom:1px solid var(--c-border-light);
+    box-shadow:0 18px 40px rgba(17,23,41,.10);
+    padding:8px 24px 18px;max-height:calc(100vh - 62px);overflow-y:auto
+  }
+  .nav-toggle:checked ~ .main-menu{display:flex}
+  .main-menu .has-sub{display:block;border-bottom:1px solid var(--c-border-light)}
+  .main-menu > .menu-item{border-bottom:1px solid var(--c-border-light);border-radius:0}
+  .menu-item{padding:13px 4px;font-size:15.5px;border-radius:0}
+  .menu-item:hover{background:transparent}
+  .menu-item.on::after{display:none}
+  .menu-item.on{color:var(--c-accent)}
+  .caret{display:none}   /* 2뎁스가 이미 펼쳐져 있다 — 접히는 것처럼 보이면 안 된다 */
+  /* 2뎁스는 펼친 채로 보인다 — 모바일에서 hover 가 없다 */
+  .submenu{
+    position:static;opacity:1;visibility:visible;transform:none;
+    display:flex;flex-wrap:wrap;gap:6px;
+    min-width:0;border:0;box-shadow:none;background:transparent;
+    padding:0 0 12px 4px
+  }
+  .submenu a{
+    padding:6px 12px;border-radius:var(--radius-pill);
+    background:var(--c-surface-2);font-size:13.5px
+  }
+  .nav-search{display:none;order:9;width:100%}
+  .nav-toggle:checked ~ .nav-search{display:block;position:absolute;left:24px;right:24px;top:calc(62px + 8px);z-index:1}
+  .nav-toggle:checked ~ .main-menu{padding-top:56px}
+  .nav-search input{width:100%}
+  .header-inner{position:relative;gap:14px}
+  .account-nav{margin-left:0}
+}
+@media(max-width:760px){
+  :root{--section-gap:44px}
+  .cover-text{padding:20px}
+  .banner{height:112px}
+  .account-nav a:not(.btn):not(.lang-nav a){display:none}
+}
+</style>
+</head>
+<body>
+
+<!-- ═══ 헤더 — 03-navigation.md §2 의 IA ═══ -->
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="#" class="logo">Ondol<span>.</span></a>
+    <input type="checkbox" id="nav-toggle" class="nav-toggle">
+    <label for="nav-toggle" class="nav-burger" aria-label="메뉴 열기"><span></span><span></span><span></span></label>
+    <nav class="main-menu">
+      <span class="has-sub"><a href="#" class="menu-item on">커뮤니티 <span class="caret">▾</span></a>
+        <span class="submenu"><a href="#">자유게시판</a><a href="#">질문답변</a><a href="#">갤러리</a><a href="#">토론</a></span></span>
+      <span class="has-sub"><a href="#" class="menu-item">읽을거리 <span class="caret">▾</span></a>
+        <span class="submenu"><a href="#">매거진</a><a href="#">블로그</a><a href="#">서재</a></span></span>
+      <span class="has-sub"><a href="#" class="menu-item">스토어 <span class="caret">▾</span></a>
+        <span class="submenu"><a href="#">전체 상품</a><a href="#">주문 조회</a></span></span>
+      <span class="has-sub"><a href="#" class="menu-item">예약·예매 <span class="caret">▾</span></a>
+        <span class="submenu"><a href="#">공연·전시</a><a href="#">내 예매</a></span></span>
+      <span class="has-sub"><a href="#" class="menu-item">지식 <span class="caret">▾</span></a>
+        <span class="submenu"><a href="#">위키</a><a href="#">FAQ</a><a href="#">1:1 문의</a></span></span>
+      <a href="#" class="menu-item">공지</a>
+    </nav>
+    <form class="nav-search" onsubmit="return false"><input type="text" placeholder="검색"></form>
+    <nav class="account-nav">
+      <a href="#">로그인</a>
+      <a href="#" class="btn btn-primary btn-sm">회원가입</a>
+      <span class="lang-nav"><a href="#" class="on">KO</a><a href="#">EN</a><a href="#">JA</a></span>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- ═══ ① 히어로 — 오늘의 픽 + 지금 뜨는 글 (16%) ═══ -->
+  <div class="hero-split">
+    <a href="#" class="cover">
+      <img class="cover-art" src="../../themes/magazine/assets/photos/1.webp" alt="">
+      <span class="cover-scrim"></span>
+      <span class="cover-text">
+        <span class="kicker">오늘의 픽 · 매거진</span>
+        <h1 class="cover-title">서버 렌더와 헤드리스, 결국 무엇을 언제 고르나</h1>
+        <p class="cover-excerpt">검색 유입과 첫 로딩이 중요한 페이지는 서버에서 그려 보내는 편이 낫다. 흥미로운 건 이 둘을 하나의 백엔드로 동시에 낼 수 있다는 점이다.</p>
+        <span class="cover-meta">김도현 · 8월 11일 · 읽는 데 7분</span>
+      </span>
+    </a>
+    <div class="hot">
+      <div class="hot-head"><span class="live"></span><h2>지금 뜨는 글</h2><a href="#">더 보기 →</a></div>
+      <a href="#" class="hot-item"><span class="hot-rank">1</span><span>
+        <span class="hot-title">3년 쓰던 게시판을 Rust로 갈아엎은 후기 (장문 주의)</span>
+        <span class="hot-meta">자유게시판 · ▲218 · 댓글 42</span></span></a>
+      <a href="#" class="hot-item"><span class="hot-rank">2</span><span>
+        <span class="hot-title">타입으로 막을 수 있는 버그를 테스트로 막고 있었다</span>
+        <span class="hot-meta">토론 · ▲147 · 댓글 31</span></span></a>
+      <a href="#" class="hot-item"><span class="hot-rank">3</span><span>
+        <span class="hot-title">우리 팀이 모노레포를 접은 이유</span>
+        <span class="hot-meta">자유게시판 · ▲96 · 댓글 26</span></span></a>
+      <div class="hot-cta"><a href="#" class="btn btn-sm" style="width:100%;justify-content:center">글쓰기</a></div>
+    </div>
+  </div>
+
+  <!-- ═══ ② 커뮤니티 — 가장 큰 블록 (27%) ═══ -->
+  <section>
+    <div class="section-head lead">
+      <div>
+        <h2 class="section-title">커뮤니티</h2>
+        <p class="section-desc">오늘 42개의 글과 187개의 댓글이 올라왔습니다</p>
+      </div>
+      <a href="#" class="section-more">전체 게시판 →</a>
+    </div>
+    <div class="chip-row">
+      <a href="#" class="chip on">전체</a><a href="#" class="chip">자유게시판</a><a href="#" class="chip">질문답변</a>
+      <a href="#" class="chip">갤러리</a><a href="#" class="chip">토론</a><a href="#" class="chip">공지</a>
+    </div>
+    <div class="community-body">
+      <div class="row-list">
+        <a href="#" class="row"><span class="row-rank">1</span><span class="row-avatar">진우</span>
+          <span class="row-main"><span class="row-title">3년 쓰던 게시판을 Rust로 갈아엎은 후기 (장문 주의)</span>
+          <span class="row-meta"><span class="cat">후기</span> 자유게시판 <span class="dot">·</span> 진우 <span class="dot">·</span> 2일 전 <span class="dot">·</span> 댓글 42</span></span>
+          <span class="row-stat"><b>218</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">2</span><span class="row-avatar">SY</span>
+          <span class="row-main"><span class="row-title">타입으로 막을 수 있는 버그를 테스트로 막고 있었다</span>
+          <span class="row-meta"><span class="cat">정보</span> 토론 <span class="dot">·</span> 서연 <span class="dot">·</span> 4일 전 <span class="dot">·</span> 댓글 31</span></span>
+          <span class="row-stat"><b>147</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">3</span><span class="row-avatar">민</span>
+          <span class="row-main"><span class="row-title">우리 팀이 모노레포를 접은 이유</span>
+          <span class="row-meta"><span class="cat">잡담</span> 자유게시판 <span class="dot">·</span> 민 <span class="dot">·</span> 5일 전 <span class="dot">·</span> 댓글 26</span></span>
+          <span class="row-stat"><b>96</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">4</span><span class="row-avatar">한빛</span>
+          <span class="row-main"><span class="row-title">PostgreSQL advisory lock, 언제 쓰고 언제 쓰면 안 되나</span>
+          <span class="row-meta"><span class="cat">질문</span> 질문답변 <span class="dot">·</span> 한빛 <span class="dot">·</span> 1주 전 <span class="dot">·</span> 댓글 12</span></span>
+          <span class="row-stat"><b>54</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">5</span><span class="row-avatar">JH</span>
+          <span class="row-main"><span class="row-title">주말에 찍은 사진 몇 장 (필름)</span>
+          <span class="row-meta"><span class="cat">사진</span> 갤러리 <span class="dot">·</span> 재현 <span class="dot">·</span> 1주 전 <span class="dot">·</span> 댓글 8</span></span>
+          <span class="row-stat"><b>41</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">6</span><span class="row-avatar">유나</span>
+          <span class="row-main"><span class="row-title">사이드 프로젝트 6개월 하고 얻은 것 (수익 아님)</span>
+          <span class="row-meta"><span class="cat">회고</span> 자유게시판 <span class="dot">·</span> 유나 <span class="dot">·</span> 1주 전 <span class="dot">·</span> 댓글 19</span></span>
+          <span class="row-stat"><b>38</b>추천</span></a>
+        <a href="#" class="row"><span class="row-rank">7</span><span class="row-avatar">태호</span>
+          <span class="row-main"><span class="row-title">세션 저장소를 Redis에서 Postgres로 되돌린 이유</span>
+          <span class="row-meta"><span class="cat">정보</span> 토론 <span class="dot">·</span> 태호 <span class="dot">·</span> 2주 전 <span class="dot">·</span> 댓글 23</span></span>
+          <span class="row-stat"><b>33</b>추천</span></a>
+      </div>
+      <div>
+        <div class="gal-2">
+          <a href="#" class="gal"><img src="../../themes/realestate/assets/photos/2.webp" alt=""><span class="gal-cap">여름 끝의 마당</span></a>
+          <a href="#" class="gal"><img src="../../themes/blog/assets/photos/3.webp" alt=""><span class="gal-cap">작업실 정리했습니다</span></a>
+          <a href="#" class="gal"><img src="../../themes/realestate/assets/photos/6.webp" alt=""><span class="gal-cap">거실 배치 바꿈</span></a>
+          <a href="#" class="gal"><img src="../../themes/reserve/assets/photos/tour.webp" alt=""><span class="gal-cap">해안선 다녀왔어요</span></a>
+        </div>
+        <div style="margin-top:12px;font-size:12px;color:var(--c-muted);font-family:var(--font-mono);text-align:right">
+          <a href="#">갤러리 20건 →</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══ ③ 읽을거리 — 4카드 1행, 발췌 없음 (16%) ═══ -->
+  <section>
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">읽을거리</h2>
+        <p class="section-desc">매거진 · 블로그</p>
+      </div>
+      <a href="#" class="section-more">30편 더 보기 →</a>
+    </div>
+    <div class="read-grid">
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/magazine/assets/photos/2.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">인터뷰</span>
+          <span class="read-title">"문서를 먼저 쓰면 코드가 줄어든다"</span>
+          <span class="read-meta">서연 · 8월 9일</span>
+        </span>
+      </a>
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/blog/assets/photos/1.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">회고</span>
+          <span class="read-title">1인 개발로 6개월, 남은 것과 버린 것</span>
+          <span class="read-meta">김도현 · 8월 6일</span>
+        </span>
+      </a>
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/magazine/assets/photos/3.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">Development</span>
+          <span class="read-title">Why we stopped writing integration tests first</span>
+          <span class="read-meta">Alex Park · Aug 4</span>
+        </span>
+      </a>
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/blog/assets/photos/2.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">디자인</span>
+          <span class="read-title">토큰 하나로 테마 열세 벌을 굴리는 법</span>
+          <span class="read-meta">민 · 8월 2일</span>
+        </span>
+      </a>
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/blog/assets/photos/3.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">개발</span>
+          <span class="read-title">느린 쿼리는 대개 조인이 아니라 정렬이었다</span>
+          <span class="read-meta">한빛 · 7월 30일</span>
+        </span>
+      </a>
+      <a href="#" class="read-item">
+        <span class="read-thumb"><img src="../../themes/realestate/assets/photos/3.webp" alt=""></span>
+        <span class="read-main">
+          <span class="kicker">エッセイ</span>
+          <span class="read-title">古い家を直しながら考えたこと</span>
+          <span class="read-meta">佐藤 · 7月28日</span>
+        </span>
+      </a>
+    </div>
+  </section>
+
+  <!-- ═══ ④ 스토어 · 예약 — 2단 병렬 (16%) ═══ -->
+  <div class="duo wide-left" style="margin-top:var(--section-gap)">
+    <section>
+      <div class="section-head thin">
+        <div><h2 class="section-title">새로 들어온 것</h2></div>
+        <a href="#" class="section-more">스토어 →</a>
+      </div>
+      <div class="card-grid" style="--card-min:130px;gap:18px 16px">
+        <a href="#" class="card" data-ratio="square">
+          <span class="card-media"><img src="../../themes/shop/assets/photos/mug.webp" alt=""></span>
+          <span class="card-title" style="font-size:13.5px">무광 세라믹 머그</span>
+          <span class="price">18,000원</span></a>
+        <a href="#" class="card" data-ratio="square">
+          <span class="card-media"><img src="../../themes/shop/assets/photos/lamp.webp" alt=""><span class="badge accent">NEW</span></span>
+          <span class="card-title" style="font-size:13.5px">황동 테이블 램프</span>
+          <span class="price"><s>142,000</s>119,000원</span></a>
+        <a href="#" class="card" data-ratio="square">
+          <span class="card-media"><img src="../../themes/shop/assets/photos/tray.webp" alt=""></span>
+          <span class="card-title" style="font-size:13.5px">원목 서빙 트레이</span>
+          <span class="price">46,000원</span></a>
+        <a href="#" class="card" data-ratio="square">
+          <span class="card-media"><img src="../../themes/shop/assets/photos/bag.webp" alt=""></span>
+          <span class="card-title" style="font-size:13.5px">캔버스 데일리 백</span>
+          <span class="price">62,000원</span></a>
+      </div>
+    </section>
+    <section>
+      <div class="section-head thin">
+        <div><h2 class="section-title">이번 주 무대</h2></div>
+        <a href="#" class="section-more">예매 →</a>
+      </div>
+      <div class="card-grid" style="--card-min:120px;gap:18px 14px">
+        <a href="#" class="card" data-ratio="book">
+          <span class="card-media"><img src="../../themes/reserve/assets/photos/concert.webp" alt=""><span class="badge accent">8/16 토</span></span>
+          <span class="card-title" style="font-size:13.5px">한여름 밤의 실내악</span>
+          <span class="card-meta">예술의전당 · 45,000원~</span></a>
+        <a href="#" class="card" data-ratio="book">
+          <span class="card-media"><img src="../../themes/reserve/assets/photos/tour.webp" alt=""><span class="badge">8/19 화</span></span>
+          <span class="card-title" style="font-size:13.5px">해안선 트레킹 1박</span>
+          <span class="card-meta">잔여 6석 · 129,000원</span></a>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══ ⑤ 위키 · 서재 — 2단 병렬 (16%) ═══ -->
+  <div class="duo even" style="margin-top:var(--section-gap)">
+    <section>
+      <div class="section-head thin">
+        <div><h2 class="section-title">방금 정리된 문서</h2></div>
+        <a href="#" class="section-more">위키 →</a>
+      </div>
+      <div class="row-list">
+        <a href="#" class="row compact"><span class="row-main"><span class="row-title">배포 체크리스트</span>
+          <span class="row-meta">서연 <span class="dot">·</span> 3시간 전 <span class="dot">·</span> 문단 2개 추가</span></span><span class="row-stat">+412</span></a>
+        <a href="#" class="row compact"><span class="row-main"><span class="row-title">장애 대응 절차</span>
+          <span class="row-meta">진우 <span class="dot">·</span> 어제 <span class="dot">·</span> 연락망 갱신</span></span><span class="row-stat">+88</span></a>
+        <a href="#" class="row compact"><span class="row-main"><span class="row-title">디자인 토큰 사전</span>
+          <span class="row-meta">민 <span class="dot">·</span> 2일 전 <span class="dot">·</span> 신규 문서</span></span><span class="row-stat">+1,204</span></a>
+        <a href="#" class="row compact"><span class="row-main"><span class="row-title">온보딩 가이드</span>
+          <span class="row-meta">한빛 <span class="dot">·</span> 4일 전 <span class="dot">·</span> 링크 정리</span></span><span class="row-stat">+37</span></a>
+        <a href="#" class="row compact"><span class="row-main"><span class="row-title">용어집</span>
+          <span class="row-meta">재현 <span class="dot">·</span> 6일 전 <span class="dot">·</span> 12개 항목</span></span><span class="row-stat">+560</span></a>
+      </div>
+    </section>
+    <section>
+      <div class="section-head thin">
+        <div><h2 class="section-title">서재 신간</h2></div>
+        <a href="#" class="section-more">서재 →</a>
+      </div>
+      <div class="card-grid" style="--card-min:110px;gap:16px 14px">
+        <a href="#" class="card" data-ratio="book">
+          <span class="card-media"><img src="../../themes/studio/assets/photos/cover.webp" alt=""></span>
+          <span class="card-title" style="font-size:13px">겨울의 안쪽</span>
+          <span class="card-meta">12장 · 연재중</span></a>
+        <a href="#" class="card" data-ratio="book">
+          <span class="card-media"><img src="../../themes/realestate/assets/photos/5.webp" alt=""></span>
+          <span class="card-title" style="font-size:13px">집을 고르는 마음</span>
+          <span class="card-meta">완결 · 8장</span></a>
+        <a href="#" class="card" data-ratio="book">
+          <span class="card-media"><img src="../../themes/reserve/assets/photos/stay.webp" alt=""></span>
+          <span class="card-title" style="font-size:13px">먼 방의 기록</span>
+          <span class="card-meta">3장 · 연재중</span></a>
+      </div>
+    </section>
+  </div>
+
+  <!-- ═══ ⑥ 배너 (8%) — banners 테이블, is_active AND sort_order ═══ -->
+  <div class="banner-strip">
+    <a href="#" class="banner"><img src="../../themes/shop/assets/photos/blanket.webp" alt="가을 홈웨어 기획전">
+      <span class="banner-cap">가을 홈웨어 기획전 — 최대 30%</span></a>
+    <a href="#" class="banner"><img src="../../themes/realestate/assets/photos/4.webp" alt="신규 매물 알림 신청">
+      <span class="banner-cap">관심 지역 신규 매물, 뜨면 바로 알림</span></a>
+    <a href="#" class="banner"><img src="../../themes/shop/assets/photos/bookend.webp" alt="서재 신간 연재 안내">
+      <span class="banner-cap">이번 달 신간 3권, 매주 화요일 연재</span></a>
+  </div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <span>Ondol — 그누보드 스타일 Rust CMS</span>
+    <nav><a href="#">소개</a><a href="#">이용약관</a><a href="#">개인정보</a><a href="#">문서</a><a href="#">RSS</a></nav>
+  </div>
+</footer>
+
+</body>
+</html>
