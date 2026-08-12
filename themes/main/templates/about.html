@@ -1,0 +1,38 @@
+{# /about — 파생 사이트 소개 (D-238). 라우트는 sites/main 이 갖고, 화면은 이 테마가 갖는다.
+   카드 문구(kind/summary/features/bench)는 핸들러가 넘긴 콘텐츠다 — 화면의 이름표가 아니라
+   사람이 쓴 글이라 카탈로그 키로 빼지 않는다(04-seed-data.md §3). 껍데기는 전부 키다. #}
+{% extends "base.html" %}
+{% block title %}{{ t(key="nav.about", lang=lang) }}{% endblock title %}
+{% block content %}
+<section style="margin-top:34px">
+  <span class="kicker">{{ t(key="nav.about", lang=lang) }}</span>
+  <h1 style="margin:10px 0 12px">{{ t(key="about.title", lang=lang) }}</h1>
+  <p style="max-width:62ch;color:var(--c-muted);margin:0">{{ t(key="about.lead", lang=lang) }}</p>
+</section>
+
+<section>
+  <div class="section-head thin">
+    <div><h2 class="section-title">{{ t(key="about.arch", lang=lang) }}</h2></div>
+  </div>
+  <p style="max-width:70ch;margin:0">{{ t(key="about.arch_desc", lang=lang) }}</p>
+</section>
+
+<section>
+  <div class="section-head">
+    <div><h2 class="section-title">{{ t(key="about.sites", lang=lang) }}</h2></div>
+    <span class="section-more">{{ sites | length }}</span>
+  </div>
+  <div class="card-grid" style="--card-min:290px">
+    {% for s in sites %}
+    <div class="card">
+      <span class="kicker">{{ s.icon }} {{ s.id }}</span>
+      <span class="card-title">{{ s.kind }}</span>
+      <span class="card-excerpt">{{ s.summary }}</span>
+      <span class="card-meta">{{ s.features }}</span>
+      <span class="card-meta" style="margin-top:6px">{{ t(key="about.bench", lang=lang) }} · {{ s.bench }}</span>
+      <span class="price" style="margin-top:8px;font-size:12px">{{ t(key="about.run", lang=lang) }} · cargo run -p {{ s.id }} · :{{ s.port }}</span>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock content %}

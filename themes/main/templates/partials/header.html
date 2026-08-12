@@ -1,0 +1,45 @@
+{# themes/main 헤더 (D-237) — 코어 헤더와 같은 구조다: JS 없는 체크박스 햄버거(D-054),
+   menus 트리 2뎁스(D-050), 검색, 계정, 언어 전환(D-093). 바뀐 것은 두 가지뿐이다.
+   1) `.menu-item` 을 감싸개가 아니라 <a> 에 둔다 — 승격 컴포넌트의 알약 스타일이 링크에 붙어야 한다
+   2) `m.active` 로 지금 있는 메뉴에 `.on` 을 붙인다 (D-236)
+   메뉴명 등 DB 콘텐츠는 운영자 입력이라 번역 대상이 아니다. UI 문구는 카탈로그 키. #}
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="/" class="logo">{{ site.name }}</a>
+    <input type="checkbox" id="nav-toggle" class="nav-toggle" aria-hidden="true">
+    <label for="nav-toggle" class="nav-burger" aria-label="{{ t(key="header.menu_open", lang=lang) }}"><span></span><span></span><span></span></label>
+    <nav class="main-menu">
+      {% for m in menus %}
+        {% if m.children | length > 0 %}
+        <span class="has-sub">
+          <a href="{{ m.url }}" class="menu-item{% if m.active %} on{% endif %}">{{ m.title }} <span class="caret">▾</span></a>
+          <span class="submenu">
+            {% for c in m.children %}<a href="{{ c.url }}"{% if c.active %} class="on"{% endif %}>{{ c.title }}</a>{% endfor %}
+          </span>
+        </span>
+        {% else %}
+        <a href="{{ m.url }}" class="menu-item{% if m.active %} on{% endif %}">{{ m.title }}</a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+    <form method="get" action="/search" class="nav-search">
+      <input type="text" name="q" placeholder="{{ t(key="nav.search", lang=lang) }}" aria-label="{{ t(key="nav.search", lang=lang) }}">
+    </form>
+    <nav class="account-nav">
+      {% if user %}
+        <a href="/notifications" class="notif-link">{{ t(key="nav.notifications", lang=lang) }}{% if unread_count > 0 %}<span class="badge-n">{{ unread_count }}</span>{% endif %}</a>
+        <a href="/messages">{{ t(key="nav.messages", lang=lang) }}{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
+        <a href="/profile" class="nick">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</a>
+        {% if user.is_admin or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">📚 {{ t(key="nav.studio", lang=lang) }}</a>{% endif %}
+        {% if user.is_admin %}<a href="/admin">{{ t(key="nav.admin", lang=lang) }}</a>{% endif %}
+        <a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>
+      {% else %}
+        <a href="/login">{{ t(key="nav.login", lang=lang) }}</a>
+        <a href="/register" class="btn btn-primary btn-sm">{{ t(key="nav.signup", lang=lang) }}</a>
+      {% endif %}
+      <span class="lang-nav">
+        {% for l in langs %}<a href="/lang/{{ l }}" class="lang-link{% if l == lang %} on{% endif %}" rel="nofollow">{{ l | upper }}</a>{% endfor %}
+      </span>
+    </nav>
+  </div>
+</header>

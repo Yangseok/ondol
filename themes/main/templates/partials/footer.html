@@ -1,0 +1,14 @@
+{# themes/main 푸터 (D-237) — 운영자 지정 footer_text(없으면 카탈로그 폴백)에 링크 줄을 더한다.
+   링크는 코어가 항상 시드하거나 항상 라우팅하는 것(약관·개인정보·FAQ·문의)으로만 건다 —
+   없는 화면으로 가는 링크를 푸터에 두면 그것도 죽은 링크다. RSS 는 게시판별(/rss/{slug})이라 뺀다. #}
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <span>{% if site.footer %}{{ site.footer }}{% else %}{{ t(key="footer.powered_by", lang=lang) }}{% endif %}</span>
+    <nav>
+      <a href="/page/terms">{{ t(key="seed.terms.title", lang=lang) }}</a>
+      <a href="/page/privacy">{{ t(key="seed.privacy.title", lang=lang) }}</a>
+      <a href="/faq">{{ t(key="seed.menu.faq", lang=lang) }}</a>
+      <a href="/inquiry">{{ t(key="seed.menu.inquiry", lang=lang) }}</a>
+    </nav>
+  </div>
+</footer>

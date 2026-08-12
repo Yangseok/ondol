@@ -1,0 +1,13 @@
+id = "main"
+name = "Ondol 메인"
+version = "1.0.0"
+author = "Yangseok"
+type = "server"
+# 종합 데모 사이트의 표정 (D-237) — 코어 승격 컴포넌트(D-234) 위에 색·타이포·크롬만 얹는다.
+# 파생 10종이 각자 강한 색을 쓰므로(커뮤니티 남색·매거진 적색·상점 흑색…) 메인은 그 위의
+# 중립 축이어야 한다: 니어블랙 주조에 딥그린 액센트 하나. 메인은 액자다.
+# templates/index.html(6블록 홈) + partials/header.html(2뎁스·940px 햄버거) 오버라이드.
+
+[tokens]
+c-primary = "#17171c"
+c-accent = "#0f6b52"

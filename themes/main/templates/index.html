@@ -1,0 +1,304 @@
+{# themes/main 홈 (D-237) — 6블록 편집형. 코어 index.html(게시판 목록형)을 통째로 교체한다.
+   데이터는 전부 코어 handlers/home 이 실어 준다(D-235) — 이 파일은 고르기만 한다.
+
+   영역 크기 = 이 사이트에서 사람이 그 일을 하는 빈도(02-home.md §2):
+   커뮤니티만 단독으로 크고, 읽을거리·스토어/예약·위키/서재는 균등하다.
+
+   빈 상태는 디자인의 일부다 — **0건인 섹션은 아예 그리지 않는다.** 빈 카드 자리를 남기면
+   더 비어 보인다. 그래서 `| length > 0` 하나로 "feature 가 꺼짐"과 "아직 데이터 없음"이
+   같은 처리가 된다. 홈은 채운 만큼만 자란다. #}
+{% extends "base.html" %}
+{% block title %}{{ t(key="nav.home", lang=lang) }}{% endblock title %}
+{% block content %}
+{% set dmd = t(key="common.date_md", lang=lang) %}
+{% set won = t(key="shop.currency_suffix", lang=lang) %}
+
+{# ── ① 히어로 — 오늘의 픽 + 지금 뜨는 글 ── #}
+{% if cover_pick or hot_posts | length > 0 %}
+<div class="hero-split"{% if not cover_pick %} style="grid-template-columns:1fr"{% endif %}>
+  {% if cover_pick %}
+  <a href="/post/{{ cover_pick.id }}" class="cover">
+    <img class="cover-art" src="{{ cover_pick.image | img_src }}" alt="">
+    <span class="cover-scrim"></span>
+    <span class="cover-text">
+      <span class="kicker">{{ t(key="home.pick", lang=lang) }} · {{ cover_pick.board_name }}</span>
+      <h1 class="cover-title">{{ cover_pick.title }}</h1>
+      <p class="cover-excerpt">{{ cover_pick.excerpt }}</p>
+      <span class="cover-meta">{{ cover_pick.author }} · {{ cover_pick.created_at | date(format=dmd, timezone=tz) }} · {{ t(key="home.read_min", lang=lang) | replace(from="{min}", to=cover_pick.read_min | as_str) }}</span>
+    </span>
+  </a>
+  {% endif %}
+  <div class="hot">
+    <div class="hot-head">
+      <span class="live"></span>
+      <h2>{{ t(key="home.hot", lang=lang) }}</h2>
+      <a href="/search?sort=likes">{{ t(key="home.more.hot", lang=lang) }}</a>
+    </div>
+    {% for p in hot_posts | slice(end=3) %}
+    <a href="/post/{{ p.id }}" class="hot-item">
+      <span class="hot-rank">{{ loop.index }}</span>
+      <span>
+        <span class="hot-title">{{ p.title }}</span>
+        <span class="hot-meta">{{ p.board_name }} · ▲{{ p.likes }} · {{ t(key="adm.stat_comments", lang=lang) }} {{ p.comments }}</span>
+      </span>
+    </a>
+    {% endfor %}
+    <div class="hot-cta">
+      {# 비로그인이라고 /login 으로 보내지 않는다 — 글쓰기 화면이 권한을 보고 알아서
+         로그인으로 넘긴다. 헤더에 이미 있는 로그인 링크를 화면에 하나 더 만들지 않는다. #}
+      <a href="/board/{{ hot_posts.0.board_slug | default(value="free") }}/write" class="btn btn-sm btn-block">{{ t(key="common.write", lang=lang) }}</a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# ── ② 커뮤니티 — 가장 큰 블록 ── #}
+{% if hot_posts | length > 0 %}
+<section>
+  <div class="section-head lead">
+    <div>
+      <h2 class="section-title">{{ t(key="home.sec.community", lang=lang) }}</h2>
+      {% if today.posts > 0 or today.comments > 0 %}
+      <p class="section-desc">{{ t(key="home.today", lang=lang) | replace(from="{posts}", to=today.posts | as_str) | replace(from="{comments}", to=today.comments | as_str) }}</p>
+      {% endif %}
+    </div>
+    <a href="/search" class="section-more">{{ t(key="home.more.boards", lang=lang) }}</a>
+  </div>
+  {% if board_chips | length > 0 %}
+  <div class="chip-row">
+    <span class="chip on">{{ t(key="board.all", lang=lang) }}</span>
+    {% for b in board_chips %}<a href="/board/{{ b.slug }}" class="chip">{{ b.name }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  <div class="community-body">
+    <div class="row-list">
+      {% for p in hot_posts %}
+      <a href="/post/{{ p.id }}" class="row">
+        <span class="row-rank">{{ loop.index }}</span>
+        <span class="row-avatar">{{ p.author | truncate(length=2, end="") }}</span>
+        <span class="row-main">
+          <span class="row-title">{{ p.title }}</span>
+          <span class="row-meta">
+            {% if p.category %}<span class="cat">{{ p.category }}</span>{% endif %}
+            {{ p.board_name }} <span class="dot">·</span> {{ p.author }}
+            <span class="dot">·</span> {{ p.created_at | ago(lang=lang) }}
+            <span class="dot">·</span> {{ t(key="adm.stat_comments", lang=lang) }} {{ p.comments }}
+          </span>
+        </span>
+        <span class="row-stat"><b>{{ p.likes }}</b>{{ t(key="post.vote_up", lang=lang) }}</span>
+      </a>
+      {% endfor %}
+    </div>
+    {% if gallery_shots | length > 0 %}
+    <div>
+      {# 갤러리 2×2 는 새 컴포넌트가 아니라 .card-grid.cols-2 + data-ratio="square" 조합이다 #}
+      <div class="card-grid cols-2" style="gap:12px">
+        {% for g in gallery_shots %}
+        <a href="/post/{{ g.id }}" class="card media-only" data-ratio="square">
+          <span class="card-media"><img src="{{ g.image | img_src }}" alt=""><span class="card-cap">{{ g.title }}</span></span>
+        </a>
+        {% endfor %}
+      </div>
+      <div class="gallery-more"><a href="/search">{{ t(key="home.more.gallery", lang=lang) }}</a></div>
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+{# ── ③ 읽을거리 — 썸네일 리스트. 커버(①)가 이미 큰 사진을 쓰므로 여기선 제목이 주다 ── #}
+{% if read_items | length > 0 %}
+<section>
+  <div class="section-head">
+    <div>
+      <h2 class="section-title">{{ t(key="home.sec.read", lang=lang) }}</h2>
+      <p class="section-desc">{{ t(key="home.sec.read_desc", lang=lang) }}</p>
+    </div>
+    <a href="/search" class="section-more">{{ t(key="home.more.read", lang=lang) }}</a>
+  </div>
+  <div class="read-list cols-2">
+    {% for r in read_items %}
+    <a href="/post/{{ r.id }}" class="read-item">
+      <span class="read-thumb"><img src="{{ r.image | img_src }}" alt="" loading="lazy"></span>
+      <span class="read-main">
+        <span class="kicker">{{ r.kicker }}</span>
+        <span class="read-title">{{ r.title }}</span>
+        <span class="read-meta">{{ r.author }} · {{ r.created_at | date(format=dmd, timezone=tz) }}</span>
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{# ── ④ 스토어 · 예약 — 2단 병렬. 사이드바가 아니라 본문과 같은 급이다 ── #}
+{% if products | length > 0 or stages | length > 0 %}
+<div class="duo wide-left" style="margin-top:var(--section-gap)">
+  {% if products | length > 0 %}
+  <section>
+    <div class="section-head thin">
+      <div><h2 class="section-title">{{ t(key="home.sec.new", lang=lang) }}</h2></div>
+      <a href="/shop" class="section-more">{{ t(key="home.more.shop", lang=lang) }}</a>
+    </div>
+    <div class="card-grid" style="--card-min:130px;gap:18px 16px">
+      {% for p in products %}
+      <a href="/shop/{{ p.id }}" class="card" data-ratio="square">
+        <span class="card-media"><img src="{{ p.image | img_src }}" alt="" loading="lazy">{% if loop.index == 1 %}<span class="badge accent">NEW</span>{% endif %}</span>
+        <span class="card-title" style="font-size:13.5px">{{ p.name }}</span>
+        <span class="price">{{ p.price | num }}{{ won }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if stages | length > 0 %}
+  <section>
+    <div class="section-head thin">
+      <div><h2 class="section-title">{{ t(key="home.sec.stage", lang=lang) }}</h2></div>
+      <a href="/reserve" class="section-more">{{ t(key="home.more.reserve", lang=lang) }}</a>
+    </div>
+    <div class="card-grid" style="--card-min:120px;gap:18px 14px">
+      {% for s in stages %}
+      {# 회차에는 이미지 컬럼이 없다 — 테마가 회차 모양으로 고른다(themes/reserve 와 같은 규약) #}
+      {% if s.seated %}{% set photo = "/themes/main/assets/photos/concert.webp" %}
+      {% elif s.remaining %}{% set photo = "/themes/main/assets/photos/tour.webp" %}
+      {% else %}{% set photo = "/themes/main/assets/photos/stay.webp" %}{% endif %}
+      <a href="/reserve/{{ s.id }}" class="card" data-ratio="book">
+        <span class="card-media">
+          <img src="{{ photo }}" alt="" loading="lazy">
+          {% if s.starts_at %}<span class="badge{% if loop.index == 1 %} accent{% endif %}">{{ s.starts_at | date(format=dmd, timezone=tz) }}</span>{% endif %}
+        </span>
+        <span class="card-title" style="font-size:13.5px">{{ s.title }}</span>
+        <span class="card-meta">
+          {%- if s.seated %}{{ s.venue }} · {{ s.price_from | num }}{{ won }}~
+          {%- else %}{{ t(key="home.seats_left", lang=lang) | replace(from="{n}", to=s.remaining | as_str) }} · {{ s.price_from | num }}{{ won }}{% endif -%}
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ── ⑤ 위키 · 서재 — 2단 병렬 ── #}
+{% if wiki_edits | length > 0 or new_books | length > 0 %}
+<div class="duo even" style="margin-top:var(--section-gap)">
+  {% if wiki_edits | length > 0 %}
+  <section>
+    <div class="section-head thin">
+      <div><h2 class="section-title">{{ t(key="home.sec.wiki", lang=lang) }}</h2></div>
+      <a href="/wiki" class="section-more">{{ t(key="home.more.wiki", lang=lang) }}</a>
+    </div>
+    <div class="row-list">
+      {% for w in wiki_edits %}
+      <a href="/wiki/{{ w.title }}" class="row compact">
+        <span class="row-main">
+          <span class="row-title">{{ w.title }}</span>
+          <span class="row-meta">{{ w.editor }} <span class="dot">·</span> {{ w.created_at | ago(lang=lang) }}{% if w.comment %} <span class="dot">·</span> {{ w.comment }}{% endif %}</span>
+        </span>
+        <span class="row-stat">{% if w.delta >= 0 %}+{% endif %}{{ w.delta }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% if new_books | length > 0 %}
+  <section>
+    <div class="section-head thin">
+      <div><h2 class="section-title">{{ t(key="home.sec.books", lang=lang) }}</h2></div>
+      <a href="/books" class="section-more">{{ t(key="home.more.books", lang=lang) }}</a>
+    </div>
+    <div class="card-grid" style="--card-min:110px;gap:16px 14px">
+      {% for b in new_books %}
+      <a href="/books/{{ b.id }}" class="card" data-ratio="book">
+        <span class="card-media">{% if b.cover %}<img src="{{ b.cover | img_src }}" alt="" loading="lazy">{% endif %}</span>
+        <span class="card-title" style="font-size:13px">{{ b.title }}</span>
+        <span class="card-meta">
+          {%- if b.serial %}{{ t(key="home.chapters", lang=lang) | replace(from="{n}", to=b.chapters | as_str) }} · {{ t(key="home.serial", lang=lang) }}
+          {%- else %}{{ t(key="home.done", lang=lang) }} · {{ t(key="home.chapters", lang=lang) | replace(from="{n}", to=b.chapters | as_str) }}{% endif -%}
+        </span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+
+{# 설문은 위키·서재 아래, 배너 위 — 관리자가 켤 때만 나온다 #}
+{% if poll %}
+<div class="poll-box" id="poll-box">
+  <h2>📊 {{ poll.question }}</h2>
+  {% if poll_voted or not user %}
+  {% for i in poll_items %}
+  <div class="poll-item">
+    <span>{{ i.title }}</span>
+    <div class="poll-bar-bg">
+      <div class="poll-bar" style="width: {% if poll_total > 0 %}{{ i.votes * 100 / poll_total | round }}{% else %}0{% endif %}%"></div>
+    </div>
+    <span class="date">{{ i.votes }}{{ t(key="poll.votes_suffix", lang=lang) }}</span>
+  </div>
+  {% endfor %}
+  <p class="desc">{{ t(key="poll.total_prefix", lang=lang) }}{{ poll_total }}{{ t(key="poll.votes_suffix", lang=lang) }}{% if not user %} — {{ t(key="poll.login_to_vote", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}{% endif %}</p>
+  {% else %}
+  <form method="post" action="/poll/{{ poll.id }}/vote" class="form"
+        hx-post="/poll/{{ poll.id }}/vote" hx-target="#poll-box" hx-select="#poll-box" hx-swap="outerHTML">
+    {% include "partials/csrf.html" %}
+    {% for i in poll_items %}
+    <label class="checkbox"><input type="radio" name="item_id" value="{{ i.id }}" required> {{ i.title }}</label>
+    {% endfor %}
+    <button type="submit" class="btn btn-primary btn-sm">{{ t(key="poll.submit", lang=lang) }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+
+{# ── ⑥ 배너 — 갓 설치한 사이트에는 배너가 있을 리 없다. 0건이면 띠 자체를 안 그린다 ── #}
+{% if banners | length > 0 %}
+<div class="banner-strip">
+  {% for b in banners %}
+  <a class="banner" {% if b.link_url %}href="{{ b.link_url }}"{% endif %}>
+    <img src="{{ b.image_url | img_src }}" alt="{{ b.title }}" loading="lazy">
+    <span class="banner-cap">{{ b.title }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{# 전부 0건 — 갓 설치한 사이트. 빈 화면 대신 다음에 할 일을 하나 준다 #}
+{% if not cover_pick and hot_posts | length == 0 and products | length == 0 and stages | length == 0 and wiki_edits | length == 0 and new_books | length == 0 %}
+<section>
+  <p class="empty">
+    <strong>{{ t(key="home.empty_title", lang=lang) }}</strong><br>
+    {{ t(key="home.empty_desc", lang=lang) }}
+  </p>
+</section>
+{% endif %}
+
+{% for p in popups %}
+<div class="popup-layer" id="popup-{{ p.id }}" style="display:none">
+  <div class="popup-inner">
+    <strong>{{ p.title }}</strong>
+    <div class="post-content">{{ p.content | safe }}</div>
+    <div class="form-actions">
+      <button class="btn btn-sm" onclick="popupHide({{ p.id }}, true)">{{ t(key="popup.hide_today", lang=lang) }}</button>
+      <button class="btn btn-primary btn-sm" onclick="popupHide({{ p.id }}, false)">{{ t(key="common.close", lang=lang) }}</button>
+    </div>
+  </div>
+</div>
+{% endfor %}
+{% if popups | length > 0 %}
+<script>
+function popupHide(id, today) {
+  if (today) localStorage.setItem('popup_hide_' + id, Date.now() + 86400000);
+  document.getElementById('popup-' + id).style.display = 'none';
+}
+document.querySelectorAll('.popup-layer').forEach(function (el) {
+  var id = el.id.replace('popup-', '');
+  var until = parseInt(localStorage.getItem('popup_hide_' + id) || '0', 10);
+  if (Date.now() > until) el.style.display = 'flex';
+});
+</script>
+{% endif %}
+{% endblock content %}
