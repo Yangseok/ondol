@@ -91,9 +91,15 @@ pub async fn detect_lang(
     next.run(request).await
 }
 
-/// Accept-Language 헤더에서 **지원하며 사이트 기본과 다른** 최우선 언어를 고른다 (D-096).
-/// 기본과 같거나 지원 밖이면 None(세션 쓰기 불필요 — `ui_lang`이 기본으로 폴백). q 가중치 내림차순,
-/// 동률은 헤더 표기 순서. `en-US` 같은 지역 태그는 기본 서브태그(`en`)로 매칭.
+/// Accept-Language 헤더에서 **지원하는 최우선 언어**를 고른다 (D-096, 고침 D-242).
+///
+/// 고른 것이 사이트 기본과 같으면 None — 세션에 쓸 것이 없다(`ui_lang`이 기본으로 폴백한다).
+/// q 가중치 내림차순, 동률은 헤더 표기 순서. `en-US` 같은 지역 태그는 기본 서브태그(`en`)로 매칭.
+///
+/// **"고르는 것"과 "기본과 다른 것"은 다른 조건이다.** 예전에는 한 줄에 섞여 있어
+/// (`base != default && avail.contains(base)`) 최우선 언어가 기본과 같으면 **건너뛰고 그다음을**
+/// 골랐다. 한국어 브라우저(`ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7`)가 `DEFAULT_LANG=ko` 사이트에
+/// 처음 오면 ko 두 개를 지나쳐 **en 이 세션에 박혔다** — 국내향 사이트에서 가장 흔한 조합이다.
 pub fn pick_accept_language(header: &str, default: &str) -> Option<String> {
     let avail = crate::i18n::available();
     let mut items: Vec<(f32, usize, String)> = header
@@ -120,7 +126,10 @@ pub fn pick_accept_language(header: &str, default: &str) -> Option<String> {
     items
         .into_iter()
         .map(|(_, _, base)| base)
-        .find(|base| base != default && avail.contains(base))
+        // ① 방문자가 원하는 것 중 우리가 줄 수 있는 첫 번째
+        .find(|base| avail.contains(base))
+        // ② 그게 기본과 같으면 저장할 이유가 없다
+        .filter(|base| base != default)
 }
 
 async fn record_visit(
@@ -217,8 +226,9 @@ mod tests {
         assert_eq!(pick_accept_language("ko-KR,ko;q=0.9", "en"), Some("ko".into()));
         // 최우선이 미지원(fr)이면 다음 지원 언어(ja)로.
         assert_eq!(pick_accept_language("fr,ja;q=0.7", "en"), Some("ja".into()));
-        // q 가중치 내림차순: en이 q=1이라도 기본과 같으면 건너뛰고 ja 선택.
-        assert_eq!(pick_accept_language("en;q=1.0,ja;q=0.5", "en"), Some("ja".into()));
+        // 최우선이 기본과 같으면 **그것으로 끝난다** — 아래 순위를 뒤지지 않는다 (D-242).
+        // 방문자가 1순위로 고른 언어를 사이트가 제공하는데 2순위를 주는 것은 틀린 답이다.
+        assert_eq!(pick_accept_language("en;q=1.0,ja;q=0.5", "en"), None);
         // 선호가 기본과 같으면 None(세션 쓰기 불필요, ui_lang이 기본으로 폴백).
         assert_eq!(pick_accept_language("en-US,en;q=0.9", "en"), None);
         // 지원 언어 없음 → None.
@@ -226,6 +236,24 @@ mod tests {
         // 빈/와일드카드 → None.
         assert_eq!(pick_accept_language("*", "en"), None);
         assert_eq!(pick_accept_language("", "en"), None);
+    }
+
+    /// 실제로 밟은 조합 (D-242) — 국내향 사이트에서 가장 흔하다.
+    ///
+    /// 크롬 한국어가 보내는 헤더는 ko 뒤에 **en 이 항상 따라온다.** 예전 구현은
+    /// "기본과 다른 최우선"을 골라서 ko 두 개를 지나쳐 en 을 세션에 박았고,
+    /// `.env DEFAULT_LANG=ko` 인 사이트의 첫 화면이 영어로 떴다. 한 번 박히면 세션이
+    /// 살아 있는 동안 계속 영어라, 언어 스위처를 누르기 전엔 되돌아오지 않는다.
+    #[test]
+    fn korean_browser_on_a_korean_site_stays_korean() {
+        const CHROME_KO: &str = "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7";
+        assert_eq!(pick_accept_language(CHROME_KO, "ko"), None, "ko 사이트는 그대로 ko");
+        // 같은 브라우저가 en 사이트에 오면 ko 로 전환된다 — 이쪽은 원래 의도대로다
+        assert_eq!(pick_accept_language(CHROME_KO, "en"), Some("ko".into()));
+        // 일본어 브라우저도 같은 모양이다
+        const CHROME_JA: &str = "ja,en-US;q=0.9,en;q=0.8";
+        assert_eq!(pick_accept_language(CHROME_JA, "ja"), None);
+        assert_eq!(pick_accept_language(CHROME_JA, "ko"), Some("ja".into()));
     }
 
     // 금칙어 매처 테스트는 domain/classify.rs로 이전(D-136 Phase 1).

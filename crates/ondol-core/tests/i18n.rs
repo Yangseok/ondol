@@ -113,10 +113,15 @@ async fn accept_language_sets_initial_language_on_first_visit() {
     assert!(html.contains("ログイン"), "Accept-Language ja → 일본어 첫 화면");
 
     // 기본과 같은 언어(ko) 선호 → 기본 한국어 유지
+    //
+    // 헤더는 **실제 크롬이 보내는 그대로** 쓴다 (D-242). 예전에는 `ko-KR,ko;q=0.9` 로
+    // 잘라 썼는데, 진짜 브라우저는 뒤에 `en-US;q=0.8,en;q=0.7` 을 붙인다. 그 en 때문에
+    // "기본과 다른 최우선"을 고르던 구현이 ko 를 지나쳐 en 을 세션에 박았고,
+    // 잘라 쓴 헤더에는 en 이 없어서 **이 테스트가 통과했다.**
     let c2 = new_client();
     let html = c2
         .get(format!("{}/login", app.base))
-        .header("accept-language", "ko-KR,ko;q=0.9")
+        .header("accept-language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7")
         .send()
         .await
         .unwrap()
@@ -124,6 +129,7 @@ async fn accept_language_sets_initial_language_on_first_visit() {
         .await
         .unwrap();
     assert!(html.contains("로그인"), "Accept-Language ko → 기본 한국어");
+    assert!(!html.contains("Log in"), "en 이 뒤따라와도 en 으로 넘어가면 안 된다");
 
     // 수동 전환(/lang/en)이 Accept-Language(ja)보다 우선 — 세션 선택 고정
     let c3 = new_client();
