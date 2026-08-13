@@ -206,6 +206,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     api/           외부 연동 API (D-057) — oauth(토큰)·public(v1 읽기/쓰기)·developer(콘솔)·
                    webhooks. 공용 인증 인프라는 mod.rs (D-080)
     studio/        AI 저작 스튜디오 (D-070) — projects·outline·bible·publish·nodes (D-080)
+    localize.rs    운영자 입력 이름의 표시 언어 (D-244) — 조회 SQL 조각·저장·시드 헬퍼.
+                   규칙(폴백·카테고리 짝짓기)은 domain/localize.rs 에 순수 함수로
     home/          홈 — mod.rs(조립) + sections.rs(편집형 홈 섹션 9종 쿼리, D-235).
                    읽기 전용 쿼리 모델이라 application 층을 두지 않는다
 templates/         Tera. base.html(헤더는 {% block header %}로 교체 가능)

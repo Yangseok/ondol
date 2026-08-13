@@ -182,6 +182,9 @@ pub async fn init(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result
 /// 전부 멱등(비어 있을 때만/키 없을 때만 삽입)이라 재기동·다중 인스턴스 순차 기동에 안전하다.
 /// 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
 async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
+    // 번역 행은 sqlx 경로(handlers::localize)로 쓴다 — SeaORM 커넥션이 감싸고 있는
+    // **같은 풀**을 꺼내 쓴다. 시드하려고 커넥션 풀을 하나 더 만들 이유가 없다.
+    let pool = db.get_postgres_connection_pool();
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
         // 최초 1회만 콘솔에 출력한다 — 고정 비밀번호(admin123)가 배포본에 남는 것을 방지
@@ -236,13 +239,15 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
 
     if board_groups::Entity::find().count(db).await? == 0 {
         for (key, order) in [("seed.group.guide", 1), ("seed.group.community", 2)] {
-            board_groups::ActiveModel {
+            let g = board_groups::ActiveModel {
                 name: Set(t(key)),
                 sort_order: Set(order),
                 ..Default::default()
             }
             .insert(db)
             .await?;
+            // 우리가 넣은 이름은 카탈로그에 3언어가 다 있다 — 운영자가 손으로 쓸 이유가 없다 (D-244)
+            crate::handlers::localize::seed_group_langs(pool, g.id, key).await?;
         }
     }
 
@@ -275,6 +280,9 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
             }
             .insert(db)
             .await?;
+            if let Some(id) = crate::handlers::localize::board_id_by_slug(db, slug).await? {
+                crate::handlers::localize::seed_board_langs(pool, id, name, desc, cats).await?;
+            }
         }
     }
 
@@ -333,6 +341,7 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
             .insert(db)
             .await?
             .id;
+            crate::handlers::localize::seed_menu_langs(pool, id, title_key).await?;
             if parent.is_none() {
                 parents.insert(title_key, id);
             }

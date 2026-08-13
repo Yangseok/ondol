@@ -14,11 +14,12 @@
   {% include "partials/board_toolbar.html" %}
 
   {# 동작하는 거래유형 필터 칩 (D-114) — 코어 목록 핸들러의 ?cat= 필터 재사용 #}
-  {% if board.categories %}
+  {# 원본 문자열을 쪼개지 말고 코어가 준 `categories` 를 쓴다 — 표시 언어가 반영된다 (D-244) #}
+  {% if categories | length > 0 %}
   <p class="re-chips">
     <a href="/board/{{ board.slug }}" class="chip{% if not cat %} on{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
-    {% for c in board.categories | split(pat="|") %}
-    <a href="/board/{{ board.slug }}?cat={{ c }}" class="chip{% if cat == c %} on{% endif %}">{{ c }}</a>
+    {% for c in categories %}
+    <a href="/board/{{ board.slug }}?cat={{ c.value | urlencode }}" class="chip{% if cat == c.value %} on{% endif %}">{{ c.label }}</a>
     {% endfor %}
   </p>
   {% endif %}

@@ -118,7 +118,18 @@ async fn theme_tokens(state: &AppState, theme: &str) -> serde_json::Map<String, 
 
 /// GET /api/site (공개, 토큰 불필요) — 헤드리스 프론트(Next/Vue)가 사이트 크롬을 그리는 데 필요한
 /// 사이트 메타 + 네비게이션(메뉴 트리) + 디자인 토큰 + 렌더 모드를 한 번에 제공한다 (D-066 P3).
-pub async fn site(State(state): State<AppState>) -> ApiResult {
+pub async fn site(
+    State(state): State<AppState>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> ApiResult {
+    // 메뉴 제목이 언어를 따라가게 됐으므로(D-244) 헤드리스도 언어를 고를 수 있어야 한다.
+    // `?lang=` 이 없거나 카탈로그에 없는 값이면 사이트 기본 언어 — 세션이 없는 API 라
+    // Accept-Language 자동 감지(D-096)는 하지 않는다. 고르는 것은 프런트의 몫이다.
+    let lang = q
+        .get("lang")
+        .filter(|l| crate::i18n::available().contains(l))
+        .cloned()
+        .unwrap_or_else(|| state.config.default_lang.clone());
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT key, value FROM site_settings")
         .fetch_all(&state.pool)
         .await
@@ -132,7 +143,11 @@ pub async fn site(State(state): State<AppState>) -> ApiResult {
         .all(&state.db)
         .await
         .map_err(db_500)?;
-    let menus = crate::handlers::build_menu_tree(&menu_list);
+    let mut menus = crate::handlers::build_menu_tree(&menu_list);
+    let titles = crate::handlers::localize::menu_titles(&state.pool, &lang)
+        .await
+        .map_err(|_| db_500(sqlx::Error::RowNotFound))?;
+    crate::handlers::localize_menu_tree(&mut menus, &titles);
     // 활성 테마 패키지가 없으면 default로 정규화(유령 테마/빈 토큰 방지).
     let theme = {
         let t = get("theme", "default");

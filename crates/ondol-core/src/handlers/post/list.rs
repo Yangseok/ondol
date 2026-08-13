@@ -127,9 +127,12 @@ pub async fn list(
 
     let can_write = user.is_some() && level_of(&user) >= board.write_level;
 
+    let lang = super::super::ui_lang(&state, &session).await;
+    let mut board = board;
+    super::super::localize::localize_board(&state.pool, &mut board, &lang).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("board", &board);
-    ctx.insert("categories", &board_categories(&board));
+    ctx.insert("categories", &super::super::localize::categories(&state.pool, &board, &lang).await?);
     ctx.insert("posts", &posts);
     ctx.insert("total", &total);
     ctx.insert("page", &page);
@@ -209,9 +212,11 @@ pub async fn tag_list(
     .await?;
 
     let can_write = user.is_some() && level_of(&user) >= board.write_level;
+    let mut board = board;
+    super::super::localize::localize_board(&state.pool, &mut board, &super::super::ui_lang(&state, &session).await).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("board", &board);
-    ctx.insert("categories", &Vec::<String>::new());
+    ctx.insert("categories", &Vec::<super::super::localize::Category>::new());
     ctx.insert("posts", &posts);
     ctx.insert("notices", &Vec::<PostRow>::new());
     ctx.insert("total", &(posts.len() as i64));
@@ -243,18 +248,24 @@ pub async fn scraps_page(State(state): State<AppState>, session: Session) -> Res
     let Some(u) = &user else {
         return Ok(Redirect::to("/login").into_response());
     };
-    let gs = crate::i18n::translate(&super::super::ui_lang(&state, &session).await, "common.guest_suffix");
+    let lang = super::super::ui_lang(&state, &session).await;
+    let gs = crate::i18n::translate(&lang, "common.guest_suffix");
     let rows = sqlx::query_as::<_, ScrapRow>(
-        &r#"SELECT s.id AS scrap_id, p.id AS post_id, p.title, b.name AS board_name,
+        &format!(
+        r#"SELECT s.id AS scrap_id, p.id AS post_id, p.title, {bname} AS board_name,
                   COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname, s.created_at
            FROM scraps s
            JOIN posts p ON p.id = s.post_id
            JOIN boards b ON b.id = p.board_id
-           LEFT JOIN users u ON u.id = p.user_id
-           WHERE s.user_id = $1 ORDER BY s.id DESC LIMIT 100"#
+           LEFT JOIN users u ON u.id = p.user_id{bjoin}
+           WHERE s.user_id = $1 ORDER BY s.id DESC LIMIT 100"#,
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(2)
+        )
             .replace(" (손님)", &gs),
     )
     .bind(u.id)
+    .bind(&lang)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
@@ -278,12 +289,17 @@ pub async fn drafts_page(State(state): State<AppState>, session: Session) -> Res
     let Some(u) = &user else {
         return Ok(Redirect::to("/login").into_response());
     };
+    let lang = super::super::ui_lang(&state, &session).await;
     let rows = sqlx::query_as::<_, DraftRow>(
-        r#"SELECT p.id, p.title, b.name AS board_name, p.updated_at, p.created_at
-           FROM posts p JOIN boards b ON b.id = p.board_id
+        &format!(
+        r#"SELECT p.id, p.title, {bname} AS board_name, p.updated_at, p.created_at
+           FROM posts p JOIN boards b ON b.id = p.board_id{bjoin}
            WHERE p.user_id = $1 AND p.is_draft ORDER BY p.id DESC"#,
-    )
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(2)
+    ))
     .bind(u.id)
+    .bind(&lang)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &user).await?;

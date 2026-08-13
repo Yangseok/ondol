@@ -81,6 +81,25 @@ pub fn menu_matches(path: &str, url: &str) -> bool {
     path == url || path.strip_prefix(&url).is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// 메뉴 트리의 제목을 표시 언어로 갈아 끼운다 (D-244).
+///
+/// 번역이 없는 항목은 원본을 그대로 둔다 — 운영자가 지은 이름을 코어가 지어낼 수는 없다.
+pub fn localize_menu_tree(
+    nodes: &mut [MenuNode],
+    titles: &std::collections::HashMap<i64, String>,
+) {
+    for top in nodes.iter_mut() {
+        if let Some(t) = titles.get(&top.id) {
+            top.title = t.clone();
+        }
+        for child in top.children.iter_mut() {
+            if let Some(t) = titles.get(&child.id) {
+                child.title = t.clone();
+            }
+        }
+    }
+}
+
 /// 현재 경로에 해당하는 메뉴에 `active` 를 세운다 (D-236).
 ///
 /// 1뎁스는 링크가 아니라 묶음이므로 **자식 중 하나라도 맞으면 부모도 켠다** —
@@ -148,7 +167,10 @@ pub async fn page_context(
         .order_by_asc(menus::Column::Id)
         .all(&state.db)
         .await?;
+    // 표시 언어의 메뉴 제목 (D-244) — 번역이 없으면 원본(기본 언어)이 그대로 남는다
+    let lang = ui_lang(state, session).await;
     let mut menu_tree = build_menu_tree(&menu_list);
+    localize_menu_tree(&mut menu_tree, &super::localize::menu_titles(&state.pool, &lang).await?);
     mark_active_menu(&mut menu_tree, &super::current_request_path());
     ctx.insert("menus", &menu_tree);
 
@@ -201,7 +223,7 @@ pub async fn page_context(
     ctx.insert("asset_version", asset_version()); // CSS 캐시 버스팅 (D-051)
     // 현재 UI 언어 (D-075/D-093) — 템플릿에서 {{ t(key=..., lang=lang) }} 로 번역 조회.
     // 세션 선택(GET /lang/{code}) > 사이트 기본 언어. langs는 헤더 전환기 렌더용.
-    ctx.insert("lang", &ui_lang(state, session).await);
+    ctx.insert("lang", &lang);
     // 표시 시간대 (D-146) — 템플릿의 `date(timezone=tz)` 가 쓴다. 예전에는 55곳에
     // "Asia/Seoul" 이 리터럴로 박혀 있어 다른 시간대의 파생 사이트가 손댈 수 없었다.
     ctx.insert("tz", &state.config.site_timezone);

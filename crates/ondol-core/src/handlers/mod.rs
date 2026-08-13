@@ -30,6 +30,7 @@ pub(crate) mod faq;
 pub(crate) mod feed;
 pub(crate) mod files;
 pub mod guard;
+pub mod localize;
 pub(crate) mod home;
 pub(crate) mod inquiry;
 pub(crate) mod message;
@@ -68,7 +69,8 @@ pub(crate) mod render;
 
 // 기존 경로 호환 재수출 — 파생 사이트와 코어 110여 곳의 호출부가 이걸 쓴다.
 pub use context::{
-    asset_version, build_menu_tree, check_write_interval, find_banned_word, mark_active_menu,
+    asset_version, build_menu_tree, check_write_interval, find_banned_word, localize_menu_tree,
+    mark_active_menu,
     mark_write, menu_matches, page_context, setting_value, ui_lang, MenuNode, SiteInfo, UI_LANG_KEY,
 };
 pub use errors::{error_page, not_found};

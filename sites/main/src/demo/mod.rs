@@ -47,8 +47,10 @@ pub async fn seed_all(db: &DatabaseConnection) -> anyhow::Result<()> {
         tracing::info!("데모 사진 {saved}장을 uploads/{PHOTO_DIR}/ 에 넣었다");
     }
 
+    // SeaORM 커넥션이 감싸고 있는 풀을 그대로 쓴다 (번역 행은 sqlx 경로로 쓴다, D-244)
+    let pool = db.get_postgres_connection_pool();
     let users = seed_users(db).await?;
-    board::seed(db, &users).await?;
+    board::seed(db, pool, &users).await?;
     commerce::seed(db, &users).await?;
     knowledge::seed(db, &users).await?;
     activate_theme(db).await

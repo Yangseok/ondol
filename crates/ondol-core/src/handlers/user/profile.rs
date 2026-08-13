@@ -57,17 +57,21 @@ pub async fn public_profile(
         comment_count: i64,
         created_at: chrono::DateTime<chrono::Utc>,
     }
-    let posts = sqlx::query_as::<_, ProfilePostRow>(
-        r#"SELECT p.id, p.title, b.slug AS board_slug, b.name AS board_name, p.category, p.likes,
+    let lang = crate::handlers::ui_lang(&state, &session).await;
+    let posts = sqlx::query_as::<_, ProfilePostRow>(&format!(
+        r#"SELECT p.id, p.title, b.slug AS board_slug, {bname} AS board_name, p.category, p.likes,
                   (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
                   p.created_at
-           FROM posts p JOIN boards b ON b.id = p.board_id
+           FROM posts p JOIN boards b ON b.id = p.board_id{bjoin}
            WHERE p.user_id = $1 AND b.list_level <= $2
              AND NOT p.is_secret AND NOT p.is_draft
            ORDER BY p.id DESC LIMIT 100"#,
-    )
+        bname = crate::handlers::localize::BOARD_NAME,
+        bjoin = crate::handlers::localize::board_join(3)
+    ))
     .bind(target.id)
     .bind(viewer_level)
+    .bind(&lang)
     .fetch_all(&state.pool)
     .await?;
 

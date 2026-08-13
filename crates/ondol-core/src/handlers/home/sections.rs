@@ -132,22 +132,30 @@ pub struct BookCard {
 const VISIBLE: &str = "b.list_level <= $1 AND NOT p.is_draft AND NOT p.is_secret";
 
 /// ① 오늘의 픽. 사진 있는 글이 하나도 없으면 `None` — 템플릿이 히어로를 전폭으로 바꾼다.
-pub async fn cover_pick(pool: &PgPool, level: i64, guest: &str) -> Result<Option<CoverPick>> {
+pub async fn cover_pick(
+    pool: &PgPool,
+    level: i64,
+    guest: &str,
+    lang: &str,
+) -> Result<Option<CoverPick>> {
     Ok(sqlx::query_as::<_, CoverPick>(&format!(
         "SELECT p.id, p.title,
                 LEFT(COALESCE(NULLIF(p.summary, ''), p.content), 200) AS excerpt,
-                p.cover_image AS image, b.name AS board_name,
+                p.cover_image AS image, {bname} AS board_name,
                 COALESCE(u.nickname, p.guest_name || ' (손님)') AS author,
                 p.created_at,
                 GREATEST(1, LENGTH(p.content) / 500)::BIGINT AS read_min
            FROM posts p
            JOIN boards b ON b.id = p.board_id
-           LEFT JOIN users u ON u.id = p.user_id
+           LEFT JOIN users u ON u.id = p.user_id{bjoin}
           WHERE {VISIBLE} AND p.cover_image <> ''
-          ORDER BY p.created_at DESC, p.id DESC LIMIT 1"
+          ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(2)
     )
     .replace(" (손님)", guest))
     .bind(level)
+    .bind(lang)
     .fetch_optional(pool)
     .await?)
 }
@@ -160,32 +168,45 @@ pub async fn cover_pick(pool: &PgPool, level: i64, guest: &str) -> Result<Option
 /// **사진 있는 글은 뺀다.** 그건 ③ 읽을거리가 가져가는 것이라, 여기 두면 같은 글이 홈에
 /// 두 번 나온다. 게시판 이름으로 가르지 않는 이유는 코어가 `magazine` 같은 slug 를 알면
 /// 그 이름을 안 쓰는 파생에서 조용히 틀리기 때문이다 — 가르는 축은 **콘텐츠의 모양**이다.
-pub async fn hot_posts(pool: &PgPool, level: i64, guest: &str, limit: i64) -> Result<Vec<HotPost>> {
+pub async fn hot_posts(
+    pool: &PgPool,
+    level: i64,
+    guest: &str,
+    lang: &str,
+    limit: i64,
+) -> Result<Vec<HotPost>> {
     Ok(sqlx::query_as::<_, HotPost>(&format!(
-        "SELECT p.id, p.title, p.category, b.name AS board_name, b.slug AS board_slug,
+        "SELECT p.id, p.title, p.category, {bname} AS board_name, b.slug AS board_slug,
                 COALESCE(u.nickname, p.guest_name || ' (손님)') AS author,
                 p.likes,
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
                 p.created_at
            FROM posts p
            JOIN boards b ON b.id = p.board_id
-           LEFT JOIN users u ON u.id = p.user_id
+           LEFT JOIN users u ON u.id = p.user_id{bjoin}
           WHERE {VISIBLE} AND p.cover_image = '' AND p.created_at > now() - interval '14 days'
-          ORDER BY (p.likes - p.dislikes) DESC, p.id DESC LIMIT $2"
+          ORDER BY (p.likes - p.dislikes) DESC, p.id DESC LIMIT $2",
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(3)
     )
     .replace(" (손님)", guest))
     .bind(level)
     .bind(limit)
+    .bind(lang)
     .fetch_all(pool)
     .await?)
 }
 
 /// ② 칩 줄에 쓸 게시판 목록(목록 권한이 있는 것만).
-pub async fn board_chips(pool: &PgPool, level: i64) -> Result<Vec<BoardChip>> {
-    Ok(sqlx::query_as::<_, BoardChip>(
-        "SELECT b.slug, b.name FROM boards b WHERE b.list_level <= $1 ORDER BY b.id LIMIT 8",
-    )
+pub async fn board_chips(pool: &PgPool, level: i64, lang: &str) -> Result<Vec<BoardChip>> {
+    Ok(sqlx::query_as::<_, BoardChip>(&format!(
+        "SELECT b.slug, {bname} AS name FROM boards b{bjoin}
+          WHERE b.list_level <= $1 ORDER BY b.id LIMIT 8",
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(2)
+    ))
     .bind(level)
+    .bind(lang)
     .fetch_all(pool)
     .await?)
 }
@@ -217,24 +238,28 @@ pub async fn read_items(
     pool: &PgPool,
     level: i64,
     guest: &str,
+    lang: &str,
     exclude: Option<i64>,
     limit: i64,
 ) -> Result<Vec<ReadItem>> {
     Ok(sqlx::query_as::<_, ReadItem>(&format!(
         "SELECT p.id, p.title,
-                COALESCE(NULLIF(p.category, ''), b.name) AS kicker,
+                COALESCE(NULLIF(p.category, ''), {bname}) AS kicker,
                 COALESCE(u.nickname, p.guest_name || ' (손님)') AS author,
                 p.cover_image AS image, p.created_at
            FROM posts p
            JOIN boards b ON b.id = p.board_id
-           LEFT JOIN users u ON u.id = p.user_id
+           LEFT JOIN users u ON u.id = p.user_id{bjoin}
           WHERE {VISIBLE} AND p.cover_image <> '' AND p.id <> $2
-          ORDER BY p.created_at DESC, p.id DESC LIMIT $3"
+          ORDER BY p.created_at DESC, p.id DESC LIMIT $3",
+        bname = super::super::localize::BOARD_NAME,
+        bjoin = super::super::localize::board_join(4)
     )
     .replace(" (손님)", guest))
     .bind(level)
     .bind(exclude.unwrap_or(0))
     .bind(limit)
+    .bind(lang)
     .fetch_all(pool)
     .await?)
 }

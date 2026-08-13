@@ -17,6 +17,17 @@
     </select>
   </label>
   <label>{{ t(key="adm.categories_label", lang=lang) }} <input type="text" name="categories" value="{{ board.categories }}"></label>
+{# 기본 언어 외 번역 (D-244) — 비우면 그 언어는 원본이 그대로 보인다.
+   카테고리는 **개수가 같아야** 쓰인다(짝이 어긋나면 통째로 무시). #}
+{% for a in alt_texts %}
+<fieldset class="tr-set">
+  <legend>{{ a.lang | upper }}</legend>
+  <label>{{ t(key="adm.name_in", lang=lang) | replace(from="{lang}", to=a.lang | upper) }} <input type="text" name="n_{{ a.lang }}" value="{{ a.name }}" placeholder="{{ board.name }}"></label>
+  <label>{{ t(key="common.description", lang=lang) }} <input type="text" name="d_{{ a.lang }}" value="{{ a.description }}" placeholder="{{ board.description }}"></label>
+  <label>{{ t(key="adm.categories_heading", lang=lang) }} <input type="text" name="c_{{ a.lang }}" value="{{ a.categories }}" placeholder="{{ board.categories }}"></label>
+</fieldset>
+{% endfor %}
+<p class="desc">{{ t(key="adm.tr_hint", lang=lang) }}</p>
   <label>{{ t(key="adm.skin", lang=lang) }}
     <select name="skin">
       <option value="list" {% if board.skin == "list" %}selected{% endif %}>{{ t(key="adm.skin_default", lang=lang) }}</option>

@@ -73,25 +73,31 @@ pub async fn search(
             .execute(&state.pool)
             .await?;
         let like = format!("%{}%", q);
-        let gs = crate::i18n::translate(&crate::handlers::ui_lang(&state, &session).await, "common.guest_suffix");
+        let lang = crate::handlers::ui_lang(&state, &session).await;
+        let gs = crate::i18n::translate(&lang, "common.guest_suffix");
         results = sqlx::query_as::<_, SearchRow>(
-            &r#"SELECT p.id, p.title,
+            &format!(
+                r#"SELECT p.id, p.title,
                       COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
-                      b.name AS board_name, b.slug AS board_slug, p.created_at,
+                      {bname} AS board_name, b.slug AS board_slug, p.created_at,
                       (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count
                FROM posts p
                JOIN boards b ON b.id = p.board_id
-               LEFT JOIN users u ON u.id = p.user_id
+               LEFT JOIN users u ON u.id = p.user_id{bjoin}
                WHERE b.list_level <= $1
                  AND (p.title ILIKE $2 OR p.content ILIKE $2)
                  AND (NOT p.is_secret OR (p.user_id IS NOT NULL AND p.user_id = $3))
                  AND NOT p.is_draft
-               ORDER BY p.id DESC LIMIT 50"#
-                .replace(" (손님)", &gs),
+               ORDER BY p.id DESC LIMIT 50"#,
+                bname = crate::handlers::localize::BOARD_NAME,
+                bjoin = crate::handlers::localize::board_join(4)
+            )
+            .replace(" (손님)", &gs),
         )
         .bind(level_of(&user))
         .bind(&like)
         .bind(user.as_ref().map(|u| u.id).unwrap_or(0))
+        .bind(&lang)
         .fetch_all(&state.pool)
         .await?;
         // 위키 문서도 통합검색에 포함 (D-055) — 위키는 공개 읽기(읽기 레벨 게이트 없음)

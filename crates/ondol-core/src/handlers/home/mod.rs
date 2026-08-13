@@ -49,16 +49,26 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     let gs = crate::i18n::translate(&lang, "common.guest_suffix");
 
     // 목록 레벨이 안 되는 게시판은 홈에서 숨긴다 (D-019)
+    // 게시판·그룹 이름은 운영자 입력이라 표시 언어로 번역해 뽑는다 (D-244)
     let boards = sqlx::query_as::<_, BoardRow>(
-        &r#"SELECT b.id, b.slug, b.name, b.description,
-                  COALESCE(g.name, '기타') AS group_name,
-                  (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id AND NOT p.is_draft) AS post_count
-           FROM boards b LEFT JOIN board_groups g ON g.id = b.group_id
-           WHERE b.list_level <= $1
-           ORDER BY COALESCE(g.sort_order, 999999), b.id"#
-            .replace("'기타'", &format!("'{etc}'")),
+        &format!(
+            r#"SELECT b.id, b.slug, {name} AS name, {desc} AS description,
+                      COALESCE(NULLIF({gname}, ''), '기타') AS group_name,
+                      (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id AND NOT p.is_draft) AS post_count
+               FROM boards b
+               LEFT JOIN board_groups g ON g.id = b.group_id{bjoin}{gjoin}
+              WHERE b.list_level <= $1
+              ORDER BY COALESCE(g.sort_order, 999999), b.id"#,
+            name = crate::handlers::localize::BOARD_NAME,
+            desc = crate::handlers::localize::BOARD_DESC,
+            gname = crate::handlers::localize::GROUP_NAME,
+            bjoin = crate::handlers::localize::board_join(2),
+            gjoin = crate::handlers::localize::group_join(2),
+        )
+        .replace("'기타'", &format!("'{etc}'")),
     )
     .bind(level_of(&user))
+    .bind(&lang)
     .fetch_all(&state.pool)
     .await?;
 
@@ -73,17 +83,22 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
 
     // 최근 글도 목록 권한이 없는 게시판의 글은 숨긴다 (D-019)
     let recent = sqlx::query_as::<_, RecentPost>(
-        &r#"SELECT p.id, p.title, p.created_at,
-                  COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
-                  b.name AS board_name, b.slug AS board_slug
-           FROM posts p
-           LEFT JOIN users u ON u.id = p.user_id
-           JOIN boards b ON b.id = p.board_id
-           WHERE b.list_level <= $1 AND NOT p.is_draft
-           ORDER BY p.id DESC LIMIT 10"#
-            .replace(" (손님)", &gs),
+        &format!(
+            r#"SELECT p.id, p.title, p.created_at,
+                      COALESCE(u.nickname, p.guest_name || ' (손님)') AS nickname,
+                      {name} AS board_name, b.slug AS board_slug
+               FROM posts p
+               LEFT JOIN users u ON u.id = p.user_id
+               JOIN boards b ON b.id = p.board_id{bjoin}
+              WHERE b.list_level <= $1 AND NOT p.is_draft
+              ORDER BY p.id DESC LIMIT 10"#,
+            name = crate::handlers::localize::BOARD_NAME,
+            bjoin = crate::handlers::localize::board_join(2),
+        )
+        .replace(" (손님)", &gs),
     )
     .bind(level_of(&user))
+    .bind(&lang)
     .fetch_all(&state.pool)
     .await?;
 
@@ -133,10 +148,10 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     // 템플릿은 길이로 분기한다 — `{% if stages | length > 0 %}` 하나로 "feature 가 꺼짐"과
     // "켜졌지만 데이터가 아직 없음"이 같은 처리가 된다.
     let level = level_of(&user);
-    let cover = sections::cover_pick(&state.pool, level, &gs).await?;
-    let hot = sections::hot_posts(&state.pool, level, &gs, 7).await?;
+    let cover = sections::cover_pick(&state.pool, level, &gs, &lang).await?;
+    let hot = sections::hot_posts(&state.pool, level, &gs, &lang, 7).await?;
     let read_items =
-        sections::read_items(&state.pool, level, &gs, cover.as_ref().map(|c| c.id), 6).await?;
+        sections::read_items(&state.pool, level, &gs, &lang, cover.as_ref().map(|c| c.id), 6).await?;
 
     #[cfg(feature = "shop")]
     let products = sections::new_products(&state.pool, 4).await?;
@@ -160,7 +175,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     ctx.insert("recent_posts", &recent);
     ctx.insert("cover_pick", &cover);
     ctx.insert("hot_posts", &hot);
-    ctx.insert("board_chips", &sections::board_chips(&state.pool, level).await?);
+    ctx.insert("board_chips", &sections::board_chips(&state.pool, level, &lang).await?);
     ctx.insert("gallery_shots", &sections::gallery_shots(&state.pool, level, 4).await?);
     ctx.insert("read_items", &read_items);
     ctx.insert("today", &sections::today_stat(&state.pool, level).await?);

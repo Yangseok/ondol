@@ -29,6 +29,7 @@ pub mod throttle;
 pub mod profile;
 pub mod promotion;
 #[cfg(feature = "reserve")]
+pub mod localize;
 pub mod reservation;
 pub mod setup;
 #[cfg(feature = "shop")]

@@ -19,7 +19,7 @@
     <select name="category">
       <option value="">{{ t(key="post.category_none", lang=lang) }}</option>
       {% for c in categories %}
-      <option value="{{ c }}" {% if post and post.category == c %}selected{% endif %}>{{ c }}</option>
+      <option value="{{ c.value }}" {% if post and post.category == c.value %}selected{% endif %}>{{ c.label }}</option>
       {% endfor %}
     </select>
   </label>

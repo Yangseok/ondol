@@ -22,7 +22,12 @@
       <td><input type="checkbox" name="ids" value="{{ g.id }}" form="group-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ g.id }}</td>
       {# 행 내 입력은 form 속성으로 마지막 칸의 수정 폼에 연결된다 (테이블 행을 가로지르는 form 중첩은 불가) #}
-      <td><input type="text" name="name" value="{{ g.name }}" required form="group-{{ g.id }}"></td>
+      {# 기본 언어는 아래 name 칸, 나머지 언어만 작게 (D-244) #}
+      <td><input type="text" name="name" value="{{ g.name }}" required form="group-{{ g.id }}">
+        {% for a in group_alts[g.id] %}
+        <label class="tr-row"><span class="tr-lang">{{ a.0 | upper }}</span><input type="text" name="t_{{ a.0 }}" value="{{ a.1 }}" form="group-{{ g.id }}" placeholder="{{ g.name }}"></label>
+        {% endfor %}
+      </td>
       <td class="num"><input type="number" name="sort_order" value="{{ g.sort_order }}" form="group-{{ g.id }}" style="width:72px"></td>
       <td class="num">{{ g.board_count }}</td>
       <td>
@@ -45,6 +50,9 @@
 <form method="post" action="/admin/groups" class="form">
   {% include "partials/csrf.html" %}
   <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="name" required></label>
+  {% for l in alt_langs %}
+  <label>{{ t(key="adm.name_in", lang=lang) | replace(from="{lang}", to=l | upper) }} <input type="text" name="t_{{ l }}"></label>
+  {% endfor %}
   <label>{{ t(key="adm.sort_order_hint", lang=lang) }} <input type="number" name="sort_order" value="0"></label>
   <button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button>
 </form>

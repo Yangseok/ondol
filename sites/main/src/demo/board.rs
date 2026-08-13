@@ -5,6 +5,7 @@
 
 use ondol_core::anyhow;
 use ondol_core::entities::{attachments, board_groups, boards, comments, menus, posts};
+use ondol_core::sqlx::PgPool;
 use ondol_core::sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter,
 };
@@ -12,9 +13,9 @@ use ondol_core::sea_orm::{
 use super::content::{self, Post};
 use super::{days_ago, photo_rel, photo_url, to_html, Authors};
 
-pub async fn seed(db: &DatabaseConnection, authors: &Authors) -> anyhow::Result<()> {
-    let boards = ensure_boards(db).await?;
-    ensure_menus(db, &boards).await?;
+pub async fn seed(db: &DatabaseConnection, pool: &PgPool, authors: &Authors) -> anyhow::Result<()> {
+    let boards = ensure_boards(db, pool).await?;
+    ensure_menus(db, pool, &boards).await?;
 
     for (slug, toml) in content::CORE_BOARD_POSTS {
         fill_board(db, authors, slug, toml).await?;
@@ -28,12 +29,12 @@ pub async fn seed(db: &DatabaseConnection, authors: &Authors) -> anyhow::Result<
 /// slug → board_id (코어 것 포함).
 type BoardIds = std::collections::HashMap<String, i64>;
 
-async fn ensure_boards(db: &DatabaseConnection) -> anyhow::Result<BoardIds> {
+async fn ensure_boards(db: &DatabaseConnection, pool: &PgPool) -> anyhow::Result<BoardIds> {
     let lang = ondol_core::config::Config::from_env().default_lang;
     let t = |k: &str| ondol_core::i18n::translate(&lang, k);
 
     // 읽을거리 그룹 — 매거진·블로그가 여기 산다. 갤러리·토론은 코어의 커뮤니티 그룹에.
-    let read_group = ensure_group(db, &t("seed.group.read"), 3).await?;
+    let read_group = ensure_group(db, pool, "seed.group.read", &t("seed.group.read"), 3).await?;
     let community_group = board_groups::Entity::find()
         .filter(board_groups::Column::Name.eq(t("seed.group.community")))
         .one(db)
@@ -70,12 +71,21 @@ async fn ensure_boards(db: &DatabaseConnection) -> anyhow::Result<BoardIds> {
         .insert(db)
         .await?
         .id;
+        // 우리가 넣은 게시판이므로 카탈로그로 3언어를 채운다 (D-244)
+        ondol_core::handlers::localize::seed_board_langs(pool, id, name_key, desc_key, cats_key)
+            .await?;
         ids.insert(slug.to_string(), id);
     }
     Ok(ids)
 }
 
-async fn ensure_group(db: &DatabaseConnection, name: &str, order: i64) -> anyhow::Result<i64> {
+async fn ensure_group(
+    db: &DatabaseConnection,
+    pool: &PgPool,
+    key: &str,
+    name: &str,
+    order: i64,
+) -> anyhow::Result<i64> {
     if let Some(g) = board_groups::Entity::find()
         .filter(board_groups::Column::Name.eq(name))
         .one(db)
@@ -83,14 +93,16 @@ async fn ensure_group(db: &DatabaseConnection, name: &str, order: i64) -> anyhow
     {
         return Ok(g.id);
     }
-    Ok(board_groups::ActiveModel {
+    let id = board_groups::ActiveModel {
         name: Set(name.to_string()),
         sort_order: Set(order),
         ..Default::default()
     }
     .insert(db)
     .await?
-    .id)
+    .id;
+    ondol_core::handlers::localize::seed_group_langs(pool, id, key).await?;
+    Ok(id)
 }
 
 /// 코어 메뉴(03-navigation.md §2)에 이 사이트가 만든 게시판을 이어 붙인다.
@@ -98,7 +110,11 @@ async fn ensure_group(db: &DatabaseConnection, name: &str, order: i64) -> anyhow
 /// - 갤러리·토론 → 코어의 "커뮤니티" 묶음 밑으로
 /// - 매거진·블로그 → 새 "읽을거리" 묶음, 그리고 코어가 최상위로 심어 둔 **서재를 그 밑으로 옮긴다**
 ///   (읽을거리가 생기기 전에는 갈 곳이 없어 최상위였다)
-async fn ensure_menus(db: &DatabaseConnection, boards: &BoardIds) -> anyhow::Result<()> {
+async fn ensure_menus(
+    db: &DatabaseConnection,
+    pool: &PgPool,
+    boards: &BoardIds,
+) -> anyhow::Result<()> {
     use ondol_core::entities::site_settings;
 
     // **제목이 아니라 플래그로 판정한다.** 제목은 설치 언어를 따르므로(D-236), ko 로 시드한 DB 를
@@ -120,17 +136,17 @@ async fn ensure_menus(db: &DatabaseConnection, boards: &BoardIds) -> anyhow::Res
             [("seed.menu.gallery", "gallery", 13), ("seed.menu.forum", "forum", 14)]
         {
             if boards.contains_key(slug) {
-                add_menu(db, &t(key), &format!("/board/{slug}"), Some(community), order).await?;
+                add_menu(db, pool, key, &t(key), &format!("/board/{slug}"), Some(community), order).await?;
             }
         }
     }
 
-    let read_id = add_menu(db, &t("seed.menu.read"), "/board/magazine", None, 20).await?;
+    let read_id = add_menu(db, pool, "seed.menu.read", &t("seed.menu.read"), "/board/magazine", None, 20).await?;
     for (key, slug, order) in
         [("seed.menu.magazine", "magazine", 21), ("seed.menu.blog", "blog", 22)]
     {
         if boards.contains_key(slug) {
-            add_menu(db, &t(key), &format!("/board/{slug}"), Some(read_id), order).await?;
+            add_menu(db, pool, key, &t(key), &format!("/board/{slug}"), Some(read_id), order).await?;
         }
     }
     // 서재를 읽을거리 밑으로 (읽을거리가 생기기 전이라 코어는 최상위로 심었다).
@@ -150,12 +166,14 @@ async fn ensure_menus(db: &DatabaseConnection, boards: &BoardIds) -> anyhow::Res
 
 async fn add_menu(
     db: &DatabaseConnection,
+    pool: &PgPool,
+    key: &str,
     title: &str,
     url: &str,
     parent: Option<i64>,
     order: i64,
 ) -> anyhow::Result<i64> {
-    Ok(menus::ActiveModel {
+    let id = menus::ActiveModel {
         title: Set(title.to_string()),
         url: Set(url.to_string()),
         parent_id: Set(parent),
@@ -164,7 +182,9 @@ async fn add_menu(
     }
     .insert(db)
     .await?
-    .id)
+    .id;
+    ondol_core::handlers::localize::seed_menu_langs(pool, id, key).await?;
+    Ok(id)
 }
 
 /// 게시판 하나를 채운다 — **글이 하나라도 있으면 건너뛴다**(멱등).

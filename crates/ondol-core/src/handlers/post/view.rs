@@ -318,6 +318,8 @@ pub async fn view(
     let plain = crate::domain::blog::excerpt(&post.content, usize::MAX);
     let show_summary = !post.summary.trim().is_empty() && post.summary.trim() != plain.trim();
     ctx.insert("show_summary", &show_summary);
+    let mut board = board;
+    super::super::localize::localize_board(&state.pool, &mut board, &super::super::ui_lang(&state, &session).await).await?;
     ctx.insert("board", &board);
     ctx.insert("comments", &comments);
     ctx.insert("attachments", &files);

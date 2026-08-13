@@ -917,3 +917,15 @@ main.container > section { margin-top: var(--section-gap); }
   .cover-text { padding: 20px; }
   .banner { height: 112px; }
 }
+
+/* ── 관리자: 언어별 입력 (D-244) ──
+   기본 언어는 원래 칸이 담당하고, 나머지 언어만 아래에 작게 붙는다. 두 곳에 같은 값을
+   두면 어느 쪽이 진짜인지 알 수 없으므로 기본 언어 칸은 만들지 않는다. */
+.tr-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.tr-lang {
+  flex: none; width: 26px; font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+  letter-spacing: .06em; color: var(--c-muted); text-align: right;
+}
+.tr-row input { margin-top: 0 !important; font-size: 13px; }
+.tr-set { border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); padding: 10px 14px 4px; margin: 10px 0; }
+.tr-set legend { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--c-accent); padding: 0 6px; }

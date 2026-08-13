@@ -179,8 +179,11 @@ pub async fn write_form(
     }
 
     let mut ctx = page_context(&state, &session, &user).await?;
+    let lang = super::super::ui_lang(&state, &session).await;
+    let mut board = board;
+    super::super::localize::localize_board(&state.pool, &mut board, &lang).await?;
     ctx.insert("board", &board);
-    ctx.insert("categories", &board_categories(&board));
+    ctx.insert("categories", &super::super::localize::categories(&state.pool, &board, &lang).await?);
     ctx.insert("mode", "write");
     ctx.insert("can_notice", &is_board_admin(&user, &board));
     if user.is_none() {
@@ -363,8 +366,11 @@ pub async fn edit_form(
         .all(&state.db)
         .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
+    let lang = super::super::ui_lang(&state, &session).await;
+    let mut board = board;
+    super::super::localize::localize_board(&state.pool, &mut board, &lang).await?;
     ctx.insert("board", &board);
-    ctx.insert("categories", &board_categories(&board));
+    ctx.insert("categories", &super::super::localize::categories(&state.pool, &board, &lang).await?);
     ctx.insert("post", &post);
     ctx.insert("attachments", &files);
     ctx.insert("mode", "edit");

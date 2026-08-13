@@ -56,6 +56,9 @@ pub struct BoardForm {
     pub write_level: Option<i64>,
     pub comment_level: Option<i64>,
     pub download_level: Option<i64>,
+    /// 기본 언어 외 이름/설명/카테고리 — `n_en` `d_en` `c_en` 처럼 받는다 (D-244)
+    #[serde(flatten)]
+    pub tr: std::collections::HashMap<String, String>,
     pub point_write: Option<i64>,
     pub point_comment: Option<i64>,
     pub point_download: Option<i64>,
@@ -69,6 +72,9 @@ pub struct GroupForm {
     pub name: String,
     #[serde(default)]
     pub sort_order: Option<i64>,
+    /// 기본 언어 외 이름 — `t_en` `t_ja` (D-244)
+    #[serde(flatten)]
+    pub tr: std::collections::HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +86,42 @@ pub struct MenuForm {
     /// 상위 메뉴 id 문자열 (빈 값=최상위, D-050)
     #[serde(default)]
     pub parent: String,
+    /// 기본 언어 외 제목 — `t_en` `t_ja` 처럼 언어 코드를 붙여 받는다 (D-244).
+    /// 비워 두면 그 언어의 번역 행을 지운다(= 번역 안 함, 원본으로 폴백).
+    #[serde(flatten)]
+    pub tr: std::collections::HashMap<String, String>,
+}
+
+/// 게시판 폼의 `n_/d_/c_<lang>` 을 언어별로 모아 저장한다 (D-244).
+async fn save_board_translations(
+    state: &AppState,
+    board_id: i64,
+    tr: &std::collections::HashMap<String, String>,
+) -> Result<()> {
+    for lang in crate::i18n::available() {
+        if lang == state.config.default_lang {
+            continue; // 기본 언어는 원본 컬럼이 담당한다
+        }
+        let get = |p: &str| tr.get(&format!("{p}_{lang}")).cloned().unwrap_or_default();
+        let text = crate::handlers::localize::BoardText {
+            name: get("n"),
+            description: get("d"),
+            categories: get("c"),
+        };
+        crate::handlers::localize::save_board_text(&state.pool, board_id, &lang, &text).await?;
+    }
+    Ok(())
+}
+
+/// `t_<lang>` 필드에서 (언어, 값) 을 뽑는다. 카탈로그에 없는 언어는 버린다 (D-244).
+fn form_translations(
+    tr: &std::collections::HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let avail = crate::i18n::available();
+    tr.iter()
+        .filter_map(|(k, v)| k.strip_prefix("t_").map(|l| (l.to_string(), v.clone())))
+        .filter(|(l, _)| avail.contains(l))
+        .collect()
 }
 
 /// GET /admin/boards — 게시판 목록(이름/주소 검색 + 페이지네이션). 등록은 /new로 분리.
@@ -222,7 +264,7 @@ pub async fn board_create(
             .await?;
         if exists.is_none() {
             boards::ActiveModel {
-                slug: Set(slug),
+                slug: Set(slug.clone()),
                 name: Set(name.to_string()),
                 description: Set(form.description.trim().to_string()),
                 group_id: Set(parse_group_id(&form.group_id)),
@@ -242,6 +284,9 @@ pub async fn board_create(
             }
             .insert(&state.db)
             .await?;
+            if let Some(id) = crate::handlers::localize::board_id_by_slug(&state.db, &slug).await? {
+                save_board_translations(&state, id, &form.tr).await?;
+            }
         }
     }
     Ok(Redirect::to("/admin/boards"))
@@ -279,8 +324,31 @@ pub async fn board_edit_form(
     .fetch_all(&state.pool)
     .await?;
     let perm_ranks: Vec<i64> = perm_groups.iter().map(|g| g.rank).collect();
+    // 기본 언어를 뺀 나머지 언어의 값 (D-244) — 없으면 빈 칸으로 나온다
+    let saved = crate::handlers::localize::all_board_texts(&state.pool, id).await?;
+    #[derive(Serialize)]
+    struct AltText {
+        lang: String,
+        name: String,
+        description: String,
+        categories: String,
+    }
+    let alt: Vec<AltText> = crate::i18n::available()
+        .into_iter()
+        .filter(|l| *l != state.config.default_lang)
+        .map(|l| {
+            let t = saved.get(&l);
+            AltText {
+                name: t.map(|t| t.name.clone()).unwrap_or_default(),
+                description: t.map(|t| t.description.clone()).unwrap_or_default(),
+                categories: t.map(|t| t.categories.clone()).unwrap_or_default(),
+                lang: l,
+            }
+        })
+        .collect();
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("board", &board);
+    ctx.insert("alt_texts", &alt);
     ctx.insert("groups", &groups);
     ctx.insert("managers", &managers.join(", "));
     ctx.insert("perm_groups", &perm_groups);
@@ -321,6 +389,7 @@ pub async fn board_edit(
         am.manager_id = Set(manager_ids.first().copied());
         am.update(&state.db).await?;
         set_board_managers(&state, id, &manager_ids).await?;
+        save_board_translations(&state, id, &form.tr).await?;
     }
     Ok(Redirect::to("/admin/boards"))
 }
@@ -366,8 +435,26 @@ pub async fn groups(State(state): State<AppState>, session: Session, RequireCap 
     )
     .fetch_all(&state.pool)
     .await?;
+    // 기본 언어를 뺀 나머지 언어의 이름 (D-244)
+    let alt_langs: Vec<String> = crate::i18n::available()
+        .into_iter()
+        .filter(|l| *l != state.config.default_lang)
+        .collect();
+    let mut alts: Vec<(i64, Vec<(String, String)>)> = Vec::new();
+    for g in &group_list {
+        let saved = crate::handlers::localize::all_group_names(&state.pool, g.id).await?;
+        alts.push((
+            g.id,
+            alt_langs
+                .iter()
+                .map(|l| (l.clone(), saved.get(l).cloned().unwrap_or_default()))
+                .collect(),
+        ));
+    }
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("groups", &group_list);
+    ctx.insert("group_alts", &alts.into_iter().collect::<std::collections::HashMap<_, _>>());
+    ctx.insert("alt_langs", &alt_langs);
     Ok(render(&state, "admin/groups.html", &ctx)?.into_response())
 }
 
@@ -387,13 +474,17 @@ pub async fn group_create(
 ) -> Result<Redirect> {
     let name = form.name.trim();
     if !name.is_empty() {
-        board_groups::ActiveModel {
+        let created = board_groups::ActiveModel {
             name: Set(name.to_string()),
             sort_order: Set(form.sort_order.unwrap_or(0)),
             ..Default::default()
         }
         .insert(&state.db)
         .await?;
+        for (lang, value) in form_translations(&form.tr) {
+            crate::handlers::localize::save_group_name(&state.pool, created.id, &lang, &value)
+                .await?;
+        }
     }
     Ok(Redirect::to("/admin/groups"))
 }
@@ -412,6 +503,9 @@ pub async fn group_edit(
             am.name = Set(name.to_string());
             am.sort_order = Set(form.sort_order.unwrap_or(0));
             am.update(&state.db).await?;
+            for (lang, value) in form_translations(&form.tr) {
+                crate::handlers::localize::save_group_name(&state.pool, id, &lang, &value).await?;
+            }
         }
     }
     Ok(Redirect::to("/admin/groups"))
@@ -448,26 +542,47 @@ pub async fn menus_page(State(state): State<AppState>, session: Session, Require
         sort_order: i64,
         parent_id: Option<i64>,
         depth: i64,
+        /// 기본 언어를 뺀 나머지 언어의 제목 (D-244). `title` 자체가 기본 언어의 값이다.
+        alt: Vec<(String, String)>,
     }
-    let row = |m: &menus::Model, depth: i64| MenuRow {
+    let row = |m: &menus::Model, depth: i64, alt: Vec<(String, String)>| MenuRow {
         id: m.id,
         title: m.title.clone(),
         url: m.url.clone(),
         sort_order: m.sort_order,
         parent_id: m.parent_id,
         depth,
+        alt,
     };
+    // 기본 언어는 원본(title)이 담당하므로 입력칸을 만들지 않는다 — 두 곳에 같은 값을
+    // 두면 어느 쪽이 진짜인지 알 수 없게 된다.
+    let alt_langs: Vec<String> = crate::i18n::available()
+        .into_iter()
+        .filter(|l| *l != state.config.default_lang)
+        .collect();
+    let mut alts: std::collections::HashMap<i64, Vec<(String, String)>> = Default::default();
+    for m in &all {
+        let saved = crate::handlers::localize::all_menu_titles(&state.pool, m.id).await?;
+        alts.insert(
+            m.id,
+            alt_langs
+                .iter()
+                .map(|l| (l.clone(), saved.get(l).cloned().unwrap_or_default()))
+                .collect(),
+        );
+    }
+    let alt_of = |id: i64| alts.get(&id).cloned().unwrap_or_default();
     let mut menu_rows: Vec<MenuRow> = Vec::new();
     for top in all.iter().filter(|m| m.parent_id.is_none()) {
-        menu_rows.push(row(top, 0));
+        menu_rows.push(row(top, 0, alt_of(top.id)));
         for child in all.iter().filter(|m| m.parent_id == Some(top.id)) {
-            menu_rows.push(row(child, 1));
+            menu_rows.push(row(child, 1, alt_of(child.id)));
         }
     }
     // 안전망: 부모가 사라진 고아 항목도 최상위로 노출(누락 방지)
     for m in &all {
         if !menu_rows.iter().any(|r| r.id == m.id) {
-            menu_rows.push(row(m, 0));
+            menu_rows.push(row(m, 0, alt_of(m.id)));
         }
     }
     // 상위 메뉴 후보 = 최상위 메뉴만 (2뎁스 유지)
@@ -479,6 +594,7 @@ pub async fn menus_page(State(state): State<AppState>, session: Session, Require
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("menu_list", &menu_rows);
     ctx.insert("top_menus", &top_menus);
+    ctx.insert("alt_langs", &alt_langs);
     Ok(render(&state, "admin/menus.html", &ctx)?.into_response())
 }
 
@@ -506,7 +622,7 @@ pub async fn menu_create(
     let url = form.url.trim();
     if !title.is_empty() && !url.is_empty() {
         let parent_id = resolve_menu_parent(&state, &form.parent, None).await?;
-        menus::ActiveModel {
+        let created = menus::ActiveModel {
             title: Set(title.to_string()),
             url: Set(url.to_string()),
             sort_order: Set(form.sort_order.unwrap_or(0)),
@@ -515,6 +631,10 @@ pub async fn menu_create(
         }
         .insert(&state.db)
         .await?;
+        for (lang, value) in form_translations(&form.tr) {
+            crate::handlers::localize::save_menu_title(&state.pool, created.id, &lang, &value)
+                .await?;
+        }
     }
     Ok(Redirect::to("/admin/menus"))
 }
@@ -547,6 +667,9 @@ pub async fn menu_edit(
             am.sort_order = Set(form.sort_order.unwrap_or(0));
             am.parent_id = Set(parent_id);
             am.update(&state.db).await?;
+            for (lang, value) in form_translations(&form.tr) {
+                crate::handlers::localize::save_menu_title(&state.pool, id, &lang, &value).await?;
+            }
         }
     }
     Ok(Redirect::to("/admin/menus"))

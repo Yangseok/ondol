@@ -15,8 +15,9 @@
 {% if categories | length > 0 %}
 <div class="cat-tabs" hx-boost="true" hx-target="#board-list" hx-select="#board-list" hx-swap="outerHTML" hx-push-url="true">
   <a href="/board/{{ board.slug }}" class="cat {% if cat == '' %}current{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
+  {# 링크는 저장값(c.value), 보이는 것은 표시값(c.label) — 둘을 바꾸면 필터가 아무것도 못 찾는다 (D-244) #}
   {% for c in categories %}
-  <a href="/board/{{ board.slug }}?cat={{ c }}" class="cat {% if cat == c %}current{% endif %}">{{ c }}</a>
+  <a href="/board/{{ board.slug }}?cat={{ c.value | urlencode }}" class="cat {% if cat == c.value %}current{% endif %}">{{ c.label }}</a>
   {% endfor %}
 </div>
 {% endif %}
