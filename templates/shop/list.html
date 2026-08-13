@@ -11,15 +11,31 @@
 <form method="get" action="/shop" class="search-bar" style="margin-bottom:8px"
       hx-get="/shop" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
+  {% if sort != "new" %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
   <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="shop.search_ph", lang=lang) }}">
   <button type="submit" class="btn btn-sm">{{ t(key="common.search", lang=lang) }}</button>
 </form>
 
+{# 필터를 오갈 때 나머지 조건을 잃지 않게, 링크마다 붙일 꼬리를 미리 만든다.
+   Tera 의 {% set %} 은 블록 스코프라 if 안에서 쓰면 밖으로 안 나온다 → set_global. #}
+{% set_global keep_cat = "" %}{% if current_category %}{% set_global keep_cat = "&category=" ~ current_category %}{% endif %}
+{% set_global keep_q = "" %}{% if q %}{% set_global q_enc = q | urlencode %}{% set_global keep_q = "&q=" ~ q_enc %}{% endif %}
+{% set_global keep_sort = "" %}{% if sort != "new" %}{% set_global keep_sort = "&sort=" ~ sort %}{% endif %}
+
 <p class="cat-tabs" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
-  <a href="/shop" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
+  <a href="/shop?_=1{{ keep_q }}{{ keep_sort }}" class="btn btn-sm {% if not current_category %}btn-primary{% endif %}">{{ t(key="board.all", lang=lang) }}</a>
   {% for c in categories %}
-  <a href="/shop?category={{ c.0 }}" class="btn btn-sm {% if current_category == c.0 %}btn-primary{% endif %}">{{ c.1 }}</a>
+  <a href="/shop?category={{ c.0 }}{{ keep_q }}{{ keep_sort }}" class="btn btn-sm {% if current_category == c.0 %}btn-primary{% endif %}">{{ c.1 }}</a>
   {% endfor %}
+</p>
+
+{# 정렬 (D-239) — 기본은 등록 시각 최신순. 홈의 "새로 들어온 것"과 같은 기준이다. #}
+<p class="cat-tabs" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
+  <span class="cat-badge">{{ t(key="shop.sort", lang=lang) }}</span>
+  <a href="/shop?sort=new{{ keep_cat }}{{ keep_q }}" class="btn btn-sm {% if sort == "new" %}btn-primary{% endif %}">{{ t(key="shop.sort.new", lang=lang) }}</a>
+  <a href="/shop?sort=popular{{ keep_cat }}{{ keep_q }}" class="btn btn-sm {% if sort == "popular" %}btn-primary{% endif %}">{{ t(key="shop.sort.popular", lang=lang) }}</a>
+  <a href="/shop?sort=price_asc{{ keep_cat }}{{ keep_q }}" class="btn btn-sm {% if sort == "price_asc" %}btn-primary{% endif %}">{{ t(key="shop.sort.price_asc", lang=lang) }}</a>
+  <a href="/shop?sort=price_desc{{ keep_cat }}{{ keep_q }}" class="btn btn-sm {% if sort == "price_desc" %}btn-primary{% endif %}">{{ t(key="shop.sort.price_desc", lang=lang) }}</a>
 </p>
 
 {% if products | length == 0 %}
@@ -34,7 +50,7 @@
     <div class="gallery-body">
       <div class="gallery-title">{{ p.name }}</div>
       <div class="gallery-meta">
-        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong>{{ p.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
+        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong>{{ p.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
         {% if p.effective_stock <= 0 %} · <span style="color:#e15759">{{ t(key="shop.soldout", lang=lang) }}</span>{% endif %}
       </div>
       {% if p.review_count > 0 %}
@@ -49,7 +65,7 @@
 {% if total_pages > 1 %}
 <p class="cat-tabs" style="margin-top:14px" hx-boost="true" hx-target="#shop-list" hx-select="#shop-list" hx-swap="outerHTML" hx-push-url="true">
   {% for pg in range(start=1, end=total_pages + 1) %}
-  <a href="/shop?page={{ pg }}{% if current_category %}&category={{ current_category }}{% endif %}{% if q %}&q={{ q | urlencode }}{% endif %}"
+  <a href="/shop?page={{ pg }}{{ keep_cat }}{{ keep_q }}{{ keep_sort }}"
      class="btn btn-sm {% if pg == page %}btn-primary{% endif %}">{{ pg }}</a>
   {% endfor %}
 </p>

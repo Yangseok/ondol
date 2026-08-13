@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { ADMIN_STATE } from '../fixtures';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -131,5 +132,35 @@ test.describe('홈 — 미리보기와 어긋나지 않는다', () => {
     );
     expect(broken, `깨진 이미지: ${broken.join(', ')}`).toHaveLength(0);
     expect(await page.locator('main img').count()).toBeGreaterThanOrEqual(3);
+  });
+});
+
+/**
+ * 링크 검사는 **로그인 상태로** 한다.
+ *
+ * 시드 메뉴에 `/reserve/mine` 을 넣었는데 실제 라우트는 `/reserve/my` 였다. 그런데 비로그인으로
+ * 두 주소를 열면 **둘 다 303 → /login** 이다 — 인증 게이트가 경로 파싱보다 먼저 돌기 때문이다.
+ * 로그인해야 `/reserve/my`=200, `/reserve/mine`=400 으로 갈린다. 상태 코드만 보고 "살아 있다"고
+ * 판단하면 이 종류는 영원히 안 잡힌다.
+ */
+test.describe('링크 — 눌러야 알 수 있는 것', () => {
+  test.use({ storageState: ADMIN_STATE });
+
+  test('헤더 메뉴와 홈의 내부 링크가 전부 살아 있다', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'networkidle' });
+    const links: string[] = await page.evaluate(() =>
+      [...document.querySelectorAll('.main-menu a, main a')]
+        .map((a) => (a as HTMLAnchorElement).getAttribute('href') ?? '')
+        .filter((h) => h.startsWith('/') && !h.startsWith('//') && !h.startsWith('/logout')),
+    );
+    const unique = [...new Set(links)];
+    expect(unique.length, '링크를 못 찾았다 — 홈이 안 그려졌을 수 있다').toBeGreaterThan(10);
+
+    const dead: string[] = [];
+    for (const href of unique) {
+      const res = await page.request.get(href);
+      if (res.status() >= 400) dead.push(`${href} → ${res.status()}`);
+    }
+    expect(dead, `죽은 링크:\n${dead.join('\n')}`).toHaveLength(0);
   });
 });

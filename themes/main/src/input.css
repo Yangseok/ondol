@@ -45,11 +45,18 @@ main.container {
 }
 .main-menu .has-sub { position: relative; display: inline-block; }
 .main-menu .caret { font-size: 9px; opacity: .45; margin-left: 2px; }
+/* 코어의 펼침 규칙은 `.menu-item.has-sub:hover` — **한 요소에 두 클래스**를 요구한다.
+   이 테마는 `.has-sub` 를 감싸개에, `.menu-item` 을 링크에 두므로 그 규칙이 영영 안 맞는다.
+   감싸개 기준으로 다시 건다. display 대신 opacity/visibility 라 사라질 때 페이드된다. */
 .main-menu .submenu {
-  top: calc(100% + 8px); min-width: 184px; padding: 6px;
+  display: block; top: calc(100% + 8px); min-width: 184px; padding: 6px;
   border-color: var(--c-border-light); border-radius: var(--radius-sm);
   box-shadow: 0 12px 34px rgba(17, 23, 41, .11);
+  opacity: 0; visibility: hidden; transform: translateY(-4px);
+  transition: opacity .16s ease, visibility .16s ease, transform .16s ease;
 }
+.main-menu .has-sub:hover .submenu,
+.main-menu .has-sub:focus-within .submenu { opacity: 1; visibility: visible; transform: none; }
 .main-menu .submenu a { padding: 8px 11px; font-size: 14px; color: #43434c; border-radius: var(--radius-xs); }
 .main-menu .submenu a:hover,
 .main-menu .submenu a.on { background: var(--c-accent-soft); color: var(--c-accent); }
@@ -72,7 +79,9 @@ main.container {
 }
 .account-nav { display: flex; align-items: center; gap: 15px; font-size: 13.5px; color: var(--c-muted); }
 .account-nav a { margin: 0; }
-.account-nav a:hover { color: var(--c-ink); }
+/* 버튼은 제외한다 — 이 규칙(0,2,1)이 코어의 .btn-primary:hover(0,2,0)를 이기는 바람에
+   니어블랙 배경 위에 니어블랙 글자가 얹혀 **회원가입 글자가 사라졌다** */
+.account-nav a:not(.btn):hover { color: var(--c-ink); }
 .lang-nav { padding-left: 13px; margin-left: 0; border-left: 1px solid var(--c-border-light); font-family: var(--font-mono); }
 
 /* ── 홈 ② 커뮤니티 본문 — 리스트(주) + 갤러리(부). 사이드바가 아니라 같은 블록 안이다 ── */
@@ -132,7 +141,7 @@ main.container {
   /* 모바일엔 hover 가 없다. 아코디언으로 만들지 않고 칩 줄로 눕혀 전부 보여 준다 —
      묶음당 자식이 2~4개뿐이라 다 펼쳐도 한 화면이고, 여는 조작이 한 단계 줄어든다. */
   .main-menu .submenu {
-    display: flex; position: static; opacity: 1; visibility: visible;
+    display: flex; position: static; opacity: 1; visibility: visible; transform: none;
     flex-wrap: wrap; gap: 6px; min-width: 0; padding: 0 0 12px 4px;
     background: transparent; border: 0; box-shadow: none;
   }

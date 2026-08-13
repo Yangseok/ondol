@@ -32,7 +32,7 @@
 | **스토어** | 전체 상품 | `/shop` | `shop` |
 | | 주문 조회 | `/shop/orders` | `shop` |
 | **예약·예매** | 공연·전시 | `/reserve` | `reserve` |
-| | 내 예매 | `/reserve/mine` | `reserve` |
+| | 내 예매 | `/reserve/my` | `reserve` |
 | **지식** | 위키 | `/wiki` | `wiki` |
 | | FAQ | `/faq` | — |
 | | 1:1 문의 | `/inquiry` | — |

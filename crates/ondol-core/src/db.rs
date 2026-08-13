@@ -310,7 +310,7 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         items.extend([
             (None, "seed.menu.reserve", "/reserve", 40),
             (Some("seed.menu.reserve"), "seed.menu.rsv_events", "/reserve", 41),
-            (Some("seed.menu.reserve"), "seed.menu.rsv_mine", "/reserve/mine", 42),
+            (Some("seed.menu.reserve"), "seed.menu.rsv_mine", "/reserve/my", 42),
         ]);
         items.push((None, "seed.menu.knowledge", "/faq", 50));
         #[cfg(feature = "wiki")]

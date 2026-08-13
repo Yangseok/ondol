@@ -142,7 +142,7 @@
     </div>
     <div class="card-grid" style="--card-min:130px;gap:18px 16px">
       {% for p in products %}
-      <a href="/shop/{{ p.id }}" class="card" data-ratio="square">
+      <a href="/shop/item/{{ p.id }}" class="card" data-ratio="square">
         <span class="card-media"><img src="{{ p.image | img_src }}" alt="" loading="lazy">{% if loop.index == 1 %}<span class="badge accent">NEW</span>{% endif %}</span>
         <span class="card-title" style="font-size:13.5px">{{ p.name }}</span>
         <span class="price">{{ p.price | num }}{{ won }}</span>
