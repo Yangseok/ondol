@@ -63,7 +63,8 @@ main.container {
 
 /* 검색 — 코어 기본은 배경만 살짝 다른 알약이라 흰 헤더에서 거의 안 보인다.
    테두리를 세우고 돋보기 아이콘을 붙여 "여기가 입력칸"임을 눈에 보이게 한다. */
-.nav-search { position: relative; }
+/* 남는 공간이 모자라면 **검색창이 먼저 줄어든다.** 기본 196px, 최소 112px 까지. */
+.nav-search { position: relative; flex: 0 1 196px; min-width: 112px; }
 .nav-search::before {
   content: ""; position: absolute; left: 13px; top: 50%; width: 14px; height: 14px; margin-top: -7px;
   background: var(--c-muted); pointer-events: none;
@@ -71,14 +72,21 @@ main.container {
   mask: var(--icon-search) center/contain no-repeat;
 }
 .nav-search input {
-  width: 196px; height: 38px; padding: 0 14px 0 34px; font-size: 13.5px;
+  width: 100%; height: 38px; padding: 0 14px 0 34px; font-size: 13.5px;
   border: 1px solid #c7c7cf; background: var(--c-surface); color: var(--c-ink);
 }
 .nav-search input:focus {
-  width: 196px; border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accent-soft);
+  width: 100%; border-color: var(--c-accent); box-shadow: 0 0 0 3px var(--c-accent-soft);
 }
-.account-nav { display: flex; align-items: center; gap: 15px; font-size: 13.5px; color: var(--c-muted); }
+/* 계정 영역은 **절대 찌그러지지 않는다.** 한글은 단어 경계 없이 아무 데서나 줄바꿈되므로,
+   폭이 모자라 flex 가 이 칸을 줄이면 "알림"이 "알"/"림" 으로 세로로 쌓인다.
+   줄어들 것은 검색창이지 계정 이름이 아니다. */
+.account-nav { display: flex; align-items: center; gap: 14px; flex: none; font-size: 13.5px; color: var(--c-muted); white-space: nowrap; }
+.account-nav > * { flex: none; white-space: nowrap; }
 .account-nav a { margin: 0; }
+/* 아이콘 항목 — 이름은 title/aria-label 로 남는다 */
+.acct-icon { display: inline-flex; align-items: center; font-size: 15px; line-height: 1; }
+.acct-icon .badge-n { margin-left: 2px; }
 /* 버튼은 제외한다 — 이 규칙(0,2,1)이 코어의 .btn-primary:hover(0,2,0)를 이기는 바람에
    니어블랙 배경 위에 니어블랙 글자가 얹혀 **회원가입 글자가 사라졌다** */
 .account-nav a:not(.btn):hover { color: var(--c-ink); }
@@ -101,9 +109,10 @@ main.container {
 .footer-inner nav { display: flex; gap: 18px; margin-left: auto; }
 
 /* ── 좁은 화면 ──
-   분기점을 940px 로 올린다. 메뉴가 6묶음이라 코어 기본(720px)까지 버티면 그 사이 구간에서
-   로고·검색과 겹친다. 이 블록은 코어의 720px 블록보다 뒤에 오므로 겹치는 구간을 덮는다. */
-@media (max-width: 940px) {
+   분기점은 1100px. 코어 기본은 720px 인데, 메뉴 6묶음(463px) + 검색 + **로그인 계정 영역**이
+   그 위에서 이미 자리를 다툰다 — 로그인하면 계정 항목이 7개로 늘어 자연 폭이 460px 을 넘는다.
+   이 블록은 코어의 720px 블록보다 뒤에 오므로 겹치는 구간을 덮는다. */
+@media (max-width: 1100px) {
   .header-inner { position: relative; flex-wrap: nowrap; height: 62px; gap: 14px; }
   .community-body { grid-template-columns: 1fr; }
   .nav-burger {

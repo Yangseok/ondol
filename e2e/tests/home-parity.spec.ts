@@ -163,4 +163,25 @@ test.describe('링크 — 눌러야 알 수 있는 것', () => {
     }
     expect(dead, `죽은 링크:\n${dead.join('\n')}`).toHaveLength(0);
   });
+
+  test('계정 영역이 어느 폭에서도 한 줄이다', async ({ page }) => {
+    // 로그인하면 계정 항목이 7개로 늘어 자연 폭이 460px 을 넘는다. 그때 flex 가 이 칸을
+    // 줄이면 **한글은 아무 데서나 줄바꿈된다** — "알림"이 "알"/"림" 으로 세로로 쌓였다.
+    // 폭이 14px, 높이가 43px 인 링크였는데 화면을 크게 쓰면 눈에 잘 안 띈다.
+    for (const width of [1600, 1280, 1160, 1101, 1100, 900, 500]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/', { waitUntil: 'networkidle' });
+      const wrapped = await page.evaluate(() =>
+        [...document.querySelectorAll('.account-nav > *')]
+          .filter((e) => e.getBoundingClientRect().height > 32)
+          .map((e) => `${(e.textContent || '').trim().slice(0, 8)}=${Math.round(e.getBoundingClientRect().height)}px`),
+      );
+      expect(wrapped, `${width}px 에서 계정 항목이 여러 줄로 접혔다`).toHaveLength(0);
+      // 헤더 자체도 62px 한 줄을 유지해야 한다 — 계정이 넘치면 여기가 먼저 부푼다
+      const header = await page
+        .locator('.header-inner')
+        .evaluate((el) => Math.round(el.getBoundingClientRect().height));
+      expect(header, `${width}px 에서 헤더가 ${header}px 로 부풀었다`).toBeLessThanOrEqual(62);
+    }
+  });
 });
