@@ -125,6 +125,33 @@ test.describe('홈 — 미리보기와 어긋나지 않는다', () => {
     }
   });
 
+  test('좁은 화면 패널 — 구분선은 묶음당 하나, 버튼은 한 줄', async ({ page }) => {
+    // 코어의 `@media (max-width: 720px)` 블록은 `.main-menu a, .account-nav a` 에
+    // `border-bottom` 과 `padding: 12px 4px` 를 준다(0,1,1). 테마가 **선언하지 않은 속성**으로
+    // 새어 들어오는 종류라, 720px 아래에서만 묶음마다 줄이 두 개씩 그어지고 회원가입 알약이
+    // 두 줄로 접혔다. 940~761 에서는 멀쩡해서 화면을 조금만 줄여 보면 안 보인다.
+    for (const width of [720, 560, 420]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/', { waitUntil: 'networkidle' });
+      await page.locator('.nav-burger').click();
+      await page.waitForTimeout(300);
+
+      const ruled = await page.evaluate(() =>
+        [...document.querySelectorAll('.main-menu .menu-item, .main-menu .has-sub')].filter(
+          (e) => getComputedStyle(e).borderBottomWidth !== '0px',
+        ).length,
+      );
+      const groups = await page.locator('.main-menu > .has-sub, .main-menu > .menu-item').count();
+      expect(ruled, `${width}px 에서 구분선이 ${ruled}개 — 묶음 ${groups}개보다 많다`).toBe(groups);
+
+      const btn = page.locator('.account-nav .btn').first();
+      if (await btn.count()) {
+        const h = await btn.evaluate((el) => Math.round(el.getBoundingClientRect().height));
+        expect(h, `${width}px 에서 회원가입 버튼이 ${h}px — 두 줄로 접혔다`).toBeLessThan(36);
+      }
+    }
+  });
+
   test('깨진 사진이 없다', async ({ page }) => {
     await page.goto('/', { waitUntil: 'networkidle' });
     const broken = await page.evaluate(() =>
@@ -182,6 +209,23 @@ test.describe('링크 — 눌러야 알 수 있는 것', () => {
         .locator('.header-inner')
         .evaluate((el) => Math.round(el.getBoundingClientRect().height));
       expect(header, `${width}px 에서 헤더가 ${header}px 로 부풀었다`).toBeLessThanOrEqual(62);
+    }
+  });
+
+  test('좁은 화면에서도 로그아웃할 수 있다', async ({ page }) => {
+    // 계정이 찌그러지는 것을 막으려고 ≤760 에서 `> a:not(.btn)` 을 숨겼던 적이 있는데,
+    // 그러면 로그인 상태에서 알림·쪽지·닉네임·관리자·**로그아웃까지 전부** 사라졌다.
+    // 지금은 바에서 빼는 대신 햄버거 패널 안으로 옮긴다 — 숨기는 것과 옮기는 것은 다르다.
+    for (const width of [720, 560, 420]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/', { waitUntil: 'networkidle' });
+      await page.locator('.nav-burger').click();
+      await page.waitForTimeout(300);
+      await expect(
+        page.locator('.account-nav a[href="/logout"]'),
+        `${width}px 에서 로그아웃 링크가 안 보인다`,
+      ).toBeVisible();
+      await expect(page.locator('.account-nav .nick')).toBeVisible();
     }
   });
 });
