@@ -113,7 +113,7 @@
   </div>
 
   <div>
-    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ member.point }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
+    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ member.point | num }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
     <form method="post" action="/admin/members/{{ member.id }}/point" class="form">
       {% include "partials/csrf.html" %}
       <label>{{ t(key="adm.point_adjust", lang=lang) }} <input type="number" name="amount" required value="0"></label>
@@ -131,7 +131,7 @@
         {% for h in point_history %}
         <tr>
           <td>{{ humanize(raw=h.reason, lang=lang) }}</td>
-          <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
+          <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount | num }}</td>
           <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>
         {% endfor %}

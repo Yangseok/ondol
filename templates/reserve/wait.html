@@ -8,7 +8,7 @@
   <div style="font-size:48px;font-weight:800;margin:10px 0" id="rsv-ahead">{% if pos %}{{ pos.ahead }}{% else %}0{% endif %}</div>
   <p class="muted">
     {{ t(key="rsv.wait_ahead", lang=lang) }} ·
-    {{ t(key="rsv.wait_total", lang=lang) }} <b id="rsv-total">{% if pos %}{{ pos.total }}{% else %}0{% endif %}</b>
+    {{ t(key="rsv.wait_total", lang=lang) }} <b id="rsv-total">{% if pos %}{{ pos.total | num }}{% else %}0{% endif %}</b>
   </p>
   <p class="muted" id="rsv-eta"></p>
   <p class="empty" style="margin-top:18px">{{ t(key="rsv.wait_note", lang=lang) }}</p>

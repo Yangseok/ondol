@@ -15,9 +15,9 @@
 {% if su or "stats" in user.caps %}
 <h2>{{ t(key="adm.visitor_stats", lang=lang) }}</h2>
 <div class="stats">
-  <div class="stat"><div class="stat-num">{{ visitors_today }}</div><div class="stat-label">{{ t(key="adm.today", lang=lang) }}</div></div>
-  <div class="stat"><div class="stat-num">{{ visitors_yesterday }}</div><div class="stat-label">{{ t(key="adm.yesterday", lang=lang) }}</div></div>
-  <div class="stat"><div class="stat-num">{{ visitors_total }}</div><div class="stat-label">{{ t(key="adm.total", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_today | num }}</div><div class="stat-label">{{ t(key="adm.today", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_yesterday | num }}</div><div class="stat-label">{{ t(key="adm.yesterday", lang=lang) }}</div></div>
+  <div class="stat"><div class="stat-num">{{ visitors_total | num }}</div><div class="stat-label">{{ t(key="adm.total", lang=lang) }}</div></div>
 </div>
 {% if visitors_week | length > 0 %}
 <table class="list-table" style="max-width:360px; margin-top:12px">

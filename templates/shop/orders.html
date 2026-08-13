@@ -15,7 +15,7 @@
     <tr>
       <td><a href="/shop/order/{{ o.id }}">{{ o.order_no }}</a></td>
       <td>{{ o.first_item }}{% if o.item_count > 1 %}{{ t(key="shop.others_prefix", lang=lang) }}{{ o.item_count - 1 }}{{ t(key="pager.total_suffix", lang=lang) }}{% endif %}</td>
-      <td class="num">{{ o.total }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ o.total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
       <td>{{ o.status_label }}</td>
       <td class="date">{{ o.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
     </tr>

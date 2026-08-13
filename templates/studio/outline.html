@@ -61,7 +61,7 @@
   <a href="/books/{{ project.id }}" target="_blank" class="btn btn-sm">📖 {{ t(key="st.read_book", lang=lang) }}</a>
   <span id="strip-now" class="desc" style="font-size:13px">{% if strip_current %}{% if strip_current.status == "reviewing" %}{{ t(key="st.now_reviewing", lang=lang) }}{% else %}{{ t(key="st.now_writing", lang=lang) }}{% endif %}「{{ strip_current.title }}」{% else %}{{ t(key="st.now_idle", lang=lang) }}{% endif %}</span>
   <a href="#" id="strip-goto" class="btn btn-sm"{% if not strip_current %} hidden{% endif %}{% if strip_current %} data-nid="{{ strip_current.id }}"{% endif %}>{{ t(key="st.goto_current", lang=lang) }}</a>
-  <span id="strip-counts" class="desc" style="margin-left:auto;font-size:13px">{{ t(key="st.strip_done_label", lang=lang) }} {{ strip_done }}/{{ strip_total }} · {{ t(key="st.remaining", lang=lang) }} {{ strip_total - strip_done }}</span>
+  <span id="strip-counts" class="desc" style="margin-left:auto;font-size:13px">{{ t(key="st.strip_done_label", lang=lang) }} {{ strip_done }}/{{ strip_total | num }} · {{ t(key="st.remaining", lang=lang) }} {{ strip_total - strip_done | num }}</span>
 </div>
 <div class="card">
   {% for v in volumes %}
@@ -163,7 +163,7 @@
         {% else %}<span class="badge sec-badge">{{ t(key="st.badge_waiting", lang=lang) }}</span>{% endif %}
         {# 검토 필요 사유(D-105) — 서버가 humanize해 내려준다. 폴링/WS가 갱신. #}
         <span class="sec-reason desc" style="font-size:12px;color:#c92a2a;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"{% if not n.review_reason %} hidden{% endif %} title="{{ n.review_reason }}">{{ n.review_reason }}</span>
-        <span class="desc" style="font-size:12px">{{ t(key="st.target_prefix", lang=lang) }}{{ n.target_chars }}{{ t(key="st.chars_unit", lang=lang) }}</span>
+        <span class="desc" style="font-size:12px">{{ t(key="st.target_prefix", lang=lang) }}{{ n.target_chars | num }}{{ t(key="st.chars_unit", lang=lang) }}</span>
         <span style="margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
           {# 본문이 있으면(재생성 대기·생성 중 포함) 언제든 보기. 비어 있으면 숨김(폴링이 토글). #}
           <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">{{ t(key="st.view_body", lang=lang) }}</a>

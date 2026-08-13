@@ -31,7 +31,7 @@
         {% if o.username %} <span class="date">@{{ o.username }}</span>{% endif %}</td>
       <td>{{ o.phone }}</td>
       <td class="num">{{ o.item_count }}</td>
-      <td class="num">{{ o.total }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ o.total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
       <td class="date">{{ o.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
       <td>
         {% if o.status != "cancelled" %}

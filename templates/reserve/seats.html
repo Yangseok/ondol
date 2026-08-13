@@ -5,13 +5,13 @@
 <p class="muted">
   {% if slot.starts_at %}{{ slot.starts_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
   {% if slot.venue %} · {{ slot.venue }}{% endif %}
-  {% if slot.price > 0 %} · {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
+  {% if slot.price > 0 %} · {{ slot.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
 </p>
 <p class="empty" id="rsv-msg" style="display:none"></p>
 {% if grades %}
 <p class="muted" style="font-size:13px">
   {% for g, p in grades %}<strong>{{ g }}</strong> {{ p }}{{ t(key="shop.currency_suffix", lang=lang) }}{% if not loop.last %} · {% endif %}{% endfor %}
-  · {{ t(key="rsv.grade_base_note", lang=lang) }} {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}
+  · {{ t(key="rsv.grade_base_note", lang=lang) }} {{ slot.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}
 </p>
 {% endif %}
 
@@ -60,7 +60,7 @@
   const grid = document.getElementById('rsv-grid');
   const seats = {{ seats | json_encode() | safe }};   // [(seat_no, "free|mine|held|booked")]
   const grades = {{ grades | json_encode() | safe }};   // 등급 → 가격 (D-118)
-  const basePrice = {{ slot.price }};
+  const basePrice = {{ slot.price | num }};
   const won = "{{ t(key="shop.currency_suffix", lang=lang) }}";
   function seatPrice(no) {
     const i = no.indexOf('-');

@@ -8,7 +8,7 @@
     <div class="bk-chshade"><div class="v">{% if part_title %}{{ part_title }}{% else %}{{ book_title }}{% endif %}</div><div class="t">{{ chapter_title }}</div></div>
   </div>
   {% endif %}
-  <div class="bk-crumb">{% if part_title %}{{ part_title }} · {% endif %}{% if chapter_title %}{{ chapter_title }} · {% endif %}{{ chapter_pos }}/{{ chapter_total }}</div>
+  <div class="bk-crumb">{% if part_title %}{{ part_title }} · {% endif %}{% if chapter_title %}{{ chapter_title }} · {% endif %}{{ chapter_pos }}/{{ chapter_total | num }}</div>
   <h1 class="bk-stitle">{{ section_title }}</h1>
 
   <div class="bk-body">{{ body_html | safe }}</div>

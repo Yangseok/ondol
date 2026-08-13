@@ -19,13 +19,13 @@
           {% if i.image %}<img class="avatar" src="/uploads/{{ i.image }}" alt="">{% endif %}{{ i.name }}
         </a>
         {% if i.option_name %}<span class="date">[{{ i.option_name }}]</span>{% endif %}
-        {% if i.qty > i.stock %}<span class="error" style="font-size:12px"> ({{ t(key="shop.stock_prefix", lang=lang) }}{{ i.stock }}{{ t(key="shop.count_suffix", lang=lang) }})</span>{% endif %}
+        {% if i.qty > i.stock %}<span class="error" style="font-size:12px"> ({{ t(key="shop.stock_prefix", lang=lang) }}{{ i.stock | num }}{{ t(key="shop.count_suffix", lang=lang) }})</span>{% endif %}
       </td>
-      <td class="num">{{ i.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
       <td class="num">
         <input type="number" name="qty" min="1" max="999" value="{{ i.qty }}" form="cart-{{ i.id }}" style="width:64px">
       </td>
-      <td class="num">{{ i.subtotal }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.subtotal | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
       <td>
         <form method="post" action="/shop/cart/{{ i.id }}/update" id="cart-{{ i.id }}" class="inline">
           {% include "partials/csrf.html" %}
@@ -42,8 +42,8 @@
 </table>
 
 {% if items | length > 0 %}
-<p>{{ t(key="shop.product_total", lang=lang) }} {{ subtotal }}{{ t(key="shop.currency_suffix", lang=lang) }} + {{ t(key="shop.ship_fee", lang=lang) }} {% if ship_fee > 0 %}{{ ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</p>
-<h2>{{ t(key="shop.total_line", lang=lang) }}: {{ total }}{{ t(key="shop.currency_suffix", lang=lang) }}</h2>
+<p>{{ t(key="shop.product_total", lang=lang) }} {{ subtotal | num }}{{ t(key="shop.currency_suffix", lang=lang) }} + {{ t(key="shop.ship_fee", lang=lang) }} {% if ship_fee > 0 %}{{ ship_fee | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</p>
+<h2>{{ t(key="shop.total_line", lang=lang) }}: {{ total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</h2>
 {% if user %}
 <a href="/shop/checkout" class="btn btn-primary">{{ t(key="shop.order_submit", lang=lang) }}</a>
 {% else %}

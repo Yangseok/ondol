@@ -35,7 +35,7 @@
   {% endfor %}
 </ul>
 
-<h2>{{ t(key="adm.chat_conversation_label", lang=lang) }} ({{ pager.total }})</h2>
+<h2>{{ t(key="adm.chat_conversation_label", lang=lang) }} ({{ pager.total | num }})</h2>
 {% if messages | length == 0 %}<p class="empty">{{ t(key="adm.no_chat_messages", lang=lang) }}</p>{% endif %}
 <ul style="list-style:none;padding:0">
   {% for m in messages %}

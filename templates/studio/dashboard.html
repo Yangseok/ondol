@@ -2,10 +2,10 @@
 {% block title %}{{ project.title }} — {{ t(key="st.dashboard", lang=lang) }}{% endblock title %}
 {% block studio %}
 <h1>{{ project.title }}</h1>
-<p class="desc">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %}{% if project.genre %} · {{ project.genre }}{% endif %} · {{ t(key="st.target_prefix", lang=lang) }}{{ project.target_chars }}{{ t(key="st.target_suffix", lang=lang) }}</p>
+<p class="desc">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %}{% if project.genre %} · {{ project.genre }}{% endif %} · {{ t(key="st.target_prefix", lang=lang) }}{{ project.target_chars | num }}{{ t(key="st.target_suffix", lang=lang) }}</p>
 
 <div class="card">
-  <h3 style="margin:0 0 8px">{{ t(key="st.progress", lang=lang) }} — {{ counts.done }} / {{ counts.total }}{{ t(key="st.sections_suffix", lang=lang) }} ({{ pct }}%)</h3>
+  <h3 style="margin:0 0 8px">{{ t(key="st.progress", lang=lang) }} — {{ counts.done }} / {{ counts.total | num }}{{ t(key="st.sections_suffix", lang=lang) }} ({{ pct }}%)</h3>
   <div class="studio-pgr"><i style="width:{{ pct }}%"></i></div>
   <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">
     <span class="badge">{{ t(key="st.done", lang=lang) }} {{ counts.done }}</span>

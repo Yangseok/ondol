@@ -13,7 +13,7 @@
 </p>
 {% elif order.status == "pending" %}
 <p class="success">{{ t(key="shop.order_received", lang=lang) }}
-  {% if bank_account %}{{ t(key="shop.pay_to_prefix", lang=lang) }}<strong>{{ order.total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>{{ t(key="shop.pay_to_suffix", lang=lang) }}<br>
+  {% if bank_account %}{{ t(key="shop.pay_to_prefix", lang=lang) }}<strong>{{ order.total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>{{ t(key="shop.pay_to_suffix", lang=lang) }}<br>
   {{ t(key="shop.bank_label", lang=lang) }}: <strong>{{ bank_account }}</strong> / {{ t(key="shop.depositor", lang=lang) }}: <strong>{{ order.depositor_name }}</strong>{% else %}{{ t(key="shop.no_bank", lang=lang) }}{% endif %}
 </p>
 {% endif %}
@@ -27,9 +27,9 @@
         <tr><th>{{ t(key="shop.order_no", lang=lang) }}</th><td>{{ order.order_no }}</td></tr>
         <tr><th>{{ t(key="shop.order_date", lang=lang) }}</th><td>{{ order.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td></tr>
         <tr><th>{{ t(key="shop.status", lang=lang) }}</th><td><strong>{{ order_status_label }}</strong></td></tr>
-        <tr><th>{{ t(key="shop.product_total", lang=lang) }}</th><td>{{ order.total - order.ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}</td></tr>
-        <tr><th>{{ t(key="shop.ship_fee", lang=lang) }}</th><td>{% if order.ship_fee > 0 %}{{ order.ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</td></tr>
-        <tr><th>{{ t(key="shop.total_amount", lang=lang) }}</th><td><strong>{{ order.total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong></td></tr>
+        <tr><th>{{ t(key="shop.product_total", lang=lang) }}</th><td>{{ order.total - order.ship_fee | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td></tr>
+        <tr><th>{{ t(key="shop.ship_fee", lang=lang) }}</th><td>{% if order.ship_fee > 0 %}{{ order.ship_fee | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</td></tr>
+        <tr><th>{{ t(key="shop.total_amount", lang=lang) }}</th><td><strong>{{ order.total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong></td></tr>
         <tr><th>{{ t(key="shop.depositor", lang=lang) }}</th><td>{{ order.depositor_name }}</td></tr>
         {% if order.tracking_no %}
         <tr><th>{{ t(key="shop.tracking", lang=lang) }}</th><td>{{ order.courier }} {{ order.tracking_no }}</td></tr>
@@ -68,9 +68,9 @@
         {% if i.product_id %}<a href="/shop/item/{{ i.product_id }}">{{ i.product_name }}</a>{% else %}{{ i.product_name }} <span class="date">{{ t(key="shop.discontinued", lang=lang) }}</span>{% endif %}
         {% if i.option_name %}<span class="date">[{{ i.option_name }}]</span>{% endif %}
       </td>
-      <td class="num">{{ i.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
-      <td class="num">{{ i.qty }}</td>
-      <td class="num">{{ i.price * i.qty }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.qty | num }}</td>
+      <td class="num">{{ i.price * i.qty | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
     </tr>
     {% endfor %}
   </tbody>

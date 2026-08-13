@@ -11,14 +11,14 @@
     {% for i in items %}
     <tr>
       <td>{{ i.name }}{% if i.option_name %} <span class="date">[{{ i.option_name }}]</span>{% endif %}</td>
-      <td class="num">{{ i.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
-      <td class="num">{{ i.qty }}</td>
-      <td class="num">{{ i.subtotal }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
+      <td class="num">{{ i.qty | num }}</td>
+      <td class="num">{{ i.subtotal | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td>
     </tr>
     {% endfor %}
-    <tr><td colspan="3" class="num">{{ t(key="shop.product_total", lang=lang) }}</td><td class="num">{{ subtotal }}{{ t(key="shop.currency_suffix", lang=lang) }}</td></tr>
-    <tr><td colspan="3" class="num">{{ t(key="shop.ship_fee", lang=lang) }}</td><td class="num">{% if ship_fee > 0 %}{{ ship_fee }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</td></tr>
-    <tr><td colspan="3" class="num"><strong>{{ t(key="shop.total_line", lang=lang) }}</strong></td><td class="num"><strong>{{ total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong></td></tr>
+    <tr><td colspan="3" class="num">{{ t(key="shop.product_total", lang=lang) }}</td><td class="num">{{ subtotal | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</td></tr>
+    <tr><td colspan="3" class="num">{{ t(key="shop.ship_fee", lang=lang) }}</td><td class="num">{% if ship_fee > 0 %}{{ ship_fee | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% else %}{{ t(key="shop.free", lang=lang) }}{% endif %}</td></tr>
+    <tr><td colspan="3" class="num"><strong>{{ t(key="shop.total_line", lang=lang) }}</strong></td><td class="num"><strong>{{ total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong></td></tr>
   </tbody>
 </table>
 
@@ -60,6 +60,6 @@
     {% endif %}
   </div>
 
-  <button type="submit" class="btn btn-primary">{{ t(key="shop.order_submit", lang=lang) }} ({{ total }}{{ t(key="shop.currency_suffix", lang=lang) }})</button>
+  <button type="submit" class="btn btn-primary">{{ t(key="shop.order_submit", lang=lang) }} ({{ total | num }}{{ t(key="shop.currency_suffix", lang=lang) }})</button>
 </form>
 {% endblock content %}

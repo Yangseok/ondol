@@ -38,7 +38,7 @@
         <td class="date">{{ m.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
         <td>{{ t(key="adm.channel." ~ m.signup_channel, lang=lang) }}{% if m.signup_provider != "local" %} · {{ m.signup_provider }}{% endif %}</td>
         <td class="num">{{ m.post_count }}</td>
-        <td class="num">{{ m.point }}</td>
+        <td class="num">{{ m.point | num }}</td>
         <td>{% if m.is_admin %}{{ t(key="adm.badge_admin", lang=lang) }}{% else %}{{ m.level | level_label }}{% endif %}</td>
         <td>{% if m.is_admin %}<span class="badge">{{ t(key="adm.badge_admin", lang=lang) }}</span>{% elif m.is_blocked %}<span class="badge" style="background:var(--c-danger)">{{ t(key="adm.badge_blocked", lang=lang) }}</span>{% elif m.withdrawing %}<span class="badge" style="background:var(--c-muted)">{{ t(key="adm.badge_withdrawing", lang=lang) }}</span>{% elif m.is_dormant %}<span class="badge" style="background:var(--c-muted)">{{ t(key="adm.badge_dormant", lang=lang) }}</span>{% else %}{{ t(key="adm.badge_normal", lang=lang) }}{% endif %}</td>
         <td class="actions">

@@ -22,7 +22,7 @@
     <h1 class="mt-2 text-3xl sm:text-4xl font-extrabold tracking-tight text-white" style="text-wrap:balance">{{ hero.name }}</h1>
     {% if hero.summary %}<p class="mt-3 text-[15px] leading-relaxed text-white/85">{{ hero.summary }}</p>{% endif %}
     <span class="inline-block mt-5 rounded-full bg-white px-5 py-2.5 text-sm font-extrabold text-ink">
-      {{ hero.price }}{{ t(key="shop.currency_suffix", lang=lang) }} →
+      {{ hero.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }} →
     </span>
   </div>
 </a>
@@ -68,7 +68,7 @@
     <div class="mt-3">
       <div class="font-bold tracking-tight text-ink group-hover:underline">{{ p.name }}</div>
       <div class="mt-0.5 text-[13px] text-muted">
-        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong class="text-ink">{{ p.price }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
+        {% if p.category_name %}{{ p.category_name }} · {% endif %}<strong class="text-ink">{{ p.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong>
         {% if p.effective_stock <= 0 %} · <span class="text-danger font-bold">{{ t(key="shop.soldout", lang=lang) }}</span>{% endif %}
       </div>
       {% if p.review_count > 0 %}

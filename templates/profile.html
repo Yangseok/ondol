@@ -102,7 +102,7 @@
     {% endif %}
     {% endif %}
 
-    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ me.point }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
+    <h2>{{ t(key="profile.points_prefix", lang=lang) }}{{ me.point | num }}{{ t(key="profile.points_suffix", lang=lang) }}</h2>
     <table class="list-table">
       <thead><tr><th>{{ t(key="profile.history", lang=lang) }}</th><th class="num">{{ t(key="profile.points_th", lang=lang) }}</th><th>{{ t(key="profile.datetime", lang=lang) }}</th></tr></thead>
       <tbody>
@@ -112,7 +112,7 @@
         {% for h in point_history %}
         <tr>
           <td>{{ humanize(raw=h.reason, lang=lang) }}</td>
-          <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount }}</td>
+          <td class="num {% if h.amount < 0 %}minus{% endif %}">{% if h.amount > 0 %}+{% endif %}{{ h.amount | num }}</td>
           <td class="date">{{ h.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
         </tr>
         {% endfor %}

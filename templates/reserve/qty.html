@@ -5,14 +5,14 @@
 <p class="muted">
   {% if slot.starts_at %}{{ slot.starts_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
   {% if slot.venue %} · {{ slot.venue }}{% endif %}
-  {% if slot.price > 0 %} · {{ slot.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
+  {% if slot.price > 0 %} · {{ slot.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% endif %}
 </p>
 {% if slot.description %}<p>{{ slot.description }}</p>{% endif %}
 {% if err_msg %}<p class="error">{{ err_msg }}</p>{% endif %}
 
 <div style="max-width:480px">
   <h3>{{ t(key="rsv.remaining_label", lang=lang) }}</h3>
-  <div style="font-size:26px;font-weight:800">{{ remaining }} <span class="muted" style="font-size:14px;font-weight:400">/ {{ total }}</span></div>
+  <div style="font-size:26px;font-weight:800">{{ remaining }} <span class="muted" style="font-size:14px;font-weight:400">/ {{ total | num }}</span></div>
 
   <form method="post" action="/reserve/{{ slot.id }}/book" style="margin-top:16px">
     {% include "partials/csrf.html" %}

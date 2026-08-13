@@ -10,7 +10,7 @@
   {% elif node.status == "stale" %}<span class="badge">{{ t(key="st.badge_stale", lang=lang) }}</span>
   {% elif node.status == "pending" %}<span class="badge">{{ t(key="st.badge_pending_regen", lang=lang) }}</span>
   {% elif node.status == "generating" %}<span class="badge">{{ t(key="st.badge_generating2", lang=lang) }}</span>{% endif %}
-  <span class="np-meta">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars }}{{ t(key="st.chars_unit", lang=lang) }}</span>
+  <span class="np-meta">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars | num }}{{ t(key="st.chars_unit", lang=lang) }}</span>
   <button type="button" class="np-close" onclick="closeNodeModal()" title="{{ t(key="st.close_esc", lang=lang) }}">✕</button>
 </div>
 <div class="np-body">

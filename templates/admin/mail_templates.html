@@ -9,7 +9,7 @@
   {{ t(key="adm.mail_templates_desc", lang=lang) }}
   <code>{{ "{{nickname}}" }}</code> · <code>{{ "{{username}}" }}</code> ·
   <code>{{ "{{link}}" }}</code> · <code>{{ "{{site_name}}" }}</code>.
-  <br>{{ t(key="adm.mail_templates_order_note", lang=lang) | replace(from="{vars}", to='<code>{{order_no}}</code> · <code>{{total}}</code>') | safe }}
+  <br>{{ t(key="adm.mail_templates_order_note", lang=lang) | replace(from="{vars}", to='<code>{{order_no}}</code> · <code>{{ total | num }}</code>') | safe }}
   <a href="/admin/mail" class="btn btn-sm">← {{ t(key="adm.back_to_mail", lang=lang) }}</a>
 </p>
 

@@ -16,7 +16,7 @@
       <span class="bk-cover-t">{{ b.title }}{% if b.genre %}<small>{{ b.genre }}</small>{% endif %}</span>
     </div>
     <div class="bk-title">{{ b.title }}</div>
-    <div class="bk-meta">{{ t(key="bk.readable_short", lang=lang) }} {{ b.readable }}/{{ b.total }}</div>
+    <div class="bk-meta">{{ t(key="bk.readable_short", lang=lang) }} {{ b.readable }}/{{ b.total | num }}</div>
     {% if b.logline %}<div class="bk-meta">{{ b.logline | truncate(length=40) }}</div>{% endif %}
     <div class="bk-meta bk-resume" data-book="{{ b.id }}" hidden>▶ <span></span></div>
   </a>

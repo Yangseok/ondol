@@ -6,6 +6,6 @@
   {% for n in pager.pages %}{% if n == pager.page %}<span class="btn btn-sm page-num active">{{ n }}</span>{% else %}<a class="btn btn-sm page-num" href="{{ base_url }}{{ n }}">{{ n }}</a>{% endif %}{% endfor %}
   {% if pager.has_next %}<a class="btn btn-sm" href="{{ base_url }}{{ pager.next }}">{{ t(key="pager.next", lang=lang) }}</a>
   <a class="btn btn-sm" href="{{ base_url }}{{ pager.total_pages }}">{{ t(key="pager.last", lang=lang) }}</a>{% endif %}
-  <span class="pager-info">{{ pager.page }} / {{ pager.total_pages }}{{ t(key="pager.pages_suffix", lang=lang) }} · {{ t(key="pager.total_prefix", lang=lang) }}{{ pager.total }}{{ t(key="pager.total_suffix", lang=lang) }}</span>
+  <span class="pager-info">{{ pager.page }} / {{ pager.total_pages }}{{ t(key="pager.pages_suffix", lang=lang) }} · {{ t(key="pager.total_prefix", lang=lang) }}{{ pager.total | num }}{{ t(key="pager.total_suffix", lang=lang) }}</span>
 </nav>
 {% endif %}

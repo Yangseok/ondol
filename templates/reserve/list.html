@@ -32,7 +32,7 @@
         {% if s.state == "open" %}
           <span class="badge">{{ t(key="rsv.badge_open", lang=lang) }}</span>
           {% if s.queue_enabled %}<span class="badge">{{ t(key="rsv.badge_queue", lang=lang) }}</span>{% endif %}
-          · {{ t(key="rsv.remaining_label", lang=lang) }} {{ s.remaining }}/{{ s.total }}
+          · {{ t(key="rsv.remaining_label", lang=lang) }} {{ s.remaining }}/{{ s.total | num }}
         {% elif s.state == "upcoming" %}
           <span class="badge">{{ t(key="rsv.badge_upcoming", lang=lang) }}</span>
           · {{ s.open_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}

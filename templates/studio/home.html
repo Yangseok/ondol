@@ -9,7 +9,7 @@
     <a href="/studio/{{ p.id }}" style="text-decoration:none;color:inherit;display:block">
       <span class="badge">{% if p.status == "planning" %}{{ t(key="st.status_planning", lang=lang) }}{% elif p.status == "outlined" %}{{ t(key="st.status_outlined", lang=lang) }}{% elif p.status == "writing" %}{{ t(key="st.status_writing", lang=lang) }}{% elif p.status == "drafted" %}{{ t(key="st.status_drafted", lang=lang) }}{% else %}{{ t(key="st.status_published", lang=lang) }}{% endif %}</span>
       <h3>{% if p.kind == "fiction" %}📕{% else %}📘{% endif %} {{ p.title }}</h3>
-      <p class="desc" style="margin:0">{% if p.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %} · {{ p.done_sections }}/{{ p.total_sections }}{{ t(key="st.sections_suffix", lang=lang) }} · {{ t(key="st.target_prefix", lang=lang) }}{{ p.target_chars }}{{ t(key="st.target_suffix", lang=lang) }}</p>
+      <p class="desc" style="margin:0">{% if p.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %} · {{ p.done_sections }}/{{ p.total_sections | num }}{{ t(key="st.sections_suffix", lang=lang) }} · {{ t(key="st.target_prefix", lang=lang) }}{{ p.target_chars | num }}{{ t(key="st.target_suffix", lang=lang) }}</p>
       {% if p.total_sections > 0 %}<div class="studio-pgr"><i style="width:{{ p.done_sections * 100 / p.total_sections }}%"></i></div>{% endif %}
     </a>
     <div style="margin-top:8px;text-align:right">

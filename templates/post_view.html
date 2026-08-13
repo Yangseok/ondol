@@ -37,7 +37,7 @@
   <div class="attachments">
     <strong>{{ t(key="post.attachments", lang=lang) }}</strong>
     {% if not can_download %}<span class="date">({{ t(key="post.dl_level_prefix", lang=lang) }}{{ board.download_level }}{{ t(key="post.dl_level_suffix", lang=lang) }})</span>{% endif %}
-    {% if board.point_download > 0 %}<span class="date">({{ t(key="post.dl_point_prefix", lang=lang) }}{{ board.point_download }}{{ t(key="post.dl_point_suffix", lang=lang) }})</span>{% endif %}
+    {% if board.point_download > 0 %}<span class="date">({{ t(key="post.dl_point_prefix", lang=lang) }}{{ board.point_download | num }}{{ t(key="post.dl_point_suffix", lang=lang) }})</span>{% endif %}
     <ul>
       {% for a in attachments %}
       {% if a.deleted_at %}

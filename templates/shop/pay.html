@@ -6,11 +6,11 @@
    비밀키는 절대 이 페이지에 오지 않는다(공개 파라미터만, payments.rs init 참고). #}
 <div class="pay-box">
   <h1>{{ t(key="pay.title", lang=lang) }}</h1>
-  <p class="desc">{{ order_no }} · <strong>{{ total }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong> · {{ gateway_label }}</p>
+  <p class="desc">{{ order_no }} · <strong>{{ total | num }}{{ t(key="shop.currency_suffix", lang=lang) }}</strong> · {{ gateway_label }}</p>
   {% if err_msg %}<p class="error">{{ err_msg }}</p>{% endif %}
 
   <button id="pay-btn" class="btn btn-primary" type="button">
-    {{ t(key="pay.pay_btn", lang=lang) }} ({{ total }}{{ t(key="shop.currency_suffix", lang=lang) }})
+    {{ t(key="pay.pay_btn", lang=lang) }} ({{ total | num }}{{ t(key="shop.currency_suffix", lang=lang) }})
   </button>
   <p class="desc" style="margin-top:10px">
     <a href="/shop/order/{{ order_id }}">{{ t(key="pay.back_order", lang=lang) }}</a>
@@ -28,7 +28,7 @@
   launch = function () {
     payment.requestPayment({
       method: "CARD",
-      amount: { currency: "KRW", value: {{ pg.amount }} },
+      amount: { currency: "KRW", value: {{ pg.amount | num }} },
       orderId: "{{ pg.order_no }}",
       orderName: "{{ pg.order_no }}",
       successUrl: "{{ pg.success_url | safe }}",
@@ -44,7 +44,7 @@
       channelKey: "{{ pg.channel_key }}",
       paymentId: "{{ pg.order_no }}",
       orderName: "{{ pg.order_no }}",
-      totalAmount: {{ pg.amount }},
+      totalAmount: {{ pg.amount | num }},
       currency: "KRW",
       payMethod: "CARD",
       redirectUrl: "{{ pg.redirect_url | safe }}"
@@ -56,7 +56,7 @@
   {% elif gateway == "mock" %}
   // 테스트 전용(mock, PAY_MOCK=1) — 결제창 없이 리턴 라우트로 직행
   launch = function () {
-    location.href = "/shop/pay/mock/return?order_no={{ pg.order_no }}&tx=e2e&amount={{ pg.amount }}";
+    location.href = "/shop/pay/mock/return?order_no={{ pg.order_no }}&tx=e2e&amount={{ pg.amount | num }}";
   };
   {% endif %}
   document.getElementById("pay-btn").addEventListener("click", launch);

@@ -2,6 +2,8 @@
 {% block title %}{{ product.name }}{% endblock title %}
 {% block meta_description %}{{ product.summary }}{% endblock meta_description %}
 {% block head %}
+{# 기계가 읽는 값이다 — 천 단위 구분을 넣으면 크롤러가 가격을 못 읽는다.
+   `| num` 은 사람이 보는 자리에만 쓴다 (D-243). #}
 <meta property="product:price:amount" content="{{ product.price }}">
 <meta property="product:price:currency" content="KRW">
 {% endblock head %}
@@ -23,9 +25,9 @@
     {% if product.category_name %}<p class="desc">{{ product.category_name }}</p>{% endif %}
     {% if rating_avg %}<p>★ {{ rating_avg | round(precision=1) }} <span class="date">({{ reviews | length }}{{ t(key="shop.reviews_suffix", lang=lang) }})</span></p>{% endif %}
     {% if product.summary %}<p>{{ product.summary }}</p>{% endif %}
-    <h2>{{ product.price }}{{ t(key="shop.currency_suffix", lang=lang) }}{% if options | length > 0 %}<span class="date" style="font-size:13px"> {{ t(key="shop.option_extra", lang=lang) }}</span>{% endif %}</h2>
+    <h2>{{ product.price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}{% if options | length > 0 %}<span class="date" style="font-size:13px"> {{ t(key="shop.option_extra", lang=lang) }}</span>{% endif %}</h2>
     {% if options | length == 0 %}
-    <p class="desc">{{ t(key="shop.stock_label", lang=lang) }}{% if product.stock > 0 %}{{ product.stock }}{{ t(key="shop.count_suffix", lang=lang) }}{% else %}<strong>{{ t(key="shop.soldout", lang=lang) }}</strong>{% endif %}</p>
+    <p class="desc">{{ t(key="shop.stock_label", lang=lang) }}{% if product.stock > 0 %}{{ product.stock | num }}{{ t(key="shop.count_suffix", lang=lang) }}{% else %}<strong>{{ t(key="shop.soldout", lang=lang) }}</strong>{% endif %}</p>
     {% endif %}
 
     {% if in_stock %}
@@ -38,7 +40,7 @@
           <option value="">{{ t(key="shop.choose", lang=lang) }}</option>
           {% for o in options %}
           <option value="{{ o.id }}" {% if o.stock <= 0 %}disabled{% endif %}>
-            {{ o.name }}{% if o.extra_price > 0 %} (+{{ o.extra_price }}{{ t(key="shop.currency_suffix", lang=lang) }}){% elif o.extra_price < 0 %} ({{ o.extra_price }}{{ t(key="shop.currency_suffix", lang=lang) }}){% endif %}{% if o.stock <= 0 %} — {{ t(key="shop.soldout", lang=lang) }}{% else %} — {{ t(key="shop.stock_prefix", lang=lang) }}{{ o.stock }}{% endif %}
+            {{ o.name }}{% if o.extra_price > 0 %} (+{{ o.extra_price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}){% elif o.extra_price < 0 %} ({{ o.extra_price | num }}{{ t(key="shop.currency_suffix", lang=lang) }}){% endif %}{% if o.stock <= 0 %} — {{ t(key="shop.soldout", lang=lang) }}{% else %} — {{ t(key="shop.stock_prefix", lang=lang) }}{{ o.stock | num }}{% endif %}
           </option>
           {% endfor %}
         </select>

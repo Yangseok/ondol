@@ -237,10 +237,10 @@
     <div class="poll-bar-bg">
       <div class="poll-bar" style="width: {% if poll_total > 0 %}{{ i.votes * 100 / poll_total | round }}{% else %}0{% endif %}%"></div>
     </div>
-    <span class="date">{{ i.votes }}{{ t(key="poll.votes_suffix", lang=lang) }}</span>
+    <span class="date">{{ i.votes | num }}{{ t(key="poll.votes_suffix", lang=lang) }}</span>
   </div>
   {% endfor %}
-  <p class="desc">{{ t(key="poll.total_prefix", lang=lang) }}{{ poll_total }}{{ t(key="poll.votes_suffix", lang=lang) }}{% if not user %} — {{ t(key="poll.login_to_vote", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}{% endif %}</p>
+  <p class="desc">{{ t(key="poll.total_prefix", lang=lang) }}{{ poll_total | num }}{{ t(key="poll.votes_suffix", lang=lang) }}{% if not user %} — {{ t(key="poll.login_to_vote", lang=lang) | replace(from="{login}", to='<a href="/login">' ~ t(key="nav.login", lang=lang) ~ '</a>') | safe }}{% endif %}</p>
   {% else %}
   <form method="post" action="/poll/{{ poll.id }}/vote" class="form"
         hx-post="/poll/{{ poll.id }}/vote" hx-target="#poll-box" hx-select="#poll-box" hx-swap="outerHTML">

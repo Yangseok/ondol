@@ -17,7 +17,7 @@
     <h1 style="margin:0">{{ book_title }}</h1>
     {% if book_logline %}<p class="desc" style="margin:4px 0 0">{{ book_logline }}</p>{% endif %}
     <p class="desc" style="margin:10px 0 0">{{ t(key="bk.readable_short", lang=lang) }}
-      <b>{{ readable_count }} / {{ total_count }}</b> · {{ total_chars }}{{ t(key="st.chars_unit", lang=lang) }}</p>
+      <b>{{ readable_count }} / {{ total_count | num }}</b> · {{ total_chars | num }}{{ t(key="st.chars_unit", lang=lang) }}</p>
     <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
       <a id="bk-continue" class="btn btn-primary" href="#" hidden>▶ {{ t(key="bk.continue", lang=lang) }} — <span></span></a>
       {% if first_readable %}
