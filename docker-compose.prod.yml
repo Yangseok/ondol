@@ -16,6 +16,11 @@ services:
       # 예약 경합중재(D-104) + 채팅 실시간 fan-out에 사용. 켜려면 REDIS_ENABLED=1 + `--profile redis` (아래).
       REDIS_URL: ${REDIS_ENABLED:+redis://redis:6379}
       BIND_ADDR: 0.0.0.0:3000
+      # 아래 volumes의 마운트 지점과 반드시 같아야 하므로 compose가 정한다(.env의 UPLOAD_DIR 무시).
+      # 저장 위치는 UPLOADS_DIR로 옮긴다 — D-245
+      UPLOAD_DIR: /app/uploads
+      # .env에 LOG_DIR이 있으면 파일 로깅 켜짐, 없으면 콘솔만 (REDIS_URL과 같은 토글 방식)
+      LOG_DIR: ${LOG_DIR:+/app/logs}
       # 앱 앞단 nginx가 컨테이너 밖(호스트)이라, 도커 네트워크 게이트웨이를 신뢰 프록시로.
       # 실제 게이트웨이 대역은 `docker network inspect`로 확인해 .env의 TRUSTED_PROXIES에 지정 권장.
     depends_on:
@@ -44,8 +49,8 @@ services:
       # (공용망 직접 노출 금지 — LAN IP 또는 방화벽으로 nginx 호스트만 3000 접근 허용)
       - "${APP_BIND:-127.0.0.1}:3000:3000"
     volumes:
-      # 업로드·로그 영속. .env의 UPLOADS_DIR/LOGS_DIR로 위치 지정(예: 별도 데이터 디스크 /data/ondol/...).
-      # 미설정 시 compose 폴더 기준 ./uploads, ./logs.
+      # 업로드·로그 영속(호스트 경로). 미설정 시 compose 폴더 기준 ./uploads, ./logs.
+      # 컨테이너가 uid 10001로 돌므로 호스트에서 chown -R 10001:10001 해 둘 것.
       - ${UPLOADS_DIR:-./uploads}:/app/uploads
       - ${LOGS_DIR:-./logs}:/app/logs
 
@@ -60,6 +65,8 @@ services:
     volumes:
       # DB 데이터. .env의 PGDATA에 경로(예: /data/ondol/pgdata)를 주면 그 디스크에 저장,
       # 미설정 시 named volume(ondol-pgdata, /var/lib/docker 아래 = 보통 루트 디스크).
+      # ※ 이 서비스에 env_file을 붙이지 말 것 — PGDATA는 postgres 이미지가 컨테이너 안
+      #   데이터 경로로 읽는 변수라, 호스트 경로가 들어가면 DB가 엉뚱한 곳에 초기화된다.
       - ${PGDATA:-ondol-pgdata}:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ondol"]

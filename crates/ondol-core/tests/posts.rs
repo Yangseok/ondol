@@ -78,9 +78,11 @@ async fn board_uses_installed_skin_package(){
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register().await;
     let slug = app.create_board().await;
-    // 기본 스킨일 땐 코어 board.html → magazine 마커 없음
+    // 어느 템플릿이 쓰였는지는 구조로 판정한다 — 코어는 표(list-table), 스킨은 카드 격자(card-grid).
+    // 예전엔 화면에 찍히던 "magazine skin" 개발용 문구를 근거로 삼아, 그걸 지우자 깨졌다 (D-245).
     let core_html = app.cget_text(&u.client, &format!("/board/{slug}")).await;
-    assert!(!core_html.contains("magazine skin"), "기본 스킨은 코어 템플릿 사용");
+    assert!(core_html.contains("list-table"), "기본 스킨은 코어 템플릿 사용");
+    assert!(!core_html.contains("card-grid"), "코어 템플릿에는 스킨의 카드 격자가 없다");
 
     // 설치된 스킨 패키지 id로 전환(검증 우회 — 관리자 선택 UI는 후속 단계)
     ondol_core::sqlx::query("UPDATE boards SET skin = 'magazine' WHERE slug = $1")
@@ -89,7 +91,8 @@ async fn board_uses_installed_skin_package(){
         .await
         .unwrap();
     let skinned = app.cget_text(&u.client, &format!("/board/{slug}")).await;
-    assert!(skinned.contains("magazine skin"), "설치된 스킨 패키지 템플릿이 사용돼야 함");
+    assert!(skinned.contains("card-grid"), "설치된 스킨 패키지 템플릿이 사용돼야 함");
+    assert!(!skinned.contains("list-table"), "스킨이 코어 목록을 대체해야 함");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

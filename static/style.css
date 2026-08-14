@@ -55,6 +55,7 @@
   --ratio-square: 1 / 1;    /* 상품·갤러리 */
   /* 편집 리듬 (D-234) — 테마가 재정의한다 */
   --section-gap: 56px;
+  --page-top: var(--section-gap);   /* 헤더와 본문 사이 여백 (D-245) */
   --card-min: 230px;        /* .card-grid 한 칸의 최소폭 */
   /* 액센트 (D-234) — 기본은 주조색과 같다. 테마가 자기 색을 주면 승격 컴포넌트가 전부 따라간다 */
   --c-accent: var(--c-primary);
@@ -167,7 +168,8 @@ a:hover { color: var(--c-muted); text-decoration: none; }
 /* main 은 .container 와 같은 요소(<main class="container">)라 class가 element를 이긴다.
    위아래 여백/패딩만 main 한정으로 .container(0 auto / 0 18px)보다 우선 적용 — 헤더/네비/푸터는 .container 그대로 */
 main.container {
-  background: var(--c-surface); margin: 0 auto 5px; padding: 14px clamp(16px, 4vw, 48px);
+  background: var(--c-surface); margin: 0 auto 5px;
+  padding: var(--page-top) clamp(16px, 4vw, 48px) 14px;
   border: 1px solid var(--c-border-light); border-radius: 0;
   box-shadow: var(--shadow-sm); min-height: 60vh;
 }
@@ -704,6 +706,9 @@ ul.promo-progress li.met { border-color: var(--c-primary); background: color-mix
    `.duo` 안의 두 섹션은 나란히 서므로 위 여백을 지운다 — 안 그러면 좌우 높이가 어긋난다. */
 main.container > section { margin-top: var(--section-gap); }
 .duo > section { margin-top: 0; }
+/* 헤더와의 간격은 --page-top 이 혼자 책임진다 — 첫 요소의 margin 에 맡기면 그게 h1 이냐 div 냐에
+   따라 페이지마다 달라진다(실제로 0·6·28·34·60px 로 흩어져 있었다, D-245). */
+main.container > :first-child { margin-top: 0; }
 
 /* ── 섹션 머리말 — .fbanner .blog-masthead .mag-masthead .jobs-head .re-head .bk-h 를 대체 ── */
 .section-head {

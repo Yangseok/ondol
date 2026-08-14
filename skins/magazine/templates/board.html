@@ -1,32 +1,40 @@
-{# 예시 스킨 패키지 (D-066) — board.skin = "magazine" 인 게시판에서 코어 board.html 대신 사용된다.
-   skins/<id>/templates/board.html 로 적재되어 skins/magazine/board.html 이름으로 등록됨. #}
+{# 매거진 스킨 (D-066) — board.skin = "magazine" 인 게시판이 코어 board.html 대신 쓴다.
+
+   클래스는 코어 디자인 시스템만 쓴다(D-234). 스킨 패키지는 CSS 를 실을 곳이 없어서
+   스킨 전용 클래스는 무스타일로 남는다 — 예전 .magazine-* 가 그랬고 커버가 넘쳤다(D-245).
+   툴바·페이저는 코어 partial. htmx 카테고리 탭이 #board-list 를 갈아끼운다. #}
 {% extends "base.html" %}
 {% block title %}{{ board.name }}{% endblock title %}
 {% block content %}
-<section class="magazine-skin">
-  <header class="magazine-head">
-    <h1>{{ board.name }}</h1>
-    <p class="skin-tag">magazine skin</p>
-    {% if board.description %}<p class="desc">{{ board.description }}</p>{% endif %}
-  </header>
+<div id="board-list">
+{% include "partials/board_toolbar.html" %}
 
+{# 공지도 같은 격자에 넣는다 — 따로 떼면 그 줄만의 CSS 가 필요해진다 #}
+<div class="card-grid" style="--card-min:290px">
   {% for p in notices %}
-  <article class="magazine-card notice">
-    <a href="/post/{{ p.id }}">📌 {{ p.title }}</a>
-  </article>
+  <a href="/post/{{ p.id }}" class="card">
+    {% if p.cover_image %}<span class="card-media"><img src="{{ p.cover_image }}" alt="" loading="lazy"></span>
+    {% elif p.thumb %}<span class="card-media"><img src="/uploads/{{ p.thumb }}" alt="" loading="lazy"></span>{% endif %}
+    <span class="kicker">{{ t(key="board.notice", lang=lang) }}</span>
+    <span class="card-title">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</span>
+    {% if p.summary %}<span class="card-excerpt">{{ p.summary }}</span>{% endif %}
+    <span class="card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</span>
+  </a>
   {% endfor %}
 
-  <div class="magazine-grid">
-    {% for p in posts %}
-    <article class="magazine-card">
-      {% if p.cover_image %}<a href="/post/{{ p.id }}" class="magazine-thumb"><img src="{{ p.cover_image }}" alt=""></a>{% endif %}
-      <h2><a href="/post/{{ p.id }}">{{ p.title }}</a></h2>
-      <div class="magazine-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}</div>
-    </article>
-    {% endfor %}
-    {% if posts | length == 0 %}<p class="empty">{{ t(key="blog.no_posts", lang=lang) }}</p>{% endif %}
-  </div>
+  {% for p in posts %}
+  <a href="/post/{{ p.id }}" class="card">
+    {% if p.cover_image %}<span class="card-media"><img src="{{ p.cover_image }}" alt="" loading="lazy"></span>
+    {% elif p.thumb %}<span class="card-media"><img src="/uploads/{{ p.thumb }}" alt="" loading="lazy"></span>{% endif %}
+    {% if p.category %}<span class="kicker">{{ p.category }}</span>{% endif %}
+    <span class="card-title">{% if p.is_secret %}🔒 {% endif %}{{ p.title }}</span>
+    {% if p.summary %}<span class="card-excerpt">{{ p.summary }}</span>{% endif %}
+    <span class="card-meta">{{ p.nickname }} · {{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }} · {{ t(key="common.hits", lang=lang) }} {{ p.hit }}{% if p.comment_count > 0 %} · 💬 {{ p.comment_count }}{% endif %}</span>
+  </a>
+  {% endfor %}
+</div>
+{% if posts | length == 0 and notices | length == 0 %}<p class="empty">{{ t(key="board.empty", lang=lang) }}</p>{% endif %}
 
-  {% if can_write %}<p><a href="/board/{{ board.slug }}/write" class="btn btn-primary">{{ t(key="common.write", lang=lang) }}</a></p>{% endif %}
-</section>
+{% include "partials/board_pager.html" %}
+</div>
 {% endblock content %}

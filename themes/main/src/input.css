@@ -19,7 +19,7 @@
 .container { max-width: 1160px; padding: 0 24px; }
 main.container {
   background: transparent; border: 0; box-shadow: none;
-  margin: 0 auto; padding: 0 24px 8px; min-height: 60vh;
+  margin: 0 auto; padding: var(--page-top) 24px 8px; min-height: 60vh;
 }
 
 /* ── 헤더 ── 구조는 코어와 같다(체크박스 햄버거·2뎁스·검색·계정·언어). 외형만 바꾼다. */

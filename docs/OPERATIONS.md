@@ -241,7 +241,10 @@ grep -h "SLOW" <로그 경로>/ondol.*.log | awk '{print $6}' | sort | uniq -c |
   (매번 붙이기 싫으면 `.env` 에 `COMPOSE_PROFILES=autodeploy,redis`).
 - **예약 좌석 선점이 인스턴스마다 따로 논다**: `REDIS_ENABLED=1` 과 `--profile redis` 중 하나만 켠 상태다
   (프로파일만 켜면 redis 는 떠 있어도 앱은 InMemory 로 동작한다 — [위 절](#redis-는-스위치가-둘이다-자주-걸리는-지점)).
-- **권한 오류(uploads/logs)**: 호스트 디렉터리를 앱 컨테이너 uid(10001)가 쓸 수 있어야 함 → `sudo chown -R 10001:10001 <업로드·로그 경로>`.
+- **권한 오류(uploads/logs)**: 호스트 디렉터리를 앱 컨테이너 uid(10001)가 쓸 수 있어야 함 → `sudo chown -R 10001:10001 <업로드·로그 경로>`
+  (경로는 `.env` 의 `UPLOADS_DIR`/`LOGS_DIR`, 미설정이면 `./uploads`·`./logs`).
+  Dockerfile 의 `chown` 은 이미지 레이어에만 적용되고 바인드 마운트가 그 위를 덮으므로 **호스트에서** 해야 한다.
+  기동을 죽이는 것은 `Error: Permission denied (os error 13)` 이고, `[log] 파일 로깅 초기화 실패` 는 콘솔 폴백이라 무해하다.
 - **방문자 IP가 전부 nginx IP로 기록**: `.env`의 `TRUSTED_PROXIES`에 nginx 호스트/도커 게이트웨이 대역 지정(WAF·통계 정확도).
 
 ## 프로덕션 준비 갭 (운영 강화 백로그) — 2026-07-21 전수 점검
