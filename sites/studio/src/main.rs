@@ -33,14 +33,19 @@ struct NodeSeed<'a> {
 }
 
 /// 노드를 삽입하고 새 id를 돌려준다(RETURNING).
+///
+/// 본문이 있는 절은 `status='drafted'` — 시드는 "완성된 출간작"이라는 뜻이다. 컬럼 기본값
+/// `pending`으로 두면 공개 독자에게 한 절도 열리지 않는다(D-149: 발행 ≠ 원고 전부 공개,
+/// 완성 구간의 접두사만 노출). 본문 없는 장/권은 리더 접근 판정 대상이 아니라 기본값 그대로.
 async fn insert_node(db: &DatabaseConnection, project_id: i64, n: NodeSeed<'_>) -> anyhow::Result<i64> {
     let NodeSeed { parent, order, depth, kind, title, content } = n;
     let char_count = content.chars().count() as i64;
+    let status = if content.is_empty() { "pending" } else { "drafted" };
     let row = db
         .query_one(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "INSERT INTO book_nodes(project_id, parent_id, order_index, depth, kind, title, content, char_count)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
+            "INSERT INTO book_nodes(project_id, parent_id, order_index, depth, kind, title, content, char_count, status)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
             [
                 project_id.into(),
                 parent.into(),
@@ -50,6 +55,7 @@ async fn insert_node(db: &DatabaseConnection, project_id: i64, n: NodeSeed<'_>) 
                 title.into(),
                 content.into(),
                 char_count.into(),
+                status.into(),
             ],
         ))
         .await?;
