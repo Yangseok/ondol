@@ -3,7 +3,7 @@
 //! 핸들러는 구현체(SMTP)가 아니라 [`Mailer`] 트레이트에만 의존한다. 실제 전송 수단은
 //! 기동 시 `AppState.mailer`로 주입된다 — SMTP가 설정돼 있으면 [`SmtpMailer`],
 //! 없으면 발송을 생략하는 [`LogMailer`]. 추후 외부 메일 API(SES/SendGrid 등)를 붙일 때
-//! 호출부(user.rs/admin.rs)는 한 줄도 바뀌지 않는다.
+//! 호출부(handlers/user/·admin/)는 한 줄도 바뀌지 않는다.
 //!
 //! SMTP 설정은 환경변수로 주입: SMTP_HOST, SMTP_PORT(기본 587), SMTP_USER, SMTP_PASS,
 //! SMTP_FROM(기본 SMTP_USER).

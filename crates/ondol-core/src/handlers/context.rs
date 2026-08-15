@@ -127,7 +127,7 @@ pub fn build_menu_tree(items: &[menus::Model]) -> Vec<MenuNode> {
     tops
 }
 
-/// 세션에 저장하는 UI 언어 키 (D-093). 전환은 `GET /lang/{code}`(handlers/user.rs).
+/// 세션에 저장하는 UI 언어 키 (D-093). 전환은 `GET /lang/{code}`(handlers/user/).
 pub const UI_LANG_KEY: &str = "ui_lang";
 
 /// 현재 요청의 UI 언어 (D-093) — 세션 선택 > 사이트 기본(DEFAULT_LANG). 카탈로그가 있는

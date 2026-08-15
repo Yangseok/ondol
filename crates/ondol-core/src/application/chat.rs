@@ -41,12 +41,6 @@ pub struct Conversation {
     pub locked: bool,
 }
 
-impl Conversation {
-    pub fn kind_enum(&self) -> Kind {
-        dom::Kind::parse(&self.kind).unwrap_or(Kind::Group)
-    }
-}
-
 #[derive(Debug, Clone, Serialize)]
 pub struct Participant {
     pub user_id: i64,

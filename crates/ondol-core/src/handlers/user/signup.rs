@@ -115,7 +115,7 @@ pub async fn register(
 
     // 가입 경로 기록 (D-136 B 의 IP + D-172 의 채널/제공자/UA) — best-effort(실패해도 가입은 완료).
     // **소급이 안 되는 데이터**라 가입하는 그 순간에 남겨야 한다. 여기는 웹 폼 경로이므로
-    // 채널은 'web', 제공자는 'local' 이다(소셜 가입은 `social.rs` 가 자기 값으로 덮는다).
+    // 채널은 'web', 제공자는 'local' 이다(소셜 가입은 `handlers/social/` 이 자기 값으로 덮는다).
     let signup_ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
     let user_agent = headers
         .get(axum::http::header::USER_AGENT)

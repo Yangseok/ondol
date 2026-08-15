@@ -54,7 +54,7 @@ impl MemberRepository for SeaOrmMemberRepository {
             username: Set(new.username.as_str().to_string()),
             password_hash: Set(password_hash),
             // 공개 가입은 사용자가 고른 비밀번호다. 소셜 가입은 같은 유스케이스를 지나되
-            // 무작위 비밀번호이므로 생성 직후 이 값을 NULL 로 되돌린다 (social.rs, D-175).
+            // 무작위 비밀번호이므로 생성 직후 이 값을 NULL 로 되돌린다 (handlers/social/, D-175).
             password_set_at: Set(Some(chrono::Utc::now().fixed_offset())),
             nickname: Set(new.nickname.as_str().to_string()),
             email: Set(email.to_string()),

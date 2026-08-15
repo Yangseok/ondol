@@ -5,7 +5,7 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
-/// 소셜 로그인 제공자 자격 (D-087). 엔드포인트/스코프는 제공자별 상수(handlers/social.rs).
+/// 소셜 로그인 제공자 자격 (D-087). 엔드포인트/스코프는 제공자별 상수(handlers/social/mod.rs).
 #[derive(Clone, Debug)]
 pub struct OauthProviderCfg {
     /// kakao | naver | google
