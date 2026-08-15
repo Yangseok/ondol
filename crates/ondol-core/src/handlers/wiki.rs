@@ -13,6 +13,7 @@ use crate::auth::{current_user, has_cap, CurrentUser};
 use crate::domain::access::Capability;
 use crate::domain::wiki::{normalize_title, WikiError};
 use crate::error::Result;
+use crate::handlers::guard::{caps, RequireCap};
 use crate::infrastructure::wiki_repository::SqlxWikiRepository;
 use crate::AppState;
 
@@ -598,12 +599,10 @@ pub async fn revert(
 pub async fn admin_queue(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Wiki>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let user = current_user(&state.db, &session).await?;
-    if !can_manage_wiki(&user) {
-        return Ok(Redirect::to("/").into_response());
-    }
+    let user = Some(user);
     #[derive(Serialize, sqlx::FromRow)]
     struct Pending {
         id: i64,
@@ -645,13 +644,10 @@ pub async fn admin_queue(
 /// POST /admin/wiki/rev/{id}/approve — 대기 편집을 본문에 반영
 pub async fn approve(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Wiki>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let user = current_user(&state.db, &session).await?;
-    if !can_manage_wiki(&user) {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(i64, String)> =
         sqlx::query_as("SELECT page_id, content FROM wiki_revisions WHERE id = $1 AND pending")
             .bind(id)
@@ -674,13 +670,10 @@ pub async fn approve(
 /// POST /admin/wiki/rev/{id}/reject — 대기 편집 폐기
 pub async fn reject(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Wiki>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let user = current_user(&state.db, &session).await?;
-    if !can_manage_wiki(&user) {
-        return Ok(Redirect::to("/"));
-    }
     sqlx::query("DELETE FROM wiki_revisions WHERE id = $1 AND pending")
         .bind(id)
         .execute(&state.pool)

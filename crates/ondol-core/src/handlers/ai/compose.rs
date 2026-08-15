@@ -9,13 +9,11 @@ struct BoardOpt {
 }
 
 /// GET /admin/compose — 작성기 화면. 쓰기 가능한 게시판 목록 + AI 활성 여부.
-pub async fn compose_page(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let Some(user) = current_user(&state.db, &session).await? else {
-        return Ok(Redirect::to("/login").into_response());
-    };
-    if !user.is_admin {
-        return Ok(Redirect::to("/").into_response());
-    }
+pub async fn compose_page(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::SuperAdmin>,
+) -> Result<Response> {
     let boards: Vec<BoardOpt> = sqlx::query_as(
         "SELECT slug, name FROM boards WHERE write_level <= $1 AND audience = 'site' ORDER BY id",
     )
@@ -88,12 +86,9 @@ fn to_paragraphs(text: &str) -> String {
 pub async fn compose_draft(
     State(state): State<AppState>,
     session: Session,
-    guard::Member(user): guard::Member,
+    RequireCap { user, .. }: RequireCap<caps::SuperAdmin>,
     Form(form): Form<ComposeDraftForm>,
 ) -> Result<Redirect> {
-    if !user.is_admin {
-        return Ok(Redirect::to("/"));
-    }
     let title = form.title.trim();
     if title.is_empty() || form.content.trim().is_empty() {
         return Ok(Redirect::to("/admin/compose"));
@@ -199,7 +194,12 @@ pub async fn compose_search(
     let ui = crate::handlers::ui_lang(&state, &session).await;
     match current_user(&state.db, &session).await? {
         None => return Ok(err(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required"))),
-        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only"))),
+        // 리다이렉트가 아니라 조각 응답을 돌려줘야 해서 추출기를 쓰지 않는다(D-231 동형).
+        // 판정 기준만은 네비·화면 핸들러와 같은 것을 쓴다 — `is_admin` 직접 비교는 세 곳이
+        // 제각각 갈라지는 원인이었다 (D-048).
+        Some(u) if !u.has(Capability::SuperAdmin) => {
+            return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only")))
+        }
         _ => {}
     }
     let kw = q.q.trim();
@@ -253,7 +253,12 @@ pub async fn compose_source(
     let ui = crate::handlers::ui_lang(&state, &session).await;
     match current_user(&state.db, &session).await? {
         None => return Ok(err(StatusCode::UNAUTHORIZED, &crate::i18n::translate(&ui, "common.login_required"))),
-        Some(u) if !u.is_admin => return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only"))),
+        // 리다이렉트가 아니라 조각 응답을 돌려줘야 해서 추출기를 쓰지 않는다(D-231 동형).
+        // 판정 기준만은 네비·화면 핸들러와 같은 것을 쓴다 — `is_admin` 직접 비교는 세 곳이
+        // 제각각 갈라지는 원인이었다 (D-048).
+        Some(u) if !u.has(Capability::SuperAdmin) => {
+            return Ok(err(StatusCode::FORBIDDEN, &crate::i18n::translate(&ui, "cp.err.admin_only")))
+        }
         _ => {}
     }
     match s.kind.as_str() {

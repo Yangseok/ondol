@@ -4,10 +4,10 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
-use crate::auth::{current_user, has_cap, CurrentUser};
-use crate::domain::access::Capability;
+use crate::auth::{current_user, CurrentUser};
 use crate::error::Result;
 use crate::AppState;
+use crate::handlers::guard::{caps, RequireCap};
 use crate::handlers::{page_context, render};
 use super::*;
 
@@ -190,20 +190,14 @@ pub async fn developer_rotate(
     developer_render(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str()))).await
 }
 
-fn is_api_admin(user: &Option<CurrentUser>) -> bool {
-    user.as_ref().map(|u| u.is_admin).unwrap_or(false) || has_cap(user, Capability::Api)
-}
-
 /// GET /admin/api — 전체 앱 오버사이트
 pub async fn admin_api(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Api>,
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
-    let user = current_user(&state.db, &session).await?;
-    if !is_api_admin(&user) {
-        return Ok(Redirect::to("/").into_response());
-    }
+    let user = Some(user);
     let q = params.q.unwrap_or_default().trim().to_string();
     let like = format!("%{q}%");
     let (total,): (i64,) = sqlx::query_as(
@@ -237,13 +231,10 @@ pub async fn admin_api(
 /// POST /admin/api/{id}/approve — 대기 중인 쓰기 스코프 승인(merge)
 pub async fn admin_api_approve(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Api>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let user = current_user(&state.db, &session).await?;
-    if !is_api_admin(&user) {
-        return Ok(Redirect::to("/"));
-    }
     let row: Option<(String, String)> =
         sqlx::query_as("SELECT scopes, pending_scopes FROM api_clients WHERE id = $1")
             .bind(id)
@@ -268,13 +259,10 @@ pub async fn admin_api_approve(
 /// POST /admin/api/{id}/toggle — 활성/정지 전환
 pub async fn admin_api_toggle(
     State(state): State<AppState>,
-    session: Session,
+    _session: Session,
+    _: RequireCap<caps::Api>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    let user = current_user(&state.db, &session).await?;
-    if !is_api_admin(&user) {
-        return Ok(Redirect::to("/"));
-    }
     sqlx::query("UPDATE api_clients SET is_active = NOT is_active WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
@@ -324,25 +312,24 @@ async fn admin_api_apps_render(
 }
 
 /// GET /admin/api/apps — 관리자 전용 앱 생성 화면.
-pub async fn admin_api_apps(State(state): State<AppState>, session: Session) -> Result<Response> {
-    let user = current_user(&state.db, &session).await?;
-    if !is_api_admin(&user) {
-        return Ok(Redirect::to("/").into_response());
-    }
-    admin_api_apps_render(&state, &session, &user, None, None).await
+pub async fn admin_api_apps(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Api>,
+) -> Result<Response> {
+    admin_api_apps_render(&state, &session, &Some(user), None, None).await
 }
 
 /// POST /admin/api/apps — 관리자 전용 앱 생성. 고른 스코프(채팅 포함) 전부 즉시 활성.
 pub async fn admin_api_apps_create(
     State(state): State<AppState>,
     session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Api>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<CreateAppForm>,
 ) -> Result<Response> {
-    let user = current_user(&state.db, &session).await?;
-    if !is_api_admin(&user) {
-        return Ok(Redirect::to("/").into_response());
-    }
-    let u = user.clone().expect("is_api_admin 이 참이면 세션 사용자가 있다");
+    // 가드가 회원을 주입하므로 `expect("...면 세션 사용자가 있다")` 가 필요 없다 — 타입이 보장한다.
+    let u = user.clone();
+    let user = Some(user);
     let name = form.name.trim();
     if name.is_empty() {
         return admin_api_apps_render(&state, &session, &user, Some("Please enter an app name."), None).await;

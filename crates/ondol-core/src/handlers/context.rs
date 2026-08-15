@@ -10,6 +10,7 @@ use tera::Context;
 use tower_sessions::Session;
 
 use crate::auth::CurrentUser;
+use crate::domain::access::Capability;
 use crate::entities::{menus, messages, notifications, site_settings};
 use crate::error::Result;
 use crate::security::CSRF_KEY;
@@ -248,7 +249,10 @@ pub async fn page_context(
     ctx.insert("unread_msg_count", &unread_msg);
     // AI 보조 활성 여부 — 관리자 + admin_assist 배정이 있을 때만 노출 (D-064/D-071, 관리자 전용).
     // 폼 위젯·/compose 링크 표시의 단일 기준. 백엔드 핸들러도 동일하게 관리자 게이팅한다.
-    let is_admin = user.as_ref().map(|u| u.is_admin).unwrap_or(false);
+    // 판정 기준은 네비(admin/_nav.html 의 `su`)·컴포저 핸들러와 **같은 것**을 쓴다 (D-048).
+    // 예전에는 여기와 핸들러가 `is_admin`, 네비가 `is_admin or superadmin 캡` 으로 갈려 있어
+    // 한쪽만 손대면 "보이는데 눌러도 안 되는 메뉴"가 생기는 구조였다.
+    let is_admin = user.as_ref().map(|u| u.has(Capability::SuperAdmin)).unwrap_or(false);
     let ai_enabled = is_admin
         && crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "admin_assist")
             .await

@@ -25,7 +25,8 @@ use tower_sessions::Session;
 use super::{page_context, render};
 use crate::auth::current_user;
 use crate::error::Result;
-use crate::handlers::guard;
+use crate::domain::access::Capability;
+use crate::handlers::guard::{caps, RequireCap};
 use crate::AppState;
 
 
