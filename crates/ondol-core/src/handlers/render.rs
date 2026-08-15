@@ -77,3 +77,74 @@ pub fn skin_features(state: &AppState, skin: &str) -> Vec<String> {
 pub fn skin_has(state: &AppState, skin: &str, feature: &str) -> bool {
     skin_features(state, skin).iter().any(|f| f == feature)
 }
+
+#[cfg(test)]
+mod safe_filter_tests {
+    /// `| safe` 로 렌더되는 문자열에 **이스케이프하지 않은 변수를 이어붙이지 않는다** (D-251).
+    ///
+    /// 문구에 링크·강조를 넣으려고 `replace(from="{x}", to="<strong>" ~ 변수 ~ "</strong>") | safe`
+    /// 를 쓰는 자리가 여럿인데, 그 변수가 사람이 입력한 값이면 그대로 저장형 XSS 가 된다.
+    /// D-147(동의 화면 앱 이름)과 D-251(승급 대상 그룹 이름)이 같은 이유로 고쳐졌다 —
+    /// 두 번 반복됐으니 규칙으로 못박는다.
+    ///
+    /// 허용되는 것: `t(key=...)` 카탈로그 문구(개발자가 쓴 값), `| escape` 를 먼저 건 값,
+    /// `_esc` 로 끝나는 이름(위 관용구), 설정에서 온 `site_url`.
+    #[test]
+    fn safe_output_never_concatenates_unescaped_variables() {
+        fn scan(dir: &str, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    scan(&p.to_string_lossy(), out);
+                    continue;
+                }
+                if p.extension().and_then(|x| x.to_str()) != Some("html") {
+                    continue;
+                }
+                let Ok(src) = std::fs::read_to_string(&p) else { continue };
+                for (i, line) in src.lines().enumerate() {
+                    if !line.contains("| safe") {
+                        continue;
+                    }
+                    // `~` 로 이어붙인 조각들만 본다.
+                    for piece in line.split('~').skip(1) {
+                        let tok: String = piece
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+                            .collect();
+                        if tok.is_empty() {
+                            continue; // 문자열 리터럴 등
+                        }
+                        let allowed = tok.ends_with("_esc")
+                            || tok == "site_url"
+                            || piece.contains("| escape")
+                            // `t(key=...)` 호출 — 토큰이 't' 로 시작하고 바로 괄호가 온다
+                            || (tok == "t" && piece.trim_start().starts_with("t("));
+                        if !allowed {
+                            out.push(format!(
+                                "  {}:{} — `{}` (escape 를 먼저 걸거나 `_esc` 관용구를 쓰세요)",
+                                p.to_string_lossy(),
+                                i + 1,
+                                tok
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+        let mut offenders = Vec::new();
+        for dir in ["templates", "skins", "themes"] {
+            scan(&format!("{root}/{dir}"), &mut offenders);
+        }
+        assert!(
+            offenders.is_empty(),
+            "`| safe` 출력에 이스케이프하지 않은 변수를 이어붙인 곳 {}건 (D-251):\n{}",
+            offenders.len(),
+            offenders.join("\n")
+        );
+    }
+}

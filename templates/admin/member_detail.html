@@ -41,7 +41,11 @@
 
     <h2>{{ t(key="adm.promotion", lang=lang) }}</h2>
     {% if promo_progress %}
-    <p class="desc">{{ t(key="adm.next_rank_to", lang=lang) | replace(from="{group}", to='<strong>' ~ promo_progress.target_group ~ '</strong>') | safe }}</p>
+    {# 그룹 이름은 운영자 입력이다 (D-251) — `| safe` 안에서 그대로 이어붙이면, 권한을 위임받은
+       스태프(roles 캡)가 넣은 스크립트가 **다른 관리자 화면에서** 실행된다. D-147 이 동의 화면에서
+       고친 것과 같은 패턴이라 같은 방식으로 막는다: escape 먼저, 강조 태그는 우리 것만 살린다. #}
+    {% set group_esc = promo_progress.target_group | escape %}
+    <p class="desc">{{ t(key="adm.next_rank_to", lang=lang) | replace(from="{group}", to='<strong>' ~ group_esc ~ '</strong>') | safe }}</p>
     <ul class="promo-progress">
       {% for c in promo_progress.conditions %}
       <li class="{% if c.met %}met{% endif %}">

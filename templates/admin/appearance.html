@@ -50,7 +50,9 @@
     {% endfor %}
   </tbody>
 </table>
-<p class="desc">{{ t(key="adm.active_theme_line", lang=lang) | replace(from="{theme}", to="<strong>" ~ active_theme ~ "</strong>") | replace(from="{link}", to='<a href="/admin/settings">' ~ t(key="adm.settings", lang=lang) ~ '</a>') | safe }}</p>
+{# 테마 id 는 패키지 업로드로 정해진다 — `| safe` 앞에서는 escape 를 먼저 건다 (D-251) #}
+{% set theme_esc = active_theme | escape %}
+<p class="desc">{{ t(key="adm.active_theme_line", lang=lang) | replace(from="{theme}", to="<strong>" ~ theme_esc ~ "</strong>") | replace(from="{link}", to='<a href="/admin/settings">' ~ t(key="adm.settings", lang=lang) ~ '</a>') | safe }}</p>
 
 <h2>{{ t(key="adm.skins_heading", lang=lang) }}</h2>
 <table class="list-table">

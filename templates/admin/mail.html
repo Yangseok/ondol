@@ -10,7 +10,9 @@
 <p class="error">{{ t(key="adm.smtp_missing", lang=lang) }}</p>
 {% endif %}
 
-<p class="desc">{{ t(key="adm.queue_status", lang=lang) | replace(from="{p}", to="<strong>" ~ queue_pending ~ "</strong>") | replace(from="{s}", to=queue_sent ~ "") | replace(from="{f}", to=queue_failed ~ "") | safe }}
+{# 숫자라 위험하지 않지만, `| safe` 앞에서는 예외를 두지 않는다 (D-251) — 예외가 규칙을 흐린다 #}
+{% set pending_esc = queue_pending | escape %}
+<p class="desc">{{ t(key="adm.queue_status", lang=lang) | replace(from="{p}", to="<strong>" ~ pending_esc ~ "</strong>") | replace(from="{s}", to=queue_sent ~ "") | replace(from="{f}", to=queue_failed ~ "") | safe }}
   <span class="date">{{ t(key="adm.queue_note", lang=lang) }}</span></p>
 
 <form method="post" action="/admin/mail" class="form">
