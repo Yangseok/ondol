@@ -176,7 +176,7 @@ async fn listen_loop(state: &crate::AppState) -> anyhow::Result<()> {
 async fn apply(state: &crate::AppState) {
     // reload_tera 가 스킨 기능 캐시 무효화까지 함께 한다(D-144).
     // **로컬 전용** 버전을 부른다 — 여기서 다시 bump 하면 인스턴스끼리 알림을 주고받는 무한 루프가 된다.
-    if let Err(e) = crate::reload_tera_local(state).await {
+    if let Err(e) = crate::templating::reload_tera_local(state).await {
         tracing::error!(target: "ondol_core::worker", "[cluster] 테마 재적재 실패: {e}");
     }
     // 보안 규칙은 TTL 60초로도 수렴하지만, 차단 IP 추가가 60초 늦게 먹는 것과
