@@ -1,0 +1,16 @@
+{# 관리자 헤더 (D-052) — admin/base.html 과, 관리자 전용 게시판 화면(D-246)이 공유한다.
+   내부 게시판은 URL 이 /board/{slug} 그대로지만 크롬은 관리 화면의 것을 쓴다. #}
+<header class="admin-header">
+  <div class="container admin-header-inner">
+    <a href="/admin" class="admin-brand">{{ site.name }} <span>{{ t(key="nav.admin", lang=lang) }}</span></a>
+    {% include "admin/_nav.html" %}
+    <nav class="admin-top">
+      {# 언어 전환 (D-093) — 공개 헤더와 동일한 세션 언어를 공유 #}
+      <span class="lang-nav">
+        {% for l in langs %}<a href="/lang/{{ l }}" class="lang-link{% if l == lang %} on{% endif %}" rel="nofollow">{{ l | upper }}</a>{% endfor %}
+      </span>
+      <a href="/" class="admin-back">{{ t(key="admin.back_to_site", lang=lang) }}</a>
+      {% if user %}<span class="admin-who">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</span><a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>{% endif %}
+    </nav>
+  </div>
+</header>

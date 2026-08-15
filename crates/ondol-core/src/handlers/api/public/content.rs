@@ -20,7 +20,7 @@ pub async fn boards(State(state): State<AppState>, Extension(auth): Extension<Ap
     #[derive(Serialize, sqlx::FromRow)]
     struct Board { id: i64, slug: String, name: String, description: String }
     let rows = sqlx::query_as::<_, Board>(
-        "SELECT id, slug, name, description FROM boards WHERE list_level <= $1 ORDER BY id",
+        "SELECT id, slug, name, description FROM boards WHERE list_level <= $1 AND audience = 'site' ORDER BY id",
     )
     .bind(PUBLIC_LEVEL)
     .fetch_all(&state.pool)
@@ -54,7 +54,7 @@ pub async fn board_posts(
     }
     let (total,): (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM posts p JOIN boards b ON b.id=p.board_id
-         WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
+         WHERE b.slug=$1 AND b.list_level<=$2 AND b.audience='site' AND NOT p.is_secret AND NOT p.is_draft
            AND ($3='' OR p.title ILIKE $4) AND ($5='' OR p.category=$5)",
     )
     .bind(&slug)
@@ -70,7 +70,7 @@ pub async fn board_posts(
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id=p.id) AS comment_count,
                 p.category, p.likes, p.hit, p.summary, p.cover_image
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
-         WHERE b.slug=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft
+         WHERE b.slug=$1 AND b.list_level<=$2 AND b.audience='site' AND NOT p.is_secret AND NOT p.is_draft
            AND ($3='' OR p.title ILIKE $4) AND ($5='' OR p.category=$5)
          ORDER BY p.id DESC LIMIT $6 OFFSET $7",
     )
@@ -107,7 +107,7 @@ pub async fn post(
         "SELECT p.id, b.slug AS board_slug, p.title, p.content,
                 COALESCE(u.nickname, p.guest_name || ' (guest)') AS author, p.hit, p.created_at
          FROM posts p JOIN boards b ON b.id=p.board_id LEFT JOIN users u ON u.id=p.user_id
-         WHERE p.id=$1 AND b.list_level<=$2 AND NOT p.is_secret AND NOT p.is_draft",
+         WHERE p.id=$1 AND b.list_level<=$2 AND b.audience='site' AND NOT p.is_secret AND NOT p.is_draft",
     )
     .bind(id)
     .bind(PUBLIC_LEVEL)
@@ -286,7 +286,7 @@ pub async fn search(
     struct Hit { id: i64, title: String, board_slug: String }
     let posts = sqlx::query_as::<_, Hit>(
         "SELECT p.id, p.title, b.slug AS board_slug FROM posts p JOIN boards b ON b.id=p.board_id
-         WHERE b.list_level<=$1 AND NOT p.is_secret AND NOT p.is_draft
+         WHERE b.list_level<=$1 AND b.audience='site' AND NOT p.is_secret AND NOT p.is_draft
            AND (p.title ILIKE $2 OR p.content ILIKE $2)
          ORDER BY p.id DESC LIMIT 30",
     )

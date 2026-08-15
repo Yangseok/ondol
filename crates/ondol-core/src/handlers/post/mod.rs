@@ -101,11 +101,32 @@ pub fn board_categories(board: &boards::Model) -> Vec<String> {
         .collect()
 }
 
-pub async fn find_board(state: &AppState, slug: &str) -> Result<Option<boards::Model>> {
-    Ok(boards::Entity::find()
+/// slug로 게시판을 찾되, **관리자 전용 게시판(D-246)에 권한이 없으면 없는 것으로 본다**.
+///
+/// 게이트를 호출부마다 흩어 놓으면 새 핸들러에서 빠뜨리는 순간 내부 게시판이 열린다.
+/// 그래서 조회 함수 자체가 `user`를 받게 해 — 컴파일러가 모든 호출부에 게이트 통과를 강제한다.
+/// 반환이 `None` 이면 기존의 "게시판 없음" 경로(홈으로 리다이렉트)를 그대로 탄다.
+pub async fn find_board(
+    state: &AppState,
+    slug: &str,
+    user: &Option<crate::auth::CurrentUser>,
+) -> Result<Option<boards::Model>> {
+    let board = boards::Entity::find()
         .filter(boards::Column::Slug.eq(slug))
         .one(&state.db)
-        .await?)
+        .await?;
+    Ok(board.filter(|b| crate::auth::can_enter_board(user, b)))
+}
+
+/// id로 게시판을 찾되 관리자 전용 게시판 게이트를 통과시킨다 (D-246) — [`find_board`]의 id 판.
+/// 글/댓글/첨부처럼 `post.board_id` 로 게시판을 되짚는 경로가 전부 이 함수를 지난다.
+pub async fn load_board(
+    state: &AppState,
+    id: i64,
+    user: &Option<crate::auth::CurrentUser>,
+) -> Result<Option<boards::Model>> {
+    let board = boards::Entity::find_by_id(id).one(&state.db).await?;
+    Ok(board.filter(|b| crate::auth::can_enter_board(user, b)))
 }
 
 pub async fn fetch_detail(state: &AppState, id: i64, lang: &str) -> Result<Option<PostDetail>> {
@@ -135,7 +156,7 @@ async fn owned_post(
     let Some(post) = fetch_detail(state, id, &lang).await? else {
         return Ok(None);
     };
-    let Some(board) = boards::Entity::find_by_id(post.board_id).one(&state.db).await? else {
+    let Some(board) = load_board(state, post.board_id, &user).await? else {
         return Ok(None);
     };
     // 본인 글(회원)이거나 전체 관리자/게시판 부관리자 (D-019). 비회원 글은 관리자만

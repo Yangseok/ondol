@@ -8,7 +8,7 @@ use tower_sessions::Session;
 use crate::application::write_comment::{CommentRequest, WriteCommentService};
 use crate::auth::{current_user, is_board_admin};
 use crate::domain::comment::{CommentAuthor, CommentError};
-use crate::entities::{boards, comments, posts};
+use crate::entities::{comments, posts};
 use crate::error::Result;
 use crate::handlers::guard;
 use crate::infrastructure::comment_repository::SeaOrmCommentRepository;
@@ -53,7 +53,7 @@ pub async fn create(
     let Some(post) = posts::Entity::find_by_id(post_id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };
-    let Some(board) = boards::Entity::find_by_id(post.board_id).one(&state.db).await? else {
+    let Some(board) = super::post::load_board(&state, post.board_id, &user).await? else {
         return Ok(Redirect::to("/"));
     };
 
@@ -156,7 +156,7 @@ pub async fn delete(
     };
     // 삭제 권한: 본인(회원), 전체 관리자, 게시판 부관리자 (D-019). 비회원 댓글은 관리자만
     let board = match posts::Entity::find_by_id(comment.post_id).one(&state.db).await? {
-        Some(post) => boards::Entity::find_by_id(post.board_id).one(&state.db).await?,
+        Some(post) => super::post::load_board(&state, post.board_id, &user).await?,
         None => None,
     };
     let Some(board) = board else {

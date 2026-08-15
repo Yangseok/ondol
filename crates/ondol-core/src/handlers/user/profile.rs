@@ -63,7 +63,7 @@ pub async fn public_profile(
                   (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count,
                   p.created_at
            FROM posts p JOIN boards b ON b.id = p.board_id{bjoin}
-           WHERE p.user_id = $1 AND b.list_level <= $2
+           WHERE p.user_id = $1 AND b.list_level <= $2 AND b.audience = 'site'
              AND NOT p.is_secret AND NOT p.is_draft
            ORDER BY p.id DESC LIMIT 100"#,
         bname = crate::handlers::localize::BOARD_NAME,

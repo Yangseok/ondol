@@ -26,6 +26,20 @@
     <input type="text" name="skin_opts" placeholder="dark">
     <small class="desc">{{ t(key="adm.skin_opts_hint", lang=lang) }}</small>
   </label>
+  {# 공개 대상 (D-246). 나머지 등급/포인트는 등록 후 수정 화면에서 — 등록 폼은 최소 항목만 받는다. #}
+  <label>{{ t(key="adm.audience", lang=lang) }}
+    <select name="audience">
+      <option value="site">{{ t(key="adm.audience_site", lang=lang) }}</option>
+      <option value="staff">{{ t(key="adm.audience_staff", lang=lang) }}</option>
+    </select>
+  </label>
+  <label>{{ t(key="adm.staff_cap", lang=lang) }}
+    <select name="staff_cap">
+      <option value="">{{ t(key="adm.staff_cap_any", lang=lang) }}</option>
+      {% for c in staff_caps %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+    </select>
+  </label>
+  <p class="desc">{{ t(key="adm.audience_hint", lang=lang) }}</p>
   <p class="desc">{{ t(key="adm.new_board_desc", lang=lang) }}</p>
   <button type="submit" class="btn btn-primary">{{ t(key="common.create", lang=lang) }}</button>
 </form>

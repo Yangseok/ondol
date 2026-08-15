@@ -59,7 +59,9 @@ function dismissAnnounce(){var b=document.getElementById('announce-bar');try{loc
 {% endif %}
 {# 사이트 크롬 슬롯 (D-066 P1): header/aside/footer는 partial로 분리 — 테마가 같은 이름의
    partial을 제공하면 오버라이드된다. 페이지는 block으로 부분 교체 가능. #}
-{% block header %}{% include "partials/header.html" %}{% endblock header %}
+{# 관리자 전용 게시판(D-246)은 관리 화면 안에서 열린다 — 공개 헤더 대신 관리자 헤더를 쓴다.
+   게시판 화면(목록/보기/글쓰기)은 전부 `board` 를 컨텍스트에 담으므로 여기 한 곳에서 갈린다. #}
+{% block header %}{% if board is defined and board.audience == "staff" %}{% include "admin/_header.html" %}{% else %}{% include "partials/header.html" %}{% endif %}{% endblock header %}
 {% block aside %}{% include "partials/aside.html" %}{% endblock aside %}
 <main class="container">
 {% block content %}{% endblock content %}

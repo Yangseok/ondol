@@ -29,7 +29,7 @@
       <td><input type="checkbox" name="ids" value="{{ b.id }}" form="board-bulk-del" aria-label="{{ t(key="common.select", lang=lang) }}"></td>
       <td>{{ b.id }}</td>
       <td><a href="/board/{{ b.slug }}">{{ b.slug }}</a></td>
-      <td>{{ b.name }}</td>
+      <td>{{ b.name }}{% if b.audience == "staff" %} <span class="badge">{{ t(key="adm.audience_staff", lang=lang) }}{% if b.staff_cap %}: {{ t(key="cap." ~ b.staff_cap, lang=lang) }}{% endif %}</span>{% endif %}</td>
       <td>{% if b.group_name %}{{ b.group_name }}{% else %}-{% endif %}</td>
       <td>{{ b.skin }}</td>
       <td>{{ b.write_level | level_label }}</td>

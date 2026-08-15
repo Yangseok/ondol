@@ -22,7 +22,7 @@ pub async fn publish(
     StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
     let id = project.id;
-    let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards ORDER BY id")
+    let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards WHERE audience = 'site' ORDER BY id")
         .fetch_all(&state.pool)
         .await?;
     let (sections, chars): (i64, i64) = sqlx::query_as(
@@ -213,7 +213,7 @@ pub async fn publish_board(
     // 게시판 쓰기 레벨 검사 (D-138) — 예전에는 boards.write_level 을 보지 않아 Studio 권한만으로
     // 쓰기 제한 게시판에 글을 넣을 수 있었다. 같은 저장소의 ai::compose 는 정확히 검사하고 있다.
     let Some((board_id, write_level)): Option<(i64, i64)> =
-        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1 AND audience = 'site'").bind(form.board.trim()).fetch_optional(&state.pool).await?
     else {
         return Ok(Redirect::to(&format!("/studio/{id}/publish")));
     };
@@ -327,7 +327,7 @@ pub async fn publish_serial(
     let id = project.id;
     // 게시판 쓰기 레벨 검사 (D-138) — publish_board 와 같은 규칙
     let Some((board_id, write_level)): Option<(i64, i64)> =
-        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1").bind(form.board.trim()).fetch_optional(&state.pool).await?
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug=$1 AND audience = 'site'").bind(form.board.trim()).fetch_optional(&state.pool).await?
     else { return Ok(Redirect::to(&format!("/studio/{id}/publish"))); };
     if user.level < write_level {
         tracing::warn!(project = id, board = %form.board.trim(), write_level, "연재 발행 거부 — 게시판 쓰기 레벨 미달");

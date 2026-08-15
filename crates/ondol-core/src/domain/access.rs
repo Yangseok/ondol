@@ -133,7 +133,14 @@ impl Access {
 
     /// 특정 관리 권한 보유 여부 — SuperAdmin은 전부 허용.
     pub fn has(&self, cap: Capability) -> bool {
-        self.caps.contains(Capability::SuperAdmin.as_str()) || self.caps.contains(cap.as_str())
+        self.has_key(cap.as_str())
+    }
+
+    /// 권한 **키 문자열**로의 판정 — DB에 문자열로 저장된 요구 권한(게시판 `staff_cap` 등)용.
+    /// `Capability::Site` 가 `&'static str` 이라 DB 문자열을 열거형으로 되돌릴 수 없으므로
+    /// (D-164와 같은 이유) 키 비교가 정본이다. SuperAdmin은 전부 허용.
+    pub fn has_key(&self, key: &str) -> bool {
+        self.caps.contains(Capability::SuperAdmin.as_str()) || self.caps.contains(key)
     }
 
     /// 관리 영역(권한 하나라도 보유)에 들어갈 수 있는가 — 관리 네비 노출 판단용.

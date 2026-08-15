@@ -132,7 +132,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    waf/ip 규칙을 요청마다 DB 조회하지 않음, 관리자 저장 시 무효화+TTL 60s)·waf(D-040)
   seo.rs           SEO 유틸 (D-041) — JSON-LD XSS 안전 직렬화(ld_json) + 절대 URL(abs_url)
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
-  domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/is_staff/rank_at_least)
+  domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/has_key/is_staff/rank_at_least)
+  domain/board_audience.rs 게시판 공개 대상 (D-246) — site/staff 판정(등급 축과 직교)
   storage.rs       FileStore 트레이트(PSA, D-082) + LocalFileStore — 업로드 파일 save/read/delete/copy,
                    AppState.files 주입 (상대 경로 = DB stored_name, 추후 S3 교체 지점)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
@@ -239,7 +240,7 @@ e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-0
 
 - `users` (id, username UNIQUE, password_hash, nickname, email, is_admin, **level 1~10**, **point**, created_at)
 - `board_groups` (id, name, sort_order)
-- `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery/blog, **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**(대표; 다중은 `board_managers`, D-049), created_at)
+- `boards` (id, slug UNIQUE, name, description, **group_id FK SET NULL**, **categories** `|`구분, **skin** list/gallery/blog, **audience** site/staff + **staff_cap**(D-246), **list/read/write/comment/download_level**, **point_write/comment/download**, **manager_id FK SET NULL**(대표; 다중은 `board_managers`, D-049), created_at)
 - `posts` (id, board_id FK, user_id FK, title, content(HTML), hit, **category**, created_at, updated_at)
 - `comments` (id, post_id FK, user_id FK, content, **parent_id 자기참조 FK**, **depth**, created_at)
 - `menus` (id, title, url, sort_order, **parent_id self FK CASCADE** — 2뎁스 트리, D-050). `page_context`가 `MenuNode` 트리로 빌드 → 헤더 드롭다운
@@ -446,6 +447,7 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **캡차** (D-091): 가입·비회원 작성 폼은 `{% include "partials/captcha.html" %}` + 핸들러에서 `ctx.insert("captcha", &security::captcha_challenge(..))`, 검증은 `security::captcha_verify(state, session, input, turnstile_token)` 단일 경로. 프로바이더(산술/이미지/Turnstile)는 관리자 ▸ 환경설정, Turnstile 키는 .env(`TURNSTILE_SITE_KEY/SECRET_KEY`)
 - **차단**: is_blocked 회원은 로그인 거부+세션 무력화. banned_ips는 전체 403, admin_ips는 /admin 한정 허용 목록
 - **게시판별 필요 순위**: `boards.{list,read,write,comment,download}_level`(=요구 rank) — 관리 UI는 그룹 드롭다운(순위값 저장, D-048 #2). 부족하면 목록은 홈으로, 읽기는 목록으로 안내 리다이렉트. 홈 게시판 목록·최근 글도 list_level 필터
+- **관리자 전용(내부) 게시판 (D-246)**: `boards.audience`(`site`|`staff`) — 등급과 **직교하는 축**. `staff` 는 등급을 보지 않고 관리 권한(Capability)만 본다(`staff_cap` 이 비면 스태프 전원, 채우면 그 권한 보유자만). 판정은 `domain/board_audience.rs::can_enter` 순수 함수, 게이트는 조회 함수 `post::find_board(state,slug,user)`/`post::load_board(state,id,user)` 시그니처가 강제. 공개 노출면(홈·검색·RSS·사이트맵·llms.txt·공개 API·프로필·스튜디오/AI 발행 대상)은 전부 `audience='site'` 화이트리스트. 화면은 URL(`/board/{slug}`) 그대로 두고 `base.html` 이 관리자 헤더(`admin/_header.html`)로 크롬만 교체하며, 진입점은 관리 헤더의 "내부 게시판" 드롭다운(`page_context.staff_boards` — 들어갈 수 있는 것만)
 - **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)
 - **게시판 관리자 (D-049)**: `board_managers`로 게시판당 **여러 명** 지정(로그인 시 `CurrentUser.managed_boards` 적재 → `is_board_admin` 동기 유지). 또는 `boards` 권한 보유자(전체 게시판). `auth::is_board_admin()`
 - **전체 관리자**: `is_admin`(슈퍼관리자 단축) 또는 `superadmin` 권한 그룹 — 모든 권한. 본인 계정 강등·삭제 불가

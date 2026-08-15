@@ -174,13 +174,13 @@ pub async fn move_post(
     let Some(post) = posts::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };
-    let Some(board) = boards::Entity::find_by_id(post.board_id).one(&state.db).await? else {
+    let Some(board) = load_board(&state, post.board_id, &user).await? else {
         return Ok(Redirect::to("/"));
     };
     if !is_board_admin(&user, &board) {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }
-    let Some(target) = boards::Entity::find_by_id(form.board_id).one(&state.db).await? else {
+    let Some(target) = load_board(&state, form.board_id, &user).await? else {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     };
     if target.id != board.id {
@@ -209,13 +209,13 @@ pub async fn copy_post(
     let Some(post) = posts::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
     };
-    let Some(board) = boards::Entity::find_by_id(post.board_id).one(&state.db).await? else {
+    let Some(board) = load_board(&state, post.board_id, &user).await? else {
         return Ok(Redirect::to("/"));
     };
     if !is_board_admin(&user, &board) {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }
-    let Some(target) = boards::Entity::find_by_id(form.board_id).one(&state.db).await? else {
+    let Some(target) = load_board(&state, form.board_id, &user).await? else {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     };
 

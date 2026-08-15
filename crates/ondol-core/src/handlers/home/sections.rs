@@ -129,7 +129,8 @@ pub struct BookCard {
 }
 
 /// 목록 권한이 없는 게시판을 걸러 내는 공통 조건 (D-019).
-const VISIBLE: &str = "b.list_level <= $1 AND NOT p.is_draft AND NOT p.is_secret";
+const VISIBLE: &str =
+    "b.list_level <= $1 AND b.audience = 'site' AND NOT p.is_draft AND NOT p.is_secret";
 
 /// ① 오늘의 픽. 사진 있는 글이 하나도 없으면 `None` — 템플릿이 히어로를 전폭으로 바꾼다.
 pub async fn cover_pick(
@@ -201,7 +202,7 @@ pub async fn hot_posts(
 pub async fn board_chips(pool: &PgPool, level: i64, lang: &str) -> Result<Vec<BoardChip>> {
     Ok(sqlx::query_as::<_, BoardChip>(&format!(
         "SELECT b.slug, {bname} AS name FROM boards b{bjoin}
-          WHERE b.list_level <= $1 ORDER BY b.id LIMIT 8",
+          WHERE b.list_level <= $1 AND b.audience = 'site' ORDER BY b.id LIMIT 8",
         bname = super::super::localize::BOARD_NAME,
         bjoin = super::super::localize::board_join(2)
     ))
@@ -269,11 +270,11 @@ pub async fn today_stat(pool: &PgPool, level: i64) -> Result<TodayStat> {
     Ok(sqlx::query_as::<_, TodayStat>(
         "SELECT
            (SELECT COUNT(*) FROM posts p JOIN boards b ON b.id = p.board_id
-             WHERE b.list_level <= $1 AND NOT p.is_draft
+             WHERE b.list_level <= $1 AND b.audience = 'site' AND NOT p.is_draft
                AND p.created_at >= date_trunc('day', now())) AS posts,
            (SELECT COUNT(*) FROM comments c
               JOIN posts p ON p.id = c.post_id JOIN boards b ON b.id = p.board_id
-             WHERE b.list_level <= $1 AND NOT p.is_draft
+             WHERE b.list_level <= $1 AND b.audience = 'site' AND NOT p.is_draft
                AND c.created_at >= date_trunc('day', now())) AS comments",
     )
     .bind(level)

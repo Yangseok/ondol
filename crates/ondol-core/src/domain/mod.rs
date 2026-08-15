@@ -10,6 +10,8 @@ pub mod app_auth;
 /// Apple 로그인 (§11-1) — id_token 클레임 판정·JWKS 키 선택·client_secret 클레임
 pub mod apple_auth;
 pub mod blog;
+/// 게시판 공개 대상 (D-246) — 사이트 공개 / 관리자 전용(내부) 판정
+pub mod board_audience;
 #[cfg(feature = "chat")]
 pub mod chat;
 pub mod classify;

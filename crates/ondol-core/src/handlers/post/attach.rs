@@ -19,10 +19,9 @@ pub async fn attachment_download(
     let Some(post) = fetch_detail(&state, att.post_id, &ui).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let board = boards::Entity::find_by_id(post.board_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("게시판이 없습니다"))?;
+    let Some(board) = load_board(&state, post.board_id, &user).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
 
     let privileged = is_board_admin(&user, &board)
         || (post.user_id.is_some() && user.as_ref().map(|u| u.id) == post.user_id);

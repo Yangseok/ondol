@@ -167,7 +167,7 @@ pub async fn write_form(
     Query(params): Query<FormParams>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let Some(board) = find_board(&state, &slug).await? else {
+    let Some(board) = find_board(&state, &slug, &user).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     // 비회원은 write_level이 1인 게시판만 (D-021), 회원은 레벨 검사 (D-019)
@@ -214,7 +214,7 @@ pub async fn write(
     multipart: Multipart,
 ) -> Result<Redirect> {
     let user = current_user(&state.db, &session).await?;
-    let Some(board) = find_board(&state, &slug).await? else {
+    let Some(board) = find_board(&state, &slug, &user).await? else {
         return Ok(Redirect::to("/"));
     };
     if user.is_none() && board.write_level > 1 {
@@ -519,7 +519,9 @@ pub async fn guest_delete(
         return Ok(Redirect::to(&format!("/post/{}", id)));
     }
     state.login_throttle.reset(&throttle_key).await;
-    let board = boards::Entity::find_by_id(post.board_id).one(&state.db).await?;
+    // 돌아갈 게시판 주소를 얻기 위한 조회 — 관리자 전용 게시판(D-246)이면 None이 되어 홈으로 간다.
+    let viewer = current_user(&state.db, &session).await?;
+    let board = load_board(&state, post.board_id, &viewer).await?;
     let files = attachments::Entity::find()
         .filter(attachments::Column::PostId.eq(post.id))
         .all(&state.db)

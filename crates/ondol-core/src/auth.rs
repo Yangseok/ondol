@@ -86,6 +86,16 @@ pub fn has_cap(user: &Option<CurrentUser>, cap: Capability) -> bool {
     user.as_ref().map(|u| u.has(cap)).unwrap_or(false)
 }
 
+/// 이 게시판에 들어갈 수 있는가 (D-246) — **등급 판정 이전의 관문**.
+///
+/// 사이트 공개 게시판(`audience = "site"`)은 항상 통과하고, 그 뒤의 `list_level`/`read_level`
+/// 판정이 원래 하던 일을 그대로 한다. 관리자 전용 게시판만 여기서 잘린다 —
+/// 등급이 아무리 높아도 관리 권한이 없으면 못 들어간다.
+pub fn can_enter_board(user: &Option<CurrentUser>, board: &boards::Model) -> bool {
+    let access = user.as_ref().map(|u| u.access());
+    crate::domain::board_audience::can_enter(&board.audience, &board.staff_cap, access.as_ref())
+}
+
 /// 해당 게시판의 관리 권한: 전역 게시판관리 권한 보유 또는 이 게시판의 (다중) 관리자 (D-049)
 pub fn is_board_admin(user: &Option<CurrentUser>, board: &boards::Model) -> bool {
     match user {
@@ -121,6 +131,8 @@ mod tests {
             categories: String::new(),
             skin: "list".into(),
             skin_opts: String::new(),
+            audience: crate::domain::board_audience::SITE.into(),
+            staff_cap: String::new(),
             list_level: 1,
             read_level: 1,
             write_level: 2,

@@ -18,6 +18,13 @@ pub struct Model {
     /// 예) photo 스킨의 "dark" = 갤러리를 강제 다크룸으로. 비우면 스킨 기본(테마 연동).
     #[sea_orm(default_value = "")]
     pub skin_opts: String,
+    /// 공개 대상 (D-246): "site"=사이트 공개, "staff"=관리자 전용(내부).
+    /// 관리자 전용은 등급과 무관하게 관리 권한 보유자만 열람하며, 홈·검색·RSS·공개 API에서 제외된다.
+    #[sea_orm(default_value = "site")]
+    pub audience: String,
+    /// 관리자 전용일 때 요구할 관리 권한 키 (D-246). 빈 문자열이면 스태프 전원.
+    #[sea_orm(default_value = "")]
+    pub staff_cap: String,
     /// 권한 레벨 (D-019): 1=비회원 포함 누구나, 2=일반회원, 10=관리자
     pub list_level: i64,
     pub read_level: i64,

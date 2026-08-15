@@ -84,7 +84,7 @@ pub async fn search(
                FROM posts p
                JOIN boards b ON b.id = p.board_id
                LEFT JOIN users u ON u.id = p.user_id{bjoin}
-               WHERE b.list_level <= $1
+               WHERE b.list_level <= $1 AND b.audience = 'site'
                  AND (p.title ILIKE $2 OR p.content ILIKE $2)
                  AND (NOT p.is_secret OR (p.user_id IS NOT NULL AND p.user_id = $3))
                  AND NOT p.is_draft

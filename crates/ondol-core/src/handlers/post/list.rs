@@ -39,7 +39,7 @@ pub async fn list(
     Query(params): Query<ListParams>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let Some(board) = find_board(&state, &slug).await? else {
+    let Some(board) = find_board(&state, &slug, &user).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     // 목록 권한 (D-019)
@@ -189,7 +189,7 @@ pub async fn tag_list(
     Path((slug, tag)): Path<(String, String)>,
 ) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    let Some(board) = find_board(&state, &slug).await? else {
+    let Some(board) = find_board(&state, &slug, &user).await? else {
         return Ok(Redirect::to("/").into_response());
     };
     if level_of(&user) < board.list_level {

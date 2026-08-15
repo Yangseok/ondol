@@ -25,7 +25,7 @@ struct FeedRow {
 
 pub async fn rss(State(state): State<AppState>, Path(slug): Path<String>) -> Result<Response> {
     let board: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT id, name, description FROM boards WHERE slug = $1 AND list_level <= 1",
+        "SELECT id, name, description FROM boards WHERE slug = $1 AND list_level <= 1 AND audience = 'site'",
     )
     .bind(&slug)
     .fetch_optional(&state.pool)
@@ -69,7 +69,7 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     let mut urls = vec![format!("<url><loc>{site}/</loc></url>")];
 
     let boards: Vec<(String,)> =
-        sqlx::query_as("SELECT slug FROM boards WHERE list_level <= 1 ORDER BY id")
+        sqlx::query_as("SELECT slug FROM boards WHERE list_level <= 1 AND audience = 'site' ORDER BY id")
             .fetch_all(&state.pool)
             .await?;
     for (slug,) in &boards {
@@ -98,7 +98,7 @@ pub async fn sitemap(State(state): State<AppState>) -> Result<Response> {
     // 게시물 — lastmod(수정 또는 작성일)
     let posts: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
         r#"SELECT p.id, COALESCE(p.updated_at, p.created_at) FROM posts p JOIN boards b ON b.id = p.board_id
-           WHERE b.list_level <= 1 AND NOT p.is_secret AND NOT p.is_draft ORDER BY p.id DESC LIMIT 500"#,
+           WHERE b.list_level <= 1 AND b.audience = 'site' AND NOT p.is_secret AND NOT p.is_draft ORDER BY p.id DESC LIMIT 500"#,
     )
     .fetch_all(&state.pool)
     .await?;
@@ -159,7 +159,7 @@ pub async fn llms_txt(State(state): State<AppState>) -> Result<Response> {
 
     // 게시판(공개) — 이름 링크
     let boards: Vec<(String, String)> =
-        sqlx::query_as("SELECT name, slug FROM boards WHERE list_level <= 1 ORDER BY id")
+        sqlx::query_as("SELECT name, slug FROM boards WHERE list_level <= 1 AND audience = 'site' ORDER BY id")
             .fetch_all(&state.pool)
             .await?;
     let board_links = boards

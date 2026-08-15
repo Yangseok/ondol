@@ -57,7 +57,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
                       (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id AND NOT p.is_draft) AS post_count
                FROM boards b
                LEFT JOIN board_groups g ON g.id = b.group_id{bjoin}{gjoin}
-              WHERE b.list_level <= $1
+              WHERE b.list_level <= $1 AND b.audience = 'site'
               ORDER BY COALESCE(g.sort_order, 999999), b.id"#,
             name = crate::handlers::localize::BOARD_NAME,
             desc = crate::handlers::localize::BOARD_DESC,
@@ -90,7 +90,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
                FROM posts p
                LEFT JOIN users u ON u.id = p.user_id
                JOIN boards b ON b.id = p.board_id{bjoin}
-              WHERE b.list_level <= $1 AND NOT p.is_draft
+              WHERE b.list_level <= $1 AND b.audience = 'site' AND NOT p.is_draft
               ORDER BY p.id DESC LIMIT 10"#,
             name = crate::handlers::localize::BOARD_NAME,
             bjoin = crate::handlers::localize::board_join(2),

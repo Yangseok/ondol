@@ -1,19 +1,4 @@
 {# 관리자 전용 레이아웃 (D-052) — 공개 헤더 대신 관리자 헤더(브랜드 + 카테고리 드롭다운 메뉴 + 계정)를 한 줄로.
    관리자 페이지는 이 템플릿을 상속하고 {% block content %}만 채우면 된다. #}
 {% extends "base.html" %}
-{% block header %}
-<header class="admin-header">
-  <div class="container admin-header-inner">
-    <a href="/admin" class="admin-brand">{{ site.name }} <span>{{ t(key="nav.admin", lang=lang) }}</span></a>
-    {% include "admin/_nav.html" %}
-    <nav class="admin-top">
-      {# 언어 전환 (D-093) — 공개 헤더와 동일한 세션 언어를 공유 #}
-      <span class="lang-nav">
-        {% for l in langs %}<a href="/lang/{{ l }}" class="lang-link{% if l == lang %} on{% endif %}" rel="nofollow">{{ l | upper }}</a>{% endfor %}
-      </span>
-      <a href="/" class="admin-back">{{ t(key="admin.back_to_site", lang=lang) }}</a>
-      {% if user %}<span class="admin-who">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</span><a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>{% endif %}
-    </nav>
-  </div>
-</header>
-{% endblock header %}
+{% block header %}{% include "admin/_header.html" %}{% endblock header %}

@@ -257,7 +257,47 @@ pub async fn page_context(
             .is_some();
     ctx.insert("ai_enabled", &ai_enabled);
 
+    // 관리자 전용 게시판 메뉴 (D-246) — 관리 헤더의 "내부 게시판" 드롭다운.
+    // 내부 게시판은 URL이 /board/{slug} 그대로라 링크 없이는 진입할 방법이 없다.
+    // 스태프(관리 권한 보유자)에게만 조회한다 — 일반 회원 요청에는 쿼리 자체가 나가지 않는다.
+    let staff_boards: Vec<StaffBoardLink> = match user {
+        Some(u) if u.access().is_staff() => {
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                &format!(
+                    "SELECT b.slug, {bname} AS name, b.staff_cap FROM boards b{bjoin}
+                      WHERE b.audience = 'staff' ORDER BY b.id",
+                    bname = super::localize::BOARD_NAME,
+                    bjoin = super::localize::board_join(1),
+                ),
+            )
+            .bind(&lang)
+            .fetch_all(&state.pool)
+            .await?;
+            let access = u.access();
+            rows.into_iter()
+                // 들어갈 수 없는 게시판은 메뉴에도 없다 — "보이는 메뉴 = 쓸 수 있는 메뉴" (D-048)
+                .filter(|(_, _, cap)| {
+                    crate::domain::board_audience::can_enter(
+                        crate::domain::board_audience::STAFF,
+                        cap,
+                        Some(&access),
+                    )
+                })
+                .map(|(slug, name, _)| StaffBoardLink { slug, name })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    ctx.insert("staff_boards", &staff_boards);
+
     Ok(ctx)
+}
+
+/// 관리 헤더의 내부 게시판 링크 (D-246)
+#[derive(serde::Serialize)]
+struct StaffBoardLink {
+    slug: String,
+    name: String,
 }
 
 // ----- Phase 4 공통 헬퍼 (D-021) -----

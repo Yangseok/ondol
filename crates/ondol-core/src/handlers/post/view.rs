@@ -249,10 +249,9 @@ pub async fn view(
     let Some(post) = fetch_detail(&state, id, &ui).await? else {
         return Ok(Redirect::to("/").into_response());
     };
-    let board = boards::Entity::find_by_id(post.board_id)
-        .one(&state.db)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("게시판이 없습니다"))?;
+    let Some(board) = load_board(&state, post.board_id, &user).await? else {
+        return Ok(Redirect::to("/").into_response());
+    };
 
     // ── 접근 규칙: 읽기 레벨(D-019) · 비밀글(D-020) · 임시저장(D-023) ──
     let admin_view = is_board_admin(&user, &board);
@@ -292,10 +291,15 @@ pub async fn view(
 
     // 글 이동 (D-022): 관리 권한자에게 게시판 목록 제공
     let move_boards = if admin_view {
+        // 내가 들어갈 수 없는 관리자 전용 게시판은 이동 후보에서 뺀다 (D-246) —
+        // 목록에 두면 "보이는데 실패하는" 조작이 된다.
         boards::Entity::find()
             .order_by_asc(boards::Column::Id)
             .all(&state.db)
             .await?
+            .into_iter()
+            .filter(|b| crate::auth::can_enter_board(&user, b))
+            .collect()
     } else {
         Vec::new()
     };

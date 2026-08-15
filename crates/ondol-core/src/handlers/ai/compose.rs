@@ -17,7 +17,7 @@ pub async fn compose_page(State(state): State<AppState>, session: Session) -> Re
         return Ok(Redirect::to("/").into_response());
     }
     let boards: Vec<BoardOpt> = sqlx::query_as(
-        "SELECT slug, name FROM boards WHERE write_level <= $1 ORDER BY id",
+        "SELECT slug, name FROM boards WHERE write_level <= $1 AND audience = 'site' ORDER BY id",
     )
     .bind(user.level)
     .fetch_all(&state.pool)
@@ -127,7 +127,7 @@ pub async fn compose_draft(
         return Ok(Redirect::to("/admin/compose"));
     }
     let Some((board_id, write_level)): Option<(i64, i64)> =
-        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1")
+        sqlx::query_as("SELECT id, write_level FROM boards WHERE slug = $1 AND audience = 'site'")
             .bind(board)
             .fetch_optional(&state.pool)
             .await?

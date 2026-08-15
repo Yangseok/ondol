@@ -91,21 +91,35 @@ fn load() -> HashMap<String, HashMap<String, String>> {
 /// `key`를 `lang`으로 번역. 없으면 기본 언어(ko), 그래도 없으면 **키 원문**을 반환한다
 /// (누락된 번역이 화면에 키로 드러나 눈에 띄게 — 조용한 빈 문자열보다 낫다).
 pub fn translate(lang: &str, key: &str) -> String {
-    // 사이트 오버레이 → 코어(요청 언어) → 코어(기본 언어) → 키 원문 (D-146).
-    // 오버레이도 언어별로 폴백해, 파생 사이트가 한 언어만 손봐도 나머지는 코어를 쓴다.
-    if let Some(v) = overlay_lookup(lang, key) {
+    lookup_chain(lang, key, overlay_lookup, |l, k| {
+        CATALOGS.get(l).and_then(|m| m.get(k)).cloned()
+    })
+}
+
+/// 폴백 체인의 **순수 코어** — 사이트 오버레이 → 코어(요청 언어) → 오버레이(기본) → 코어(기본) → 키 원문 (D-146).
+/// 오버레이도 언어별로 폴백해, 파생 사이트가 한 언어만 손봐도 나머지는 코어를 쓴다.
+///
+/// 조회원을 인자로 받는 이유는 테스트다. 전역 `OVERLAY` 를 건드려 우선순위를 검증하면
+/// **같은 프로세스에서 병렬로 도는 다른 테스트가 그 창에 걸려 간헐적으로 깨진다**(실제로 깨졌다).
+/// 우선순위 규칙 자체는 전역 상태와 무관하므로 여기서 순수하게 못박는다.
+fn lookup_chain(
+    lang: &str,
+    key: &str,
+    overlay: impl Fn(&str, &str) -> Option<String>,
+    core: impl Fn(&str, &str) -> Option<String>,
+) -> String {
+    if let Some(v) = overlay(lang, key) {
         return v;
     }
-    let cats = &*CATALOGS;
-    if let Some(v) = cats.get(lang).and_then(|m| m.get(key)) {
-        return v.clone();
+    if let Some(v) = core(lang, key) {
+        return v;
     }
     if lang != DEFAULT_LANG {
-        if let Some(v) = overlay_lookup(DEFAULT_LANG, key) {
+        if let Some(v) = overlay(DEFAULT_LANG, key) {
             return v;
         }
-        if let Some(v) = cats.get(DEFAULT_LANG).and_then(|m| m.get(key)) {
-            return v.clone();
+        if let Some(v) = core(DEFAULT_LANG, key) {
+            return v;
         }
     }
     key.to_string()
@@ -420,31 +434,51 @@ mod tests {
 mod overlay_tests {
     use super::*;
 
-    /// 오버레이 조회 우선순위 — 순수 함수 수준에서 못박는다 (D-146).
-    /// (전역 OVERLAY 는 프로세스 공유라 통합 테스트에서 건드리지 않는다.)
+    /// 조회 우선순위 — 순수 함수 수준에서 못박는다 (D-146).
+    ///
+    /// **전역 `OVERLAY` 는 건드리지 않는다.** 예전에는 여기서 `OVERLAY` 에 `nav.home` 을 넣었다가
+    /// 지웠는데, 그 짧은 창에 병렬로 돌던 `translate_falls_back_lang_then_default_then_key` 가
+    /// 같은 키를 읽어 간헐적으로 깨졌다. 규칙 검증에 전역 상태가 필요하지 않다.
     #[test]
     fn overlay_is_consulted_before_core_catalog() {
-        // 오버레이가 비어 있으면 코어 값이 그대로 나온다
-        let core = translate("ko", "nav.home");
-        assert_ne!(core, "nav.home", "코어 카탈로그에 있는 키는 번역돼야 한다");
+        let overlay = |lang: &str, key: &str| match (lang, key) {
+            ("ko", "nav.home") => Some("우리집".to_string()),
+            ("en", "only.in.overlay") => Some("Overlay only".to_string()),
+            _ => None,
+        };
+        let core = |lang: &str, key: &str| match (lang, key) {
+            ("ko", "nav.home") => Some("홈".to_string()),
+            ("ko", "nav.login") => Some("로그인".to_string()),
+            ("en", "nav.login") => Some("Log in".to_string()),
+            _ => None,
+        };
 
-        // 오버레이에 같은 키를 넣으면 그쪽이 이긴다
-        if let Ok(mut w) = OVERLAY.write() {
-            w.entry("ko".into()).or_default().insert("nav.home".into(), "우리집".into());
-        }
-        assert_eq!(translate("ko", "nav.home"), "우리집", "오버레이가 코어를 덮어써야 한다");
-
-        // 오버레이에 없는 키는 코어로 폴백
-        assert_eq!(translate("ko", "nav.login"), core_value("ko", "nav.login"));
-
-        // 정리 — 전역 상태를 남기지 않는다
-        if let Ok(mut w) = OVERLAY.write() {
-            w.clear();
-        }
-        assert_eq!(translate("ko", "nav.home"), core, "정리 후 코어 값으로 복귀");
+        // 오버레이가 코어를 덮어쓴다
+        assert_eq!(lookup_chain("ko", "nav.home", overlay, core), "우리집");
+        // 오버레이에 없는 키는 코어로
+        assert_eq!(lookup_chain("en", "nav.login", overlay, core), "Log in");
+        // 요청 언어에 아무것도 없으면 기본 언어(ko)로 — 오버레이가 코어보다 먼저
+        assert_eq!(lookup_chain("ja", "nav.home", overlay, core), "우리집");
+        assert_eq!(lookup_chain("ja", "nav.login", overlay, core), "로그인");
+        // 코어에 아예 없어도 오버레이만으로 번역된다(파생 사이트 전용 문구)
+        assert_eq!(lookup_chain("en", "only.in.overlay", overlay, core), "Overlay only");
+        // 아무 데도 없으면 키 원문(누락 가시화)
+        assert_eq!(lookup_chain("ko", "__missing__", overlay, core), "__missing__");
     }
 
-    fn core_value(lang: &str, key: &str) -> String {
-        CATALOGS.get(lang).and_then(|m| m.get(key)).cloned().unwrap_or_else(|| key.to_string())
+    /// 배선 검증 — 전역 오버레이에 넣은 값이 `translate` 로 실제로 나오는가.
+    ///
+    /// **코어 카탈로그에 없는 전용 키만** 쓴다. 다른 테스트가 읽는 키를 건드리지 않으므로
+    /// 병렬 실행에 안전하고, 끝나고 지우지 않아도 아무에게도 영향이 없다.
+    #[test]
+    fn global_overlay_is_wired_into_translate() {
+        const PROBE: &str = "__overlay_probe__.only_used_here";
+        assert_eq!(translate("ko", PROBE), PROBE, "코어에 없는 키는 원문 그대로");
+        if let Ok(mut w) = OVERLAY.write() {
+            w.entry("ko".into()).or_default().insert(PROBE.into(), "덮어쓴 값".into());
+        }
+        assert_eq!(translate("ko", PROBE), "덮어쓴 값", "오버레이가 translate 에 연결돼 있어야 한다");
+        // 미지원 언어도 기본 언어 오버레이로 폴백한다
+        assert_eq!(translate("xx", PROBE), "덮어쓴 값");
     }
 }

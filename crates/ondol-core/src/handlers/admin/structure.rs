@@ -31,6 +31,8 @@ struct BoardRow {
     manager_count: i64,
     skin: String,
     skin_opts: String,
+    audience: String,
+    staff_cap: String,
     post_count: i64,
 }
 
@@ -65,6 +67,14 @@ pub struct BoardForm {
     /// 부관리자 아이디(username). 빈 값이면 해제
     #[serde(default)]
     pub manager: String,
+    /// 공개 대상 (D-246): "site"=사이트 공개, "staff"=관리자 전용(내부).
+    /// **필드가 없으면 `None`** — 부분 폼 제출에 공개/비공개가 뒤집히지 않도록 기존 값을 유지한다.
+    #[serde(default)]
+    pub audience: Option<String>,
+    /// 관리자 전용일 때 요구할 관리 권한 키 (D-246). 빈 값이면 스태프 전원.
+    /// audience 와 같은 이유로 `Option`.
+    #[serde(default)]
+    pub staff_cap: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -143,6 +153,7 @@ pub async fn boards(
     let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     let board_list = sqlx::query_as::<_, BoardRow>(
         r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin, b.skin_opts,
+                  b.audience, b.staff_cap,
                   g.name AS group_name, m.username AS manager_name,
                   (SELECT COUNT(*) FROM board_managers bm WHERE bm.board_id = b.id) AS manager_count,
                   (SELECT COUNT(*) FROM posts p WHERE p.board_id = b.id) AS post_count
@@ -166,6 +177,16 @@ pub async fn boards(
     Ok(render(&state, "admin/boards.html", &ctx)?.into_response())
 }
 
+/// 관리자 전용 게시판이 요구할 수 있는 권한 목록 (id, 표시명) — 표시명은 카탈로그 `cap.<id>` (D-093/D-246).
+async fn staff_cap_options(state: &AppState, session: &Session) -> Vec<(String, String)> {
+    let lang = crate::handlers::ui_lang(state, session).await;
+    state
+        .capabilities
+        .iter()
+        .map(|c| (c.as_str().to_string(), crate::i18n::translate(&lang, &c.i18n_key())))
+        .collect()
+}
+
 /// GET /admin/boards/new — 새 게시판 등록 폼
 pub async fn board_new_form(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Boards>) -> Result<Response> {
     let groups = board_groups::Entity::find()
@@ -175,6 +196,7 @@ pub async fn board_new_form(State(state): State<AppState>, session: Session, Req
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("groups", &groups);
     ctx.insert("skins", &installed_skins(&state).await);
+    ctx.insert("staff_caps", &staff_cap_options(&state, &session).await);
     Ok(render(&state, "admin/board_new.html", &ctx)?.into_response())
 }
 
@@ -197,6 +219,43 @@ async fn normalize_skin(state: &AppState, raw: &str) -> String {
 
 fn clamp_level(v: Option<i64>, fallback: i64) -> i64 {
     v.unwrap_or(fallback).clamp(1, 10)
+}
+
+/// 폼의 공개 대상 → 저장값 (D-246).
+///
+/// **아는 값이 왔을 때만 바꾸고, 아니면 현재 값을 유지한다.** 저장된 값을 해석하는
+/// `Audience::parse` 는 "site 가 아니면 닫힘"이 옳지만(유출 방지), 폼 입력에 같은 규칙을 쓰면
+/// audience 필드를 담지 않은 부분 폼 제출 하나로 **공개 게시판이 통째로 잠긴다**.
+/// 뒤집힘은 양방향 모두 사고이므로, 명시적 지정이 없으면 아무 일도 일어나지 않는 편이 맞다.
+fn resolve_audience(submitted: Option<&str>, current: &str) -> String {
+    use crate::domain::board_audience::{Audience, SITE, STAFF};
+    match submitted.map(str::trim) {
+        Some(STAFF) => STAFF.to_string(),
+        Some(SITE) => SITE.to_string(),
+        // 값이 없거나 모르는 값 → 현재 값 유지(현재 값 해석은 닫힘 우선 규칙 그대로)
+        _ => Audience::parse(current).as_str().to_string(),
+    }
+}
+
+/// 관리자 전용 게시판이 요구할 권한 키 (D-246).
+///
+/// **실재하는 권한만 통과시킨다** — 오타가 저장되면 슈퍼관리자 외에는 아무도 못 여는
+/// 게시판이 만들어지고, 원인이 화면 어디에도 드러나지 않는다.
+/// 사이트 정의 권한(D-164)도 `state.capabilities` 에 들어 있으므로 함께 검증된다.
+fn resolve_staff_cap(
+    state: &AppState,
+    audience: &str,
+    submitted: Option<&str>,
+    current: &str,
+) -> String {
+    if audience != crate::domain::board_audience::STAFF {
+        return String::new(); // 공개 게시판에 요구 권한이 남아 있으면 혼란만 준다
+    }
+    let key = submitted.map(str::trim).unwrap_or(current);
+    match crate::domain::access::parse(&state.capabilities, key) {
+        Some(cap) => cap.as_str().to_string(),
+        None => String::new(), // 스태프 전원
+    }
 }
 
 /// 부관리자 username → 회원 id (없거나 빈 값이면 None)
@@ -254,6 +313,7 @@ pub async fn board_create(
 ) -> Result<Redirect> {
     let slug = form.slug.trim().to_lowercase();
     let name = form.name.trim();
+    let audience = resolve_audience(form.audience.as_deref(), crate::domain::board_audience::SITE);
     if !slug.is_empty()
         && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         && !name.is_empty()
@@ -279,6 +339,8 @@ pub async fn board_create(
                 point_write: Set(form.point_write.unwrap_or(10)),
                 point_comment: Set(form.point_comment.unwrap_or(5)),
                 point_download: Set(form.point_download.unwrap_or(0).max(0)),
+                audience: Set(audience.clone()),
+                staff_cap: Set(resolve_staff_cap(&state, &audience, form.staff_cap.as_deref(), "")),
                 manager_id: Set(resolve_manager(&state, &form.manager).await?),
                 ..Default::default()
             }
@@ -354,6 +416,7 @@ pub async fn board_edit_form(
     ctx.insert("perm_groups", &perm_groups);
     ctx.insert("perm_ranks", &perm_ranks);
     ctx.insert("skins", &installed_skins(&state).await);
+    ctx.insert("staff_caps", &staff_cap_options(&state, &session).await);
     Ok(render(&state, "admin/board_edit.html", &ctx)?.into_response())
 }
 
@@ -371,6 +434,8 @@ pub async fn board_edit(
     if !name.is_empty() {
         // 다중 관리자 (D-049): username 목록 → board_managers, 대표는 manager_id에 동기화(목록 표시용)
         let manager_ids = resolve_managers(&state, &form.manager).await?;
+        // 공개 대상(D-246)은 폼이 값을 보냈을 때만 바뀐다 — 아래에서 board 가 소비되므로 먼저 복사한다
+        let (prev_audience, prev_staff_cap) = (board.audience.clone(), board.staff_cap.clone());
         let mut am: boards::ActiveModel = board.into();
         am.name = Set(name.to_string());
         am.description = Set(form.description.trim().to_string());
@@ -386,6 +451,10 @@ pub async fn board_edit(
         am.point_write = Set(form.point_write.unwrap_or(10));
         am.point_comment = Set(form.point_comment.unwrap_or(5));
         am.point_download = Set(form.point_download.unwrap_or(0).max(0));
+        let audience = resolve_audience(form.audience.as_deref(), &prev_audience);
+        am.staff_cap =
+            Set(resolve_staff_cap(&state, &audience, form.staff_cap.as_deref(), &prev_staff_cap));
+        am.audience = Set(audience);
         am.manager_id = Set(manager_ids.first().copied());
         am.update(&state.db).await?;
         set_board_managers(&state, id, &manager_ids).await?;
@@ -735,3 +804,32 @@ pub async fn menu_move(
 // POST /admin/menus/bulk-delete — 선택한 메뉴 일괄 삭제 (하위 메뉴는 FK CASCADE).
 bulk_delete_handler!(menus_bulk_delete, menus::Entity, menus::Column, Capability::Settings, "/admin/menus");
 
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_audience;
+    use crate::domain::board_audience::{SITE, STAFF};
+
+    /// 이 규칙은 실제로 한 번 깨졌다 — 폼이 audience 를 안 보내자 "site 가 아니면 닫힘"
+    /// 규칙이 그대로 적용돼 **공개 게시판이 관리자 전용으로 뒤집혔다**. 양방향 모두 막는다.
+    #[test]
+    fn missing_field_changes_nothing() {
+        assert_eq!(resolve_audience(None, SITE), SITE);
+        assert_eq!(resolve_audience(None, STAFF), STAFF);
+    }
+
+    #[test]
+    fn explicit_value_switches_both_ways() {
+        assert_eq!(resolve_audience(Some("staff"), SITE), STAFF);
+        assert_eq!(resolve_audience(Some("site"), STAFF), SITE);
+        assert_eq!(resolve_audience(Some(" staff "), SITE), STAFF);
+    }
+
+    #[test]
+    fn unknown_value_keeps_the_current_setting() {
+        assert_eq!(resolve_audience(Some("secret"), SITE), SITE);
+        assert_eq!(resolve_audience(Some(""), STAFF), STAFF);
+        // 저장된 값이 손상돼 있으면 닫힘 쪽으로 정규화된다(유출 방지, Audience::parse 규칙)
+        assert_eq!(resolve_audience(None, "garbage"), STAFF);
+    }
+}

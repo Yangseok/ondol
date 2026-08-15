@@ -22,6 +22,16 @@
     </span>
   </span>
   {% endif %}
+  {# 내부 게시판 (D-246) — 관리자 전용 게시판은 URL이 /board/{slug} 그대로라 이 메뉴가 유일한 진입점이다.
+     staff_boards 는 page_context 가 "내가 들어갈 수 있는 것"만 담는다(D-048). 없으면 메뉴도 없다. #}
+  {% if staff_boards %}
+  <span class="admin-menu-item has-drop">
+    <span class="admin-menu-label" tabindex="0">{{ t(key="adm.staff_boards", lang=lang) }} <span class="caret">▾</span></span>
+    <span class="admin-drop">
+      {% for b in staff_boards %}<a href="/board/{{ b.slug }}">{{ b.name }}</a>{% endfor %}
+    </span>
+  </span>
+  {% endif %}
   {% if show_member %}
   <span class="admin-menu-item has-drop">
     <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_members", lang=lang) }} <span class="caret">▾</span></span>
