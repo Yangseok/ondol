@@ -160,6 +160,8 @@ pub async fn checkout(
         Err(PlaceFailure::Unavailable) => Ok(Redirect::to("/shop/cart?error=unavailable")),
         // 합계 폭주 (D-153) — 500이 아니라 "수량을 줄이세요"가 사용자가 할 수 있는 일이다
         Err(PlaceFailure::AmountTooLarge) => Ok(Redirect::to("/shop/cart?error=too_large")),
+        // 웹 장바구니로는 닿기 어려운 상한이지만(D-250), 같은 유스케이스를 지나므로 안내는 갖춘다
+        Err(PlaceFailure::TooManyLines) => Ok(Redirect::to("/shop/cart?error=too_many_items")),
     }
 }
 

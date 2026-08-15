@@ -30,6 +30,8 @@ pub enum PlaceFailure {
     Unavailable,
     /// 합계가 표현 가능한 범위를 넘었다 (D-153) — 사용자가 수량을 줄이면 해결된다.
     AmountTooLarge,
+    /// 한 주문의 줄 수 상한을 넘었다 (D-250) — 품목을 나눠 주문하면 해결된다.
+    TooManyLines,
 }
 
 /// 주문 영속 포트 (도메인이 정의하고 인프라가 구현). Send 보장(axum 핸들러 호환).
@@ -81,6 +83,8 @@ impl<R: ShopRepository> PlaceOrderService<R> {
             Err(OrderError::EmptyCart) => return Ok(Err(PlaceFailure::EmptyCart)),
             // 금액 폭주는 사용자가 수량을 줄이면 풀리는 상황 — 500이 아니라 안내로 (D-153)
             Err(OrderError::AmountOverflow) => return Ok(Err(PlaceFailure::AmountTooLarge)),
+            // 줄 수 상한도 사용자가 나눠 주문하면 풀리는 상황이다 (D-250)
+            Err(OrderError::TooManyLines) => return Ok(Err(PlaceFailure::TooManyLines)),
             // CartLine은 적재 시 이미 검증되므로 그 밖의 도메인 오류는 발생하지 않는다
             Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
         };
@@ -104,6 +108,7 @@ impl<R: ShopRepository> PlaceOrderService<R> {
             Ok(d) => d,
             Err(OrderError::EmptyCart) => return Ok(Err(PlaceFailure::EmptyCart)),
             Err(OrderError::AmountOverflow) => return Ok(Err(PlaceFailure::AmountTooLarge)), // D-153
+            Err(OrderError::TooManyLines) => return Ok(Err(PlaceFailure::TooManyLines)), // D-250
             Err(e) => return Err(anyhow::anyhow!("예상치 못한 도메인 오류: {e:?}")),
         };
         match self.repo.place_order_items(user_id, &draft).await? {

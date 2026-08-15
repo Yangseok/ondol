@@ -59,30 +59,41 @@ pub async fn create_order(
 
         // 품목 검증 + 도메인 줄 구성 — 읽기 전용 사전 검사. 재고 차감·주문 기록·배송비 규칙은
         // 웹 체크아웃과 같은 PlaceOrderService/리포지토리 트랜잭션이 담당한다(단일 경로, D-035).
+        // 품목 수만큼 쿼리를 돌지 않는다 (D-250) — 예전에는 줄마다 상품 조회 + 옵션 존재 확인으로
+        // **2N 쿼리**가 나갔다. 줄 수 상한(도메인)이 생겼어도 100줄이면 200쿼리다. 한 번에 읽고
+        // 판정은 메모리에서 한다. 판정 순서는 그대로라 오류 응답도 예전과 같다.
+        let ids: Vec<i64> = body.items.iter().map(|it| it.product_id).collect();
+        let prod_rows: Vec<(i64, String, i64, bool)> = sqlx::query_as(
+            "SELECT id, name, price, is_active FROM shop_products WHERE id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(db_500)?;
+        let products: std::collections::HashMap<i64, (String, i64, bool)> =
+            prod_rows.into_iter().map(|(id, n, p, a)| (id, (n, p, a))).collect();
+        let opt_rows: Vec<(i64,)> = sqlx::query_as(
+            "SELECT DISTINCT product_id FROM shop_product_options WHERE product_id = ANY($1) AND is_active",
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(db_500)?;
+        let with_options: std::collections::HashSet<i64> =
+            opt_rows.into_iter().map(|(id,)| id).collect();
+
         let mut lines: Vec<CartLine> = Vec::with_capacity(body.items.len());
         for it in &body.items {
             let Ok(qty) = Quantity::new(it.qty) else {
                 return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Quantity must be at least 1."));
             };
-            let prod: Option<(String, i64, bool)> =
-                sqlx::query_as("SELECT name, price, is_active FROM shop_products WHERE id = $1")
-                    .bind(it.product_id)
-                    .fetch_optional(&state.pool)
-                    .await
-                    .map_err(db_500)?;
-            let Some((name, price, active)) = prod else {
+            let Some((name, price, active)) = products.get(&it.product_id).cloned() else {
                 return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Product not found."));
             };
             if !active {
                 return Err(err_json(StatusCode::BAD_REQUEST, "unavailable", "This product is not for sale."));
             }
-            let (has_opt,): (bool,) =
-                sqlx::query_as("SELECT EXISTS(SELECT 1 FROM shop_product_options WHERE product_id = $1 AND is_active)")
-                    .bind(it.product_id)
-                    .fetch_one(&state.pool)
-                    .await
-                    .map_err(db_500)?;
-            if has_opt {
+            if with_options.contains(&it.product_id) {
                 return Err(err_json(StatusCode::BAD_REQUEST, "options_unsupported", "Products with options don't support API ordering yet."));
             }
             let Ok(unit_price) = Money::new(price) else {
@@ -121,6 +132,14 @@ pub async fn create_order(
             }
             Ok(Err(PlaceFailure::EmptyCart)) => {
                 return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "Order items are required."));
+            }
+            // 줄 수 상한 초과 (D-250) — 나눠 주문하면 해결된다
+            Ok(Err(PlaceFailure::TooManyLines)) => {
+                return Err(err_json(
+                    StatusCode::BAD_REQUEST,
+                    "too_many_items",
+                    "Too many items in one order. Split them into separate orders.",
+                ));
             }
             // 합계가 표현 범위를 넘음 (D-153) — 수량을 줄이면 해결된다
             Ok(Err(PlaceFailure::AmountTooLarge)) => {

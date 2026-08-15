@@ -14,6 +14,8 @@ pub enum OrderError {
     EmptyCart,
     /// 금액 계산이 i64 범위를 넘었다 (D-153)
     AmountOverflow,
+    /// 한 주문에 담을 수 있는 줄 수를 넘겼다 (D-250)
+    TooManyLines,
 }
 
 /// 금액(원) — 음수 불가 값 객체
@@ -179,6 +181,12 @@ impl OrdererInfo {
     }
 }
 
+/// 한 주문에 담을 수 있는 최대 줄 수 (D-250).
+///
+/// 사람이 장바구니로 만들 수 있는 규모를 넉넉히 덮으면서, 자동화된 요청이 쿼리·계산을
+/// 무한정 늘리지 못하게 하는 선이다.
+pub const MAX_ORDER_LINES: usize = 100;
+
 /// 주문 초안(애그리거트) — 장바구니 + 배송정책으로부터 합계/배송비/총액을 계산한다.
 /// 빈 장바구니 등 불변식을 생성 시점에 강제한다.
 #[derive(Debug)]
@@ -199,6 +207,13 @@ impl DraftOrder {
         if lines.is_empty() {
             return Err(OrderError::EmptyCart);
         }
+        // 줄 수 상한 (D-250) — 외부 주문 API 는 장바구니 UI 를 거치지 않으므로 items 를 무한정
+        // 보낼 수 있었다. 품목마다 상품을 조회하던 시절엔 그대로 쿼리 수가 됐다.
+        // `Quantity::MAX` 가 한 줄의 상한이듯, 줄 수의 상한도 도메인이 갖는다 — 웹·API 가 같은
+        // 경로를 지나므로(D-035) 한 곳에서 막으면 둘 다 막힌다.
+        if lines.len() > MAX_ORDER_LINES {
+            return Err(OrderError::TooManyLines);
+        }
         let mut subtotal = Money::zero();
         for l in &lines {
             subtotal = subtotal.checked_add(l.subtotal()?)?;
@@ -211,6 +226,33 @@ impl DraftOrder {
 
 #[cfg(test)]
 mod tests {
+
+    /// 외부 주문 API 는 장바구니 UI 를 거치지 않는다 — items 를 무한정 보낼 수 있었고,
+    /// 품목마다 상품을 조회하던 시절엔 그대로 쿼리 수가 됐다 (D-250).
+    #[test]
+    fn an_order_cannot_carry_unbounded_lines() {
+        let orderer = || {
+            OrdererInfo::new("받는이", "010-0000-0000", "주소", "", "").expect("주문자")
+        };
+        let line = || CartLine {
+            product_id: 1,
+            option_id: None,
+            product_name: "상품".into(),
+            option_name: String::new(),
+            unit_price: Money::new(1000).unwrap(),
+            qty: Quantity::new(1).unwrap(),
+        };
+        let ship = ShippingPolicy { fee: Money::zero(), free_threshold: None };
+
+        let ok = vec![line(); MAX_ORDER_LINES];
+        assert!(DraftOrder::new(ok, orderer(), &ship).is_ok(), "상한까지는 통과한다");
+
+        let too_many = vec![line(); MAX_ORDER_LINES + 1];
+        assert_eq!(
+            DraftOrder::new(too_many, orderer(), &ship).unwrap_err(),
+            OrderError::TooManyLines
+        );
+    }
 
     /// 이 파서가 없던 시절, 관리자가 목록에 보이는 `10,000` 을 그대로 붙여넣으면
     /// `parse::<i64>()` 가 실패하고 `unwrap_or(0)` 이 **기존 가격을 0원으로 덮어썼다**.
