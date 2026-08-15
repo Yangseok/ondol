@@ -5,7 +5,7 @@
 //! 각 테스트는 끝에서 arithmetic으로 복원한다.
 
 mod common;
-use common::{extract_csrf, new_client, sql_set, uniq, TestApp, PW};
+use common::{extract_csrf, lock_shared, new_client, sql_set, uniq, TestApp, LOCK_CAPTCHA_PROVIDER, PW};
 use ondol_core::tokio::sync::Mutex;
 
 static GATE: Mutex<()> = Mutex::const_new(());
@@ -43,6 +43,9 @@ fn register_form<'a>(
 async fn image_captcha_register_flow() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
+    // 프로세스 안(GATE)만으로는 부족하다 — cargo 는 테스트 파일마다 별도 프로세스를 병렬로 돌린다.
+    // 배타 잠금으로 다른 파일의 회원가입(공유 잠금)과 갈라 놓는다.
+    let _global = lock_shared(LOCK_CAPTCHA_PROVIDER).await;
     sql_set(&app.pool, "captcha_provider", "image").await;
 
     // 폼이 이미지 캡차로 렌더된다
@@ -104,6 +107,9 @@ async fn image_captcha_register_flow() {
 async fn turnstile_without_keys_falls_back_to_arithmetic() {
     let Some(app) = TestApp::spawn().await else { return };
     let _g = GATE.lock().await;
+    // 프로세스 안(GATE)만으로는 부족하다 — cargo 는 테스트 파일마다 별도 프로세스를 병렬로 돌린다.
+    // 배타 잠금으로 다른 파일의 회원가입(공유 잠금)과 갈라 놓는다.
+    let _global = lock_shared(LOCK_CAPTCHA_PROVIDER).await;
     // 키(.env) 없이 설정만 turnstile이면 fail-safe로 산술 캡차가 나와야 한다
     sql_set(&app.pool, "captcha_provider", "turnstile").await;
 

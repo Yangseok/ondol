@@ -37,15 +37,6 @@ pub async fn pages_list(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM pages WHERE ($1 = '' OR title ILIKE $2 OR slug ILIKE $2)",
-    )
-    .bind(&q)
-    .bind(&like)
-    .fetch_one(&state.pool)
-    .await?;
-    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     #[derive(Serialize, sqlx::FromRow)]
     struct PageRow {
         id: i64,
@@ -53,16 +44,15 @@ pub async fn pages_list(
         title: String,
         updated_at: DateTime<Utc>,
     }
-    let list = sqlx::query_as::<_, PageRow>(
+    let (list, pager) = crate::handlers::search_page::<PageRow>(
+        &state.pool,
+        "SELECT COUNT(*) FROM pages WHERE ($1 = '' OR title ILIKE $2 OR slug ILIKE $2)",
         "SELECT id, slug, title, updated_at FROM pages
          WHERE ($1 = '' OR title ILIKE $2 OR slug ILIKE $2)
          ORDER BY id LIMIT $3 OFFSET $4",
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("pages", &list);

@@ -79,5 +79,5 @@ pub use middleware::{
     upload_limit_guard, visitor_track,
 };
 pub use ops::{health, metrics};
-pub use pager::{paginate, ListQuery, Pager, ADMIN_PER_PAGE};
+pub use pager::{paginate, search_page, ListQuery, Pager, ADMIN_PER_PAGE};
 pub use render::{invalidate_skin_features, render, skin_features, skin_has, skin_template};

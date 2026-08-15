@@ -323,6 +323,8 @@ impl TestApp {
         let c = new_client();
         let username = format!("u{}", uniq());
         let nickname = format!("n{}", uniq());
+        // 캡차 형식은 전역 설정이다 — 바꾸는 테스트와 갈라 놓는다 (공유 모드라 가입끼리는 병렬).
+        let _captcha_gate = lock_read(LOCK_CAPTCHA_PROVIDER).await;
         let html = self.cget_text(&c, "/register").await;
         let csrf = extract_csrf(&html);
         let captcha = solve_captcha(&html);
@@ -351,6 +353,8 @@ impl TestApp {
     pub async fn register_on(&self, c: &reqwest::Client) -> String {
         let username = format!("u{}", uniq());
         let nickname = format!("n{}", uniq());
+        // 캡차 형식은 전역 설정이다 — 바꾸는 테스트와 갈라 놓는다 (공유 모드라 가입끼리는 병렬).
+        let _captcha_gate = lock_read(LOCK_CAPTCHA_PROVIDER).await;
         let html = self.cget_text(c, "/register").await;
         let csrf = extract_csrf(&html);
         let captcha = solve_captcha(&html);
@@ -377,6 +381,8 @@ impl TestApp {
     /// 이메일을 지정해 가입을 시도한다 (D-147 중복 검사 테스트용). 성공 여부만 돌려준다.
     pub async fn register_with_email(&self, email: &str) -> bool {
         let c = new_client();
+        // 캡차 형식은 전역 설정이다 — 바꾸는 테스트와 갈라 놓는다 (공유 모드라 가입끼리는 병렬).
+        let _captcha_gate = lock_read(LOCK_CAPTCHA_PROVIDER).await;
         let html = self.cget_text(&c, "/register").await;
         let csrf = extract_csrf(&html);
         let captcha = solve_captcha(&html);
@@ -608,6 +614,15 @@ pub const LOCK_PAY_SETTINGS: i64 = 729_004;
 /// `site_settings.theme` — 활성 테마는 사이트에 하나뿐 (D-066/D-144).
 #[allow(dead_code)]
 pub const LOCK_ACTIVE_THEME: i64 = 729_005;
+/// `site_settings.captcha_provider` — 회원가입 폼의 캡차 형식을 좌우하는 전역 설정 (D-091).
+///
+/// 프로세스 안에서만 직렬화(tokio Mutex)하면 부족하다. cargo 는 테스트 **파일마다 별도
+/// 프로세스**를 병렬로 돌리므로, captcha 테스트가 `image`/`turnstile` 로 바꿔 둔 창에
+/// 다른 파일의 회원가입이 들어와 산술 캡차 파싱에 실패한다(`strong 없음`).
+/// 그래서 프로바이더를 **바꾸는 쪽은 배타**로, 회원가입처럼 **읽기만 하는 쪽은 공유**로 잡는다 —
+/// 가입끼리는 병렬을 유지한 채 설정 변경 구간만 갈라 낸다.
+#[allow(dead_code)]
+pub const LOCK_CAPTCHA_PROVIDER: i64 = 729_006;
 
 /// 잡을 **적재하기 전에** 잡아야 한다 — 적재 후에 잡으면 그 사이에 남이 집어간다.
 #[allow(dead_code)]
@@ -619,6 +634,24 @@ pub async fn lock_worker_queue() -> SharedLock {
 ///
 /// **읽기 직전이 아니라 쓰기 시작 전에** 잡아야 한다 — before/after 를 비교하는 테스트는
 /// 그 사이에 남이 끼어들면 그대로 깨진다.
+/// 공유(읽기) 모드 잠금 — 같은 키의 공유 보유자끼리는 서로 막지 않고, 배타 보유자와만 배타적이다.
+/// 전역 설정을 **읽어서 쓰는** 구간(회원가입의 캡차 풀이 등)에 쓴다.
+#[allow(dead_code)]
+pub async fn lock_read(key: i64) -> SharedLock {
+    use ondol_core::sqlx::Connection;
+    let url = std::env::var("TEST_DATABASE_URL")
+        .unwrap_or_else(|_| "postgres://ondol:ondol@localhost:5432/ondol_test".to_string());
+    let mut conn = ondol_core::sqlx::PgConnection::connect(&url)
+        .await
+        .expect("잠금 전용 커넥션");
+    ondol_core::sqlx::query("SELECT pg_advisory_lock_shared($1)")
+        .bind(key)
+        .execute(&mut conn)
+        .await
+        .expect("공유(읽기) 구간 잠금");
+    SharedLock(conn)
+}
+
 #[allow(dead_code)]
 pub async fn lock_shared(key: i64) -> SharedLock {
     use ondol_core::sqlx::Connection;

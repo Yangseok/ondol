@@ -35,14 +35,6 @@ pub async fn polls_list(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM polls WHERE ($1 = '' OR question ILIKE $2)")
-            .bind(&q)
-            .bind(&like)
-            .fetch_one(&state.pool)
-            .await?;
-    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     #[derive(Serialize, sqlx::FromRow)]
     struct PollRow {
         id: i64,
@@ -51,19 +43,18 @@ pub async fn polls_list(
         created_at: DateTime<Utc>,
         total_votes: i64,
     }
-    let rows = sqlx::query_as::<_, PollRow>(
+    let (rows, pager) = crate::handlers::search_page::<PollRow>(
+        &state.pool,
+        "SELECT COUNT(*) FROM polls WHERE ($1 = '' OR question ILIKE $2)",
         r#"SELECT p.id, p.question, p.is_active, p.created_at,
                   -- SUM(BIGINT)은 NUMERIC을 반환하므로 i64 디코딩을 위해 BIGINT로 캐스팅
                   COALESCE((SELECT SUM(i.votes) FROM poll_items i WHERE i.poll_id = p.id), 0)::BIGINT AS total_votes
            FROM polls p
            WHERE ($1 = '' OR p.question ILIKE $2)
            ORDER BY p.id DESC LIMIT $3 OFFSET $4"#,
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("polls", &rows);

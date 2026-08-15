@@ -199,27 +199,17 @@ pub async fn admin_api(
 ) -> Result<Response> {
     let user = Some(user);
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) = sqlx::query_as(
+    let (apps, pager) = crate::handlers::search_page::<AppRow>(
+        &state.pool,
         "SELECT COUNT(*) FROM api_clients a WHERE ($1 = '' OR a.name ILIKE $2 OR a.client_id ILIKE $2)",
-    )
-    .bind(&q)
-    .bind(&like)
-    .fetch_one(&state.pool)
-    .await?;
-    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
-    let apps = sqlx::query_as::<_, AppRow>(
         "SELECT a.id, a.client_id, a.name, a.description, a.scopes, a.pending_scopes, a.write_mode,
                 a.is_active, a.created_at, u.nickname AS owner_name
          FROM api_clients a LEFT JOIN users u ON u.id = a.owner_user_id
          WHERE ($1 = '' OR a.name ILIKE $2 OR a.client_id ILIKE $2)
          ORDER BY a.id DESC LIMIT $3 OFFSET $4",
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("apps", &apps);

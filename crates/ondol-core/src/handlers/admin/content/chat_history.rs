@@ -49,19 +49,12 @@ pub async fn chat_conversations_list(
     Query(params): Query<ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) = sqlx::query_as(
+    let (rows, pager) = crate::handlers::search_page::<ConversationRow>(
+        &state.pool,
         r#"SELECT COUNT(*) FROM chat_conversations c
            WHERE ($1 = '' OR c.title ILIKE $2 OR EXISTS(
                      SELECT 1 FROM chat_participants p JOIN users u ON u.id = p.user_id
                       WHERE p.conversation_id = c.id AND u.nickname ILIKE $2))"#,
-    )
-    .bind(&q)
-    .bind(&like)
-    .fetch_one(&state.pool)
-    .await?;
-    let pager = paginate(params.page.unwrap_or(1), total, ADMIN_PER_PAGE);
-    let rows = sqlx::query_as::<_, ConversationRow>(
         r#"SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar,
                   (SELECT COUNT(*) FROM chat_participants p WHERE p.conversation_id = c.id) AS participant_count,
                   (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id) AS message_count,
@@ -73,12 +66,9 @@ pub async fn chat_conversations_list(
                      SELECT 1 FROM chat_participants p JOIN users u ON u.id = p.user_id
                       WHERE p.conversation_id = c.id AND u.nickname ILIKE $2))
            ORDER BY c.id DESC LIMIT $3 OFFSET $4"#,
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;

@@ -142,16 +142,9 @@ pub async fn boards(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) = sqlx::query_as(
+    let (board_list, pager) = crate::handlers::search_page::<BoardRow>(
+        &state.pool,
         "SELECT COUNT(*) FROM boards b WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)",
-    )
-    .bind(&q)
-    .bind(&like)
-    .fetch_one(&state.pool)
-    .await?;
-    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
-    let board_list = sqlx::query_as::<_, BoardRow>(
         r#"SELECT b.id, b.slug, b.name, b.description, b.write_level, b.skin, b.skin_opts,
                   b.audience, b.staff_cap,
                   g.name AS group_name, m.username AS manager_name,
@@ -162,12 +155,9 @@ pub async fn boards(
            LEFT JOIN users m ON m.id = b.manager_id
            WHERE ($1 = '' OR b.name ILIKE $2 OR b.slug ILIKE $2)
            ORDER BY b.id LIMIT $3 OFFSET $4"#,
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
 
     let mut ctx = page_context(&state, &session, &Some(user)).await?;

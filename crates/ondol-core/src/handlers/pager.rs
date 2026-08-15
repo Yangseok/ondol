@@ -48,6 +48,45 @@ pub fn paginate(page: i64, total: i64, per_page: i64) -> Pager {
     }
 }
 
+/// 검색어 + 페이지네이션이 붙은 관리자 목록 조회 (D-043 후속, D-248).
+///
+/// 여덟 화면이 **똑같은 여섯 줄**을 반복하고 있었다 — COUNT 조회 → `paginate` → 목록 조회에
+/// `.bind(&q).bind(&like).bind(pager.per_page).bind(pager.offset)`. SQL 은 화면마다 다르지만
+/// 바인딩 규약과 순서는 하나였고, 그래서 새 화면을 만들 때마다 그 규약을 기억해 다시 써야 했다.
+/// 규약을 이 함수 안에 가둔다:
+///
+/// - `count_sql`: `$1` = 검색어(빈 문자열이면 전체), `$2` = `%검색어%`
+/// - `list_sql` : 위에 더해 `$3` = LIMIT, `$4` = OFFSET
+///
+/// `%` 를 씌우는 것도 여기서 한다 — 호출부가 `like` 를 직접 만들다 보면 한 곳쯤은
+/// 이스케이프나 대소문자 처리가 어긋난다.
+pub async fn search_page<T>(
+    pool: &sqlx::PgPool,
+    count_sql: &str,
+    list_sql: &str,
+    q: &str,
+    page: Option<i64>,
+) -> crate::error::Result<(Vec<T>, Pager)>
+where
+    T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin,
+{
+    let like = format!("%{q}%");
+    let (total,): (i64,) = sqlx::query_as(count_sql)
+        .bind(q)
+        .bind(&like)
+        .fetch_one(pool)
+        .await?;
+    let pager = paginate(page.unwrap_or(1), total, ADMIN_PER_PAGE);
+    let rows = sqlx::query_as::<_, T>(list_sql)
+        .bind(q)
+        .bind(&like)
+        .bind(pager.per_page)
+        .bind(pager.offset)
+        .fetch_all(pool)
+        .await?;
+    Ok((rows, pager))
+}
+
 /// 관리자 목록 공용 쿼리 파라미터 (페이지 + 키워드 검색)
 #[derive(serde::Deserialize)]
 pub struct ListQuery {

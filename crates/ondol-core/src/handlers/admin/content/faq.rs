@@ -38,30 +38,21 @@ pub async fn faqs_list(
     axum::extract::Query(params): axum::extract::Query<crate::handlers::ListQuery>,
 ) -> Result<Response> {
     let q = params.q.unwrap_or_default().trim().to_string();
-    let like = format!("%{q}%");
-    let (total,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM faqs WHERE ($1 = '' OR question ILIKE $2)")
-            .bind(&q)
-            .bind(&like)
-            .fetch_one(&state.pool)
-            .await?;
-    let pager = crate::handlers::paginate(params.page.unwrap_or(1), total, crate::handlers::ADMIN_PER_PAGE);
     #[derive(Serialize, sqlx::FromRow)]
     struct FaqRow {
         id: i64,
         question: String,
         sort_order: i64,
     }
-    let items = sqlx::query_as::<_, FaqRow>(
+    let (items, pager) = crate::handlers::search_page::<FaqRow>(
+        &state.pool,
+        "SELECT COUNT(*) FROM faqs WHERE ($1 = '' OR question ILIKE $2)",
         "SELECT id, question, sort_order FROM faqs
          WHERE ($1 = '' OR question ILIKE $2)
          ORDER BY sort_order, id LIMIT $3 OFFSET $4",
+        &q,
+        params.page,
     )
-    .bind(&q)
-    .bind(&like)
-    .bind(pager.per_page)
-    .bind(pager.offset)
-    .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("faqs", &items);
