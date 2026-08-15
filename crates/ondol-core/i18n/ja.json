@@ -210,6 +210,7 @@
   "adm.edit_info": "情報編集",
   "adm.email_verify_label": "メール認証登録（SMTP設定必要 — 登録時に認証メールのリンクを押すとログイン可能）",
   "adm.enabled": "有効",
+  "adm.err.bad_number": "価格・在庫を数値として読み取れなかったため保存していません。既存の値はそのままです。",
   "adm.err.email_taken": "他の会員が既に使用しているメールアドレスです。",
   "adm.err.mail_empty": "件名と本文を入力してください。",
   "adm.err.mail_recipients": "宛先を選択してください（全体または会員選択）。",

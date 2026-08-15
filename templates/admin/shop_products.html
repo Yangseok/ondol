@@ -1,6 +1,7 @@
 {% extends "admin/base.html" %}
 {% block title %}{{ t(key="adm.products_title", lang=lang) }}{% endblock title %}
 {% block content %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 <h1>{{ t(key="adm.products_title", lang=lang) }}</h1>
 
 <div id="admin-list">

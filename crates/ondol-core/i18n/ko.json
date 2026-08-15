@@ -210,6 +210,7 @@
   "adm.edit_info": "정보 수정",
   "adm.email_verify_label": "이메일 인증 가입 (SMTP 설정 필요 — 가입 시 인증 메일의 링크를 눌러야 로그인 가능)",
   "adm.enabled": "사용",
+  "adm.err.bad_number": "가격·재고를 숫자로 읽을 수 없어 저장하지 않았습니다. 기존 값은 그대로입니다.",
   "adm.err.email_taken": "다른 회원이 이미 사용 중인 이메일입니다.",
   "adm.err.mail_empty": "제목과 내용을 입력해 주세요.",
   "adm.err.mail_recipients": "받는 사람을 선택해 주세요(전체 또는 회원 선택).",

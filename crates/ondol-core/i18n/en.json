@@ -210,6 +210,7 @@
   "adm.edit_info": "Edit info",
   "adm.email_verify_label": "Email-verified signup (requires SMTP — users must click the verification link before logging in)",
   "adm.enabled": "Enabled",
+  "adm.err.bad_number": "Price/stock could not be read as a number, so nothing was saved. The stored values are unchanged.",
   "adm.err.email_taken": "That email is already used by another member.",
   "adm.err.mail_empty": "Please enter a subject and body.",
   "adm.err.mail_recipients": "Please choose recipients (all or selected members).",

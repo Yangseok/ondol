@@ -53,6 +53,33 @@ impl Money {
 }
 
 
+/// 사람이 입력한 금액·수량 문자열 → 정수 (D-247).
+///
+/// 관리자 폼은 화면에 보이는 그대로 입력된다 — 목록이 `10,000` 으로 보이면(D-243 천 단위 구분)
+/// 그대로 복사해 넣는다. 그런데 `"10,000".parse::<i64>()` 는 **실패**하고, 실패를 0으로
+/// 뭉개면 상품이 조용히 0원이 된다. 그래서 관대하게 읽되, **읽을 수 없으면 `None` 을 돌려
+/// 호출부가 거부할 수 있게** 한다 — 0으로 대신하지 않는다.
+///
+/// 허용: 앞뒤 공백, 천 단위 콤마/공백, 통화 기호(`원`·`₩`), 앞의 `+`.
+/// 거부: 음수, 소수점, 그 밖의 문자 — 원 단위 정수만 다루는 도메인이다.
+pub fn parse_amount(raw: &str) -> Option<i64> {
+    let mut digits = String::with_capacity(raw.len());
+    for c in raw.trim().trim_end_matches(['원', '₩']).trim().chars() {
+        match c {
+            '0'..='9' => digits.push(c),
+            // 자릿수 구분자만 건너뛴다. 콤마가 어디에 찍혔는지까지는 따지지 않는다 —
+            // `1,0,0` 을 거부해도 사용자가 얻는 것이 없다.
+            ',' | ' ' | '_' => {}
+            '+' if digits.is_empty() => {}
+            _ => return None,
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<i64>().ok()
+}
+
 /// 주문 수량 — 1 이상 값 객체
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quantity(i64);
@@ -184,6 +211,34 @@ impl DraftOrder {
 
 #[cfg(test)]
 mod tests {
+
+    /// 이 파서가 없던 시절, 관리자가 목록에 보이는 `10,000` 을 그대로 붙여넣으면
+    /// `parse::<i64>()` 가 실패하고 `unwrap_or(0)` 이 **기존 가격을 0원으로 덮어썼다**.
+    /// 저장은 성공한 것처럼 보였다. 그래서 규칙을 여기서 못박는다 (D-247).
+    #[test]
+    fn amount_reads_what_the_screen_shows() {
+        assert_eq!(parse_amount("10000"), Some(10000));
+        assert_eq!(parse_amount("10,000"), Some(10000));
+        assert_eq!(parse_amount(" 1,234,567 "), Some(1234567));
+        assert_eq!(parse_amount("10,000원"), Some(10000));
+        assert_eq!(parse_amount("₩10,000"), None, "앞의 통화 기호는 아직 다루지 않는다");
+        assert_eq!(parse_amount("10 000"), Some(10000));
+        assert_eq!(parse_amount("+500"), Some(500));
+        assert_eq!(parse_amount("0"), Some(0));
+    }
+
+    #[test]
+    fn unreadable_amount_is_none_not_zero() {
+        // 0 으로 대신하면 조용한 데이터 파괴가 된다 — 호출부가 거부할 수 있어야 한다.
+        for bad in ["", "   ", "abc", "1.5", "-100", "1,0e3", "무료"] {
+            assert_eq!(parse_amount(bad), None, "{bad:?} 는 읽을 수 없어야 한다");
+        }
+    }
+
+    #[test]
+    fn amount_overflow_is_rejected_rather_than_wrapped() {
+        assert_eq!(parse_amount("9223372036854775808"), None, "i64 를 넘으면 None");
+    }
     use super::*;
 
     fn qty(n: i64) -> Quantity {

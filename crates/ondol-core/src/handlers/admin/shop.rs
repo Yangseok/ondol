@@ -53,6 +53,13 @@ struct ShopProductRow {
     order_count: i64,
 }
 
+/// 저장이 거부된 뒤 폼으로 돌아올 때의 사유 (D-247). 공용 `ListQuery` 에 넣지 않는 이유는
+/// 이 값이 목록 필터가 아니라 **직전 요청의 결과**여서다 — 성격이 다른 것을 한 구조체에 쌓지 않는다.
+#[derive(serde::Deserialize)]
+pub struct ErrorQuery {
+    pub error: Option<String>,
+}
+
 /// GET /admin/shop/products — 상품 목록 + 카테고리 관리 + 등록 폼
 /// 상품 목록 검색 파라미터: 페이지 + 상품명 검색 + 카테고리 필터 (D-061)
 #[derive(serde::Deserialize)]
@@ -61,6 +68,8 @@ pub struct ProductListQuery {
     pub q: Option<String>,
     /// 카테고리 id (빈 값=전체) — 빈 문자열 파싱 오류를 피하려 String으로 받는다
     pub cat: Option<String>,
+    /// 저장 거부 사유 (D-247: `number` = 가격/재고를 읽을 수 없었다)
+    pub error: Option<String>,
 }
 
 /// GET /admin/shop/products — 상품 목록(페이지네이션 + 상품명 검색 + 카테고리 필터). 등록은 /new로 분리.
@@ -109,6 +118,10 @@ pub async fn shop_products(
     ctx.insert("q", &q);
     ctx.insert("cat", &cat);
     ctx.insert("cat_str", &cat.map(|c| c.to_string()).unwrap_or_default());
+    if params.error.as_deref() == Some("number") {
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        ctx.insert("error", &crate::i18n::translate(&ui, "adm.err.bad_number"));
+    }
     Ok(render(&state, "admin/shop_products.html", &ctx)?.into_response())
 }
 
@@ -161,8 +174,10 @@ pub async fn shop_category_delete(
 struct ShopProductInput {
     name: String,
     category_id: Option<i64>,
-    price: i64,
-    stock: i64,
+    /// `None` = **읽을 수 없는 입력**(미입력 아님). 0 으로 대신하지 않는 이유는 D-247 참고 —
+    /// 조용한 0원 저장을 막기 위해 호출부가 거부할 수 있어야 한다.
+    price: Option<i64>,
+    stock: Option<i64>,
     summary: String,
     content: String,
     is_active: bool,
@@ -173,8 +188,9 @@ async fn parse_product_multipart(mut multipart: axum::extract::Multipart) -> Sho
     let mut input = ShopProductInput {
         name: String::new(),
         category_id: None,
-        price: 0,
-        stock: 0,
+        // 필드가 아예 오지 않아도 None — 폼은 둘 다 required 라, 없는 요청은 정상 경로가 아니다.
+        price: None,
+        stock: None,
         summary: String::new(),
         content: String::new(),
         is_active: false,
@@ -195,8 +211,9 @@ async fn parse_product_multipart(mut multipart: axum::extract::Multipart) -> Sho
         match name.as_str() {
             "name" => input.name = value.trim().to_string(),
             "category_id" => input.category_id = value.parse().ok().filter(|v| *v > 0),
-            "price" => input.price = value.parse().unwrap_or(0).max(0),
-            "stock" => input.stock = value.parse().unwrap_or(0).max(0),
+            // 화면에 보이는 그대로(`10,000`) 들어와도 읽는다. 못 읽으면 None → 저장 거부 (D-247)
+            "price" => input.price = crate::domain::shop::parse_amount(&value),
+            "stock" => input.stock = crate::domain::shop::parse_amount(&value),
             "summary" => input.summary = value.trim().to_string(),
             "content" => input.content = crate::handlers::post::sanitize_html(&value),
             "is_active" => input.is_active = value == "1",
@@ -232,6 +249,10 @@ pub async fn shop_product_create(
     if input.name.is_empty() {
         return Ok(Redirect::to("/admin/shop/products"));
     }
+    // 숫자를 못 읽었으면 **저장하지 않는다**. 0 으로 대신 넣으면 0원 상품이 조용히 등록된다 (D-247).
+    let (Some(price), Some(stock)) = (input.price, input.stock) else {
+        return Ok(Redirect::to("/admin/shop/products?error=number"));
+    };
     let image = save_product_image(&state, &input.image).await?.unwrap_or_default();
     sqlx::query(
         r#"INSERT INTO shop_products (category_id, name, price, stock, summary, content, image, is_active)
@@ -239,8 +260,8 @@ pub async fn shop_product_create(
     )
     .bind(input.category_id)
     .bind(&input.name)
-    .bind(input.price)
-    .bind(input.stock)
+    .bind(price)
+    .bind(stock)
     .bind(&input.summary)
     .bind(&input.content)
     .bind(&image)
@@ -256,6 +277,7 @@ pub async fn shop_product_edit_form(
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Shop>,
     Path(id): Path<i64>,
+    axum::extract::Query(params): axum::extract::Query<ErrorQuery>,
 ) -> Result<Response> {
     #[derive(Serialize, sqlx::FromRow)]
     struct Edit {
@@ -301,6 +323,10 @@ pub async fn shop_product_edit_form(
     ctx.insert("product", &product);
     ctx.insert("categories", &categories);
     ctx.insert("options", &options);
+    if params.error.as_deref() == Some("number") {
+        let ui = crate::handlers::ui_lang(&state, &session).await;
+        ctx.insert("error", &crate::i18n::translate(&ui, "adm.err.bad_number"));
+    }
     Ok(render(&state, "admin/shop_product_edit.html", &ctx)?.into_response())
 }
 
@@ -316,14 +342,18 @@ pub async fn shop_product_edit(
     if input.name.is_empty() {
         return Ok(Redirect::to("/admin/shop/products"));
     }
+    // 수정에서는 더 위험하다 — 0 으로 덮어쓰면 **팔리던 상품의 가격이 파괴**된다 (D-247).
+    let (Some(price), Some(stock)) = (input.price, input.stock) else {
+        return Ok(Redirect::to(&format!("/admin/shop/products/{id}/edit?error=number")));
+    };
     sqlx::query(
         r#"UPDATE shop_products SET category_id = $1, name = $2, price = $3, stock = $4,
            summary = $5, content = $6, is_active = $7 WHERE id = $8"#,
     )
     .bind(input.category_id)
     .bind(&input.name)
-    .bind(input.price)
-    .bind(input.stock)
+    .bind(price)
+    .bind(stock)
     .bind(&input.summary)
     .bind(&input.content)
     .bind(input.is_active)

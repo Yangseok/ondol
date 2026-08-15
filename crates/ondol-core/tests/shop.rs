@@ -682,3 +682,67 @@ async fn out_of_stock_message_names_the_item() {
     let html = app.cget_text(&buyer.client, &loc).await;
     assert!(html.contains(&scarce_name), "안내에 부족 품목명 표시");
 }
+
+/// 사람이 화면에서 본 그대로(`12,000`) 보내도 가격이 살아남는다 — 그리고 아예 읽을 수 없는
+/// 값이면 **저장을 거부**해 기존 가격을 지킨다 (D-247).
+///
+/// 예전에는 `parse().unwrap_or(0)` 이라 읽지 못한 값이 조용히 0원이 됐다. 등록이면 0원 상품이
+/// 생기고, **수정이면 팔리던 상품의 가격이 파괴**됐다. 저장은 성공한 것처럼 보였다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unreadable_price_is_refused_instead_of_silently_zeroed() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    // 천 단위 구분이 들어와도 정상 등록된다 (D-243 이 화면에 콤마를 도입했다)
+    let name = format!("콤마상품{}", uniq());
+    let csrf = app.csrf(&admin.client, "/admin/shop/products/new").await;
+    let res = admin
+        .client
+        .post(format!("{}/admin/shop/products/new?csrf_token={csrf}", app.base))
+        .multipart(
+            reqwest::multipart::Form::new()
+                .text("name", name.clone())
+                .text("price", "12,000")
+                .text("stock", "7")
+                .text("summary", "")
+                .text("content", "")
+                .text("is_active", "1"),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 303);
+    let (pid, price): (i64, i64) =
+        ondol_core::sqlx::query_as("SELECT id, price FROM shop_products WHERE name = $1")
+            .bind(&name)
+            .fetch_one(&app.pool)
+            .await
+            .expect("상품이 등록돼 있어야 한다");
+    assert_eq!(price, 12000, "화면에 보이는 형식 그대로 읽어야 한다");
+
+    // 읽을 수 없는 값으로 수정하면 저장이 거부되고 기존 가격이 그대로 남는다
+    let csrf = app.csrf(&admin.client, &format!("/admin/shop/products/{pid}/edit")).await;
+    let res = admin
+        .client
+        .post(format!("{}/admin/shop/products/{pid}/edit?csrf_token={csrf}", app.base))
+        .multipart(
+            reqwest::multipart::Form::new()
+                .text("name", name.clone())
+                .text("price", "무료")
+                .text("stock", "7")
+                .text("summary", "")
+                .text("content", "")
+                .text("is_active", "1"),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 303);
+    assert!(location(&res).contains("error=number"), "거부 사유가 화면에 전달돼야 한다");
+    let (after,): (i64,) = ondol_core::sqlx::query_as("SELECT price FROM shop_products WHERE id = $1")
+        .bind(pid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(after, 12000, "읽을 수 없는 입력이 기존 가격을 파괴하면 안 된다");
+}
