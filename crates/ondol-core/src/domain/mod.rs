@@ -36,6 +36,8 @@ pub mod reservation;
 pub mod setup;
 #[cfg(feature = "shop")]
 pub mod shop;
+/// SNS 마케팅 발행 (D-253) — 채널별 렌더·실패 분류·백오프·발행 전 점검
+pub mod social;
 pub mod waf;
 #[cfg(feature = "wiki")]
 pub mod wiki;

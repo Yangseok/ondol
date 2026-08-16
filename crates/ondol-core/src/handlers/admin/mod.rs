@@ -139,6 +139,8 @@ mod overview;
 mod settings;
 #[cfg(feature = "shop")]
 mod shop;
+/// SNS 마케팅 발행 (D-253) — 캘린더·작성·전달 상세·채널 계정
+mod social;
 mod structure;
 pub use content::*;
 #[cfg(feature = "shop")]
@@ -204,6 +206,21 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/polls/{id}/edit", post(poll_edit))
         .route("/admin/polls/items/{id}/edit", post(poll_item_edit))
         .route("/admin/polls/{id}/delete", post(poll_delete))
+        // SNS 마케팅 발행 (D-253) — 홈은 목록이 아니라 캘린더다(§4-1).
+        // 채널 계정만 Settings 권한: 작성자는 자격증명을 볼 수 없다(§4-3).
+        .route("/admin/social", get(social::calendar))
+        .route("/admin/social/list", get(social::list))
+        .route("/admin/social/new", get(social::new_form).post(social::create))
+        .route("/admin/social/preview", post(social::preview))
+        .route("/admin/social/ai", post(social::ai_draft))
+        .route("/admin/social/accounts", get(social::accounts_page).post(social::account_create))
+        .route("/admin/social/accounts/{id}/delete", post(social::account_delete))
+        .route("/admin/social/accounts/{id}/toggle", post(social::account_toggle))
+        .route("/admin/social/accounts/{id}/test", post(social::account_test))
+        .route("/admin/social/{id}", get(social::detail))
+        .route("/admin/social/{id}/retry", post(social::retry))
+        .route("/admin/social/{id}/cancel", post(social::cancel))
+        .route("/admin/social/{id}/delete", post(social::delete))
         .route("/admin/promo", get(promo_list))
         .route("/admin/promo/popup/new", get(popup_new_form).post(popup_create))
         .route("/admin/promo/popup/{id}/toggle", post(popup_toggle))

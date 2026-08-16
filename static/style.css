@@ -311,6 +311,8 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 /* ── 폼 ─────────────────────────────────── */
 .form label { display: block; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
 .form input[type="text"], .form input[type="password"], .form input[type="email"], .form input[type="number"],
+/* url·datetime-local 은 코어 폼 선택자에서 빠져 있어 스타일이 안 먹었다 (D-253에서 발견) */
+.form input[type="url"], .form input[type="datetime-local"],
 .form textarea, .form select, .admin-search input, .role-head input, .role-head select {
   display: block; width: 100%; margin-top: 5px; padding: 10px 12px; font-size: 14px;
   border: 1px solid var(--c-border); border-radius: var(--radius-sm); font-family: inherit;
@@ -934,3 +936,95 @@ main.container > :first-child { margin-top: 0; }
 .tr-row input { margin-top: 0 !important; font-size: 13px; }
 .tr-set { border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); padding: 10px 14px 4px; margin: 10px 0; }
 .tr-set legend { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; color: var(--c-accent); padding: 0 6px; }
+
+/* ── SNS 홍보 발행 (D-253) — 캘린더·미리보기·점검 ──
+   홈이 목록이 아니라 캘린더인 이유는 docs/SOCIAL-PUBLISHING.md §4-1:
+   "무엇이 있나"가 아니라 "언제가 비었나"에 답해야 한다. 그래서 빈 칸을 눈에 띄게 하고,
+   실패는 별도 화면이 아니라 그 날짜 칸에 점으로 찍는다.
+   ※ 폼/표/버튼은 관리자 공통 클래스(.form/.list-table/.btn)를 그대로 쓴다 — 여기서 다시 만들지 않는다. */
+.social-cal { display: grid; grid-template-columns: repeat(7, 1fr); border: 1px solid var(--c-border); border-radius: var(--radius); overflow: hidden; margin: 16px 0 24px; }
+.social-wh { background: var(--c-surface-2); padding: 7px 10px; font-size: 12px; font-weight: 600; color: var(--c-muted); border-bottom: 1px solid var(--c-border); border-right: 1px solid var(--c-border-light); }
+.social-wh:nth-child(7) { border-right: 0; }
+.social-day { min-height: 132px; padding: 9px 8px; border-right: 1px solid var(--c-border-light); border-bottom: 1px solid var(--c-border-light); }
+.social-day:nth-child(7n) { border-right: 0; }
+/* 빈 날은 아주 옅은 채움으로만 — 빗금이 진하면 캘린더 전체가 회색으로 읽힌다 */
+.social-day.is-empty { background: var(--c-surface-2); }
+.social-daynum { font-family: var(--font-mono); font-size: 11px; color: var(--c-muted); margin-bottom: 7px; }
+.social-day.is-today .social-daynum { color: var(--c-ink); font-weight: 700; }
+.social-ev { display: block; border: 1px solid var(--c-border-light); border-left: 3px solid var(--c-border); border-radius: var(--radius-xs); padding: 5px 7px; margin-bottom: 5px; font-size: 12px; line-height: 1.45; background: var(--c-surface); }
+.social-ev:hover { border-color: var(--c-ink); text-decoration: none; }
+.social-ev.is-done { border-left-color: var(--c-green); }
+.social-ev.is-scheduled, .social-ev.is-publishing { border-left-color: var(--c-blue); }
+.social-ev.is-failed { border-left-color: var(--c-danger); background: #fef2f2; }
+.social-evtime { display: block; font-family: var(--font-mono); font-size: 10px; color: var(--c-muted); }
+.social-evch { display: block; font-size: 10px; color: var(--c-muted); margin-top: 2px; }
+.social-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c-danger); margin-left: 3px; vertical-align: middle; }
+.social-addhint { display: block; border: 1px dashed var(--c-border); border-radius: var(--radius-xs); text-align: center; font-size: 11.5px; color: var(--c-muted); padding: 6px; background: var(--c-surface); }
+.social-addhint:hover { border-color: var(--c-ink); color: var(--c-ink); text-decoration: none; }
+
+/* 작성 화면 — 폼과 미리보기를 나란히. 미리보기는 접어두지 않는다(§16). */
+.social-compose { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(320px, 1fr); gap: 26px; align-items: start; }
+.social-side { border-left: 1px solid var(--c-border-light); padding-left: 24px; }
+.social-side h2 { margin-top: 0; }
+.social-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.social-pv { border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); overflow: hidden; background: var(--c-surface); }
+.social-pv.is-over { border-color: var(--c-danger); }
+.social-pvh { background: var(--c-surface-2); padding: 6px 10px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--c-border-light); }
+.social-pvb { padding: 10px; font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; }
+.social-pvf { border-top: 1px solid var(--c-border-light); padding: 5px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--c-muted); }
+.social-sent { background: var(--c-surface-2); }
+.social-body-card { border: 1px solid var(--c-border-light); border-radius: var(--radius); padding: 16px 18px; margin-bottom: 20px; }
+.social-mask { font-family: var(--font-mono); color: var(--c-muted); letter-spacing: .08em; }
+
+/* 발행 전 점검 — 경고이지 차단이 아니다(§11-4). 그래서 붉은 금지색을 쓰지 않는다. */
+.social-checks { list-style: none; padding: 0; margin: 8px 0 20px; }
+.social-checks li { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 13px; line-height: 1.55; }
+.social-checks .social-checkicon { font-family: var(--font-mono); font-weight: 700; flex-shrink: 0; }
+.social-checks li.is-ok .social-checkicon { color: var(--c-green); }
+.social-checks li.is-warn { color: #7a4a00; }
+.social-checks li.is-warn .social-checkicon { color: #b06a00; }
+
+/* 실패 배지 — 기존 .badge(연녹 알약)의 modifier라 다른 70여 곳에는 영향이 없다 */
+.badge.is-fail { background: #fef2f2; color: var(--c-danger-dark); }
+
+/* 월간 뷰 — 칸이 6주까지 늘어나므로 높이를 줄이고 표시를 성기게 한다.
+   열 수(7)와 색 규칙은 주간과 공유한다: 같은 화면에서 두 뷰의 의미가 달라지면 안 된다. */
+.social-cal.is-month .social-day { min-height: 92px; padding: 6px 5px; }
+.social-cal.is-month .social-daynum { margin-bottom: 4px; }
+.social-cal.is-month .social-ev { font-size: 11px; padding: 3px 5px; margin-bottom: 3px; line-height: 1.35; }
+.social-cal.is-month .social-evtime { display: inline; margin-right: 3px; }
+/* 앞뒤 달에서 물고 온 칸 — 흐리게 해서 "이 달이 아니다"를 한눈에 */
+.social-cal.is-month .social-day.is-other { background: var(--c-surface-2); }
+.social-cal.is-month .social-day.is-other .social-daynum { opacity: .45; }
+.social-cal.is-month .social-day.is-other .social-ev { opacity: .6; }
+/* 월간의 빈 칸 힌트는 글자 없이 + 만 — 42칸에 문구가 반복되면 격자가 글자로 뒤덮인다 */
+.social-cal.is-month .social-addhint { padding: 3px; font-size: 12px; opacity: 0; transition: opacity .12s; }
+.social-cal.is-month .social-day:hover .social-addhint { opacity: 1; }
+/* 현재 보고 있는 주/달 표시 */
+.social-calnow { font-family: var(--font-mono); font-size: 12.5px; color: var(--c-muted); margin-right: 4px; }
+
+@media (max-width: 1000px) {
+  .social-compose { grid-template-columns: 1fr; }
+  .social-side { border-left: 0; padding-left: 0; border-top: 1px solid var(--c-border-light); padding-top: 18px; }
+}
+@media (max-width: 860px) {
+  .social-cal { grid-template-columns: 1fr; }
+  .social-wh { display: none; }
+  .social-day { min-height: auto; border-right: 0; }
+}
+
+/* AI 초안 3안 (D-253 §12) — 부르면 오는 도구라 기본 상태에서는 조용해야 한다.
+   결과를 본문에 자동으로 넣지 않고 "이 안 쓰기"를 사람이 누르게 한다(§12-1). */
+.social-ai { border: 1px solid var(--c-border-light); border-radius: var(--radius-sm); padding: 12px 14px; margin-bottom: 16px; background: var(--c-surface-2); }
+.social-aih { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; font-size: 13.5px; }
+.social-aih .desc { margin: 0; font-size: 12px; }
+.social-ai input[type="text"] { display: block; width: 100%; padding: 8px 11px; font-size: 13.5px; border: 1px solid var(--c-border); border-radius: var(--radius-sm); background: var(--c-surface); font-family: inherit; }
+.social-aibtns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.social-variants { display: grid; gap: 8px; margin-top: 10px; }
+.social-var { border: 1px solid var(--c-border-light); border-radius: var(--radius-xs); background: var(--c-surface); padding: 9px 11px; }
+.social-varh { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.social-varn { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; color: var(--c-muted); }
+.social-varlen { margin-left: auto; font-family: var(--font-mono); font-size: 10.5px; color: var(--c-muted); }
+.social-varb { font-size: 13px; line-height: 1.6; white-space: pre-wrap; margin-bottom: 8px; }
+/* 근거에 없는 숫자 — 경고이지 차단이 아니다 */
+.social-varwarn { font-size: 12px; color: #7a4a00; background: #fffbeb; border-radius: var(--radius-xs); padding: 5px 8px; margin-bottom: 8px; }

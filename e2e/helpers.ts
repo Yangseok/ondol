@@ -179,3 +179,62 @@ export async function csrfToken(page: Page, url: string): Promise<string> {
   const v = await page.locator('input[name="csrf_token"]').first().getAttribute('value');
   return v ?? '';
 }
+
+/**
+ * SNS 마케팅 용도(purpose=social)에 AI 프리셋을 배정한다 — `ensureAdminAssist` 와 같은 방식.
+ *
+ * 배정이 없으면 작성 화면에 생성 버튼이 아예 뜨지 않으므로(D-253), AI 흐름을 보는 스펙은
+ * 이걸 먼저 부른다. 프리셋의 base_url 은 죽은 주소라 **생성은 실패**하지만,
+ * 이 스펙이 확인하는 것은 "버튼이 뜨고 눌리는가"이지 모델 응답이 아니다.
+ */
+export async function ensureSocialAi(page: Page) {
+  await page.goto('/admin/ai', { waitUntil: 'networkidle' });
+  const assign = page.locator('form.ai-assign-row:has(input[name="purpose"][value="social"])');
+  const current = await assign.locator('select[name="preset_id"]').inputValue();
+  if (current !== '0') return; // 이미 배정됨
+  const presetForm = page.locator('form[action="/admin/ai/preset"]');
+  if ((await assign.locator('select[name="preset_id"] option').count()) <= 1) {
+    await page
+      .locator('details.ai-preset:has(form[action="/admin/ai/preset"]) > summary')
+      .click();
+    await presetForm.locator('input[name="name"]').fill('e2e-social');
+    await presetForm.locator('input[name="model"]').fill('e2e-model');
+    await presetForm.locator('input[name="base_url"]').fill('http://127.0.0.1:9/v1');
+    await Promise.all([
+      page.waitForLoadState('networkidle'),
+      presetForm.locator('button[type="submit"]').click(),
+    ]);
+  }
+  const row = page.locator('form.ai-assign-row:has(input[name="purpose"][value="social"])');
+  await row.locator('select[name="preset_id"]').selectOption({ index: 1 });
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    row.locator('button[type="submit"]').click(),
+  ]);
+}
+
+/** SNS 마케팅 용도 배정을 해제한다(미배정 상태를 보는 스펙용). */
+export async function clearSocialAi(page: Page) {
+  await page.goto('/admin/ai', { waitUntil: 'networkidle' });
+  const row = page.locator('form.ai-assign-row:has(input[name="purpose"][value="social"])');
+  await row.locator('select[name="preset_id"]').selectOption('0');
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    row.locator('button[type="submit"]').click(),
+  ]);
+}
+
+/** SNS 채널(텔레그램) 하나를 보장한다 — 작성 화면에 채널 체크박스가 있어야 발행 폼이 성립한다. */
+export async function ensureSocialChannel(page: Page, label = 'e2e-telegram') {
+  await page.goto('/admin/social/accounts', { waitUntil: 'networkidle' });
+  if (await page.getByText(label, { exact: false }).count()) return;
+  const form = page.locator('form[action="/admin/social/accounts"]');
+  await form.locator('select[name="kind"]').selectOption('telegram');
+  await form.locator('input[name="label"]').fill(label);
+  await form.locator('input[name="credential"]').fill('123456:e2e-dummy-token');
+  await form.locator('input[name="target"]').fill('@e2e_dummy');
+  await Promise.all([
+    page.waitForLoadState('networkidle'),
+    form.locator('button[type="submit"]').click(),
+  ]);
+}

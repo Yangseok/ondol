@@ -212,6 +212,63 @@ mod tests {
         assert_eq!(humanize("en", "st.rr.gen_failed\u{1f}timeout"), "Writing failed: timeout");
     }
 
+    /// 템플릿이 **없는 키를 부르지 않는가** (D-253에서 도입).
+    ///
+    /// 없는 키는 화면에 `COMMON.DETAIL` 같은 키 원문을 그대로 띄운다. 실제로 그렇게 뜬 채
+    /// 배포될 뻔했고, 브라우저로 눈으로 보기 전까지 아무 테스트도 잡지 못했다 —
+    /// 렌더는 성공하기 때문이다(폴백이 키를 돌려준다).
+    ///
+    /// 반대 방향(쓰이지 않는 키)에는 게이트를 걸지 않는다(D-252): 오탐이 압도적이고 해롭지도 않다.
+    /// 이쪽은 비대칭이 반대다 — 오탐이 거의 없고, 놓치면 사용자 화면에 바로 드러난다.
+    #[test]
+    fn templates_never_reference_a_missing_key() {
+        let cat = CATALOGS.get("ko").expect("ko 카탈로그");
+        let root = format!("{}/../../templates", env!("CARGO_MANIFEST_DIR"));
+        let mut offenders: Vec<String> = Vec::new();
+        scan_keys(&root, cat, &mut offenders);
+        assert!(
+            offenders.is_empty(),
+            "카탈로그에 없는 키를 부르는 곳 {}건 — 화면에 키 원문이 그대로 뜬다:\n{}",
+            offenders.len(),
+            offenders.join("\n")
+        );
+    }
+
+    fn scan_keys(dir: &str, cat: &std::collections::HashMap<String, String>, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                scan_keys(path.to_str().unwrap_or(""), cat, out);
+                continue;
+            }
+            if path.extension().and_then(|x| x.to_str()) != Some("html") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            for (i, line) in text.lines().enumerate() {
+                let mut rest = line;
+                while let Some(p) = rest.find("t(key=\"") {
+                    rest = &rest[p + 7..];
+                    let Some(end) = rest.find('"') else { break };
+                    let key = &rest[..end];
+                    // 뒤에 `~` 가 오면 런타임 조립 키다(`"social.kind." ~ a.kind`).
+                    // 그 경우 접두사로 시작하는 키가 하나라도 있으면 통과시킨다.
+                    let after = rest[end + 1..].trim_start();
+                    let ok = if after.starts_with('~') {
+                        cat.keys().any(|k| k.starts_with(key))
+                    } else {
+                        cat.contains_key(key)
+                    };
+                    if !ok {
+                        out.push(format!("{}:{}: {}", path.display(), i + 1, key));
+                    }
+                    rest = &rest[end + 1..];
+                }
+            }
+        }
+    }
+
     /// 템플릿 한글 재유입 게이트 (D-093) — UI 문구는 카탈로그 키로만 쓴다.
     /// 주석(`{#`/`/*`/`//`)과 정책 예외(에러 페이지 예시 데이터 등)를 제외한 라인에
     /// 한글이 남아 있으면 실패한다. 새 화면은 처음부터 t() 키로 작성할 것 (I18N.md).

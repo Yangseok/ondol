@@ -48,6 +48,8 @@ pub async fn ai_models_page(State(state): State<AppState>, session: Session, Req
     ctx.insert("assign_studio_critic", &pick("studio_critic"));
     ctx.insert("assign_admin_assist", &pick("admin_assist"));
     ctx.insert("assign_embedder", &pick("embedder"));
+    // SNS 마케팅 초안 (D-253) — 배정이 없으면 작성 화면에 AI 버튼이 뜨지 않는다.
+    ctx.insert("assign_social", &pick("social"));
     ctx.insert("assign_classify", &pick("classify"));
     // 콘텐츠 판정 방식 선택 (D-136) — off | hashing | embedding | llm.
     ctx.insert(
@@ -238,9 +240,12 @@ pub async fn ai_assign(
     Form(form): Form<AiAssignForm>,
 ) -> Result<Redirect> {
     let purpose = form.purpose.trim();
+    // "social"이 빠져 있어서 SNS 마케팅 배정 폼을 제출하면 아무 오류 없이 조용히
+    // 무시됐다(D-253) — 화이트리스트에 새 용도를 추가할 때 여기를 함께 고쳐야 한다.
     if !matches!(
         purpose,
-        "studio" | "studio_planner" | "studio_writer" | "studio_summarizer" | "studio_critic" | "admin_assist" | "embedder" | "classify"
+        "studio" | "studio_planner" | "studio_writer" | "studio_summarizer" | "studio_critic"
+            | "admin_assist" | "social" | "embedder" | "classify"
     ) {
         return Ok(Redirect::to("/admin/ai"));
     }

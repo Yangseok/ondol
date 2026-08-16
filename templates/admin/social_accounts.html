@@ -1,0 +1,90 @@
+{# SNS 채널 계정 (D-253) — **운영자 전용**(Settings 권한).
+   작성자는 이 화면을 열 수 없다: 외주 마케터에게 회사 SNS 계정 비밀번호를 알려주는 상황을
+   구조로 없앤다 (docs/SOCIAL-PUBLISHING.md §4-3).
+   자격증명은 암호화 저장하고 **화면으로 되돌려 보내지 않는다** — 한 번 뿌리면
+   브라우저 히스토리·스크린샷·화면공유로 샌다. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.accounts_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.accounts_title", lang=lang) }}</h1>
+<p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
+<p class="desc">{{ t(key="social.accounts_hint", lang=lang) }}</p>
+
+{% if error %}<p class="error">{{ t(key="social.err." ~ error, lang=lang) }}</p>{% endif %}
+{% if secret_missing %}<p class="error">{{ t(key="social.secret_missing", lang=lang) }}</p>{% endif %}
+{% if tested %}<p class="desc">{{ t(key="social.tested_ok", lang=lang) }}</p>{% endif %}
+{% if ok %}<p class="desc">{{ t(key="social.saved_ok", lang=lang) }}</p>{% endif %}
+
+<table class="list-table">
+  <thead><tr>
+    <th>{{ t(key="social.kind", lang=lang) }}</th>
+    <th>{{ t(key="social.label", lang=lang) }}</th>
+    <th>{{ t(key="social.credential", lang=lang) }}</th>
+    <th>{{ t(key="shop.status", lang=lang) }}</th>
+    <th></th>
+  </tr></thead>
+  <tbody>
+  {% if accounts | length == 0 %}
+  <tr><td colspan="5" class="empty">{{ t(key="social.no_accounts", lang=lang) }}</td></tr>
+  {% endif %}
+  {% for a in accounts %}
+    <tr>
+      <td>{{ t(key="social.kind." ~ a.kind, lang=lang) }}</td>
+      <td>{{ a.label }}{% if a.target %} <small class="desc">{{ a.target }}</small>{% endif %}</td>
+      {# 마스킹 표시만 — 교체는 되고 열람은 안 된다 #}
+      <td><code class="social-mask">••••••••</code></td>
+      <td>
+        {% if a.needs_reauth %}<span class="badge is-fail">{{ t(key="social.needs_reauth", lang=lang) }}</span>
+        {% elif a.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>
+        {% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}
+        {% if a.last_error %}<div><small class="desc">{{ a.last_error | truncate(length=120) }}</small></div>{% endif %}
+      </td>
+      <td class="actions">
+        <form method="post" action="/admin/social/accounts/{{ a.id }}/test" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{{ t(key="social.test_btn", lang=lang) }}</button>
+        </form>
+        <form method="post" action="/admin/social/accounts/{{ a.id }}/toggle" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{% if a.is_active %}{{ t(key="adm.inactive", lang=lang) }}{% else %}{{ t(key="adm.activate", lang=lang) }}{% endif %}</button>
+        </form>
+        <form method="post" action="/admin/social/accounts/{{ a.id }}/delete" class="inline"
+              onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>{{ t(key="social.connect_btn", lang=lang) }}</h2>
+<form method="post" action="/admin/social/accounts" class="form" autocomplete="off">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="social.kind", lang=lang) }}
+    <select name="kind">
+      {% for k in kinds %}<option value="{{ k }}">{{ t(key="social.kind." ~ k, lang=lang) }}</option>{% endfor %}
+    </select>
+  </label>
+
+  <label>{{ t(key="social.label", lang=lang) }}
+    <input type="text" name="label">
+  </label>
+
+  <label>{{ t(key="social.credential", lang=lang) }}
+    <input type="password" name="credential" required autocomplete="new-password">
+  </label>
+  <p class="desc">{{ t(key="social.credential_tg", lang=lang) }} / {{ t(key="social.credential_dc", lang=lang) }}</p>
+
+  <label>{{ t(key="social.target", lang=lang) }}
+    {# 브라우저 자동완성이 아이디를 밀어 넣지 않게 — 이 칸은 chat_id 다 #}
+    <input type="text" name="target" autocomplete="off">
+  </label>
+  <p class="desc">{{ t(key="social.target_hint", lang=lang) }}</p>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{ t(key="social.connect_btn", lang=lang) }}</button>
+  </div>
+</form>
+{% endblock content %}

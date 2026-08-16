@@ -1,0 +1,144 @@
+{# SNS 마케팅 — 작성 (D-253).
+   미리보기를 접어두지 않는다: "이 채널에서는 여기서 잘립니다"를 발행 전에 보여주는 것이
+   이 화면의 사고 예방 장치 대부분이다 (docs/SOCIAL-PUBLISHING.md §16).
+   폼 마크업은 관리자 공통 규약을 따른다 — `.form` + label 로 감싸기 + `<small class="desc">`. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.new_btn", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.new_btn", lang=lang) }}</h1>
+<p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
+
+{% if error %}<p class="error">{{ t(key="social.err." ~ error, lang=lang) }}</p>{% endif %}
+
+{% if accounts | length == 0 %}
+<p class="error">{{ t(key="social.no_accounts", lang=lang) }}
+  <a href="/admin/social/accounts">{{ t(key="social.accounts_link", lang=lang) }} →</a></p>
+{% endif %}
+
+<div class="social-compose">
+  <form method="post" action="/admin/social/new" class="form"
+        hx-post="/admin/social/preview" hx-trigger="input changed delay:400ms from:form"
+        hx-target="#social-preview" hx-swap="innerHTML">
+    {% include "partials/csrf.html" %}
+
+    {% if social_ai %}
+    {# AI는 기본값이 아니라 "부르면 오는" 도구다(§12-1) — 시작점은 빈 본문이고,
+       버튼을 눌러야 3안이 나온다. 그리고 결과는 사람이 골라야 본문에 들어간다.
+       배정이 없어도 이 블록은 뜬다 — 예전에는 통째로 숨겨서 "지정했는데 왜 안 보이나"가
+       조용히 사라지는 실패였다. 대신 안내로 다음 행동을 알려준다. #}
+    <div class="social-ai" id="social-ai">
+      <div class="social-aih">
+        <b>{{ t(key="social.ai_title", lang=lang) }}</b>
+        <span class="desc">{{ t(key="social.ai_hint", lang=lang) }}</span>
+      </div>
+      {% if social_ai_assigned %}
+      <input type="text" id="ai-topic" placeholder="{{ t(key="social.ai_topic_ph", lang=lang) }}">
+      <div class="social-aibtns">
+        <button type="button" class="btn btn-sm" data-ai="" data-loading="{{ t(key="social.ai_loading", lang=lang) }}">{{ t(key="social.ai_go", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm" data-ai="short" data-loading="{{ t(key="social.ai_loading", lang=lang) }}">{{ t(key="social.ai_d_short", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm" data-ai="hook" data-loading="{{ t(key="social.ai_loading", lang=lang) }}">{{ t(key="social.ai_d_hook", lang=lang) }}</button>
+        <button type="button" class="btn btn-sm" data-ai="plain" data-loading="{{ t(key="social.ai_loading", lang=lang) }}">{{ t(key="social.ai_d_plain", lang=lang) }}</button>
+      </div>
+      <div id="social-ai-out"></div>
+      {% else %}
+      <p class="desc">{{ t(key="social.ai_unassigned", lang=lang) }}
+        <a href="/admin/ai">{{ t(key="social.ai_assign_link", lang=lang) }} →</a></p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <label>{{ t(key="social.body", lang=lang) }}
+      <textarea name="body" id="s-body" rows="5" required></textarea>
+    </label>
+    {# AI안을 채택했는지 기록한다 — 나중에 §9 유입 집계와 붙이면
+       "AI 초안이 실제로 성과가 좋은가"를 우리 데이터로 답할 수 있다(§12-4). #}
+    <input type="hidden" name="origin" id="s-origin" value="manual">
+
+    <label>{{ t(key="social.link", lang=lang) }}
+      <input type="url" name="link_url" placeholder="https://">
+    </label>
+    <p class="desc">{{ t(key="social.utm_auto", lang=lang) }}</p>
+
+    <label>{{ t(key="social.campaign", lang=lang) }}
+      <input type="text" name="utm_campaign">
+    </label>
+    <p class="desc">{{ t(key="social.campaign_hint", lang=lang) }}</p>
+
+    <label>{{ t(key="social.image", lang=lang) }}
+      <input type="text" name="image_path">
+    </label>
+
+    <label>{{ t(key="social.channels", lang=lang) }}</label>
+    <div class="form-checks">
+      {% for a in accounts %}
+      <label class="checkbox">
+        <input type="checkbox" name="account_ids" value="{{ a.id }}" checked>
+        <span>{{ a.label }}
+        {% if a.needs_reauth %}<span class="badge is-fail">{{ t(key="social.needs_reauth", lang=lang) }}</span>{% endif %}</span>
+      </label>
+      {% endfor %}
+    </div>
+
+    <label>{{ t(key="social.when", lang=lang) }}</label>
+    <div class="form-checks">
+      <label class="checkbox"><input type="radio" name="when" value="now"> <span>{{ t(key="social.when_now", lang=lang) }}</span></label>
+      <label class="checkbox"><input type="radio" name="when" value="schedule" checked> <span>{{ t(key="social.when_schedule", lang=lang) }}</span></label>
+      {# 기본값이 곧 실력이다 (§11-2 ①) — 비워 두고 고르게 하지 않는다 #}
+      <input type="datetime-local" name="scheduled_at" value="{{ default_at }}" min="{{ now_local }}">
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{ t(key="social.publish_btn", lang=lang) }}</button>
+    </div>
+  </form>
+
+  <div id="social-preview" class="social-side">
+    <p class="empty">{{ t(key="social.preview_empty", lang=lang) }}</p>
+  </div>
+</div>
+
+{% if social_ai and social_ai_assigned %}
+{# 배정이 없으면 버튼 자체가 없으므로 이 스크립트도 필요 없다 — 안내 문구만 있는 화면에서
+   null 요소에 이벤트를 붙이려다 던지는 예외를 피한다. #}
+<script>
+(function () {
+  const out = document.getElementById('social-ai-out');
+  const body = document.getElementById('s-body');
+  const origin = document.getElementById('s-origin');
+  const topic = document.getElementById('ai-topic');
+  const csrf = document.querySelector('input[name=csrf_token]').value;
+
+  // 3안 요청 — 지시(짧게/후킹/담백)는 버튼이 나른다.
+  document.querySelectorAll('[data-ai]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      out.innerHTML = '<p class="desc">' + b.dataset.loading + '</p>';
+      const p = new URLSearchParams({
+        csrf_token: csrf,
+        topic: topic.value,
+        body: body.value,
+        link_url: (document.querySelector('input[name=link_url]') || {}).value || '',
+        directive: b.dataset.ai
+      });
+      fetch('/admin/social/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: p
+      }).then(function (r) { return r.text(); })
+        .then(function (h) { out.innerHTML = h; })
+        .catch(function () { out.textContent = ''; });
+    });
+  });
+
+  // 채택 — 본문에 넣고 출처를 기록한다. 자동으로 넣지 않는 것이 핵심이다(§12-1).
+  out.addEventListener('click', function (e) {
+    const btn = e.target.closest('.social-pick');
+    if (!btn) return;
+    body.value = btn.dataset.text;
+    origin.value = 'ai_edited';
+    body.dispatchEvent(new Event('input', { bubbles: true }));
+    body.focus();
+  });
+})();
+</script>
+{% endif %}
+{% endblock content %}

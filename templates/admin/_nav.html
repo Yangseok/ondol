@@ -62,6 +62,7 @@
     <span class="admin-menu-label" tabindex="0">{{ t(key="adm.cat_ops", lang=lang) }} <span class="caret">▾</span></span>
     <span class="admin-drop">
       {% if su or "polls" in user.caps %}<a href="/admin/polls">{{ t(key="adm.polls", lang=lang) }}</a>{% endif %}
+      {% if su or "promo" in user.caps %}<a href="/admin/social">{{ t(key="social.title", lang=lang) }}</a>{% endif %}
       {% if su or "promo" in user.caps %}<a href="/admin/promo">{{ t(key="adm.promo", lang=lang) }}</a>{% endif %}
       {% if su or "faqs" in user.caps %}<a href="/admin/faqs">FAQ</a>{% endif %}
       {% if su or "wiki" in user.caps %}<a href="/admin/wiki">{{ t(key="wiki.title", lang=lang) }}</a>{% endif %}

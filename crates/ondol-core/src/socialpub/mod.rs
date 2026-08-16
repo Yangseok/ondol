@@ -1,0 +1,101 @@
+//! SNS 마케팅 발행 — 채널 어댑터 + 전송 워커 (D-253).
+//!
+//! 설계는 `docs/SOCIAL-PUBLISHING.md`. 순수 판정(렌더·실패분류·백오프·점검)은
+//! [`crate::domain::social`]이 하고, 여기서는 **바깥 세계와 이야기하는 부분**만 맡는다.
+//!
+//! 어댑터 경계는 `payments::PaymentGateway`·`ai::AiWriter`와 같은 자리의 추상이다 —
+//! 채널을 늘리는 일이 "구현체 하나 추가"로 끝나야 파생 사이트가 코어를 건드리지 않는다(D-026).
+
+pub mod discord;
+pub mod telegram;
+pub mod worker;
+
+use crate::domain::social::Failure;
+
+/// 발행 성공 — 외부 포스트 식별자(있으면).
+#[derive(Debug, Clone, Default)]
+pub struct Published {
+    pub external_ref: String,
+}
+
+/// 발행 실패 — **분류가 재시도 여부를 결정한다**(§7-1).
+#[derive(Debug, Clone)]
+pub struct ChannelError {
+    pub kind: Failure,
+    pub detail: String,
+}
+
+impl ChannelError {
+    pub fn new(kind: Failure, detail: impl Into<String>) -> Self {
+        ChannelError { kind, detail: detail.into() }
+    }
+
+    /// 전송 자체가 성립하지 않은 경우(네트워크·타임아웃). 서버가 응답을 준 게 아니므로
+    /// 상태코드로 분류할 수 없고, 시간이 지나면 풀릴 수 있으니 재시도 대상이다.
+    pub fn transport(detail: impl Into<String>) -> Self {
+        ChannelError::new(Failure::Transient, detail)
+    }
+}
+
+/// 채널 하나를 다루는 어댑터.
+///
+/// `async_trait` 없이 쓰기 위해 반환을 박스 퓨처로 둔다 — `mail::Mailer`가 쓰는 방식과 같다
+/// (의존성을 늘리지 않고 트레이트 객체로 담을 수 있다).
+pub trait SocialChannel: Send + Sync {
+    /// DB `social_accounts.kind` 값.
+    fn kind(&self) -> &'static str;
+
+    /// 한 건 발행. `body`는 이미 채널 한계에 맞춰 렌더된 최종 문구다
+    /// (자르기는 큐 적재 시점에 끝났다 — §7-2).
+    fn publish<'a>(
+        &'a self,
+        http: &'a reqwest::Client,
+        credential: &'a str,
+        target: &'a str,
+        body: &'a str,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Published, ChannelError>> + Send + 'a>,
+    >;
+}
+
+/// 채널 키 → 어댑터. 모르는 키는 `None`.
+pub fn adapter(kind: &str) -> Option<Box<dyn SocialChannel>> {
+    match kind.trim() {
+        crate::domain::social::TELEGRAM => Some(Box::new(telegram::Telegram)),
+        crate::domain::social::DISCORD => Some(Box::new(discord::Discord)),
+        _ => None,
+    }
+}
+
+/// 응답을 실패로 바꾼다. 본문 일부를 남기는 이유: "왜 실패했는지"를 운영자가 화면에서
+/// 바로 봐야 하고, 채널 API는 원인을 본문 JSON에만 담아 주는 경우가 많다.
+pub(crate) async fn failure_from(resp: reqwest::Response) -> ChannelError {
+    let status = resp.status().as_u16();
+    let kind = crate::domain::social::classify(status);
+    let body = resp.text().await.unwrap_or_default();
+    let snippet: String = body.chars().take(300).collect();
+    ChannelError::new(kind, format!("HTTP {status} {snippet}"))
+}
+
+/// 아웃바운드 요청 타임아웃. 공유 클라이언트는 요청별로 타임아웃을 지정한다(D-138).
+pub(crate) const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_known_kind_has_an_adapter() {
+        // 도메인이 아는 채널과 어댑터가 어긋나면 "등록은 되는데 영원히 안 나가는" 계정이 생긴다.
+        for k in crate::domain::social::KINDS {
+            assert!(adapter(k).is_some(), "{k} 어댑터 없음");
+            assert_eq!(adapter(k).unwrap().kind(), k);
+        }
+        assert!(adapter("threads").is_none());
+    }
+
+    #[test]
+    fn transport_errors_are_retryable() {
+        assert_eq!(ChannelError::transport("timeout").kind, Failure::Transient);
+    }
+}

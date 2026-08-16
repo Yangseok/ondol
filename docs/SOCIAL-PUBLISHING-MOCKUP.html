@@ -1,0 +1,916 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNS 마케팅 발행 — 관리자 UI 목업</title>
+<style>
+  /* 토큰은 static/style.css 의 실제 값을 그대로 옮겼다 — 목업이 실물과 다른 톤이면
+     "예쁘네"만 남고 판단에 못 쓴다. 색·라운드·폰트를 실제 관리자와 맞춘다. */
+  :root{
+    --c-bg:#fff; --c-surface:#fff; --c-surface-2:#f6f5f2;
+    --c-text:#212121; --c-muted:#6c6c76; --c-ink:#17171c;
+    --c-border:#d9d9dd; --c-border-light:#e5e7eb;
+    --c-admin-band:#17171c;
+    --c-danger:#b30000; --c-green:#003c33; --c-pale-green:#edfce9;
+    --c-coral:#ff7759; --c-coral-bg:#fff7f4; --c-blue:#1863dc; --c-stone:#eeece7;
+    --radius-xs:4px; --radius-sm:8px; --radius:16px; --radius-pill:999px;
+    --shadow-lg:0 8px 30px rgba(17,23,41,.10);
+    --font-display:"Space Grotesk","Pretendard","Apple SD Gothic Neo",system-ui,sans-serif;
+    --font-body:"Inter","Pretendard","Apple SD Gothic Neo",system-ui,sans-serif;
+    --font-mono:"Space Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--c-bg);color:var(--c-text);font-family:var(--font-body);
+       font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased}
+  a{color:inherit;text-decoration:none}
+
+  /* ── 관리자 헤더 (D-052 실물 재현) ── */
+  .admin-header{background:var(--c-admin-band);color:#fff;position:sticky;top:0;z-index:60}
+  .admin-header-inner{display:flex;align-items:center;gap:16px;min-height:56px;flex-wrap:wrap;
+       max-width:1280px;margin:0 auto;padding:0 24px}
+  .admin-brand{color:#fff;font-family:var(--font-display);font-weight:500;font-size:19px;letter-spacing:-.02em;white-space:nowrap}
+  .admin-brand span{font-weight:500;font-size:12px;opacity:.7;margin-left:2px}
+  .admin-menu{display:flex;align-items:center;gap:2px;flex:1;flex-wrap:wrap}
+  .admin-menu-item{position:relative}
+  .admin-menu-item>a,.admin-menu-label{display:inline-block;color:#fff;font-size:14px;font-weight:500;
+       padding:7px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;transition:background .12s}
+  .admin-menu-item>a:hover,.admin-menu-label:hover,.admin-menu-item.has-drop:hover .admin-menu-label{background:rgba(255,255,255,.16)}
+  .admin-menu-item.on>a{background:rgba(255,255,255,.16)}
+  .admin-menu-label .caret{font-size:9px;opacity:.8;margin-left:2px}
+  .admin-drop{display:none;position:absolute;top:calc(100% + 8px);left:0;min-width:180px;background:#fff;
+       border:1px solid var(--c-border-light);border-radius:var(--radius-sm);box-shadow:var(--shadow-lg);padding:6px;z-index:200}
+  .admin-drop::before{content:"";position:absolute;left:0;right:0;top:-10px;height:10px}
+  .admin-drop a{display:block;padding:8px 12px;color:var(--c-text);font-size:13.5px;border-radius:7px;white-space:nowrap}
+  .admin-drop a:hover{background:var(--c-surface-2)}
+  .admin-drop a.cur{background:var(--c-stone);font-weight:600}
+  .admin-menu-item.has-drop:hover .admin-drop{display:block}
+  .admin-top{display:flex;align-items:center;gap:14px;font-size:13.5px;margin-left:auto;white-space:nowrap}
+  .admin-top a{color:#fff;opacity:.85}
+  .admin-who{color:#fff;font-weight:600}
+  .lang-nav{display:inline-flex;gap:6px;margin-left:10px}
+  .lang-nav a{font-size:11px;opacity:.5}
+  .lang-nav a.on{opacity:1;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+
+  /* ── 목업 전용 화면 전환 (실물에는 없음 — 그래서 시각적으로 구분) ── */
+  .mockbar{background:var(--c-surface-2);border-bottom:1px solid var(--c-border);
+       position:sticky;top:56px;z-index:50}
+  .mockbar-in{max-width:1280px;margin:0 auto;padding:9px 24px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .mockbar .lbl{font-family:var(--font-mono);font-size:10px;letter-spacing:.08em;color:var(--c-muted);
+       text-transform:uppercase;margin-right:6px}
+  .tab{border:1px solid var(--c-border);background:#fff;border-radius:var(--radius-pill);
+       padding:5px 13px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--c-text)}
+  .tab:hover{border-color:var(--c-ink)}
+  .tab.on{background:var(--c-ink);color:#fff;border-color:var(--c-ink)}
+
+  .wrap{max-width:1280px;margin:0 auto;padding:26px 24px 80px}
+  .screen{display:none}.screen.on{display:block}
+
+  h1{font-family:var(--font-display);font-size:26px;letter-spacing:-.02em;margin:0 0 4px;font-weight:500}
+  .sub{color:var(--c-muted);margin:0 0 22px;font-size:13.5px}
+  .section-head{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--c-border);
+       padding-bottom:9px;margin:26px 0 14px}
+  .section-title{font-family:var(--font-display);font-size:16px;font-weight:500;margin:0}
+  .section-head .right{margin-left:auto;font-size:12.5px;color:var(--c-muted)}
+
+  .card{background:var(--c-surface);border:1px solid var(--c-border-light);border-radius:var(--radius);padding:18px}
+  .grid{display:grid;gap:14px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+
+  .btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--c-border);background:#fff;
+       border-radius:var(--radius-sm);padding:7px 14px;font:inherit;font-size:13px;cursor:pointer;color:var(--c-text)}
+  .btn:hover{border-color:var(--c-ink)}
+  .btn.primary{background:var(--c-ink);color:#fff;border-color:var(--c-ink)}
+  .btn.sm{padding:3px 9px;font-size:12px;border-radius:var(--radius-xs)}
+  .btn.danger{color:var(--c-danger);border-color:#e8c9c9}
+  .btn[disabled]{opacity:.4;cursor:not-allowed}
+
+  .badge{display:inline-block;font-family:var(--font-mono);font-size:10.5px;font-weight:500;letter-spacing:.04em;
+       padding:3px 9px;border-radius:var(--radius-pill);white-space:nowrap}
+  .b-done{background:var(--c-pale-green);color:var(--c-green)}
+  .b-sched{background:#e8f0fe;color:var(--c-blue)}
+  .b-hold{background:var(--c-coral-bg);color:#a8351c;border:1px solid #ffd4c7}
+  .b-review{background:#fdf4e3;color:#8a5a00}
+  .b-draft{background:var(--c-stone);color:#5a5a52}
+  .b-fail{background:#fceaea;color:var(--c-danger)}
+  .b-auto{background:#f0edfa;color:#4b3a7a}
+
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--c-border-light);vertical-align:top}
+  th{color:var(--c-muted);font-size:12px;font-weight:600;background:var(--c-surface-2)}
+  tr:hover td{background:#fafaf8}
+  .muted{color:var(--c-muted)}
+  .mono{font-family:var(--font-mono);font-size:12px}
+
+  input.t,select.t,textarea.t{padding:9px 11px;border:1px solid var(--c-border);border-radius:var(--radius-sm);
+       font:inherit;font-size:13.5px;background:#fff;color:var(--c-text);width:100%}
+  textarea.t{resize:vertical;line-height:1.65}
+  label.f{display:block;font-size:12px;color:var(--c-muted);margin-bottom:5px;font-weight:600}
+  .field{margin-bottom:14px}
+
+  /* 설계 의도 주석 — 목업에서만 보이는 해설 */
+  .why{background:#fffdf5;border:1px solid #f0e4c0;border-left:3px solid #d9a441;
+       border-radius:var(--radius-xs);padding:9px 12px;font-size:12.5px;color:#6b5417;margin:10px 0}
+  .why b{color:#4a3a0c}
+  .why code{font-family:var(--font-mono);font-size:11.5px;background:#f6efd8;padding:1px 4px;border-radius:3px}
+
+  .alert{border-radius:var(--radius-sm);padding:11px 14px;font-size:13px;margin-bottom:14px;display:flex;gap:10px;align-items:flex-start}
+  .alert.bad{background:#fceaea;border:1px solid #f0cccc;color:#7a1010}
+  .alert.warn{background:var(--c-coral-bg);border:1px solid #ffd4c7;color:#8a2d16}
+
+  /* ── 캘린더 ── */
+  .cal{display:grid;grid-template-columns:repeat(7,1fr);border:1px solid var(--c-border);
+       border-radius:var(--radius);overflow:hidden}
+  .cal .dh{background:var(--c-surface-2);padding:8px 10px;font-size:11.5px;font-weight:600;color:var(--c-muted);
+       border-bottom:1px solid var(--c-border);border-right:1px solid var(--c-border-light)}
+  .cal .dh:last-child{border-right:0}
+  .cal .day{min-height:168px;padding:9px 8px;border-right:1px solid var(--c-border-light);
+       border-bottom:1px solid var(--c-border-light);position:relative}
+  .cal .day:nth-child(7n){border-right:0}
+  .cal .day .dnum{font-family:var(--font-mono);font-size:11px;color:var(--c-muted);margin-bottom:7px}
+  .cal .day.today .dnum{color:var(--c-ink);font-weight:700}
+  .cal .day.empty-day{background:repeating-linear-gradient(135deg,#fff,#fff 9px,#fbfaf7 9px,#fbfaf7 18px)}
+  .cal .addhint{position:absolute;left:8px;right:8px;bottom:9px;border:1px dashed var(--c-border);
+       border-radius:var(--radius-xs);text-align:center;font-size:11.5px;color:var(--c-muted);padding:5px;cursor:pointer}
+  .cal .addhint:hover{border-color:var(--c-ink);color:var(--c-ink)}
+  .ev{border:1px solid var(--c-border-light);border-left-width:3px;border-radius:var(--radius-xs);
+      padding:5px 7px;margin-bottom:5px;font-size:11.5px;line-height:1.4;cursor:pointer;background:#fff}
+  .ev:hover{border-color:var(--c-ink)}
+  .ev .t{font-size:10px;font-family:var(--font-mono);color:var(--c-muted)}
+  .ev .chs{margin-top:3px;font-size:10px;color:var(--c-muted);letter-spacing:.02em}
+  .ev.done{border-left-color:var(--c-green)}
+  .ev.sched{border-left-color:var(--c-blue)}
+  .ev.hold{border-left-color:var(--c-coral);background:var(--c-coral-bg)}
+  .ev.review{border-left-color:#d9a441}
+  .ev.fail{border-left-color:var(--c-danger);background:#fdf2f2}
+  .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--c-danger);margin-left:3px;vertical-align:middle}
+  .holdbar{display:flex;align-items:center;gap:6px;margin-top:5px;padding-top:5px;border-top:1px dashed #ffd4c7}
+  .holdbar .cd{font-family:var(--font-mono);font-size:10px;color:#a8351c;font-weight:700}
+
+  /* ── 채널 미리보기 ── */
+  .previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(232px,1fr));gap:12px}
+  .pv{border:1px solid var(--c-border-light);border-radius:var(--radius-sm);overflow:hidden;background:#fff}
+  .pv .pvh{background:var(--c-surface-2);padding:6px 10px;font-size:11.5px;font-weight:600;
+       display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--c-border-light)}
+  .pv .pvb{padding:10px;font-size:12.5px;line-height:1.6;white-space:pre-wrap}
+  .pv .pvb .link{color:var(--c-blue);word-break:break-all;font-size:11.5px}
+  .pv .over{background:#fceaea;color:var(--c-danger);text-decoration:line-through}
+  .pv .pvf{border-top:1px solid var(--c-border-light);padding:5px 10px;font-size:10.5px;
+       color:var(--c-muted);font-family:var(--font-mono);display:flex;justify-content:space-between}
+  .pv .pvf .bad{color:var(--c-danger);font-weight:700}
+  .ch-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .c-tg{background:#229ED9}.c-dc{background:#5865F2}.c-th{background:#111}.c-ig{background:#E1306C}
+
+  .chk{display:flex;align-items:center;gap:7px;border:1px solid var(--c-border);border-radius:var(--radius-pill);
+       padding:5px 12px;font-size:12.5px;cursor:pointer;background:#fff}
+  .chk.on{border-color:var(--c-ink);background:var(--c-surface-2);font-weight:600}
+  .chk input{margin:0}
+
+  /* ── 규칙 카드 ── */
+  .rule{border:1px solid var(--c-border-light);border-radius:var(--radius);padding:15px;background:#fff}
+  .rule.stalled{border-color:#f0cccc;background:#fffafa}
+  .rule h4{margin:0 0 3px;font-size:14.5px;font-weight:600}
+  .rule .flow{font-family:var(--font-mono);font-size:11px;color:var(--c-muted);margin:8px 0 10px;line-height:1.9}
+  .rule .flow b{color:var(--c-text)}
+  .lv{display:inline-flex;align-items:center;gap:4px;font-family:var(--font-mono);font-size:10.5px;
+      font-weight:700;padding:3px 8px;border-radius:var(--radius-xs)}
+  .lv1{background:var(--c-pale-green);color:var(--c-green)}
+  .lv2{background:var(--c-coral-bg);color:#a8351c}
+  .lv3{background:#fceaea;color:var(--c-danger)}
+  .seg{display:inline-flex;border:1px solid var(--c-border);border-radius:var(--radius-sm);overflow:hidden}
+  .seg span{padding:5px 11px;font-size:12px;cursor:pointer;border-right:1px solid var(--c-border-light)}
+  .seg span:last-child{border-right:0}
+  .seg span.on{background:var(--c-ink);color:#fff}
+
+  /* ── AI 3안 (§12) ── */
+  .aibox{border:1px solid #ddd6f3;background:#faf9fe;border-radius:var(--radius-sm);padding:12px;margin-bottom:14px}
+  .aibox .ah{display:flex;align-items:center;gap:8px;margin-bottom:9px;font-size:12.5px;font-weight:600;color:#4b3a7a}
+  .aibox .ah .r{margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:#7a6ba8;font-weight:400}
+  .var{border:1px solid var(--c-border-light);background:#fff;border-radius:var(--radius-xs);
+       padding:9px 11px;margin-bottom:7px;font-size:12.5px;line-height:1.6;cursor:pointer}
+  .var:hover{border-color:#8b78c4}
+  .var.pick{border-color:#4b3a7a;border-width:2px;padding:8px 10px}
+  .var .vh{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+  .var .vn{font-family:var(--font-mono);font-size:10px;color:#7a6ba8;font-weight:700}
+  .var .vt{margin-left:auto;font-family:var(--font-mono);font-size:10px;color:var(--c-muted)}
+  .ground{background:#f0edfa;border-radius:var(--radius-xs);padding:7px 10px;font-size:11.5px;
+       color:#4b3a7a;margin-bottom:9px;line-height:1.6}
+  .ground b{font-family:var(--font-mono);font-size:10.5px}
+  .directive{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+  .directive button{border:1px solid #ddd6f3;background:#fff;border-radius:var(--radius-pill);
+       padding:3px 10px;font:inherit;font-size:11.5px;cursor:pointer;color:#4b3a7a}
+  .directive button:hover{border-color:#8b78c4}
+
+  /* ── 검토 인라인 편집 (§4-4) ── */
+  .diff{font-family:var(--font-mono);font-size:11.5px;line-height:1.7;background:var(--c-surface-2);
+       border-radius:var(--radius-xs);padding:8px 11px;margin-top:8px}
+  .diff .del{background:#fceaea;color:#7a1010;text-decoration:line-through}
+  .diff .ins{background:var(--c-pale-green);color:var(--c-green)}
+  .editrow{background:#fbfaf7;border-top:1px dashed var(--c-border)}
+
+  /* ── 발행 전 점검 (§11-3 A) ── */
+  .lint{border:1px solid var(--c-border-light);border-radius:var(--radius-sm);overflow:hidden;margin-top:12px}
+  .lint .lh{background:var(--c-surface-2);padding:6px 11px;font-size:11.5px;font-weight:600;
+       border-bottom:1px solid var(--c-border-light);display:flex}
+  .lint .lh .r{margin-left:auto;color:var(--c-muted);font-weight:400}
+  .lint ul{list-style:none;margin:0;padding:6px 0}
+  .lint li{padding:4px 11px;font-size:12.5px;display:flex;gap:7px;align-items:flex-start;line-height:1.5}
+  .lint li .ic{font-family:var(--font-mono);font-weight:700;flex-shrink:0}
+  .lint li.ok .ic{color:var(--c-green)}
+  .lint li.warn .ic{color:#b06a00}
+  .lint li.warn{color:#7a4a00}
+  .lint li small{color:var(--c-muted);display:block;font-size:11.5px}
+
+  /* ── 주간 회고 (§11-3 D) ── */
+  .weekly{border:1px solid var(--c-border);border-radius:var(--radius);overflow:hidden;margin-bottom:16px}
+  .weekly .wh{background:var(--c-ink);color:#fff;padding:9px 16px;font-size:12.5px;font-weight:600;
+       display:flex;align-items:center;gap:8px}
+  .weekly .wh .r{margin-left:auto;font-weight:400;opacity:.7;font-family:var(--font-mono);font-size:11px}
+  .weekly .wb{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0}
+  .weekly .wc{padding:13px 16px;border-right:1px solid var(--c-border-light)}
+  .weekly .wc:last-child{border-right:0}
+  .weekly .wc h5{margin:0 0 6px;font-size:11px;color:var(--c-muted);font-weight:600;
+       text-transform:uppercase;letter-spacing:.06em;font-family:var(--font-mono)}
+  .weekly .wc p{margin:0;font-size:12.5px;line-height:1.65}
+  .weekly .wc b{font-family:var(--font-display);font-size:17px;font-weight:500}
+  .samp{font-family:var(--font-mono);font-size:10.5px;color:var(--c-muted);background:var(--c-surface-2);
+       padding:1px 6px;border-radius:var(--radius-xs);white-space:nowrap}
+
+  /* ── 성과 막대 ── */
+  .bar{height:9px;border-radius:var(--radius-pill);background:var(--c-stone);overflow:hidden;min-width:90px}
+  .bar i{display:block;height:100%;background:var(--c-ink);border-radius:var(--radius-pill)}
+  .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .kpi .k{border:1px solid var(--c-border-light);border-radius:var(--radius);padding:14px 16px}
+  .kpi .k .n{font-family:var(--font-display);font-size:26px;font-weight:500;letter-spacing:-.02em}
+  .kpi .k .l{font-size:12px;color:var(--c-muted)}
+  .kpi .k .d{font-size:11.5px;color:var(--c-green);margin-top:2px}
+
+  .mask{font-family:var(--font-mono);font-size:12px;color:var(--c-muted);letter-spacing:.06em}
+  .empty{color:var(--c-muted);text-align:center;padding:28px 0;font-size:13px}
+  .foot{max-width:1280px;margin:0 auto;padding:0 24px 40px;color:var(--c-muted);font-size:12.5px}
+  .mocktag{position:fixed;right:12px;bottom:12px;background:var(--c-ink);color:#fff;font-family:var(--font-mono);
+       font-size:10.5px;padding:6px 11px;border-radius:var(--radius-pill);opacity:.9;z-index:100}
+  @media (max-width:900px){
+    .cal{grid-template-columns:1fr;}
+    .cal .dh{display:none}
+    .cal .day{min-height:auto;border-right:0}
+  }
+</style>
+</head>
+<body>
+
+<header class="admin-header">
+  <div class="admin-header-inner">
+    <a href="#" class="admin-brand">Ondol <span>관리자</span></a>
+    <nav class="admin-menu">
+      <span class="admin-menu-item"><a href="#">대시보드</a></span>
+      <span class="admin-menu-item has-drop"><span class="admin-menu-label">콘텐츠 <span class="caret">▾</span></span>
+        <span class="admin-drop"><a href="#">게시판</a><a href="#">게시글</a><a href="#">페이지</a><a href="#">메뉴</a></span></span>
+      <span class="admin-menu-item has-drop"><span class="admin-menu-label">회원 <span class="caret">▾</span></span>
+        <span class="admin-drop"><a href="#">회원</a><a href="#">회원그룹</a><a href="#">문의</a></span></span>
+      <span class="admin-menu-item has-drop on"><span class="admin-menu-label">운영 <span class="caret">▾</span></span>
+        <span class="admin-drop">
+          <a href="#">설문</a><a href="#">팝업·배너</a>
+          <a href="#" class="cur">SNS 마케팅</a>
+          <a href="#">FAQ</a><a href="#">메일</a><a href="#">통계</a><a href="#">API</a>
+        </span></span>
+      <span class="admin-menu-item has-drop"><span class="admin-menu-label">설정 <span class="caret">▾</span></span>
+        <span class="admin-drop"><a href="#">사이트 설정</a><a href="#">외관</a><a href="#">채널 계정</a></span></span>
+    </nav>
+    <nav class="admin-top">
+      <span class="lang-nav"><a class="on">KO</a><a>EN</a><a>JA</a></span>
+      <a href="#">사이트로</a>
+      <span class="admin-who">김마케팅님</span><a href="#">로그아웃</a>
+    </nav>
+  </div>
+</header>
+
+<div class="mockbar"><div class="mockbar-in">
+  <span class="lbl">목업 화면</span>
+  <button class="tab on" data-s="cal">① 캘린더</button>
+  <button class="tab" data-s="compose">② 작성</button>
+  <button class="tab" data-s="review">③ 검토 대기</button>
+  <button class="tab" data-s="rules">④ 자동화 규칙</button>
+  <button class="tab" data-s="queue">⑤ 슬롯·큐</button>
+  <button class="tab" data-s="metrics">⑥ 성과</button>
+  <button class="tab" data-s="accounts">⑦ 채널 계정</button>
+</div></div>
+
+<div class="wrap">
+
+<!-- ══════════ ① 캘린더 ══════════ -->
+<section class="screen on" id="s-cal">
+  <h1>SNS 마케팅</h1>
+  <p class="sub">2026년 8월 셋째 주 · 예약 6건 · 유예 중 1건 · 실패 1건</p>
+
+  <div class="weekly">
+    <div class="wh">📋 이번 주 브리핑 <span class="r">월요일 09:00 자동</span></div>
+    <div class="wb">
+      <div class="wc"><h5>지난주</h5>
+        <p><b>5건</b> 발행 · 유입 <b>218</b> · 가입 <b>7</b></p></div>
+      <div class="wc"><h5>가장 잘 된 것</h5>
+        <p>“고객 후기 모음”<br><span class="muted">94명 유입 · 텔레그램 20:00</span></p></div>
+      <div class="wc"><h5>이번 주 빈 곳</h5>
+        <p><b>금·일</b> 슬롯 비어 있음<br><span class="muted">에버그린 큐 잔여 2건</span></p></div>
+      <div class="wc"><h5>제안</h5>
+        <p>“사용 팁”(4개월 전, 412명 유입)을<br>재활용해 보세요 →</p></div>
+    </div>
+  </div>
+
+  <div class="alert bad">
+    <b>⚠ 발행 실패 1건</b>
+    <span>8/12 스레드 — 본문 길이 초과(512/500자). 재시도해도 같은 결과이므로 문구를 줄여야 합니다.
+    <a href="#" style="text-decoration:underline">수정하러 가기</a></span>
+  </div>
+
+  <div class="why">
+    <b>전문가는 주간 회고를 하고 초보자는 안 합니다</b> — 그래서 시스템이 리듬을 강제합니다(§11-3 D).
+    초보자에게 없는 건 지식이 아니라 <b>피드백 루프</b>입니다: 발행은 하지만 결과를 보지 않으니
+    같은 실수를 반복하고 감이 생기지 않습니다. 성과를 자동으로 되돌려주면
+    몇 달 걸릴 학습이 몇 주로 줄어듭니다.
+  </div>
+
+  <div class="row" style="margin-bottom:14px">
+    <div class="seg"><span>주간</span><span class="on">주간(상세)</span><span>월간</span></div>
+    <button class="btn sm">◀ 지난주</button><button class="btn sm">이번 주</button><button class="btn sm">다음 주 ▶</button>
+    <span style="margin-left:auto"></span>
+    <button class="btn primary" onclick="go('compose')">+ 새 포스트</button>
+  </div>
+
+  <div class="cal">
+    <div class="dh">월 8/10</div><div class="dh">화 8/11</div><div class="dh">수 8/12</div>
+    <div class="dh">목 8/13</div><div class="dh">금 8/14</div><div class="dh">토 8/15</div><div class="dh">일 8/16</div>
+
+    <div class="day"><div class="dnum">8/10</div>
+      <div class="ev done"><div class="t">10:00</div>주간 신규 상품 소개<div class="chs">텔레그램 · 디스코드</div></div>
+    </div>
+
+    <div class="day"><div class="dnum">8/11</div>
+      <div class="ev done"><div class="t">20:00</div>고객 후기 모음<div class="chs">텔레그램 · 스레드</div></div>
+    </div>
+
+    <div class="day"><div class="dnum">8/12</div>
+      <div class="ev fail"><div class="t">20:00</div>여름 세일 D-3 <span class="dot"></span>
+        <div class="chs">텔레그램 ✅ · 디스코드 ✅ · 스레드 ❌</div></div>
+    </div>
+
+    <div class="day today"><div class="dnum">8/13 (오늘)</div>
+      <div class="ev hold"><div class="t">18:30 · 자동</div>새 공지: 배송 정책 변경
+        <div class="chs">텔레그램 · 디스코드</div>
+        <div class="holdbar"><span class="cd">⏱ 27:14 뒤 발행</span><button class="btn sm danger">취소</button></div>
+      </div>
+      <div class="ev sched"><div class="t">20:00</div>여름 세일 마지막 3일<div class="chs">텔레그램 · 디스코드 · 스레드</div></div>
+    </div>
+
+    <div class="day empty-day"><div class="dnum">8/14</div>
+      <div class="addhint" onclick="go('compose')">+ 비어 있음</div>
+    </div>
+
+    <div class="day"><div class="dnum">8/15</div>
+      <div class="ev review"><div class="t">11:00</div>광복절 휴무 안내<div class="chs">텔레그램 · 디스코드</div></div>
+    </div>
+
+    <div class="day empty-day"><div class="dnum">8/16</div>
+      <div class="addhint" onclick="go('compose')">+ 비어 있음</div>
+    </div>
+  </div>
+
+  <div class="why">
+    <b>왜 목록이 아니라 캘린더가 홈인가</b> — 마케터의 질문은 "무엇이 있나"가 아니라 <b>"언제가 비었나"</b>입니다.
+    금·일요일의 빗금 처리와 <code>+ 비어 있음</code>은 목록 화면에서는 절대 보이지 않습니다.
+    실패도 별도 화면이 아니라 <b>그 날짜 칸에</b> 붉은 점으로 둡니다 — 실패를 보러 다른 화면에 갈 사람은 없습니다.
+    유예 중(L2)인 건은 <b>취소 버튼을 캘린더 안에</b> 둡니다. 취소하러 상세로 들어가야 하면 유예 시간이 무의미해집니다.
+  </div>
+
+  <div class="section-head"><h2 class="section-title">범례</h2></div>
+  <div class="row" style="font-size:12.5px">
+    <span><span class="badge b-draft">초안</span> 아직 아무 데도 안 감</span>
+    <span><span class="badge b-review">검토대기</span> 승인자 대기</span>
+    <span><span class="badge b-sched">예약됨</span> 시각 도래 시 발행</span>
+    <span><span class="badge b-hold">유예중</span> 자동 예약 · 취소 가능</span>
+    <span><span class="badge b-done">발행완료</span></span>
+    <span><span class="badge b-fail">실패</span></span>
+    <span><span class="badge b-auto">자동생성</span> 규칙이 만든 것</span>
+  </div>
+</section>
+
+<!-- ══════════ ② 작성 ══════════ -->
+<section class="screen" id="s-compose">
+  <h1>새 포스트</h1>
+  <p class="sub">8월 14일(금) 20:00 예약 · 캠페인 미지정</p>
+
+  <div class="grid" style="grid-template-columns:minmax(320px,1fr) minmax(340px,1.15fr);align-items:start">
+    <div class="card">
+      <div class="field">
+        <label class="f">템플릿</label>
+        <select class="t"><option selected>세일·프로모션 안내</option><option>새 글 알림</option>
+          <option>신상 입고</option><option>고객 후기</option><option>— 빈 문서로 시작 —</option></select>
+        <div class="muted" style="margin-top:5px;font-size:11.5px">
+          빈 화면 대신 템플릿에서 시작합니다 — 아무것도 안 바꿔도 70점이 나오는 게 출발점입니다.
+        </div>
+      </div>
+      <div class="field">
+        <label class="f">캠페인 <span style="font-weight:400">(선택 — 없어도 됩니다)</span></label>
+        <select class="t"><option>— 지정 안 함 —</option><option selected>여름 세일 (7/1~8/31)</option><option>+ 새 캠페인</option></select>
+      </div>
+      <div class="aibox">
+        <div class="ah">✨ AI 초안 <span class="r">3안 · 이번 달 12/100회</span></div>
+        <div class="ground">
+          <b>근거로 넘긴 원본</b> — 상품 #1284 “여름 세일” · 할인율 30% · 마감 8/16 24:00 · 링크<br>
+          지시: 위 사실만 사용. 숫자·날짜·가격을 새로 만들지 말 것.
+        </div>
+        <div class="var pick">
+          <div class="vh"><span class="vn">A안 — 채택</span><span class="vt">64자</span></div>
+          여름 세일 마지막 3일입니다 ☀️<br>인기 상품 30% 할인, 8월 16일 자정까지만!
+        </div>
+        <div class="var">
+          <div class="vh"><span class="vn">B안</span><span class="vt">51자</span></div>
+          놓치면 후회하는 30% 🔥<br>여름 세일, 8월 16일 자정 마감.
+        </div>
+        <div class="var">
+          <div class="vh"><span class="vn">C안</span><span class="vt">78자</span></div>
+          장바구니에 담아두셨나요?<br>여름 세일이 8월 16일 자정에 끝납니다. 인기 상품 30% 할인 중이에요.
+        </div>
+        <div class="directive">
+          <button>더 짧게</button><button>후킹 강하게</button><button>담백하게</button>
+          <button>이모지 빼고</button><button>↻ 다시 3안</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="f">본문 <span style="font-weight:400">— A안을 가져왔습니다. 손보고 쓰세요</span></label>
+        <textarea class="t" rows="5">여름 세일 마지막 3일입니다 ☀️
+인기 상품 30% 할인, 8월 16일 자정까지만!</textarea>
+      </div>
+
+      <div class="why" style="margin-top:-4px">
+        <b>AI는 최종본 생성기가 아니라 초안 생성기입니다</b>(§12-1) — “사람이 하나 고른다”를
+        건너뛸 수 없게 둡니다. 품질 때문이기도 하지만(AI는 우리 브랜드 톤도 지금의 사회적 맥락도 모릅니다),
+        <b>3안을 놓고 “왜 이게 낫나”를 고르는 행위 자체가 훈련</b>이기 때문입니다.
+        1안을 바로 채워 넣으면 사용자는 아무것도 배우지 않습니다(§11-5).<br>
+        <b>환각 방지</b>: 우리는 원본을 쥐고 있으므로 제목·가격·마감일을 근거로 넘기고,
+        <b>생성 결과에 원본에 없는 숫자가 있으면 발행 전 점검이 경고</b>합니다.
+        AI 키가 없는 사이트에서는 이 상자만 사라지고 나머지는 그대로 동작합니다.
+      </div>
+      <div class="field">
+        <label class="f">링크</label>
+        <input class="t" value="https://example.com/shop/summer">
+        <div class="mono muted" style="margin-top:5px;font-size:11.5px">
+          → 발행 시 자동: <b>?utm_source={채널}&utm_medium=social&utm_campaign=summer-sale</b>
+        </div>
+      </div>
+      <div class="field">
+        <label class="f">이미지</label>
+        <div class="row"><div style="width:74px;height:74px;border-radius:var(--radius-sm);background:var(--c-stone);
+             display:flex;align-items:center;justify-content:center;color:var(--c-muted);font-size:11px">썸네일</div>
+          <button class="btn sm">교체</button><button class="btn sm">제거</button></div>
+      </div>
+      <div class="field">
+        <label class="f">채널</label>
+        <div class="row">
+          <label class="chk on"><input type="checkbox" checked><span class="ch-dot c-tg"></span>텔레그램 공지방</label>
+          <label class="chk on"><input type="checkbox" checked><span class="ch-dot c-dc"></span>디스코드 #공지</label>
+          <label class="chk on"><input type="checkbox" checked><span class="ch-dot c-th"></span>스레드 @ondol</label>
+          <label class="chk"><input type="checkbox"><span class="ch-dot c-ig"></span>인스타그램</label>
+        </div>
+      </div>
+      <div class="field">
+        <label class="f">발행 시각</label>
+        <div class="row"><div class="seg"><span>즉시</span><span class="on">예약</span></div>
+          <input class="t" style="width:auto" value="2026-08-14 20:00"></div>
+        <div class="muted" style="margin-top:6px;font-size:11.5px">
+          미리 채워둔 이유: 지난 30일 <b>금요일 20시</b> 발행이 평균 대비 <b>1.8배</b> 유입
+          <span class="samp">표본 9건</span>
+        </div>
+      </div>
+      <div class="row" style="border-top:1px solid var(--c-border-light);padding-top:14px;margin-top:4px">
+        <button class="btn">초안 저장</button>
+        <button class="btn primary">검토 요청 →</button>
+        <span class="muted" style="font-size:12px;margin-left:auto">승인 후 예약됩니다</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-head" style="margin-top:0"><h2 class="section-title">채널별 미리보기</h2>
+        <span class="right">실제로 나갈 문구입니다</span></div>
+      <div class="previews">
+        <div class="pv">
+          <div class="pvh"><span class="ch-dot c-tg"></span>텔레그램 공지방</div>
+          <div class="pvb">여름 세일 마지막 3일입니다 ☀️
+인기 상품 30% 할인, 8월 16일 자정까지만!
+
+<span class="link">https://example.com/shop/summer?utm_source=telegram&utm_medium=social&utm_campaign=summer-sale</span></div>
+          <div class="pvf"><span>142 / 4096자</span><span>이미지 1</span></div>
+        </div>
+        <div class="pv">
+          <div class="pvh"><span class="ch-dot c-dc"></span>디스코드 #공지</div>
+          <div class="pvb">여름 세일 마지막 3일입니다 ☀️
+인기 상품 30% 할인, 8월 16일 자정까지만!
+
+<span class="link">https://example.com/shop/summer?utm_source=discord&utm_medium=social&utm_campaign=summer-sale</span></div>
+          <div class="pvf"><span>142 / 2000자</span><span>이미지 1</span></div>
+        </div>
+        <div class="pv">
+          <div class="pvh"><span class="ch-dot c-th"></span>스레드 @ondol</div>
+          <div class="pvb">여름 세일 마지막 3일입니다 ☀️
+인기 상품 30% 할인, <span class="over">8월 16일 자정까지만!</span>
+
+<span class="link">https://example.com/shop/summer?utm_source=threads…</span></div>
+          <div class="pvf"><span class="bad">512 / 500자 — 12자 초과</span><span>자동 자름</span></div>
+        </div>
+      </div>
+      <div class="lint">
+        <div class="lh">발행 전 점검 <span class="r">막지 않습니다 — 확인만 하세요</span></div>
+        <ul>
+          <li class="ok"><span class="ic">✓</span><span>이미지 있음 <small>이미지가 붙은 포스트가 우리 데이터에서 2.1배 유입 <span class="samp">표본 34건</span></small></span></li>
+          <li class="ok"><span class="ic">✓</span><span>UTM 자동 부착 · 링크 유효</span></li>
+          <li class="warn"><span class="ic">!</span><span>첫 줄이 52자입니다
+            <small>목록 미리보기에서 잘립니다. 40자 이내를 권합니다.</small></span></li>
+          <li class="warn"><span class="ic">!</span><span>스레드 본문 12자 초과
+            <small>스레드는 500자까지이고 링크가 뒤에 자동으로 붙으므로, 본문은 430자 이내가 안전합니다.</small></span></li>
+        </ul>
+      </div>
+
+      <div class="why">
+        <b>전문가의 눈을 규칙으로</b>(§11-3 A) — 비전문가에게 부족한 절차적 지식(글자 수·이미지·해시태그 관례)은
+        <b>규칙으로 적을 수 있으므로 전부 시스템이 대신합니다.</b>
+        단 <b>막지 않고 확인만 요청</b>합니다 — 의도적 예외는 항상 있고, 막히면 사용자는 시스템 밖에서 일하기 시작합니다.
+        표현도 단정하지 않습니다("나쁩니다" ✗ / "잘립니다, 확인해 보세요" ○).
+        근거를 댈 때는 <b>표본 수를 반드시 함께</b> 표시합니다 — 3건으로 만든 조언은 미신이고,
+        미신을 시스템이 말하면 사용자는 그걸 사실로 배웁니다.
+      </div>
+
+      <div class="why">
+        <b>미리보기를 접어두지 않는 이유</b> — "스레드에서는 여기서 잘립니다"를 승인 전에 보여주는 것이
+        이 기능의 사고 예방 장치 대부분입니다. 탭 뒤에 숨기면 아무도 안 봅니다.
+        그리고 <b>채널별 문구는 발행 시점이 아니라 큐에 넣는 시점에 확정</b>합니다 —
+        발행 때 잘라내면 무엇이 나갔는지 아무도 모릅니다.
+      </div>
+      <div class="alert warn">
+        <b>⚠ 중복 경고</b>
+        <span>같은 링크가 <b>3일 전(8/11)</b>에 이미 발행됐습니다. 의도한 재홍보라면 그대로 진행하세요.</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ ③ 검토 대기 ══════════ -->
+<section class="screen" id="s-review">
+  <h1>검토 대기</h1>
+  <p class="sub">2건 · 위키 승인 화면(D-038)과 같은 모양 + 인라인 편집</p>
+
+  <div class="card" style="padding:0;overflow:hidden">
+    <table>
+      <thead><tr><th style="width:120px">발행 예정</th><th>내용</th><th style="width:150px">채널</th>
+        <th style="width:110px">작성</th><th style="width:170px"></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="mono">8/15 11:00</td>
+          <td><b>광복절 휴무 안내</b><div class="muted" style="font-size:12.5px">8월 15일 광복절은 배송이 쉽니다. 16일부터 정상 출고됩니다.</div></td>
+          <td><span class="ch-dot c-tg"></span> <span class="ch-dot c-dc"></span> <span class="muted" style="font-size:12px">2개</span></td>
+          <td>김마케팅</td>
+          <td><button class="btn sm">미리보기</button> <button class="btn sm primary">승인</button> <button class="btn sm danger">반려</button></td>
+        </tr>
+        <tr>
+          <td class="mono">8/17 09:00</td>
+          <td><b>신규 입고 — 가을 신상</b> <span class="badge b-auto">자동생성</span>
+            <div class="muted" style="font-size:12.5px">규칙 <b>‘새 상품 홍보’</b>가 만듦 · 원본: 상품 #1284</div></td>
+          <td><span class="ch-dot c-tg"></span> <span class="ch-dot c-th"></span> <span class="muted" style="font-size:12px">2개</span></td>
+          <td class="muted">시스템</td>
+          <td><button class="btn sm">미리보기</button> <button class="btn sm primary">승인</button> <button class="btn sm danger">반려</button></td>
+        </tr>
+        <tr class="editrow">
+          <td colspan="5" style="padding:14px 16px">
+            <div class="row" style="margin-bottom:8px">
+              <b style="font-size:12.5px">✎ 여기서 바로 수정 중</b>
+              <span class="muted" style="font-size:12px">— 반려하지 않고 고칩니다</span>
+            </div>
+            <textarea class="t" rows="3">가을 신상이 들어왔습니다 🍂
+이번 주 입고분은 수량이 많지 않아요. 지금 확인해 보세요!</textarea>
+            <div class="diff">
+              <span class="del">신규 입고 상품이 등록되었습니다. 확인 바랍니다.</span><br>
+              <span class="ins">가을 신상이 들어왔습니다 🍂 이번 주 입고분은 수량이 많지 않아요. 지금 확인해 보세요!</span>
+            </div>
+            <div class="row" style="margin-top:10px">
+              <input class="t" style="max-width:280px" placeholder="수정 사유 (선택) — 작성자에게 함께 전달됩니다">
+              <button class="btn sm primary">수정 후 승인</button>
+              <button class="btn sm">취소</button>
+              <span class="muted" style="font-size:11.5px;margin-left:auto">
+                이력이 남고 작성자에게 알림이 갑니다</span>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="why">
+    <b>검토 화면에서 바로 고칠 수 있어야 합니다</b>(§4-4) — 오탈자 하나 때문에
+    반려 → 작성자 수정 → 재제출 → 재검토로 <b>왕복 두 번</b>이 도는 절차는 실무에서 그냥 안 쓰입니다.
+    팀장이 그 자리에서 고치면 30초입니다. 대신 셋을 지킵니다:
+    <b>①</b> 수정 이력을 남기고(<code>social_post_revisions</code> — 위키 리비전과 같은 모양),
+    <b>②</b> 작성자에게 변경 내용을 알리고(모르게 바뀌면 작성자는 자기가 쓴 대로 나간 줄 압니다),
+    <b>③</b> 반려는 그대로 둡니다 — 방향 자체가 틀린 글은 고치는 게 아니라 되돌려야 하고,
+    승인자가 고쳐 쓰는 게 기본이 되면 그건 승인이 아니라 <b>대필</b>입니다.
+  </div>
+
+  <div class="why">
+    <b>승인 게이트의 이유는 품질이 아니라 비가역성</b> — 게시판 글은 오탈자를 고치면 되지만,
+    SNS 포스트는 <b>이미 본 사람의 타임라인에서 회수되지 않습니다.</b>
+    다만 1인 운영 사이트에서는 순수한 마찰이라 <b>사이트 설정으로 끌 수 있고 기본값은 OFF</b>입니다.<br>
+    <b>승인 이후 발행 전 수정은 검토대기로 되돌립니다</b> — 승인은 특정 문장에 대한 동의이지
+    그 글의 미래 버전 전체에 대한 위임이 아닙니다. 단 승인자 본인이 고치면 승인이 유지됩니다.
+  </div>
+</section>
+
+<!-- ══════════ ④ 자동화 규칙 ══════════ -->
+<section class="screen" id="s-rules">
+  <h1>자동화 규칙</h1>
+  <p class="sub">규칙 4개 · 활성 3 · 정지 1</p>
+
+  <div class="alert bad">
+    <b>⚠ 규칙 ‘주문 감사 인사’가 12일째 돌지 않았습니다</b>
+    <span>연속 실패 5회로 자동 비활성화됨 — 디스코드 웹훅 URL이 삭제된 것으로 보입니다.</span>
+  </div>
+
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(330px,1fr))">
+
+    <div class="rule">
+      <div class="row"><h4>새 글 홍보</h4><span class="lv lv1" style="margin-left:auto">L1 제안</span></div>
+      <div class="flow">
+        <b>트리거</b> post.created<br>
+        <b>필터</b> 공지·이벤트 게시판만 (화이트리스트)<br>
+        <b>템플릿</b> “새 글 알림”<br>
+        <b>채널</b> 텔레그램 · 디스코드<br>
+        <b>상한</b> 시간당 3건 · 초과 시 묶음
+      </div>
+      <div class="row"><span class="muted mono" style="font-size:11px">마지막 실행 2시간 전 · 이번 달 14건</span>
+        <button class="btn sm" style="margin-left:auto">편집</button></div>
+    </div>
+
+    <div class="rule">
+      <div class="row"><h4>새 상품 홍보</h4><span class="lv lv2" style="margin-left:auto">L2 유예 30분</span></div>
+      <div class="flow">
+        <b>트리거</b> product.created<br>
+        <b>필터</b> 공개 · 재고 1개 이상<br>
+        <b>템플릿</b> “신상 입고”<br>
+        <b>채널</b> 텔레그램 · 스레드<br>
+        <b>금지 시간</b> 23:00 – 08:00
+      </div>
+      <div class="row"><span class="muted mono" style="font-size:11px">마지막 실행 40분 전 · 이번 달 31건</span>
+        <button class="btn sm" style="margin-left:auto">편집</button></div>
+    </div>
+
+    <div class="rule">
+      <div class="row"><h4>정기 슬롯 채우기</h4><span class="lv lv3" style="margin-left:auto">L3 자동 발행</span></div>
+      <div class="flow">
+        <b>트리거</b> 슬롯 도래 (화 10:00 / 목 20:00 / 토 11:00)<br>
+        <b>소스</b> 에버그린 큐<br>
+        <b>채널</b> 텔레그램<br>
+        <b>상한</b> 시간당 1건
+      </div>
+      <div class="why" style="margin:8px 0 10px;font-size:11.5px;padding:7px 10px">
+        L3가 허용되는 이유: 큐의 콘텐츠는 <b>사람이 이미 승인한 것</b>뿐입니다.
+        “새 글 나면 바로 발행”은 내용을 아무도 안 봤으므로 L3로 두지 않습니다.
+      </div>
+      <div class="row"><span class="muted mono" style="font-size:11px">마지막 실행 어제 20:00 · 큐 잔여 2</span>
+        <button class="btn sm" style="margin-left:auto">편집</button></div>
+    </div>
+
+    <div class="rule stalled">
+      <div class="row"><h4 style="color:var(--c-danger)">주문 감사 인사</h4>
+        <span class="badge b-fail" style="margin-left:auto">자동 비활성</span></div>
+      <div class="flow">
+        <b>트리거</b> order.created<br>
+        <b>채널</b> 디스코드 #주문<br>
+        <b style="color:var(--c-danger)">연속 실패</b> 5회 — 404 Unknown Webhook
+      </div>
+      <div class="row"><span class="muted mono" style="font-size:11px">마지막 성공 12일 전</span>
+        <button class="btn sm" style="margin-left:auto">채널 점검</button> <button class="btn sm">재활성</button></div>
+    </div>
+  </div>
+
+  <div class="why">
+    <b>L1 / L2 / L3는 켜고 끄는 스위치가 아니라 사람이 어디에 설지 고르는 손잡이</b>입니다.
+    L1은 결국 수동이라 바쁜 날 밀리고, L3는 무섭습니다. <b>L2(“기본은 나가되 30분 안에 막을 수 있음”)가 권장값</b>입니다.<br>
+    <b>‘12일째 안 돌았습니다’ 경고가 이 화면의 핵심</b>입니다 — 자동화의 가장 흔한 실패는 오작동이 아니라
+    <b>조용한 정지</b>이고, 그건 아무도 알아차리지 못한 채 몇 달이 갑니다.
+  </div>
+</section>
+
+<!-- ══════════ ⑤ 슬롯·큐 ══════════ -->
+<section class="screen" id="s-queue">
+  <h1>슬롯 · 에버그린 큐</h1>
+  <p class="sub">빈 날을 자동으로 채웁니다 — 마케터는 시각을 정하지 않습니다</p>
+
+  <div class="alert warn"><b>⚠ 큐가 2개 남았습니다</b>
+    <span>이 속도면 <b>8월 20일</b>에 큐가 마르고 슬롯이 비게 됩니다.</span></div>
+
+  <div class="grid" style="grid-template-columns:minmax(260px,.8fr) minmax(320px,1.2fr);align-items:start">
+    <div>
+      <div class="section-head" style="margin-top:0"><h2 class="section-title">발행 슬롯</h2></div>
+      <div class="card">
+        <table>
+          <tbody>
+            <tr><td><b>화요일 10:00</b><div class="muted mono" style="font-size:11px">텔레그램</div></td>
+              <td style="text-align:right"><button class="btn sm">편집</button></td></tr>
+            <tr><td><b>목요일 20:00</b><div class="muted mono" style="font-size:11px">텔레그램 · 디스코드</div></td>
+              <td style="text-align:right"><button class="btn sm">편집</button></td></tr>
+            <tr><td><b>토요일 11:00</b><div class="muted mono" style="font-size:11px">텔레그램</div></td>
+              <td style="text-align:right"><button class="btn sm">편집</button></td></tr>
+          </tbody>
+        </table>
+        <button class="btn sm" style="margin-top:10px">+ 슬롯 추가</button>
+      </div>
+      <div class="why">
+        §4-1의 <b>“공백”</b> 문제를 사람 손으로 푸는 게 캘린더라면,
+        자동으로 푸는 게 슬롯 큐입니다.
+      </div>
+    </div>
+
+    <div>
+      <div class="section-head" style="margin-top:0"><h2 class="section-title">에버그린 큐</h2>
+        <span class="right">위에서부터 빈 슬롯에 배치됩니다</span></div>
+      <div class="card" style="padding:0;overflow:hidden">
+        <table>
+          <thead><tr><th style="width:34px">#</th><th>내용</th><th style="width:110px">마지막 발행</th><th style="width:120px"></th></tr></thead>
+          <tbody>
+            <tr><td class="mono">1</td><td><b>배송 정책 안내</b><div class="muted" style="font-size:12px">주문 후 1–2일 내 출고됩니다…</div></td>
+              <td class="muted mono" style="font-size:11.5px">6/22</td>
+              <td><button class="btn sm">↓</button> <button class="btn sm">제거</button></td></tr>
+            <tr><td class="mono">2</td><td><b>고객 후기 하이라이트</b><div class="muted" style="font-size:12px">“포장이 정말 꼼꼼해요”…</div></td>
+              <td class="muted mono" style="font-size:11.5px">7/04</td>
+              <td><button class="btn sm">↑</button> <button class="btn sm">제거</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">재활용 후보</h2>
+        <span class="right">성과 상위 · 3개월 이상 경과</span></div>
+      <div class="card" style="padding:0;overflow:hidden">
+        <table>
+          <thead><tr><th>내용</th><th style="width:90px">당시 유입</th><th style="width:90px">경과</th><th style="width:110px"></th></tr></thead>
+          <tbody>
+            <tr><td><b>사용 팁: 이렇게 쓰면 오래 씁니다</b></td><td class="mono">412명</td><td class="muted mono">4개월</td>
+              <td><button class="btn sm primary">큐에 추가</button></td></tr>
+            <tr><td><b>브랜드 스토리</b></td><td class="mono">288명</td><td class="muted mono">5개월</td>
+              <td><button class="btn sm primary">큐에 추가</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="why">
+        재활용 후보는 <b>§9 성과 측정이 있어야 고를 수 있습니다</b> — 측정이 없으면 결국 기억에 의존합니다.
+        추가하면 <b>문구 변형을 위해 L1(제안)으로 들어갑니다</b>:
+        같은 링크·같은 문장이 반복되면 채널에서 스팸 신호로 잡힙니다.
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ ⑥ 성과 ══════════ -->
+<section class="screen" id="s-metrics">
+  <h1>성과</h1>
+  <p class="sub">최근 30일 · 우리 <span class="mono">visitor_log</span>에서 직접 집계 (채널 API 미사용)</p>
+
+  <div class="kpi" style="margin-bottom:6px">
+    <div class="k"><div class="n">1,284</div><div class="l">SNS 유입 방문</div><div class="d">↑ 18% 지난달 대비</div></div>
+    <div class="k"><div class="n">47</div><div class="l">가입 전환</div><div class="d">↑ 6명</div></div>
+    <div class="k"><div class="n">12</div><div class="l">주문 전환</div><div class="d">₩1,840,000</div></div>
+    <div class="k"><div class="n">38</div><div class="l">발행 포스트</div><div class="l" style="margin-top:2px">실패 2</div></div>
+  </div>
+
+  <div class="section-head"><h2 class="section-title">채널별</h2><span class="right">동일 기준으로 합산됩니다</span></div>
+  <div class="card" style="padding:0;overflow:hidden">
+    <table>
+      <thead><tr><th style="width:150px">채널</th><th style="width:90px">발행</th><th>유입</th>
+        <th style="width:80px">가입</th><th style="width:80px">주문</th></tr></thead>
+      <tbody>
+        <tr><td><span class="ch-dot c-tg"></span> 텔레그램</td><td class="mono">18</td>
+          <td><div class="row" style="gap:8px"><div class="bar" style="flex:1"><i style="width:100%"></i></div><span class="mono">742</span></div></td>
+          <td class="mono">31</td><td class="mono">8</td></tr>
+        <tr><td><span class="ch-dot c-dc"></span> 디스코드</td><td class="mono">12</td>
+          <td><div class="row" style="gap:8px"><div class="bar" style="flex:1"><i style="width:44%"></i></div><span class="mono">327</span></div></td>
+          <td class="mono">11</td><td class="mono">3</td></tr>
+        <tr><td><span class="ch-dot c-th"></span> 스레드</td><td class="mono">8</td>
+          <td><div class="row" style="gap:8px"><div class="bar" style="flex:1"><i style="width:29%"></i></div><span class="mono">215</span></div></td>
+          <td class="mono">5</td><td class="mono">1</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="section-head"><h2 class="section-title">캠페인별</h2></div>
+  <div class="card" style="padding:0;overflow:hidden">
+    <table>
+      <thead><tr><th>캠페인</th><th style="width:80px">포스트</th><th style="width:90px">유입</th>
+        <th style="width:90px">가입</th><th style="width:110px">주문</th></tr></thead>
+      <tbody>
+        <tr><td><b>여름 세일</b> <span class="muted mono" style="font-size:11px">7/1–8/31</span></td>
+          <td class="mono">12</td><td class="mono">613</td><td class="mono">22</td><td class="mono">9</td></tr>
+        <tr><td><b>봄 세일</b> <span class="muted mono" style="font-size:11px">3/1–4/30</span></td>
+          <td class="mono">14</td><td class="mono">488</td><td class="mono">15</td><td class="mono">5</td></tr>
+        <tr><td class="muted">캠페인 미지정</td><td class="mono">12</td><td class="mono">183</td><td class="mono">10</td><td class="mono">—</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="why">
+    <b>이 숫자는 채널 인사이트 API가 아니라 우리 서버 로그에서 나옵니다.</b>
+    <code>visitor_log.referer</code> + <code>geo::ai_referrer()</code> + overview 30일 집계(D-029)가
+    <b>이미 돌고 있어서</b>, <code>social_referrer()</code> 함수 하나와 UTM 자동 부착만 더하면 됩니다.<br>
+    그래서 얻는 것: 채널마다 별도 앱 심사 <b>불필요</b>, 지연 <b>없음</b>, 정의가 달라도 <b>합산 가능</b>,
+    그리고 결정적으로 <b>가입·주문 전환까지 연결</b>됩니다 — 채널 API는 이걸 절대 못 알려줍니다.<br>
+    <b>한계</b>: 클릭 없는 노출·인지도 효과는 잡히지 않습니다. 이 방식이 재는 건 “얼마나 보였나”가 아니라
+    <b>“얼마나 데려왔나”</b>입니다.
+  </div>
+</section>
+
+<!-- ══════════ ⑦ 채널 계정 ══════════ -->
+<section class="screen" id="s-accounts">
+  <h1>채널 계정</h1>
+  <p class="sub">운영자 전용 화면입니다 — 작성자 권한으로는 열리지 않습니다</p>
+
+  <div class="alert warn"><b>⚠ 재인증 필요 1건</b>
+    <span>스레드 @ondol — 토큰이 만료되어 8/12 발행이 실패했습니다.</span></div>
+
+  <div class="card" style="padding:0;overflow:hidden">
+    <table>
+      <thead><tr><th style="width:180px">채널</th><th style="width:230px">자격증명</th><th>설정</th>
+        <th style="width:120px">오늘 사용</th><th style="width:150px"></th></tr></thead>
+      <tbody>
+        <tr>
+          <td><span class="ch-dot c-tg"></span> <b>텔레그램 공지방</b></td>
+          <td><span class="mask">••••••••••••••3f9a</span><div class="muted" style="font-size:11.5px">암호화 저장 (AES-256-GCM)</div></td>
+          <td class="mono" style="font-size:11.5px">chat_id: -1001234567</td>
+          <td class="mono">6 / 무제한</td>
+          <td><button class="btn sm">연결 테스트</button> <button class="btn sm">교체</button></td>
+        </tr>
+        <tr>
+          <td><span class="ch-dot c-dc"></span> <b>디스코드 #공지</b></td>
+          <td><span class="mask">••••••••••••••c21b</span><div class="muted" style="font-size:11.5px">웹훅 URL — 그 자체가 자격증명</div></td>
+          <td class="mono" style="font-size:11.5px">SSRF 검증 통과</td>
+          <td class="mono">4 / 무제한</td>
+          <td><button class="btn sm">연결 테스트</button> <button class="btn sm">교체</button></td>
+        </tr>
+        <tr style="background:#fffafa">
+          <td><span class="ch-dot c-th"></span> <b>스레드 @ondol</b> <span class="badge b-fail">재인증 필요</span></td>
+          <td><span class="mask">••••••••••••••8e04</span><div style="font-size:11.5px;color:var(--c-danger)">만료됨 (8/12)</div></td>
+          <td class="mono" style="font-size:11.5px">user_id: 17841…</td>
+          <td class="mono">0 / 250</td>
+          <td><button class="btn sm primary">재연결</button> <button class="btn sm">해제</button></td>
+        </tr>
+        <tr>
+          <td><span class="ch-dot c-ig"></span> <b>인스타그램</b> <span class="badge b-draft">미연결</span></td>
+          <td class="muted" style="font-size:12.5px">—</td>
+          <td class="muted" style="font-size:12px">비즈니스 계정 + 페이지 연결 필요</td>
+          <td class="muted mono">— / 25</td>
+          <td><button class="btn sm">연결</button></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="why">
+    <b>이 화면이 작성자에게 안 보이는 이유</b> — 분리가 없으면 실무에서 벌어지는 일이 정해져 있습니다:
+    <b>외주 마케터에게 회사 SNS 계정 비밀번호를 알려주고</b>, 계약이 끝나도 그 비밀번호는 그 사람 머릿속에 남습니다.
+    시스템이 자격증명을 쥐고 작성자는 “보낼 수만 있는” 구조가 이걸 없앱니다.
+    담당자가 바뀌어도 채널이 안 끊기는 건 덤입니다.<br>
+    <b>자격증명은 절대 화면으로 되돌려 보내지 않습니다</b> — 마스킹 표시 + 교체만 가능.
+    한 번 뿌리면 브라우저 히스토리·스크린샷·화면공유로 샙니다.
+  </div>
+</section>
+
+</div>
+
+<div class="foot">
+  <hr style="border:0;border-top:1px solid var(--c-border-light);margin-bottom:14px">
+  <b>SNS 마케팅 발행 — 관리자 UI 목업</b> · <code>docs/SOCIAL-PUBLISHING.md</code>의 화면 구성(§14)을 시각화한 자기완결 문서입니다.<br>
+  상태: <b>제안(미확정·미구현)</b> — 착수 시 DECISIONS.md에 D-번호로 확정 기록. 최종 갱신 2026-08-16.<br>
+  색·라운드·폰트 토큰은 <code>static/style.css</code>의 실제 값을 옮겼고, 상단 헤더는 D-052 관리자 크롬을 재현했습니다.
+  <b>노란 상자는 목업 해설이며 실제 화면에는 나오지 않습니다.</b>
+  ①의 주간 브리핑과 ②의 발행 전 점검·추천 시각은 §11(비전문가가 전문가 수준의 결과를 내게 하는 설계),
+  ②의 AI 3안은 §12, ③의 인라인 편집은 §4-4의 장치입니다.
+  구현 시 모든 문구는 i18n 카탈로그 키로 작성합니다(D-093) — 이 목업의 한국어는 표시 예시입니다.
+</div>
+
+<div class="mocktag">MOCKUP · 동작하지 않음</div>
+
+<script>
+  function go(id){
+    document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));
+    document.getElementById('s-'+id).classList.add('on');
+    document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on', t.dataset.s===id));
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>go(t.dataset.s)));
+
+  // 유예 카운트다운 — L2의 "막을 수 있다"가 실감나야 설계 의도가 전달된다
+  let left = 27*60+14;
+  setInterval(()=>{
+    if(left<=0) return;
+    left--;
+    const m=String(Math.floor(left/60)).padStart(2,'0'), s=String(left%60).padStart(2,'0');
+    document.querySelectorAll('.holdbar .cd').forEach(e=>e.textContent='⏱ '+m+':'+s+' 뒤 발행');
+  },1000);
+</script>
+</body>
+</html>

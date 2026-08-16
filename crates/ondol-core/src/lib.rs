@@ -91,6 +91,10 @@ pub mod app;
 pub use app::build_app;
 pub mod startup;
 pub use startup::{init_logging, run};
+/// SNS 마케팅 발행 (D-253) — 채널 어댑터 + 전송 워커.
+/// 이름이 `social` 이 아닌 이유: `handlers::social` 이 이미 **소셜 로그인**(D-087)이다.
+/// 한 코드베이스에서 `social` 이 두 가지를 뜻하면 읽는 사람이 매번 확인해야 한다.
+pub mod socialpub;
 pub mod storage;
 pub mod templating;
 pub use templating::{build_tera, reload_tera, try_build_tera};

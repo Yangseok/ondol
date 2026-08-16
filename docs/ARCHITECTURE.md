@@ -134,6 +134,12 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/has_key/is_staff/rank_at_least)
   domain/board_audience.rs 게시판 공개 대상 (D-246) — site/staff 판정(등급 축과 직교)
+  domain/social.rs SNS 마케팅 발행 판정 (D-253) — 채널별 렌더(링크는 절대 안 자름)·UTM 부착·
+                   실패 분류(Transient/Auth/Invalid)·백오프·발행 전 점검. DB/HTTP 무의존
+  socialpub/       SNS 발행 어댑터 + 워커 (D-253) — SocialChannel 트레이트 + telegram/discord,
+                   ※ AI 초안은 별도 모듈 없이 ai.rs 재사용 — 용도 키 "social" 배정(/admin/ai)
+                   worker.rs(예약 승격 → claim → 전송 → 분류별 재시도).
+                   ※ 이름이 social 이 아닌 것은 handlers/social.rs 가 소셜 로그인(D-087)이기 때문
   storage.rs       FileStore 트레이트(PSA, D-082) + LocalFileStore — 업로드 파일 save/read/delete/copy,
                    AppState.files 주입 (상대 경로 = DB stored_name, 추후 S3 교체 지점)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
@@ -155,7 +161,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    ※ 스튜디오는 같은 방식의 전용 추출기 `StudioProject`(handlers/studio/mod.rs, D-231)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
     user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴, **/user/{id} 공개 회원 프로필**(작성자별 공개 글, D-133)
-    social.rs      소셜 로그인 (D-087) — 카카오/네이버/구글 OAuth2, /auth/{p}(+callback),
+    social.rs      소셜 **로그인** (D-087) — 카카오/네이버/구글 OAuth2, /auth/{p}(+callback),
                    키 미설정 제공자는 미노출. 계정 연결은 user_identities
     post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·
                    write(멀티파트 쓰기·수정·삭제)·attach(첨부 다운로드·삭제)·

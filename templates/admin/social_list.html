@@ -1,0 +1,47 @@
+{# SNS 마케팅 — 목록 탭 (D-253). 홈은 캘린더이고 이건 보조 화면이다(§4-1). #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.title", lang=lang) }}</h1>
+
+{% set q_enc = q | urlencode %}
+<div id="admin-list-social">
+<form method="get" action="/admin/social/list" class="admin-search"
+      hx-get="/admin/social/list" hx-target="#admin-list-social" hx-select="#admin-list-social" hx-swap="outerHTML" hx-push-url="true">
+  <a href="/admin/social" class="btn btn-sm">{{ t(key="social.calendar_tab", lang=lang) }}</a>
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="common.search", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/social/list" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+  <a href="/admin/social/new" class="btn btn-primary">+ {{ t(key="social.new_btn", lang=lang) }}</a>
+</form>
+
+<table class="list-table">
+  <thead><tr>
+    <th>ID</th>
+    <th>{{ t(key="social.body", lang=lang) }}</th>
+    <th>{{ t(key="social.channels", lang=lang) }}</th>
+    <th>{{ t(key="social.when", lang=lang) }}</th>
+    <th>{{ t(key="shop.status", lang=lang) }}</th>
+  </tr></thead>
+  <tbody>
+    {% if rows | length == 0 %}
+    <tr><td colspan="5" class="empty">{% if q %}{{ t(key="search.no_results", lang=lang) }}{% else %}{{ t(key="social.no_posts", lang=lang) }}{% endif %}</td></tr>
+    {% endif %}
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.id }}</td>
+      <td><a href="/admin/social/{{ r.id }}">{{ r.body | truncate(length=60) }}</a></td>
+      <td>{{ r.channels | default(value="-") }}</td>
+      <td>{% if r.scheduled_at %}{{ r.scheduled_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% else %}-{% endif %}</td>
+      <td>
+        <span class="badge">{{ t(key="social.status." ~ r.status, lang=lang) }}</span>
+        {% if r.failed > 0 %}<span class="badge is-fail">{{ r.failed }}</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% set base_url = "/admin/social/list?q=" ~ q_enc ~ "&p=" %}
+<div hx-boost="true" hx-target="#admin-list-social" hx-select="#admin-list-social" hx-swap="outerHTML" hx-push-url="true">{% include "partials/pager.html" %}</div>
+</div>
+{% endblock content %}

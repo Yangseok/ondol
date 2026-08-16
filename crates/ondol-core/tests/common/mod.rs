@@ -203,7 +203,9 @@ impl TestApp {
             static_dir: format!("{root}/static"),
             themes_dir: format!("{root}/themes"),
             skins_dir: format!("{root}/skins"),
-            app_secret: String::new(),
+            // 자격증명 암호화(D-071)를 켠 상태로 테스트한다 — 빈 값이면 "암호화 없이 도는"
+            // 경로만 검증하게 되고, 실제 운영과 다른 길을 지키게 된다.
+            app_secret: "test-app-secret".into(),
             oauth: vec![],
             default_lang: "ko".to_string(),
             ai_daily_limit: 50,

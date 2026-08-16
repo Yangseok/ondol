@@ -5,6 +5,56 @@ mod common;
 #[allow(unused_imports)]
 use common::{location, new_client, uniq, TestApp};
 
+/// `/admin/ai/assign` 은 용도(purpose)를 하드코딩된 화이트리스트로 검증한다. 새 용도를
+/// 추가하고 이 목록을 함께 고치지 않으면, 폼 제출이 **오류 없이 조용히 무시**된다
+/// (D-253 — SNS 마케팅 배정이 실제로 이렇게 저장되지 않았다). 용도를 하나 추가할 때마다
+/// 여기에도 한 줄을 더해서 같은 실수를 반복하지 않게 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn social_purpose_assignment_actually_persists() {
+    let _serialize = common::lock_shared(common::LOCK_AI_ASSIGNMENTS).await;
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+
+    let name = format!("QA-social-{}", uniq());
+    app.post_form(
+        &admin.client,
+        "/admin/ai/preset",
+        "/admin/ai",
+        &[
+            ("name", &name),
+            ("provider", "openai_compat"),
+            ("model", "gemma4:12b"),
+            ("base_url", "http://localhost:11434/v1"),
+            ("key", ""),
+            ("context_window", "16000"),
+            ("output_tokens", "5000"),
+        ],
+    )
+    .await;
+    let pid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM ai_presets WHERE name=$1")
+        .bind(&name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+
+    let res = app
+        .post_form(
+            &admin.client,
+            "/admin/ai/assign",
+            "/admin/ai",
+            &[("purpose", "social"), ("preset_id", &pid.to_string())],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+
+    let assigned: Option<i64> =
+        ondol_core::sqlx::query_scalar("SELECT preset_id FROM ai_assignments WHERE purpose='social'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(assigned, Some(pid), "social 용도 배정이 저장돼야 한다");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn assist_requires_login() {
     let Some(app) = TestApp::spawn().await else { return };

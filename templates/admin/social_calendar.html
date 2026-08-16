@@ -1,0 +1,61 @@
+{# SNS 마케팅 — 주간/월간 캘린더 (D-253).
+   홈이 목록이 아니라 캘린더인 이유: 마케터의 질문은 "무엇이 있나"가 아니라 "언제가 비었나"이고,
+   공백과 중복 발행은 목록에서 보이지 않는다 (docs/SOCIAL-PUBLISHING.md §4-1).
+
+   두 뷰는 같은 `days` 구조를 그린다 — 열 수(7)는 같고 칸 안의 밀도만 다르다.
+   마크업을 갈라 두면 한쪽만 고치는 실수가 나고, 그러면 두 뷰가 서로 다른 사실을 보여준다. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.title", lang=lang) }}</h1>
+
+{% if failed_count > 0 %}
+<p class="error">
+  {{ t(key="social.failed_alert", lang=lang) | replace(from="{n}", to=failed_count ~ "") }}
+</p>
+{% endif %}
+
+<div class="admin-search" style="align-items:center">
+  {# 뷰 전환 — 지금 보고 있는 쪽은 눌러도 갈 곳이 없으므로 링크가 아니다 #}
+  {% if is_month %}
+  <a href="{{ other_view_url }}" class="btn btn-sm">{{ t(key="social.view_week", lang=lang) }}</a>
+  <span class="btn btn-sm btn-primary">{{ t(key="social.view_month", lang=lang) }}</span>
+  {% else %}
+  <span class="btn btn-sm btn-primary">{{ t(key="social.view_week", lang=lang) }}</span>
+  <a href="{{ other_view_url }}" class="btn btn-sm">{{ t(key="social.view_month", lang=lang) }}</a>
+  {% endif %}
+  <a href="/admin/social/list" class="btn btn-sm">{{ t(key="social.list_tab", lang=lang) }}</a>
+  <span style="flex:1"></span>
+  <span class="social-calnow">{{ title_label }}</span>
+  <a href="{{ prev_url }}" class="btn btn-sm" aria-label="{{ t(key="common.prev", lang=lang) }}">←</a>
+  <a href="{{ today_url }}" class="btn btn-sm">{% if is_month %}{{ t(key="social.this_month", lang=lang) }}{% else %}{{ t(key="social.this_week", lang=lang) }}{% endif %}</a>
+  <a href="{{ next_url }}" class="btn btn-sm" aria-label="{{ t(key="common.next", lang=lang) }}">→</a>
+  <a href="/admin/social/accounts" class="btn btn-sm">{{ t(key="social.accounts_link", lang=lang) }}</a>
+  <a href="/admin/social/new" class="btn btn-primary">+ {{ t(key="social.new_btn", lang=lang) }}</a>
+</div>
+
+<div class="social-cal{% if is_month %} is-month{% endif %}">
+  {# 요일 머리 — 캘린더에서 "언제가 비었나"를 읽으려면 요일이 보여야 한다 #}
+  {% for w in weekday_labels %}<div class="social-wh">{{ w }}</div>{% endfor %}
+  {% for d in days %}
+  <div class="social-day{% if d.is_today %} is-today{% endif %}{% if d.posts | length == 0 %} is-empty{% endif %}{% if d.is_other_month %} is-other{% endif %}">
+    <div class="social-daynum">{{ d.label }}</div>
+    {% for p in d.posts %}
+    <a href="/admin/social/{{ p.id }}" class="social-ev is-{{ p.status }}">
+      <span class="social-evtime">
+        {% if p.scheduled_at %}{{ p.scheduled_at | date(format="%H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
+      </span>
+      {# 월간은 칸이 좁아 더 짧게 자르고 채널 목록은 접는다 #}
+      {% if is_month %}{{ p.body | truncate(length=16) }}{% else %}{{ p.body | truncate(length=38) }}{% endif %}
+      {% if p.failed > 0 %}<span class="social-dot" title="{{ t(key="social.status.failed", lang=lang) }}"></span>{% endif %}
+      {% if not is_month and p.channels %}<span class="social-evch">{{ p.channels }}</span>{% endif %}
+    </a>
+    {% endfor %}
+    {% if d.posts | length == 0 %}
+    {# 빈 날이 눈에 보여야 채워진다 — 목록 화면에는 없는 정보다 #}
+    <a href="/admin/social/new?date={{ d.date }}" class="social-addhint">+{% if not is_month %} {{ t(key="social.empty_day", lang=lang) }}{% endif %}</a>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock content %}

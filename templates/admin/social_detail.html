@@ -1,0 +1,60 @@
+{# SNS 마케팅 — 발행 상세 (D-253). 전달별 상태·시도·오류를 한 화면에서 본다. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.detail_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.detail_title", lang=lang) }}
+  <span class="badge">{{ t(key="social.status." ~ post.status, lang=lang) }}</span></h1>
+
+<div class="social-body-card">
+  <p style="white-space:pre-wrap">{{ post.body }}</p>
+  {% if post.link_url %}<p><a href="{{ post.link_url }}" rel="nofollow noopener">{{ post.link_url }}</a></p>{% endif %}
+  <p class="desc">
+    {% if post.scheduled_at %}{{ t(key="social.when", lang=lang) }}:
+      {{ post.scheduled_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
+  </p>
+</div>
+
+<h2>{{ t(key="social.deliveries", lang=lang) }}</h2>
+<table class="list-table">
+  <thead><tr>
+    <th>{{ t(key="social.channels", lang=lang) }}</th>
+    <th>{{ t(key="shop.status", lang=lang) }}</th>
+    <th>{{ t(key="social.attempts", lang=lang) }}</th>
+    <th>{{ t(key="social.sent_at", lang=lang) }}</th>
+    <th>{{ t(key="common.detail", lang=lang) }}</th>
+  </tr></thead>
+  <tbody>
+  {% for d in deliveries %}
+    <tr>
+      <td>{{ d.label }}</td>
+      <td><span class="badge">{{ t(key="social.dstatus." ~ d.status, lang=lang) }}</span></td>
+      <td>{{ d.attempts }}</td>
+      <td>{% if d.sent_at %}{{ d.sent_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% else %}-{% endif %}</td>
+      <td>
+        {% if d.failure_kind %}<div>{{ t(key="social.failure." ~ d.failure_kind, lang=lang) }}</div>{% endif %}
+        {% if d.last_error %}<small class="desc">{{ d.last_error | truncate(length=160) }}</small>{% endif %}
+      </td>
+    </tr>
+    <tr><td colspan="5" class="social-sent"><div class="social-pvb">{{ d.rendered_body }}</div></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="admin-search">
+  <form method="post" action="/admin/social/{{ post.id }}/retry" class="inline">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-sm">{{ t(key="social.retry_btn", lang=lang) }}</button>
+  </form>
+  <form method="post" action="/admin/social/{{ post.id }}/cancel" class="inline">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-sm">{{ t(key="social.cancel_btn", lang=lang) }}</button>
+  </form>
+  <form method="post" action="/admin/social/{{ post.id }}/delete" class="inline"
+        onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
+    {% include "partials/csrf.html" %}
+    <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
+  </form>
+  <small class="desc">{{ t(key="social.cancel_hint", lang=lang) }}</small>
+</div>
+<p><a href="/admin/social">← {{ t(key="social.title", lang=lang) }}</a></p>
+{% endblock content %}

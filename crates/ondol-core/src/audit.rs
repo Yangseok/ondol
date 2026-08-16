@@ -30,6 +30,9 @@ pub enum AuditAction {
     /// 채팅 대화 전체 열람 (D-213, D-198 번복) — 되돌린 프라이버시 경계라 누가 언제
     /// 어느 대화를 봤는지가 남아야 한다.
     ChatConversationView,
+    /// SNS 채널 자격증명 조작 (D-253) — 등록/삭제/연결테스트. 토큰을 쥔 조작이라
+    /// 권한 부여와 같은 급으로 본다. 발행 자체는 `social_posts.author_id` 로 충분하다.
+    SocialAccountChange,
 }
 
 impl AuditAction {
@@ -43,6 +46,7 @@ impl AuditAction {
             AuditAction::RoleCapsChange => "role_caps_change",
             AuditAction::ChatReportResolve => "chat_report_resolve",
             AuditAction::ChatConversationView => "chat_conversation_view",
+            AuditAction::SocialAccountChange => "social_account_change",
         }
     }
 }

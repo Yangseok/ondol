@@ -295,6 +295,12 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         crate::security::captcha::cleanup_challenges(&s.pool).await;
         Ok(())
     });
+    // SNS 마케팅 발행 워커 (D-253) — 예약 도래 → 채널 전송 → 재시도(분류별 백오프).
+    // 웹훅과 같은 20초: 더 느리면 "즉시 발행"이 즉시가 아니게 되고, 더 빠를 이유는 없다
+    // (예약 발행의 초 단위 정확도는 비목표 — docs/SOCIAL-PUBLISHING.md §3).
+    spawn_periodic("social", 20, state.clone(), |s| async move {
+        crate::socialpub::worker::process_queue(&s).await
+    });
     // 웹훅 전송 워커 (D-057 Phase 3a) — 대기 중인 전송을 주기 처리(HMAC·재시도).
     // 공유 클라이언트(state.http)가 리다이렉트 추종 금지라 SSRF 302 우회도 막힌다 (D-090).
     spawn_periodic("webhooks", 20, state.clone(), |s| async move {
