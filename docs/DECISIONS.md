@@ -8483,3 +8483,108 @@ D-253이 이미 겪은 함정을 규칙 폼에서 또 밟을 뻔했다). 실제 
 규칙 매칭 → 템플릿 렌더 → L2 유예 스케줄 → UTM 부착까지 **전 구간을 실제 웹 요청으로**
 확인(캘린더·상세 화면에도 기존 UI 그대로 자연스럽게 노출됨 — 별도 화면 변경 없이 재사용).
 `cargo test --workspace --locked` 반복 실행 안정성 확인, `scripts/preflight.sh` 통과.
+
+## D-259
+
+**2026-08-17 · SNS 마케팅 Phase 2.5 — 승인 흐름 + 캠페인 + 채널 확장(슬랙/인스타그램/스레드)**
+
+D-256 계획대로 착수. 세 가지를 한 커밋에 묶었다 — 스키마가 서로 얽혀 있고
+(`social_posts.campaign_id`/`pending_account_ids`가 승인 흐름과 캠페인 양쪽에서 쓰인다),
+채널 확장은 승인 흐름이 먼저 있어야 "권한 없는 작성자가 새 채널로 바로 내보내는" 경로가
+막힌다.
+
+### 승인 흐름(§4-4)
+
+`social_require_approval`(사이트 설정, 기본 OFF — `wiki_require_approval`과 같은 패턴) +
+`Capability::SocialApprove`(고정 변수, `Site(&str)`가 아니다 — D-164 결정 2). 켜져 있고
+작성자가 이 권한이 없으면 `create()`가 `status='review'`로 멈추고, **전달은 만들지 않는다**
+(§7-2의 "확정 시점"이 검토 중엔 아직 안 왔다 — 대신 고른 채널을 `pending_account_ids`에
+잠시 문자열로 들고 있다가 승인 시점에 `social_deliveries`로 바꾼다).
+
+위키 승인 화면(D-038)을 읽어보고서야 알았다 — **diff를 안 보여주고, 승인/반려 결과를
+작성자에게 알리지도 않는다**(승인 큐는 제목·작성자·코멘트뿐, 본문 대조가 없다). PRD §4-4가
+요구하는 셋을 위키에 없는 걸 새로 만들었다: `social_post_revisions`(wiki_revisions과 같은
+모양, 승인자가 자기가 고친 것도 남긴다) + 작성자 알림(승인/수정후승인/반려 셋 다 다른 문구) +
+그 자리에서 고쳐 승인하는 `edit_approve`. 반려는 **승인자가 고쳐 쓰지 않고** `draft`로
+되돌린다 — 방향 자체가 틀린 글을 승인자가 대필하기 시작하면 그건 승인이 아니다.
+
+### 캠페인(§4-2)
+
+`social_campaigns`(name/utm_source/utm_campaign/starts_on/ends_on/is_archived) — 선택
+사항이라 포스트는 `campaign_id` NULL이어도 성립한다. 캠페인의 UTM이 기본값, 포스트의
+기존 자유텍스트 `utm_campaign` 필드가 있으면 그게 캠페인 값을 오버라이드한다(작성 화면에
+필드 둘을 나란히 남겨, "이번 건만 다르게 태그하고 싶다"는 경우를 캠페인 재설계 없이 받는다).
+보관(`is_archived`)된 캠페인은 새 글의 기본값 조회에서 제외되지만 과거 포스트의 연결은
+유지된다(리포트를 위해 — Phase 3 예정).
+
+### 채널 확장 — 슬랙·인스타그램·스레드
+
+`domain::social::KINDS`를 2→5로. 슬랙은 `discord.rs`를 그대로 복제한 웹훅 모델
+(`hooks.slack.com`만 허용, JSON body `{"text": body}`, 동일 SSRF 재검증+URL 리댁션).
+인스타그램·스레드는 다른 모양이다 — 계획한 대로 **Meta 앱 심사·OAuth 동의 화면은 만들지
+않고**, 운영자가 Meta 밖에서 직접 발급받은 장기 액세스 토큰을 `credential`에, 계정 ID를
+`target`에 붙여넣는다(기존 `AccountForm{kind,label,credential,target}` 그대로 — 화면 변경
+없이 `kinds` 순회로 자동 반영). 발행은 Graph API 2단계(컨테이너 생성 `/media` → 발행
+`/media_publish` 또는 스레드는 `/threads` → `/threads_publish`) — 오류의 진짜 원인은 HTTP
+상태가 아니라 응답 본문 JSON의 `error.code`에 있다(`190`=토큰 만료→Auth, `4/17/32`=한도
+초과→Transient, 그 외→Invalid).
+
+**인스타그램 피드는 텍스트만으로 게시할 수 없다** — `image_url` 없이 컨테이너를 만들면
+Graph API가 거부한다. `SocialChannel::publish`에 5번째 인자 `image_url: Option<&str>`을
+추가해(디스코드/텔레그램/슬랙은 무시) 워커가 `social_posts.image_path`를 `seo::abs_url`로
+절대경로화해 넘긴다. 이미지가 없으면 인스타그램은 즉시 `Failure::Invalid`(재시도 무의미 —
+사람이 이미지를 붙여야 한다), 스레드는 `media_type=TEXT`로 넘어간다(스레드는 텍스트 전용
+게시가 된다). "연결 테스트" 버튼은 이미지를 안 주므로 인스타그램 계정에서는 항상 이 오류가
+뜬다 — 이게 버그가 아니라 정상 동작 확인이라는 점을 코드 주석에 남겼다.
+
+`domain/geo::social_referrer`에 슬랙(`slack.com`)·인스타그램(`l.instagram.com`,
+`instagram.com`)·스레드(`threads.net`, `threads.com`) 호스트 추가 — 인스타그램 인앱
+브라우저는 리퍼러 자체를 안 보내는 경우가 많아 완벽히는 못 잡는다는 한계를 주석에 남겼다.
+
+### 테스트 격리 — 전역 설정을 건드리는 테스트는 advisory lock으로
+
+`social_require_approval`을 테스트에서 켜면 `cargo test --workspace`로 병렬 실행되는 다른
+파일(`tests/social.rs`, `tests/social_rules.rs`)의 `/admin/social/new` 호출이 같은 값을
+읽어 의도치 않게 `review`로 빠질 수 있다 — D-258에서 겪은 클레임 레이스·카운팅 버그와 같은
+부류다. `LOCK_PAY_SETTINGS`/`LOCK_CAPTCHA_PROVIDER`와 같은 패턴으로 `LOCK_SOCIAL_APPROVAL`
+advisory lock을 추가했지만, 실제로는 게이트 판정 자체를 검증하는 테스트 하나만 그 락으로
+감싸고(`the_review_gate_only_applies_when_the_setting_is_on_and_the_writer_cannot_approve`),
+승인/수정승인/반려의 핵심 로직(이력·알림·전달 생성·상태 전이)은 `review` 상태 포스트를
+전역 설정을 안 건드리고 SQL로 직접 심어 검증했다 — 전역 상태를 흔드는 테스트는 최소화하는
+쪽이 락을 넓게 쓰는 것보다 안전하다.
+
+### 남긴 것 (스코프 컷, 정직하게 기록)
+
+- **재수정 → 재검토 순환이 없다** — 승인 후 발행 전 누군가 다시 고치면 `review`로 되돌리는
+  로직이 PRD §4-4에 있지만, 이 코드베이스에 "승인된 글을 발행 전에 또 고치는" 진입점 자체가
+  없다(취소/재시도/삭제뿐). 없는 진입점의 방어를 만드는 건 추측성 설계라 뺐다.
+- **diff는 이력 테이블에 남지만 화면에서 나란히 비교해 보여주지 않는다** — 목업의 취소선/
+  강조 diff는 없다. `social_post_revisions.body`를 읽으면 되지만 렌더링은 안 만들었다.
+  전 후 원문이 짧은 SNS 문구라 텍스트에어리어 두 개를 눈으로 비교해도 실무상 충분하다고
+  판단했다 — 필요해지면 이력 테이블은 이미 있으니 화면만 추가하면 된다.
+- **캠페인 인라인 생성이 없다** — 작성 화면의 "+ 새 캠페인"은 새 탭으로
+  `/admin/social/campaigns`를 여는 링크다. 만들고 돌아오면 드롭다운을 다시 열어 골라야
+  한다 — 모달·AJAX 없이 `pager::search_page`를 그대로 재사용하기 위한 선택.
+  `search_page`가 페이지네이션까지 갖췄지만 모달에서 쓰려면 별도 부분 렌더가 필요해진다.
+- **규칙 화면(D-258)이 새 채널을 자동으로 반영한다** — `account_ids` 선택이 활성 계정을
+  그대로 순회하므로 슬랙/인스타그램/스레드 계정도 규칙 대상으로 즉시 고를 수 있다. 별도
+  변경이 필요 없었다(확인만 했다).
+- **인스타그램·스레드는 실제 Meta 계정으로 발행 테스트를 못 했다** — 가짜 토큰으로는
+  Graph API가 인증 단계에서 막혀 컨테이너 생성 이후 경로(캡션 렌더링·이미지 URL 전달)는
+  코드 리뷰와 유닛 테스트로만 확인했다. 슬랙은 브라우저로 실제 `hooks.slack.com`에 발행을
+  시도해 `HTTP 404 no_team`(가짜 팀 ID)을 받는 것까지 실제 검증했다 — SSRF 재검증 통과,
+  오류 분류(Invalid, 재시도 안 함), 토큰/URL 리댁션이 실제 네트워크 왕복으로 확인됐다.
+
+### 검증
+
+`tests/social_review.rs`(신규) 7개 — 게이트 on/off × 권한, 그대로 승인(전달 생성+알림),
+수정 후 승인(이력+렌더된 전달+"수정됨" 알림), 반려(draft 복귀+사유+알림), Promo만으로는
+검토 화면 접근 불가, 캠페인 UTM 기본값과 자유텍스트 오버라이드, 보관된 캠페인 제외.
+어댑터 단위 테스트: 슬랙 3개(호스트 허용/거부, URL 리댁션 — discord.rs 패턴), 인스타그램·
+스레드 각 3개(토큰 리댁션, 오류 코드 분류). `domain::social`/`domain::geo` 기존 테스트에
+5채널·확장된 리퍼러 호스트 반영. 브라우저로 `/admin/social/accounts`에서 5개 채널 드롭다운
+확인 → 슬랙 계정 실제 등록 → `/admin/social/new`에서 즉시 발행 → 워커가 실제로
+`hooks.slack.com`에 요청을 보내 실패를 올바르게 분류하는 것까지 확인 후 테스트 데이터 정리.
+`cargo test --workspace`(730개) 전부 통과, `cargo clippy --workspace --all-targets --locked
+-- -D warnings` 무경고, i18n 파리티(D-093)·`templates_never_reference_a_missing_key`(D-253)
+게이트 통과.

@@ -127,7 +127,7 @@ async fn reclaim_stale(state: &AppState) {
 /// `fail_posts_whose_source_vanished`가 claim 전에 미리 걸러낸다.
 async fn deliver_batch(state: &AppState) -> anyhow::Result<()> {
     // 집으면서 상태를 바꾼다(D-180) — SKIP LOCKED 라 다른 인스턴스가 보고 있는 행은 건너뛴다.
-    let batch: Vec<(i64, i64, String, i32)> = sqlx::query_as(
+    let batch: Vec<(i64, i64, String, i32, String)> = sqlx::query_as(
         r#"UPDATE social_deliveries SET status = 'sending', claimed_at = now()
             WHERE id IN (
                 SELECT d.id FROM social_deliveries d
@@ -140,13 +140,17 @@ async fn deliver_batch(state: &AppState) -> anyhow::Result<()> {
                  ORDER BY d.next_attempt_at, d.id
                  LIMIT $1 FOR UPDATE OF d SKIP LOCKED
             )
-        RETURNING id, account_id, rendered_body, attempts"#,
+        RETURNING id, account_id, rendered_body, attempts,
+                  (SELECT p.image_path FROM social_posts p WHERE p.id = social_deliveries.post_id)"#,
     )
     .bind(BATCH_SIZE)
     .fetch_all(&state.pool)
     .await?;
 
-    for (id, account_id, body, attempts) in batch {
+    for (id, account_id, body, attempts, image_path) in batch {
+        // 인스타그램/스레드처럼 이미지가 필요한 채널을 위해 절대 URL로 바꿔 둔다(D-259).
+        // 이미지가 없는 게시물은 None — 채널이 알아서 텍스트 전용으로 다루거나 거부한다.
+        let image_url = (!image_path.trim().is_empty()).then(|| crate::seo::abs_url(&state.config.site_url, &image_path));
         let account: Option<(String, String, String)> = sqlx::query_as(
             "SELECT kind, credential, target FROM social_accounts WHERE id = $1",
         )
@@ -178,7 +182,7 @@ async fn deliver_batch(state: &AppState) -> anyhow::Result<()> {
             }
         };
 
-        match adapter.publish(&state.http, &credential, &target, &body).await {
+        match adapter.publish(&state.http, &credential, &target, &body, image_url.as_deref()).await {
             Ok(published) => {
                 sqlx::query(
                     "UPDATE social_deliveries

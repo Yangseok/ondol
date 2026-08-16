@@ -216,11 +216,22 @@ pub fn ai_referrer(referrer: &str) -> Option<&'static str> {
 }
 
 /// referrer 호스트에서 유입 SNS 채널을 판별한다(D-256 §9-2, `ai_referrer`와 동일 구조).
-/// 채널 API 없이 `visitor_log.referer`만으로 "어디서 왔나"를 재는 이 기능의 핵심 함수 —
-/// 새 어댑터(Slack/Threads/Instagram)가 생기는 커밋에서 원소를 추가한다. 실채널 없이
-/// 미리 채워두면 테스트가 실제로 검증 못 하는 죽은 항목이 된다(D-256).
+/// 채널 API 없이 `visitor_log.referer`만으로 "어디서 왔나"를 재는 이 기능의 핵심 함수.
+/// 슬랙·인스타그램·스레드는 D-259에서 채널 어댑터와 함께 추가(D-256이 경고한 "실채널
+/// 없이 미리 채우면 죽은 항목" 함정을 여기서 피함 — 이제 세 채널 다 실제로 발행된다).
 pub fn social_referrer(referrer: &str) -> Option<&'static str> {
-    const SERVICES: &[(&str, &str)] = &[("Telegram", "t.me"), ("Discord", "discord.com"), ("Discord", "discordapp.com")];
+    const SERVICES: &[(&str, &str)] = &[
+        ("Telegram", "t.me"),
+        ("Discord", "discord.com"),
+        ("Discord", "discordapp.com"),
+        ("Slack", "slack.com"),
+        // 인스타그램은 아웃바운드 링크를 리다이렉터(l.instagram.com)로 감싼다.
+        // 인앱 브라우저는 리퍼러 자체를 안 보내는 경우가 많아 완벽히 잡히진 않는다.
+        ("Instagram", "l.instagram.com"),
+        ("Instagram", "instagram.com"),
+        ("Threads", "threads.net"),
+        ("Threads", "threads.com"),
+    ];
     match_host_suffix(referrer, SERVICES)
 }
 
@@ -386,6 +397,13 @@ mod tests {
         assert_eq!(social_referrer("https://t.me/ourchannel/123"), Some("Telegram"));
         assert_eq!(social_referrer("https://discord.com/channels/1/2"), Some("Discord"));
         assert_eq!(social_referrer("http://discordapp.com:443/x"), Some("Discord"), "구 도메인도 인식");
+    }
+
+    #[test]
+    fn social_referrer_matches_the_expanded_channels() {
+        assert_eq!(social_referrer("https://hooks.slack.com/x"), Some("Slack"));
+        assert_eq!(social_referrer("https://l.instagram.com/?u=https://ex.com"), Some("Instagram"));
+        assert_eq!(social_referrer("https://www.threads.net/@x/post/1"), Some("Threads"));
     }
 
     #[test]

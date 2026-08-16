@@ -17,9 +17,13 @@
 
 pub const TELEGRAM: &str = "telegram";
 pub const DISCORD: &str = "discord";
+pub const SLACK: &str = "slack";
+pub const INSTAGRAM: &str = "instagram";
+pub const THREADS: &str = "threads";
 
-/// Phase 1 지원 채널 (§6 Tier A) — 심사 없이 토큰/URL 하나로 붙는 것들.
-pub const KINDS: [&str; 2] = [TELEGRAM, DISCORD];
+/// 지원 채널. Phase 1(§6 Tier A, 심사 없이 토큰/URL 하나로 붙는 것들)의 텔레그램·디스코드에
+/// Phase 2.5(D-259)에서 슬랙·인스타그램·스레드를 더했다.
+pub const KINDS: [&str; 5] = [TELEGRAM, DISCORD, SLACK, INSTAGRAM, THREADS];
 
 /// 채널이 강제하는 물리적 한계.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +38,9 @@ pub fn limits(kind: &str) -> Limits {
     match kind {
         TELEGRAM => Limits { body_max: 4096 },
         DISCORD => Limits { body_max: 2000 },
+        SLACK => Limits { body_max: 4000 }, // 슬랙 메시지 한 통 한계(40000)보다 훨씬 넉넉히 잡음
+        THREADS => Limits { body_max: 500 },
+        INSTAGRAM => Limits { body_max: 2200 }, // 캡션 한계
         _ => Limits { body_max: 500 },
     }
 }
@@ -322,7 +329,8 @@ mod tests {
         // 모르는 채널에 넉넉한 한계를 주면 "될 줄 알았는데 초과로 실패"가 된다.
         assert!(limits("no-such-channel").body_max <= limits(DISCORD).body_max);
         assert!(is_known_kind(TELEGRAM) && is_known_kind(" discord "));
-        assert!(!is_known_kind("threads"));
+        assert!(is_known_kind(THREADS) && is_known_kind(SLACK) && is_known_kind(INSTAGRAM));
+        assert!(!is_known_kind("mastodon"));
     }
 
     // ── UTM ──

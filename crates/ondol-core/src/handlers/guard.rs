@@ -52,6 +52,7 @@ pub mod caps {
     marker!(Api);
     marker!(Studio);
     marker!(Reservations);
+    marker!(SocialApprove);
 }
 
 /// 세션에서 로그인 회원을 복원한다(없으면 None). 가드 추출기 공용.

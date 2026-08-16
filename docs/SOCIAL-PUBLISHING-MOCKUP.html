@@ -558,6 +558,10 @@
 <section class="screen" id="s-review">
   <h1>검토 대기</h1>
   <p class="sub">2건 · 위키 승인 화면(D-038)과 같은 모양 + 인라인 편집</p>
+  <p class="sub" style="color:var(--c-accent)">구현됨(D-259) — 실제 화면은 <code>/admin/social/review</code>.
+    승인/수정 후 승인/반려 + 이력(<code>social_post_revisions</code>) + 작성자 알림까지는 그대로다.
+    이 목업의 실시간 취소선/강조 diff(빨강 삭제·초록 추가)와 중복 링크 경고 배너는 화면에 없다 —
+    수정 전/후 본문은 이력 테이블에 그대로 남지만 나란히 비교해 보여주진 않는다.
 
   <div class="card" style="padding:0;overflow:hidden">
     <table>
@@ -831,6 +835,10 @@
 <section class="screen" id="s-accounts">
   <h1>채널 계정</h1>
   <p class="sub">운영자 전용 화면입니다 — 작성자 권한으로는 열리지 않습니다</p>
+  <p class="sub" style="color:var(--c-accent)">구현됨(D-253/D-259) — 실제 화면은 <code>/admin/social/accounts</code>.
+    5개 채널(텔레그램·디스코드·슬랙·인스타그램·스레드) 모두 등록·연결 테스트·중지·삭제가 된다.
+    인스타그램·스레드는 Meta 앱 심사 없이 운영자가 직접 발급받은 장기 액세스 토큰을 붙여넣는
+    모델이다 — "재연결" 버튼은 실제 OAuth 리다이렉트가 아니라 새 토큰을 다시 붙여넣는 것이다.
 
   <div class="alert warn"><b>⚠ 재인증 필요 1건</b>
     <span>스레드 @ondol — 토큰이 만료되어 8/12 발행이 실패했습니다.</span></div>

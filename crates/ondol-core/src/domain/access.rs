@@ -32,6 +32,14 @@ pub enum Capability {
     Studio,
     /// 예약·예매 관리 (D-104) — 회차/좌석/대기열 운영.
     Reservations,
+    /// SNS 마케팅 발행 승인자 (D-258, Phase 2.5). `Promo`(작성)와 갈라 둔다 — 승인 게이트가
+    /// 없으면 승인이 아니라 대필이 되고(§4-4), 이 분리가 없으면 실무에서 벌어지는 일이
+    /// 정해져 있다: 승인 권한이 곧 작성 권한이라 아무나 자기 글을 자기가 승인한다.
+    /// `Capability::Site` 가 아니라 고정 변수로 둔 이유: `Site` 는 D-164 주석에 "코어를
+    /// 수정하지 않고" 확장하는 파생 사이트용 통로라고 명시돼 있는데, SNS 마케팅은 코어
+    /// 기능이고 `Promo`·`Settings`·`Studio`·`Reservations` 가 전부 이렇게 고정 변수로
+    /// 늘어난 전례가 있다(D-256).
+    SocialApprove,
     /// **파생 사이트가 정의한 권한** (D-164) — 코어를 수정하지 않고 관리 권한을 늘리는 통로.
     ///
     /// 사이트는 `SiteHooks::extra_capabilities()` 로 키를 선언하고, 표시명은 i18n 오버레이
@@ -63,6 +71,7 @@ impl Capability {
             Capability::Api => "api",
             Capability::Studio => "studio",
             Capability::Reservations => "reservations",
+            Capability::SocialApprove => "social_approve",
             Capability::Site(key) => key,
         }
     }
@@ -78,7 +87,7 @@ impl Capability {
 }
 
 /// 코어가 정의하는 권한 (D-164). 파생 사이트분은 [`all`] 로 합친다.
-pub const CORE: [Capability; 19] = [
+pub const CORE: [Capability; 20] = [
     Capability::SuperAdmin,
     Capability::Members,
     Capability::Boards,
@@ -98,6 +107,7 @@ pub const CORE: [Capability; 19] = [
     Capability::Api,
     Capability::Studio,
     Capability::Reservations,
+    Capability::SocialApprove,
 ];
 
 /// 회원의 실효 권한 — 그룹들의 합집합으로 만든 값 객체.

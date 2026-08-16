@@ -13,6 +13,7 @@
       {{ post.scheduled_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}
   </p>
 </div>
+{% if reject_reason %}<p class="error">{{ t(key="social.reject_reason_label", lang=lang) }} {{ reject_reason }}</p>{% endif %}
 
 <h2>{{ t(key="social.deliveries", lang=lang) }}</h2>
 <table class="list-table">

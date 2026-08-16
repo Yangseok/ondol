@@ -7,8 +7,11 @@
 //! 채널을 늘리는 일이 "구현체 하나 추가"로 끝나야 파생 사이트가 코어를 건드리지 않는다(D-026).
 
 pub mod discord;
+pub mod instagram;
 pub mod rules;
+pub mod slack;
 pub mod telegram;
+pub mod threads;
 pub mod worker;
 
 use crate::domain::social::Failure;
@@ -47,13 +50,16 @@ pub trait SocialChannel: Send + Sync {
     fn kind(&self) -> &'static str;
 
     /// 한 건 발행. `body`는 이미 채널 한계에 맞춰 렌더된 최종 문구다
-    /// (자르기는 큐 적재 시점에 끝났다 — §7-2).
+    /// (자르기는 큐 적재 시점에 끝났다 — §7-2). `image_url`은 게시물에 이미지가 있고
+    /// 사이트 절대 URL로 바꿀 수 있을 때만 `Some`(D-259) — 텍스트만으로 충분한 채널은
+    /// 무시해도 되지만, 인스타그램처럼 이미지가 필수인 채널은 없으면 발행 자체가 안 된다.
     fn publish<'a>(
         &'a self,
         http: &'a reqwest::Client,
         credential: &'a str,
         target: &'a str,
         body: &'a str,
+        image_url: Option<&'a str>,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<Published, ChannelError>> + Send + 'a>,
     >;
@@ -64,6 +70,9 @@ pub fn adapter(kind: &str) -> Option<Box<dyn SocialChannel>> {
     match kind.trim() {
         crate::domain::social::TELEGRAM => Some(Box::new(telegram::Telegram)),
         crate::domain::social::DISCORD => Some(Box::new(discord::Discord)),
+        crate::domain::social::SLACK => Some(Box::new(slack::Slack)),
+        crate::domain::social::INSTAGRAM => Some(Box::new(instagram::Instagram)),
+        crate::domain::social::THREADS => Some(Box::new(threads::Threads)),
         _ => None,
     }
 }
@@ -92,7 +101,7 @@ mod tests {
             assert!(adapter(k).is_some(), "{k} 어댑터 없음");
             assert_eq!(adapter(k).unwrap().kind(), k);
         }
-        assert!(adapter("threads").is_none());
+        assert!(adapter("mastodon").is_none());
     }
 
     #[test]

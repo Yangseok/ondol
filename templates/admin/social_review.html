@@ -1,0 +1,54 @@
+{# SNS 마케팅 — 검토 대기 (D-259, Phase 2.5) — docs/SOCIAL-PUBLISHING.md §4-4.
+   위키 승인 화면(D-038)과 다른 점: diff 를 보여주고, 승인/반려 결과를 작성자에게 알리며,
+   그 자리에서 바로 고쳐 승인할 수 있다(왕복 두 번을 없앤다). #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.review_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.review_title", lang=lang) }}</h1>
+<p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
+<p class="desc">{{ t(key="social.review_hint", lang=lang) }}</p>
+
+{% if error %}<p class="error">{{ t(key="social.rules_err." ~ error, lang=lang) }}</p>{% endif %}
+{% if ok %}<p class="desc">{{ t(key="social.saved_ok", lang=lang) }}</p>{% endif %}
+
+{% if reviews | length == 0 %}
+<p class="empty">{{ t(key="social.review_none", lang=lang) }}</p>
+{% endif %}
+
+{% for r in reviews %}
+<div class="card">
+  <div class="row">
+    <b>{% if r.scheduled_at %}{{ r.scheduled_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}{% endif %}</b>
+    <span class="desc" style="margin-left:8px">{{ t(key="social.review_by", lang=lang) }} {{ r.author_name | default(value="-") }}</span>
+  </div>
+  <p style="white-space:pre-wrap">{{ r.body }}</p>
+  {% if r.link_url %}<p class="desc">{{ r.link_url }}</p>{% endif %}
+
+  <details>
+    <summary>{{ t(key="social.review_edit_toggle", lang=lang) }}</summary>
+    <form method="post" action="/admin/social/review/{{ r.id }}/edit_approve" class="form">
+      {% include "partials/csrf.html" %}
+      <textarea name="body" rows="4">{{ r.body }}</textarea>
+      <input type="text" name="reason" placeholder="{{ t(key="social.review_reason_ph", lang=lang) }}">
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">{{ t(key="social.review_edit_approve", lang=lang) }}</button>
+      </div>
+      <p class="desc">{{ t(key="social.review_edit_hint", lang=lang) }}</p>
+    </form>
+  </details>
+
+  <div class="admin-search">
+    <form method="post" action="/admin/social/review/{{ r.id }}/approve" class="inline">
+      {% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-primary btn-sm">{{ t(key="social.review_approve", lang=lang) }}</button>
+    </form>
+    <form method="post" action="/admin/social/review/{{ r.id }}/reject" class="inline">
+      {% include "partials/csrf.html" %}
+      <input type="text" name="reason" placeholder="{{ t(key="social.review_reason_ph", lang=lang) }}" style="max-width:220px">
+      <button type="submit" class="btn btn-danger btn-sm">{{ t(key="social.review_reject", lang=lang) }}</button>
+    </form>
+    <a href="/admin/social/{{ r.id }}" class="btn btn-sm">{{ t(key="common.detail", lang=lang) }}</a>
+  </div>
+</div>
+{% endfor %}
+{% endblock content %}

@@ -59,6 +59,15 @@
     </label>
     <p class="desc">{{ t(key="social.utm_auto", lang=lang) }}</p>
 
+    <label>{{ t(key="social.campaign_select", lang=lang) }}
+      <select name="campaign_id">
+        <option value="">{{ t(key="social.campaign_select_none", lang=lang) }}</option>
+        {% for c in campaigns %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+      </select>
+    </label>
+    <p class="desc">{{ t(key="social.campaign_select_hint", lang=lang) }}
+      <a href="/admin/social/campaigns" target="_blank">{{ t(key="social.campaigns_new", lang=lang) }}</a></p>
+
     <label>{{ t(key="social.campaign", lang=lang) }}
       <input type="text" name="utm_campaign">
     </label>

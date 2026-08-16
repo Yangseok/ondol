@@ -40,6 +40,10 @@
     <input type="checkbox" name="wiki_require_approval" value="1" {% if op_wiki_approval %}checked{% endif %}>
     {{ t(key="adm.wiki_approval_label", lang=lang) }}
   </label>
+  <label class="checkbox">
+    <input type="checkbox" name="social_require_approval" value="1" {% if op_social_approval %}checked{% endif %}>
+    {{ t(key="adm.social_approval_label", lang=lang) }}
+  </label>
 
   <h2>{{ t(key="adm.chat_perms", lang=lang) }}</h2>
   <label>{{ t(key="adm.chat_channel_create_perm", lang=lang) }}

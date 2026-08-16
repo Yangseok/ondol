@@ -221,6 +221,13 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/social/rules", get(social::rules_page).post(social::rule_create))
         .route("/admin/social/rules/{id}/toggle", post(social::rule_toggle))
         .route("/admin/social/rules/{id}/delete", post(social::rule_delete))
+        // 승인 흐름 + 캠페인 (D-259, Phase 2.5) — 역시 {id} 와일드카드보다 위.
+        .route("/admin/social/review", get(social::review_page))
+        .route("/admin/social/review/{id}/approve", post(social::review_approve))
+        .route("/admin/social/review/{id}/edit_approve", post(social::review_edit_approve))
+        .route("/admin/social/review/{id}/reject", post(social::review_reject))
+        .route("/admin/social/campaigns", get(social::campaigns_page).post(social::campaign_create))
+        .route("/admin/social/campaigns/{id}/archive", post(social::campaign_archive))
         .route("/admin/social/{id}", get(social::detail))
         .route("/admin/social/{id}/retry", post(social::retry))
         .route("/admin/social/{id}/cancel", post(social::cancel))

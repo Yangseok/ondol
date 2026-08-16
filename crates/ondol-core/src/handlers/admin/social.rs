@@ -357,6 +357,8 @@ pub async fn new_form(
     Query(q): Query<NewQuery>,
 ) -> Result<Response> {
     let accounts = active_accounts(&state).await?;
+    let campaigns: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM social_campaigns WHERE NOT is_archived ORDER BY id DESC").fetch_all(&state.pool).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     // 기본값이 곧 실력이다(§11-2 ①) — 날짜를 받아오면 그대로, 아니면 내일 저녁으로 채운다.
     let tz = state.config.timezone();
@@ -366,6 +368,7 @@ pub async fn new_form(
         .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok())
         .unwrap_or_else(|| today_local(&state) + chrono::Duration::days(1));
     ctx.insert("accounts", &accounts);
+    ctx.insert("campaigns", &campaigns);
     // AI 초안 블록은 **항상 보인다** — 배정이 없으면 버튼 대신 안내를 띄운다.
     // 예전에는 배정 없을 때 블록 자체를 숨겨서, "AI 모델을 지정했는데 왜 안 보이나"가
     // 조용히 사라지는 실패였다(사용자 실제 겪음). 오류도 `.ok()`로 삼키지 않고 남긴다(D-101).
@@ -412,6 +415,9 @@ pub struct PostForm {
     /// 나중에 우리 데이터로 답하기 위한 표시. 화면이 보내지 않으면 manual.
     #[serde(default)]
     pub origin: String,
+    /// 캠페인(§4-2, D-259) — 선택 사항. 비우면 campaign_id NULL로 그냥 존재한다.
+    #[serde(default)]
+    pub campaign_id: String,
 }
 
 /// 미리보기 + 점검 결과를 담는 화면용 구조.
@@ -428,12 +434,16 @@ struct Preview {
 
 /// 폼 → 채널별 미리보기. **큐 적재와 같은 함수를 쓴다**(§7-2) —
 /// 미리보기와 실제 발행이 갈라지면 미리보기는 거짓말이 된다.
-fn build_previews(form: &PostForm, accounts: &[AccountRow]) -> Vec<Preview> {
+/// `campaign_utm`: 캠페인이 주는 (utm_source, utm_campaign) 기본값 — 없으면 `("", "")`.
+/// 포스트의 자유텍스트 `utm_campaign` 이 있으면 그게 캠페인 값을 덮는다(오버라이드, D-259).
+fn build_previews(form: &PostForm, accounts: &[AccountRow], campaign_utm: &(String, String)) -> Vec<Preview> {
+    let effective_campaign = if !form.utm_campaign.trim().is_empty() { form.utm_campaign.trim() } else { campaign_utm.1.as_str() };
     accounts
         .iter()
         .filter(|a| form.account_ids.contains(&a.id))
         .map(|a| {
-            let link = social::append_utm(&form.link_url, &a.kind, &form.utm_campaign);
+            let source = if !campaign_utm.0.is_empty() { campaign_utm.0.as_str() } else { a.kind.as_str() };
+            let link = social::append_utm(&form.link_url, source, effective_campaign);
             let r = social::render(&form.body, &link, &a.kind);
             Preview {
                 account_id: a.id,
@@ -448,6 +458,16 @@ fn build_previews(form: &PostForm, accounts: &[AccountRow]) -> Vec<Preview> {
         .collect()
 }
 
+/// 캠페인의 (utm_source, utm_campaign) 기본값을 조회한다. 없거나 보관됐으면 `("", "")`.
+async fn resolve_campaign_utm(state: &AppState, campaign_id: &str) -> Result<(String, String)> {
+    let Ok(cid) = campaign_id.trim().parse::<i64>() else { return Ok(Default::default()) };
+    Ok(sqlx::query_as("SELECT utm_source, utm_campaign FROM social_campaigns WHERE id = $1 AND NOT is_archived")
+        .bind(cid)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or_default())
+}
+
 /// POST /admin/social/preview — 작성 중 미리보기·점검 갱신 (HTMX 부분 렌더).
 pub async fn preview(
     State(state): State<AppState>,
@@ -457,7 +477,8 @@ pub async fn preview(
     axum_extra::extract::Form(form): axum_extra::extract::Form<PostForm>,
 ) -> Result<Response> {
     let accounts = active_accounts(&state).await?;
-    let previews = build_previews(&form, &accounts);
+    let campaign_utm = resolve_campaign_utm(&state, &form.campaign_id).await?;
+    let previews = build_previews(&form, &accounts, &campaign_utm);
     let kinds: Vec<String> = previews.iter().map(|p| p.kind.clone()).collect();
     let checks = social::checks(&form.body, &form.link_url, !form.image_path.trim().is_empty(), &kinds);
 
@@ -497,30 +518,55 @@ pub async fn create(
         Utc::now()
     };
 
+    // 캠페인(§4-2, D-259) — 선택 사항. utm_source/utm_campaign 기본값을 준다.
+    // 포스트의 자유텍스트 utm_campaign 필드가 있으면 그게 캠페인 값을 덮는다(오버라이드).
+    let campaign_id_val: Option<i64> = form.campaign_id.trim().parse().ok();
+    let (campaign_utm_source, campaign_utm_campaign) = resolve_campaign_utm(&state, &form.campaign_id).await?;
+    let effective_campaign = if !form.utm_campaign.trim().is_empty() { form.utm_campaign.trim().to_string() } else { campaign_utm_campaign };
+
+    // 승인 게이트(§4-4, D-259) — 켜져 있고 승인 권한이 없으면 review 로 멈춘다.
+    // 전달은 승인 시점에 만든다(검토 중 문구가 바뀔 수 있어서, §7-2 의 "확정 시점"이
+    // 여기선 승인 시점이다) — 대신 고른 채널을 pending_account_ids 에 잠시 들고 있는다.
+    let requires_review = crate::handlers::setting_value(&state, "social_require_approval", "0").await? == "1"
+        && !user.access().has(crate::domain::access::Capability::SocialApprove);
+    let account_ids_str = form.account_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");
+
     let mut tx = state.pool.begin().await?;
     let (post_id,): (i64,) = sqlx::query_as(
         "INSERT INTO social_posts (author_id, body, link_url, image_path, utm_campaign,
-                                   origin, status, scheduled_at)
-         VALUES ($1, $2, $3, $4, $5, $6, 'scheduled', $7) RETURNING id",
+                                   origin, status, scheduled_at, campaign_id, pending_account_ids)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
     )
     .bind(user.id)
     .bind(body)
     .bind(form.link_url.trim())
     .bind(form.image_path.trim())
-    .bind(form.utm_campaign.trim())
+    .bind(&effective_campaign)
     // 화이트리스트 — 폼 값이 그대로 컬럼에 들어가지 않게 한다.
     .bind(match form.origin.trim() {
         "ai_edited" => "ai_edited",
         "ai_asis" => "ai_asis",
         _ => "manual",
     })
-    .bind(scheduled_at)
+    .bind(if requires_review { "review" } else { "scheduled" })
+    // review 상태에도 scheduled_at 을 저장해 둔다 — 작성자가 고른 시각을 잃지 않는다.
+    // 워커는 status='scheduled' 인 것만 보므로 review 상태로는 절대 새 나가지 않는다.
+    .bind(Some(scheduled_at))
+    .bind(campaign_id_val)
+    .bind(if requires_review { account_ids_str.as_str() } else { "" })
     .fetch_one(&mut *tx)
     .await?;
 
+    if requires_review {
+        tx.commit().await?;
+        notify_approvers(&state, &format!("nt.social_review_new\u{1f}{}", user.nickname)).await;
+        return Ok(Redirect::to(&format!("/admin/social/{post_id}")));
+    }
+
     // 채널별 문구를 **여기서 확정**한다(§7-2).
     for a in &chosen {
-        let link = social::append_utm(form.link_url.trim(), &a.kind, form.utm_campaign.trim());
+        let source = if !campaign_utm_source.is_empty() { campaign_utm_source.as_str() } else { a.kind.as_str() };
+        let link = social::append_utm(form.link_url.trim(), source, &effective_campaign);
         let rendered = social::render(body, &link, &a.kind);
         sqlx::query(
             "INSERT INTO social_deliveries (post_id, account_id, rendered_body, next_attempt_at)
@@ -770,9 +816,14 @@ pub async fn detail(
     .fetch_all(&state.pool)
     .await?;
 
+    let reject_reason: String = sqlx::query_scalar("SELECT reject_reason FROM social_posts WHERE id = $1").bind(id).fetch_one(&state.pool).await?;
+
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("post", &post);
     ctx.insert("deliveries", &deliveries);
+    if !reject_reason.is_empty() {
+        ctx.insert("reject_reason", &reject_reason);
+    }
     Ok(render(&state, "admin/social_detail.html", &ctx)?.into_response())
 }
 
@@ -1016,7 +1067,9 @@ pub async fn account_test(
     // 메일이 "보낸 사람의 언어"를 쓰는 것(D-151)과 같은 이유로 UI 언어를 따른다.
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let msg = crate::i18n::translate(&ui, "social.test_message");
-    let result = adapter.publish(&state.http, &credential, &target, &msg).await;
+    // 이미지 없이 테스트한다 — 인스타그램은 이미지가 필수라 테스트 발송이 그 사실을
+    // 그대로 알려준다("이미지 필요" 오류가 뜨면 그게 곧 정상 동작 확인이다, D-259).
+    let result = adapter.publish(&state.http, &credential, &target, &msg, None).await;
     let redirect = match result {
         Ok(_) => {
             sqlx::query(
@@ -1199,6 +1252,284 @@ pub async fn rule_delete(
 ) -> Result<Redirect> {
     sqlx::query("DELETE FROM social_rules WHERE id = $1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to("/admin/social/rules?ok=1"))
+}
+
+// ───────────────────────── ⑤ 승인 흐름 (D-259, Phase 2.5) ─────────────────────────
+//
+// 위키 승인 화면(D-038)은 diff 를 안 보여주고 승인/반려 시 작성자에게 알림도 안 간다
+// (조사로 확인). PRD §4-4 가 요구하는 셋 — ①이력 ②알림 ③반려는 그대로 둔다 — 을 여기서
+// 채운다. 승인 이후 재수정→재검토 되돌리기는 만들지 않는다 — 예약된 포스트를 편집하는
+// 기능 자체가 이 코드베이스에 없다(취소/재시도/삭제뿐). 없는 진입점의 방어를 만드는 건
+// 추측성 설계라 스코프에서 뺐다(D-259).
+
+#[derive(Serialize, sqlx::FromRow)]
+struct ReviewRow {
+    id: i64,
+    body: String,
+    link_url: String,
+    scheduled_at: Option<DateTime<Utc>>,
+    author_name: Option<String>,
+    pending_account_ids: String,
+}
+
+/// GET /admin/social/review — 검토 대기 목록.
+pub async fn review_page(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::SocialApprove>,
+    Query(q): Query<RulesQuery>,
+) -> Result<Response> {
+    let rows = sqlx::query_as::<_, ReviewRow>(
+        "SELECT p.id, p.body, p.link_url, p.scheduled_at, u.nickname AS author_name, p.pending_account_ids
+           FROM social_posts p LEFT JOIN users u ON u.id = p.author_id
+          WHERE p.status = 'review' ORDER BY p.scheduled_at",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let accounts = active_accounts(&state).await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("reviews", &rows);
+    ctx.insert("accounts", &accounts);
+    if let Some(e) = q.error.as_deref().filter(|e| matches!(*e, "input")) {
+        ctx.insert("error", e);
+    }
+    ctx.insert("ok", &q.ok.is_some());
+    Ok(render(&state, "admin/social_review.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct ReviewActionForm {
+    /// 수정 후 승인일 때만 채워진다(그대로 승인이면 폼에 없거나 원문과 같다).
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// body, link_url, utm_campaign, scheduled_at, pending_account_ids, author_id
+type ReviewRawRow = (String, String, String, Option<DateTime<Utc>>, String, Option<i64>);
+
+/// review 상태 글 하나를 승인 확정한다(그대로 또는 수정 후) — 공통 로직.
+/// 전달을 여기서 **비로소 만든다**(§7-2 — 검토 중엔 문구가 바뀔 수 있어 확정 시점이 아니다).
+async fn approve_review_post(
+    state: &AppState,
+    approver: &crate::auth::CurrentUser,
+    id: i64,
+    new_body: Option<&str>,
+    reason: &str,
+) -> Result<()> {
+    let row: Option<ReviewRawRow> = sqlx::query_as(
+        "SELECT body, link_url, utm_campaign, scheduled_at, pending_account_ids, author_id
+           FROM social_posts WHERE id = $1 AND status = 'review'",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((old_body, link_url, utm_campaign, scheduled_at, pending_account_ids, author_id)) = row else {
+        return Ok(()); // 이미 처리됐거나 없음 — 조용히 무시(중복 클릭 방어)
+    };
+    let scheduled_at = scheduled_at.unwrap_or_else(Utc::now);
+    let body = new_body.unwrap_or(&old_body);
+    let edited = new_body.is_some_and(|b| b != old_body);
+
+    let ids: Vec<i64> = pending_account_ids.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    let accounts: Vec<(i64, String)> = if ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as("SELECT id, kind FROM social_accounts WHERE id = ANY($1) AND is_active").bind(&ids).fetch_all(&state.pool).await?
+    };
+
+    let mut tx = state.pool.begin().await?;
+    if edited {
+        // 이력 — wiki_revisions 와 같은 모양. 승인자가 자기가 고친 것도 남긴다(누가 무엇을 왜 바꿨나).
+        sqlx::query("INSERT INTO social_post_revisions (post_id, body, editor_id, editor_name, reason) VALUES ($1,$2,$3,$4,$5)")
+            .bind(id)
+            .bind(body)
+            .bind(approver.id)
+            .bind(&approver.nickname)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("UPDATE social_posts SET body = $2, status = 'scheduled', approved_by = $3 WHERE id = $1")
+        .bind(id)
+        .bind(body)
+        .bind(approver.id)
+        .execute(&mut *tx)
+        .await?;
+    for (aid, kind) in &accounts {
+        let link = social::append_utm(&link_url, kind, &utm_campaign);
+        let rendered = social::render(body, &link, kind);
+        sqlx::query("INSERT INTO social_deliveries (post_id, account_id, rendered_body, next_attempt_at) VALUES ($1,$2,$3,$4)")
+            .bind(id)
+            .bind(aid)
+            .bind(&rendered.body)
+            .bind(scheduled_at)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    if let Some(author_id) = author_id {
+        let key = if edited { "nt.social_review_edited_approved" } else { "nt.social_review_approved" };
+        notify_user(state, author_id, &format!("{key}\u{1f}{}", approver.nickname)).await;
+    }
+    Ok(())
+}
+
+/// POST /admin/social/review/{id}/approve — 그대로 승인.
+pub async fn review_approve(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { user, .. }: RequireCap<caps::SocialApprove>,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    approve_review_post(&state, &user, id, None, "").await?;
+    Ok(Redirect::to("/admin/social/review?ok=1"))
+}
+
+/// POST /admin/social/review/{id}/edit_approve — 그 자리에서 고친 뒤 승인(§4-4 인라인 수정).
+pub async fn review_edit_approve(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { user, .. }: RequireCap<caps::SocialApprove>,
+    Path(id): Path<i64>,
+    Form(form): Form<ReviewActionForm>,
+) -> Result<Redirect> {
+    let body = form.body.trim();
+    if body.is_empty() {
+        return Ok(Redirect::to("/admin/social/review?error=input"));
+    }
+    approve_review_post(&state, &user, id, Some(body), form.reason.trim()).await?;
+    Ok(Redirect::to("/admin/social/review?ok=1"))
+}
+
+/// POST /admin/social/review/{id}/reject — 반려. 방향 자체가 틀린 글은 고치는 게 아니라
+/// 되돌린다(§4-4) — 승인자가 고쳐 쓰는 게 기본이 되면 그건 승인이 아니라 대필이다.
+pub async fn review_reject(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { user, .. }: RequireCap<caps::SocialApprove>,
+    Path(id): Path<i64>,
+    Form(form): Form<ReviewActionForm>,
+) -> Result<Redirect> {
+    let (author_id,): (Option<i64>,) =
+        sqlx::query_as("SELECT author_id FROM social_posts WHERE id = $1 AND status = 'review'").bind(id).fetch_optional(&state.pool).await?.unwrap_or((None,));
+    sqlx::query("UPDATE social_posts SET status = 'draft', reject_reason = $2 WHERE id = $1 AND status = 'review'")
+        .bind(id)
+        .bind(form.reason.trim())
+        .execute(&state.pool)
+        .await?;
+    if let Some(author_id) = author_id {
+        notify_user(&state, author_id, &format!("nt.social_review_rejected\u{1f}{}", user.nickname)).await;
+    }
+    Ok(Redirect::to("/admin/social/review?ok=1"))
+}
+
+/// `SocialApprove` 보유자 전원에게 알림(새 검토 요청) — SuperAdmin 도 그룹 없이 전 권한을
+/// 자동 보유하므로 `is_admin` 을 함께 본다.
+async fn notify_approvers(state: &AppState, message: &str) {
+    if let Err(e) = sqlx::query(
+        "INSERT INTO notifications (user_id, message)
+           SELECT DISTINCT u.id FROM users u
+            LEFT JOIN user_groups ug ON ug.user_id = u.id
+            LEFT JOIN member_group_caps c ON c.group_id = ug.group_id AND c.capability = 'social_approve'
+          WHERE u.is_admin OR c.capability IS NOT NULL",
+    )
+    .bind(message)
+    .execute(&state.pool)
+    .await
+    {
+        tracing::warn!(target: "ondol_core::handlers", "[social-review] 승인자 알림 실패: {e}");
+    }
+}
+
+/// 특정 회원 한 명에게 알림 (승인/반려 결과를 작성자에게).
+async fn notify_user(state: &AppState, user_id: i64, message: &str) {
+    if let Err(e) = sqlx::query("INSERT INTO notifications (user_id, message) VALUES ($1, $2)").bind(user_id).bind(message).execute(&state.pool).await {
+        tracing::warn!(target: "ondol_core::handlers", "[social-review] 작성자 알림 실패: {e}");
+    }
+}
+
+// ───────────────────────── ⑥ 캠페인 (D-259, Phase 2.5) ─────────────────────────
+
+#[derive(Serialize, sqlx::FromRow)]
+struct CampaignRow {
+    id: i64,
+    name: String,
+    utm_source: String,
+    utm_campaign: String,
+    starts_on: Option<chrono::NaiveDate>,
+    ends_on: Option<chrono::NaiveDate>,
+    is_archived: bool,
+    post_count: i64,
+}
+
+/// GET /admin/social/campaigns — 목록 + 생성 폼.
+pub async fn campaigns_page(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Promo>,
+) -> Result<Response> {
+    let rows = sqlx::query_as::<_, CampaignRow>(
+        "SELECT c.id, c.name, c.utm_source, c.utm_campaign, c.starts_on, c.ends_on, c.is_archived,
+                (SELECT COUNT(*) FROM social_posts p WHERE p.campaign_id = c.id) AS post_count
+           FROM social_campaigns c ORDER BY c.id DESC",
+    )
+    .fetch_all(&state.pool)
+    .await?;
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("campaigns", &rows);
+    Ok(render(&state, "admin/social_campaigns.html", &ctx)?.into_response())
+}
+
+#[derive(Deserialize)]
+pub struct CampaignForm {
+    pub name: String,
+    #[serde(default)]
+    pub utm_source: String,
+    #[serde(default)]
+    pub utm_campaign: String,
+    #[serde(default)]
+    pub starts_on: String,
+    #[serde(default)]
+    pub ends_on: String,
+}
+
+/// POST /admin/social/campaigns — 생성(작성 화면의 "+ 새 캠페인" 인라인 생성도 이 경로).
+pub async fn campaign_create(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { .. }: RequireCap<caps::Promo>,
+    Form(form): Form<CampaignForm>,
+) -> Result<Redirect> {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Ok(Redirect::to("/admin/social/campaigns?error=input"));
+    }
+    sqlx::query(
+        "INSERT INTO social_campaigns (name, utm_source, utm_campaign, starts_on, ends_on)
+         VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(name)
+    .bind(form.utm_source.trim())
+    .bind(form.utm_campaign.trim())
+    .bind(chrono::NaiveDate::parse_from_str(form.starts_on.trim(), "%Y-%m-%d").ok())
+    .bind(chrono::NaiveDate::parse_from_str(form.ends_on.trim(), "%Y-%m-%d").ok())
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to("/admin/social/campaigns?ok=1"))
+}
+
+/// POST /admin/social/campaigns/{id}/archive — 보관(삭제 아님, 과거 포스트의 집계 기준이라 남긴다).
+pub async fn campaign_archive(
+    State(state): State<AppState>,
+    _session: Session,
+    RequireCap { .. }: RequireCap<caps::Promo>,
+    Path(id): Path<i64>,
+) -> Result<Redirect> {
+    sqlx::query("UPDATE social_campaigns SET is_archived = NOT is_archived WHERE id = $1").bind(id).execute(&state.pool).await?;
+    Ok(Redirect::to("/admin/social/campaigns?ok=1"))
 }
 
 #[cfg(test)]

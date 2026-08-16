@@ -1,0 +1,71 @@
+{# SNS 마케팅 — 캠페인 (D-259, Phase 2.5, §4-2). 마케터의 사고 단위 — 포스트만 있고
+   캠페인이 없으면 몇 달 뒤 아무도 무엇이 효과 있었는지 말할 수 없다. 선택 사항이라
+   캠페인 없는 포스트는 campaign_id NULL 로 그냥 존재한다. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.campaigns_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.campaigns_title", lang=lang) }}</h1>
+<p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
+
+{% if error %}<p class="error">{{ t(key="social.rules_err." ~ error, lang=lang) }}</p>{% endif %}
+{% if ok %}<p class="desc">{{ t(key="social.saved_ok", lang=lang) }}</p>{% endif %}
+
+<table class="list-table">
+  <thead><tr>
+    <th>{{ t(key="social.campaigns_name", lang=lang) }}</th>
+    <th>UTM</th>
+    <th>{{ t(key="social.campaigns_period", lang=lang) }}</th>
+    <th>{{ t(key="social.campaigns_posts", lang=lang) }}</th>
+    <th></th>
+  </tr></thead>
+  <tbody>
+  {% if campaigns | length == 0 %}
+  <tr><td colspan="5" class="empty">{{ t(key="social.campaigns_none", lang=lang) }}</td></tr>
+  {% endif %}
+  {% for c in campaigns %}
+    <tr>
+      <td><b>{{ c.name }}</b>{% if c.is_archived %} <span class="badge">{{ t(key="social.campaigns_archived", lang=lang) }}</span>{% endif %}</td>
+      <td class="mono" style="font-size:12px">{{ c.utm_source | default(value="-") }} / {{ c.utm_campaign | default(value="-") }}</td>
+      <td class="mono" style="font-size:12px">{{ c.starts_on | default(value="") }} ~ {{ c.ends_on | default(value="") }}</td>
+      <td class="num">{{ c.post_count }}</td>
+      <td class="actions">
+        <form method="post" action="/admin/social/campaigns/{{ c.id }}/archive" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{% if c.is_archived %}{{ t(key="adm.activate", lang=lang) }}{% else %}{{ t(key="social.campaigns_archive", lang=lang) }}{% endif %}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>{{ t(key="social.campaigns_new", lang=lang) }}</h2>
+<form method="post" action="/admin/social/campaigns" class="form">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="social.campaigns_name", lang=lang) }}
+    <input type="text" name="name" required>
+  </label>
+  <div class="studio-cols">
+    <div>
+      <label>{{ t(key="social.campaigns_starts", lang=lang) }}
+        <input type="date" name="starts_on">
+      </label>
+    </div>
+    <div>
+      <label>{{ t(key="social.campaigns_ends", lang=lang) }}
+        <input type="date" name="ends_on">
+      </label>
+    </div>
+  </div>
+  <label>{{ t(key="social.campaigns_utm_source", lang=lang) }}
+    <input type="text" name="utm_source" placeholder="{{ t(key="social.campaigns_utm_source_ph", lang=lang) }}">
+  </label>
+  <label>{{ t(key="social.campaigns_utm_campaign", lang=lang) }}
+    <input type="text" name="utm_campaign" placeholder="summer-sale">
+  </label>
+  <p class="desc">{{ t(key="social.campaigns_utm_hint", lang=lang) }}</p>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{ t(key="social.campaigns_new", lang=lang) }}</button>
+  </div>
+</form>
+{% endblock content %}

@@ -85,6 +85,9 @@ pub struct SettingsForm {
     pub wiki_edit_level: String,
     #[serde(default)]
     pub wiki_require_approval: Option<String>,
+    /// SNS 마케팅 발행 승인 게이트 (D-259)
+    #[serde(default)]
+    pub social_require_approval: Option<String>,
     /// 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
     #[serde(default)]
     pub chat_channel_min_level: String,
@@ -350,6 +353,7 @@ pub async fn settings_form(State(state): State<AppState>, session: Session, Requ
     ctx.insert("op_wiki_create_level", &crate::handlers::setting_value(&state, "wiki_create_level", "5").await?.parse::<i64>().unwrap_or(5));
     ctx.insert("op_wiki_edit_level", &crate::handlers::setting_value(&state, "wiki_edit_level", "2").await?.parse::<i64>().unwrap_or(2));
     ctx.insert("op_wiki_approval", &(crate::handlers::setting_value(&state, "wiki_require_approval", "0").await? == "1"));
+    ctx.insert("op_social_approval", &(crate::handlers::setting_value(&state, "social_require_approval", "0").await? == "1"));
     // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
     ctx.insert("op_chat_channel_min_level", &crate::handlers::setting_value(&state, "chat_channel_min_level", "1").await?.parse::<i64>().unwrap_or(1));
     // 채팅 메시지 보존 정책 (§11-6, D-205)
@@ -445,6 +449,7 @@ pub async fn settings_update(
     let we = form.wiki_edit_level.trim().parse::<i64>().unwrap_or(2).clamp(1, 10);
     upsert(&state, "wiki_edit_level", &we.to_string()).await?;
     upsert(&state, "wiki_require_approval", if form.wiki_require_approval.is_some() { "1" } else { "0" }).await?;
+    upsert(&state, "social_require_approval", if form.social_require_approval.is_some() { "1" } else { "0" }).await?;
     // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여)
     let ccl = form.chat_channel_min_level.trim().parse::<i64>().unwrap_or(1).clamp(1, 10);
     upsert(&state, "chat_channel_min_level", &ccl.to_string()).await?;

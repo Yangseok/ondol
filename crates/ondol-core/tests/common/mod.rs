@@ -625,6 +625,12 @@ pub const LOCK_ACTIVE_THEME: i64 = 729_005;
 /// 가입끼리는 병렬을 유지한 채 설정 변경 구간만 갈라 낸다.
 #[allow(dead_code)]
 pub const LOCK_CAPTCHA_PROVIDER: i64 = 729_006;
+/// `site_settings.social_require_approval` — SNS 발행 승인 게이트 전역 토글 (D-259).
+/// `LOCK_PAY_SETTINGS`와 같은 이유: `create()`가 매 호출마다 이 값을 읽으므로, 값을
+/// 바꾸는 테스트가 배타 잠금 없이 돌면 그 창에 끼어든 다른 파일의 포스트 생성 테스트가
+/// 의도치 않게 review 로 빠질 수 있다.
+#[allow(dead_code)]
+pub const LOCK_SOCIAL_APPROVAL: i64 = 729_007;
 
 /// 잡을 **적재하기 전에** 잡아야 한다 — 적재 후에 잡으면 그 사이에 남이 집어간다.
 #[allow(dead_code)]

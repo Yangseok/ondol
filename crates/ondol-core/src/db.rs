@@ -478,6 +478,9 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         ("wiki_create_level", "5"),
         ("wiki_edit_level", "2"),
         ("wiki_require_approval", "0"),
+        // SNS 마케팅 발행 승인 게이트 (D-259, §4-4·§15-2): 기본 OFF — 1인 운영 사이트에서
+        // 자기가 쓰고 자기가 승인하는 절차는 순수한 마찰이다(D-026).
+        ("social_require_approval", "0"),
         // 채팅 공개 채널 생성 레벨 (§16-2, D-201 잔여): 기본 1 = 문턱 없음(지금까지의 동작 유지)
         ("chat_channel_min_level", "1"),
         // 채팅 메시지 보존 정책 (§11-6, D-205): 기본 0 = 무제한(뼈대는 아무것도 지우지 않는다).

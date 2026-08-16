@@ -34,6 +34,7 @@ impl SocialChannel for Discord {
         credential: &'a str,
         _target: &'a str,
         body: &'a str,
+        _image_url: Option<&'a str>,
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Result<Published, ChannelError>> + Send + 'a>,
     > {
