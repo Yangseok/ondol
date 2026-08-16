@@ -63,7 +63,10 @@ function dismissAnnounce(){var b=document.getElementById('announce-bar');try{loc
    게시판 화면(목록/보기/글쓰기)은 전부 `board` 를 컨텍스트에 담으므로 여기 한 곳에서 갈린다. #}
 {% block header %}{% if board is defined and board.audience == "staff" %}{% include "admin/_header.html" %}{% else %}{% include "partials/header.html" %}{% endif %}{% endblock header %}
 {% block aside %}{% include "partials/aside.html" %}{% endblock aside %}
-<main class="container">
+{# 본문 셸의 클래스는 화면이 고른다 — 기본은 읽기 폭 컨테이너, 스튜디오처럼 자체 사이드바로
+   화면 전체를 쓰는 워크스페이스는 `workspace` 로 컨테이너의 폭·여백·크롬을 아예 상속하지 않는다.
+   음수 마진으로 상쇄하던 방식은 컨테이너 값이 바뀔 때마다 조용히 깨졌다 (D-254). #}
+<main class="{% block main_class %}container{% endblock main_class %}">
 {% block content %}{% endblock content %}
 </main>
 {% block footer %}{% include "partials/footer.html" %}{% endblock footer %}
