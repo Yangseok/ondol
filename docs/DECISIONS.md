@@ -8272,3 +8272,73 @@ D-251 이 `| safe` 앞의 이스케이프 누락을 잡는 정적 게이트를 �
 
 `APP_SECRET=` 로 CI 조건을 재현해 새 단언이 헬퍼에서 즉시 잡는 것을 보고, 정상 환경에서
 `social.spec` 3건 · `mail.spec` 2건 · `order-mail.spec` · smoke 51건이 전부 통과하는 것을 봤다.
+
+---
+
+## D-256
+
+**2026-08-17 · SNS 마케팅 — PRD 정합화 + Phase 1.5~3 전체 계획 확정**
+
+D-253이 Phase 1만 구현했는데, 이후 "다 됐다"는 전제로 여러 수정이 들어갔다. 확인해보니
+`docs/SOCIAL-PUBLISHING.md`(PRD)와 실제 구현·`docs/ROADMAP.md` 사이에 드리프트가 있었다 —
+ROADMAP은 맞았고 PRD가 안 고쳐져 있었다.
+
+### 드리프트 2건 (PRD를 실제에 맞춰 정정)
+
+**① §17이 "승인 흐름은 Phase 1(토글, 기본 OFF)"이라고 적었는데, 실제 D-253과 ROADMAP Phase 19
+체크리스트는 승인 흐름·캠페인을 이미 Phase 2.5로 미뤄놓았다.** 착수 시점에 캠페인·승인·자동화
+규칙을 한 번에 넣으면 "파이프라인이 실제로 도는 것을 먼저 증명한다"는 Phase 1의 목적이
+흐려진다고 판단해 뒤로 미룬 것으로 보이나, 그 판단이 PRD에는 반영되지 않았다. §17의 Phase 1
+문단에서 승인 흐름 문구를 빼고, Phase 2.5로 옮겼다는 각주를 남겼다.
+
+**② §6 채널 티어표가 Slack Webhook을 "Tier A / Phase 1"로 적었는데, §17·ROADMAP·실제 구현·
+화면 목업(`SOCIAL-PUBLISHING-MOCKUP.html`) 어디에도 Slack이 Phase 1에 들어간 흔적이 없다.**
+목업의 채널 점 CSS(`.c-tg/.c-dc/.c-th/.c-ig`)는 텔레그램·디스코드·스레드·인스타그램 넷뿐이다.
+진입 비용은 Slack이 텔레그램·디스코드와 동일(토큰/URL 하나, 심사 없음)하지만, Phase 1은
+채널 수를 최소로 두고 파이프라인 자체를 증명하는 것이 목적이었다는 §17의 서술과 일치시켜
+Slack을 Phase 2.5(채널 확장 배치)로 명시했다.
+
+### 남은 페이즈 전체 계획 확정 (착수는 이후 커밋에서, D-257~D-260 예정)
+
+| 페이즈 | 범위 | 비고 |
+|---|---|---|
+| **1.5** | `social_referrer()`(`ai_referrer` 동형) + UTM 집계를 overview 30일 루프에 추가 | 새 테이블 없음, 함수 하나 |
+| **2** | 자동화 규칙(`social_rules`/`social_templates`) — 이벤트/일정 트리거, L1→L2, §10-5 방어 6종 전부 | **슬롯 큐는 Phase 3** — 일정 트리거(화·목 20시)는 `trigger_spec` 문자열 하나로 되지만, 슬롯 큐는 별도 테이블+재활용 후보 조회(측정 필요)가 전제라 다른 페이즈다. 둘을 같은 것으로 착각하면 Phase 2가 부풀고 Phase 3가 빈다 |
+| **2.5** | 캠페인(`social_campaigns`) + 승인 흐름(`review` 상태, `social_post_revisions`, `SocialApprove` 권한) + Slack/Threads/Instagram | 메타 채널은 **앱 심사·OAuth 동의 화면을 만들지 않는다** — 운영자가 Meta 밖에서 발급받은 장기 토큰을 텔레그램 봇 토큰과 같은 자리(`AccountForm.credential`)에 붙여넣는 모델. Meta 앱 심사(1~2주, 실제 비즈니스 계정 필요)는 이 세션이 완결할 수 없는 외부 절차다 |
+| **3** | 슬롯 큐·에버그린 재활용, 캠페인 전환(가입·주문) 리포트, 주간 회고, Tier D 반자동 브리지 | A/B 테스트·L3 화이트리스트 세부 확장은 **범위 밖으로 확정** — PRD 1050줄 전체에서 §17 나열 항목 한 줄 말고 설계가 전무하다. 근거 없이 구현하면 추측이 되므로 별도 설계 세션이 필요하다고 명시했다 |
+
+### 설계 결정 두 가지 (§18 미해결 과제 중 확정된 것)
+
+**승인 권한은 `Capability::Site`가 아니라 새 고정 변수(`SocialApprove`)로 추가한다.**
+`Site(&'static str)`는 도메인 코드 주석에 "코어를 수정하지 않고" 관리 권한을 늘리는 통로라고
+명시돼 있다 — 파생 사이트가 자기 권한을 추가할 때 쓰라는 확장점이다. SNS 마케팅은 코어 기능이고
+Promo·Settings·Studio·Reservations가 전부 그렇게 고정 변수로 늘어난 전례가 있으므로, 같은
+방식이 기존 패턴과 맞는다. `CORE` 배열이 19에서 20이 된다.
+
+**`emit_event()`를 `handlers/api/webhooks.rs`에서 `events.rs`로 승격한다.** SNS 규칙 평가가
+두 번째 소비자가 되는 시점이 D-030의 "두 번째 소비자가 경계를 증명한 뒤 추출" 원칙에 정확히
+들어맞는다 — PRD §10-1이 이미 이 시점을 지목해 놓았다.
+
+### 재확인한 재사용 지도 (구현 착수 전 조사, 중복 방지)
+
+`socialpub::SocialChannel` trait(boxed-future, `discord.rs`가 호스트 고정+SSRF 재검증+토큰
+redact의 정확한 템플릿) · `webhook_url_is_safe()`(등록 시+발송 직전 이중 호출 관례) ·
+`domain::geo::ai_referrer()`(호스트 접미 매칭, `social_referrer()`가 그대로 복제할 패턴) ·
+`overview.rs`의 30일 `visitor_log` 단일 패스 집계 루프(새 SQL 없이 버킷 하나 추가) ·
+`mail::substitute()`(SNS 전용 템플릿 엔진 새로 안 만든다) · `setting_value(state, key, "0")`
+(`wiki_require_approval`과 동일 패턴으로 `social_require_approval`) · 기존 notifications
+인프라 · `pager::search_page`.
+
+위키 승인 화면(D-038)은 참고만 한다 — 실제로 읽어보니 diff를 안 보여주고 승인/반려 시
+작성자에게 알림도 안 간다. PRD §4-4가 요구하는 "diff + 알림 + 인라인 수정"은 위키에 아예
+없는 것이라 새로 만들어야 한다는 것을 확인했다.
+
+`social.google/kakao/naver` i18n 키는 소셜 로그인(D-087) 소유다 — SNS 마케팅 채널 이름에
+재사용하지 않는다(D-253이 이미 남긴 경고를 재확인).
+
+### 확인이 필요한 것 (Phase 3 착수 전 코드로 확인)
+
+`visitor_log`가 리퍼러 호스트만 남기는지, UTM이 붙은 전체 쿼리스트링도 남기는지 아직
+확인하지 않았다. 후자가 없으면 "채널별 유입 수"는 되지만 "이 세션이 어느 캠페인이었나"는
+못 잇는다 — 이 경우 캠페인 전환 리포트(§9-3)는 `visitor_log`에 컬럼을 추가하는 별도 커밋으로
+스코프를 좁힌다(트래픽마다 쓰는 핫 테이블이라 독립시킨다).
