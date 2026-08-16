@@ -102,6 +102,11 @@ mod tests {
             assert_eq!(adapter(k).unwrap().kind(), k);
         }
         assert!(adapter("mastodon").is_none());
+        // Tier D 채널(D-260)은 의도적으로 어댑터가 없다 — 워커가 여기서 걸러 manual_pending으로
+        // 돌리고, HTTP를 쏘지 않는다(socialpub::worker::deliver_batch).
+        for k in crate::domain::social::MANUAL_KINDS {
+            assert!(adapter(k).is_none(), "{k}은 반자동 브리지라 어댑터가 없어야 한다");
+        }
     }
 
     #[test]

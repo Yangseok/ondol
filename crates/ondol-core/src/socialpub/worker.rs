@@ -3,7 +3,10 @@
 //! 큐 처리 골격은 `mail::process_queue`(claim + 좀비 회수)와
 //! `deliver_pending_webhooks`(지수 백오프)를 그대로 따른다. 새 발명이 아니다.
 
+use chrono::{Datelike, Timelike};
+
 use crate::domain::social::{self, Failure};
+use crate::domain::social_rule;
 use crate::AppState;
 
 /// 한 틱에 처리할 전달 수. 채널 API 호출이 초 단위라 배치를 크게 잡으면 틱이 길어진다.
@@ -21,8 +24,131 @@ pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
     fail_posts_whose_source_vanished(state).await;
     // 일정 트리거 규칙 평가 (D-258, Phase 2) — 이벤트 트리거는 events::emit_event 가 부른다.
     super::rules::evaluate_scheduled_rules(state).await;
+    // 슬롯 큐 채움 + 주간 리듬 (D-260, Phase 3).
+    evaluate_slots(state).await;
+    maybe_send_weekly_digest(state).await;
     promote_due_posts(state).await?;
     deliver_batch(state).await
+}
+
+/// 슬롯 큐 채움(§10-3) — 빈 슬롯이 도래하면 재활용 큐에서 가장 오래 안 꺼낸 에버그린
+/// 글을 하나 꺼내 새 초안을 만든다.
+///
+/// **L1(제안)으로 만든다** — PRD §10-2는 "이미 한 번 사람이 승인한 콘텐츠"라 L3(즉시 발행)도
+/// 된다고 하지만, §10-4는 동시에 "같은 문구·같은 링크가 반복되면 스팸 신호"라며 재활용 시
+/// 문구 변형을 요구한다. 이 세션에서는 자동 문구 변형(AI 재작성)을 구현하지 않았으므로,
+/// 검증 없이 원문 그대로를 L3로 내보내면 §10-4가 경고한 사고를 그대로 낸다. 안전한 쪽인
+/// L1을 택했다 — 규칙 L1(`insert_rule_post`, "draft")과 정확히 같은 모양이다(D-260).
+async fn evaluate_slots(state: &AppState) {
+    let slots: Vec<(i64, String, String, Option<chrono::DateTime<chrono::Utc>>)> =
+        match sqlx::query_as("SELECT id, trigger_spec, account_ids, last_filled_at FROM social_slots WHERE is_active")
+            .fetch_all(&state.pool)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(target: "ondol_core::worker", "[social-slots] 조회 실패: {e}");
+                return;
+            }
+        };
+    let tz = state.config.timezone();
+    let now = chrono::Utc::now();
+    for (id, trigger_spec, account_ids, last_filled_at) in slots {
+        let Some(spec) = social_rule::parse_schedule(&trigger_spec) else {
+            tracing::warn!(target: "ondol_core::worker", "[social-slots] 슬롯 {id} trigger_spec 파싱 실패: {trigger_spec}");
+            continue;
+        };
+        if !social_rule::schedule_due(&spec, now, tz, last_filled_at) {
+            continue;
+        }
+        // 재활용 큐에서 가장 오래 안 꺼낸 것 — NULLS FIRST라 한 번도 안 꺼낸 것이 먼저 나간다.
+        let candidate: Option<(i64, String, String, String, Option<i64>)> = match sqlx::query_as(
+            "SELECT id, body, link_url, utm_campaign, campaign_id FROM social_posts
+              WHERE is_evergreen AND status = 'done'
+              ORDER BY evergreen_recycled_at NULLS FIRST, id LIMIT 1",
+        )
+        .fetch_optional(&state.pool)
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!(target: "ondol_core::worker", "[social-slots] 재활용 후보 조회 실패: {e}");
+                continue;
+            }
+        };
+        let Some((src_id, body, link_url, utm_campaign, campaign_id)) = candidate else {
+            // 큐가 비었다 — last_filled_at을 안 건드린다. 다음 틱에 다시 채워질 때까지
+            // 재시도한다(오늘 채우지 못했다고 다음 주까지 포기하지 않는다).
+            continue;
+        };
+        if let Err(e) = sqlx::query(
+            "INSERT INTO social_posts (body, link_url, utm_campaign, campaign_id,
+                                        origin, status, slot_id)
+             VALUES ($1, $2, $3, $4, 'manual', 'draft', $5)",
+        )
+        .bind(&body)
+        .bind(&link_url)
+        .bind(&utm_campaign)
+        .bind(campaign_id)
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        {
+            tracing::error!(target: "ondol_core::worker", "[social-slots] 슬롯 {id} 초안 생성 실패: {e}");
+            continue;
+        }
+        let _ = sqlx::query("UPDATE social_posts SET evergreen_recycled_at = now() WHERE id = $1").bind(src_id).execute(&state.pool).await;
+        let _ = sqlx::query("UPDATE social_slots SET last_filled_at = now() WHERE id = $1").bind(id).execute(&state.pool).await;
+        let _ = account_ids; // 초안 단계에서는 채널을 아직 확정하지 않는다(사람이 발행 화면에서 고른다).
+        super::rules::notify_admins(state, "nt.social_slot_draft_ready").await;
+    }
+}
+
+/// 주간 리듬(§11-3 D) — 월요일 오전 알림 한 번. 세션당 하루 1회 중복 방지와 같은 이유로,
+/// site_settings에 마지막으로 보낸 날짜를 남겨 같은 월요일에 여러 번 안 보낸다.
+async fn maybe_send_weekly_digest(state: &AppState) {
+    let tz = state.config.timezone();
+    let now = chrono::Utc::now().with_timezone(&tz);
+    let last_sent_raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM site_settings WHERE key = 'social_weekly_digest_sent_on'").fetch_optional(&state.pool).await.unwrap_or(None);
+    let last_sent = last_sent_raw.as_deref().and_then(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok());
+    if !crate::domain::social_timing::weekly_digest_due(now.weekday(), now.hour(), now.date_naive(), last_sent) {
+        return;
+    }
+    let today = now.date_naive().to_string();
+
+    let week_ago = chrono::Utc::now() - chrono::Duration::days(7);
+    let sent_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM social_deliveries WHERE status = 'sent' AND sent_at >= $1")
+        .bind(week_ago)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+    // overview.rs의 30일 집계와 같은 방식 — SQL로 리퍼러를 분류할 수 없으므로(순수 함수라
+    // Rust에만 있다) 행을 가져와 domain::geo::social_referrer로 센다.
+    let referral_rows: Vec<(String,)> = sqlx::query_as("SELECT referer FROM visitor_log WHERE created_at >= $1 AND referer <> ''").bind(week_ago).fetch_all(&state.pool).await.unwrap_or_default();
+    let referral_count = referral_rows.iter().filter(|(r,)| crate::domain::geo::social_referrer(r).is_some()).count();
+    let empty_slots: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM social_slots s WHERE s.is_active
+           AND (s.last_filled_at IS NULL OR s.last_filled_at < $1)",
+    )
+    .bind(week_ago)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+    let queue_remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM social_posts WHERE is_evergreen AND status = 'done'").fetch_one(&state.pool).await.unwrap_or(0);
+
+    super::rules::notify_admins(
+        state,
+        &format!("nt.social_weekly_digest\u{1f}{sent_count}\u{1f}{referral_count}\u{1f}{empty_slots}\u{1f}{queue_remaining}"),
+    )
+    .await;
+    let _ = sqlx::query(
+        "INSERT INTO site_settings (key, value) VALUES ('social_weekly_digest_sent_on', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(&today)
+    .execute(&state.pool)
+    .await;
 }
 
 /// 발행 직전 원본 재확인 (D-258 §10-5 #2) — 규칙이 만든 글은 예약해 둔 사이 원본 게시글이
@@ -165,6 +291,18 @@ async fn deliver_batch(state: &AppState) -> anyhow::Result<()> {
             continue;
         };
 
+        // Tier D(§6-3, D-260) — 발행 API가 없는 채널. HTTP를 쏘지 않고 사람의 마지막
+        // 클릭을 기다리는 상태로 둔다. `fail()`을 타면 재시도·최종실패로 흘러가 버리므로
+        // 여기서 갈라야 한다(어댑터가 없다는 사실만으로는 "모르는 채널"과 구분이 안 된다).
+        if social::is_manual_kind(&kind) {
+            sqlx::query("UPDATE social_deliveries SET status = $2, claimed_at = NULL WHERE id = $1")
+                .bind(id)
+                .bind(social::MANUAL_PENDING)
+                .execute(&state.pool)
+                .await?;
+            continue;
+        }
+
         let Some(adapter) = super::adapter(&kind) else {
             fail(state, id, Failure::Invalid, &format!("unknown channel: {kind}"), attempts).await?;
             continue;
@@ -271,8 +409,10 @@ async fn settle_posts(state: &AppState) -> anyhow::Result<()> {
                 THEN 'failed' ELSE 'done' END
           WHERE p.status = 'publishing'
             AND NOT EXISTS (
+                -- manual_pending(D-260, §6-3)도 아직 끝나지 않은 전달이다 —
+                -- 사람이 완료 처리를 누르기 전까지는 확정하지 않는다.
                 SELECT 1 FROM social_deliveries d
-                 WHERE d.post_id = p.id AND d.status IN ('pending', 'sending')
+                 WHERE d.post_id = p.id AND d.status IN ('pending', 'sending', 'manual_pending')
             )
             -- 전달이 **하나도 없는** 글은 확정하지 않는다. 계정을 지우면 CASCADE 로 전달이
             -- 사라지는데, 그때 이 조건이 없으면 아무 데도 안 보낸 글이 '발행 완료'가 된다.

@@ -27,6 +27,7 @@
   <a href="/admin/social/list" class="btn btn-sm">{{ t(key="social.list_tab", lang=lang) }}</a>
   <a href="/admin/social/campaigns" class="btn btn-sm">{{ t(key="social.campaigns_link", lang=lang) }}</a>
   <a href="/admin/social/rules" class="btn btn-sm">{{ t(key="social.rules_link", lang=lang) }}</a>
+  <a href="/admin/social/queue" class="btn btn-sm">{{ t(key="social.queue_link", lang=lang) }}</a>
   {% if user.is_admin or "social_approve" in user.caps %}
   <a href="/admin/social/review" class="btn btn-sm">{{ t(key="social.review_link", lang=lang) }}</a>
   {% endif %}

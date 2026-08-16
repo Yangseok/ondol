@@ -709,6 +709,11 @@
 <section class="screen" id="s-queue">
   <h1>슬롯 · 에버그린 큐</h1>
   <p class="sub">빈 날을 자동으로 채웁니다 — 마케터는 시각을 정하지 않습니다</p>
+  <p class="sub" style="color:var(--c-accent)">구현됨(D-260) — 실제 화면은 <code>/admin/social/queue</code>.
+    슬롯 채움·재활용 큐·L1 진입(이 목업이 이미 예고한 그대로)은 동일하다. 없는 것:
+    큐 순서는 수동 정렬(↑↓)이 아니라 "가장 오래 안 꺼낸 것부터"(FIFO) 자동이고, 슬롯은
+    화면에서 시각을 바로 편집할 수 없다(삭제 후 재생성). 재활용 후보의 "당시 유입" 수치는
+    post 단위 성과 지표가 없어(§9-4) 대신 경과일만 기준으로 삼는다 — 성과 랭킹이 아니다.
 
   <div class="alert warn"><b>⚠ 큐가 2개 남았습니다</b>
     <span>이 속도면 <b>8월 20일</b>에 큐가 마르고 슬롯이 비게 됩니다.</span></div>
@@ -835,9 +840,10 @@
 <section class="screen" id="s-accounts">
   <h1>채널 계정</h1>
   <p class="sub">운영자 전용 화면입니다 — 작성자 권한으로는 열리지 않습니다</p>
-  <p class="sub" style="color:var(--c-accent)">구현됨(D-253/D-259) — 실제 화면은 <code>/admin/social/accounts</code>.
-    5개 채널(텔레그램·디스코드·슬랙·인스타그램·스레드) 모두 등록·연결 테스트·중지·삭제가 된다.
-    인스타그램·스레드는 Meta 앱 심사 없이 운영자가 직접 발급받은 장기 액세스 토큰을 붙여넣는
+  <p class="sub" style="color:var(--c-accent)">구현됨(D-253/D-259/D-260) — 실제 화면은 <code>/admin/social/accounts</code>.
+    7개 채널(텔레그램·디스코드·슬랙·인스타그램·스레드·네이버 블로그·네이버 카페) 모두 등록·중지·삭제가
+    된다(네이버 블로그/카페는 발행 API가 없어 "연결 테스트"는 무의미 — <code>/admin/social/queue</code>에서
+    반자동으로 발행한다). 인스타그램·스레드는 Meta 앱 심사 없이 운영자가 직접 발급받은 장기 액세스 토큰을 붙여넣는
     모델이다 — "재연결" 버튼은 실제 OAuth 리다이렉트가 아니라 새 토큰을 다시 붙여넣는 것이다.
 
   <div class="alert warn"><b>⚠ 재인증 필요 1건</b>

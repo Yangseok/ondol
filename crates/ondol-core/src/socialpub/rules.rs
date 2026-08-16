@@ -332,7 +332,9 @@ async fn upsert_delivery(state: &AppState, post_id: i64, account_id: i64, kind: 
     Ok(())
 }
 
-async fn fetch_rule_accounts(state: &AppState, account_ids: &str) -> anyhow::Result<Vec<(i64, String)>> {
+/// 공백 구분 계정 ID 목록 → (id, kind). 슬롯 채움(D-260, `worker::evaluate_slots`)도 같은
+/// `account_ids` 저장 형식(webhooks.events 관례)을 쓰므로 재사용한다.
+pub(crate) async fn fetch_rule_accounts(state: &AppState, account_ids: &str) -> anyhow::Result<Vec<(i64, String)>> {
     let ids: Vec<i64> = account_ids.split_whitespace().filter_map(|s| s.parse().ok()).collect();
     if ids.is_empty() {
         return Ok(vec![]);
@@ -394,7 +396,8 @@ async fn bump_fail_streak_and_maybe_disable(state: &AppState, rule_id: i64) {
 }
 
 /// 운영자 알림 (D-093: `key\u{1f}params` 인코딩, `pay.rs::notify_admins`와 같은 패턴).
-async fn notify_admins(state: &AppState, message: &str) {
+/// 슬롯 채움·주간 리듬(D-260, `worker.rs`)도 재사용한다.
+pub(crate) async fn notify_admins(state: &AppState, message: &str) {
     if let Err(e) = sqlx::query("INSERT INTO notifications (user_id, message) SELECT id, $1 FROM users WHERE is_admin").bind(message).execute(&state.pool).await {
         tracing::warn!(target: "ondol_core::worker", "[social-rules] 알림 실패: {e}");
     }

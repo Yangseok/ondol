@@ -45,9 +45,32 @@ pub fn limits(kind: &str) -> Limits {
     }
 }
 
-/// 채널 키가 우리가 아는 것인가. 계정 등록 시 검증에 쓴다.
+// ── Tier D(§6-3, D-260) — 공식 발행 API가 없는 채널의 반자동 브리지 ──
+
+pub const NAVER_BLOG: &str = "naver_blog";
+pub const NAVER_CAFE: &str = "naver_cafe";
+
+/// **발행 API가 없는** 채널. `KINDS`(어댑터가 있는 채널)와 겹치지 않는다 —
+/// `socialpub::adapter()`가 이 키들에 `None`을 주는 게 정상이고,
+/// `every_known_kind_has_an_adapter` 테스트가 이 둘을 안 섞는 것으로 그걸 지킨다.
+/// `social_accounts.credential`은 이 채널에서는 자격증명이 아니라 **글쓰기 페이지 URL**이다
+/// (§6-3 — 사람이 붙여넣기 → 발행 클릭만 한다).
+pub const MANUAL_KINDS: [&str; 2] = [NAVER_BLOG, NAVER_CAFE];
+
+/// `social_deliveries.status`에 쓰는 값 — 문구·이미지·UTM은 준비됐고 사람의 마지막
+/// 클릭만 남았다는 뜻(§6-3). `pending`(자동 발행 대기)과 구분해야 워커가 API 없는
+/// 채널로 HTTP를 쏘려다 실패로 확정하는 사고를 안 낸다.
+pub const MANUAL_PENDING: &str = "manual_pending";
+
+/// 채널 키가 우리가 아는 것인가(자동 발행 채널 + 반자동 브리지 채널). 계정 등록 시 검증에 쓴다.
 pub fn is_known_kind(kind: &str) -> bool {
-    KINDS.contains(&kind.trim())
+    let k = kind.trim();
+    KINDS.contains(&k) || MANUAL_KINDS.contains(&k)
+}
+
+/// 이 채널이 API 없이 사람이 마지막 한 걸음을 하는 반자동 브리지 채널인가.
+pub fn is_manual_kind(kind: &str) -> bool {
+    MANUAL_KINDS.contains(&kind.trim())
 }
 
 // ── UTM ──
@@ -331,6 +354,16 @@ mod tests {
         assert!(is_known_kind(TELEGRAM) && is_known_kind(" discord "));
         assert!(is_known_kind(THREADS) && is_known_kind(SLACK) && is_known_kind(INSTAGRAM));
         assert!(!is_known_kind("mastodon"));
+    }
+
+    #[test]
+    fn manual_kinds_are_known_but_not_in_the_auto_publish_list() {
+        // 계정 등록은 통과해야 하지만(is_known_kind), 워커의 어댑터 디스패치 대상(KINDS)에는
+        // 없어야 한다 — 섞이면 워커가 API 없는 채널로 HTTP를 쏘려다 실패로 확정한다.
+        assert!(is_known_kind(NAVER_BLOG) && is_known_kind(NAVER_CAFE));
+        assert!(!KINDS.contains(&NAVER_BLOG) && !KINDS.contains(&NAVER_CAFE));
+        assert!(is_manual_kind(NAVER_BLOG) && is_manual_kind(" naver_cafe "));
+        assert!(!is_manual_kind(TELEGRAM));
     }
 
     // ── UTM ──
