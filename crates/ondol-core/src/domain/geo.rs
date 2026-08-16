@@ -177,9 +177,31 @@ pub fn classify_ai_agent(ua: &str) -> Option<&'static KnownBot> {
     CATALOG.iter().find(|b| b.ua_match.is_some_and(|m| lower.contains(m)))
 }
 
+/// referrer 문자열에서 소문자화·포트 제거된 호스트만 뽑는다. `ai_referrer`/`social_referrer`가
+/// 공유하는 파싱이라 — 호스트 추출 로직이 두 곳에 따로 있으면 한쪽만 고치는 실수가 난다.
+fn referrer_host(referrer: &str) -> Option<String> {
+    let host = referrer
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| referrer.trim().strip_prefix("http://"))?
+        .split(['/', '?', '#'])
+        .next()?
+        .to_lowercase();
+    Some(host.split(':').next().unwrap_or(&host).to_string()) // 포트 제거
+}
+
+/// (표시명, 호스트) 목록에서 접미 일치로 찾는다. `www.` 등 서브도메인을 포함하고,
+/// 경로에 같은 문자열이 있어도 오탐하지 않는다.
+fn match_host_suffix<'a>(referrer: &str, services: &[(&'a str, &str)]) -> Option<&'a str> {
+    let host = referrer_host(referrer)?;
+    services
+        .iter()
+        .find(|(_, h)| host == *h || host.ends_with(&format!(".{h}")))
+        .map(|(name, _)| *name)
+}
+
 /// referrer 호스트에서 유입원 AI 서비스를 판별한다 — AI 답변의 출처 링크를 타고 온
-/// 방문(= GEO 성과)을 접속자 통계에서 분리 집계(D-110 P3)한다. 호스트 접미 일치라
-/// `www.` 등 서브도메인을 포함하고, 경로에 같은 문자열이 있어도 오탐하지 않는다.
+/// 방문(= GEO 성과)을 접속자 통계에서 분리 집계(D-110 P3)한다.
 pub fn ai_referrer(referrer: &str) -> Option<&'static str> {
     // (표시명, 호스트 접미) — 새 서비스는 여기에 원소 추가.
     const SERVICES: &[(&str, &str)] = &[
@@ -190,18 +212,16 @@ pub fn ai_referrer(referrer: &str) -> Option<&'static str> {
         ("Claude", "claude.ai"),
         ("Copilot", "copilot.microsoft.com"),
     ];
-    let host = referrer
-        .trim()
-        .strip_prefix("https://")
-        .or_else(|| referrer.trim().strip_prefix("http://"))?
-        .split(['/', '?', '#'])
-        .next()?
-        .to_lowercase();
-    let host = host.split(':').next().unwrap_or(&host); // 포트 제거
-    SERVICES
-        .iter()
-        .find(|(_, h)| host == *h || host.ends_with(&format!(".{h}")))
-        .map(|(name, _)| *name)
+    match_host_suffix(referrer, SERVICES)
+}
+
+/// referrer 호스트에서 유입 SNS 채널을 판별한다(D-256 §9-2, `ai_referrer`와 동일 구조).
+/// 채널 API 없이 `visitor_log.referer`만으로 "어디서 왔나"를 재는 이 기능의 핵심 함수 —
+/// 새 어댑터(Slack/Threads/Instagram)가 생기는 커밋에서 원소를 추가한다. 실채널 없이
+/// 미리 채워두면 테스트가 실제로 검증 못 하는 죽은 항목이 된다(D-256).
+pub fn social_referrer(referrer: &str) -> Option<&'static str> {
+    const SERVICES: &[(&str, &str)] = &[("Telegram", "t.me"), ("Discord", "discord.com"), ("Discord", "discordapp.com")];
+    match_host_suffix(referrer, SERVICES)
 }
 
 /// llms.txt의 한 섹션 — 제목과 (표시명, 절대 URL) 링크 목록.
@@ -359,5 +379,20 @@ mod tests {
         assert!(ai_referrer("https://notchatgpt.com/").is_none(), "접미 유사 도메인 거부");
         assert!(ai_referrer("https://example.com/").is_none());
         assert!(ai_referrer("").is_none());
+    }
+
+    #[test]
+    fn social_referrer_matches_hosts_with_subdomains_and_ports() {
+        assert_eq!(social_referrer("https://t.me/ourchannel/123"), Some("Telegram"));
+        assert_eq!(social_referrer("https://discord.com/channels/1/2"), Some("Discord"));
+        assert_eq!(social_referrer("http://discordapp.com:443/x"), Some("Discord"), "구 도메인도 인식");
+    }
+
+    #[test]
+    fn social_referrer_rejects_lookalikes_and_plain_traffic() {
+        assert!(social_referrer("https://google.com/search?q=t.me").is_none(), "경로 문자열 오탐 방지");
+        assert!(social_referrer("https://nott.me/").is_none(), "접미 유사 도메인 거부");
+        assert!(social_referrer("https://example.com/").is_none());
+        assert!(social_referrer("").is_none());
     }
 }

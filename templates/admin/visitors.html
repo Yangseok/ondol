@@ -75,6 +75,17 @@
         {% endfor %}
       </tbody>
     </table>
+    {# SNS 유입 (D-256 §9-2, Phase 1.5) — 채널 API 없이 우리 visitor_log 만으로 집계한다 #}
+    <h2>{{ t(key="social.ref_30", lang=lang) }}</h2>
+    <table class="list-table">
+      <thead><tr><th>{{ t(key="social.ref_channel", lang=lang) }}</th><th class="num">{{ t(key="adm.visits", lang=lang) }}</th></tr></thead>
+      <tbody>
+        {% if social_ref_stats | length == 0 %}<tr><td colspan="2" class="empty">{{ t(key="social.ref_none", lang=lang) }}</td></tr>{% endif %}
+        {% for s in social_ref_stats %}
+        <tr><td>{{ s.0 }}</td><td class="num">{{ s.1 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 

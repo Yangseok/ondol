@@ -227,6 +227,9 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
     let mut by_ai: std::collections::HashMap<&'static str, Vec<i64>> = Default::default();
     let mut ai_bot_total: std::collections::HashMap<&'static str, i64> = Default::default();
     let mut ai_ref_total: std::collections::HashMap<&'static str, i64> = Default::default();
+    // SNS 유입 (D-256 §9-2, Phase 1.5) — 채널 API 없이 referrer만으로 "뭐가 먹혔나"에 답한다.
+    // 별도 차트는 없다 — AI 세그먼트와 성격이 달라 같은 차트에 섞으면 오독된다. 30일 합계만.
+    let mut social_ref_total: std::collections::HashMap<&'static str, i64> = Default::default();
     let len = days.len();
     for (date, ua, referer) in &day_rows {
         let Some(&i) = day_idx.get(date.as_str()) else { continue };
@@ -251,6 +254,9 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
             by_ai.entry(label).or_insert_with(|| vec![0; len])[i] += 1;
             *ai_ref_total.entry(svc).or_default() += 1;
         }
+        if let Some(ch) = crate::domain::geo::social_referrer(referer) {
+            *social_ref_total.entry(ch).or_default() += 1;
+        }
     }
     // 차트 라벨(ua.* 키/고유명)을 현재 UI 언어로 번역해 내려준다 — JS는 라벨을 그대로 그린다 (D-093 후속).
     let ui = crate::handlers::ui_lang(&state, &session).await;
@@ -272,6 +278,7 @@ pub async fn visitors_page(State(state): State<AppState>, session: Session, Requ
     ctx.insert("device_stats", &sorted_desc(device_cnt));
     ctx.insert("ai_bot_stats", &sorted_desc(ai_bot_total));
     ctx.insert("ai_ref_stats", &sorted_desc(ai_ref_total));
+    ctx.insert("social_ref_stats", &sorted_desc(social_ref_total));
     ctx.insert("chart_data", &chart_data);
     Ok(render(&state, "admin/visitors.html", &ctx)?.into_response())
 }
