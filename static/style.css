@@ -338,12 +338,8 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
    조용히 무효였다(테스트는 전부 통과했다). 코어에 정식 이름으로 둔다. */
 .form-cols { display: flex; gap: 16px; flex-wrap: wrap; }
 .form-cols > div { flex: 1; min-width: 200px; }
-/* 체크박스·라디오 (D-261) — 브라우저 기본 파란 체크 대신 사이트 강조색을 쓴다.
-   `accent-color` 는 테마가 바꾸는 --c-primary 를 그대로 따라가므로 다크에서도 맞는다. */
-input[type="checkbox"], input[type="radio"] { accent-color: var(--c-primary); cursor: pointer; }
-.form .checkbox { font-weight: 400; display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 8px; }
-.form .checkbox input { width: 16px; height: 16px; flex: none; display: inline; margin: 0; }
-.form .checkbox:hover { color: var(--c-primary); }
+.form .checkbox { font-weight: 400; display: flex; align-items: center; gap: 7px; }
+.form .checkbox input { width: auto; display: inline; margin: 0; }
 .file-label input[type="file"] { margin-top: 6px; display: block; }
 
 /* ── 인증/알림 박스 ─────────────────────── */
@@ -1046,3 +1042,36 @@ main.container > :first-child { margin-top: 0; }
 .social-varb { font-size: 13px; line-height: 1.6; white-space: pre-wrap; margin-bottom: 8px; }
 /* 근거에 없는 숫자 — 경고이지 차단이 아니다 */
 .social-varwarn { font-size: 12px; color: #7a4a00; background: #fffbeb; border-radius: var(--radius-xs); padding: 5px 8px; margin-bottom: 8px; }
+
+/* 체크박스·라디오 커스텀 디자인 (D-262) — SNS 마케팅 화면(.social-scope)에만 한정.
+   사이트 전역은 브라우저 기본 컨트롤을 그대로 쓴다 — 사용자 요청으로 이 화면들만
+   먼저 다듬는다. 나머지 화면(테이블 일괄선택 등)까지 넓히려면 여기 선택자를
+   전역으로 바꾸면 되지만, 그건 별도 결정이다(D-261 후속 결정 3 참고).
+   Tailwind/shadcn 은 쓰지 않는다 — 기존 손-CSS 관례(디자인 토큰 재사용)를 따른다. */
+.social-scope input[type="checkbox"], .social-scope input[type="radio"] {
+  appearance: none; -webkit-appearance: none;
+  width: 18px; height: 18px; flex: none; margin: 0; padding: 0;
+  border: 1.5px solid var(--c-border); background: var(--c-surface);
+  display: inline-grid; place-content: center; cursor: pointer; position: relative;
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.social-scope input[type="checkbox"] { border-radius: var(--radius-xs); }
+.social-scope input[type="radio"] { border-radius: 50%; }
+.social-scope input[type="checkbox"]:hover, .social-scope input[type="radio"]:hover { border-color: var(--c-primary); }
+.social-scope input[type="checkbox"]:checked, .social-scope input[type="radio"]:checked {
+  background: var(--c-primary); border-color: var(--c-primary);
+}
+/* 체크 표시 — 아이콘 폰트 없이 회전한 테두리로 그린다(기존 코어 관례, SVG/폰트 추가 없음). */
+.social-scope input[type="checkbox"]:checked::after {
+  content: ""; width: 5px; height: 9px; margin-bottom: 2px;
+  border: solid var(--c-on-primary); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.social-scope input[type="radio"]:checked::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c-on-primary);
+}
+.social-scope input[type="checkbox"]:focus-visible, .social-scope input[type="radio"]:focus-visible {
+  outline: none; box-shadow: var(--ring-input); border-color: var(--c-form-focus);
+}
+.social-scope .checkbox { font-weight: 400; display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 8px; }
+.social-scope .checkbox:hover span { color: var(--c-primary); }
+.social-scope .checkbox:last-child { margin-bottom: 0; }

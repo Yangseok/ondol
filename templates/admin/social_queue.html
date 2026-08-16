@@ -5,6 +5,7 @@
 {% extends "admin/base.html" %}
 {% block title %}{{ t(key="social.queue_title", lang=lang) }}{% endblock title %}
 {% block content %}
+<div class="social-scope">
 <h1>{{ t(key="social.queue_title", lang=lang) }}</h1>
 <p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
 
@@ -143,4 +144,5 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock content %}

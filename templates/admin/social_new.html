@@ -15,7 +15,7 @@
   <a href="/admin/social/accounts">{{ t(key="social.accounts_link", lang=lang) }} →</a></p>
 {% endif %}
 
-<div class="social-compose">
+<div class="social-compose social-scope">
   <form method="post" action="/admin/social/new" class="form"
         hx-post="/admin/social/preview" hx-trigger="input changed delay:400ms from:form"
         hx-target="#social-preview" hx-swap="innerHTML">

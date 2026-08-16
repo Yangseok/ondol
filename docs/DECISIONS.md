@@ -8793,3 +8793,34 @@ Tera 템플릿 142개(관리자 전 화면)뿐**이다. `themes/*/assets/style.c
 체크박스·라디오가 사이트 강조색으로), 전역 CSS 회귀로 `/admin/geo`·`/admin/settings`
 확인, EN/JA 전환해 신규 키 렌더 확인(키 노출·한국어 누출 없음).
 `tests/social_queue.rs` 8개 단독 통과.
+
+## D-262
+
+**2026-08-17 · 체크박스·라디오 커스텀 디자인 — SNS 마케팅 화면에만 한정, `.social-scope`**
+
+D-261이 넣은 `accent-color` 전역 규칙을 사용자가 "SNS 마케팅에서만 바꿔 달라"고
+정정했다. 전역 39개 템플릿(테이블 일괄선택 등)까지 브라우저 기본 컨트롤 색을 건드릴
+근거가 없었다 — 요청은 SNS 화면 넷의 스타일 결함(D-261)을 고치는 것이었지 사이트
+전역 디자인을 바꾸는 것이 아니었다.
+
+**되돌린 것**: `input[type="checkbox"], input[type="radio"] { accent-color… }`(전역)과
+`.form .checkbox`/`.form .checkbox input`에 얹은 추가 스타일(hover·크기·margin)을 D-261
+이전 값으로 원복.
+
+**대신 넣은 것**: `.social-scope` 스코프 클래스 하나. `appearance: none` + 직접 그린
+체크마크(회전한 테두리, 기존 코어 관례 — 아이콘 폰트·SVG 추가 없음)와 도트로 커스텀
+컨트롤을 그리고, 색은 기존 토큰(`--c-primary`·`--c-on-primary`·`--c-border`·
+`--radius-xs`·`--ring-input`)만 쓴다. `docs/TAILWIND-SHADCN.md`(제안 상태, 미착수)와
+무관하게 진행 — 사용자가 "tailwind shadcn은 사용하지 않을 생각"이라고 명시했다.
+
+**적용 범위**: `social_new.html`(`.social-compose`에 클래스 추가)·`social_rules.html`·
+`social_queue.html`(콘텐츠 블록을 `<div class="social-scope">`로 감쌈) 셋뿐이다.
+`social_review.html`·`social_campaigns.html`은 체크박스·라디오가 없어 대상이 아니다.
+
+### 검증
+
+브라우저로 세 화면 실제 클릭 확인(체크·해제 시 강조색 채움 + 체크마크/도트, 자바스크립트로
+computed style 이 `--c-primary`(rgb(23,23,28))와 일치함을 확인 — 확대 스크린샷이 안티앨리어싱
+으로 흐리게 보여 처음엔 색이 의심스러웠다). 전역 회귀 확인(`/admin/geo`·`/admin/pages`
+일괄선택 체크박스 — 브라우저 기본 그대로, 변화 없음). `cargo test --workspace` 단독 실행
+(동시 실행 후유증 없이) 실패 0, `scripts/preflight.sh`(clippy·test·cargo-deny) 통과.
