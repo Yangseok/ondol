@@ -153,4 +153,56 @@ mod safe_filter_tests {
             offenders.join("\n")
         );
     }
+
+    /// **스튜디오 전용 CSS 클래스가 다른 화면으로 새지 않는다** (D-261).
+    ///
+    /// `.studio-*` 는 `templates/studio/base.html` 의 인라인 `<style>` 에만 있다 —
+    /// 그 레이아웃을 안 쓰는 화면에서 부르면 **아무 일도 일어나지 않고 조용히 무시된다.**
+    /// 실제로 D-258(자동화 규칙)·D-259(캠페인)가 2단 배치에 `.studio-cols` 를 갖다 써서
+    /// 발행 금지 시각과 캠페인 기간이 한 줄로 안 서고 스타일도 안 먹었다. 테스트는 전부
+    /// 통과했고 렌더도 200 이었다 — 화면을 눈으로 봐야만 드러나는 종류라서 규칙으로 못박는다.
+    ///
+    /// 관리자·사이트 폼의 2단 행은 코어의 `.form-cols`(static/style.css)를 쓴다.
+    #[test]
+    fn studio_only_classes_never_leak_into_other_templates() {
+        fn scan(dir: &str, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    // 스튜디오 자신은 그 CSS 를 싣고 있으니 대상이 아니다.
+                    if p.file_name().and_then(|n| n.to_str()) == Some("studio") {
+                        continue;
+                    }
+                    scan(&p.to_string_lossy(), out);
+                    continue;
+                }
+                if p.extension().and_then(|x| x.to_str()) != Some("html") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&p) else { continue };
+                for (i, line) in text.lines().enumerate() {
+                    if line.contains("studio-") {
+                        out.push(format!(
+                            "  {}:{} — 스튜디오 전용 클래스 (2단 행은 `.form-cols` 를 쓰세요)",
+                            p.to_string_lossy(),
+                            i + 1
+                        ));
+                    }
+                }
+            }
+        }
+
+        let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+        let mut offenders = Vec::new();
+        for dir in ["templates", "skins"] {
+            scan(&format!("{root}/{dir}"), &mut offenders);
+        }
+        assert!(
+            offenders.is_empty(),
+            "스튜디오 전용 클래스가 다른 화면으로 샌 곳 {}건 — 조용히 무시된다 (D-261):\n{}",
+            offenders.len(),
+            offenders.join("\n")
+        );
+    }
 }

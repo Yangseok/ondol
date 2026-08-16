@@ -315,9 +315,12 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 
 /* ── 폼 ─────────────────────────────────── */
 .form label { display: block; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
-.form input[type="text"], .form input[type="password"], .form input[type="email"], .form input[type="number"],
-/* url·datetime-local 은 코어 폼 선택자에서 빠져 있어 스타일이 안 먹었다 (D-253에서 발견) */
-.form input[type="url"], .form input[type="datetime-local"],
+/* **타입을 열거하지 않는다** (D-261). 예전엔 text·password·email·number… 를 나열했는데,
+   그 방식은 새 입력 타입을 쓸 때마다 조용히 스타일이 빠진다 — D-253이 url·datetime-local 로,
+   D-259/D-260 이 date·time 으로 같은 결함을 두 번 더 겪었다(캠페인 시작일, 발행 금지 시각).
+   그래서 "글상자가 아닌 것"만 빼는 방식으로 뒤집어 이 계열을 끝낸다. 체크박스·라디오는
+   아래에서 따로, file 은 .file-label 이, submit/버튼은 .btn 이 맡는다. */
+.form input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="hidden"]),
 .form textarea, .form select, .admin-search input, .role-head input, .role-head select {
   display: block; width: 100%; margin-top: 5px; padding: 10px 12px; font-size: 14px;
   border: 1px solid var(--c-border); border-radius: var(--radius-sm); font-family: inherit;
@@ -329,8 +332,18 @@ h3 { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em;
 .form input:disabled { background: var(--c-surface-2); color: var(--c-muted); }
 .form textarea { resize: vertical; }
 .form-actions { display: flex; gap: 8px; }
-.form .checkbox { font-weight: 400; display: flex; align-items: center; gap: 7px; }
-.form .checkbox input { width: auto; display: inline; margin: 0; }
+/* 폼 안의 2단 행 (D-261) — 짧은 값 둘(기간 시작/끝, 발행 금지 시작/끝)을 나란히 둔다.
+   studio/base.html 의 `.studio-cols` 와 같은 모양이지만 **그건 스튜디오 인라인 CSS 라
+   관리자 화면에는 실리지 않는다** — D-258·D-259 가 그걸 모르고 갖다 써서 2단 배치가
+   조용히 무효였다(테스트는 전부 통과했다). 코어에 정식 이름으로 둔다. */
+.form-cols { display: flex; gap: 16px; flex-wrap: wrap; }
+.form-cols > div { flex: 1; min-width: 200px; }
+/* 체크박스·라디오 (D-261) — 브라우저 기본 파란 체크 대신 사이트 강조색을 쓴다.
+   `accent-color` 는 테마가 바꾸는 --c-primary 를 그대로 따라가므로 다크에서도 맞는다. */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--c-primary); cursor: pointer; }
+.form .checkbox { font-weight: 400; display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 8px; }
+.form .checkbox input { width: 16px; height: 16px; flex: none; display: inline; margin: 0; }
+.form .checkbox:hover { color: var(--c-primary); }
 .file-label input[type="file"] { margin-top: 6px; display: block; }
 
 /* ── 인증/알림 박스 ─────────────────────── */

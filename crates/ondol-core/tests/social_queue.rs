@@ -128,6 +128,42 @@ async fn a_due_slot_pulls_the_oldest_untouched_evergreen_post_into_a_draft() {
 
 #[tokio::test]
 #[serial_test::serial(social_worker)]
+async fn a_slot_fills_once_per_window_and_then_rotates_the_queue() {
+    // 워커 틱은 20초마다 돈다 — `last_filled_at` 가드가 없거나 저장이 안 되면 도래한 슬롯이
+    // **매 틱마다** 초안을 찍어 재활용 큐를 순식간에 말리고 검토 대기를 쓰레기로 채운다.
+    // D-258 의 일정 규칙은 이 "같은 창에서 두 번 안 돈다"를 명시적으로 검증하는데
+    // 슬롯 경로에는 그 검증이 없었다(D-261 검수에서 발견) — 같은 순수 함수를 쓰더라도
+    // 저장 책임은 호출부에 있으므로 경로마다 따로 고정해야 한다.
+    let Some(app) = TestApp::spawn().await else { return };
+    clean_slate(&app).await;
+    let admin = app.register_admin().await;
+    let account = seed_account(&app, &admin.client, "telegram", &format!("tg-{}", common::uniq()), "123456:AA-test").await;
+
+    ondol_core::sqlx::query("INSERT INTO social_posts (body, link_url, status, is_evergreen) VALUES ('첫째 에버그린','https://e.com/1','done',TRUE)").execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO social_posts (body, link_url, status, is_evergreen) VALUES ('둘째 에버그린','https://e.com/2','done',TRUE)").execute(&app.pool).await.unwrap();
+
+    let spec = todays_midnight_spec(&app);
+    let (slot_id,): (i64,) = ondol_core::sqlx::query_as("INSERT INTO social_slots (trigger_spec, account_ids) VALUES ($1, $2) RETURNING id").bind(&spec).bind(account.to_string()).fetch_one(&app.pool).await.unwrap();
+
+    // 연속 세 틱 — 도래한 창은 하나뿐이므로 초안도 하나뿐이어야 한다.
+    for _ in 0..3 {
+        ondol_core::socialpub::worker::process_queue(&app.state).await.unwrap();
+    }
+    let made: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM social_posts WHERE slot_id = $1").bind(slot_id).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(made, 1, "같은 창에서 여러 번 채우면 큐가 말라버린다");
+
+    // 다음 창이 온 것처럼 가드만 풀어 준다 — 이번엔 **다른** 글이 나와야 한다(큐 회전).
+    // 같은 글이 또 나오면 §10-4 가 경고한 "같은 링크 반복 = 스팸 신호" 그대로다.
+    ondol_core::sqlx::query("UPDATE social_slots SET last_filled_at = NULL WHERE id = $1").bind(slot_id).execute(&app.pool).await.unwrap();
+    ondol_core::socialpub::worker::process_queue(&app.state).await.unwrap();
+
+    let bodies: Vec<(String,)> = ondol_core::sqlx::query_as("SELECT body FROM social_posts WHERE slot_id = $1 ORDER BY id").bind(slot_id).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(bodies.len(), 2, "가드를 푼 뒤에는 한 번 더 채워야 한다");
+    assert_ne!(bodies[0].0, bodies[1].0, "두 번째는 큐의 다음 글이어야 한다 — 같은 글 반복은 스팸 신호(§10-4)");
+}
+
+#[tokio::test]
+#[serial_test::serial(social_worker)]
 async fn a_due_slot_with_an_empty_queue_creates_nothing_and_stays_ready_to_retry() {
     let Some(app) = TestApp::spawn().await else { return };
     clean_slate(&app).await;
