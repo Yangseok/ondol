@@ -61,6 +61,11 @@ pub mod demo;
 pub mod domain;
 pub mod entities;
 pub mod error;
+/// 도메인 이벤트 버스 (D-258) — `emit_event()`. `handlers/api/webhooks.rs`에서 승격했다 —
+/// 웹훅은 소비자 중 하나일 뿐인데 그 파일 안에 사는 건 이미 어색했고, SNS 자동화 규칙이
+/// 두 번째 소비자가 되는 시점이 D-030의 "두 번째 소비자가 경계를 증명한 뒤 추출" 원칙에
+/// 정확히 들어맞았다(`docs/SOCIAL-PUBLISHING.md` §10-1).
+pub(crate) mod events;
 pub mod handlers;
 pub mod i18n;
 pub(crate) mod infrastructure;

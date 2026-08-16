@@ -7,6 +7,7 @@
 //! 채널을 늘리는 일이 "구현체 하나 추가"로 끝나야 파생 사이트가 코어를 건드리지 않는다(D-026).
 
 pub mod discord;
+pub mod rules;
 pub mod telegram;
 pub mod worker;
 

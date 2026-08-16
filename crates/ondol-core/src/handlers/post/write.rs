@@ -315,8 +315,8 @@ pub async fn write(
         return Ok(Redirect::to("/drafts"));
     }
     mark_write(&session).await?;
-    // 웹훅 발행 (D-066 P3) — 헤드리스 프론트(Next 등)의 온디맨드 재검증 트리거. best-effort.
-    crate::handlers::api::emit_event(
+    // 이벤트 발행 (D-066 P3, D-258) — 웹훅(헤드리스 프론트 재검증) + SNS 자동화 규칙 평가. best-effort.
+    crate::events::emit_event(
         &state,
         "post.created",
         serde_json::json!({ "id": outcome.post_id, "board": board.slug, "title": input.title }),

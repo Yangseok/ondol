@@ -791,9 +791,10 @@ D-169)라 **인스턴스를 늘려도 그대로 돈다**. 상태를 DB로 민 �
 - [x] **Phase 1.5** — 유입 측정: `social_referrer()`(텔레그램·디스코드) + overview 30일 집계에
       SNS 유입 표 추가. 채널별 UTM 귀속(캠페인 리포트)은 `visitor_log`가 요청 쿼리스트링을
       안 담아서 Phase 3로 분리 — D-257
-- [ ] **Phase 2** — 자동화 규칙(L1 제안 → L2 유예 예약 → L3): `emit_event()` 버스에 훅 한 줄(`events.rs`로 승격) +
-      `social_templates`. 방어 장치(폭주 상한·원본 소멸 확인·범위 누출 차단·되먹임 방지·조용한 정지 감지·quiet hours)는
-      **L2 전에 전부**. 슬롯 큐는 여기 아님(Phase 3) — D-258 예정
+- [x] **Phase 2** — 자동화 규칙(L1 제안 → L2 유예 예약 → L3): `emit_event()` 버스를 `events.rs`로
+      승격 + `social_rules`/`social_templates`. 방어 장치 4종 구현(폭주 상한·원본 소멸 확인·범위
+      누출 차단·조용한 정지 감지+알림, quiet hours). 되먹임 방지는 워커가 emit_event를 안 부르는
+      구조로 충족. 규칙 편집 화면·세부 필터·condition 트리거는 스코프 밖(D-258) — D-258
 - [x] **AI 초안 연결** — `ai_assignments` 에 용도 `social` 추가(새 설정 화면 없음) + 작성 화면 3안 생성.
       자동 삽입 없이 사람이 고르게 하고, 근거에 없는 숫자를 경고. 쿼터 경로 사용 — D-253 §12
 - [ ] **Phase 2.5** — 캠페인, 승인 흐름(검토 화면 인라인 편집 + 리비전, `SocialApprove` 권한 신설),

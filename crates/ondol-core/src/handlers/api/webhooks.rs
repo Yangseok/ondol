@@ -2,7 +2,6 @@ use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use tower_sessions::Session;
 
@@ -121,43 +120,6 @@ pub async fn webhook_url_is_safe(url: &str) -> bool {
         }
     };
     !addrs.is_empty() && addrs.iter().all(is_global_ip)
-}
-
-/// 이벤트 발생 → 구독 중인 활성 웹훅마다 전송 대기(delivery) 적재.
-/// **의도된 best-effort**: 적재 실패가 본 요청(글 작성 등)을 막으면 안 되므로 오류는
-/// 전파하지 않는다 — 단 은닉하지 않고 로그로 드러낸다 (D-100 후속).
-pub async fn emit_event(state: &AppState, event_type: &str, payload: serde_json::Value) {
-    let hooks: Vec<(i64, String)> = match sqlx::query_as("SELECT id, events FROM api_webhooks WHERE is_active")
-        .fetch_all(&state.pool)
-        .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!("[webhooks] 구독 조회 실패 — {event_type} 이벤트 유실: {e}");
-            return;
-        }
-    };
-    if hooks.is_empty() {
-        return;
-    }
-    let body = json!({ "event": event_type, "data": payload }).to_string();
-    for (id, events) in hooks {
-        if events.split_whitespace().any(|e| e == event_type) {
-            let event_id = uuid::Uuid::new_v4().simple().to_string();
-            if let Err(e) = sqlx::query(
-                "INSERT INTO api_webhook_deliveries(webhook_id, event_type, event_id, payload) VALUES($1,$2,$3,$4)",
-            )
-            .bind(id)
-            .bind(event_type)
-            .bind(&event_id)
-            .bind(&body)
-            .execute(&state.pool)
-            .await
-            {
-                tracing::error!("[webhooks] 전송 적재 실패 (webhook {id}, {event_type}): {e}");
-            }
-        }
-    }
 }
 
 /// 대기 중인 웹훅 전송을 처리(백그라운드 워커가 주기 호출). HMAC 서명 + 지수 백오프 재시도.

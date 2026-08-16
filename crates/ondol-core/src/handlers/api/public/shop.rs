@@ -167,7 +167,7 @@ pub async fn create_order(
         .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-        emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
+        crate::events::emit_event(&state, "order.created", json!({ "order_id": order_id, "order_no": order_no, "total": total })).await;
         Ok((
             StatusCode::CREATED,
             json!({ "data": { "order_id": order_id, "order_no": order_no, "total": total } }).to_string(),

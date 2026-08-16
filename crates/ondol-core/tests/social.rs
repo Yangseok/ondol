@@ -5,6 +5,13 @@
 //!   1. **권한 경계** — 작성자가 채널 자격증명 화면에 닿을 수 있는가(§4-3)
 //!   2. **자격증명이 평문으로 남는가** — 암호화 약속이 실제로 지켜지는가
 //!   3. **작성 시점에 채널별 문구가 확정되는가**(§7-2)
+//!
+//! `socialpub::worker::process_queue`를 직접 부르는 테스트는 전부
+//! `#[serial_test::serial(social_worker)]`로 직렬화한다 — 공유 테스트 DB에서(D-044) 두
+//! 테스트가 동시에 워커를 부르면, 한쪽이 만든 `pending` 전달을 다른 쪽의 claim(SKIP LOCKED,
+//! D-180)이 가로챌 수 있다. 실제로 겪었다: 자기가 만든 전달을 자기 `process_queue()` 호출이
+//! 끝난 뒤 조회했는데 상태가 `sending`이었다 — 다른 병렬 테스트의 워커가 먼저 집어간
+//! 것이었다(D-258).
 
 mod common;
 
@@ -350,6 +357,7 @@ async fn seed_publishing_post(app: &TestApp, account_id: i64) -> i64 {
 }
 
 #[tokio::test]
+#[serial_test::serial(social_worker)]
 async fn a_disabled_channel_fails_the_delivery_instead_of_hanging_forever() {
     // 워커는 비활성 계정의 전달을 집지 않는다. 그것만으로 두면 전달은 영원히 pending 이고
     // 글은 영원히 'publishing' 에 갇혀, 화면에 "발행 중"으로 멈춘 채 아무도 이유를 모른다.
@@ -386,6 +394,7 @@ async fn a_disabled_channel_fails_the_delivery_instead_of_hanging_forever() {
 }
 
 #[tokio::test]
+#[serial_test::serial(social_worker)]
 async fn a_post_with_no_deliveries_is_not_marked_published() {
     // 계정을 지우면 CASCADE 로 전달이 사라진다. 그때 아무 데도 안 보낸 글이
     // '발행 완료'가 되면 기록이 거짓말을 한다.
@@ -559,4 +568,97 @@ async fn both_views_agree_on_the_first_weekday() {
     };
     assert_eq!(first_head(&week), first_head(&month), "두 뷰의 첫 요일이 달라졌다");
     assert!(!first_head(&week).is_empty(), "요일 머리를 못 읽었다");
+}
+
+// ── 발행 직전 원본 재확인 (D-258 §10-5 #2) ──
+//
+// 규칙(자동화)이 만든 글은 예약해 둔 사이 원본 게시글이 삭제되거나 비밀글·임시저장으로
+// 바뀔 수 있다. 그러면 죽은 링크가 SNS로 나간다 — 워커가 실제로 채널을 부르기 직전에
+// 다시 확인해서 막는다. 존재하지 않는 계정을 쓰지 않고 **실제 계정**을 물려 둔다 —
+// 그래야 "계정 없음"이 아니라 "원본 없음"으로 실패했다는 걸 last_error 로 구분할 수 있다.
+async fn seed_rule_sourced_post(app: &TestApp, account_id: i64, source_id: i64) -> i64 {
+    let (post_id,): (i64,) = ondol_core::sqlx::query_as(
+        "INSERT INTO social_posts (body, status, scheduled_at, source_kind, source_id)
+         VALUES ($1, 'publishing', now(), 'post', $2) RETURNING id",
+    )
+    .bind(format!("워커 원본확인 테스트 {}", common::uniq()))
+    .bind(source_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    ondol_core::sqlx::query(
+        "INSERT INTO social_deliveries (post_id, account_id, rendered_body, next_attempt_at)
+         VALUES ($1,$2,'본문', now())",
+    )
+    .bind(post_id)
+    .bind(account_id)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    post_id
+}
+
+#[tokio::test]
+#[serial_test::serial(social_worker)]
+async fn a_deleted_source_post_is_not_published() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let label = format!("tg-{}", common::uniq());
+    let account_id = seed_account(&app, &admin.client, &label).await;
+    let board = app.create_board().await;
+    let source_post_id = app.write_post(&admin, &board, "곧 지울 원본", "본문").await;
+    ondol_core::sqlx::query("DELETE FROM posts WHERE id = $1").bind(source_post_id).execute(&app.pool).await.unwrap();
+
+    let post_id = seed_rule_sourced_post(&app, account_id, source_post_id).await;
+    ondol_core::socialpub::worker::process_queue(&app.state).await.unwrap();
+
+    let (status, err): (String, String) =
+        ondol_core::sqlx::query_as("SELECT status, last_error FROM social_deliveries WHERE post_id = $1")
+            .bind(post_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed", "원본이 사라졌으면 발행하지 않고 실패로 확정돼야 한다");
+    assert!(err.contains("no longer public"), "계정 문제가 아니라 원본 소멸 사유여야 한다: {err}");
+}
+
+#[tokio::test]
+#[serial_test::serial(social_worker)]
+async fn a_source_post_turned_secret_is_not_published() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let label = format!("tg-{}", common::uniq());
+    let account_id = seed_account(&app, &admin.client, &label).await;
+    let board = app.create_board().await;
+    let source_post_id = app.write_post(&admin, &board, "곧 비밀글로", "본문").await;
+    ondol_core::sqlx::query("UPDATE posts SET is_secret = true WHERE id = $1").bind(source_post_id).execute(&app.pool).await.unwrap();
+
+    let post_id = seed_rule_sourced_post(&app, account_id, source_post_id).await;
+    ondol_core::socialpub::worker::process_queue(&app.state).await.unwrap();
+
+    let (status,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM social_deliveries WHERE post_id = $1").bind(post_id).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(status, "failed", "비밀글로 바뀐 원본은 발행되면 안 된다");
+}
+
+#[tokio::test]
+#[serial_test::serial(social_worker)]
+async fn a_manually_composed_post_has_no_source_to_recheck() {
+    // source_kind='manual'(직접 작성)은 원본 재확인 대상이 아니다 — 확인할 원본이 없다.
+    // 이 방어가 수동 작성 글까지 잘못 걸면 아무 이유 없이 발행이 멈춘다.
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let label = format!("tg-{}", common::uniq());
+    let account_id = seed_account(&app, &admin.client, &label).await;
+    let post_id = seed_publishing_post(&app, account_id).await;
+
+    ondol_core::socialpub::worker::process_queue(&app.state).await.unwrap();
+
+    let (status, err): (String, String) =
+        ondol_core::sqlx::query_as("SELECT status, last_error FROM social_deliveries WHERE post_id = $1")
+            .bind(post_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(!err.contains("no longer public"), "수동 작성 글은 원본 재확인 대상이 아니다: {err}");
+    let _ = status; // 실제 텔레그램 API 호출은 실패하겠지만(가짜 토큰), 그건 이 테스트의 관심사가 아니다.
 }

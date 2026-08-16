@@ -18,8 +18,40 @@ pub async fn process_queue(state: &AppState) -> anyhow::Result<()> {
     // 안 하면 그 전달은 영영 안 나간다(mail 큐와 같은 이유).
     reclaim_stale(state).await;
     fail_undeliverable(state).await;
+    fail_posts_whose_source_vanished(state).await;
+    // 일정 트리거 규칙 평가 (D-258, Phase 2) — 이벤트 트리거는 events::emit_event 가 부른다.
+    super::rules::evaluate_scheduled_rules(state).await;
     promote_due_posts(state).await?;
     deliver_batch(state).await
+}
+
+/// 발행 직전 원본 재확인 (D-258 §10-5 #2) — 규칙이 만든 글은 예약해 둔 사이 원본 게시글이
+/// 삭제되거나 비밀글·임시저장으로 바뀔 수 있다. 그러면 죽은 링크가 SNS로 나간다.
+///
+/// `deliver_batch`에서 claim 한 뒤에 검사하지 않고 **여기서 미리 걸러낸다** —
+/// `fail_undeliverable`과 같은 이유다. claim 배치는 `BATCH_SIZE`(20건)로 잘리는데,
+/// 그 안에서 검사하면 밀린 pending 전달이 많을 때 이 검사까지 도달하지 못하는 건들이
+/// 조용히 통과할 수 있다(실제로 겪었다 — 다른 테스트가 남긴 pending 이 많을 때만
+/// 간헐적으로 재현됐다). 수동 작성 글(`source_kind='manual'`)은 원본이라는 개념이
+/// 없으므로 대상이 아니다.
+async fn fail_posts_whose_source_vanished(state: &AppState) {
+    if let Err(e) = sqlx::query(
+        "UPDATE social_deliveries d
+            SET status = 'failed', failure_kind = 'invalid', claimed_at = NULL,
+                last_error = 'source post no longer public'
+           FROM social_posts p
+          WHERE p.id = d.post_id AND d.status = 'pending'
+            AND p.source_kind = 'post' AND p.source_id IS NOT NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM posts po
+                 WHERE po.id = p.source_id AND NOT po.is_secret AND NOT po.is_draft
+            )",
+    )
+    .execute(&state.pool)
+    .await
+    {
+        tracing::warn!(target: "ondol_core::worker", "[social] 원본 소멸 확인 실패: {e}");
+    }
 }
 
 /// 보낼 수 없게 된 전달을 실패로 확정한다.
@@ -91,7 +123,8 @@ async fn reclaim_stale(state: &AppState) {
     }
 }
 
-/// 지금 보낼 전달을 집어(claim) 채널로 보낸다.
+/// 지금 보낼 전달을 집어(claim) 채널로 보낸다. 원본 재확인은 여기가 아니라
+/// `fail_posts_whose_source_vanished`가 claim 전에 미리 걸러낸다.
 async fn deliver_batch(state: &AppState) -> anyhow::Result<()> {
     // 집으면서 상태를 바꾼다(D-180) — SKIP LOCKED 라 다른 인스턴스가 보고 있는 행은 건너뛴다.
     let batch: Vec<(i64, i64, String, i32)> = sqlx::query_as(
@@ -226,7 +259,7 @@ async fn mark_reauth(state: &AppState, account_id: i64, detail: &str) {
 /// **하나라도 실패면 글 전체를 `failed` 로 둔다** — 부분 성공을 `done` 으로 덮으면
 /// 실패가 화면에서 사라지고, 사라진 실패는 아무도 고치지 않는다(§4-1: 실패는 눈에 띄어야 한다).
 async fn settle_posts(state: &AppState) -> anyhow::Result<()> {
-    sqlx::query(
+    let settled: Vec<(String, Option<i64>)> = sqlx::query_as(
         "UPDATE social_posts p
             SET status = CASE
                 WHEN EXISTS (SELECT 1 FROM social_deliveries d
@@ -239,9 +272,17 @@ async fn settle_posts(state: &AppState) -> anyhow::Result<()> {
             )
             -- 전달이 **하나도 없는** 글은 확정하지 않는다. 계정을 지우면 CASCADE 로 전달이
             -- 사라지는데, 그때 이 조건이 없으면 아무 데도 안 보낸 글이 '발행 완료'가 된다.
-            AND EXISTS (SELECT 1 FROM social_deliveries d WHERE d.post_id = p.id)",
+            AND EXISTS (SELECT 1 FROM social_deliveries d WHERE d.post_id = p.id)
+        RETURNING p.status, p.rule_id",
     )
-    .execute(&state.pool)
+    .fetch_all(&state.pool)
     .await?;
+    // 규칙이 만든 글의 확정 결과를 규칙의 연속 실패 카운터로 되돌린다 (D-258 §10-5 #5).
+    // 포스트 생성 성공과는 다른 층이다 — 채널 전송이 실제로 실패했는지가 여기서 나온다.
+    for (status, rule_id) in settled {
+        if let Some(rule_id) = rule_id {
+            super::rules::record_rule_delivery_outcome(state, rule_id, status == "done").await;
+        }
+    }
     Ok(())
 }

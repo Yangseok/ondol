@@ -1,0 +1,130 @@
+{# SNS 자동화 규칙 (D-258, Phase 2) — docs/SOCIAL-PUBLISHING.md §10.
+   L1(제안)은 초안만 만들고 멈춘다 / L2(유예)는 hold_minutes 뒤 자동 발행(그 사이 취소 가능,
+   기존 취소 버튼 재사용) / L3(즉시)는 사람 없이 나간다 — 그래서 화이트리스트로만 연다.
+   템플릿은 별도 화면이 없다 — 규칙 하나당 문구 하나를 이 폼에서 함께 관리한다. #}
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="social.rules_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="social.rules_title", lang=lang) }}</h1>
+<p><a href="/admin/social" class="btn btn-sm">← {{ t(key="social.title", lang=lang) }}</a></p>
+<p class="desc">{{ t(key="social.rules_hint", lang=lang) }}</p>
+
+{% if error %}<p class="error">{{ t(key="social.rules_err." ~ error, lang=lang) }}</p>{% endif %}
+{% if ok %}<p class="desc">{{ t(key="social.saved_ok", lang=lang) }}</p>{% endif %}
+
+<table class="list-table">
+  <thead><tr>
+    <th>{{ t(key="social.rules_name", lang=lang) }}</th>
+    <th>{{ t(key="social.rules_trigger", lang=lang) }}</th>
+    <th>{{ t(key="social.rules_level", lang=lang) }}</th>
+    <th>{{ t(key="shop.status", lang=lang) }}</th>
+    <th></th>
+  </tr></thead>
+  <tbody>
+  {% if rules | length == 0 %}
+  <tr><td colspan="5" class="empty">{{ t(key="social.rules_none", lang=lang) }}</td></tr>
+  {% endif %}
+  {% for r in rules %}
+    <tr>
+      <td><b>{{ r.name }}</b>
+        <div class="desc" style="font-size:12.5px">{{ r.template_body | truncate(length=60) }}</div>
+      </td>
+      <td class="mono" style="font-size:12.5px">
+        {% if r.trigger_kind == "event" %}{{ t(key="social.rules_trigger_event", lang=lang) }}: {{ r.trigger_spec }}
+        {% else %}{{ t(key="social.rules_trigger_schedule", lang=lang) }}: {{ r.trigger_spec }}{% endif %}
+      </td>
+      <td>{{ t(key="social.rules_level." ~ r.auto_level, lang=lang) }}</td>
+      <td>
+        {% if not r.is_active and r.fail_streak > 0 %}
+          <span class="badge is-fail">{{ t(key="social.rules_auto_disabled", lang=lang) | replace(from="{n}", to=r.fail_streak ~ "") }}</span>
+        {% elif r.is_active %}<span class="badge">{{ t(key="adm.active", lang=lang) }}</span>
+        {% else %}{{ t(key="adm.inactive", lang=lang) }}{% endif %}
+        {% if r.last_run_at %}<div><small class="desc">{{ t(key="social.rules_last_run", lang=lang) }} {{ r.last_run_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</small></div>{% endif %}
+      </td>
+      <td class="actions">
+        <form method="post" action="/admin/social/rules/{{ r.id }}/toggle" class="inline">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-sm">{% if r.is_active %}{{ t(key="adm.inactive", lang=lang) }}{% else %}{{ t(key="social.rules_reactivate", lang=lang) }}{% endif %}</button>
+        </form>
+        <form method="post" action="/admin/social/rules/{{ r.id }}/delete" class="inline"
+              onsubmit="return confirm('{{ t(key="adm.confirm_delete_short", lang=lang) }}');">
+          {% include "partials/csrf.html" %}
+          <button type="submit" class="btn btn-danger btn-sm">{{ t(key="common.delete", lang=lang) }}</button>
+        </form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>{{ t(key="social.rules_new", lang=lang) }}</h2>
+<form method="post" action="/admin/social/rules" class="form">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="social.rules_name", lang=lang) }}
+    <input type="text" name="name" required>
+  </label>
+
+  <label>{{ t(key="social.rules_trigger", lang=lang) }}
+    <select name="trigger_kind" id="rule-trigger-kind">
+      <option value="event">{{ t(key="social.rules_trigger_event", lang=lang) }}</option>
+      <option value="schedule">{{ t(key="social.rules_trigger_schedule", lang=lang) }}</option>
+    </select>
+  </label>
+  <label>{{ t(key="social.rules_trigger_spec", lang=lang) }}
+    <input type="text" name="trigger_spec" required placeholder="post.created / TUE,THU@20:00">
+  </label>
+  <p class="desc">{{ t(key="social.rules_trigger_spec_hint", lang=lang) }}</p>
+
+  <label>{{ t(key="social.rules_template", lang=lang) }}
+    <textarea name="template_body" rows="4" required placeholder="{{ t(key='social.rules_template_ph', lang=lang) }}"></textarea>
+  </label>
+  <p class="desc">{{ t(key="social.rules_template_hint", lang=lang) }}</p>
+
+  <label class="f">{{ t(key="social.channels", lang=lang) }}</label>
+  <div class="form-checks">
+    {% if accounts | length == 0 %}<p class="desc">{{ t(key="social.no_accounts", lang=lang) }}</p>{% endif %}
+    {% for a in accounts %}
+    <label class="checkbox">
+      <input type="checkbox" name="account_ids" value="{{ a.id }}">
+      <span>{{ a.label }}</span>
+    </label>
+    {% endfor %}
+  </div>
+
+  <label>{{ t(key="social.rules_level", lang=lang) }}
+    <select name="auto_level">
+      <option value="suggest">{{ t(key="social.rules_level.suggest", lang=lang) }}</option>
+      <option value="hold" selected>{{ t(key="social.rules_level.hold", lang=lang) }}</option>
+      <option value="publish">{{ t(key="social.rules_level.publish", lang=lang) }}</option>
+    </select>
+  </label>
+  <p class="desc">{{ t(key="social.rules_level_hint", lang=lang) }}</p>
+
+  <label>{{ t(key="social.rules_hold_minutes", lang=lang) }}
+    <input type="number" name="hold_minutes" value="30" min="0">
+  </label>
+
+  <label>{{ t(key="social.rules_max_per_hour", lang=lang) }}
+    <input type="number" name="max_per_hour" value="3" min="0">
+  </label>
+  <p class="desc">{{ t(key="social.rules_max_per_hour_hint", lang=lang) }}</p>
+
+  <div class="studio-cols">
+    <div>
+      <label>{{ t(key="social.rules_quiet_from", lang=lang) }}
+        <input type="time" name="quiet_from">
+      </label>
+    </div>
+    <div>
+      <label>{{ t(key="social.rules_quiet_to", lang=lang) }}
+        <input type="time" name="quiet_to">
+      </label>
+    </div>
+  </div>
+  <p class="desc">{{ t(key="social.rules_quiet_hint", lang=lang) }}</p>
+
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{ t(key="social.rules_new", lang=lang) }}</button>
+  </div>
+</form>
+{% endblock content %}

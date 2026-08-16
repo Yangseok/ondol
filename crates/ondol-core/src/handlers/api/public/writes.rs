@@ -66,7 +66,7 @@ pub async fn create_post(
         .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-        emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
+        crate::events::emit_event(&state, "post.created", json!({ "id": pid, "board": slug, "title": title })).await;
         Ok((StatusCode::CREATED, json!({ "data": { "id": pid } }).to_string()))
     })
     .await
@@ -138,7 +138,7 @@ pub async fn create_comment(
         .fetch_one(&state.pool)
         .await
         .map_err(db_500)?;
-        emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
+        crate::events::emit_event(&state, "comment.created", json!({ "id": cid, "post_id": post_id })).await;
         Ok((StatusCode::CREATED, json!({ "data": { "id": cid } }).to_string()))
     })
     .await

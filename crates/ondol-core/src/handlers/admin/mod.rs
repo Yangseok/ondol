@@ -217,6 +217,10 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/social/accounts/{id}/delete", post(social::account_delete))
         .route("/admin/social/accounts/{id}/toggle", post(social::account_toggle))
         .route("/admin/social/accounts/{id}/test", post(social::account_test))
+        // 자동화 규칙 (D-258, Phase 2) — {id} 와일드카드보다 위에 둔다.
+        .route("/admin/social/rules", get(social::rules_page).post(social::rule_create))
+        .route("/admin/social/rules/{id}/toggle", post(social::rule_toggle))
+        .route("/admin/social/rules/{id}/delete", post(social::rule_delete))
         .route("/admin/social/{id}", get(social::detail))
         .route("/admin/social/{id}/retry", post(social::retry))
         .route("/admin/social/{id}/cancel", post(social::cancel))
