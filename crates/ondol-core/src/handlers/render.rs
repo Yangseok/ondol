@@ -89,6 +89,11 @@ mod safe_filter_tests {
     ///
     /// 허용되는 것: `t(key=...)` 카탈로그 문구(개발자가 쓴 값), `| escape` 를 먼저 건 값,
     /// `_esc` 로 끝나는 이름(위 관용구), 설정에서 온 `site_url`.
+    ///
+    /// **숫자에는 `| as_str | escape` 를 쓴다.** Tera 의 `escape` 는 String 만 받아서 숫자에
+    /// 바로 걸면 렌더가 실패한다 — 이 게이트를 만족시키려고 `queue_pending | escape` 를 넣었다가
+    /// `/admin/mail` 이 500 이 됐다(D-255). 이 스캔은 소스가 **escape 를 거쳤는지**만 보고
+    /// 렌더되는지는 보지 못한다. 그건 E2E 도달성 스펙의 몫이다.
     #[test]
     fn safe_output_never_concatenates_unescaped_variables() {
         fn scan(dir: &str, out: &mut Vec<String>) {
@@ -124,7 +129,8 @@ mod safe_filter_tests {
                             || (tok == "t" && piece.trim_start().starts_with("t("));
                         if !allowed {
                             out.push(format!(
-                                "  {}:{} — `{}` (escape 를 먼저 걸거나 `_esc` 관용구를 쓰세요)",
+                                "  {}:{} — `{}` (escape 를 먼저 걸거나 `_esc` 관용구를 쓰세요. \
+                                 숫자면 `| as_str | escape` — 숫자에 escape 를 바로 걸면 렌더가 실패한다)",
                                 p.to_string_lossy(),
                                 i + 1,
                                 tok

@@ -237,4 +237,8 @@ export async function ensureSocialChannel(page: Page, label = 'e2e-telegram') {
     page.waitForLoadState('networkidle'),
     form.locator('button[type="submit"]').click(),
   ]);
+  // 등록은 여러 이유로 조용히 거부된다(`?error=secret|target|input`). 여기서 확인하지 않으면
+  // 실패가 30초 뒤 **다른 테스트의 `nochannel` 타임아웃**으로 나타나 원인이 안 보인다 (D-255).
+  await expect(page.getByText(label, { exact: false }).first(), 'SNS 채널 등록 실패')
+    .toBeVisible();
 }

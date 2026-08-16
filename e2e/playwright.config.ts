@@ -53,6 +53,10 @@ export default defineConfig({
       // 익명 세션으로 관리자 스펙이 무더기로 깨진다(원인이 안 보이는 종류의 실패다).
       ADMIN_INITIAL_PASSWORD:
         process.env.ADMIN_INITIAL_PASSWORD ?? process.env.ADMIN_PW ?? 'admin123',
+      // 자격증명 암호화(D-071)는 APP_SECRET 이 없으면 **저장 자체를 거부**한다. SNS 채널 등록이
+      // 조용히 `?error=secret` 으로 튕기고, 30초 뒤 엉뚱한 `nochannel` 로 나타났다(D-255).
+      // DEFAULT_LANG 과 같은 병 — dev 머신은 .env 라 티가 안 나고 CI 신선 환경만 깨진다.
+      APP_SECRET: process.env.APP_SECRET ?? 'e2e-app-secret',
       SMTP_HOST: process.env.SMTP_HOST ?? '127.0.0.1',
       SMTP_PORT: process.env.SMTP_PORT ?? '2525',
       SMTP_USER: process.env.SMTP_USER ?? 'e2e',

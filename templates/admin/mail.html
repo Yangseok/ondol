@@ -10,8 +10,10 @@
 <p class="error">{{ t(key="adm.smtp_missing", lang=lang) }}</p>
 {% endif %}
 
-{# 숫자라 위험하지 않지만, `| safe` 앞에서는 예외를 두지 않는다 (D-251) — 예외가 규칙을 흐린다 #}
-{% set pending_esc = queue_pending | escape %}
+{# 숫자라 위험하지 않지만, `| safe` 앞에서는 예외를 두지 않는다 (D-251) — 예외가 규칙을 흐린다.
+   `as_str` 을 먼저 거는 것이 핵심이다 — Tera 의 `escape` 는 String 만 받아서 숫자에 바로 걸면
+   렌더가 실패한다(이 줄이 실제로 /admin/mail 을 500 으로 만들었다, D-255). #}
+{% set pending_esc = queue_pending | as_str | escape %}
 <p class="desc">{{ t(key="adm.queue_status", lang=lang) | replace(from="{p}", to="<strong>" ~ pending_esc ~ "</strong>") | replace(from="{s}", to=queue_sent ~ "") | replace(from="{f}", to=queue_failed ~ "") | safe }}
   <span class="date">{{ t(key="adm.queue_note", lang=lang) }}</span></p>
 
