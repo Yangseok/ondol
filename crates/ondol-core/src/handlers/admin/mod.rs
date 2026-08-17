@@ -206,39 +206,6 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/polls/{id}/edit", post(poll_edit))
         .route("/admin/polls/items/{id}/edit", post(poll_item_edit))
         .route("/admin/polls/{id}/delete", post(poll_delete))
-        // SNS 마케팅 발행 (D-253) — 홈은 목록이 아니라 캘린더다(§4-1).
-        // 채널 계정만 Settings 권한: 작성자는 자격증명을 볼 수 없다(§4-3).
-        .route("/admin/social", get(social::calendar))
-        .route("/admin/social/list", get(social::list))
-        .route("/admin/social/new", get(social::new_form).post(social::create))
-        .route("/admin/social/preview", post(social::preview))
-        .route("/admin/social/ai", post(social::ai_draft))
-        .route("/admin/social/accounts", get(social::accounts_page).post(social::account_create))
-        .route("/admin/social/accounts/{id}/delete", post(social::account_delete))
-        .route("/admin/social/accounts/{id}/toggle", post(social::account_toggle))
-        .route("/admin/social/accounts/{id}/test", post(social::account_test))
-        // 자동화 규칙 (D-258, Phase 2) — {id} 와일드카드보다 위에 둔다.
-        .route("/admin/social/rules", get(social::rules_page).post(social::rule_create))
-        .route("/admin/social/rules/{id}/toggle", post(social::rule_toggle))
-        .route("/admin/social/rules/{id}/delete", post(social::rule_delete))
-        // 승인 흐름 + 캠페인 (D-259, Phase 2.5) — 역시 {id} 와일드카드보다 위.
-        .route("/admin/social/review", get(social::review_page))
-        .route("/admin/social/review/{id}/approve", post(social::review_approve))
-        .route("/admin/social/review/{id}/edit_approve", post(social::review_edit_approve))
-        .route("/admin/social/review/{id}/reject", post(social::review_reject))
-        .route("/admin/social/campaigns", get(social::campaigns_page).post(social::campaign_create))
-        .route("/admin/social/campaigns/{id}/archive", post(social::campaign_archive))
-        .route("/admin/social/queue", get(social::queue_page))
-        .route("/admin/social/queue/slots", post(social::slot_create))
-        .route("/admin/social/queue/slots/{id}/toggle", post(social::slot_toggle))
-        .route("/admin/social/queue/slots/{id}/delete", post(social::slot_delete))
-        .route("/admin/social/queue/evergreen/{id}/add", post(social::evergreen_add))
-        .route("/admin/social/queue/evergreen/{id}/remove", post(social::evergreen_remove))
-        .route("/admin/social/queue/manual/{id}/complete", post(social::manual_complete))
-        .route("/admin/social/{id}", get(social::detail))
-        .route("/admin/social/{id}/retry", post(social::retry))
-        .route("/admin/social/{id}/cancel", post(social::cancel))
-        .route("/admin/social/{id}/delete", post(social::delete))
         .route("/admin/promo", get(promo_list))
         .route("/admin/promo/popup/new", get(popup_new_form).post(popup_create))
         .route("/admin/promo/popup/{id}/toggle", post(popup_toggle))
@@ -303,7 +270,8 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/shop/orders", get(shop_orders))
         .route("/admin/payments", get(payments_form).post(payments_update))
         .route("/admin/shop/orders/{id}/status", post(shop_order_status));
-    r
+    // SNS 마케팅 발행 (D-253) — 라우트 정의는 그 모듈이 갖는다 (D-080/D-263).
+    r.merge(social::routes())
 }
 
 /// 채팅 신고 큐 (§16-2) — `feature = "chat"`에서만 존재.

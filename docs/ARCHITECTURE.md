@@ -112,7 +112,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    geo.rs: AI 봇 카탈로그·차단 정책·robots/llms 렌더(D-110)
   application/     유스케이스 — 리포지토리 **포트(트레이트) + 서비스**. sqlx·AppState 무의존 (D-159 전수 적용)
                    place_order(ShopRepository) / reserve_booking(BookingRepository) /
-                   promote_member(PromotionRepository) / merge_member(MergeRepository) 등 13벌
+                   promote_member(PromotionRepository) / merge_member(MergeRepository) /
+                   social_publish(SocialRepository — 문구 확정·승인 게이트, D-263) 등 14벌
   infrastructure/  어댑터 — 포트별 Sqlx*Repository. 트랜잭션·advisory lock·행 매핑이 여기 산다.
                    조립은 `AppState::bookings()/promotions()/merges()` 등 컴포지션 루트 한 곳
   points.rs        포인트 적립/차감 단일 경로 (D-012) — give(잔액+원장을 한 트랜잭션) /
@@ -139,7 +140,10 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   socialpub/       SNS 발행 어댑터 + 워커 (D-253) — SocialChannel 트레이트 + telegram/discord,
                    ※ AI 초안은 별도 모듈 없이 ai.rs 재사용 — 용도 키 "social" 배정(/admin/ai)
                    worker.rs(예약 승격 → claim → 전송 → 분류별 재시도).
-                   ※ 이름이 social 이 아닌 것은 handlers/social.rs 가 소셜 로그인(D-087)이기 때문
+                   ※ 이름이 social 이 아닌 것은 handlers/social/ 이 소셜 로그인(D-087)이기 때문
+                   ※ 채널별 문구 확정은 `application/social_publish::render_for` **한 곳**이다 —
+                     미리보기·즉시 발행·승인 발행이 같은 함수를 쓴다(갈라져서 승인만 UTM
+                     source 를 빠뜨린 적이 있다, D-263)
   storage.rs       FileStore 트레이트(PSA, D-082) + LocalFileStore — 업로드 파일 save/read/delete/copy,
                    AppState.files 주입 (상대 경로 = DB stored_name, 추후 S3 교체 지점)
   mail.rs          Mailer 트레이트(PSA, D-034) + SmtpMailer/LogMailer + 대량 발송 큐 워커 (D-027)
@@ -210,6 +214,11 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     admin/         관리자 — overview(대시보드/접속통계)·structure(게시판/그룹/메뉴)·
                    members(회원/RBAC/등업)·content(페이지/FAQ/설문/팝업·배너/신고/문의/글관리)·
                    settings(환경설정/메일/WAF)·shop(상품/주문). 공용(가드 매크로·헬퍼)은 mod.rs (D-080)
+      social/      SNS 마케팅 (D-253) — **화면 단위 9파일** (D-263 분해): calendar(캘린더 홈)·
+                   posts(목록·상세·재시도·취소)·compose(작성·미리보기·AI 초안)·accounts(채널
+                   자격증명, 여기만 `Settings` 권한)·rules·review(승인)·campaigns·queue(슬롯·
+                   재활용·반자동 브리지) + mod.rs(routes() + 공용 행 타입·플래시 화이트리스트).
+                   발행 **판정**은 여기 없다 — `application/social_publish.rs` 가 갖는다
     api/           외부 연동 API (D-057) — oauth(토큰)·public(v1 읽기/쓰기)·developer(콘솔)·
                    webhooks. 공용 인증 인프라는 mod.rs (D-080)
     studio/        AI 저작 스튜디오 (D-070) — projects·outline·bible·publish·nodes (D-080)
@@ -503,9 +512,13 @@ cargo run                     # http://127.0.0.1:3000 — 최초 기동이면 �
 `permissions.rs`·`shop.rs`·`admin_content.rs`·`extras.rs`·`site_settings.rs`·`workers.rs`). 실제 PostgreSQL+HTTP
 서버를 띄워 전 기능을 end-to-end로 검증한다(로컬은 DB 없으면 skip, **CI(`TEST_DATABASE_URL`/`CI`)에서는 패닉** — D-147). 스키마 부트스트랩은 프로세스당 1회
 (OnceCell, 데드락 방지). **고정 키를 가진 전역 상태**(활성 테마·결제 설정·AI 용도 배정·설치 스로틀·
-파일삭제 잡큐)를 만지는 테스트는 `common::lock_shared(LOCK_*)` **DB advisory lock**(729xxx 대역)으로
+파일삭제 잡큐·**SNS 발행 큐**)를 만지는 테스트는 `common::lock_shared(LOCK_*)` **DB advisory lock**(729xxx 대역)으로
 직렬화한다 — 인프로세스 Mutex는 한 바이너리 안에서만 통해, `cargo test` 두 벌(Stop 훅 + preflight)이
-동시에 돌면 그대로 깨진다(D-182). 작업을 마칠 때마다
+동시에 돌면 그대로 깨진다(D-182).
+**`#[serial_test::serial]`은 이 목적에 쓰지 않는다** — cargo는 테스트 파일마다 별도 프로세스를
+병렬로 돌리므로, 같은 전역 상태를 두 파일이 만지는 순간 `#[serial]`은 조용히 무력해진다.
+실제로 `social.rs`/`social_queue.rs`가 같은 워커 큐를 집어가며 그렇게 깨졌고, 증상은
+"단독 실행은 통과, 전체 실행만 실패"였다(D-263). 작업을 마칠 때마다
 Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
 자산/i18n JSON/마이그레이션 SQL까지다(D-103). **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
 

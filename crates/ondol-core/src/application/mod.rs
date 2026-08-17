@@ -27,6 +27,9 @@ pub mod promote_member;
 pub mod register_member;
 #[cfg(feature = "reserve")]
 pub mod reserve_booking;
+/// SNS 마케팅 발행 (D-263) — 문구 확정·승인 게이트·전달 생성 시점.
+/// 계정/규칙/캠페인/슬롯의 단순 CRUD 는 여기 오지 않는다(과설계 금지, D-035 경계).
+pub mod social_publish;
 #[cfg(feature = "wiki")]
 pub mod wiki;
 pub mod write_comment;

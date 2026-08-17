@@ -2,7 +2,9 @@
 //!
 //! `domain::social_timing`(요일 제안·주간 리듬 판정)은 순수 단위 테스트가 지킨다.
 //! 여기서는 워커·DB 상태만 본다. `process_queue`를 호출하는 테스트는 다른 파일들과 같은
-//! 이유(D-258, 공유 워커 큐 클레임 레이스)로 `#[serial_test::serial(social_worker)]`를 쓴다.
+//! 이유(D-258, 공유 워커 큐 클레임 레이스)로 `common::LOCK_SOCIAL_WORKER` DB advisory lock 을
+//! 잡는다 — **이 파일과 `social.rs` 는 별도 프로세스로 병렬 실행되므로** 인프로세스
+//! `#[serial]` 로는 부족하다 (D-182/D-263).
 //! 슬롯·재활용 상태(`social_slots`, `social_posts.is_evergreen`)는 이 파일만 건드리는
 //! 새 컬럼/테이블이라 다른 파일과 안 섞이지만, 이 파일 안 테스트끼리는 섞일 수 있어
 //! 매 테스트 시작마다 `clean_slate`로 비운다.
@@ -58,9 +60,10 @@ fn todays_midnight_spec(app: &TestApp) -> String {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_manual_kind_delivery_becomes_manual_pending_not_failed() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "naver_blog", &format!("nb-{}", common::uniq()), "https://blog.naver.com/PostWriteForm.naver?blogId=x").await;
@@ -76,9 +79,10 @@ async fn a_manual_kind_delivery_becomes_manual_pending_not_failed() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn completing_a_manual_delivery_lets_the_post_settle() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "naver_cafe", &format!("nc-{}", common::uniq()), "https://cafe.naver.com/x/write").await;
@@ -96,9 +100,10 @@ async fn completing_a_manual_delivery_lets_the_post_settle() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_due_slot_pulls_the_oldest_untouched_evergreen_post_into_a_draft() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "telegram", &format!("tg-{}", common::uniq()), "123456:AA-test").await;
@@ -127,7 +132,6 @@ async fn a_due_slot_pulls_the_oldest_untouched_evergreen_post_into_a_draft() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_slot_fills_once_per_window_and_then_rotates_the_queue() {
     // 워커 틱은 20초마다 돈다 — `last_filled_at` 가드가 없거나 저장이 안 되면 도래한 슬롯이
     // **매 틱마다** 초안을 찍어 재활용 큐를 순식간에 말리고 검토 대기를 쓰레기로 채운다.
@@ -135,6 +139,8 @@ async fn a_slot_fills_once_per_window_and_then_rotates_the_queue() {
     // 슬롯 경로에는 그 검증이 없었다(D-261 검수에서 발견) — 같은 순수 함수를 쓰더라도
     // 저장 책임은 호출부에 있으므로 경로마다 따로 고정해야 한다.
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "telegram", &format!("tg-{}", common::uniq()), "123456:AA-test").await;
@@ -163,9 +169,10 @@ async fn a_slot_fills_once_per_window_and_then_rotates_the_queue() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_due_slot_with_an_empty_queue_creates_nothing_and_stays_ready_to_retry() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "telegram", &format!("tg-{}", common::uniq()), "123456:AA-test").await;
@@ -181,12 +188,13 @@ async fn a_due_slot_with_an_empty_queue_creates_nothing_and_stays_ready_to_retry
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn marking_a_post_evergreen_only_applies_to_done_posts() {
     // is_evergreen 은 이 파일의 슬롯 채움 테스트들과 전역 상태(재활용 큐)를 공유한다 —
     // 같은 락으로 직렬화하고 시작 시 비워야 다른 테스트가 남긴 evergreen 행이
     // 슬롯 채움의 "가장 오래된 것" 판정에 섞여 들어가지 않는다.
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     clean_slate(&app).await;
     let admin = app.register_admin().await;
     let (done_id,): (i64,) = ondol_core::sqlx::query_as("INSERT INTO social_posts (body, status) VALUES ('완료된 글','done') RETURNING id").fetch_one(&app.pool).await.unwrap();
@@ -216,9 +224,10 @@ async fn a_promo_only_user_can_reach_the_queue_screen_but_not_the_channel_accoun
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn the_queue_screen_lists_slots_candidates_and_manual_pending_deliveries() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let account = seed_account(&app, &admin.client, "naver_blog", &format!("nb-{}", common::uniq()), "https://blog.naver.com/x/write").await;
     let old_body = format!("오래된 후보 글 {}", common::uniq());

@@ -84,6 +84,22 @@ async fn the_review_gate_only_applies_when_the_setting_is_on_and_the_writer_cann
     let deliveries: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM social_deliveries WHERE post_id = $1").bind(post_id_writer).fetch_one(&app.pool).await.unwrap();
     assert_eq!(deliveries, 0, "검토 중엔 전달을 만들지 않는다(§7-2)");
 
+    // 게이트에 걸린 글은 **승인 권한자에게 알려야** 한다 — 안 그러면 검토 대기열은
+    // 아무도 들여다보지 않는 곳이 되고, 작성자는 자기 글이 어디로 갔는지 모른다.
+    // 예전 판의 INSERT 는 대상 열이 둘(`user_id, message`)인데 SELECT 가 하나뿐이라
+    // **항상 실패**했고, 호출부가 그 실패를 `tracing::warn!` 으로만 삼켜서 아무도 몰랐다.
+    // 알림 경로에 자동 테스트가 없었기 때문이다 (D-263).
+    let approver_id = app.user_id(&approver.username).await;
+    let notified: i64 = ondol_core::sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications
+          WHERE user_id = $1 AND message LIKE 'nt.social_review_new%'",
+    )
+    .bind(approver_id)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    assert!(notified > 0, "검토 요청이 승인 권한자에게 알려지지 않았다");
+
     let res2 = app
         .post_form(
             &approver.client,

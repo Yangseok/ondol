@@ -7,11 +7,15 @@
 //!   3. **작성 시점에 채널별 문구가 확정되는가**(§7-2)
 //!
 //! `socialpub::worker::process_queue`를 직접 부르는 테스트는 전부
-//! `#[serial_test::serial(social_worker)]`로 직렬화한다 — 공유 테스트 DB에서(D-044) 두
-//! 테스트가 동시에 워커를 부르면, 한쪽이 만든 `pending` 전달을 다른 쪽의 claim(SKIP LOCKED,
+//! `common::lock_shared(common::LOCK_SOCIAL_WORKER)`로 직렬화한다 — 공유 테스트 DB에서(D-044)
+//! 두 테스트가 동시에 워커를 부르면, 한쪽이 만든 `pending` 전달을 다른 쪽의 claim(SKIP LOCKED,
 //! D-180)이 가로챌 수 있다. 실제로 겪었다: 자기가 만든 전달을 자기 `process_queue()` 호출이
 //! 끝난 뒤 조회했는데 상태가 `sending`이었다 — 다른 병렬 테스트의 워커가 먼저 집어간
 //! 것이었다(D-258).
+//!
+//! 처음 처방은 `#[serial_test::serial(social_worker)]`였는데 **한 바이너리 안에서만** 통했다.
+//! `social_queue.rs`가 생기면서 두 프로세스가 같은 큐를 집어가 그대로 깨졌다 — DB advisory
+//! lock 으로 바꾼 이유다 (D-182/D-263).
 
 mod common;
 
@@ -357,11 +361,12 @@ async fn seed_publishing_post(app: &TestApp, account_id: i64) -> i64 {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_disabled_channel_fails_the_delivery_instead_of_hanging_forever() {
     // 워커는 비활성 계정의 전달을 집지 않는다. 그것만으로 두면 전달은 영원히 pending 이고
     // 글은 영원히 'publishing' 에 갇혀, 화면에 "발행 중"으로 멈춘 채 아무도 이유를 모른다.
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let label = format!("tg-{}", common::uniq());
     let account_id = seed_account(&app, &admin.client, &label).await;
@@ -394,11 +399,12 @@ async fn a_disabled_channel_fails_the_delivery_instead_of_hanging_forever() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_post_with_no_deliveries_is_not_marked_published() {
     // 계정을 지우면 CASCADE 로 전달이 사라진다. 그때 아무 데도 안 보낸 글이
     // '발행 완료'가 되면 기록이 거짓말을 한다.
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let label = format!("tg-{}", common::uniq());
     let account_id = seed_account(&app, &admin.client, &label).await;
@@ -599,9 +605,10 @@ async fn seed_rule_sourced_post(app: &TestApp, account_id: i64, source_id: i64) 
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_deleted_source_post_is_not_published() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let label = format!("tg-{}", common::uniq());
     let account_id = seed_account(&app, &admin.client, &label).await;
@@ -623,9 +630,10 @@ async fn a_deleted_source_post_is_not_published() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_source_post_turned_secret_is_not_published() {
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let label = format!("tg-{}", common::uniq());
     let account_id = seed_account(&app, &admin.client, &label).await;
@@ -641,11 +649,12 @@ async fn a_source_post_turned_secret_is_not_published() {
 }
 
 #[tokio::test]
-#[serial_test::serial(social_worker)]
 async fn a_manually_composed_post_has_no_source_to_recheck() {
     // source_kind='manual'(직접 작성)은 원본 재확인 대상이 아니다 — 확인할 원본이 없다.
     // 이 방어가 수동 작성 글까지 잘못 걸면 아무 이유 없이 발행이 멈춘다.
     let Some(app) = TestApp::spawn().await else { return };
+    // 워커 큐는 전역이다 — 프로세스 밖까지 직렬화한다 (D-182/D-263).
+    let _worker = common::lock_shared(common::LOCK_SOCIAL_WORKER).await;
     let admin = app.register_admin().await;
     let label = format!("tg-{}", common::uniq());
     let account_id = seed_account(&app, &admin.client, &label).await;

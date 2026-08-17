@@ -210,6 +210,17 @@ impl AppState {
         )
     }
 
+    /// SNS 마케팅 발행 유스케이스 조립 (D-263) — `state.social().create(..)` 처럼 부른다.
+    pub fn social(
+        &self,
+    ) -> application::social_publish::SocialService<
+        infrastructure::social_repository::SqlxSocialRepository,
+    > {
+        application::social_publish::SocialService::new(
+            infrastructure::social_repository::SqlxSocialRepository::new(self.pool.clone()),
+        )
+    }
+
     #[cfg(feature = "reserve")]
     /// 예약·예매 유스케이스 조립 (D-159) — 컴포지션 루트가 sqlx 어댑터를 주입한다.
     ///

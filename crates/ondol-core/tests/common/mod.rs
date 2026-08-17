@@ -631,6 +631,18 @@ pub const LOCK_CAPTCHA_PROVIDER: i64 = 729_006;
 /// 의도치 않게 review 로 빠질 수 있다.
 #[allow(dead_code)]
 pub const LOCK_SOCIAL_APPROVAL: i64 = 729_007;
+/// SNS 발행 큐 — `socialpub::worker::process_queue` 를 부르는 구간 (D-258/D-263).
+///
+/// 워커는 `pending` 전달을 **전역에서** 집어간다(SKIP LOCKED, D-180). 그래서 자기가 만든
+/// 전달을 자기 호출이 끝난 뒤 읽었는데 남이 이미 집어간 뒤일 수 있다.
+///
+/// 처음에는 `#[serial_test::serial(social_worker)]` 로 막았는데, 그건 **한 바이너리
+/// 안에서만** 통한다(D-182). `social.rs` 와 `social_queue.rs` 두 파일이 각각 워커를 부르게
+/// 되자 cargo 가 둘을 별도 프로세스로 병렬 실행하면서 그대로 깨졌다 —
+/// `a_manual_kind_delivery_becomes_manual_pending_not_failed` 가 단독 실행에서는 통과하고
+/// 전체 실행에서만 실패하는 형태로. 프로세스 밖까지 가려면 DB advisory lock 이어야 한다.
+#[allow(dead_code)]
+pub const LOCK_SOCIAL_WORKER: i64 = 729_008;
 
 /// 잡을 **적재하기 전에** 잡아야 한다 — 적재 후에 잡으면 그 사이에 남이 집어간다.
 #[allow(dead_code)]
