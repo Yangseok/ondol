@@ -160,6 +160,12 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    scraps/reports/messages/polls/popups/banners 등 — 단순 CRUD 경로용)
   handlers/        ※ 각 모듈이 자기 라우트를 pub fn routes()로 노출, core_router가 merge (D-080)
     mod.rs         page_context() / render() 공통 헬퍼
+    render.rs      패키지 캐시 — 스킨 매니페스트(D-144) + **테마 자산 존재 여부**(D-263).
+                   `page_context` 는 코어에서 110곳이 부르는 가장 뜨거운 경로라 요청마다
+                   테마 디렉터리를 stat 하지 않는다. 무효화는 `invalidate_package_caches()`
+                   **한 함수**가 둘을 함께 비운다(`reload_tera_local` 이 부른다) — 지점이
+                   갈라지면 새 캐시를 더할 때 한쪽만 부르고, 그 실패는 "재기동하면 낫는다"로
+                   나타나 원인을 찾기 어렵다
     guard.rs       인증/인가 추출기 — RequireCap<caps::X>/Staff(관리, 실패=홈)·Member(로그인 필수,
                    실패=/login). 시그니처에서 강제 (D-080/D-084, AOP)
                    ※ 스튜디오는 같은 방식의 전용 추출기 `StudioProject`(handlers/studio/mod.rs, D-231)
@@ -303,6 +309,7 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   · `chat_messages` · `chat_push_tokens`
 - 계층: `domain/chat/`(권한·승계·읽음 규칙, 순수 — 애그리거트별 모듈, D-230) → `application/chat.rs`(`ChatRepository` 포트)
   → `infrastructure/chat_repository.rs`(sqlx 어댑터) → `handlers/api/public/chat.rs`(REST + WS)
+- **핸들러는 `ChatService` 만 본다** (D-263): 예전엔 `ChatService::repo()` 가 `&R` 을 그대로 돌려줘 핸들러가 리포지토리 36개 메서드에 닿을 수 있었고(4곳이 실제로 우회), 인가를 서비스가 건다는 약속이 우회 가능한 채였다. 지금은 좁은 `is_participant()` 하나만 열려 있다 — 핸들러가 `ChatRepository` 를 임포트해야 하는 순간이 곧 우회가 시작된 순간이다 (D-231 과 같은 규칙)
 - API: `/api/v1/chat/*` + `/api/v1/users/search`. 스코프 `message:read` / `message:write`,
   **사용자 위임 토큰 전용**(앱 토큰은 403 — 대화의 주체가 될 수 없다)
   - 이 스코프로 앱을 만드는 것은 **관리자만** 가능하다(`/admin/api/apps`, D-207) — 회원

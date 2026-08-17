@@ -31,15 +31,65 @@ static SKIN_FEATURES_CACHE: std::sync::LazyLock<
     std::sync::RwLock<std::collections::HashMap<String, Vec<String>>>,
 > = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
 
-/// 스킨 기능 캐시를 비운다 (D-144).
+/// 활성 테마의 **패키지 존재 여부**를 담는 메모 (D-263).
+///
+/// `page_context` 는 코어에서 110곳이 부르는 가장 뜨거운 경로인데, 테마 디렉터리와 그
+/// `assets/style.css` 에 대해 **요청마다** 동기 `is_dir`/`is_file` 두 번을 돌렸다.
+///
+/// **비동기화가 아니라 캐시인 이유**: 이 stat 은 dentry 캐시에 걸려 마이크로초 단위인데
+/// `tokio::fs` 로 옮기면 블로킹 풀로 넘기는 스레드 왕복이 stat 자체보다 비싸다. 없애야
+/// 하는 것은 블로킹이 아니라 **반복**이다. 답은 테마 패키지가 설치·삭제·전환될 때만
+/// 바뀌므로 무효화 지점은 스킨 매니페스트 캐시와 정확히 같다(`reload_tera`).
+static THEME_ASSETS_CACHE: std::sync::LazyLock<
+    std::sync::RwLock<std::collections::HashMap<String, ThemeAssets>>,
+> = std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
+/// 테마 패키지에서 화면이 알아야 하는 두 가지.
+#[derive(Clone, Copy)]
+pub struct ThemeAssets {
+    /// `themes/<id>/` 가 실제로 설치돼 있는가 — 아니면 유령 테마이므로 default 로 정규화한다.
+    pub installed: bool,
+    /// `themes/<id>/assets/style.css` 가 있는가.
+    pub has_css: bool,
+}
+
+/// 패키지 캐시 전부를 비운다 (D-144/D-263) — 스킨 매니페스트 + 테마 자산 존재 여부.
 ///
 /// 캐시가 프로세스 전역인데 무효화 지점이 없어, 스킨을 재설치하면 **템플릿은 즉시 갱신되는데
 /// feature 플래그만 재기동 전까지 예전 값**으로 남았다(화면 일부가 어긋난 채 동작).
 /// 패키지 설치·삭제·핫스왑 경로(`reload_tera`)가 이 함수를 함께 부른다.
-pub fn invalidate_skin_features() {
+///
+/// **둘을 한 함수가 비운다**: 무효화 지점이 갈라지면 새 패키지 캐시를 더할 때 한쪽만
+/// 부르게 되고, 그 실패는 "재기동하면 낫는다"로 나타나 원인을 찾기 어렵다.
+pub fn invalidate_package_caches() {
     if let Ok(mut m) = SKIN_FEATURES_CACHE.write() {
         m.clear();
     }
+    if let Ok(mut m) = THEME_ASSETS_CACHE.write() {
+        m.clear();
+    }
+}
+
+/// 테마 패키지의 존재 여부 — 요청 경로에서 부르지만 stat 은 테마당 한 번뿐이다.
+///
+/// `AppState` 가 아니라 디렉터리 경로를 받는다 — 이 함수가 아는 것은 그것뿐이고,
+/// 그래야 캐시·무효화를 DB 없이 단위 테스트할 수 있다.
+pub fn theme_assets(themes_dir: &str, theme: &str) -> ThemeAssets {
+    // 캐시 키에 디렉터리를 포함한다 — 같은 이름의 테마를 다른 루트에서 보는 경우
+    // (테스트·다중 사이트)에 답이 섞이지 않게.
+    let key = format!("{themes_dir}\u{1f}{theme}");
+    if let Some(v) = THEME_ASSETS_CACHE.read().ok().and_then(|m| m.get(&key).copied()) {
+        return v;
+    }
+    let dir = std::path::Path::new(themes_dir).join(theme);
+    let found = ThemeAssets {
+        installed: dir.is_dir(),
+        has_css: dir.join("assets").join("style.css").is_file(),
+    };
+    if let Ok(mut m) = THEME_ASSETS_CACHE.write() {
+        m.insert(key, found);
+    }
+    found
 }
 
 pub fn skin_features(state: &AppState, skin: &str) -> Vec<String> {
@@ -76,6 +126,44 @@ pub fn skin_features(state: &AppState, skin: &str) -> Vec<String> {
 /// 스킨이 특정 기능을 선언했는지 (D-097).
 pub fn skin_has(state: &AppState, skin: &str, feature: &str) -> bool {
     skin_features(state, skin).iter().any(|f| f == feature)
+}
+
+#[cfg(test)]
+mod package_cache_tests {
+    use super::*;
+
+    /// 패키지 캐시는 **무효화 지점이 있어야만** 쓸 수 있다 (D-263).
+    ///
+    /// 무효화가 빠지면 증상이 고약하다: 테마를 설치했는데 화면은 default 로 남고,
+    /// "재기동하면 낫는다"로 나타나 원인을 찾기 어렵다 — D-144 가 스킨 기능 캐시에서
+    /// 이미 겪은 실패다. 그래서 캐시를 넣은 커밋에 이 테스트를 함께 둔다.
+    #[test]
+    fn a_newly_installed_theme_is_seen_only_after_invalidation() {
+        let root = std::env::temp_dir().join(format!("ondol-theme-cache-{}", std::process::id()));
+        let theme = "cache-probe";
+        let dir = root.join(theme);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let themes_dir = root.to_string_lossy().to_string();
+
+        // 아직 설치되지 않았다.
+        assert!(!theme_assets(&themes_dir, theme).installed);
+
+        // 설치했지만 캐시는 앞의 답을 들고 있다 — 이것이 캐시의 정의이자 위험이다.
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("assets").join("style.css"), ":root{}").unwrap();
+        assert!(
+            !theme_assets(&themes_dir, theme).installed,
+            "캐시가 동작하지 않았다 — 요청마다 stat 하고 있다는 뜻이다"
+        );
+
+        // 설치·삭제·핫스왑 경로가 부르는 그 함수.
+        invalidate_package_caches();
+        let after = theme_assets(&themes_dir, theme);
+        assert!(after.installed && after.has_css, "무효화 후에도 설치를 못 봤다");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]

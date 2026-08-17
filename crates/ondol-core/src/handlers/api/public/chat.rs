@@ -14,9 +14,9 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::application::chat::{
-    ChatRepository, Conversation, ConversationCard, Message, Participant,
-};
+// `ChatRepository` 를 임포트하지 않는다 (D-263) — 핸들러는 `ChatService` 만 본다.
+// 리포지토리 트레이트가 여기서 필요해지는 순간이 곧 인가를 우회하기 시작한 순간이다.
+use crate::application::chat::{Conversation, ConversationCard, Message, Participant};
 use crate::domain::chat::{ChatError, Kind};
 use crate::realtime::ChatEvent;
 use crate::AppState;
@@ -489,12 +489,9 @@ pub async fn rename_conversation(
 ) -> ApiResult {
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
-    // 교체 전 값을 먼저 봐 둔다 — 성공한 뒤에야 지운다(실패하면 옛 파일이 여전히 참조 중이다).
-    let old_avatar = match &body.avatar {
-        Some(_) => state.chats().repo().find(id).await.map_err(infra_500)?.map(|c| c.avatar),
-        None => None,
-    };
-    state
+    // 교체 전 아바타·정규화된 최종값은 서비스가 함께 돌려준다 (D-263) — 핸들러가
+    // 리포지토리를 직접 열지 않는다.
+    let updated = state
         .chats()
         .update(
             me,
@@ -509,15 +506,12 @@ pub async fn rename_conversation(
         .map_err(chat_err)?;
 
     // 나머지 참여자에게 알린다 — 이 이벤트가 없으면 **바꾼 기기 말고는 아무도 모른다**
-    // (앱을 껐다 켜야 보였다). 갱신 후 값을 다시 읽어 싣는다: 제목은 도메인이 정규화하므로
-    // 요청 본문의 값이 최종값이라는 보장이 없다.
-    if let Some(after) = state.chats().repo().find(id).await.map_err(infra_500)? {
-        state.chat_realtime.publish(ChatEvent::ConversationUpdated {
-            conversation_id: id,
-            title: after.title,
-            avatar: after.avatar,
-        });
-    }
+    // (앱을 껐다 켜야 보였다).
+    state.chat_realtime.publish(ChatEvent::ConversationUpdated {
+        conversation_id: id,
+        title: updated.title.clone(),
+        avatar: updated.avatar.clone(),
+    });
     // 아바타 교체 성공 후 옛 파일 정리 (프로필 사진 D-020과 같은 정책) — 안 지우면
     // 바꿀 때마다 uploads/chat/avatar/ 에 고아 파일이 쌓인다.
     //
@@ -526,14 +520,21 @@ pub async fn rename_conversation(
     // 상대 경로**를 받는다. 붙인 채로 넘기면 `root.join("/uploads/...")` 가 절대 경로로
     // 해석돼 루트를 통째로 갈아치우고, 없는 파일이라 조용히 성공한다(delete 는 멱등이다)
     // — 지운 줄 알았는데 안 지워지는 실패라 접두사를 못 떼면 아예 건드리지 않는다.
-    if let (Some(new), Some(old)) = (&body.avatar, old_avatar) {
-        if &old != new {
+    if let (Some(new), Some(old)) = (&body.avatar, &updated.previous_avatar) {
+        if old != new {
             if let Some(rel) = old.strip_prefix("/uploads/") {
                 let _ = state.files.delete(rel).await;
             }
         }
     }
-    Ok(Json(json!({ "data": { "title": body.title, "avatar": body.avatar } })).into_response())
+    // 보낸 필드만 답한다(계약 유지: 안 보낸 필드는 `null`). 다만 값은 **정규화된 최종값**
+    // 이다 — 예전에는 요청 원문을 되돌려줘, 실시간 이벤트로 정규화된 제목을 받는 다른
+    // 참여자들과 요청자가 서로 다른 제목을 봤다 (D-263).
+    Ok(Json(json!({ "data": {
+        "title": body.title.as_ref().map(|_| updated.title),
+        "avatar": body.avatar.as_ref().map(|_| updated.avatar),
+    } }))
+    .into_response())
 }
 
 /// 설정 부분 갱신의 요청 본문 (2-6).
@@ -678,7 +679,7 @@ pub async fn upload_attachment(
     require_scope(&auth, "message:write")?;
     let me = actor(&auth)?;
     // 참여 확인 — 아니면 **없는 것으로 답한다**(대화의 존재를 알려 주지 않는다).
-    if state.chats().repo_membership(id, me).await.map_err(infra_500)?.is_none() {
+    if !state.chats().is_participant(id, me).await.map_err(infra_500)? {
         return Err(err_json(StatusCode::NOT_FOUND, "not_found", "Not found."));
     }
 
@@ -984,13 +985,8 @@ async fn ws_loop(
                     match fresh {
                         Some(ok) => ok,
                         None => {
-                            let ok = state
-                                .chats()
-                                .repo()
-                                .membership(conv, me)
-                                .await
-                                .map(|m| m.is_some())
-                                .unwrap_or(false);
+                            let ok =
+                                state.chats().is_participant(conv, me).await.unwrap_or(false);
                             membership.insert(conv, (ok, std::time::Instant::now()));
                             ok
                         }

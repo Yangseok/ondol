@@ -184,9 +184,10 @@ pub(crate) async fn reload_tera_local(state: &AppState) -> anyhow::Result<()> {
             .flatten();
     let tera = build_tera(&state.config, active_theme.as_deref())?;
     state.tera.store(std::sync::Arc::new(tera));
-    // 스킨 매니페스트 캐시도 함께 비운다 (D-144) — 템플릿만 갱신되고 feature 플래그가
-    // 예전 값으로 남으면 화면 일부가 어긋난 채 동작한다.
-    handlers::invalidate_skin_features();
+    // 패키지 캐시(스킨 매니페스트 + 테마 자산 존재)도 함께 비운다 (D-144/D-263) —
+    // 템플릿만 갱신되고 feature 플래그·테마 존재 여부가 예전 값으로 남으면 화면 일부가
+    // 어긋난 채 동작한다.
+    handlers::invalidate_package_caches();
     Ok(())
 }
 

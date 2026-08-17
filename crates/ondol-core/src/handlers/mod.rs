@@ -80,4 +80,4 @@ pub use middleware::{
 };
 pub use ops::{health, metrics};
 pub use pager::{paginate, search_page, ListQuery, Pager, ADMIN_PER_PAGE};
-pub use render::{invalidate_skin_features, render, skin_features, skin_has, skin_template};
+pub use render::{invalidate_package_caches, render, skin_features, skin_has, skin_template};

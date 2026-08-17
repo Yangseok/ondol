@@ -422,6 +422,17 @@ pub trait ChatRepository: Send + Sync {
     ) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// 대화 정보 갱신 결과 — **정규화를 거친 최종값**과 교체 전 아바타.
+///
+/// 최종값을 돌려주는 이유: 요청 본문의 값이 최종값이라는 보장이 없다(제목은 도메인이
+/// 정규화한다). 화면·실시간 이벤트·HTTP 응답 셋이 같은 값을 봐야 한다.
+pub struct UpdatedConversation {
+    pub title: String,
+    pub avatar: String,
+    /// 교체 전 아바타 — 새 값과 다를 때만 지울 대상이다. 아바타를 안 바꿨으면 `None`.
+    pub previous_avatar: Option<String>,
+}
+
 pub struct ChatService<R: ChatRepository> {
     repo: R,
 }
@@ -431,17 +442,14 @@ impl<R: ChatRepository> ChatService<R> {
         Self { repo }
     }
 
-    pub fn repo(&self) -> &R {
-        &self.repo
-    }
-
-    /// 참여 여부만 묻는다 — 첨부 업로드가 "이 대화의 참여자인가"를 확인할 때 쓴다.
-    pub async fn repo_membership(
-        &self,
-        conversation_id: i64,
-        user_id: i64,
-    ) -> Result<Option<(Role, Kind)>> {
-        self.repo.membership(conversation_id, user_id).await
+    /// 참여 여부만 묻는다 — 첨부 업로드·WS 팬아웃 필터가 "이 대화의 참여자인가"를 확인한다.
+    ///
+    /// **리포지토리를 직접 내보내지 않는다** (D-263): 예전에는 `repo()` 가 `&R` 을 그대로
+    /// 돌려줘서 핸들러가 36개 메서드 전부에 닿을 수 있었다. 인가를 서비스가 건다는 약속이
+    /// 우회 가능한 채로 남아 있으면, D-231 이 스튜디오에서 지운 것과 같은 위험이 된다 —
+    /// "판정을 직접 부를 수 있으면 부르는 것을 잊을 수도 있다".
+    pub async fn is_participant(&self, conversation_id: i64, user_id: i64) -> Result<bool> {
+        Ok(self.repo.membership(conversation_id, user_id).await?.is_some())
     }
 
     pub async fn list(&self, user_id: i64, limit: i64, offset: i64) -> Result<Vec<ConversationCard>> {
@@ -734,7 +742,7 @@ impl<R: ChatRepository> ChatService<R> {
         avatar: Option<&str>,
         max_members: Option<Option<i64>>,
         password: Option<Option<&str>>,
-    ) -> Result<std::result::Result<(), ChatError>> {
+    ) -> Result<std::result::Result<UpdatedConversation, ChatError>> {
         let Some((role, kind)) = self.repo.membership(conversation_id, actor).await? else {
             return Ok(Err(ChatError::NotFound));
         };
@@ -745,6 +753,12 @@ impl<R: ChatRepository> ChatService<R> {
                 ChatError::NotOwner
             }));
         }
+        // 교체 **전** 아바타를 봐 둔다 — 성공한 뒤에야 옛 파일을 지워야 하고(실패하면 옛
+        // 파일이 여전히 참조 중이다), 갱신 전 값을 아는 것은 여기뿐이다.
+        let previous_avatar = match avatar {
+            Some(_) => self.repo.find(conversation_id).await?.map(|c| c.avatar),
+            None => None,
+        };
         if let Some(raw_title) = title {
             // 생성과 **같은 정규화**를 쓴다 — 경로가 갈리면 만들 때는 거부되는 제목이 바꿀
             // 때는 통과한다.
@@ -781,7 +795,18 @@ impl<R: ChatRepository> ChatService<R> {
                 self.repo.set_password_hash(conversation_id, hash).await?;
             }
         }
-        Ok(Ok(()))
+        // **정규화된 최종값**을 다시 읽어 돌려준다. 요청 본문의 값이 최종값이라는 보장이
+        // 없기 때문이다(제목은 도메인이 정규화한다) — 예전에는 실시간 이벤트만 이 값을
+        // 싣고 HTTP 응답은 요청 원문을 되돌려줘, **요청자만 다른 제목을 봤다** (D-263).
+        let Some(after) = self.repo.find(conversation_id).await? else {
+            // 갱신 도중 대화가 사라졌다 — 성공으로 답하면 없는 것을 바꿨다고 말하는 셈이다.
+            return Ok(Err(ChatError::NotFound));
+        };
+        Ok(Ok(UpdatedConversation {
+            title: after.title,
+            avatar: after.avatar,
+            previous_avatar,
+        }))
     }
 
     /// 내 대화 설정 갱신 (2-6) — 참여자만, 보낸 필드만.

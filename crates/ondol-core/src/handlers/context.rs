@@ -196,23 +196,17 @@ pub async fn page_context(
     // 테마 CSS 경로 (D-066): 모든 테마가 패키지(themes/<id>/assets/style.css). 활성 테마 패키지가
     // 설치돼 있지 않으면(파생 사이트가 DB만 복제했거나 패키지를 외부에서 제거한 경우 등) default로
     // 정규화해 유령 테마가 노출되지 않게 한다.
-    let theme_installed = |id: &str| {
-        std::path::Path::new(&state.config.themes_dir)
-            .join(id)
-            .is_dir()
-    };
-    if site.theme != "default" && !theme_installed(&site.theme) {
+    //
+    // 존재 확인은 **요청마다 stat 하지 않는다** (D-263) — `theme_assets` 가 테마당 한 번만
+    // 보고 프로세스 메모에 담으며, 패키지 설치·삭제·전환 시 `invalidate_package_caches`가
+    // 비운다. `page_context` 는 코어에서 110곳이 부르는 가장 뜨거운 경로다.
+    let themes_dir = &state.config.themes_dir;
+    let assets = |id: &str| crate::handlers::render::theme_assets(themes_dir, id);
+    if site.theme != "default" && !assets(&site.theme).installed {
         site.theme = "default".to_string();
     }
     ctx.insert("theme", &site.theme);
-    let has_css = |id: &str| {
-        std::path::Path::new(&state.config.themes_dir)
-            .join(id)
-            .join("assets")
-            .join("style.css")
-            .is_file()
-    };
-    let theme_css = if has_css(&site.theme) {
+    let theme_css = if assets(&site.theme).has_css {
         format!("/themes/{}/assets/style.css", site.theme)
     } else {
         "/themes/default/assets/style.css".to_string()

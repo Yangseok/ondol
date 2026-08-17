@@ -178,6 +178,37 @@ async fn the_owner_can_rename_a_group_and_a_member_cannot() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_response_carries_the_normalised_title_not_what_was_sent() {
+    // 제목은 도메인이 정규화한다(앞뒤 공백 제거). 예전에는 HTTP 응답이 **요청 원문**을
+    // 되돌려주고 실시간 이벤트만 정규화된 값을 실어서, 바꾼 사람과 나머지 참여자가
+    // 서로 다른 제목을 봤다 — 요청자의 낙관적 업데이트가 공백을 그대로 갖고 있었다 (D-263).
+    let Some(app) = TestApp::spawn().await else { return };
+    let c = ctx(&app).await;
+    let id = conversation(&app, &c, "group", "옛 이름").await;
+
+    let res = new_client()
+        .patch(format!("{}/api/v1/chat/conversations/{id}", app.base))
+        .bearer_auth(&c.token)
+        .json(&json!({ "title": "   공백 붙은 이름   " }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["data"]["title"], "공백 붙은 이름", "응답이 정규화 전 값을 돌려줬다");
+    // 안 보낸 필드는 계약대로 null 이다 — "안 보냈다"와 "비웠다"가 구분되어야 한다.
+    assert!(body["data"]["avatar"].is_null(), "보내지 않은 필드까지 값이 생겼다");
+
+    let (stored,): (String,) =
+        ondol_core::sqlx::query_as("SELECT title FROM chat_conversations WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, body["data"]["title"].as_str().unwrap(), "응답과 저장된 값이 갈렸다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_direct_conversation_has_no_title_to_rename() {
     let Some(app) = TestApp::spawn().await else { return };
     let c = ctx(&app).await;
