@@ -23,5 +23,7 @@ pub mod promotion_repository;
 #[cfg(feature = "shop")]
 pub mod shop_repository;
 pub mod social_repository;
+#[cfg(feature = "studio")]
+pub mod studio_repository;
 #[cfg(feature = "wiki")]
 pub mod wiki_repository;

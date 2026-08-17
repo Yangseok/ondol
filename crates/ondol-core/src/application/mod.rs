@@ -27,6 +27,10 @@ pub mod promote_member;
 pub mod register_member;
 #[cfg(feature = "reserve")]
 pub mod reserve_booking;
+/// 스튜디오 절(section)의 생애주기 (D-263) — 편집·재생성·비우기·되돌리기·승인이
+/// 공유하는 불변식(진행 중 보호·리비전·하류 파급)을 한곳에.
+#[cfg(feature = "studio")]
+pub mod studio_section;
 /// SNS 마케팅 발행 (D-263) — 문구 확정·승인 게이트·전달 생성 시점.
 /// 계정/규칙/캠페인/슬롯의 단순 CRUD 는 여기 오지 않는다(과설계 금지, D-035 경계).
 pub mod social_publish;

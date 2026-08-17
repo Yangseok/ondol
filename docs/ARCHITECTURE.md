@@ -222,6 +222,9 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
     api/           외부 연동 API (D-057) — oauth(토큰)·public(v1 읽기/쓰기)·developer(콘솔)·
                    webhooks. 공용 인증 인프라는 mod.rs (D-080)
     studio/        AI 저작 스튜디오 (D-070) — projects·outline·bible·publish·nodes (D-080)
+                   + **outline_edit**(목차 구조 추가·삭제·이동)·**write**(집필 시작·퇴고·
+                   정지) — D-263 에서 `nodes.rs` 748줄을 셋으로. 절의 **내용**·목차의
+                   **구조**·프로젝트의 **진행**은 서로 다른 관심사다
     localize.rs    운영자 입력 이름의 표시 언어 (D-244) — 조회 SQL 조각·저장·시드 헬퍼.
                    규칙(폴백·카테고리 짝짓기)은 domain/localize.rs 에 순수 함수로
     home/          홈 — mod.rs(조립) + sections.rs(편집형 홈 섹션 9종 쿼리, D-235).
@@ -418,6 +421,7 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
+- `application/studio_section.rs`: 절 하나의 생애주기 (D-263) — 편집·재생성·비우기·되돌리기·승인이 공유하는 불변식 셋(①워커가 쓰는 중이면 손대지 않는다 ②본문 변경 전 리비전 ③하류 완료 절은 stale, 단 되돌리기만 stale **해제**). 다섯 경로에 흩어져 있을 때 되돌리기에는 ①이 없었다. `project_busy` 판정 SQL 도 여기(어댑터) 한 곳이고, 화면 일곱 곳은 `state.sections()` 를 경유한다.
 - `handlers/studio/`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행 (D-080 분해). 프로젝트 접근 인가는 **시그니처의 `StudioProject` 추출기**(D-231) — 세션→`Capability::Studio`→프로젝트→소유를 추출 단계에서 확인, 실패는 홈/`/studio`로. `can_access`·`load_project`는 모듈 밖으로 나가지 않아 우회 경로가 없다. fetch 응답 모양이 클라이언트 계약인 5개 엔드포인트만 `guard_project()`를 직접 부른다. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 풀블리드는 `{% block main_class %}workspace{% endblock %}`(D-254)로 얻는다 — 컨테이너를 음수 마진으로 상쇄하지 않는다. 진입은 헤더/관리자 네비에서 **새 탭**.
 - `handlers/books.rs`: 책 리더 (D-108) — 서재(/books)·표지·절 읽기, 사이트 공통 레이아웃. 접근 범위는 `book::readable_for_viewer` 순수 함수 단일 분기점 — 작가·관리자는 본문 있는 절 전부, 공개 독자는 **완성 구간의 접두사 ∩ `published_upto` 연재 경계**(D-149). 헤드리스 `/api/v1/books/*` 도 같은 함수를 경유한다.
 - `src/book/`: 집필 엔진 (D-080에서 서브모듈 분할) — `mod.rs`(잡 적재=큐 재구성 D-106·토큰 예산·프리셋 해석) + `worker.rs`(백그라운드 워커: 10초·advisory lock 727005·heartbeat reclaim·paused 스킵, **서사 순서 처리**(order_index) D-106, 품질 게이트·RAG, needs_review 사유 저장·검토 정지 D-105, 목차 생성 잡 kind='outline' 틱당 1건 선처리 D-109) + `prompts.rs`(컨텍스트 조립 순수 함수 — `build_section_prompt`: 캐논 원문+롤링요약+직전꼬리+brief, 응답 파싱) + `compile.rs`(책 컴파일: md/게시판 요약본) + `outline_ops.rs`(목차 편집 순수 함수 — 이동 `plan_move`, 완료 보존 초기화 `reset_plan`, D-105/D-106) + `outline_gen.rs`(목차 AI 생성 코어 D-109 — 핸들러는 잡 적재만, 워커가 `generate_outline` 실행·성공 시에만 목차 교체).

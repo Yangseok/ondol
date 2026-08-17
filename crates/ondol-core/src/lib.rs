@@ -210,6 +210,18 @@ impl AppState {
         )
     }
 
+    /// 스튜디오 절 유스케이스 조립 (D-263) — `state.sections().edit(..)` 처럼 부른다.
+    #[cfg(feature = "studio")]
+    pub fn sections(
+        &self,
+    ) -> application::studio_section::SectionService<
+        infrastructure::studio_repository::SqlxSectionRepository,
+    > {
+        application::studio_section::SectionService::new(
+            infrastructure::studio_repository::SqlxSectionRepository::new(self.pool.clone()),
+        )
+    }
+
     /// SNS 마케팅 발행 유스케이스 조립 (D-263) — `state.social().create(..)` 처럼 부른다.
     pub fn social(
         &self,

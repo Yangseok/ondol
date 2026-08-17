@@ -181,25 +181,11 @@ pub(super) fn studio_writer(
 /// POST /studio/{id}/outline/clear — 목차(장·절·본문) 전체 삭제. 프로젝트는 유지(planning으로).
 /// 집필/퇴고 진행 중인지 — 대기·실행 잡이 있거나 생성·퇴고 중인 절이 있으면 true.
 /// 진행 중 삭제(절/목차/프로젝트)를 막아 워커가 사라진 노드를 처리하다 꼬이는 것을 방지.
+///
+/// 판정 SQL 은 `infrastructure::studio_repository` 한 곳에 있다 (D-263) — 화면 일곱 곳이
+/// 부르는 규칙이라 각자 조회하면 하나만 고쳐지는 일이 생긴다.
 pub(super) async fn project_busy(state: &AppState, project_id: i64) -> Result<bool> {
-    // 일시정지/종료된 프로젝트는 워커가 잡을 집지 않으므로(진행 중 아님) 삭제를 허용한다
-    // — 종료 후에도 잔여 상태 때문에 영영 못 지우던 교착을 푼다. paused면 즉시 not-busy.
-    let paused: bool = sqlx::query_scalar("SELECT paused FROM book_projects WHERE id=$1")
-        .bind(project_id)
-        .fetch_optional(&state.pool)
-        .await?
-        .unwrap_or(false);
-    if paused {
-        return Ok(false);
-    }
-    let (n,): (i64,) = sqlx::query_as(
-        "SELECT (SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running'))
-              + (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status IN ('generating','reviewing'))",
-    )
-    .bind(project_id)
-    .fetch_one(&state.pool)
-    .await?;
-    Ok(n > 0)
+    Ok(state.sections().project_busy(project_id).await?)
 }
 
 mod projects;
@@ -207,6 +193,10 @@ mod outline;
 mod bible;
 mod publish;
 mod nodes;
+/// 목차 **구조** 편집(추가·삭제·이동) — 절의 내용이 아니라 자리를 바꾼다 (D-263 분해).
+mod outline_edit;
+/// 집필 제어(시작·퇴고·일시정지·종료) — 절 하나가 아니라 프로젝트 진행을 다룬다 (D-263 분해).
+mod write;
 mod critique;
 mod media;
 pub use projects::*;
@@ -214,6 +204,8 @@ pub use outline::*;
 pub use bible::*;
 pub use publish::*;
 pub use nodes::*;
+pub use outline_edit::*;
+pub use write::*;
 pub use critique::*;
 pub use media::*;
 
