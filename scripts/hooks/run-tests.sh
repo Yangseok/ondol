@@ -4,7 +4,7 @@
 # 수동 클릭 테스트를 대체한다. 감시 대상 파일 변경이 없으면 건너뛴다(불필요한 빌드 방지).
 # .rs 외에 템플릿/스킨/정적 자산/i18n JSON/마이그레이션 SQL도 감지한다 — i18n 파리티
 # 테스트나 템플릿 렌더 테스트가 .rs 변경 없이도 돌아야 하기 때문(D-103).
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 0
 
 input=$(cat)
 # 이 훅 때문에 이어서 작업 중이면 통과 (무한 루프 방지)
@@ -20,7 +20,7 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   [ -z "$dirty" ] && exit 0
 fi
 
-marker=".claude/.last-test-ok"
+marker=".hooks/.last-test-ok"
 # 마지막 성공 이후 감시 대상 변경이 없으면 재실행하지 않는다
 if [ -f "$marker" ]; then
   changed=$(find crates sites templates skins static \

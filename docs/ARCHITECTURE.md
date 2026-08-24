@@ -530,7 +530,7 @@ cargo run                     # http://127.0.0.1:3000 — 최초 기동이면 �
 병렬로 돌리므로, 같은 전역 상태를 두 파일이 만지는 순간 `#[serial]`은 조용히 무력해진다.
 실제로 `social.rs`/`social_queue.rs`가 같은 워커 큐를 집어가며 그렇게 깨졌고, 증상은
 "단독 실행은 통과, 전체 실행만 실패"였다(D-263). 작업을 마칠 때마다
-Stop 훅(`.claude/hooks/run-tests.sh`)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
+Stop 훅(`scripts/hooks/run-tests.sh`, Claude Code/Codex 공용)이 자동 실행한다 — 감지 대상은 `.rs`뿐 아니라 템플릿/스킨/정적
 자산/i18n JSON/마이그레이션 SQL까지다(D-103). **새 기능 추가 시 해당 슬라이스(또는 새 `tests/<기능>.rs`)에 흐름을 더한다.**
 
 테스트 규율 (D-035/D-036/D-103): 도메인 규칙(불변식·분기·계산)이 2개 이상인 기능은 domain/application에

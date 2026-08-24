@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stop 훅: 코드(src/, templates/, Cargo.toml)가 docs/DECISIONS.md 보다 최신이면
 # 의사결정 기록 갱신을 요구한다. 문서를 갱신(또는 touch)하면 통과하므로 무한 루프 없음.
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 0
 
 input=$(cat)
 # 이미 이 훅 때문에 한 번 이어서 작업한 경우는 통과 (무한 루프 방지 2중 장치)

@@ -6,8 +6,8 @@
 !/.env.example
 .omc/
 
-# 자동 테스트 훅의 마지막 성공 마커 (D-034)
-.claude/.last-test-ok
+# 자동 테스트 훅의 마지막 성공 마커 (D-034, D-264)
+.hooks/
 
 # claude.ai/design 동기화용 프리뷰 번들 (빌드 산출물)
 .design-sync/
