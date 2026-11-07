@@ -634,7 +634,9 @@ async fn guest_cart_merges_once_and_repeated_login_does_not_multiply() {
     assert_eq!(guest_rows, 0, "게스트 장바구니는 비워진다");
 
     // 로그아웃 후 같은 세션으로 재로그인 → 수량이 늘지 않아야 한다
-    app.post_form(&guest, "/logout", "/", &[]).await;
+    // (로그아웃은 GET 이다 — 예전에는 POST 로 보내 405 가 났고, 로그인 상태 그대로 재로그인을 시험하고 있었다)
+    let res = app.cget(&guest, "/logout").await;
+    assert_eq!(res.status(), 303, "로그아웃");
     let res = app
         .post_form(&guest, "/login", "/login", &[("username", &username), ("password", common::PW)])
         .await;
