@@ -47,6 +47,7 @@ cargo run   # 첫 기동 시 스키마 생성 + admin 비밀번호 콘솔 출력
 
 - **화면 변경**: 코어 템플릿을 직접 고치지 말고, 같은 상대 경로로 `SITE_TEMPLATE_DIR`에 복사해 수정한다 (예: `site-templates/base.html`). 기동 시 코어 템플릿을 덮어쓴다.
 - **기능 추가**: `SiteHooks` 구현 — `routes()`(새 경로만, 코어와 겹치면 기동 시 패닉), `init_db()`(사이트 전용 테이블, IF NOT EXISTS로 멱등하게), `hourly()`(주기 작업). 예시는 `sites/main/src/main.rs` 주석 참고.
+- **데모·초기 데이터 시드**: 그룹/게시판/글/댓글/회원/테마 활성은 직접 SQL·SeaORM 을 쓰지 말고 코어 `ondol_core::demo` 툴킷(`ensure_group`·`ensure_board`·`board_is_empty`·`insert_posts`·`activate_theme_once` …, D-286)을 쓴다 — 전부 멱등이고 코어 통합 테스트가 덮는다. 본보기는 `sites/forum/src/main.rs`. 회원 프로필 JSON(`/profile.json`)도 `demo::member_profile_json` 을 `routes()` 에 마운트하면 된다.
 - **의존성**: axum/sea_orm 등은 `ondol_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
 - **코어를 고치고 싶다면**: 그것은 뼈대가 일반화가 덜 된 신호다. 뼈대 저장소에서 설정/확장 지점으로 구현하고 태그를 발행한 뒤 머지로 받는다.
 

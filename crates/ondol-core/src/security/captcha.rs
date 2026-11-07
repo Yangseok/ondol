@@ -295,20 +295,6 @@ async fn verify_turnstile(state: &AppState, token: &str) -> bool {
     }
 }
 
-// ----- 구 공개 API (D-081 폐기 정책: 한 버전 유예) -----
-
-/// D-091 이전의 산술 전용 API. 파생 사이트 호환용으로 한 버전 유지.
-#[deprecated(note = "D-091: security::captcha_challenge(state, session)를 사용하세요 (프로바이더 선택제)")]
-pub async fn new_captcha(session: &Session) -> crate::error::Result<String> {
-    new_arithmetic(session).await
-}
-
-/// D-091 이전의 산술 전용 API. 파생 사이트 호환용으로 한 버전 유지.
-#[deprecated(note = "D-091: security::captcha_verify(state, session, input, token)를 사용하세요")]
-pub async fn verify_captcha(session: &Session, input: &str) -> crate::error::Result<bool> {
-    verify_arithmetic(session, input).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

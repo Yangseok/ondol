@@ -4,6 +4,8 @@
 //! 구조화 필드(회사·지역·경력·연봉)는 category(직무) + summary/본문 규약으로 표현한다.
 //! 진짜 도메인 테이블(jobs/companies/applications)·필터·지원 플로우는 후속 심화 과제.
 //! 트랙 A: `themes/jobs`(공고 카드) / 트랙 B: `fronts/jobs`. 코어 무수정.
+//! 시드 골격(그룹·게시판·글·테마)은 코어 `demo` 툴킷이다(D-286) — 여기는 공고 **데이터**와
+//! 채용 도메인(지원·구조화 상세·검색)만 든다.
 
 use std::collections::HashMap;
 
@@ -11,12 +13,9 @@ use ondol_core::axum::extract::{Path, Query, State};
 use ondol_core::axum::response::{IntoResponse, Redirect, Response};
 use ondol_core::axum::routing::{get, post};
 use ondol_core::axum::{Form, Json, Router};
-use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
+use ondol_core::demo::{self, BoardSpec, PostSeed};
 use ondol_core::handlers::{guard, page_context, render};
-use ondol_core::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, Set, Statement,
-};
+use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::tower_sessions::Session;
 use ondol_core::{anyhow, AppState, SiteHooks};
 
@@ -67,28 +66,41 @@ impl SiteHooks for JobsSite {
         .await?;
         seed_jobs(db).await?;
         seed_job_details(db).await?;
-        seed_headless_client(db).await
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Jobs Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "board:read",
+        )
+        .await
     }
 }
 
-/// 구조화 검색 (D-128) — 직무(cat)·지역(region)·경력(career) 필터.
-/// 게시글 + job_details 조인. 트랙 B 프런트의 지역/경력 필터가 이 계약을 소비한다.
+/// 구조화 검색 응답 행 (D-128) — 트랙 B 프런트의 지역/경력 필터가 소비하는 계약.
+#[derive(ondol_core::serde::Serialize)]
+#[serde(crate = "ondol_core::serde")]
+struct Job {
+    id: i64,
+    title: String,
+    category: String,
+    company: String,
+    location: String,
+    region: String,
+    career: String,
+    salary: String,
+}
+
+/// 구조화 검색 (D-128) — 직무(cat)·지역(region)·경력(career) 필터. 게시글 + job_details 조인.
+///
+/// DB 오류는 `?` 로 올린다(500). 예전에는 `unwrap_or_default()` 로 삼켜 빈 목록(200)을 돌려줬다 —
+/// 장애와 "결과 없음"을 프런트가 구분할 수 없었다(D-100 이 공개 API 에서 지운 결함, D-286).
 async fn jobs_search(
     State(state): State<AppState>,
     Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
-    #[derive(ondol_core::serde::Serialize)]
-    #[serde(crate = "ondol_core::serde")]
-    struct Job {
-        id: i64,
-        title: String,
-        category: String,
-        company: String,
-        location: String,
-        region: String,
-        career: String,
-        salary: String,
-    }
+) -> ondol_core::error::Result<Json<Vec<Job>>> {
     // (id, title, category, company, location, region, career, salary)
     type Row = (i64, String, String, String, String, String, String, String);
     let cat = q.get("cat").cloned().unwrap_or_default();
@@ -112,8 +124,7 @@ async fn jobs_search(
     .bind(&region)
     .bind(&career)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let jobs: Vec<Job> = rows
         .into_iter()
         .map(|(id, title, category, company, location, region, career, salary)| Job {
@@ -127,7 +138,7 @@ async fn jobs_search(
             salary,
         })
         .collect();
-    Json(jobs)
+    Ok(Json(jobs))
 }
 
 /// 데모 공고의 문자열 메타(summary "회사 · 지역 · 경력 · 연봉")를 구조화 컬럼으로 파싱해 채운다.
@@ -137,9 +148,8 @@ async fn seed_job_details(db: &DatabaseConnection) -> anyhow::Result<()> {
         "SELECT p.id, p.summary FROM posts p JOIN boards b ON b.id = p.board_id
          WHERE b.slug = 'jobs' AND p.summary <> ''",
     )
-    .fetch_all(&db.get_postgres_connection_pool().clone())
-    .await
-    .unwrap_or_default();
+    .fetch_all(db.get_postgres_connection_pool())
+    .await?;
     for (post_id, summary) in rows {
         // "회사 · 지역 · 경력 · 연봉"
         let parts: Vec<&str> = summary.split(" · ").map(str::trim).collect();
@@ -253,145 +263,44 @@ async fn job_apply(
 }
 
 async fn seed_jobs(db: &DatabaseConnection) -> anyhow::Result<()> {
-    let group_id = match board_groups::Entity::find()
-        .filter(board_groups::Column::Name.eq("채용"))
-        .one(db)
-        .await?
-    {
-        Some(g) => g.id,
-        None => {
-            board_groups::ActiveModel {
-                name: Set("채용".to_string()),
-                sort_order: Set(3),
-                ..Default::default()
-            }
-            .insert(db)
-            .await?
-            .id
-        }
-    };
-
-    if boards::Entity::find()
-        .filter(boards::Column::Slug.eq("jobs"))
-        .one(db)
-        .await?
-        .is_none()
-    {
-        boards::ActiveModel {
-            slug: Set("jobs".to_string()),
-            name: Set("채용 공고".to_string()),
-            description: Set("지금 뽑는 포지션. 직무·지역·경력으로 살펴보세요.".to_string()),
-            group_id: Set(Some(group_id)),
-            categories: Set("개발|디자인|마케팅|기획".to_string()),
-            skin: Set("list".to_string()),
-            list_level: Set(1),
-            read_level: Set(1),
-            write_level: Set(2),
-            comment_level: Set(1),
-            download_level: Set(1),
-            point_write: Set(10),
-            point_comment: Set(5),
-            point_download: Set(0),
-            manager_id: Set(None),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-    }
-
-    if let Some(board) = boards::Entity::find()
-        .filter(boards::Column::Slug.eq("jobs"))
-        .one(db)
-        .await?
-    {
-        let has_posts = posts::Entity::find()
-            .filter(posts::Column::BoardId.eq(board.id))
-            .count(db)
-            .await?
-            > 0;
-        if !has_posts {
-            let admin_id = users::Entity::find()
-                .filter(users::Column::Username.eq("admin"))
-                .one(db)
-                .await?
-                .map(|u| u.id);
-
-            // (포지션, 직무, "회사 · 지역 · 경력 · 연봉")
-            // summary 와 본문 첫 줄에 같은 메타를 넣어 트랙 A(list summary)·트랙 B(본문) 모두에서 보이게 한다.
-            let demo = [
-                ("프론트엔드 개발자", "개발", "토스뱅크 · 서울 강남 · 경력 3~5년 · 6,000만원~"),
-                ("Rust 백엔드 엔지니어", "개발", "우아한형제들 · 서울 · 신입가능 · 협의"),
-                ("프로덕트 디자이너", "디자인", "당근 · 서울 서초 · 경력 3년+ · 5,500만원~"),
-                ("그로스 마케터", "마케팅", "리디 · 서울 · 경력 2년+ · 협의"),
-                ("프로덕트 매니저", "기획", "쿠팡 · 서울 송파 · 경력 5년+ · 7,000만원~"),
-                ("데이터 엔지니어", "개발", "카카오 · 판교 · 경력 3년+ · 6,500만원~"),
-            ];
-            for (title, category, meta) in demo {
-                let content = format!("{meta}\n\n이 포지션에 지원하려면 이력서를 등록하고 지원하기를 눌러주세요.");
-                posts::ActiveModel {
-                    board_id: Set(board.id),
-                    user_id: Set(admin_id),
-                    guest_name: Set(String::new()),
-                    guest_password: Set(String::new()),
-                    title: Set(title.to_string()),
-                    content: Set(content),
-                    category: Set(category.to_string()),
-                    summary: Set(meta.to_string()),
-                    cover_image: Set(String::new()),
-                    ..Default::default()
-                }
-                .insert(db)
-                .await?;
-            }
-        }
-    }
-
-    if site_settings::Entity::find_by_id("seeded_jobs".to_string())
-        .one(db)
-        .await?
-        .is_none()
-    {
-        match site_settings::Entity::find_by_id("theme".to_string())
-            .one(db)
-            .await?
-        {
-            Some(existing) => {
-                let mut am: site_settings::ActiveModel = existing.into();
-                am.value = Set("jobs".to_string());
-                am.update(db).await?;
-            }
-            None => {
-                site_settings::ActiveModel {
-                    key: Set("theme".to_string()),
-                    value: Set("jobs".to_string()),
-                }
-                .insert(db)
-                .await?;
-            }
-        }
-        site_settings::ActiveModel {
-            key: Set("seeded_jobs".to_string()),
-            value: Set("1".to_string()),
-        }
-        .insert(db)
-        .await?;
-    }
-
-    Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
+    let group = demo::ensure_group(db, "채용", 3).await?;
+    let board = demo::ensure_board(
         db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Jobs Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "board:read",
+        group,
+        &BoardSpec {
+            slug: "jobs",
+            name: "채용 공고",
+            description: "지금 뽑는 포지션. 직무·지역·경력으로 살펴보세요.",
+            categories: "개발|디자인|마케팅|기획",
+            write_level: 2,
+        },
     )
-    .await
+    .await?;
+
+    if demo::board_is_empty(db, board).await? {
+        let admin = demo::admin_id(db).await?;
+        // (포지션, 직무, "회사 · 지역 · 경력 · 연봉")
+        // summary 와 본문 첫 줄에 같은 메타를 넣어 트랙 A(list summary)·트랙 B(본문) 모두에서 보이게 한다.
+        let posts: Vec<PostSeed> = [
+            ("프론트엔드 개발자", "개발", "토스뱅크 · 서울 강남 · 경력 3~5년 · 6,000만원~"),
+            ("Rust 백엔드 엔지니어", "개발", "우아한형제들 · 서울 · 신입가능 · 협의"),
+            ("프로덕트 디자이너", "디자인", "당근 · 서울 서초 · 경력 3년+ · 5,500만원~"),
+            ("그로스 마케터", "마케팅", "리디 · 서울 · 경력 2년+ · 협의"),
+            ("프로덕트 매니저", "기획", "쿠팡 · 서울 송파 · 경력 5년+ · 7,000만원~"),
+            ("데이터 엔지니어", "개발", "카카오 · 판교 · 경력 3년+ · 6,500만원~"),
+        ]
+        .into_iter()
+        .map(|(title, category, meta)| {
+            let content = format!("{meta}\n\n이 포지션에 지원하려면 이력서를 등록하고 지원하기를 눌러주세요.");
+            PostSeed::new(title, content, category).summary(meta).author(admin)
+        })
+        .collect();
+        demo::insert_posts(db, board, &posts).await?;
+    }
+
+    // 첫 시드에서만 트랙 A 테마를 jobs 로 활성(관리자가 이후 변경 가능).
+    demo::activate_theme_once(db, "jobs", "seeded_jobs").await?;
+    Ok(())
 }
 
 #[ondol_core::tokio::main]

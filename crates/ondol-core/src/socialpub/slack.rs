@@ -1,10 +1,10 @@
 //! 슬랙 인커밍 웹훅 채널 (D-259).
 //!
-//! `discord.rs`와 정확히 같은 모양이다 — `credential` = 웹훅 URL 전체(그 자체가
-//! 자격증명), 호스트를 `hooks.slack.com`으로 못박아 이 기능이 임의 URL 발사대가
-//! 되는 것을 막고, 등록 시 1차 검증 + 전송 시 재검증(DNS 리바인딩 대비)한다.
+//! `discord.rs`와 정확히 같은 모양이다 — `credential` = 웹훅 URL 전체(그 자체가 자격증명).
+//! 전송·SSRF 재검증·가리기는 웹훅 골격([`super::webhook`])이 하고, 여기서는 호스트를
+//! `hooks.slack.com`으로 못박아 이 기능이 임의 URL 발사대가 되는 것을 막는다.
 
-use super::{failure_from, ChannelError, Published, SocialChannel, TIMEOUT};
+use super::{webhook, ChannelError, Published, SocialChannel};
 use crate::domain::social::Failure;
 
 pub struct Slack;
@@ -36,38 +36,11 @@ impl SocialChannel for Slack {
             if !is_slack_webhook(url) {
                 return Err(ChannelError::new(Failure::Invalid, "not a slack webhook URL"));
             }
-            if !crate::handlers::api::webhook_url_is_safe(url).await {
-                return Err(ChannelError::new(Failure::Invalid, "blocked address (SSRF guard)"));
-            }
-
-            let resp = http
-                .post(url)
-                .timeout(TIMEOUT)
-                .json(&serde_json::json!({ "text": body }))
-                .send()
-                .await
-                .map_err(|e| ChannelError::transport(format!("slack request failed: {}", redact(&e.to_string(), url))))?;
-
-            if !resp.status().is_success() {
-                let mut err = failure_from(resp).await;
-                err.detail = redact(&err.detail, url);
-                return Err(err);
-            }
+            webhook::post_json(http, url, &serde_json::json!({ "text": body }), "slack").await?;
             // 슬랙 웹훅은 본문에 "ok"만 준다 — 남길 식별자가 없다.
             Ok(Published::default())
         })
     }
-}
-
-/// 웹훅 URL을 오류 메시지에서 가린다(discord.rs와 동일한 이유).
-fn redact(s: &str, url: &str) -> String {
-    let mut out = s.replace(url, "***");
-    if let Some(token) = url.trim_end_matches('/').rsplit('/').next() {
-        if token.len() >= 8 {
-            out = out.replace(token, "***");
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -89,11 +62,10 @@ mod tests {
         assert!(!is_slack_webhook("https://slack.com/services/T00/B00/x"), "hooks. 없는 도메인 거부");
     }
 
-    #[test]
-    fn webhook_url_never_survives_in_an_error_message() {
-        let url = "https://hooks.slack.com/services/T00/B00/supersecrettoken";
-        let raw = format!("error sending request for url ({url})");
-        let out = redact(&raw, url);
-        assert!(!out.contains("supersecrettoken"), "URL 자체가 자격증명이다");
+    #[tokio::test]
+    async fn foreign_urls_are_refused_before_any_request() {
+        let http = reqwest::Client::new();
+        let err = Slack.publish(&http, "https://slack.com/services/T00/B00/x", "", "hi", None).await.unwrap_err();
+        assert_eq!(err.kind, Failure::Invalid);
     }
 }

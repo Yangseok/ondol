@@ -2,9 +2,8 @@
 //! 게시판이 아니라 위키 컨텍스트(wiki_pages, D-038)를 재사용한다. 코어 무수정.
 //! 트랙 A: `themes/wiki`(인디고 docs) — 위키 진입점은 /wiki. 트랙 B: `fronts/wiki`(사이드바+문서).
 
-use ondol_core::sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement,
-};
+use ondol_core::demo;
+use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::{anyhow, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "wiki-headless";
@@ -19,7 +18,16 @@ impl SiteHooks for WikiSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_wiki(db).await?;
-        seed_headless_client(db).await
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Wiki Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "wiki:read search:read",
+        )
+        .await
     }
 }
 
@@ -62,46 +70,10 @@ async fn seed_wiki(db: &DatabaseConnection) -> anyhow::Result<()> {
         }
     }
 
-    // 첫 시드에서만 트랙 A 테마를 wiki 로 활성.
-    let seeded = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "SELECT 1 FROM site_settings WHERE key='seeded_wiki_site'".to_string(),
-        ))
-        .await?
-        .is_some();
-    if !seeded {
-        db.execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('theme','wiki')
-             ON CONFLICT (key) DO UPDATE SET value='wiki'",
-            [],
-        ))
-        .await?;
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('seeded_wiki_site','1')
-             ON CONFLICT (key) DO NOTHING"
-                .to_string(),
-        ))
-        .await?;
-    }
+    // 첫 시드에서만 트랙 A 테마를 wiki 로 활성 (코어 demo 툴킷, D-286).
+    demo::activate_theme_once(db, "wiki", "seeded_wiki_site").await?;
 
     Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
-        db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Wiki Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "wiki:read search:read",
-    )
-    .await
 }
 
 #[ondol_core::tokio::main]

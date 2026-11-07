@@ -3,6 +3,7 @@
 //! 트랙 A: 기존 /books 리더를 `themes/studio`로 리스타일(몰입형).
 //! 트랙 B: 코어 신규 공개 읽기 API(/api/v1/books/*, D-112)로 서가·본문 렌더.
 
+use ondol_core::demo;
 use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::{anyhow, SiteHooks};
 
@@ -18,7 +19,16 @@ impl SiteHooks for StudioSite {
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_book(db).await?;
-        seed_headless_client(db).await
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Studio Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "book:read",
+        )
+        .await
     }
 }
 
@@ -119,45 +129,10 @@ async fn seed_book(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
 
-    let seeded = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "SELECT 1 FROM site_settings WHERE key='seeded_studio_site'".to_string(),
-        ))
-        .await?
-        .is_some();
-    if !seeded {
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('theme','studio')
-             ON CONFLICT (key) DO UPDATE SET value='studio'"
-                .to_string(),
-        ))
-        .await?;
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('seeded_studio_site','1')
-             ON CONFLICT (key) DO NOTHING"
-                .to_string(),
-        ))
-        .await?;
-    }
+    // 첫 시드에서만 트랙 A 테마 활성 (코어 demo 툴킷, D-286).
+    demo::activate_theme_once(db, "studio", "seeded_studio_site").await?;
 
     Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
-        db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Studio Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "book:read",
-    )
-    .await
 }
 
 #[ondol_core::tokio::main]

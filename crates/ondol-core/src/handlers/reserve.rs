@@ -166,9 +166,6 @@ pub async fn seats_json(
 #[derive(Deserialize)]
 pub struct SeatForm {
     pub seat: String,
-    /// CSRF 미들웨어가 소비하는 필드 — 역직렬화만 하고 사용하지 않는다
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -224,8 +221,6 @@ pub struct CheckoutForm {
     /// 선점해 둔 좌석들 — `seats=A-01&seats=A-02` (axum_extra Form이 Vec 수집)
     #[serde(default)]
     pub seats: Vec<String>,
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// 지정석 확정 — 성공 시 내 예매로, 실패 시 좌석 화면으로 사유와 함께.
@@ -255,8 +250,6 @@ pub async fn checkout(
 #[derive(Deserialize)]
 pub struct QtyForm {
     pub qty: i64,
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// 정원형 신청 확정.
@@ -286,9 +279,6 @@ pub async fn book_qty(
 pub struct StayForm {
     pub check_in: chrono::NaiveDate,
     pub check_out: chrono::NaiveDate,
-    /// CSRF 미들웨어가 소비하는 필드 — 역직렬화만 하고 사용하지 않는다
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// 기간형(숙박) 예약 확정 (D-113) — 검증/재고는 application::book_stay가 담당.
@@ -409,8 +399,6 @@ pub struct NewSlotForm {
     #[serde(default)]
     pub seat_rows: String,
     pub seat_cols: Option<i64>,
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// `datetime-local` 값("2026-07-25T20:00")을 **사이트 시간대**로 해석해 UTC로 저장한다 (D-006/D-146).
@@ -477,8 +465,6 @@ pub async fn admin_create(
 pub struct ToggleForm {
     /// "active" | "queue"
     pub field: String,
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// 판매 활성/대기열 토글.
@@ -543,8 +529,6 @@ pub struct EditSlotForm {
     pub price: i64,
     pub queue_enabled: Option<String>,
     pub is_active: Option<String>,
-    #[allow(dead_code)]
-    pub csrf_token: Option<String>,
 }
 
 /// POST /admin/reservations/{id}/edit — 회차 수정 (D-165).

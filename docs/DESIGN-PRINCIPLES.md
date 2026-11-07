@@ -110,7 +110,7 @@ Spring 위 원칙들의 이론적 근거. 변경 시 체크리스트로 쓴다.
 | PSA — 파일 저장소(`FileStore`) | ✅ | D-082: `storage.rs` 트레이트(save/read/delete/copy) + LocalFileStore, `AppState.files` 주입, 호출부 8곳 이관 |
 | 자동 테스트(코드 품질) + TDD | ✅ | 단위 100(도메인/유스케이스 포함) + 통합 51(전 기능) + Stop 훅 자동 실행. 도메인/유스케이스는 TDD(D-034~D-036) |
 | 공개 API 폐기(deprecation) 정책 | ✅ | D-081: `#[deprecated]` 표시 후 한 버전 유예, SiteHooks 추가는 기본 구현 필수 — [DERIVED-SITES.md §4](DERIVED-SITES.md) |
-| IoC/DI 잔여 위반 해소 | ✅ | D-090: AI 쿼터 `AppState.ai_quota` 주입 / AI 한도·타임아웃·typst 경로 `Config`로 / 공유 `AppState.http` 클라이언트 — §5 |
+| IoC/DI 잔여 위반 해소 | ✅ | D-090: AI 쿼터 `AppState.ai_quota` 주입(→ D-149 에서 DB 카운터로 대체, D-286 에서 필드 제거) / AI 한도·타임아웃·typst 경로 `Config`로 / 공유 `AppState.http` 클라이언트 — §5 |
 
 > 원칙은 **점진 적용**한다. 동작하는 뼈대를 한 번에 갈아엎지 않고 컨텍스트 단위로 도입한다.
 > 완료: 예외 변환·PSA(메일)·자동 테스트(D-034), DDD 계층+TDD 로직 컨텍스트 전체(D-035/D-036),
@@ -126,7 +126,7 @@ IoC/DI/POJO/AOP/SOLID 관점으로 전수 점검한 결과. 도메인 층 순수
 
 | # | 위반(수정 전) | 원칙 | 수정 결과 |
 |---|---|---|---|
-| 1 | AI 사용량 쿼터가 **전역 싱글턴**(`OnceLock<Mutex<..>>`) — 같은 성격의 `waf_rate`/`login_throttle`은 AppState 주입인데 혼자 전역이라 비일관 + 테스트 격리 불가 | IoC/DI | ✅ `AiQuota` 구조체(`handlers/ai/mod.rs`)로 승격해 `AppState.ai_quota`로 주입 (LoginThrottle과 동형) |
+| 1 | AI 사용량 쿼터가 **전역 싱글턴**(`OnceLock<Mutex<..>>`) — 같은 성격의 `waf_rate`/`login_throttle`은 AppState 주입인데 혼자 전역이라 비일관 + 테스트 격리 불가 | IoC/DI | ✅ `AiQuota` 구조체로 승격해 `AppState.ai_quota`로 주입 (LoginThrottle과 동형). 이후 D-149 가 `ai_usage_daily` DB 카운터로 대체했고 D-286 에서 유예 만료로 제거 |
 | 2 | **요청 경로의 env 직접 읽기** — `AI_DAILY_LIMIT`(요청마다), `AI_TIMEOUT_SECS`(작가 생성마다), `TYPST_BIN`(발행마다). §2.1 규칙 위반 | IoC (CoC) | ✅ `Config.ai_daily_limit`/`ai_timeout_secs`/`typst_bin`으로 이동, 호출부는 `state.config`에서 읽음 (키는 `.env.example`에 기등재) |
 | 3 | `reqwest::Client`를 **호출 지점마다 생성** — 소셜 로그인 콜백마다, AI 작가 생성마다 새 커넥션 풀 (Spring이라면 `RestTemplate` 빈 주입) | DI | ✅ `AppState.http` 공유 주입(`shared_http_client()` — **리다이렉트 추종 금지 기본**, SSRF 방어). 소셜/AI/웹훅/테마설치가 공용, 타임아웃은 요청별 `.timeout()`. AI 작가는 `writer_from_preset(preset, http, timeout)`으로 주입받음 |
 

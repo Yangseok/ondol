@@ -5,9 +5,9 @@
 use std::collections::HashMap;
 
 use ondol_core::axum::extract::{Query, State};
-use ondol_core::axum::response::IntoResponse;
 use ondol_core::axum::routing::get;
 use ondol_core::axum::{Json, Router};
+use ondol_core::demo;
 use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::{anyhow, AppState, SiteHooks};
 
@@ -41,16 +41,28 @@ impl SiteHooks for ShopSite {
         seed_shop(db).await?;
         seed_categories(db).await?;
         seed_reviews(db).await?;
-        seed_headless_client(db).await
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Shop Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "shop:read",
+        )
+        .await
     }
 }
 
 /// 카테고리 목록 + 카테고리별 상품 (D-131) — 트랙 B 카테고리 필터가 소비.
 /// `?category=<id>` 로 필터(미지정이면 전체). 응답: { categories:[{id,name}], products:[...] }.
+///
+/// DB 오류는 `?` 로 올린다(500). 예전에는 `unwrap_or_default()` 로 삼켜 빈 목록(200)을 돌려줬다 —
+/// 장애와 "상품 없음"을 프런트가 구분할 수 없었다(D-100 이 공개 API 에서 지운 결함, D-286).
 async fn shop_catalog(
     State(state): State<AppState>,
     Query(q): Query<HashMap<String, String>>,
-) -> impl IntoResponse {
+) -> ondol_core::error::Result<Json<ondol_core::serde_json::Value>> {
     #[derive(ondol_core::serde::Serialize)]
     #[serde(crate = "ondol_core::serde")]
     struct Cat {
@@ -74,8 +86,7 @@ async fn shop_catalog(
         "SELECT id, name FROM shop_categories ORDER BY sort_order, id",
     )
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let category: i64 = q.get("category").and_then(|s| s.parse().ok()).unwrap_or(0);
     let products: Vec<ProductRow> = ondol_core::sqlx::query_as(
         "SELECT id, name, price, stock, summary, image, category_id FROM shop_products
@@ -84,9 +95,8 @@ async fn shop_catalog(
     )
     .bind(category)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
-    Json(ondol_core::serde_json::json!({
+    .await?;
+    Ok(Json(ondol_core::serde_json::json!({
         "categories": cats.into_iter().map(|(id, name)| Cat { id, name }).collect::<Vec<_>>(),
         "products": products
             .into_iter()
@@ -94,7 +104,7 @@ async fn shop_catalog(
                 id, name, price, stock, summary, image, category_id,
             })
             .collect::<Vec<_>>(),
-    }))
+    })))
 }
 
 /// 카테고리 시드 + 상품 배정 (D-131) — 멱등. 카테고리를 만들고 상품에 category_id를 채운다.
@@ -167,30 +177,8 @@ async fn seed_shop(db: &DatabaseConnection) -> anyhow::Result<()> {
         }
     }
 
-    // 첫 시드에서만 트랙 A 테마를 shop 으로 활성.
-    let seeded = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "SELECT 1 FROM site_settings WHERE key='seeded_shop_site'".to_string(),
-        ))
-        .await?
-        .is_some();
-    if !seeded {
-        db.execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('theme','shop')
-             ON CONFLICT (key) DO UPDATE SET value='shop'",
-            [],
-        ))
-        .await?;
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('seeded_shop_site','1')
-             ON CONFLICT (key) DO NOTHING"
-                .to_string(),
-        ))
-        .await?;
-    }
+    // 첫 시드에서만 트랙 A 테마를 shop 으로 활성 (코어 demo 툴킷, D-286).
+    demo::activate_theme_once(db, "shop", "seeded_shop_site").await?;
 
     Ok(())
 }
@@ -243,20 +231,6 @@ async fn seed_reviews(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
     Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
-        db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Shop Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "shop:read",
-    )
-    .await
 }
 
 #[ondol_core::tokio::main]

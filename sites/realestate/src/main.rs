@@ -3,20 +3,30 @@
 //! MVP 범위: **게시판 인프라 재사용**(각 글 = 매물). 거래유형=category(전세/월세/매매),
 //! 가격·면적·층=summary/본문 규약. 진짜 매물 도메인 테이블·**지도(SDK) 연동**은 후속 심화 과제.
 //! 트랙 A: `themes/realestate`(매물 카드 그리드) / 트랙 B: `fronts/realestate`. 코어 무수정.
+//! 시드 골격(그룹·게시판·글·사진·테마)은 코어 `demo` 툴킷이다(D-286) — 여기는 매물 **데이터**와
+//! 매물 도메인(좌표·구조화 상세·검색)만 든다.
 
-use ondol_core::axum::extract::State;
-use ondol_core::axum::response::IntoResponse;
+use std::collections::HashMap;
+
+use ondol_core::axum::extract::{Query, State};
 use ondol_core::axum::routing::get;
 use ondol_core::axum::{Json, Router};
-use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
-use ondol_core::sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait,
-    PaginatorTrait, QueryFilter, Set, Statement,
-};
+use ondol_core::demo::{self, BoardSpec, PostSeed};
+use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::{anyhow, AppState, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "realestate-headless";
 const DEMO_CLIENT_SECRET: &str = "realestate-headless-demo-secret";
+
+/// 시드 매물의 사진 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).
+const COVERS: &[(&str, &str)] = &[
+    ("역세권 신축 오피스텔", "/themes/realestate/assets/photos/1.webp"),
+    ("볕 잘 드는 투룸 빌라", "/themes/realestate/assets/photos/2.webp"),
+    ("한강뷰 아파트", "/themes/realestate/assets/photos/3.webp"),
+    ("리모델링 원룸", "/themes/realestate/assets/photos/4.webp"),
+    ("조용한 주택가 전세", "/themes/realestate/assets/photos/5.webp"),
+    ("신혼 아파트 매매", "/themes/realestate/assets/photos/6.webp"),
+];
 
 struct RealestateSite;
 
@@ -59,31 +69,43 @@ impl SiteHooks for RealestateSite {
         seed_listings(db).await?;
         seed_geo(db).await?;
         seed_re_details(db).await?;
-        backfill_covers(db).await?;
-        seed_headless_client(db).await
+        demo::backfill_covers(db, COVERS).await?;
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Realestate Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "board:read",
+        )
+        .await
     }
 }
 
+/// 구조화 검색 응답 행 (D-128) — 트랙 B 의 면적 필터가 소비하는 계약.
+#[derive(ondol_core::serde::Serialize)]
+#[serde(crate = "ondol_core::serde")]
+struct Listing {
+    id: i64,
+    title: String,
+    deal: String,
+    price: String,
+    area_m2: f64,
+    floor: i32,
+    district: String,
+    cover: String,
+}
+
 /// 구조화 검색 (D-128) — 거래유형(deal)·면적 밴드(area: small≤40 / medium 40~70 / large>70) 필터.
-/// 게시글 + re_details 조인. 트랙 B의 면적 필터가 이 계약을 소비한다.
+/// 게시글 + re_details 조인.
+///
+/// DB 오류는 `?` 로 올린다(500). 예전에는 `unwrap_or_default()` 로 삼켜 빈 목록(200)을 돌려줬다 —
+/// 장애와 "결과 없음"을 프런트가 구분할 수 없었다(D-100 이 공개 API 에서 지운 결함, D-286).
 async fn re_search(
     State(state): State<AppState>,
-    ondol_core::axum::extract::Query(q): ondol_core::axum::extract::Query<
-        std::collections::HashMap<String, String>,
-    >,
-) -> impl IntoResponse {
-    #[derive(ondol_core::serde::Serialize)]
-    #[serde(crate = "ondol_core::serde")]
-    struct Listing {
-        id: i64,
-        title: String,
-        deal: String,
-        price: String,
-        area_m2: f64,
-        floor: i32,
-        district: String,
-        cover: String,
-    }
+    Query(q): Query<HashMap<String, String>>,
+) -> ondol_core::error::Result<Json<Vec<Listing>>> {
     // (id, title, deal, price, area_m2, floor, district, cover)
     type Row = (i64, String, String, String, f64, i32, String, String);
     let deal = q.get("deal").cloned().unwrap_or_default();
@@ -109,8 +131,7 @@ async fn re_search(
     .bind(amin)
     .bind(amax)
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let listings: Vec<Listing> = rows
         .into_iter()
         .map(|(id, title, deal, price, area_m2, floor, district, cover)| Listing {
@@ -124,7 +145,7 @@ async fn re_search(
             cover,
         })
         .collect();
-    Json(listings)
+    Ok(Json(listings))
 }
 
 /// 데모 매물의 문자열 메타(summary "가격 · 면적㎡ · 층 · 지역구 동")를 구조화 컬럼으로 파싱.
@@ -134,9 +155,8 @@ async fn seed_re_details(db: &DatabaseConnection) -> anyhow::Result<()> {
         "SELECT p.id, p.category, p.summary FROM posts p JOIN boards b ON b.id = p.board_id
          WHERE b.slug = 'listings' AND p.summary <> ''",
     )
-    .fetch_all(&db.get_postgres_connection_pool().clone())
-    .await
-    .unwrap_or_default();
+    .fetch_all(db.get_postgres_connection_pool())
+    .await?;
     for (post_id, deal, summary) in rows {
         // "가격 · 면적㎡ · 층 · 지역구 동"
         let parts: Vec<&str> = summary.split(" · ").map(str::trim).collect();
@@ -176,38 +196,20 @@ async fn seed_re_details(db: &DatabaseConnection) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 시드 매물에 사진 부여 (D-116) — 제목 기준 멱등(사진 도입 전 시드된 기존 DB에도 적용).
-async fn backfill_covers(db: &DatabaseConnection) -> anyhow::Result<()> {
-    for (title, img) in [
-        ("역세권 신축 오피스텔", "/themes/realestate/assets/photos/1.webp"),
-        ("볕 잘 드는 투룸 빌라", "/themes/realestate/assets/photos/2.webp"),
-        ("한강뷰 아파트", "/themes/realestate/assets/photos/3.webp"),
-        ("리모델링 원룸", "/themes/realestate/assets/photos/4.webp"),
-        ("조용한 주택가 전세", "/themes/realestate/assets/photos/5.webp"),
-        ("신혼 아파트 매매", "/themes/realestate/assets/photos/6.webp"),
-    ] {
-        db.execute(Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE posts SET cover_image=$2 WHERE title=$1 AND cover_image=''",
-            [title.into(), img.into()],
-        ))
-        .await?;
-    }
-    Ok(())
+/// 지도 핀 (D-114) — 좌표 있는 공개 매물만. 가격은 summary 첫 토큰(시드 규약).
+#[derive(ondol_core::serde::Serialize)]
+#[serde(crate = "ondol_core::serde")]
+struct Pin {
+    id: i64,
+    title: String,
+    deal: String,
+    price: String,
+    lat: f64,
+    lng: f64,
 }
 
-/// 지도 핀 소스 — 좌표 있는 공개 매물만. 가격은 summary 첫 토큰(시드 규약).
-async fn geo_json(State(state): State<AppState>) -> impl IntoResponse {
-    #[derive(ondol_core::serde::Serialize)]
-    #[serde(crate = "ondol_core::serde")]
-    struct Pin {
-        id: i64,
-        title: String,
-        deal: String,
-        price: String,
-        lat: f64,
-        lng: f64,
-    }
+/// 지도 핀 소스 — DB 오류는 `?` 로 올린다(500, `re_search` 와 같은 이유).
+async fn geo_json(State(state): State<AppState>) -> ondol_core::error::Result<Json<Vec<Pin>>> {
     let rows: Vec<(i64, String, String, String, f64, f64)> = ondol_core::sqlx::query_as(
         "SELECT p.id, p.title, p.category, split_part(p.summary, ' · ', 1), g.lat, g.lng
          FROM posts p
@@ -217,13 +219,12 @@ async fn geo_json(State(state): State<AppState>) -> impl IntoResponse {
          ORDER BY p.id DESC LIMIT 200",
     )
     .fetch_all(&state.pool)
-    .await
-    .unwrap_or_default();
+    .await?;
     let pins: Vec<Pin> = rows
         .into_iter()
         .map(|(id, title, deal, price, lat, lng)| Pin { id, title, deal, price, lat, lng })
         .collect();
-    Json(pins)
+    Ok(Json(pins))
 }
 
 /// 데모 매물 좌표 시드 (D-114) — 제목 매칭으로 멱등(기존 DB에도 보강).
@@ -250,145 +251,44 @@ async fn seed_geo(db: &DatabaseConnection) -> anyhow::Result<()> {
 }
 
 async fn seed_listings(db: &DatabaseConnection) -> anyhow::Result<()> {
-    let group_id = match board_groups::Entity::find()
-        .filter(board_groups::Column::Name.eq("매물"))
-        .one(db)
-        .await?
-    {
-        Some(g) => g.id,
-        None => {
-            board_groups::ActiveModel {
-                name: Set("매물".to_string()),
-                sort_order: Set(3),
-                ..Default::default()
-            }
-            .insert(db)
-            .await?
-            .id
-        }
-    };
-
-    if boards::Entity::find()
-        .filter(boards::Column::Slug.eq("listings"))
-        .one(db)
-        .await?
-        .is_none()
-    {
-        boards::ActiveModel {
-            slug: Set("listings".to_string()),
-            name: Set("매물".to_string()),
-            description: Set("전세·월세·매매 매물. 지역과 조건으로 찾아보세요.".to_string()),
-            group_id: Set(Some(group_id)),
-            categories: Set("전세|월세|매매".to_string()),
-            skin: Set("list".to_string()),
-            list_level: Set(1),
-            read_level: Set(1),
-            write_level: Set(2),
-            comment_level: Set(1),
-            download_level: Set(1),
-            point_write: Set(10),
-            point_comment: Set(5),
-            point_download: Set(0),
-            manager_id: Set(None),
-            ..Default::default()
-        }
-        .insert(db)
-        .await?;
-    }
-
-    if let Some(board) = boards::Entity::find()
-        .filter(boards::Column::Slug.eq("listings"))
-        .one(db)
-        .await?
-    {
-        let has_posts = posts::Entity::find()
-            .filter(posts::Column::BoardId.eq(board.id))
-            .count(db)
-            .await?
-            > 0;
-        if !has_posts {
-            let admin_id = users::Entity::find()
-                .filter(users::Column::Username.eq("admin"))
-                .one(db)
-                .await?
-                .map(|u| u.id);
-
-            // (제목, 거래유형, 가격, "면적 · 층 · 지역")
-            let demo = [
-                ("역세권 신축 오피스텔", "전세", "3억 2,000", "33㎡ · 12층 · 강남구 역삼동"),
-                ("볕 잘 드는 투룸 빌라", "월세", "1,000 / 70", "45㎡ · 3층 · 마포구 연남동"),
-                ("한강뷰 아파트", "매매", "9억 8,000", "84㎡ · 15층 · 성동구 성수동"),
-                ("리모델링 원룸", "월세", "500 / 55", "23㎡ · 5층 · 관악구 봉천동"),
-                ("조용한 주택가 전세", "전세", "4억 5,000", "59㎡ · 2층 · 서대문구 연희동"),
-                ("신혼 아파트 매매", "매매", "6억 2,000", "74㎡ · 9층 · 송파구 문정동"),
-            ];
-            for (title, deal, price, detail) in demo {
-                // 본문 첫 줄 = "거래유형 가격" 메타, 둘째 줄 = 면적/층/지역.
-                let content = format!("{deal} {price}\n{detail}\n\n채광과 교통이 좋은 매물입니다. 방문 예약 후 확인하세요.");
-                posts::ActiveModel {
-                    board_id: Set(board.id),
-                    user_id: Set(admin_id),
-                    guest_name: Set(String::new()),
-                    guest_password: Set(String::new()),
-                    title: Set(title.to_string()),
-                    content: Set(content),
-                    category: Set(deal.to_string()),
-                    summary: Set(format!("{price} · {detail}")),
-                    cover_image: Set(String::new()),
-                    ..Default::default()
-                }
-                .insert(db)
-                .await?;
-            }
-        }
-    }
-
-    if site_settings::Entity::find_by_id("seeded_realestate".to_string())
-        .one(db)
-        .await?
-        .is_none()
-    {
-        match site_settings::Entity::find_by_id("theme".to_string())
-            .one(db)
-            .await?
-        {
-            Some(existing) => {
-                let mut am: site_settings::ActiveModel = existing.into();
-                am.value = Set("realestate".to_string());
-                am.update(db).await?;
-            }
-            None => {
-                site_settings::ActiveModel {
-                    key: Set("theme".to_string()),
-                    value: Set("realestate".to_string()),
-                }
-                .insert(db)
-                .await?;
-            }
-        }
-        site_settings::ActiveModel {
-            key: Set("seeded_realestate".to_string()),
-            value: Set("1".to_string()),
-        }
-        .insert(db)
-        .await?;
-    }
-
-    Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
+    let group = demo::ensure_group(db, "매물", 3).await?;
+    let board = demo::ensure_board(
         db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Realestate Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "board:read",
+        group,
+        &BoardSpec {
+            slug: "listings",
+            name: "매물",
+            description: "전세·월세·매매 매물. 지역과 조건으로 찾아보세요.",
+            categories: "전세|월세|매매",
+            write_level: 2,
+        },
     )
-    .await
+    .await?;
+
+    if demo::board_is_empty(db, board).await? {
+        let admin = demo::admin_id(db).await?;
+        // (제목, 거래유형, 가격, "면적 · 층 · 지역")
+        let posts: Vec<PostSeed> = [
+            ("역세권 신축 오피스텔", "전세", "3억 2,000", "33㎡ · 12층 · 강남구 역삼동"),
+            ("볕 잘 드는 투룸 빌라", "월세", "1,000 / 70", "45㎡ · 3층 · 마포구 연남동"),
+            ("한강뷰 아파트", "매매", "9억 8,000", "84㎡ · 15층 · 성동구 성수동"),
+            ("리모델링 원룸", "월세", "500 / 55", "23㎡ · 5층 · 관악구 봉천동"),
+            ("조용한 주택가 전세", "전세", "4억 5,000", "59㎡ · 2층 · 서대문구 연희동"),
+            ("신혼 아파트 매매", "매매", "6억 2,000", "74㎡ · 9층 · 송파구 문정동"),
+        ]
+        .into_iter()
+        .map(|(title, deal, price, detail)| {
+            // 본문 첫 줄 = "거래유형 가격" 메타, 둘째 줄 = 면적/층/지역.
+            let content = format!("{deal} {price}\n{detail}\n\n채광과 교통이 좋은 매물입니다. 방문 예약 후 확인하세요.");
+            PostSeed::new(title, content, deal).summary(format!("{price} · {detail}")).author(admin)
+        })
+        .collect();
+        demo::insert_posts(db, board, &posts).await?;
+    }
+
+    // 첫 시드에서만 트랙 A 테마를 realestate 로 활성(관리자가 이후 변경 가능).
+    demo::activate_theme_once(db, "realestate", "seeded_realestate").await?;
+    Ok(())
 }
 
 #[ondol_core::tokio::main]

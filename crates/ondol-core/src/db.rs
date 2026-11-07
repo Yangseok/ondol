@@ -181,10 +181,21 @@ pub async fn init(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result
 /// 최초 기동 시드 — 관리자 계정(D-027)·기본 그룹/게시판/메뉴·약관 페이지·site_settings 기본값.
 /// 전부 멱등(비어 있을 때만/키 없을 때만 삽입)이라 재기동·다중 인스턴스 순차 기동에 안전하다.
 /// 시드는 SeaORM(단순 쿼리 경로)으로 수행한다.
+///
+/// 단계마다 함수 하나다(D-286) — 파생 사이트를 시작하는 사람이 "코어가 무엇을 심는가"를
+/// 이 목록만 읽고 알 수 있어야 한다(D-026). 순서는 의존 순서다(게시판은 그룹 뒤, 메뉴는 게시판 뒤).
 async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
-    // 번역 행은 sqlx 경로(handlers::localize)로 쓴다 — SeaORM 커넥션이 감싸고 있는
-    // **같은 풀**을 꺼내 쓴다. 시드하려고 커넥션 풀을 하나 더 만들 이유가 없다.
-    let pool = db.get_postgres_connection_pool();
+    seed_admin(db).await?;
+    seed_groups_and_boards(db, default_lang).await?;
+    seed_menus(db, default_lang).await?;
+    #[cfg(feature = "chat")]
+    seed_app_client(db).await?;
+    seed_pages(db, default_lang).await?;
+    seed_settings(db).await
+}
+
+/// 관리자 계정 (D-027) — 최초 1회. 이미 있으면 기본 비밀번호(admin123) 잔존만 경고한다.
+async fn seed_admin(db: &DatabaseConnection) -> anyhow::Result<()> {
     if users::Entity::find().count(db).await? == 0 {
         // 관리자 초기 비밀번호 (D-027): ADMIN_INITIAL_PASSWORD 미설정 시 랜덤 생성해
         // 최초 1회만 콘솔에 출력한다 — 고정 비밀번호(admin123)가 배포본에 남는 것을 방지
@@ -231,7 +242,14 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
             tracing::warn!("[경고] admin 비밀번호가 기본값(admin123)입니다. /profile에서 즉시 변경하세요.");
         }
     }
+    Ok(())
+}
 
+/// 기본 그룹(안내·커뮤니티) + 게시판(notice/free/qna) — 비어 있을 때만, 설치 언어로.
+async fn seed_groups_and_boards(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
+    // 번역 행은 sqlx 경로(handlers::localize)로 쓴다 — SeaORM 커넥션이 감싸고 있는
+    // **같은 풀**을 꺼내 쓴다. 시드하려고 커넥션 풀을 하나 더 만들 이유가 없다.
+    let pool = db.get_postgres_connection_pool();
     // 시드가 넣는 이름표는 **운영자가 지은 것이 아니라 우리가 넣는 초기값**이다 (D-236).
     // 그래서 설치 시점의 기본 언어로 번역해 넣는다 — 그러지 않으면 3언어 사이트인데
     // 게시판·메뉴만 영원히 한국어로 남는다. 설치 후 운영자가 고치면 그때부터는 운영자 것이다.
@@ -285,7 +303,13 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
             }
         }
     }
+    Ok(())
+}
 
+/// 메뉴 IA (D-236) — 비어 있을 때만. 기존 설치를 위한 위키(D-045)·서재(D-108) 1회 보강 포함.
+async fn seed_menus(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
+    let pool = db.get_postgres_connection_pool();
+    let t = |k: &str| crate::i18n::translate(default_lang, k);
     // 메뉴 IA (D-236) — 평면 5개에서 묶음 구조로. 세 가지를 한꺼번에 고친다:
     //   1. 한국어 하드코딩 → 위 `t()` 로 설치 언어에 맞춰 넣는다
     //   2. feature 를 모르는 링크 → 꺼진 기능의 메뉴는 아예 만들지 않는다(D-163 스키마 매니페스트와 같은 원칙)
@@ -396,7 +420,12 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         .insert(db)
         .await?;
     }
+    Ok(())
+}
 
+/// 1st-party 앱 클라이언트 (§11-1) — `chat` 빌드에서만, 1회.
+#[cfg(feature = "chat")]
+async fn seed_app_client(db: &DatabaseConnection) -> anyhow::Result<()> {
     // 1st-party 앱 클라이언트 1회 시드 (§11-1) — **없으면 앱은 절대 로그인할 수 없다.**
     //
     // `api_clients.first_party` 는 기본값이 FALSE 다(서드파티가 비밀번호 문을 열지 못하게).
@@ -406,7 +435,6 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
     // 시크릿이 없는 `public` 클라이언트다: 앱 번들은 뜯어볼 수 있어 시크릿을 숨길 곳이 없고,
     // 그래서 신뢰는 시크릿이 아니라 `first_party` 플래그가 판정한다.
     // 한 번만 심고 플래그를 남긴다 — 관리자가 지우거나 비활성화하면 되살리지 않는다.
-    #[cfg(feature = "chat")]
     if site_settings::Entity::find_by_id("seeded_app_client".to_string()).one(db).await?.is_none() {
         db.execute(Statement::from_sql_and_values(
             db.get_database_backend(),
@@ -429,7 +457,11 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
         .insert(db)
         .await?;
     }
+    Ok(())
+}
 
+/// 약관/개인정보 페이지 (D-022) — 비어 있을 때만, 사이트 기본 언어로 (D-155).
+async fn seed_pages(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()> {
     // 약관/개인정보 페이지 시드 (D-022): 가입 폼에서 링크된다.
     // 문구는 **사이트 기본 언어**로 시드한다 (D-155) — 예전에는 한국어 고정이라
     // `DEFAULT_LANG=en` 으로 띄운 파생 사이트도 가입 화면이 한국어 약관으로 갔다.
@@ -446,7 +478,11 @@ async fn seed(db: &DatabaseConnection, default_lang: &str) -> anyhow::Result<()>
             .await?;
         }
     }
+    Ok(())
+}
 
+/// `site_settings` 기본값 — 키가 없을 때만. 기존 설치는 새 키만 채워져 업그레이드에 안전하다.
+async fn seed_settings(db: &DatabaseConnection) -> anyhow::Result<()> {
     for (key, value) in [
         // 설치 마법사 (D-124): 기본 '0'(비발동) — 위 admin 랜덤 생성 분기가 '1'을 먼저 넣는다.
         // 기존 설치(키 없음)는 이 기본값으로 채워져 업그레이드 시 마법사가 뜨지 않는다.

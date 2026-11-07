@@ -3,6 +3,7 @@
 //! 트랙 A: 기존 /reserve flow(좌석 선택·대기열)를 `themes/reserve`로 리스타일.
 //! 트랙 B: 코어 신규 공개 읽기 API(/api/v1/reserve/*, D-112)로 회차·좌석 가용성 렌더 → 예매는 서버 flow.
 
+use ondol_core::demo;
 use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use ondol_core::{anyhow, SiteHooks};
 
@@ -19,7 +20,16 @@ impl SiteHooks for ReserveSite {
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
         seed_reserve(db).await?;
         seed_grades(db).await?;
-        seed_headless_client(db).await
+        // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
+        demo::seed_headless_api_client(
+            db,
+            DEMO_CLIENT_ID,
+            DEMO_CLIENT_SECRET,
+            "Reserve Headless Front",
+            "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
+            "reserve:read",
+        )
+        .await
     }
 }
 
@@ -142,46 +152,10 @@ async fn seed_reserve(db: &DatabaseConnection) -> anyhow::Result<()> {
         .await?;
     }
 
-    // 첫 시드에서만 트랙 A 테마 활성.
-    let seeded = db
-        .query_one(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "SELECT 1 FROM site_settings WHERE key='seeded_reserve_site'".to_string(),
-        ))
-        .await?
-        .is_some();
-    if !seeded {
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('theme','reserve')
-             ON CONFLICT (key) DO UPDATE SET value='reserve'"
-                .to_string(),
-        ))
-        .await?;
-        db.execute(Statement::from_string(
-            DatabaseBackend::Postgres,
-            "INSERT INTO site_settings(key, value) VALUES('seeded_reserve_site','1')
-             ON CONFLICT (key) DO NOTHING"
-                .to_string(),
-        ))
-        .await?;
-    }
+    // 첫 시드에서만 트랙 A 테마 활성 (코어 demo 툴킷, D-286).
+    demo::activate_theme_once(db, "reserve", "seeded_reserve_site").await?;
 
     Ok(())
-}
-
-async fn seed_headless_client(db: &DatabaseConnection) -> anyhow::Result<()> {
-    // 코어 헬퍼로 위임 (D-142) — 9벌에 복붙돼 있던 함수를 한 곳으로 모았다.
-    // 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의할 수 있다.
-    ondol_core::demo::seed_headless_api_client(
-        db,
-        DEMO_CLIENT_ID,
-        DEMO_CLIENT_SECRET,
-        "Reserve Headless Front",
-        "포트폴리오 헤드리스 데모 클라이언트 (D-111)",
-        "reserve:read",
-    )
-    .await
 }
 
 #[ondol_core::tokio::main]

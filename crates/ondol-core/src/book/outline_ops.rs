@@ -212,15 +212,6 @@ pub fn readable_for_viewer(
     }
 }
 
-/// 구버전 시그니처 (D-108 1단계) — 상태·공개 경계를 표현하지 못한다.
-#[deprecated(since = "0.1.2", note = "readable_for_viewer 사용 (D-149)")]
-pub fn readable_sections(sections: &[(i64, bool)], is_author: bool) -> Vec<i64> {
-    if !is_author {
-        return Vec::new();
-    }
-    sections.iter().filter(|(_, has_body)| *has_body).map(|(id, _)| *id).collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

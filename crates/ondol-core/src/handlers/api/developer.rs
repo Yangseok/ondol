@@ -45,15 +45,18 @@ struct AppRow {
     errors: i64,
 }
 
-/// 개발자 앱 목록 페이지 렌더 (생성/회전 결과·에러 표시 공용).
-async fn developer_render(
+/// 앱 목록 + 생성 폼 렌더 (생성/회전 결과·에러 표시 공용) — 개발자 화면과 관리자 화면이
+/// 같은 골격이다(D-286): 다른 것은 템플릿과, 관리자에게만 열리는 `message_scopes` 뿐이다.
+async fn render_apps(
     state: &AppState,
     session: &Session,
     user: &Option<CurrentUser>,
     error: Option<&str>,
     new: Option<(&str, &str)>,
+    admin: bool,
 ) -> Result<Response> {
     let uid = user.as_ref().map(|u| u.id).unwrap_or(0);
+    // 이 사용자가 만든 앱만 — 전체 앱은 /admin/api(오버사이트)에서 본다.
     let apps = sqlx::query_as::<_, AppRow>(
         "SELECT id, client_id, name, description, scopes, pending_scopes, write_mode, is_active, created_at,
                 (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id) AS calls,
@@ -67,6 +70,9 @@ async fn developer_render(
     ctx.insert("apps", &apps);
     ctx.insert("read_scopes", &READ_SCOPES);
     ctx.insert("write_scopes", &WRITE_SCOPES);
+    if admin {
+        ctx.insert("message_scopes", &MESSAGE_SCOPES);
+    }
     if let Some(e) = error {
         ctx.insert("error", e);
     }
@@ -74,7 +80,8 @@ async fn developer_render(
         ctx.insert("new_client_id", cid);
         ctx.insert("new_secret", secret);
     }
-    Ok(render(state, "developer/apps.html", &ctx)?.into_response())
+    let template = if admin { "admin/api_apps.html" } else { "developer/apps.html" };
+    Ok(render(state, template, &ctx)?.into_response())
 }
 
 /// GET /developer/apps — 내 앱 목록 + 생성 폼
@@ -83,7 +90,7 @@ pub async fn developer_apps(State(state): State<AppState>, session: Session) -> 
     if user.is_none() {
         return Ok(Redirect::to("/login").into_response());
     }
-    developer_render(&state, &session, &user, None, None).await
+    render_apps(&state, &session, &user, None, None, false).await
 }
 
 #[derive(Deserialize)]
@@ -107,21 +114,21 @@ pub async fn developer_create(
     };
     let name = form.name.trim();
     if name.is_empty() {
-        return developer_render(&state, &session, &user, Some("Please enter an app name."), None).await;
+        return render_apps(&state, &session, &user, Some("Please enter an app name."), None, false).await;
     }
     let (cnt,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM api_clients WHERE owner_user_id = $1")
         .bind(u.id)
         .fetch_one(&state.pool)
         .await?;
     if cnt >= MAX_APPS_PER_USER {
-        return developer_render(&state, &session, &user, Some("App count limit exceeded."), None).await;
+        return render_apps(&state, &session, &user, Some("App count limit exceeded."), None, false).await;
     }
     let granted: Vec<&str> = form.scopes.iter().map(String::as_str).filter(|s| READ_SCOPES.contains(s)).collect();
     let pending: Vec<&str> = form.scopes.iter().map(String::as_str).filter(|s| WRITE_SCOPES.contains(s)).collect();
     let client_id = rand_token("rbc");
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return developer_render(&state, &session, &user, Some("An error occurred while creating the app."), None).await;
+        return render_apps(&state, &session, &user, Some("An error occurred while creating the app."), None, false).await;
     };
     sqlx::query(
         "INSERT INTO api_clients(client_id, secret_hash, owner_user_id, name, description, scopes, pending_scopes)
@@ -136,7 +143,7 @@ pub async fn developer_create(
     .bind(pending.join(" "))
     .execute(&state.pool)
     .await?;
-    developer_render(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str()))).await
+    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), false).await
 }
 
 /// POST /developer/apps/{id}/delete
@@ -179,7 +186,7 @@ pub async fn developer_rotate(
     };
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return developer_render(&state, &session, &user, Some("An error occurred during reissue."), None).await;
+        return render_apps(&state, &session, &user, Some("An error occurred during reissue."), None, false).await;
     };
     sqlx::query("UPDATE api_clients SET secret_hash = $1, secret_hash_prev = $2 WHERE id = $3")
         .bind(&hash)
@@ -187,7 +194,7 @@ pub async fn developer_rotate(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    developer_render(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str()))).await
+    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), false).await
 }
 
 /// GET /admin/api — 전체 앱 오버사이트
@@ -266,48 +273,13 @@ pub async fn admin_api_toggle(
 // 고를 수 있다. 관리자의 생성 행위 자체가 승인이므로 `pending_scopes` 단계가 없다 —
 // 고른 스코프는 채팅 포함 전부 즉시 활성.
 
-/// 관리자 앱 생성 화면 렌더 (생성 결과·에러 표시 공용) — `developer_render` 와 같은 골격,
-/// 스코프 목록에 `message_scopes` 가 더해진다.
-async fn admin_api_apps_render(
-    state: &AppState,
-    session: &Session,
-    user: &Option<CurrentUser>,
-    error: Option<&str>,
-    new: Option<(&str, &str)>,
-) -> Result<Response> {
-    let uid = user.as_ref().map(|u| u.id).unwrap_or(0);
-    // 이 관리자가 만든 앱만 — 전체 앱은 이미 /admin/api(오버사이트)에서 본다.
-    let apps = sqlx::query_as::<_, AppRow>(
-        "SELECT id, client_id, name, description, scopes, pending_scopes, write_mode, is_active, created_at,
-                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id) AS calls,
-                (SELECT COUNT(*) FROM api_request_log l WHERE l.client_id = api_clients.id AND l.status >= 400) AS errors
-         FROM api_clients WHERE owner_user_id = $1 ORDER BY id DESC",
-    )
-    .bind(uid)
-    .fetch_all(&state.pool)
-    .await?;
-    let mut ctx = page_context(state, session, user).await?;
-    ctx.insert("apps", &apps);
-    ctx.insert("read_scopes", &READ_SCOPES);
-    ctx.insert("write_scopes", &WRITE_SCOPES);
-    ctx.insert("message_scopes", &MESSAGE_SCOPES);
-    if let Some(e) = error {
-        ctx.insert("error", e);
-    }
-    if let Some((cid, secret)) = new {
-        ctx.insert("new_client_id", cid);
-        ctx.insert("new_secret", secret);
-    }
-    Ok(render(state, "admin/api_apps.html", &ctx)?.into_response())
-}
-
 /// GET /admin/api/apps — 관리자 전용 앱 생성 화면.
 pub async fn admin_api_apps(
     State(state): State<AppState>,
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Api>,
 ) -> Result<Response> {
-    admin_api_apps_render(&state, &session, &Some(user), None, None).await
+    render_apps(&state, &session, &Some(user), None, None, true).await
 }
 
 /// POST /admin/api/apps — 관리자 전용 앱 생성. 고른 스코프(채팅 포함) 전부 즉시 활성.
@@ -322,7 +294,7 @@ pub async fn admin_api_apps_create(
     let user = Some(user);
     let name = form.name.trim();
     if name.is_empty() {
-        return admin_api_apps_render(&state, &session, &user, Some("Please enter an app name."), None).await;
+        return render_apps(&state, &session, &user, Some("Please enter an app name."), None, true).await;
     }
     let granted: Vec<&str> = form
         .scopes
@@ -333,8 +305,7 @@ pub async fn admin_api_apps_create(
     let client_id = rand_token("rbc");
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return admin_api_apps_render(&state, &session, &user, Some("An error occurred while creating the app."), None)
-            .await;
+        return render_apps(&state, &session, &user, Some("An error occurred while creating the app."), None, true).await;
     };
     sqlx::query(
         "INSERT INTO api_clients(client_id, secret_hash, owner_user_id, name, description, scopes)
@@ -348,7 +319,7 @@ pub async fn admin_api_apps_create(
     .bind(granted.join(" "))
     .execute(&state.pool)
     .await?;
-    admin_api_apps_render(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str()))).await
+    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), true).await
 }
 
 // ───────────────────── 쓰기 엔드포인트 (Phase 2b) ─────────────────────

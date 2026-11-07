@@ -7,11 +7,13 @@
 //! 채널을 늘리는 일이 "구현체 하나 추가"로 끝나야 파생 사이트가 코어를 건드리지 않는다(D-026).
 
 pub mod discord;
+pub(crate) mod graph;
 pub mod instagram;
 pub mod rules;
 pub mod slack;
 pub mod telegram;
 pub mod threads;
+pub(crate) mod webhook;
 pub mod worker;
 
 use crate::domain::social::Failure;
@@ -90,6 +92,27 @@ pub(crate) async fn failure_from(resp: reqwest::Response) -> ChannelError {
 /// 아웃바운드 요청 타임아웃. 공유 클라이언트는 요청별로 타임아웃을 지정한다(D-138).
 pub(crate) const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// 자격증명을 오류 문자열에서 가린다 (D-286, 어댑터 5벌이 각자 들고 있던 것을 한 규칙으로).
+///
+/// 오류 문자열은 `last_error` 로 DB 에 저장돼 관리 화면에 그대로 표시된다 — 토큰이 섞여
+/// 들어가면 **자격증명을 암호화한 의미가 사라진다**. reqwest 오류는 URL 을 통째로 담으므로
+/// (텔레그램은 경로에, Graph 는 쿼리에 토큰이 있다) 전송 실패 문구부터 거쳐야 한다.
+///
+/// 웹훅 URL(디스코드·슬랙)은 마지막 경로 조각이 곧 토큰이다 — URL 전체가 아니라 그 조각만
+/// 새는 경우도 막는다. 예전에는 웹훅 두 어댑터만 이 규칙을 갖고 있었다.
+pub(crate) fn redact(s: &str, secret: &str) -> String {
+    if secret.is_empty() {
+        return s.to_string();
+    }
+    let mut out = s.replace(secret, "***");
+    if let Some(tail) = secret.trim_end_matches('/').rsplit('/').next() {
+        if tail.len() >= 8 && tail != secret {
+            out = out.replace(tail, "***");
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,5 +135,37 @@ mod tests {
     #[test]
     fn transport_errors_are_retryable() {
         assert_eq!(ChannelError::transport("timeout").kind, Failure::Transient);
+    }
+
+    #[test]
+    fn tokens_never_survive_in_an_error_message() {
+        // 텔레그램: 토큰이 URL 경로에 있다.
+        let token = "123456:AAH-secret-token";
+        let raw = format!("error sending request for url (https://api.telegram.org/bot{token}/sendMessage)");
+        let out = redact(&raw, token);
+        assert!(!out.contains(token), "토큰이 last_error 로 새면 암호화가 무의미해진다");
+        assert!(out.contains("***"));
+        // Graph: 토큰이 쿼리에 있다.
+        let token = "EAABsecrettoken123";
+        let raw = format!("error sending request for url (https://graph.facebook.com/v19.0/1/media?access_token={token})");
+        assert!(!redact(&raw, token).contains(token));
+    }
+
+    #[test]
+    fn webhook_urls_are_hidden_even_when_only_the_token_tail_leaks() {
+        let url = "https://discord.com/api/webhooks/123/supersecrettoken";
+        let raw = format!("error sending request for url ({url})");
+        assert!(!redact(&raw, url).contains("supersecrettoken"), "URL 자체가 자격증명이다");
+        // URL 전체가 아니라 토큰 조각만 들어 있어도 가린다.
+        assert!(!redact("token supersecrettoken rejected", url).contains("supersecrettoken"));
+        let slack = "https://hooks.slack.com/services/T00/B00/supersecrettoken";
+        assert!(!redact(&format!("x {slack} y"), slack).contains("supersecrettoken"));
+    }
+
+    #[test]
+    fn redact_is_a_noop_without_a_secret() {
+        assert_eq!(redact("그대로", ""), "그대로");
+        // 짧은 꼬리(8자 미만)는 흔한 단어일 수 있어 가리지 않는다 — URL 전체는 여전히 가린다.
+        assert_eq!(redact("a https://x.test/hooks/ab b", "https://x.test/hooks/ab"), "a *** b");
     }
 }

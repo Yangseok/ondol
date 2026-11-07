@@ -140,12 +140,6 @@ pub struct AppState {
     /// 기본(SSRF 방어 — 웹훅/테마 설치 요구)이며, 타임아웃은 요청별 `.timeout()`으로 지정한다.
     /// 리다이렉트 추종이 꼭 필요한 새 용도는 별도 클라이언트를 만든다.
     pub http: reqwest::Client,
-    /// **폐기 예정** (D-149) — AI 일일 예산은 `ai_usage_daily` DB 카운터로 옮겼다.
-    /// 인메모리 카운터는 워커 재기동으로 리셋되고 다중 인스턴스에서 각자 세어 비용 방어가 안 됐다.
-    /// 파생 사이트 호환을 위해 한 버전 유지한다(공개 필드 폐기 유예 — D-081). 신규 코드는
-    /// [`crate::ai::consume_quota`]/[`crate::ai::metered`]를 쓴다.
-    #[allow(deprecated)]
-    pub ai_quota: Arc<handlers::ai::AiQuota>,
     /// 저작 스튜디오 집필 진행 팬아웃 (D-070) — 워커가 절 상태 변화를 발신하면
     /// outline 화면의 WebSocket이 받아 실시간 표시. **인스턴스 경계를 넘는다** (D-181):
     /// 집필하는 인스턴스와 화면이 붙은 인스턴스가 달라도 진행이 실시간으로 온다.

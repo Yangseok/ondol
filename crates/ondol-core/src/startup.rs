@@ -211,8 +211,6 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         rules_cache: Arc::new(security::RuleCache::new()),
         login_throttle: Arc::new(security::LoginThrottle::new(pool.clone())),
         http: shared_http_client(),
-        #[allow(deprecated)]
-        ai_quota: Arc::new(handlers::ai::AiQuota::new()),
         #[cfg(feature = "studio")]
         book_progress: Arc::new(cluster::Fanout::start(pool.clone(), book::PROGRESS_CHANNEL, 256)),
         #[cfg(feature = "reserve")]

@@ -5,7 +5,7 @@
 //!
 //! `credential` = 봇 토큰, `target` = chat_id(`@channelname` 또는 `-100...`).
 
-use super::{failure_from, ChannelError, Published, SocialChannel, TIMEOUT};
+use super::{failure_from, redact, ChannelError, Published, SocialChannel, TIMEOUT};
 
 pub struct Telegram;
 
@@ -75,30 +75,16 @@ impl SocialChannel for Telegram {
     }
 }
 
-/// 문자열에서 봇 토큰을 가린다. 오류 메시지는 DB(`last_error`)에 저장되고 관리 화면에
-/// 그대로 표시되므로, 토큰이 섞여 들어가면 **자격증명을 암호화한 의미가 사라진다**.
-fn redact(s: &str, token: &str) -> String {
-    if token.is_empty() {
-        return s.to_string();
-    }
-    s.replace(token, "***")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn token_never_survives_in_an_error_message() {
-        let token = "123456:AAH-secret-token";
-        let raw = format!("error sending request for url (https://api.telegram.org/bot{token}/sendMessage)");
-        let out = redact(&raw, token);
-        assert!(!out.contains(token), "토큰이 last_error 로 새면 암호화가 무의미해진다");
-        assert!(out.contains("***"));
-    }
-
-    #[test]
-    fn redact_is_a_noop_without_a_token() {
-        assert_eq!(redact("그대로", ""), "그대로");
+    #[tokio::test]
+    async fn missing_credentials_are_invalid_before_any_request() {
+        let http = reqwest::Client::new();
+        let err = Telegram.publish(&http, "", "@chan", "hi", None).await.unwrap_err();
+        assert_eq!(err.kind, crate::domain::social::Failure::Invalid);
+        let err = Telegram.publish(&http, "123:abc", " ", "hi", None).await.unwrap_err();
+        assert_eq!(err.kind, crate::domain::social::Failure::Invalid);
     }
 }

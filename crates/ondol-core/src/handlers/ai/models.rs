@@ -101,6 +101,39 @@ fn norm_provider(p: &str) -> &'static str {
     if p.trim() == "anthropic" { "anthropic" } else { "openai_compat" }
 }
 
+/// 검증·정규화를 끝낸 프리셋 입력 — 생성과 수정이 같은 규칙을 쓴다(D-286).
+struct PresetInput<'a> {
+    name: &'a str,
+    provider: &'static str,
+    model: &'a str,
+    base_url: &'a str,
+    context_window: i64,
+    limit_output: bool,
+    output_tokens: i64,
+}
+
+/// 프리셋 폼 검증 — 실패면 플래시로 띄울 카탈로그 키를 돌려준다.
+fn preset_input(form: &AiPresetForm) -> std::result::Result<PresetInput<'_>, &'static str> {
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err("aim.msg.name_required");
+    }
+    // 엔드포인트 검증 (D-147) — 로컬 LLM 은 허용하되 비-http 스킴·클라우드 메타데이터는 거부
+    if let Some(why) = ai_endpoint_rejected(&form.base_url) {
+        tracing::warn!(url = %form.base_url.trim(), "AI 프리셋 엔드포인트 거부: {why}");
+        return Err("aim.msg.bad_endpoint");
+    }
+    Ok(PresetInput {
+        name,
+        provider: norm_provider(&form.provider),
+        model: form.model.trim(),
+        base_url: form.base_url.trim(),
+        context_window: form.context_window.unwrap_or(32000).clamp(1, 1_000_000),
+        limit_output: form.limit_output.is_some(),
+        output_tokens: form.output_tokens.unwrap_or(4000).clamp(1, 1_000_000),
+    })
+}
+
 /// POST /admin/ai/preset — 새 프리셋 생성.
 pub async fn ai_preset_create(
     State(state): State<AppState>,
@@ -108,17 +141,13 @@ pub async fn ai_preset_create(
     _: RequireCap<caps::Settings>,
     Form(form): Form<AiPresetForm>,
 ) -> Result<Redirect> {
-    let name = form.name.trim();
-    if name.is_empty() {
-        session.insert("ai_msg", "aim.msg.name_required").await?;
-        return Ok(Redirect::to("/admin/ai"));
-    }
-    // 엔드포인트 검증 (D-147) — 로컬 LLM 은 허용하되 비-http 스킴·클라우드 메타데이터는 거부
-    if let Some(why) = ai_endpoint_rejected(&form.base_url) {
-        tracing::warn!(url = %form.base_url.trim(), "AI 프리셋 엔드포인트 거부: {why}");
-        session.insert("ai_msg", "aim.msg.bad_endpoint").await?;
-        return Ok(Redirect::to("/admin/ai"));
-    }
+    let p = match preset_input(&form) {
+        Ok(p) => p,
+        Err(key) => {
+            session.insert("ai_msg", key).await?;
+            return Ok(Redirect::to("/admin/ai"));
+        }
+    };
     let key_enc = match crate::crypto::encrypt(&state.config.app_secret, form.key.trim()) {
         Ok(v) => v,
         Err(_) => {
@@ -126,21 +155,18 @@ pub async fn ai_preset_create(
             return Ok(Redirect::to("/admin/ai"));
         }
     };
-    let cw = form.context_window.unwrap_or(32000).clamp(1, 1_000_000);
-    let ot = form.output_tokens.unwrap_or(4000).clamp(1, 1_000_000);
-    let limit = form.limit_output.is_some();
     let res = sqlx::query(
         "INSERT INTO ai_presets (name, provider, model, base_url, api_key_enc, context_window, limit_output, output_tokens)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
     )
-    .bind(name)
-    .bind(norm_provider(&form.provider))
-    .bind(form.model.trim())
-    .bind(form.base_url.trim())
+    .bind(p.name)
+    .bind(p.provider)
+    .bind(p.model)
+    .bind(p.base_url)
     .bind(&key_enc)
-    .bind(cw)
-    .bind(limit)
-    .bind(ot)
+    .bind(p.context_window)
+    .bind(p.limit_output)
+    .bind(p.output_tokens)
     .execute(&state.pool)
     .await;
     match res {
@@ -158,33 +184,26 @@ pub async fn ai_preset_update(
     Path(id): Path<i64>,
     Form(form): Form<AiPresetForm>,
 ) -> Result<Redirect> {
-    let name = form.name.trim();
-    if name.is_empty() {
-        session.insert("ai_msg", "aim.msg.name_required").await?;
-        return Ok(Redirect::to("/admin/ai"));
-    }
-    // 엔드포인트 검증 (D-147) — 로컬 LLM 은 허용하되 비-http 스킴·클라우드 메타데이터는 거부
-    if let Some(why) = ai_endpoint_rejected(&form.base_url) {
-        tracing::warn!(url = %form.base_url.trim(), "AI 프리셋 엔드포인트 거부: {why}");
-        session.insert("ai_msg", "aim.msg.bad_endpoint").await?;
-        return Ok(Redirect::to("/admin/ai"));
-    }
-    let cw = form.context_window.unwrap_or(32000).clamp(1, 1_000_000);
-    let ot = form.output_tokens.unwrap_or(4000).clamp(1, 1_000_000);
-    let limit = form.limit_output.is_some();
+    let p = match preset_input(&form) {
+        Ok(p) => p,
+        Err(key) => {
+            session.insert("ai_msg", key).await?;
+            return Ok(Redirect::to("/admin/ai"));
+        }
+    };
     // 공통 필드 업데이트.
     if sqlx::query(
         "UPDATE ai_presets SET name=$2, provider=$3, model=$4, base_url=$5,
            context_window=$6, limit_output=$7, output_tokens=$8 WHERE id=$1",
     )
     .bind(id)
-    .bind(name)
-    .bind(norm_provider(&form.provider))
-    .bind(form.model.trim())
-    .bind(form.base_url.trim())
-    .bind(cw)
-    .bind(limit)
-    .bind(ot)
+    .bind(p.name)
+    .bind(p.provider)
+    .bind(p.model)
+    .bind(p.base_url)
+    .bind(p.context_window)
+    .bind(p.limit_output)
+    .bind(p.output_tokens)
     .execute(&state.pool)
     .await
     .is_err()
@@ -288,6 +307,14 @@ pub struct RiskScoringForm {
     enabled: String,
 }
 
+/// on/off 체크박스 설정 저장 공통 (D-286) — 위험 판정과 자동 태깅이 같은 폼·같은 플래시를 쓴다.
+async fn toggle_setting(state: &AppState, session: &Session, key: &str, form: &RiskScoringForm) -> Result<Redirect> {
+    let value = if form.enabled == "on" { "on" } else { "off" };
+    crate::handlers::admin::upsert_setting(state, key, value).await?;
+    session.insert("ai_msg", "aim.msg.classify_saved").await?;
+    Ok(Redirect::to("/admin/ai"))
+}
+
 /// POST /admin/ai/risk-scoring — 표 계열 위험 판정(가입·주문) on/off (D-136).
 pub async fn ai_risk_scoring(
     State(state): State<AppState>,
@@ -295,10 +322,7 @@ pub async fn ai_risk_scoring(
     _: RequireCap<caps::Settings>,
     Form(form): Form<RiskScoringForm>,
 ) -> Result<Redirect> {
-    let value = if form.enabled == "on" { "on" } else { "off" };
-    crate::handlers::admin::upsert_setting(&state, "risk_scoring", value).await?;
-    session.insert("ai_msg", "aim.msg.classify_saved").await?;
-    Ok(Redirect::to("/admin/ai"))
+    toggle_setting(&state, &session, "risk_scoring", &form).await
 }
 
 /// POST /admin/ai/autotag — 자동 태깅 on/off (D-136 F).
@@ -308,10 +332,7 @@ pub async fn ai_autotag(
     _: RequireCap<caps::Settings>,
     Form(form): Form<RiskScoringForm>,
 ) -> Result<Redirect> {
-    let value = if form.enabled == "on" { "on" } else { "off" };
-    crate::handlers::admin::upsert_setting(&state, "autotag", value).await?;
-    session.insert("ai_msg", "aim.msg.classify_saved").await?;
-    Ok(Redirect::to("/admin/ai"))
+    toggle_setting(&state, &session, "autotag", &form).await
 }
 
 /// AI 프리셋 엔드포인트로 허용할 수 없는 URL인가 (D-147).

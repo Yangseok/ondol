@@ -18,11 +18,10 @@ pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
 pub use outline_gen::{extract_json, generate_outline, OutlineGenParams};
-#[allow(deprecated)] // readable_sections 는 폐기 유예 중 (D-149)
 pub use outline_ops::{
     first_changed_pos, first_changed_section_pos, group_outline, is_publishable_status, plan_move,
-    readable_for_viewer, readable_sections, reset_plan, GroupedChapter, GroupedVolume, NodeKind,
-    OutlineItem, ReaderSection, ResetPlan,
+    readable_for_viewer, reset_plan, GroupedChapter, GroupedVolume, NodeKind, OutlineItem,
+    ReaderSection, ResetPlan,
 };
 pub use prompts::{
     build_critique_prompt, build_plan_prompt, build_postprocess_prompt, build_report_prompt,
