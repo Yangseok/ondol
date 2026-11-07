@@ -6,6 +6,8 @@
   <h1>{{ t(key="auth.login", lang=lang) }}</h1>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <form method="post" action="/login" class="form">
+    {# 로그인 뒤 돌아갈 곳 — 탭마다 주소에 실려 온다 (D-295) #}
+    {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
     {% include "partials/csrf.html" %}
     <label>{{ t(key="auth.username", lang=lang) }} <input type="text" name="username" required autofocus></label>
     <label>{{ t(key="auth.password", lang=lang) }} <input type="password" name="password" required></label>

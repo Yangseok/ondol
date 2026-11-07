@@ -39,9 +39,6 @@ pub fn current_request_path() -> String {
     REQUEST_PATH.try_with(|p| p.clone()).unwrap_or_default()
 }
 
-/// 로그인 뒤 돌아갈 경로를 담는 세션 키 (D-289).
-pub const LOGIN_RETURN_KEY: &str = "login_return";
-
 /// 관리자 화면을 연 비로그인 요청은 **로그인 화면으로** 보낸다 (D-289).
 ///
 /// 가드 추출기(`RequireCap`·`Staff`·`AdminEntry`…)는 "권한 없음"을 전부 홈으로 돌린다. 로그인한
@@ -62,10 +59,18 @@ pub async fn admin_login_gate(
             .path_and_query()
             .map(|pq| pq.as_str().to_string())
             .unwrap_or_else(|| "/admin".into());
-        let _ = session.insert(LOGIN_RETURN_KEY, &back).await;
-        return axum::response::Redirect::to("/login").into_response();
+        return axum::response::Redirect::to(&login_url(&back)).into_response();
     }
     next.run(request).await
+}
+
+/// 돌아갈 곳을 담은 로그인 주소 (D-295). 세션이 아니라 **주소에** 담는 이유: 탭이 여러 개면 세션 한 칸을
+/// 서로 덮어써, 먼저 로그인한 탭이 값을 가져가고 나머지 탭은 목적지를 잃는다. 주소는 탭마다 따로 산다.
+pub fn login_url(back: &str) -> String {
+    format!(
+        "/login?next={}",
+        percent_encoding::utf8_percent_encode(back, percent_encoding::NON_ALPHANUMERIC)
+    )
 }
 
 /// 로그인 화면으로 돌릴 관리자 **화면** 요청인가 — GET 만. POST 는 폼을 잃으므로 가드에 맡긴다.
@@ -73,8 +78,8 @@ pub fn is_admin_page(method: &axum::http::Method, path: &str) -> bool {
     method == axum::http::Method::GET && (path == "/admin" || path.starts_with("/admin/"))
 }
 
-/// 로그인 성공 뒤 갈 곳 (D-289). OAuth 동의 화면(D-057)이 우선이고, 그다음이 로그인 전에
-/// 열려던 화면이다. 둘 다 **이 사이트 안의 경로**만 받는다 — 외부 주소로 보내는 오픈
+/// 로그인 성공 뒤 갈 곳 (D-289, D-295). OAuth 동의 화면(D-057)이 우선이고, 그다음이 로그인 전에
+/// 열려던 화면(`next`)이다. 둘 다 **이 사이트 안의 경로**만 받는다 — 외부 주소로 보내는 오픈
 /// 리다이렉트를 막는다(`//evil.com`, `/\\evil.com` 은 브라우저가 외부로 해석한다).
 pub fn login_destination(oauth_return: Option<&str>, login_return: Option<&str>) -> String {
     if let Some(r) = oauth_return.filter(|r| r.starts_with("/oauth/authorize")) {
@@ -263,7 +268,12 @@ pub async fn upload_limit_guard(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_admin_page, login_destination, pick_accept_language};
+    use super::{is_admin_page, login_destination, login_url, pick_accept_language};
+
+    #[test]
+    fn the_return_path_travels_in_the_login_url() {
+        assert_eq!(login_url("/admin/boards?page=2"), "/login?next=%2Fadmin%2Fboards%3Fpage%3D2");
+    }
     use axum::http::Method;
 
     #[test]

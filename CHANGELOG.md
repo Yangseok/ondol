@@ -11,7 +11,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 
 ## 미출시 — 관리자 로그인 유도 · 게시글 다국어 (D-289, D-290)
 
-- **동작 변경**: 비로그인 `GET /admin*` 이 홈(`/`) 대신 `/login` 으로 간다. 로그인 뒤 원래 경로로 돌아간다. 로그인한 비권한자는 그대로 홈.
+- **동작 변경**: 비로그인 `GET /admin*` 이 홈(`/`) 대신 `/login?next=<경로>` 로 간다. 로그인 뒤 원래 경로로 돌아간다(탭마다 따로, D-295). 로그인한 비권한자는 그대로 홈. 이미 로그인한 채 `/login` 을 열면 `next`(또는 `/`)로 넘어간다. `login.html` 을 덮어쓴 테마는 숨은 칸 `next` 를 넣을 것.
 - **Added**: 게시글 번역 `post_translations` + `/post/{id}/translate`(AI 초안 `/translate/ai`), 태그 표시 이름 `tag_translations` + `/admin/tags`.
 - **Added**: `handlers::localize::{overlay_posts, pick_owned, post_text, all_post_texts, save_post_text, post_search_or, tag_labels, tag_items, TagItem, PostText}` — 파생 사이트의 자체 목록도 표시 언어로 덧씌울 수 있다. `handlers::admin_login_gate`.
 - **동작 변경**: `/admin/posts` 목록의 제목이 공개 글 대신 관리자 상세 `/admin/posts/{id}` 로 간다(D-292). 공개 글은 새 창 아이콘 열. `admin/posts.html` 을 덮어쓴 테마는 열이 하나 늘었다.

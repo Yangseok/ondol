@@ -6,7 +6,7 @@
 //! 언어 전환이 여기 있는 이유는 세션에 쓰는 일이라서다 (D-093).
 
 use axum::extract::State;
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use tower_sessions::Session;
 
@@ -38,12 +38,30 @@ pub async fn switch_lang(
     Ok(Redirect::to(&back))
 }
 
-pub async fn login_form(State(state): State<AppState>, session: Session) -> Result<Html<String>> {
+pub async fn login_form(
+    State(state): State<AppState>,
+    session: Session,
+    axum::extract::Query(q): axum::extract::Query<super::LoginQuery>,
+) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
+    // 이미 로그인했으면 폼 대신 목적지로 (D-295) — 다른 탭에서 로그인한 뒤 이 탭을 새로고침한 경우다.
+    if user.is_some() {
+        let dest = crate::handlers::middleware::login_destination(None, Some(q.next.as_str()));
+        return Ok(Redirect::to(&dest).into_response());
+    }
     let mut ctx = page_context(&state, &session, &user).await?;
+    ctx.insert("next", &safe_next(&q.next));
     // 소셜 로그인 버튼 (D-087) — 설정된 제공자만 노출
     ctx.insert("social_providers", &crate::handlers::social::enabled_providers(&state));
-    render(&state, "login.html", &ctx)
+    Ok(render(&state, "login.html", &ctx)?.into_response())
+}
+
+/// 폼에 다시 실을 `next` — 사이트 밖 주소는 버린다(빈 값이면 로그인 뒤 홈).
+fn safe_next(next: &str) -> String {
+    match crate::handlers::middleware::login_destination(None, Some(next)).as_str() {
+        "/" => String::new(),
+        d => d.to_string(),
+    }
 }
 
 pub async fn login(
@@ -61,6 +79,7 @@ pub async fn login(
     if state.login_throttle.is_locked(&throttle_key).await {
         let user = current_user(&state.db, &session).await?;
         let mut ctx = page_context(&state, &session, &user).await?;
+        ctx.insert("next", &safe_next(&form.next));
         ctx.insert(
             "error",
             &crate::i18n::translate(&ui_lang(&state, &session).await, "auth.err.throttled"),
@@ -91,18 +110,14 @@ pub async fn login(
             // OAuth 동의 화면(D-057) → 로그인 전에 열려던 관리자 화면(D-289) → 홈 순서로 복귀.
             // 로그인 뒤 세션은 cycle_id 로 새 ID 가 되지만 값은 그대로 옮겨 온다.
             let oauth = session.remove::<String>("oauth_return").await.ok().flatten();
-            let back = session
-                .remove::<String>(crate::handlers::middleware::LOGIN_RETURN_KEY)
-                .await
-                .ok()
-                .flatten();
-            let dest = crate::handlers::middleware::login_destination(oauth.as_deref(), back.as_deref());
+            let dest = crate::handlers::middleware::login_destination(oauth.as_deref(), Some(form.next.as_str()));
             Ok(Redirect::to(&dest).into_response())
         }
         Err(e) => {
             state.login_throttle.note_failure(&throttle_key).await;
             let user = current_user(&state.db, &session).await?;
             let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert("next", &safe_next(&form.next));
             ctx.insert(
                 "error",
                 &crate::i18n::translate(&ui_lang(&state, &session).await, login_error_key(&e)),

@@ -48,6 +48,16 @@ pub struct LoginForm {
     /// "로그인 유지" 체크박스 (D-017)
     #[serde(default)]
     pub remember: Option<String>,
+    /// 로그인 뒤 돌아갈 곳 (D-295) — 사이트 안 경로만 쓴다(`login_destination`)
+    #[serde(default)]
+    pub next: String,
+}
+
+/// `GET /login?next=…`
+#[derive(Deserialize, Default)]
+pub struct LoginQuery {
+    #[serde(default)]
+    pub next: String,
 }
 
 #[derive(Deserialize)]

@@ -91,7 +91,7 @@ async fn non_admin_cannot_access_waf_admin() {
     let c = new_client();
     let res = app.cget(&c, "/admin/waf").await;
     assert_eq!(res.status(), 303);
-    assert_eq!(location(&res), "/login", "비로그인은 로그인 화면으로 (D-289)");
+    assert!(location(&res).starts_with("/login?next="), "비로그인은 로그인 화면으로 (D-289)");
 }
 
 /// 규칙이 활성이어도 정상 경로/UA 요청은 영향받지 않는다.
