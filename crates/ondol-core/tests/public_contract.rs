@@ -40,6 +40,8 @@ impl SiteHooks for ContractSite {
         Router::new()
             .route("/contract", get(page_handler))
             .route("/contract/json", post(json_handler))
+            // 회원 프로필 JSON (D-132) — 사이트가 마운트하는 코어 핸들러 (D-286)
+            .route("/profile.json", get(ondol_core::demo::member_profile_json))
     }
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -191,6 +193,31 @@ async fn main_shape(db: &DatabaseConnection) -> anyhow::Result<()> {
         "board:read",
     )
     .await?;
+    // 시드 툴킷 (D-286) — 사이트 10벌이 쓰는 골격. 시그니처가 바뀌면 여기서 먼저 깨진다.
+    use ondol_core::demo::{self, BoardSpec, PostSeed};
+    let group = demo::ensure_group(db, "계약", 3).await?;
+    let board = demo::ensure_board(
+        db,
+        group,
+        &BoardSpec { slug: "contract", name: "계약", description: "", categories: "a|b", write_level: 1 },
+    )
+    .await?;
+    if demo::board_is_empty(db, board).await? {
+        let admin = demo::admin_id(db).await?;
+        let member = demo::seed_member(db, "contract_member", "계약 회원").await?;
+        let ids = demo::insert_posts(
+            db,
+            board,
+            &[PostSeed::new("t", "c", "a").summary("s").likes(1).hit(1).author(Some(member))],
+        )
+        .await?;
+        if let (Some(uid), Some(&pid)) = (admin, ids.first()) {
+            demo::insert_comments(db, pid, uid, &["c"]).await?;
+        }
+    }
+    demo::backfill_covers(db, &[("t", "/themes/contract/assets/photos/1.webp")]).await?;
+    demo::activate_theme_once(db, "contract", "seeded_contract").await?;
+    demo::set_setting_once(db, "seeded_contract_flag", "contract_key", "v").await?;
     ondol_core::run(ContractSite).await
 }
 

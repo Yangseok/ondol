@@ -24,6 +24,16 @@ struct PostRow {
     cover_image: String,
 }
 
+/// 목록 행의 제목·요약을 표시 언어로 바꾼다 (D-290).
+async fn localize_rows(state: &AppState, lang: &str, rows: &mut [PostRow]) -> Result<()> {
+    use super::super::localize::{overlay_posts, pick_owned};
+    overlay_posts(state, lang, rows, |r| r.id, |r, t| {
+        r.title = pick_owned(&t.title, &r.title);
+        r.summary = pick_owned(&t.summary, &r.summary);
+    })
+    .await
+}
+
 #[derive(Deserialize)]
 pub struct ListParams {
     pub page: Option<i64>,
@@ -62,10 +72,11 @@ pub async fn list(
     // `(title ILIKE '%%' OR content ILIKE '%%')` 가 WHERE 에 남았다. 결과에는 영향이 없지만
     // 조건이 참인지 보려면 **모든 글의 본문을 TOAST 에서 꺼내야** 하고, COUNT 와 목록에서 두 번 반복됐다.
     // 조건절을 문자열로 조립하고 파라미터도 그때만 바인딩해 플래너가 아예 보지 못하게 한다.
+    // 번역문도 함께 찾는다 (D-290) — 영어 화면에서 영어로 검색해도 걸리게.
     let search_clause = if searching {
-        "AND (p.title ILIKE $5 OR p.content ILIKE $5)"
+        format!("AND (p.title ILIKE $5 OR p.content ILIKE $5{})", super::super::localize::post_search_or(5))
     } else {
-        ""
+        String::new()
     };
     let total_sql = format!(
         r#"SELECT COUNT(*) FROM posts p
@@ -99,9 +110,9 @@ pub async fn list(
 
     // 목록도 같은 규칙 — 검색어가 있을 때만 ILIKE 절과 파라미터를 붙인다 (D-138).
     let list_search = if searching {
-        "AND (p.title ILIKE $7 OR p.content ILIKE $7)"
+        format!("AND (p.title ILIKE $7 OR p.content ILIKE $7{})", super::super::localize::post_search_or(7))
     } else {
-        ""
+        String::new()
     };
     let list_sql = format!(
         r#"{LIST_SELECT}
@@ -123,11 +134,16 @@ pub async fn list(
     if searching {
         list_q = list_q.bind(&like);
     }
-    let posts = list_q.fetch_all(&state.pool).await?;
+    let mut posts = list_q.fetch_all(&state.pool).await?;
 
     let can_write = user.is_some() && level_of(&user) >= board.write_level;
 
     let lang = super::super::ui_lang(&state, &session).await;
+    // 글 제목·요약을 표시 언어로 (D-290)
+    let mut notices = notices;
+    for rows in [&mut notices, &mut posts] {
+        localize_rows(&state, &lang, rows).await?;
+    }
     let mut board = board;
     super::super::localize::localize_board(&state.pool, &mut board, &lang).await?;
     let mut ctx = page_context(&state, &session, &user).await?;
@@ -147,6 +163,9 @@ pub async fn list(
         struct TagCount {
             tag: String,
             count: i64,
+            /// 표시 이름 (D-290) — 링크는 `tag`(원본)를 쓴다.
+            #[sqlx(skip)]
+            label: String,
         }
         let cloud: Vec<TagCount> = sqlx::query_as(
             r#"SELECT pt.tag, COUNT(*) AS count FROM post_tags pt
@@ -157,6 +176,12 @@ pub async fn list(
         .bind(board.id)
         .fetch_all(&state.pool)
         .await?;
+        let mut cloud = cloud;
+        let names: Vec<String> = cloud.iter().map(|c| c.tag.clone()).collect();
+        let labels = super::super::localize::tag_labels(&state, &lang, &names).await?;
+        for c in cloud.iter_mut() {
+            c.label = labels.get(&c.tag).cloned().unwrap_or_else(|| c.tag.clone());
+        }
         ctx.insert("tag_cloud", &cloud);
     }
     match params.error.as_deref() {
@@ -210,6 +235,8 @@ pub async fn tag_list(
     .bind(!privileged)
     .fetch_all(&state.pool)
     .await?;
+    let mut posts = posts;
+    localize_rows(&state, &super::super::ui_lang(&state, &session).await, &mut posts).await?;
 
     let can_write = user.is_some() && level_of(&user) >= board.write_level;
     let mut board = board;
@@ -226,6 +253,9 @@ pub async fn tag_list(
     ctx.insert("cat", &"");
     ctx.insert("can_write", &can_write);
     ctx.insert("active_tag", &tag);
+    let ui = super::super::ui_lang(&state, &session).await;
+    let label = super::super::localize::tag_items(&state, &ui, std::slice::from_ref(&tag)).await?;
+    ctx.insert("active_tag_label", &label.first().map(|t| t.label.clone()).unwrap_or_else(|| tag.clone()));
     // SEO (D-042): 태그 목록 canonical
     ctx.insert("og_title", &format!("{} · {}", tag, board.name));
     ctx.insert("og_url", &format!("{}/board/{}/tag/{}", state.config.site_url, board.slug, tag));
@@ -267,6 +297,11 @@ pub async fn scraps_page(State(state): State<AppState>, session: Session) -> Res
     .bind(u.id)
     .bind(&lang)
     .fetch_all(&state.pool)
+    .await?;
+    let mut rows = rows;
+    super::super::localize::overlay_posts(&state, &lang, &mut rows, |r| r.post_id, |r, t| {
+        r.title = super::super::localize::pick_owned(&t.title, &r.title);
+    })
     .await?;
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("scraps", &rows);

@@ -84,7 +84,6 @@ pub struct NewPost {
     pub content: Content,
     pub category: String,
     pub is_secret: bool,
-    pub is_notice: bool,
     pub reply_root: Option<i64>,
     pub reply_depth: i64,
     pub is_draft: bool,
@@ -96,8 +95,8 @@ pub struct NewPost {
 
 impl NewPost {
     /// 원시 입력 + 게시판/권한/부모 정보로부터 검증된 새 글을 만든다.
-    /// 규칙: 카테고리는 게시판 허용목록에 있을 때만 유지, 공지는 권한자+원글만,
-    /// 임시저장은 회원만, 답변 깊이는 부모+1(상한 MAX_REPLY_DEPTH).
+    /// 규칙: 카테고리는 게시판 허용목록에 있을 때만 유지, 임시저장은 회원만,
+    /// 새 글은 공지가 아니다(공지 지정은 `/admin/posts`, D-287), 답변 깊이는 부모+1(상한 MAX_REPLY_DEPTH).
     #[allow(clippy::too_many_arguments)]
     pub fn compose(
         board_id: i64,
@@ -107,8 +106,6 @@ impl NewPost {
         requested_category: &str,
         allowed_categories: &[String],
         is_secret: bool,
-        requested_notice: bool,
-        can_notice: bool,
         parent: Option<&ReplyTarget>,
         requested_draft: bool,
     ) -> Result<NewPost, PostError> {
@@ -134,8 +131,6 @@ impl NewPost {
             content,
             category,
             is_secret,
-            // 공지는 게시판 관리 권한자가 지정한 원글만 (답변글 불가)
-            is_notice: requested_notice && can_notice && parent.is_none(),
             reply_root,
             reply_depth,
             // 임시저장은 회원만
@@ -174,14 +169,14 @@ pub fn reply_notification(
 
 // ───────────────────────── 글 수정 (D-036) ─────────────────────────
 
-/// 수정된 글 — 임시저장 유지/발행 판정을 포함한 불변식
+/// 수정된 글 — 임시저장 유지/발행 판정을 포함한 불변식.
+/// 공지 여부는 필드조차 없다: 글 수정은 그 값을 건드리지 않으므로 폼 부재로 꺼질 수 없다 (D-287).
 #[derive(Debug)]
 pub struct EditedPost {
     pub title: Title,
     pub content: Content,
     pub category: String,
     pub is_secret: bool,
-    pub is_notice: bool,
     /// 수정 후에도 초안으로 둘지 (초안이었고 계속 임시저장 요청)
     pub keep_draft: bool,
     /// 초안을 이번에 발행하는지 (작성시각 갱신 + 포인트 적립 대상)
@@ -200,9 +195,6 @@ impl EditedPost {
         requested_category: &str,
         allowed_categories: &[String],
         is_secret: bool,
-        requested_notice: bool,
-        can_notice: bool,
-        was_notice: bool,
         was_draft: bool,
         requested_save_draft: bool,
     ) -> Result<EditedPost, PostError> {
@@ -218,8 +210,6 @@ impl EditedPost {
             content,
             category,
             is_secret,
-            // 공지 토글은 게시판 관리 권한자만, 아니면 기존값 유지
-            is_notice: if can_notice { requested_notice } else { was_notice },
             keep_draft: was_draft && requested_save_draft,
             publishing: was_draft && !requested_save_draft,
             summary: String::new(),
@@ -249,93 +239,67 @@ mod tests {
     #[test]
     fn category_kept_only_if_allowed() {
         let allowed = vec!["잡담".to_string(), "정보".to_string()];
-        let p = NewPost::compose(1, member(), "제목", "본문", "정보", &allowed, false, false, false, None, false).unwrap();
+        let p = NewPost::compose(1, member(), "제목", "본문", "정보", &allowed, false, None, false).unwrap();
         assert_eq!(p.category, "정보");
-        let p2 = NewPost::compose(1, member(), "제목", "본문", "없는카테고리", &allowed, false, false, false, None, false).unwrap();
+        let p2 = NewPost::compose(1, member(), "제목", "본문", "없는카테고리", &allowed, false, None, false).unwrap();
         assert_eq!(p2.category, "", "허용목록에 없으면 비움");
     }
 
     #[test]
-    fn notice_requires_permission_and_not_reply() {
-        // 권한 없으면 공지 안 됨
-        let p = NewPost::compose(1, member(), "t", "c", "", &[], false, true, false, None, false).unwrap();
-        assert!(!p.is_notice);
-        // 권한 있고 원글이면 공지
-        let p2 = NewPost::compose(1, member(), "t", "c", "", &[], false, true, true, None, false).unwrap();
-        assert!(p2.is_notice);
-        // 권한 있어도 답변글이면 공지 불가
-        let parent = ReplyTarget { parent_id: 9, parent_root: None, parent_depth: 0, parent_author: Some(2), parent_title: "원글".into() };
-        let p3 = NewPost::compose(1, member(), "t", "c", "", &[], false, true, true, Some(&parent), false).unwrap();
-        assert!(!p3.is_notice);
-    }
-
-    #[test]
     fn draft_only_for_members() {
-        let m = NewPost::compose(1, member(), "t", "c", "", &[], false, false, false, None, true).unwrap();
+        let m = NewPost::compose(1, member(), "t", "c", "", &[], false, None, true).unwrap();
         assert!(m.is_draft);
         assert!(!m.awards_points(), "임시저장은 포인트 없음");
-        let g = NewPost::compose(1, guest(), "t", "c", "", &[], false, false, false, None, true).unwrap();
+        let g = NewPost::compose(1, guest(), "t", "c", "", &[], false, None, true).unwrap();
         assert!(!g.is_draft, "비회원은 임시저장 불가");
     }
 
     #[test]
     fn reply_threading_computes_root_and_capped_depth() {
         let parent = ReplyTarget { parent_id: 10, parent_root: Some(3), parent_depth: 2, parent_author: Some(2), parent_title: "원글".into() };
-        let p = NewPost::compose(1, member(), "t", "c", "", &[], false, false, false, Some(&parent), false).unwrap();
+        let p = NewPost::compose(1, member(), "t", "c", "", &[], false, Some(&parent), false).unwrap();
         assert_eq!(p.reply_root, Some(3), "루트는 부모의 루트를 따른다");
         assert_eq!(p.reply_depth, 3);
 
         let deep = ReplyTarget { parent_id: 10, parent_root: Some(3), parent_depth: MAX_REPLY_DEPTH, parent_author: None, parent_title: "x".into() };
-        let p2 = NewPost::compose(1, member(), "t", "c", "", &[], false, false, false, Some(&deep), false).unwrap();
+        let p2 = NewPost::compose(1, member(), "t", "c", "", &[], false, Some(&deep), false).unwrap();
         assert_eq!(p2.reply_depth, MAX_REPLY_DEPTH);
         assert_eq!(p2.reply_root, Some(3), "부모 루트가 없으면 부모 id가 루트");
     }
 
     #[test]
     fn member_post_awards_points() {
-        let p = NewPost::compose(1, member(), "t", "c", "", &[], false, false, false, None, false).unwrap();
+        let p = NewPost::compose(1, member(), "t", "c", "", &[], false, None, false).unwrap();
         assert!(p.awards_points());
-        let g = NewPost::compose(1, guest(), "t", "c", "", &[], false, false, false, None, false).unwrap();
+        let g = NewPost::compose(1, guest(), "t", "c", "", &[], false, None, false).unwrap();
         assert!(!g.awards_points(), "비회원 글은 포인트 없음");
     }
 
     #[test]
     fn edit_publishes_draft_when_save_draft_off() {
-        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, true, false).unwrap();
+        let e = EditedPost::compose("t", "c", "", &[], false, true, false).unwrap();
         assert!(e.publishing, "초안 + 임시저장 해제 = 발행");
         assert!(!e.keep_draft);
     }
 
     #[test]
     fn edit_keeps_draft_when_requested() {
-        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, true, true).unwrap();
+        let e = EditedPost::compose("t", "c", "", &[], false, true, true).unwrap();
         assert!(e.keep_draft);
         assert!(!e.publishing);
     }
 
     #[test]
     fn edit_of_published_post_never_publishes_or_drafts() {
-        let e = EditedPost::compose("t", "c", "", &[], false, false, false, false, false, true).unwrap();
+        let e = EditedPost::compose("t", "c", "", &[], false, false, true).unwrap();
         assert!(!e.publishing);
         assert!(!e.keep_draft, "이미 발행된 글은 임시저장 요청을 무시");
     }
 
     #[test]
-    fn edit_notice_toggle_requires_permission() {
-        // 권한 없으면 기존 공지값 유지
-        let e = EditedPost::compose("t", "c", "", &[], false, true, false, false, false, false).unwrap();
-        assert!(!e.is_notice);
-        let e2 = EditedPost::compose("t", "c", "", &[], false, false, false, true, false, false).unwrap();
-        assert!(e2.is_notice, "권한 없으면 기존 공지 유지");
-        // 권한 있으면 요청대로
-        let e3 = EditedPost::compose("t", "c", "", &[], false, true, true, false, false, false).unwrap();
-        assert!(e3.is_notice);
-    }
-
-    #[test]
     fn edit_rejects_empty_title() {
         assert_eq!(
-            EditedPost::compose("  ", "c", "", &[], false, false, false, false, false, false).unwrap_err(),
+            EditedPost::compose("  ", "c", "", &[], false, false, false).unwrap_err(),
             PostError::EmptyTitle
         );
     }

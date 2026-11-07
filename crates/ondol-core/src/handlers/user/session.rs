@@ -88,11 +88,15 @@ pub async fn login(
                     tower_sessions::cookie::time::Duration::days(30),
                 )));
             }
-            // OAuth 동의 화면에서 왔다면 그리로 복귀 (D-057) — 로컬 authorize 경로만 허용
-            let dest = match session.remove::<String>("oauth_return").await {
-                Ok(Some(r)) if r.starts_with("/oauth/authorize") => r,
-                _ => "/".to_string(),
-            };
+            // OAuth 동의 화면(D-057) → 로그인 전에 열려던 관리자 화면(D-289) → 홈 순서로 복귀.
+            // 로그인 뒤 세션은 cycle_id 로 새 ID 가 되지만 값은 그대로 옮겨 온다.
+            let oauth = session.remove::<String>("oauth_return").await.ok().flatten();
+            let back = session
+                .remove::<String>(crate::handlers::middleware::LOGIN_RETURN_KEY)
+                .await
+                .ok()
+                .flatten();
+            let dest = crate::handlers::middleware::login_destination(oauth.as_deref(), back.as_deref());
             Ok(Redirect::to(&dest).into_response())
         }
         Err(e) => {

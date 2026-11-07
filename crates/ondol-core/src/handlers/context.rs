@@ -288,6 +288,14 @@ pub async fn page_context(
     };
     ctx.insert("staff_boards", &staff_boards);
 
+    // 글 운영 화면 노출 (D-287) — 담당자(D-049)는 관리 권한이 없어 `user.caps` 로는 못 가린다.
+    // 가드(`BoardDesk`)와 같은 판정을 써서 "보이는 메뉴 = 쓸 수 있는 메뉴"(D-048)를 지킨다.
+    let can_manage_posts = match user {
+        Some(u) => crate::auth::can_open_board_desk(&state.pool, u).await?,
+        None => false,
+    };
+    ctx.insert("can_manage_posts", &can_manage_posts);
+
     Ok(ctx)
 }
 

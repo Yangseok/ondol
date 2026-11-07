@@ -1,0 +1,45 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.tags_tr", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.tags_tr", lang=lang) }}</h1>
+<p class="desc">{{ t(key="adm.tags_tr_desc", lang=lang) }}</p>
+{% if saved %}<p class="success">{{ t(key="adm.tags_tr_saved", lang=lang) }}</p>{% endif %}
+
+<form method="get" action="/admin/tags" class="admin-search">
+  <input type="text" name="q" value="{{ q }}" placeholder="{{ t(key="adm.tags_tr_search", lang=lang) }}">
+  <button type="submit" class="btn">{{ t(key="common.search", lang=lang) }}</button>
+  {% if q %}<a href="/admin/tags" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
+</form>
+
+<table class="list-table">
+  <thead><tr>
+    <th>{{ t(key="adm.tags_tr_tag", lang=lang) }}</th>
+    <th class="num">{{ t(key="adm.tags_tr_count", lang=lang) }}</th>
+    {% for l in tr_langs %}<th>{{ t(key="st.lang_name." ~ l, lang=lang) }}</th>{% endfor %}
+    <th></th>
+  </tr></thead>
+  <tbody>
+    {% if tag_rows | length == 0 %}<tr><td colspan="{{ tr_langs | length + 3 }}" class="empty">{{ t(key="adm.tags_tr_empty", lang=lang) }}</td></tr>{% endif %}
+    {% for r in tag_rows %}
+    {% set row_i = loop.index %}
+    <tr>
+      <td>{{ r.tag }}</td>
+      <td class="num">{{ r.count }}</td>
+      {% for c in r.cells %}
+      <td><input type="text" name="label_{{ c.lang }}" form="tag-{{ row_i }}" maxlength="100" lang="{{ c.lang }}"
+                 value="{{ c.label }}" placeholder="{{ r.tag }}"
+                 aria-label="{{ r.tag }} · {{ t(key="st.lang_name." ~ c.lang, lang=lang) }}"></td>
+      {% endfor %}
+      <td class="actions">
+        <form method="post" action="/admin/tags" id="tag-{{ row_i }}" class="inline">
+          {% include "partials/csrf.html" %}
+          <input type="hidden" name="tag" value="{{ r.tag }}">
+          <input type="hidden" name="q" value="{{ q }}">
+          <button type="submit" class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock content %}

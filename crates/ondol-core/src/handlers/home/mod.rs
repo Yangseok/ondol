@@ -152,6 +152,20 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     let hot = sections::hot_posts(&state.pool, level, &gs, &lang, 7).await?;
     let read_items =
         sections::read_items(&state.pool, level, &gs, &lang, cover.as_ref().map(|c| c.id), 6).await?;
+    let mut gallery = sections::gallery_shots(&state.pool, level, 4).await?;
+
+    // 글 제목을 표시 언어로 (D-290) — 기본 언어면 아무 쿼리도 하지 않는다.
+    use crate::handlers::localize::{overlay_posts, pick_owned};
+    let (mut cover, mut hot, mut read_items, mut recent) = (cover, hot, read_items, recent);
+    overlay_posts(&state, &lang, cover.as_mut_slice(), |r| r.id, |r, t| {
+        r.title = pick_owned(&t.title, &r.title);
+        r.excerpt = pick_owned(&t.summary, &r.excerpt);
+    })
+    .await?;
+    overlay_posts(&state, &lang, &mut hot, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
+    overlay_posts(&state, &lang, &mut read_items, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
+    overlay_posts(&state, &lang, &mut gallery, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
+    overlay_posts(&state, &lang, &mut recent, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
 
     #[cfg(feature = "shop")]
     let products = sections::new_products(&state.pool, 4).await?;
@@ -176,7 +190,7 @@ pub async fn index(State(state): State<AppState>, session: Session) -> Result<Ht
     ctx.insert("cover_pick", &cover);
     ctx.insert("hot_posts", &hot);
     ctx.insert("board_chips", &sections::board_chips(&state.pool, level, &lang).await?);
-    ctx.insert("gallery_shots", &sections::gallery_shots(&state.pool, level, 4).await?);
+    ctx.insert("gallery_shots", &gallery);
     ctx.insert("read_items", &read_items);
     ctx.insert("today", &sections::today_stat(&state.pool, level).await?);
     ctx.insert("products", &products);

@@ -1,0 +1,136 @@
+{# 글쓰기·수정 폼 본문 — 공개 화면(post_form.html)과 관리자 수정(admin/post_edit.html)이 함께 쓴다 (D-293).
+   관리자 쪽은 form_action·form_back·cancel_url 을 넣어 저장 뒤 관리자 상세로 돌아오게 한다. #}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
+
+{# 멀티파트 폼은 본문이 커서 CSRF 토큰을 쿼리 스트링으로 보낸다 (D-016) #}
+<form method="post" enctype="multipart/form-data"
+      action="{% if form_action is defined %}{{ form_action | safe }}{% elif mode == 'edit' %}/post/{{ post.id }}/edit{% else %}/board/{{ board.slug }}/write{% endif %}?csrf_token={{ csrf_token }}{% if form_back is defined %}&back={{ form_back }}{% endif %}"
+      class="form" id="post-form">
+  {% if categories | length > 0 %}
+  <label>
+    {{ t(key="post.category", lang=lang) }}
+    <select name="category">
+      <option value="">{{ t(key="post.category_none", lang=lang) }}</option>
+      {% for c in categories %}
+      <option value="{{ c.value }}" {% if post and post.category == c.value %}selected{% endif %}>{{ c.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  {# 요약(TL;DR)은 전 게시판 공통 (D-110 P2 — 검색·AI 인용 신호). 표지/태그는 블로그 스킨 전용 유지 #}
+  <label>{{ t(key="post.summary_label", lang=lang) }} <small>{{ t(key="post.summary_hint", lang=lang) }}</small>
+    <textarea name="summary" rows="2" maxlength="300">{% if post %}{{ post.summary }}{% endif %}</textarea>
+  </label>
+  {% if board.skin == "blog" %}
+  <label>{{ t(key="post.cover_label", lang=lang) }}
+    <input type="text" name="cover_image" value="{% if post %}{{ post.cover_image }}{% endif %}" placeholder="/uploads/editor/...">
+  </label>
+  <label>{{ t(key="post.tags_label", lang=lang) }}
+    <input type="text" name="tags" value="{{ tags_str | default(value='') }}" placeholder="{{ t(key="post.tags_ph", lang=lang) }}">
+  </label>
+  {% endif %}
+  {% if not user %}
+  <div class="level-grid">
+    <label>{{ t(key="common.name", lang=lang) }} <input type="text" name="guest_name" required maxlength="20"></label>
+    <label>{{ t(key="post.guest_pw_label", lang=lang) }} <input type="password" name="guest_password" required minlength="4"></label>
+    {% include "partials/captcha.html" %}
+  </div>
+  {% endif %}
+  {% if reply_to %}
+  <input type="hidden" name="reply_to" value="{{ reply_to }}">
+  <p class="desc">↳ {{ t(key="post.reply_note", lang=lang) }}</p>
+  {% endif %}
+  <label>
+    {{ t(key="common.title", lang=lang) }}
+    <input type="text" name="title" required maxlength="200"
+           value="{% if post %}{{ post.title }}{% elif reply_title %}{{ reply_title }}{% endif %}">
+  </label>
+  <label>{{ t(key="post.content_label", lang=lang) }}</label>
+  {% if ai_enabled %}
+  <div class="ai-bar" data-ai-editor="__aiEditor" data-ai-title="input[name=title]" data-ai-summary="textarea[name=summary]">
+    <button type="button" class="btn btn-sm ai-open">✨ {{ t(key="post.ai_button", lang=lang) }}</button>
+  </div>
+  {% endif %}
+  <input type="hidden" name="content" id="content-field">
+  <textarea id="content-src" style="display:none">{% if post %}{{ post.content }}{% endif %}</textarea>
+  <div id="editor"></div>
+  <label class="file-label">
+    {{ t(key="post.attach_label", lang=lang) }}
+    <input type="file" name="files" multiple>
+  </label>
+  <div class="form-checks">
+    <label class="checkbox">
+      <input type="checkbox" name="is_secret" value="1" {% if post and post.is_secret %}checked{% endif %}>
+      🔒 {{ t(key="post.secret_label", lang=lang) }}
+    </label>
+  </div>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{% if mode == "edit" and post and not post.is_draft %}{{ t(key="post.submit_edit", lang=lang) }}{% else %}{{ t(key="post.submit", lang=lang) }}{% endif %}</button>
+    {% if user %}
+    <button type="submit" name="save_draft" value="1" class="btn">{{ t(key="post.save_draft", lang=lang) }}</button>
+    {% endif %}
+    <a href="{% if cancel_url is defined %}{{ cancel_url | safe }}{% elif mode == 'edit' %}/post/{{ post.id }}{% else %}/board/{{ board.slug }}{% endif %}" class="btn">{{ t(key="common.cancel", lang=lang) }}</a>
+    {% if mode == "edit" and langs | length > 1 %}<a href="/post/{{ post.id }}/translate" class="btn">{{ t(key="post.tr.button", lang=lang) }}</a>{% endif %}
+  </div>
+</form>
+
+{% if mode == "edit" and attachments | length > 0 %}
+<div class="attachments">
+  <strong>{{ t(key="post.existing_attachments", lang=lang) }}</strong>
+  <ul>
+    {% for a in attachments %}
+    <li>
+      <a href="/attachment/{{ a.id }}">{{ a.filename }}</a>
+      <form method="post" action="/attachment/{{ a.id }}/delete{% if form_back is defined %}?back={{ form_back }}{% endif %}" class="inline"
+            onsubmit="return confirm('{{ t(key="post.confirm_delete_attachment", lang=lang) }}');">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="link-btn">{{ t(key="common.delete", lang=lang) }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<script src="/static/vendor/toastui-editor-all.min.js?v={{ asset_version }}"></script>
+<script>
+  // 이미지 붙여넣기/선택 시 base64 인라인 대신 서버 업로드 (D-027, 회원 전용)
+  // 실패하거나 비회원이면 기존 base64 방식으로 폴백한다
+  function base64Fallback(blob, callback) {
+    const reader = new FileReader();
+    reader.onload = () => callback(reader.result, '{{ t(key="post.image_name", lang=lang) }}');
+    reader.readAsDataURL(blob);
+  }
+  const editor = new toastui.Editor({
+    el: document.querySelector('#editor'),
+    initialEditType: 'wysiwyg',
+    previewStyle: 'vertical',
+    height: '420px',
+    initialValue: document.getElementById('content-src').value,
+    usageStatistics: false,
+    hooks: {
+      addImageBlobHook: function (blob, callback) {
+        {% if user %}
+        // 업로드 전 클라이언트 축소 (D-099) — window.OndolImage 미로드 시 원본으로 폴백.
+        (window.OndolImage ? window.OndolImage.downscale(blob) : Promise.resolve(blob)).then(function (b) {
+          const fd = new FormData();
+          fd.append('image', b, b.name || 'image.jpg');
+          fetch('/upload/editor-image?csrf_token={{ csrf_token }}&board={{ board.slug }}', { method: 'POST', body: fd })
+            .then(r => r.ok ? r.json() : Promise.reject(r))
+            .then(j => callback(j.url, blob.name || '{{ t(key="post.image_name", lang=lang) }}'))
+            .catch(() => base64Fallback(blob, callback));
+        });
+        {% else %}
+        base64Fallback(blob, callback);
+        {% endif %}
+      }
+    }
+  });
+  window.__aiEditor = editor; // AI 보조 위젯(ai-assist.js)이 참조
+  document.getElementById('post-form').addEventListener('submit', function () {
+    document.getElementById('content-field').value = editor.getHTML();
+  });
+</script>

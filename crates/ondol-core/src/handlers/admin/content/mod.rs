@@ -11,6 +11,7 @@ pub mod chat_history;
 #[cfg(feature = "chat")]
 pub mod chat_reports;
 pub mod faq;
+pub mod tags;
 pub mod inquiry;
 pub mod moderation;
 pub mod pages;
@@ -24,6 +25,7 @@ pub use chat_history::*;
 #[cfg(feature = "chat")]
 pub use chat_reports::*;
 pub use faq::*;
+pub use tags::*;
 pub use inquiry::*;
 pub use moderation::*;
 pub use pages::*;

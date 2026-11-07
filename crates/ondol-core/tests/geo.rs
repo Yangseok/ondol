@@ -90,7 +90,7 @@ async fn non_admin_cannot_access_geo_admin() {
     let c = new_client();
     let res = app.cget(&c, "/admin/geo").await;
     assert_eq!(res.status(), 303);
-    assert_eq!(location(&res), "/");
+    assert_eq!(location(&res), "/login", "비로그인은 로그인 화면으로 (D-289)");
 }
 
 /// sameAs(P2): 관리자가 프로필 URL을 저장하면 홈 Organization JSON-LD에 실린다.

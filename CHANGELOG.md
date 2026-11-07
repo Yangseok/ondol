@@ -1,0 +1,77 @@
+# Changelog
+
+뼈대(`ondol-core`)의 **공개 API 변경 기록**이다 — D-081 폐기 정책의 기록부
+([DERIVED-SITES.md §4](docs/DERIVED-SITES.md)). 릴리스는 git 태그(`v0.x`)로 하고,
+파생 사이트가 업스트림을 머지하기 **전에** 읽어야 할 것만 적는다:
+Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added(파생이 쓸 수 있는 새 확장 지점).
+기능 변경의 근거와 전체 이력은 [DECISIONS.md](docs/DECISIONS.md)에 있다.
+
+공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
+`AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
+
+## 미출시 — 관리자 로그인 유도 · 게시글 다국어 (D-289, D-290)
+
+- **동작 변경**: 비로그인 `GET /admin*` 이 홈(`/`) 대신 `/login` 으로 간다. 로그인 뒤 원래 경로로 돌아간다. 로그인한 비권한자는 그대로 홈.
+- **Added**: 게시글 번역 `post_translations` + `/post/{id}/translate`(AI 초안 `/translate/ai`), 태그 표시 이름 `tag_translations` + `/admin/tags`.
+- **Added**: `handlers::localize::{overlay_posts, pick_owned, post_text, all_post_texts, save_post_text, post_search_or, tag_labels, tag_items, TagItem, PostText}` — 파생 사이트의 자체 목록도 표시 언어로 덧씌울 수 있다. `handlers::admin_login_gate`.
+- **동작 변경**: `/admin/posts` 목록의 제목이 공개 글 대신 관리자 상세 `/admin/posts/{id}` 로 간다(D-292). 공개 글은 새 창 아이콘 열. `admin/posts.html` 을 덮어쓴 테마는 열이 하나 늘었다.
+- **Added**: 관리자 글 수정 `/admin/posts/{id}/edit`(D-293). `POST /post/{id}/edit`·`/attachment/{id}/delete` 가 `?back=admin` 을 받는다. 글 폼 본문이 `partials/post_form_body.html` 로 분리됐다 — `post_form.html` 을 덮어쓴 테마는 그대로 동작한다.
+- **버그 수정**: 태그·표지 칸이 없는 폼(블로그형이 아닌 스킨)으로 글을 고치면 태그가 지워지던 문제(D-293). 파생 사이트에서 이미 사라진 태그는 되살아나지 않는다.
+- **템플릿 컨텍스트 추가**(기존 키는 유지): 글 보기 `post_lang`·`can_translate`·`tag_items`, 목록 `tag_cloud[].label`, 태그 목록 `active_tag_label`. 스킨이 태그를 직접 그린다면 `tag.value`(링크)와 `tag.label`(표시)을 나눠 쓸 것.
+
+## 미출시 — 보안 수정 (D-288)
+
+- **보안**: `/post/{id}.md` 가 내부 게시판(D-246) 글을 비회원에게 내보내던 누출을 막았다. 내부 게시판을 쓰는 파생 사이트는 바로 머지할 것. AI 작문의 참고 글 조회도 내부 글을 제외한다.
+- **Added**: `handlers::sanitize_html` — 파생 사이트의 자체 글쓰기 화면이 코어와 같은 정화 정책을 쓴다.
+
+## [Unreleased]
+
+### BREAKING — 게시판 운영을 `/admin/posts` 로 이전 (D-287)
+- `post::routes()` 에서 `POST /post/{id}/move`, `POST /post/{id}/copy` **제거** — 대체: `POST /admin/posts`
+  (`action=move|copy`, `target_board_id`). 핸들러 `post::move_post`/`copy_post` 도 없앴다.
+  공개 UI 를 없애는 변경이라 유예 없이 제거했다. 해당 URL 로 폼을 올리는 오버레이는 404 가 된다.
+- `POST /admin/posts` 는 `action` 필수(`delete|move|copy|notice_on|notice_off`). 없으면 삭제가 아니라 무동작이다 —
+  `admin/posts.html` 을 오버레이한 사이트는 삭제 버튼에 `name="action" value="delete"` 를 붙인다.
+- 글쓰기·수정 폼의 `is_notice` 는 무시한다. 공지는 `/admin/posts` 에서만 바뀌고, 글 수정은 기존 값을 유지한다.
+  템플릿 컨텍스트의 `can_notice` 도 없앴다(`{% if can_notice %}` 는 거짓으로 평가되어 오류는 없다).
+
+### Deprecated (다음 릴리스에서 제거 가능, D-287)
+- `post_view.html` 컨텍스트의 `move_boards` — 항상 빈 목록이다. 대체: `can_manage_board`(글 관리 링크 노출).
+
+### Added — 글 운영 (D-287)
+- 가드 `handlers::guard::{AdminEntry, BoardDesk}` · 템플릿 컨텍스트 `can_manage_posts`.
+  `board_managers` 담당자는 이제 `/admin` 과 `/admin/posts`(자기 게시판만)를 쓴다.
+  파생 테마가 헤더를 오버레이했다면 관리자 링크 조건에 `or can_manage_posts` 를 더한다.
+
+### Removed — v0.2.0 에서 폐기 표시한 것, 유예 만료 (D-286)
+- `AppState.ai_quota` 필드와 `handlers::ai::AiQuota` — 대체: `ai::consume_quota` / `ai::metered` (D-149).
+  `AppState` 를 직접 조립하는 파생 테스트 하네스가 있다면 그 필드 한 줄을 지운다.
+- `book::readable_sections` — 대체: `book::readable_for_viewer` (D-149)
+- `security::new_captcha` / `security::verify_captcha` — 대체: `security::captcha_challenge` /
+  `security::captcha_verify` (D-091, 프로바이더 선택제)
+
+### Added — 파생 사이트 시드 툴킷 (D-286)
+- `demo::{ensure_group, ensure_board, BoardSpec, board_is_empty, admin_id, seed_member, insert_posts,
+  PostSeed, insert_comments, backfill_covers, set_setting_once, activate_theme_once}` —
+  사이트 크레이트 10벌이 각자 복붙해 들고 있던 시드 골격. 기존 `demo::seed_headless_api_client` 는 그대로다.
+- `demo::member_profile_json` — `/profile.json?nick=` 회원 프로필 JSON 핸들러(D-132). 사이트가
+  `routes()` 에서 마운트한다. DB 오류를 삼키지 않고 500 으로 올린다(예전 사이트 사본은 `found:false` 로 삼켰다).
+
+## [0.2.0] — 2026-08-18
+
+### Deprecated (다음 릴리스에서 제거 가능)
+- `AppState.ai_quota` · `handlers::ai::AiQuota` (D-149)
+- `book::readable_sections` (D-149)
+- `security::new_captcha` / `security::verify_captcha` (D-091)
+
+### Highlights
+- 모바일 채팅(Expo 앱 + 채팅 백엔드, 로비 모델) · 파생 사이트 포트폴리오 20벌 · ML 분류·탐지 ·
+  예약·예매 + PG 결제 · i18n 전면화(ko/en/ja) · 다중 인스턴스 하드닝 · SNS 마케팅 자동화 · 설치 마법사
+- `SiteHooks` 확장 지점 추가: `payment_gateways()` · `oauth_providers()` · `extra_capabilities()` (D-164, 기본 구현 제공)
+- 선택 도메인 feature flag (D-163) — 파생은 필요한 도메인만 켠다
+
+## [0.1.1] — 2026-07-05
+- 소셜 로그인 + 구조 리팩터링 캠페인 (D-080~D-089)
+
+## [0.1.0] — 2026-07-03
+- 첫 공개 릴리스

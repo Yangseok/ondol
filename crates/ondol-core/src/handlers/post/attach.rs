@@ -92,6 +92,7 @@ pub async fn attachment_delete(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    Query(back): Query<super::write::EditBack>,
 ) -> Result<Redirect> {
     let Some(att) = attachments::Entity::find_by_id(id).one(&state.db).await? else {
         return Ok(Redirect::to("/"));
@@ -102,7 +103,7 @@ pub async fn attachment_delete(
     };
     let _ = state.files.delete(&att.stored_name).await;
     attachments::Entity::delete_by_id(att.id).exec(&state.db).await?;
-    Ok(Redirect::to(&format!("/post/{}/edit", post.id)))
+    Ok(Redirect::to(&super::write::edit_paths(&back.back, post.id).1))
 }
 
 // ----- 추천/비추천 (D-020) -----

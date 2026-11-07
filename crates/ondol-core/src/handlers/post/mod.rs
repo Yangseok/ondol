@@ -1,17 +1,19 @@
 //! 게시판/게시물 핸들러 (갓 파일 분해 — D-080과 동일 패턴).
 //! 서브모듈: list(목록) / view(보기) / write(작성·수정·삭제) / attach(첨부) /
-//! actions(추천·스크랩·신고·이동·복사). 공용(정화·게시판 조회·소유 검사·목록 SELECT)은
+//! actions(추천·스크랩·신고). 공용(정화·게시판 조회·소유 검사·목록 SELECT)은
 //! 이 mod에 두고, 기존 `post::*` 경로는 재노출로 유지한다.
 
 mod actions;
 mod attach;
 mod list;
+mod translate;
 mod view;
 mod write;
 
 pub use actions::*;
 pub use attach::*;
 pub use list::*;
+pub use translate::*;
 pub use view::*;
 pub use write::*;
 
@@ -177,13 +179,14 @@ pub fn routes() -> axum::Router<crate::AppState> {
         // {id}는 "123" 또는 "123.md"(마크다운 뷰, D-110) — view_dispatch가 분기
         .route("/post/{id}", get(view_dispatch))
         .route("/post/{id}/edit", get(edit_form).post(edit))
+        // 글 번역 (D-290) — 원문을 고칠 수 있는 사람이 언어별 제목·요약·본문을 둔다
+        .route("/post/{id}/translate", get(translate_form).post(translate_save))
+        .route("/post/{id}/translate/ai", post(translate_ai))
         .route("/post/{id}/delete", post(delete))
         .route("/post/{id}/guest-delete", post(guest_delete))
         .route("/post/{id}/vote", post(vote))
         .route("/post/{id}/scrap", post(scrap_toggle))
         .route("/post/{id}/report", post(report_post))
-        .route("/post/{id}/move", post(move_post))
-        .route("/post/{id}/copy", post(copy_post))
         .route("/comment/{id}/report", post(report_comment))
         .route("/attachment/{id}", get(attachment_download))
         .route("/attachment/{id}/delete", post(attachment_delete))

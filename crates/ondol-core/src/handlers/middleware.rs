@@ -39,6 +39,53 @@ pub fn current_request_path() -> String {
     REQUEST_PATH.try_with(|p| p.clone()).unwrap_or_default()
 }
 
+/// 로그인 뒤 돌아갈 경로를 담는 세션 키 (D-289).
+pub const LOGIN_RETURN_KEY: &str = "login_return";
+
+/// 관리자 화면을 연 비로그인 요청은 **로그인 화면으로** 보낸다 (D-289).
+///
+/// 가드 추출기(`RequireCap`·`Staff`·`AdminEntry`…)는 "권한 없음"을 전부 홈으로 돌린다. 로그인한
+/// 회원에게는 맞지만, 아직 로그인하지 않은 운영자가 `/admin` 을 치면 홈만 보이고 로그인 창이
+/// 안 떠서 길을 잃는다. 가드 다섯 개와 `require_cap` 을 각각 고치면 하나를 빠뜨리기 쉽고,
+/// 관리 라우트는 여러 모듈에 흩어져 있어서 **경로 접두사로 한 곳에서** 거른다.
+/// 로그인한 회원의 권한 판정은 여전히 가드의 몫이다 — 여기서는 "누구인지 모름"만 다룬다.
+pub async fn admin_login_gate(
+    session: Session,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if is_admin_page(request.method(), request.uri().path())
+        && session.get::<i64>("user_id").await.ok().flatten().is_none()
+    {
+        let back = request
+            .uri()
+            .path_and_query()
+            .map(|pq| pq.as_str().to_string())
+            .unwrap_or_else(|| "/admin".into());
+        let _ = session.insert(LOGIN_RETURN_KEY, &back).await;
+        return axum::response::Redirect::to("/login").into_response();
+    }
+    next.run(request).await
+}
+
+/// 로그인 화면으로 돌릴 관리자 **화면** 요청인가 — GET 만. POST 는 폼을 잃으므로 가드에 맡긴다.
+pub fn is_admin_page(method: &axum::http::Method, path: &str) -> bool {
+    method == axum::http::Method::GET && (path == "/admin" || path.starts_with("/admin/"))
+}
+
+/// 로그인 성공 뒤 갈 곳 (D-289). OAuth 동의 화면(D-057)이 우선이고, 그다음이 로그인 전에
+/// 열려던 화면이다. 둘 다 **이 사이트 안의 경로**만 받는다 — 외부 주소로 보내는 오픈
+/// 리다이렉트를 막는다(`//evil.com`, `/\\evil.com` 은 브라우저가 외부로 해석한다).
+pub fn login_destination(oauth_return: Option<&str>, login_return: Option<&str>) -> String {
+    if let Some(r) = oauth_return.filter(|r| r.starts_with("/oauth/authorize")) {
+        return r.to_string();
+    }
+    match login_return {
+        Some(r) if r.starts_with('/') && !r.starts_with("//") && !r.starts_with("/\\") => r.to_string(),
+        _ => "/".to_string(),
+    }
+}
+
 /// 방문자 기록 미들웨어 (D-021, 상세 기록은 D-029): 세션당 하루 1회,
 /// IP(신뢰 프록시면 XFF 복원)/브라우저(User-Agent)/유입경로(Referer)를 함께 남긴다.
 /// page_context가 아닌 미들웨어인 이유: 헤더와 접속 주소는 요청 단계에서만 접근 가능.
@@ -216,7 +263,39 @@ pub async fn upload_limit_guard(
 
 #[cfg(test)]
 mod tests {
-    use super::pick_accept_language;
+    use super::{is_admin_page, login_destination, pick_accept_language};
+    use axum::http::Method;
+
+    #[test]
+    fn only_admin_screens_are_sent_to_login() {
+        assert!(is_admin_page(&Method::GET, "/admin"));
+        assert!(is_admin_page(&Method::GET, "/admin/boards"));
+        // POST 는 폼 본문을 잃으므로 가드가 처리한다.
+        assert!(!is_admin_page(&Method::POST, "/admin/boards"));
+        // 접두사만 같은 다른 경로는 건드리지 않는다.
+        assert!(!is_admin_page(&Method::GET, "/administrator"));
+        assert!(!is_admin_page(&Method::GET, "/board/admin"));
+    }
+
+    #[test]
+    fn login_returns_to_the_page_it_came_from() {
+        assert_eq!(login_destination(None, Some("/admin/boards?page=2")), "/admin/boards?page=2");
+        assert_eq!(login_destination(None, None), "/");
+        // OAuth 동의 화면이 우선한다 (D-057).
+        assert_eq!(
+            login_destination(Some("/oauth/authorize?x=1"), Some("/admin")),
+            "/oauth/authorize?x=1"
+        );
+        // OAuth 값이 엉뚱하면 무시하고 다음 후보로.
+        assert_eq!(login_destination(Some("https://evil.com"), Some("/admin")), "/admin");
+    }
+
+    #[test]
+    fn login_return_never_leaves_the_site() {
+        for bad in ["//evil.com", "/\\evil.com", "https://evil.com", "evil.com", ""] {
+            assert_eq!(login_destination(None, Some(bad)), "/", "{bad}");
+        }
+    }
 
     #[test]
     fn accept_language_picks_supported_non_default() {

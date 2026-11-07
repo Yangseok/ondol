@@ -1,0 +1,8 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="post.form_edit", lang=lang) }} · {{ post.title }}{% endblock title %}
+{% block content %}
+<p><a href="/admin/posts/{{ post.id }}">← {{ t(key="adm.post_edit_back", lang=lang) }}</a></p>
+<h1>{{ t(key="post.form_edit", lang=lang) }} <small class="desc">{{ board.name }}</small></h1>
+{# 폼은 공개 수정 화면과 같은 조각이다 — 저장은 POST /post/{id}/edit?back=admin (D-293) #}
+{% include "partials/post_form_body.html" %}
+{% endblock content %}

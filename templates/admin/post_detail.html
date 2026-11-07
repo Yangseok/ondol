@@ -1,0 +1,83 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ post.title }} · {{ t(key="adm.posts_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<p><a href="/admin/posts?board_id={{ post.board_id }}">← {{ t(key="adm.post_detail_back", lang=lang) }}</a></p>
+<h1>{{ post.title }}</h1>
+<p>
+  {% if post.is_notice %}<span class="badge">{{ t(key="board.notice", lang=lang) }}</span>{% endif %}
+  {% if post.is_draft %}<span class="cat-badge">{{ t(key="adm.draft_badge", lang=lang) }}</span>{% endif %}
+  {% if post.is_secret %}<span class="cat-badge">🔒 {{ t(key="adm.post_detail_secret", lang=lang) }}</span>{% endif %}
+</p>
+
+{% if message %}<p class="notice">{{ message }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<div class="post-admin-actions">
+  <a href="/post/{{ post.id }}" target="_blank" rel="noopener" class="btn btn-sm">{% include "partials/icon_external.html" %} {{ t(key="adm.post_open_public", lang=lang) }}</a>
+  <a href="/admin/posts/{{ post.id }}/edit" class="btn btn-sm btn-primary">{{ t(key="common.edit", lang=lang) }}</a>
+  {% if langs | length > 1 %}<a href="/post/{{ post.id }}/translate" class="btn btn-sm">{{ t(key="post.tr.button", lang=lang) }}</a>{% endif %}
+</div>
+
+<dl class="post-admin-meta">
+  <div><dt>{{ t(key="common.no", lang=lang) }}</dt><dd>{{ post.id }}</dd></div>
+  <div><dt>{{ t(key="common.board", lang=lang) }}</dt><dd>{{ board_name }}</dd></div>
+  <div><dt>{{ t(key="common.author", lang=lang) }}</dt><dd>{{ post.nickname }}</dd></div>
+  <div><dt>{{ t(key="common.date", lang=lang) }}</dt><dd>{{ post.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</dd></div>
+  {% if post.updated_at %}<div><dt>{{ t(key="adm.post_detail_updated", lang=lang) }}</dt><dd>{{ post.updated_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</dd></div>{% endif %}
+  <div><dt>{{ t(key="adm.post_detail_hits", lang=lang) }}</dt><dd>{{ post.hit }}</dd></div>
+  <div><dt>{{ t(key="adm.post_detail_votes", lang=lang) }}</dt><dd>+{{ post.likes }} / -{{ post.dislikes }}</dd></div>
+  <div><dt>{{ t(key="adm.post_detail_comments", lang=lang) }}</dt><dd>{{ comments | length }}</dd></div>
+  {% if post.category %}<div><dt>{{ t(key="post.category", lang=lang) }}</dt><dd>{{ post.category }}</dd></div>{% endif %}
+  {% if langs | length > 1 %}<div><dt>{{ t(key="adm.post_detail_translations", lang=lang) }}</dt><dd>{% if translated_langs | length > 0 %}{{ translated_langs | join(sep=", ") | upper }}{% else %}-{% endif %}</dd></div>{% endif %}
+</dl>
+
+{% if tags | length > 0 %}<p>{% for tg in tags %}<span class="cat-badge">#{{ tg }}</span> {% endfor %}</p>{% endif %}
+{% if post.summary %}<p class="desc">{{ post.summary }}</p>{% endif %}
+
+<div class="post-admin-body">{{ post.content | safe }}</div>
+
+{% if files | length > 0 %}
+<h2>{{ t(key="adm.post_detail_files", lang=lang) }}</h2>
+<ul>{% for f in files %}<li><a href="/attachment/{{ f.id }}">{{ f.filename }}</a> <small class="desc">({{ f.size | filesizeformat }})</small></li>{% endfor %}</ul>
+{% endif %}
+
+{# 이 글 하나만 처리한다 — 목록과 같은 POST /admin/posts, 서버가 운영 범위를 다시 검증한다 (D-287/D-292) #}
+<h2>{{ t(key="adm.post_detail_manage", lang=lang) }}</h2>
+<form method="post" action="/admin/posts" class="post-admin-actions">
+  {% include "partials/csrf.html" %}
+  <input type="hidden" name="ids" value="{{ post.id }}">
+  <input type="hidden" name="detail" value="{{ post.id }}">
+  <input type="hidden" name="board_id" value="{{ post.board_id }}">
+  {% if post.is_notice %}
+  <button type="submit" name="action" value="notice_off" class="btn btn-sm">{{ t(key="adm.posts_notice_off", lang=lang) }}</button>
+  {% else %}
+  <button type="submit" name="action" value="notice_on" class="btn btn-sm">{{ t(key="adm.posts_notice_on", lang=lang) }}</button>
+  {% endif %}
+  <select name="target_board_id" aria-label="{{ t(key="adm.posts_target_board", lang=lang) }}">
+    <option value="">{{ t(key="adm.posts_target_board", lang=lang) }}</option>
+    {% for b in boards %}{% if b.id != post.board_id %}<option value="{{ b.id }}">{{ b.name }}</option>{% endif %}{% endfor %}
+  </select>
+  <button type="submit" name="action" value="move" class="btn btn-sm"
+          onclick="return confirm('{{ t(key="adm.confirm_posts_move", lang=lang) }}');">{{ t(key="common.move", lang=lang) }}</button>
+  <button type="submit" name="action" value="copy" class="btn btn-sm"
+          onclick="return confirm('{{ t(key="adm.confirm_posts_copy", lang=lang) }}');">{{ t(key="common.copy", lang=lang) }}</button>
+  <button type="submit" name="action" value="delete" class="btn btn-danger btn-sm"
+          onclick="return confirm('{{ t(key="adm.post_detail_confirm_delete", lang=lang) }}');">{{ t(key="common.delete", lang=lang) }}</button>
+</form>
+
+<h2>{{ t(key="adm.post_detail_comments", lang=lang) }} ({{ comments | length }})</h2>
+{% if comments | length == 0 %}<p class="desc">{{ t(key="adm.post_detail_no_comments", lang=lang) }}</p>{% else %}
+<table class="list-table">
+  <thead><tr><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="adm.post_detail_comment", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th></tr></thead>
+  <tbody>
+    {% for c in comments %}
+    <tr>
+      <td>{% if c.depth > 0 %}↳ {% endif %}{{ c.nickname }}</td>
+      <td>{% if c.is_secret %}🔒 {% endif %}{{ c.content | striptags | truncate(length=200) }}</td>
+      <td class="date">{{ c.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock content %}

@@ -217,7 +217,12 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/admin/promo/banner/{id}/delete", post(banner_delete))
         .route("/admin/promo/banner/bulk-delete", post(banners_bulk_delete))
         // 글 일괄 관리
-        .route("/admin/posts", get(posts_manage).post(posts_bulk_delete))
+        .route("/admin/posts", get(posts_manage).post(posts_bulk))
+        // 글 한 건 관리 (D-292) — 공개 화면 대신 관리자 안에서 보고 개별 처리
+        .route("/admin/posts/{id}", get(post_detail))
+        .route("/admin/posts/{id}/edit", get(post_edit_form))
+        // 태그 표시 이름 번역 (D-290)
+        .route("/admin/tags", get(tags_page).post(tags_save))
         // 문의/신고/WAF
         .route("/admin/inquiries", get(inquiries_list))
         .route("/admin/inquiries/bulk-delete", post(inquiries_bulk_delete))

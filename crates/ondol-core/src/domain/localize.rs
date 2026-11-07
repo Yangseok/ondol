@@ -42,6 +42,78 @@ pub fn category_pairs(original: &str, translated: Option<&str>) -> Vec<(String, 
     }
 }
 
+// ───────────────────── 게시글 번역 (D-290) ─────────────────────
+
+/// 에디터가 낸 HTML 이 **사실상 비었는가** — 태그·`&nbsp;`·공백만 있으면 빈 것이다.
+///
+/// 에디터는 아무것도 안 써도 `<p><br></p>` 를 낸다. 그걸 "번역 본문"으로 저장하면
+/// 영어 화면에 빈 본문이 나오고 원문 폴백이 막힌다.
+pub fn html_is_blank(html: &str) -> bool {
+    let mut in_tag = false;
+    let mut text = String::new();
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    text.replace("&nbsp;", " ").trim().is_empty()
+}
+
+/// 저장할 번역이 하나도 없는가 — 그러면 행을 지운다("번역 안 함"과 "빈 번역"을 구분하지 않는다).
+pub fn post_translation_is_empty(title: &str, summary: &str, content: &str) -> bool {
+    title.trim().is_empty() && summary.trim().is_empty() && html_is_blank(content)
+}
+
+/// 번역 뒤에 원문이 고쳐졌는가 — 번역 화면이 "다시 확인" 표시를 띄우는 조건.
+///
+/// 저장 직후의 미세한 시계 차이로 경고가 뜨지 않도록 1분 여유를 둔다. 원문 수정 시각이 없으면
+/// (한 번도 고치지 않은 글) 낡을 수 없다.
+pub fn translation_is_stale(
+    post_updated: Option<chrono::DateTime<chrono::Utc>>,
+    translated_at: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    match post_updated {
+        Some(u) => u > translated_at + chrono::Duration::minutes(1),
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod post_tests {
+    use super::{html_is_blank, post_translation_is_empty, translation_is_stale};
+    use chrono::{Duration, TimeZone, Utc};
+
+    #[test]
+    fn editor_placeholder_html_counts_as_blank() {
+        assert!(html_is_blank(""));
+        assert!(html_is_blank("<p><br></p>"));
+        assert!(html_is_blank("<p>&nbsp;</p>\n<p> </p>"));
+        assert!(!html_is_blank("<p>Hello</p>"));
+        // 이미지만 있는 본문은 글자가 없지만 비어 있지 않다 — 태그 속성은 보지 않으므로 빈 것으로 본다.
+        // 번역은 원문의 이미지를 그대로 쓰므로 이 판정이 맞다.
+        assert!(html_is_blank("<p><img src=\"/a.png\"></p>"));
+    }
+
+    #[test]
+    fn translation_needs_at_least_one_field() {
+        assert!(post_translation_is_empty(" ", "", "<p><br></p>"));
+        assert!(!post_translation_is_empty("Title", "", ""));
+        assert!(!post_translation_is_empty("", "", "<p>Body</p>"));
+    }
+
+    #[test]
+    fn edits_after_translation_mark_it_stale() {
+        let t = Utc.with_ymd_and_hms(2026, 11, 7, 0, 0, 0).unwrap();
+        assert!(!translation_is_stale(None, t), "고친 적 없는 원문");
+        assert!(!translation_is_stale(Some(t + Duration::seconds(30)), t), "저장 직후 시계 차이");
+        assert!(translation_is_stale(Some(t + Duration::hours(1)), t));
+        assert!(!translation_is_stale(Some(t - Duration::hours(1)), t), "번역이 더 최신");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{category_pairs, pick};

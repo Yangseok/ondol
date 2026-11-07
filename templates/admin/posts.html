@@ -3,10 +3,14 @@
 {% block content %}
 <h1>{{ t(key="adm.posts_title", lang=lang) }}</h1>
 
+{% if message %}<p class="notice">{{ message }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
 <div id="admin-list">
 <form method="get" action="/admin/posts" class="admin-search"
       hx-get="/admin/posts" hx-target="#admin-list" hx-select="#admin-list" hx-swap="outerHTML" hx-push-url="true">
   <select name="board_id" onchange="this.form.requestSubmit()">
+    <option value="0" {% if sel_board == 0 %}selected{% endif %}>{{ t(key="adm.posts_all_boards", lang=lang) }}</option>
     {% for b in boards %}
     <option value="{{ b.id }}" {% if b.id == sel_board %}selected{% endif %}>{{ b.name }}</option>
     {% endfor %}
@@ -16,30 +20,52 @@
   {% if q %}<a href="/admin/posts?board_id={{ sel_board }}" class="btn btn-sm">{{ t(key="common.reset", lang=lang) }}</a>{% endif %}
 </form>
 
-<form method="post" action="/admin/posts"
-      onsubmit="return confirm('{{ t(key="adm.confirm_posts_bulk", lang=lang) }}');">
+<form method="post" action="/admin/posts">
   {% include "partials/csrf.html" %}
   <input type="hidden" name="board_id" value="{{ sel_board }}">
   <table class="list-table">
-    <thead><tr><th class="num"><input type="checkbox" onclick="document.querySelectorAll('.row-chk').forEach(c=>c.checked=this.checked)"></th><th>{{ t(key="common.no", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th></tr></thead>
+    <thead><tr><th class="num"><input type="checkbox" onclick="document.querySelectorAll('.row-chk').forEach(c=>c.checked=this.checked)"></th><th>{{ t(key="common.no", lang=lang) }}</th><th>{{ t(key="common.board", lang=lang) }}</th><th>{{ t(key="common.title", lang=lang) }}</th><th class="num" style="width:44px"><span class="sr-only">{{ t(key="adm.post_open_public", lang=lang) }}</span></th><th>{{ t(key="common.author", lang=lang) }}</th><th>{{ t(key="common.date", lang=lang) }}</th></tr></thead>
     <tbody>
-      {% if posts | length == 0 %}<tr><td colspan="5" class="empty">{{ t(key="adm.no_posts_admin", lang=lang) }}</td></tr>{% endif %}
+      {% if posts | length == 0 %}<tr><td colspan="7" class="empty">{{ t(key="adm.no_posts_admin", lang=lang) }}</td></tr>{% endif %}
       {% for p in posts %}
       <tr>
         <td class="num"><input type="checkbox" class="row-chk" name="ids" value="{{ p.id }}"></td>
         <td class="num">{{ p.id }}</td>
+        <td>{{ p.board_name }}</td>
         <td>
-          <a href="/post/{{ p.id }}">{{ p.title }}</a>
+          {% if p.is_notice %}<span class="badge">{{ t(key="board.notice", lang=lang) }}</span>{% endif %}
+          {% if p.reply_root %}↳{% endif %}
+          <a href="/admin/posts/{{ p.id }}">{{ p.title }}</a>
           {% if p.is_draft %}<span class="cat-badge">{{ t(key="adm.draft_badge", lang=lang) }}</span>{% endif %}
           {% if p.comment_count > 0 %}<span class="comment-count">[{{ p.comment_count }}]</span>{% endif %}
         </td>
+        {# 공개 화면은 새 창으로 (D-292) — 제목은 관리자 상세로 간다 #}
+        <td class="num"><a href="/post/{{ p.id }}" target="_blank" rel="noopener" class="icon-link"
+               title="{{ t(key="adm.post_open_public", lang=lang) }}" aria-label="{{ t(key="adm.post_open_public", lang=lang) }} · {{ p.title }}">{% include "partials/icon_external.html" %}</a></td>
         <td>{{ p.nickname }}</td>
         <td class="date">{{ p.created_at | date(format="%Y-%m-%d", timezone=tz | default(value="Asia/Seoul")) }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  <button type="submit" class="btn btn-danger" style="margin-top:10px">{{ t(key="common.bulk_delete", lang=lang) }}</button>
+  {# 처리 종류는 누른 버튼의 name=action 이다. 서버는 action 이 없으면 아무것도 하지 않는다 (D-287).
+     대상 후보는 운영 가능한 게시판뿐이고, 서버가 같은 범위로 다시 검증한다. #}
+  <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; align-items:center">
+    <button type="submit" name="action" value="notice_on" class="btn btn-sm">{{ t(key="adm.posts_notice_on", lang=lang) }}</button>
+    <button type="submit" name="action" value="notice_off" class="btn btn-sm">{{ t(key="adm.posts_notice_off", lang=lang) }}</button>
+    <select name="target_board_id" aria-label="{{ t(key="adm.posts_target_board", lang=lang) }}">
+      <option value="">{{ t(key="adm.posts_target_board", lang=lang) }}</option>
+      {% for b in boards %}
+      <option value="{{ b.id }}">{{ b.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" name="action" value="move" class="btn btn-sm"
+            onclick="return confirm('{{ t(key="adm.confirm_posts_move", lang=lang) }}');">{{ t(key="common.move", lang=lang) }}</button>
+    <button type="submit" name="action" value="copy" class="btn btn-sm"
+            onclick="return confirm('{{ t(key="adm.confirm_posts_copy", lang=lang) }}');">{{ t(key="common.copy", lang=lang) }}</button>
+    <button type="submit" name="action" value="delete" class="btn btn-danger btn-sm"
+            onclick="return confirm('{{ t(key="adm.confirm_posts_bulk", lang=lang) }}');">{{ t(key="common.bulk_delete", lang=lang) }}</button>
+  </div>
 </form>
 {% set q_enc = q | urlencode %}
 {% set base_url = "/admin/posts?board_id=" ~ sel_board ~ "&q=" ~ q_enc ~ "&page=" %}

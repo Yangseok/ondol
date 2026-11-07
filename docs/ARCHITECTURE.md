@@ -73,6 +73,8 @@ sites/main/        레퍼런스 사이트 (bin "ondol") — **기능을 전부 �
                    `demo::seed_all` 한 줄과 함께 지운다 — docs/DERIVED-SITES.md §1
 sites/<id>/        파생 포트폴리오 스타터 ×10 (D-111: community/forum/blog/magazine/wiki/
                    shop/jobs/realestate/reserve/studio) — 각각 SiteHooks로 시드+테마 활성만.
+                   시드 골격은 코어 `demo` 툴킷(D-286)이라 사이트 파일에는 **데이터**와
+                   사이트 전용 도메인(채용 지원·매물 좌표 등)만 남는다.
                    members에만 등록(default 아님) → `cargo run -p <id>`. scripts/catalog.sh 참고
 themes/<id>/       유형별 트랙 A 테마 패키지 (D-066 포맷: theme.toml+assets/, 화면별
                    templates/ 오버라이드 + assets/photos/ 실사진). themes/main 은 메인의
@@ -88,9 +90,9 @@ src/
                    워커 spawn 없음·백그라운드 워커는 전부 run() 소유, D-034/D-100.
                    run()과 통합 테스트가 공유), core_router()(각 핸들러 모듈의
                    routes()를 merge만 — 라우트 정의는 핸들러와 같은 파일, D-080),
-                   AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트**/
-                   **ai_quota**(폐기 예정 — 예산은 ai_usage_daily DB 카운터로, D-149) 주입
-                   — IoC/DI, D-034/D-090. http는 리다이렉트 추종 금지 +
+                   AppState(db/pool/tera/config/**mailer**/**files**/**공유 http 클라이언트** 주입
+                   — IoC/DI, D-034/D-090. AI 일일 예산은 ai_usage_daily DB 카운터(D-149)이고
+                   인메모리 `ai_quota` 필드는 유예 만료로 제거했다(D-286). http는 리다이렉트 추종 금지 +
                    **기본 타임아웃 15초/연결 5초**(요청별 .timeout()이 우선, D-138) —
                    아웃바운드 호출은 새 Client 생성 금지·state.http 재사용),
                    SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이 +
@@ -135,11 +137,16 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
   permissions.rs   권한 등급 라벨 (D-046) — TIERS(5단계) + level_label 필터(숫자 1~10 위 이름)
   domain/access.rs 통합 그룹 권한 (D-048) — Capability enum + Access 값객체(has/has_key/is_staff/rank_at_least)
   domain/board_audience.rs 게시판 공개 대상 (D-246) — site/staff 판정(등급 축과 직교)
+  domain/board_admin.rs 게시판 운영 판정 (D-287) — 운영 가능 게시판(관리자 ∧ audience)·일괄 처리 대상 선별.
+                   유스케이스는 `application/post_bulk.rs`, 어댑터는 `infrastructure/post_bulk_repository.rs`
   domain/social.rs SNS 마케팅 발행 판정 (D-253) — 채널별 렌더(링크는 절대 안 자름)·UTM 부착·
                    실패 분류(Transient/Auth/Invalid)·백오프·발행 전 점검. DB/HTTP 무의존
-  socialpub/       SNS 발행 어댑터 + 워커 (D-253) — SocialChannel 트레이트 + telegram/discord,
+  socialpub/       SNS 발행 어댑터 + 워커 (D-253) — SocialChannel 트레이트 + telegram/discord/
+                   slack/instagram/threads, worker.rs(예약 승격 → claim → 전송 → 분류별 재시도).
+                   어댑터가 정하는 것은 **호스트·페이로드·자격증명 자리**뿐이다(D-286): 전송·오류
+                   분류·토큰 가리기는 `graph.rs`(Meta 2단계 발행 + error.code 분류)와
+                   `webhook.rs`(SSRF 재검증 + JSON POST), `mod.rs::redact` 가 한 번씩만 든다
                    ※ AI 초안은 별도 모듈 없이 ai.rs 재사용 — 용도 키 "social" 배정(/admin/ai)
-                   worker.rs(예약 승격 → claim → 전송 → 분류별 재시도).
                    ※ 이름이 social 이 아닌 것은 handlers/social/ 이 소셜 로그인(D-087)이기 때문
                    ※ 채널별 문구 확정은 `application/social_publish::render_for` **한 곳**이다 —
                      미리보기·즉시 발행·승인 발행이 같은 함수를 쓴다(갈라져서 승인만 UTM
@@ -167,7 +174,8 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    갈라지면 새 캐시를 더할 때 한쪽만 부르고, 그 실패는 "재기동하면 낫는다"로
                    나타나 원인을 찾기 어렵다
     guard.rs       인증/인가 추출기 — RequireCap<caps::X>/Staff(관리, 실패=홈)·Member(로그인 필수,
-                   실패=/login). 시그니처에서 강제 (D-080/D-084, AOP)
+                   실패=/login)·AdminEntry(/admin)·BoardDesk(/admin/posts, 담당자 포함 D-287).
+                   시그니처에서 강제 (D-080/D-084, AOP)
                    ※ 스튜디오는 같은 방식의 전용 추출기 `StudioProject`(handlers/studio/mod.rs, D-231)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
     user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴, **/user/{id} 공개 회원 프로필**(작성자별 공개 글, D-133)
@@ -175,7 +183,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    키 미설정 제공자는 미노출. 계정 연결은 user_identities
     post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·
                    write(멀티파트 쓰기·수정·삭제)·attach(첨부 다운로드·삭제)·
-                   actions(추천·스크랩·신고·이동·복사). 공용(HTML 정화 등)은 mod.rs
+                   actions(추천·스크랩·신고)·translate(언어별 번역 화면 + AI 초안, D-290). 공용(HTML 정화 등)은 mod.rs
     comment.rs     댓글/대댓글 작성(+알림·포인트), 삭제
     notification.rs 알림 목록 / 읽음+이동 / 모두 읽음
     message.rs     쪽지 (받은/보낸/보내기/읽음/삭제)
@@ -215,8 +223,12 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    DeviceNotRegistered 티켓만 토큰 삭제. Expo 왕복은 자동 테스트로 안 닫힘
   audit.rs         관리자 감사 로그 (D-138) — AuditAction 열거 + best-effort record().
                    권한(is_admin/역할권한)·금전(포인트)·파괴(삭제/병합) 조작만 기록
-  demo.rs          파생 포트폴리오 데모 시드 헬퍼 (D-142) — 헤드리스 OAuth 클라이언트 멱등 시드.
-                   사이트 9벌에 복붙돼 있던 함수를 한 곳으로 (시크릿은 HEADLESS_DEMO_SECRET)
+  demo.rs          파생 포트폴리오 데모 시드 **툴킷** (D-142 → D-286) — 사이트 크레이트는 데이터만 들고
+                   골격은 여기서 가져간다: ensure_group/ensure_board(BoardSpec)·board_is_empty·
+                   admin_id·seed_member·insert_posts(PostSeed)·insert_comments·backfill_covers·
+                   set_setting_once/activate_theme_once·seed_headless_api_client(시크릿은
+                   HEADLESS_DEMO_SECRET) + `/profile.json` 회원 프로필 핸들러(D-132, 사이트가 마운트).
+                   사이트 10벌이 복붙해 들던 골격이라 `tests/demo_seed.rs` 가 한 번에 덮는다
     admin/         관리자 — overview(대시보드/접속통계)·structure(게시판/그룹/메뉴)·
                    members(회원/RBAC/등업)·content(페이지/FAQ/설문/팝업·배너/신고/문의/글관리)·
                    settings(환경설정/메일/WAF)·shop(상품/주문). 공용(가드 매크로·헬퍼)은 mod.rs (D-080)
@@ -232,6 +244,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    정지) — D-263 에서 `nodes.rs` 748줄을 셋으로. 절의 **내용**·목차의
                    **구조**·프로젝트의 **진행**은 서로 다른 관심사다
     localize.rs    운영자 입력 이름의 표시 언어 (D-244) — 조회 SQL 조각·저장·시드 헬퍼.
+                   글·태그 번역 덧씌우기(overlay_posts·tag_items, D-290) — 기본 언어면 쿼리하지 않는다.
                    규칙(폴백·카테고리 짝짓기)은 domain/localize.rs 에 순수 함수로
     home/          홈 — mod.rs(조립) + sections.rs(편집형 홈 섹션 9종 쿼리, D-235).
                    읽기 전용 쿼리 모델이라 application 층을 두지 않는다
@@ -292,6 +305,8 @@ e2e/               Playwright E2E 테스트 (실 브라우저 액션 검증, D-0
 
 posts: is_notice/is_secret/likes/dislikes (D-020), user_id NULL+guest_* (D-021), reply_root/reply_depth (D-022), **is_draft** (D-023), **summary/cover_image** (블로그 스킨, D-037).
 - `post_tags` (post_id FK, tag, PK(post_id,tag)) — 블로그 태그 (D-037). 태그 페이지 `/board/{slug}/tag/{tag}`
+- `post_translations` (post_id FK CASCADE, lang, title, summary, content, updated_at, PK(post_id,lang)) — 글 번역 (D-290). 원문은 기본 언어의 값이자 폴백. 편집 `/post/{id}/translate`
+- `tag_translations` (tag, lang, label, PK(tag,lang)) — 태그 표시 이름 (D-290). 태그 값(주소·필터)은 번역하지 않는다. 관리 `/admin/tags`
 - `wiki_pages` (title UNIQUE, content, updated_at, **is_locked**) / `wiki_revisions` (page_id FK, content, editor_id/name, comment, **pending**) — 위키 (D-038/D-047). `/wiki`, `/wiki/{title}`(+/edit /history /rev/{id} /revert/{id} /lock), `[[위키링크]]`. 접근제어: 작성/편집 레벨 분리(`wiki_create_level`/`wiki_edit_level`)·문서 잠금·승인 큐(`/admin/wiki`)
 - `waf_events` (ip, user_agent, path, rule, action, created_at) — WAF 차단 로그 (D-040). 규칙은 `site_settings`(`waf_ua_block`/`waf_honeypots`/`waf_rate_limit`), 관리 `/admin/waf`
 - `member_groups` (name UNIQUE, rank, is_system, sort_order) / `member_group_caps` (group_id FK, capability) / `user_groups` (user_id FK, group_id FK) — 통합 그룹 권한 (D-048). 관리 `/admin/roles`, 배정은 회원 상세
@@ -479,6 +494,8 @@ FK는 모두 `ON DELETE CASCADE`(boards.group_id만 SET NULL). 삭제 정합성�
 - **관리자 전용(내부) 게시판 (D-246)**: `boards.audience`(`site`|`staff`) — 등급과 **직교하는 축**. `staff` 는 등급을 보지 않고 관리 권한(Capability)만 본다(`staff_cap` 이 비면 스태프 전원, 채우면 그 권한 보유자만). 판정은 `domain/board_audience.rs::can_enter` 순수 함수, 게이트는 조회 함수 `post::find_board(state,slug,user)`/`post::load_board(state,id,user)` 시그니처가 강제. 공개 노출면(홈·검색·RSS·사이트맵·llms.txt·공개 API·프로필·스튜디오/AI 발행 대상)은 전부 `audience='site'` 화이트리스트. 화면은 URL(`/board/{slug}`) 그대로 두고 `base.html` 이 관리자 헤더(`admin/_header.html`)로 크롬만 교체하며, 진입점은 관리 헤더의 "내부 게시판" 드롭다운(`page_context.staff_boards` — 들어갈 수 있는 것만)
 - **게시판별 포인트**: `point_write/point_comment` 적립, `point_download` 차감(작성자/관리자 무료, 세션 중복 차감 방지, 잔액 부족 403)
 - **게시판 관리자 (D-049)**: `board_managers`로 게시판당 **여러 명** 지정(로그인 시 `CurrentUser.managed_boards` 적재 → `is_board_admin` 동기 유지). 또는 `boards` 권한 보유자(전체 게시판). `auth::is_board_admin()`
+- **글 상세 `/admin/posts/{id}` (D-292)**: 목록 제목이 여기로 온다. 본문·정보·댓글을 보고 그 글 하나만 처리한다 — 처리는 같은 `POST /admin/posts` 에 `detail` 을 실어 상세로 돌아온다. 공개 글은 목록의 새 창 아이콘
+- **글 운영 `/admin/posts` (D-287)**: 일괄 삭제·이동·복사·공지. `boards` 권한자와 담당자가 쓰며, 범위는 **운영 가능 = 게시판 관리자 ∧ audience 통과**(`domain/board_admin.rs`, `auth::can_manage_board`). 가드 `BoardDesk` 가 운영 가능 게시판을 건네고 `application/post_bulk.rs` 가 요청 ids·대상을 그 범위로 재검증한다. 담당자에게 열리는 관리 화면은 `/admin`(`AdminEntry`)과 이 화면뿐이고, `Staff` 는 넓히지 않았다. 공지는 여기서만 바뀐다 — 글 수정은 `is_notice` 를 쓰지 않는다
 - **전체 관리자**: `is_admin`(슈퍼관리자 단축) 또는 `superadmin` 권한 그룹 — 모든 권한. 본인 계정 강등·삭제 불가
 - 판단은 반드시 공통 경로 사용: 콘텐츠=`auth::level_of()`/`is_board_admin()`, 관리=핸들러 시그니처의 `RequireCap<caps::X>`/`Staff` 추출기(또는 로직 내부는 `auth::has_cap()`)
 

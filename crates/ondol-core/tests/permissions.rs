@@ -17,6 +17,37 @@ async fn anonymous_is_redirected_from_admin() {
     let Some(app) = TestApp::spawn().await else { return };
     let res = app.get("/admin").await;
     assert_eq!(res.status(), 303);
+    // 비로그인은 홈이 아니라 로그인 화면으로 (D-289)
+    assert_eq!(location(&res), "/login");
+}
+
+/// 로그인 화면을 거치면 열려던 관리자 화면으로 돌아간다 (D-289).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn login_returns_to_the_admin_page_that_was_requested() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let c = new_client();
+    let res = app.cget(&c, "/admin/boards?page=2").await;
+    assert_eq!(location(&res), "/login");
+    let res = app
+        .post_form(&c, "/login", "/login", &[("username", admin.username.as_str()), ("password", PW)])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/admin/boards?page=2");
+    // 한 번 쓰면 사라진다 — 다음 로그인은 홈으로.
+    app.cget(&c, "/logout").await;
+    let res = app
+        .post_form(&c, "/login", "/login", &[("username", admin.username.as_str()), ("password", PW)])
+        .await;
+    assert_eq!(location(&res), "/");
+}
+
+/// 로그인했지만 권한이 없는 회원은 지금처럼 홈으로 (로그인 화면을 또 띄우면 반복된다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn member_without_rights_still_goes_home() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let res = app.cget(&u.client, "/admin").await;
     assert_eq!(location(&res), "/");
 }
 

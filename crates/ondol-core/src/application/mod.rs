@@ -19,6 +19,8 @@ pub mod edit_post;
 pub mod login_member;
 pub mod manage_member;
 pub mod merge_member;
+/// 글 일괄 운영 (D-287) — 삭제·이동·복사·공지와 요청 ids 재검증
+pub mod post_bulk;
 #[cfg(feature = "shop")]
 pub mod order_status;
 #[cfg(feature = "shop")]

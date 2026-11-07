@@ -18,6 +18,7 @@ pub mod moderation_chat_repository;
 pub mod merge_repository;
 #[cfg(feature = "shop")]
 pub mod order_repository;
+pub mod post_bulk_repository;
 pub mod post_repository;
 pub mod promotion_repository;
 #[cfg(feature = "shop")]

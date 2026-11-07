@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="post.tr.title", lang=lang) }} - {{ post.title }}{% endblock title %}
+{% block robots %}noindex,nofollow{% endblock robots %}
+{% block content %}
+<h1>{{ t(key="post.tr.title", lang=lang) }}</h1>
+<p class="desc"><a href="/post/{{ post.id }}">{{ post.title }}</a> · {{ t(key="post.tr.lead", lang=lang) | replace(from="{source}", to=source_lang_name) }}</p>
+
+<nav class="form-actions" aria-label="{{ t(key="post.tr.langs", lang=lang) }}">
+  {% for tab in tabs %}
+  <a href="/post/{{ post.id }}/translate?lang={{ tab.code }}" class="btn btn-sm{% if tab.code == tr_lang %} btn-primary{% endif %}"{% if tab.code == tr_lang %} aria-current="page"{% endif %}>
+    {{ tab.name }}
+    {% if tab.stale %}<span class="badge is-fail">{{ t(key="post.tr.badge_stale", lang=lang) }}</span>
+    {% elif tab.done %}<span class="badge">{{ t(key="post.tr.badge_done", lang=lang) }}</span>
+    {% else %}<span class="badge badge-n">{{ t(key="post.tr.badge_none", lang=lang) }}</span>{% endif %}
+  </a>
+  {% endfor %}
+</nav>
+
+{% if saved %}<p class="success">{{ t(key="post.tr.saved", lang=lang) }}</p>{% endif %}
+{% if stale %}<p class="error">{{ t(key="post.tr.stale", lang=lang) }}</p>{% endif %}
+
+<details class="tr-source">
+  <summary>{{ t(key="post.tr.source", lang=lang) | replace(from="{source}", to=source_lang_name) }}</summary>
+  <h2>{{ post.title }}</h2>
+  {% if post.summary %}<p class="desc">{{ post.summary }}</p>{% endif %}
+  <div class="post-content">{{ post.content | safe }}</div>
+</details>
+
+<link rel="stylesheet" href="/static/vendor/toastui-editor.min.css?v={{ asset_version }}">
+<link rel="stylesheet" href="/static/editor-theme.css?v={{ asset_version }}">
+
+<form method="post" action="/post/{{ post.id }}/translate" class="form" id="tr-form" lang="{{ tr_lang }}">
+  {% include "partials/csrf.html" %}
+  <input type="hidden" name="lang" value="{{ tr_lang }}">
+  {% if ai_enabled %}
+  <div class="ai-bar">
+    <button type="button" class="btn btn-sm" id="tr-ai">✨ {{ t(key="post.tr.ai", lang=lang) | replace(from="{lang}", to=tr_lang_name) }}</button>
+    <small class="desc" id="tr-ai-status" aria-live="polite"></small>
+  </div>
+  {% endif %}
+  <label>{{ t(key="common.title", lang=lang) }} ({{ tr_lang_name }})
+    <input type="text" name="title" maxlength="200" value="{{ tr.title }}" placeholder="{{ post.title }}">
+  </label>
+  <label>{{ t(key="post.summary_label", lang=lang) }} ({{ tr_lang_name }})
+    <textarea name="summary" rows="2" maxlength="300" placeholder="{{ post.summary }}">{{ tr.summary }}</textarea>
+  </label>
+  <label>{{ t(key="post.content_label", lang=lang) }} ({{ tr_lang_name }})</label>
+  <input type="hidden" name="content" id="content-field">
+  <textarea id="content-src" style="display:none">{{ tr.content }}</textarea>
+  <div id="editor"></div>
+  <p class="desc">{{ t(key="post.tr.hint", lang=lang) }}</p>
+  <div class="form-actions">
+    <button type="submit" class="btn btn-primary">{{ t(key="post.tr.save", lang=lang) | replace(from="{lang}", to=tr_lang_name) }}</button>
+    <a href="/post/{{ post.id }}" class="btn">{{ t(key="post.tr.back", lang=lang) }}</a>
+  </div>
+</form>
+
+<script src="/static/vendor/toastui-editor-all.min.js?v={{ asset_version }}"></script>
+<script>
+  const editor = new toastui.Editor({
+    el: document.querySelector('#editor'),
+    initialEditType: 'wysiwyg',
+    previewStyle: 'vertical',
+    height: '420px',
+    initialValue: document.getElementById('content-src').value,
+    usageStatistics: false,
+    // 번역본은 원문의 이미지를 그대로 쓴다 — 여기서 새 이미지를 올릴 일은 없다.
+    hooks: { addImageBlobHook: function () {} }
+  });
+  const form = document.getElementById('tr-form');
+  form.addEventListener('submit', function () {
+    document.getElementById('content-field').value = editor.getHTML();
+  });
+  const aiBtn = document.getElementById('tr-ai');
+  if (aiBtn) {
+    aiBtn.addEventListener('click', function () {
+      const status = document.getElementById('tr-ai-status');
+      const hasText = form.title.value.trim() || editor.getMarkdown().trim();
+      if (hasText && !confirm('{{ t(key="post.tr.ai_overwrite", lang=lang) }}')) return;
+      aiBtn.disabled = true;
+      status.textContent = '{{ t(key="post.tr.ai_working", lang=lang) }}';
+      const body = new URLSearchParams({ csrf_token: '{{ csrf_token }}', lang: '{{ tr_lang }}' });
+      fetch('/post/{{ post.id }}/translate/ai', { method: 'POST', body: body })
+        .then(r => r.json().then(j => ({ ok: r.ok, j: j })))
+        .then(({ ok, j }) => {
+          if (!ok) throw new Error(j.error || '');
+          form.title.value = j.title || '';
+          form.summary.value = j.summary || '';
+          editor.setHTML(j.content || '');
+          status.textContent = '{{ t(key="post.tr.ai_done", lang=lang) }}';
+        })
+        .catch(e => { status.textContent = e.message || '{{ t(key="post.tr.ai_failed", lang=lang) }}'; })
+        .finally(() => { aiBtn.disabled = false; });
+    });
+  }
+</script>
+{% endblock content %}

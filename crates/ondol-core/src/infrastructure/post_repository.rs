@@ -74,7 +74,6 @@ impl PostRepository for SeaOrmPostRepository {
             title: Set(new.title.as_str().to_string()),
             content: Set(new.content.as_str().to_string()),
             category: Set(new.category.clone()),
-            is_notice: Set(new.is_notice),
             is_secret: Set(new.is_secret),
             reply_root: Set(new.reply_root),
             reply_depth: Set(new.reply_depth),
@@ -128,7 +127,7 @@ impl PostEditRepository for SeaOrmPostRepository {
             title: Set(edit.title.as_str().to_string()),
             content: Set(edit.content.as_str().to_string()),
             category: Set(edit.category.clone()),
-            is_notice: Set(edit.is_notice),
+            // is_notice 는 일부러 두지 않는다 — 글 수정은 공지 여부를 바꾸지 않는다 (D-287).
             is_secret: Set(edit.is_secret),
             is_draft: Set(edit.keep_draft),
             summary: Set(edit.summary.clone()),

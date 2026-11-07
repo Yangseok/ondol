@@ -214,7 +214,7 @@ pub async fn compose_search(
     }
     let posts: Vec<PostRow> = sqlx::query_as(
         "SELECT p.id, p.title FROM posts p JOIN boards b ON b.id = p.board_id
-         WHERE NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1
+         WHERE NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1 AND b.audience = 'site'
            AND (p.title ILIKE $1 OR p.content ILIKE $1)
          ORDER BY p.id DESC LIMIT 8",
     )
@@ -268,7 +268,7 @@ pub async fn compose_source(
             };
             let row: Option<(String, String)> = sqlx::query_as(
                 "SELECT p.title, p.content FROM posts p JOIN boards b ON b.id = p.board_id
-                 WHERE p.id = $1 AND NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1",
+                 WHERE p.id = $1 AND NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1 AND b.audience = 'site'",
             )
             .bind(id)
             .fetch_optional(&state.pool)

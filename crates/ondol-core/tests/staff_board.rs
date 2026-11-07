@@ -237,3 +237,23 @@ async fn a_board_flipped_back_to_site_becomes_public_again() {
     let member = app.register().await;
     assert_eq!(app.cget(&member.client, &format!("/board/{slug}")).await.status(), 200);
 }
+
+/// `/post/{id}.md` 는 게시판 접근 판정을 거치지 않는 기계 판독 경로다 (D-288).
+/// 등급만 보던 시절에는 내부 게시판 글이 등급 1이면 비회원에게 그대로 나갔다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn staff_board_posts_never_reach_the_markdown_view() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let slug = staff_board(&app, "").await;
+    let marker = format!("내부메모{}", uniq());
+    let id: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO posts (board_id, title, content) SELECT id, $2, $2 FROM boards WHERE slug = $1 RETURNING id",
+    )
+    .bind(&slug)
+    .bind(&marker)
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let res = new_client().get(format!("{}/post/{id}.md", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 404, "내부 게시판 글의 마크다운은 없는 글이다");
+    assert!(!res.text().await.unwrap().contains(&marker), "본문이 새면 안 된다");
+}

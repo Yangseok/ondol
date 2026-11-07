@@ -3,6 +3,7 @@ use serde::Serialize;
 use tower_sessions::Session;
 
 use crate::domain::access::{Access, Capability};
+use crate::domain::board_admin::{BoardActor, BoardGate};
 use crate::entities::{boards, users};
 use crate::error::Result;
 
@@ -27,6 +28,10 @@ impl CurrentUser {
     }
     pub fn has(&self, cap: Capability) -> bool {
         self.access().has(cap)
+    }
+    /// 게시판 운영 판정의 주체 (D-287)
+    pub fn board_actor(&self) -> BoardActor<'_> {
+        BoardActor { access: self.access(), managed: &self.managed_boards }
     }
 }
 
@@ -99,9 +104,37 @@ pub fn can_enter_board(user: &Option<CurrentUser>, board: &boards::Model) -> boo
 /// 해당 게시판의 관리 권한: 전역 게시판관리 권한 보유 또는 이 게시판의 (다중) 관리자 (D-049)
 pub fn is_board_admin(user: &Option<CurrentUser>, board: &boards::Model) -> bool {
     match user {
-        Some(u) => u.has(Capability::Boards) || u.managed_boards.contains(&board.id),
+        Some(u) => u.board_actor().is_board_admin(board.id),
         None => false,
     }
+}
+
+/// 이 게시판의 글을 운영(`/admin/posts`)할 수 있는가 (D-287) — 게시판 관리자이면서 들어갈 수 있어야 한다.
+pub fn can_manage_board(user: &CurrentUser, board: &boards::Model) -> bool {
+    user.board_actor().can_manage(&BoardGate {
+        id: board.id,
+        audience: &board.audience,
+        staff_cap: &board.staff_cap,
+    })
+}
+
+/// `/admin/posts` 가 이 회원에게 열리는가 (D-287). 담당자에게만 조회가 나간다 —
+/// 일반 회원 요청은 `managed_boards` 가 비어 쿼리 없이 끝난다(`page_context` 가 매 요청 부른다).
+pub async fn can_open_board_desk(pool: &sqlx::PgPool, user: &CurrentUser) -> Result<bool> {
+    let actor = user.board_actor();
+    if user.managed_boards.is_empty() {
+        return Ok(actor.can_open_desk(&[]));
+    }
+    let rows: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT id, audience, staff_cap FROM boards WHERE id = ANY($1)")
+            .bind(&user.managed_boards)
+            .fetch_all(pool)
+            .await?;
+    let gates: Vec<BoardGate<'_>> = rows
+        .iter()
+        .map(|(id, audience, staff_cap)| BoardGate { id: *id, audience, staff_cap })
+        .collect();
+    Ok(actor.can_open_desk(&gates))
 }
 
 #[cfg(test)]

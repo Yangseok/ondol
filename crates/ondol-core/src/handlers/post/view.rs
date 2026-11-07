@@ -132,7 +132,9 @@ async fn insert_blog_nav(
     ctx: &mut tera::Context,
     board_id: i64,
     id: i64,
+    lang: &str,
 ) -> Result<()> {
+    use super::super::localize::{overlay_posts, pick_owned};
     #[derive(Serialize, sqlx::FromRow)]
     struct NavPost {
         id: i64,
@@ -153,6 +155,11 @@ async fn insert_blog_nav(
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
+    // 이웃 글 제목도 표시 언어로 (D-290)
+    let mut nav: Vec<NavPost> = prev.into_iter().chain(next).collect();
+    overlay_posts(state, lang, &mut nav, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
+    let prev = nav.iter().position(|n| n.id < id).map(|i| nav.remove(i));
+    let next = nav.into_iter().next();
     ctx.insert("prev_post", &prev);
     ctx.insert("next_post", &next);
 
@@ -175,6 +182,8 @@ async fn insert_blog_nav(
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+    let mut related = related;
+    overlay_posts(state, lang, &mut related, |r| r.id, |r, t| r.title = pick_owned(&t.title, &r.title)).await?;
     ctx.insert("related", &related);
     Ok(())
 }
@@ -289,25 +298,14 @@ pub async fn view(
 
     let (my_vote, scrapped) = my_interactions(&state, &user, id).await?;
 
-    // 글 이동 (D-022): 관리 권한자에게 게시판 목록 제공
-    let move_boards = if admin_view {
-        // 내가 들어갈 수 없는 관리자 전용 게시판은 이동 후보에서 뺀다 (D-246) —
-        // 목록에 두면 "보이는데 실패하는" 조작이 된다.
-        boards::Entity::find()
-            .order_by_asc(boards::Column::Id)
-            .all(&state.db)
-            .await?
-            .into_iter()
-            .filter(|b| crate::auth::can_enter_board(&user, b))
-            .collect()
-    } else {
-        Vec::new()
-    };
-
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("my_vote", &my_vote);
     ctx.insert("scrapped", &scrapped);
-    ctx.insert("move_boards", &move_boards);
+    // 이동·복사는 /admin/posts 로 옮겼다 (D-287). 글보기에는 그 화면으로 가는 입구만 남긴다.
+    ctx.insert("can_manage_board", &admin_view);
+    // 폐기 유예 (D-081): 옛 post_view.html 오버레이의 `move_boards | length` 가 500 이 되지 않도록
+    // 다음 릴리스까지 빈 값을 둔다.
+    ctx.insert("move_boards", &Vec::<i64>::new());
     // 비회원 댓글용 캡차 (D-021)
     if user.is_none() && board.comment_level <= 1 {
         ctx.insert("captcha", &captcha_challenge(&state, &session).await?);
@@ -315,6 +313,24 @@ pub async fn view(
     if let Some(msg) = params.cerror.as_deref().and_then(|k| form_error_message(&ui, k, state.config.max_upload_mb)) {
         ctx.insert("comment_error", &msg);
     }
+    // 본문을 표시 언어로 (D-290). 번역이 없거나 빈 칸은 원문 — `post_lang` 은 실제로 보이는 언어라
+    // `<article lang>` 에 써서 스크린리더가 한국어 원문을 영어로 읽지 않게 한다.
+    let mut post = post;
+    let mut post_lang = state.config.default_lang.clone();
+    if super::super::localize::wants_post_translation(&state, &ui) {
+        if let Some(t) = super::super::localize::post_text(&state.pool, id, &ui).await? {
+            use super::super::localize::pick_owned;
+            post.title = pick_owned(&t.title, &post.title);
+            post.summary = pick_owned(&t.summary, &post.summary);
+            if !t.content.trim().is_empty() {
+                post.content = t.content;
+                post_lang = ui.clone();
+            }
+        }
+    }
+    ctx.insert("post_lang", &post_lang);
+    // 번역 화면 입구 (D-290) — 고칠 수 있는 사람에게만, 지원 언어가 둘 이상일 때만.
+    ctx.insert("can_translate", &(can_edit && crate::i18n::available().len() > 1));
     ctx.insert("post", &post);
     // TL;DR 요약 배지는 요약이 본문과 실질적으로 다를 때만 표시한다 (D-133 후속).
     // 짧은 글은 자동 발췌(D-037)가 본문 평문과 동일해져 배지가 본문을 중복 노출하므로 숨긴다.
@@ -340,11 +356,13 @@ pub async fn view(
         .bind(id)
         .fetch_all(&state.pool)
         .await?;
+    // 태그 표시 이름 (D-290) — `tags` 는 기존 스킨 호환용 원본 문자열, `tag_items` 는 (값, 이름).
+    ctx.insert("tag_items", &super::super::localize::tag_items(&state, &ui, &tags).await?);
     ctx.insert("tags", &tags);
     ctx.insert("site_url", &state.config.site_url);
     // 스킨이 post_nav 기능을 선언하면 이전/다음·관련 글 주입 (D-097 — 스킨 이름 하드코딩 제거)
     if super::super::skin_has(&state, &board.skin, "post_nav") {
-        insert_blog_nav(&state, &mut ctx, board.id, id).await?;
+        insert_blog_nav(&state, &mut ctx, board.id, id, &ui).await?;
     }
 
     insert_seo(&mut ctx, &state.config.site_url, &post, &board);
@@ -374,7 +392,8 @@ pub async fn view_markdown(State(state): State<AppState>, Path(id): Path<i64>) -
                   p.created_at, p.updated_at, b.name AS board_name, b.slug AS board_slug
            FROM posts p JOIN boards b ON b.id = p.board_id
            LEFT JOIN users u ON u.id = p.user_id
-           WHERE p.id = $1 AND NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1"#,
+           WHERE p.id = $1 AND NOT p.is_secret AND NOT p.is_draft AND b.read_level <= 1
+             AND b.audience = 'site'"#,
     )
     .bind(id)
     .fetch_optional(&state.pool)

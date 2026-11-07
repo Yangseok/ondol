@@ -14,7 +14,7 @@ use crate::entities::{
 use crate::error::Result;
 use crate::AppState;
 use crate::handlers::{page_context, render};
-use crate::handlers::guard::{caps, RequireCap, Staff};
+use crate::handlers::guard::{caps, AdminEntry, RequireCap};
 
 /// 일별 방문자 수 — 대시보드 미니 차트와 접속자 통계 페이지가 공유한다 (D-021/D-029).
 #[derive(Serialize, sqlx::FromRow)]
@@ -23,7 +23,7 @@ struct DayCount {
     cnt: i64,
 }
 
-pub async fn dashboard(State(state): State<AppState>, session: Session, Staff(user): Staff) -> Result<Response> {
+pub async fn dashboard(State(state): State<AppState>, session: Session, AdminEntry(user): AdminEntry) -> Result<Response> {
     let member_cnt = users::Entity::find().count(&state.db).await?;
     let board_cnt = boards::Entity::find().count(&state.db).await?;
     let post_cnt = posts::Entity::find().count(&state.db).await?;

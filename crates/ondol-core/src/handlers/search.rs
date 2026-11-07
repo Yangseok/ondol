@@ -85,12 +85,14 @@ pub async fn search(
                JOIN boards b ON b.id = p.board_id
                LEFT JOIN users u ON u.id = p.user_id{bjoin}
                WHERE b.list_level <= $1 AND b.audience = 'site'
-                 AND (p.title ILIKE $2 OR p.content ILIKE $2)
+                 AND (p.title ILIKE $2 OR p.content ILIKE $2{tr_or})
                  AND (NOT p.is_secret OR (p.user_id IS NOT NULL AND p.user_id = $3))
                  AND NOT p.is_draft
                ORDER BY p.id DESC LIMIT 50"#,
                 bname = crate::handlers::localize::BOARD_NAME,
-                bjoin = crate::handlers::localize::board_join(4)
+                bjoin = crate::handlers::localize::board_join(4),
+                // 번역문으로도 찾는다 (D-290)
+                tr_or = crate::handlers::localize::post_search_or(2)
             )
             .replace(" (손님)", &gs),
         )
@@ -99,6 +101,10 @@ pub async fn search(
         .bind(user.as_ref().map(|u| u.id).unwrap_or(0))
         .bind(&lang)
         .fetch_all(&state.pool)
+        .await?;
+        crate::handlers::localize::overlay_posts(&state, &lang, &mut results, |r| r.id, |r, t| {
+            r.title = crate::handlers::localize::pick_owned(&t.title, &r.title);
+        })
         .await?;
         // 위키 문서도 통합검색에 포함 (D-055) — 위키는 공개 읽기(읽기 레벨 게이트 없음)
         wiki_results = sqlx::query_as::<_, WikiHit>(

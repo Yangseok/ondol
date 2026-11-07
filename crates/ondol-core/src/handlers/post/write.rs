@@ -2,6 +2,23 @@
 
 use super::*;
 
+/// 수정 폼이 어디서 왔나 (D-293) — `?back=admin` 이면 관리자 수정 화면에서 온 것이다.
+#[derive(Deserialize, Default)]
+pub struct EditBack {
+    #[serde(default)]
+    pub back: String,
+}
+
+/// 수정 뒤 갈 곳 (순수, D-293): (저장 성공, 수정 폼). 관리자 화면에서 왔으면 관리자 안에 머문다.
+/// 모르는 `back` 값은 공개 화면으로 — 주소창 값을 경로로 쓰지 않는다.
+pub fn edit_paths(back: &str, id: i64) -> (String, String) {
+    if back == "admin" {
+        (format!("/admin/posts/{id}?saved=1"), format!("/admin/posts/{id}/edit"))
+    } else {
+        (format!("/post/{id}"), format!("/post/{id}/edit"))
+    }
+}
+
 #[derive(Deserialize)]
 pub struct FormParams {
     pub error: Option<String>,
@@ -9,12 +26,12 @@ pub struct FormParams {
     pub reply_to: Option<i64>,
 }
 
-/// 멀티파트 글 폼 (제목/내용/카테고리/공지/비밀글/비회원 정보 + 첨부파일)
+/// 멀티파트 글 폼 (제목/내용/카테고리/비밀글/비회원 정보 + 첨부파일). 공지는 여기 없다 —
+/// `/admin/posts` 만 바꾼다 (D-287).
 struct PostInput {
     title: String,
     content: String,
     category: String,
-    is_notice: bool,
     is_secret: bool,
     guest_name: String,
     guest_password: String,
@@ -26,7 +43,16 @@ struct PostInput {
     summary: String,
     cover_image: String,
     tags: String,
+    /// 폼에 태그·표지 칸이 **있었는가** (D-293). 그 칸은 블로그형 스킨에서만 그려지므로, 칸이 없던
+    /// 수정 요청은 기존 값을 지우지 말고 그대로 둬야 한다 — 예전에는 빈 값으로 덮어써 태그가 사라졌다.
+    sent_tags: bool,
+    sent_cover: bool,
     files: Vec<(String, Bytes)>,
+}
+
+/// 폼에 없던 칸은 기존 값을 유지한다 (순수, D-293).
+pub fn keep_unsent(sent: bool, sent_value: &str, existing: &str) -> String {
+    if sent { sent_value.to_string() } else { existing.to_string() }
 }
 
 async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
@@ -34,7 +60,6 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
         title: String::new(),
         content: String::new(),
         category: String::new(),
-        is_notice: false,
         is_secret: false,
         guest_name: String::new(),
         guest_password: String::new(),
@@ -44,6 +69,8 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
         save_draft: false,
         summary: String::new(),
         cover_image: String::new(),
+        sent_tags: false,
+        sent_cover: false,
         tags: String::new(),
         files: Vec::new(),
     };
@@ -52,7 +79,6 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
             "title" => input.title = field.text().await.map_err(anyhow::Error::from)?,
             "content" => input.content = field.text().await.map_err(anyhow::Error::from)?,
             "category" => input.category = field.text().await.map_err(anyhow::Error::from)?,
-            "is_notice" => input.is_notice = true,
             "is_secret" => input.is_secret = true,
             "guest_name" => input.guest_name = field.text().await.map_err(anyhow::Error::from)?,
             "guest_password" => input.guest_password = field.text().await.map_err(anyhow::Error::from)?,
@@ -63,8 +89,14 @@ async fn parse_post_multipart(mut multipart: Multipart) -> Result<PostInput> {
             "reply_to" => input.reply_to = field.text().await.map_err(anyhow::Error::from)?,
             "save_draft" => input.save_draft = true,
             "summary" => input.summary = field.text().await.map_err(anyhow::Error::from)?,
-            "cover_image" => input.cover_image = field.text().await.map_err(anyhow::Error::from)?,
-            "tags" => input.tags = field.text().await.map_err(anyhow::Error::from)?,
+            "cover_image" => {
+                input.sent_cover = true;
+                input.cover_image = field.text().await.map_err(anyhow::Error::from)?
+            }
+            "tags" => {
+                input.sent_tags = true;
+                input.tags = field.text().await.map_err(anyhow::Error::from)?
+            }
             "files" => {
                 let filename = field.file_name().unwrap_or("").to_string();
                 if !filename.is_empty() {
@@ -185,7 +217,6 @@ pub async fn write_form(
     ctx.insert("board", &board);
     ctx.insert("categories", &super::super::localize::categories(&state.pool, &board, &lang).await?);
     ctx.insert("mode", "write");
-    ctx.insert("can_notice", &is_board_admin(&user, &board));
     if user.is_none() {
         ctx.insert("captcha", &captcha_challenge(&state, &session).await?);
     }
@@ -295,8 +326,6 @@ pub async fn write(
         category,
         allowed_categories: allowed_cats,
         is_secret: input.is_secret,
-        requested_notice: input.is_notice,
-        can_notice: is_board_admin(&user, &board),
         reply_to_raw: input.reply_to.clone(),
         requested_draft: input.save_draft,
         point_write: board.point_write,
@@ -374,7 +403,6 @@ pub async fn edit_form(
     ctx.insert("post", &post);
     ctx.insert("attachments", &files);
     ctx.insert("mode", "edit");
-    ctx.insert("can_notice", &is_board_admin(&user, &board));
     // 블로그 태그 프리필 (D-037)
     let tags: Vec<String> = sqlx::query_scalar("SELECT tag FROM post_tags WHERE post_id = $1 ORDER BY tag")
         .bind(id)
@@ -393,19 +421,28 @@ pub async fn edit(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    Query(back): Query<EditBack>,
     multipart: Multipart,
 ) -> Result<Redirect> {
+    let (done_path, form_path) = edit_paths(&back.back, id);
     let Some((post, board)) = owned_post(&state, &session, id).await? else {
         return Ok(Redirect::to(&format!("/post/{}", id)));
     };
     let Ok(input) = parse_post_multipart(multipart).await else {
-        return Ok(Redirect::to(&format!("/post/{}/edit?error=upload", id)));
+        return Ok(Redirect::to(&format!("{form_path}?error=upload")));
     };
     if input.files.iter().map(|(_, d)| d.len()).sum::<usize>() > state.config.max_body_bytes() {
-        return Ok(Redirect::to(&format!("/post/{}/edit?error=upload", id)));
+        return Ok(Redirect::to(&format!("{form_path}?error=upload")));
     }
     let content = sanitize_html(input.content.trim());
-    let user = current_user(&state.db, &session).await?;
+    // 폼에 없던 태그·표지는 기존 값 그대로 (D-293)
+    let existing_tags: Vec<String> =
+        sqlx::query_scalar("SELECT tag FROM post_tags WHERE post_id = $1 ORDER BY tag")
+            .bind(post.id)
+            .fetch_all(&state.pool)
+            .await?;
+    let tags_raw = keep_unsent(input.sent_tags, &input.tags, &existing_tags.join(", "));
+    let cover_image = keep_unsent(input.sent_cover, &input.cover_image, &post.cover_image);
 
     // 재검증·초안발행·포인트는 유스케이스에 위임 (DDD, D-036)
     let service = EditPostService::new(SeaOrmPostRepository::new(state.db.clone()));
@@ -419,26 +456,24 @@ pub async fn edit(
             category: input.category.clone(),
             allowed_categories: board_categories(&board),
             is_secret: input.is_secret,
-            requested_notice: input.is_notice,
-            can_notice: is_board_admin(&user, &board),
-            was_notice: post.is_notice,
             was_draft: post.is_draft,
             requested_save_draft: input.save_draft,
             summary: input.summary.clone(),
-            cover_image: input.cover_image.clone(),
-            tags_raw: input.tags.clone(),
+            cover_image,
+            tags_raw,
         })
         .await?;
     let outcome = match result {
         Ok(o) => o,
-        Err(_) => return Ok(Redirect::to(&format!("/post/{}/edit", id))),
+        Err(_) => return Ok(Redirect::to(&form_path)),
     };
 
     save_attachments(&state, post.id, &board.slug, &input.files).await?;
-    if outcome.keep_draft {
+    // 관리자 화면에서 임시저장으로 남긴 글은 내 임시저장함이 아니라 그 글 상세로 돌아간다.
+    if outcome.keep_draft && back.back != "admin" {
         return Ok(Redirect::to("/drafts"));
     }
-    Ok(Redirect::to(&format!("/post/{}", id)))
+    Ok(Redirect::to(&done_path))
 }
 
 pub async fn delete(
@@ -552,4 +587,28 @@ pub async fn guest_delete(
     }))
 }
 
-// ----- 글 이동 (D-022): 관리 권한자가 스레드 전체를 다른 게시판으로 -----
+#[cfg(test)]
+mod edit_path_tests {
+    use super::{edit_paths, keep_unsent};
+
+    #[test]
+    fn fields_missing_from_the_form_keep_their_value() {
+        assert_eq!(keep_unsent(false, "", "rust, axum"), "rust, axum");
+        // 칸이 있었는데 비웠다면 정말로 지운 것이다.
+        assert_eq!(keep_unsent(true, "", "rust, axum"), "");
+        assert_eq!(keep_unsent(true, "go", "rust"), "go");
+    }
+
+    #[test]
+    fn admin_edits_return_to_the_admin_detail() {
+        assert_eq!(edit_paths("admin", 5), ("/admin/posts/5?saved=1".into(), "/admin/posts/5/edit".into()));
+    }
+
+    #[test]
+    fn anything_else_stays_on_the_public_side() {
+        for back in ["", "https://evil.com", "/admin"] {
+            assert_eq!(edit_paths(back, 5), ("/post/5".into(), "/post/5/edit".into()), "{back}");
+        }
+    }
+}
+

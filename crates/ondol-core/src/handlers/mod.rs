@@ -75,9 +75,11 @@ pub use context::{
 };
 pub use errors::{error_page, not_found};
 pub use middleware::{
-    current_request_path, detect_lang, pick_accept_language, track_request_path,
+    admin_login_gate, current_request_path, detect_lang, pick_accept_language, track_request_path,
     upload_limit_guard, visitor_track,
 };
 pub use ops::{health, metrics};
 pub use pager::{paginate, search_page, ListQuery, Pager, ADMIN_PER_PAGE};
+// 파생 사이트가 자기 글쓰기 화면에서도 코어와 같은 정화 정책을 쓰도록 공개한다 (D-288).
+pub use post::sanitize_html;
 pub use render::{invalidate_package_caches, render, skin_features, skin_has, skin_template};

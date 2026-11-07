@@ -12,8 +12,11 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Redirect, Response};
 use tower_sessions::Session;
 
-use crate::auth::{current_user, CurrentUser};
+use sea_orm::{EntityTrait, QueryOrder};
+
+use crate::auth::{can_manage_board, can_open_board_desk, current_user, CurrentUser};
 use crate::domain::access::Capability;
+use crate::entities::boards;
 use crate::AppState;
 
 /// 타입으로 요구 권한을 표현하는 마커. `RequireCap<C>`가 `C::CAP`을 검사한다.
@@ -118,6 +121,65 @@ impl FromRequestParts<AppState> for Staff {
             Some(u) if u.access().is_staff() => Ok(Staff(u)),
             _ => Err(Redirect::to("/").into_response()),
         }
+    }
+}
+
+/// 관리자 첫 화면(`/admin`) 진입 (D-287) — 스태프이거나 운영할 게시판이 있는 담당자(D-049).
+///
+/// `Staff` 를 넓히지 않고 따로 두는 이유: `Staff` 는 "관리 권한 보유자"라는 뜻이고, 담당자는 관리
+/// 권한이 없다. `Staff` 에 담당자를 넣으면 그 가드를 쓰는 다른 핸들러가 조용히 함께 열린다.
+pub struct AdminEntry(pub CurrentUser);
+
+impl FromRequestParts<AppState> for AdminEntry {
+    type Rejection = Response;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        match load_user(parts, state).await? {
+            Some(u) => {
+                let open = u.access().is_staff()
+                    || can_open_board_desk(&state.pool, &u).await.map_err(|e| e.into_response())?;
+                if open {
+                    Ok(AdminEntry(u))
+                } else {
+                    Err(Redirect::to("/").into_response())
+                }
+            }
+            None => Err(Redirect::to("/").into_response()),
+        }
+    }
+}
+
+/// 글 운영 화면 (`/admin/posts`, D-287) — `boards` 권한자와 게시판 담당자가 통과한다.
+///
+/// `boards` 에 **이 회원이 운영할 수 있는 게시판**을 담아 준다. 핸들러가 게시판을 따로 조회하면
+/// 판정이 둘이 되므로, 목록·일괄 처리·대상 후보 모두 이 값만 쓰게 시그니처로 강제한다.
+pub struct BoardDesk {
+    pub user: CurrentUser,
+    pub boards: Vec<boards::Model>,
+}
+
+impl FromRequestParts<AppState> for BoardDesk {
+    type Rejection = Response;
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let refused = || Redirect::to("/").into_response();
+        let Some(user) = load_user(parts, state).await? else {
+            return Err(refused());
+        };
+        if !can_open_board_desk(&state.pool, &user).await.map_err(|e| e.into_response())? {
+            return Err(refused());
+        }
+        let all = boards::Entity::find()
+            .order_by_asc(boards::Column::Id)
+            .all(&state.db)
+            .await
+            .map_err(|e| crate::error::AppError::from(e).into_response())?;
+        let boards = all.into_iter().filter(|b| can_manage_board(&user, b)).collect();
+        Ok(BoardDesk { user, boards })
     }
 }
 
@@ -245,8 +307,16 @@ mod tests {
             admin_handlers.len()
         );
 
-        const GUARDS: [&str; 6] =
-            ["RequireCap", "guard::Member", "Member(", "Staff(", "StudioProject", "DeveloperUser"];
+        const GUARDS: [&str; 8] = [
+            "RequireCap",
+            "guard::Member",
+            "Member(",
+            "Staff(",
+            "StudioProject",
+            "DeveloperUser",
+            "AdminEntry(",
+            "BoardDesk",
+        ];
         let mut unguarded: Vec<String> = Vec::new();
         for (path, h) in &admin_handlers {
             if allowed.contains_key(h.as_str()) {

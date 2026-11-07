@@ -7,7 +7,7 @@
 
 <div class="blog-layout">
   <div class="blog-main">
-    {% if active_tag %}<p class="tag-filter">🏷️ {{ t(key="blog.tag_label", lang=lang) }}: <strong>{{ active_tag }}</strong> · <a href="/board/{{ board.slug }}">{{ t(key="blog.view_all", lang=lang) }}</a></p>{% endif %}
+    {% if active_tag %}<p class="tag-filter">🏷️ {{ t(key="blog.tag_label", lang=lang) }}: <strong>{{ active_tag_label | default(value=active_tag) }}</strong> · <a href="/board/{{ board.slug }}">{{ t(key="blog.view_all", lang=lang) }}</a></p>{% endif %}
     {% if posts | length == 0 %}<p class="empty">{{ t(key="board.empty", lang=lang) }}</p>{% endif %}
     {% for p in posts %}
     <article class="blog-card">
@@ -31,7 +31,7 @@
     <div class="tag-cloud">
       <h3>{{ t(key="blog.tag_label", lang=lang) }}</h3>
       <div class="tag-chips">
-        {% for t in tag_cloud %}<a href="/board/{{ board.slug }}/tag/{{ t.tag }}" class="tag-chip">{{ t.tag }} <span class="tag-count">{{ t.count }}</span></a>{% endfor %}
+        {% for t in tag_cloud %}<a href="/board/{{ board.slug }}/tag/{{ t.tag }}" class="tag-chip">{{ t.label | default(value=t.tag) }} <span class="tag-count">{{ t.count }}</span></a>{% endfor %}
       </div>
     </div>
     {% endif %}

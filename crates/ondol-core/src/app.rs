@@ -119,11 +119,13 @@ pub async fn build_app(state: AppState, site_routes: Router<AppState>) -> anyhow
             let slow_ms = state.config.slow_request_ms;
             move |req, next| request_timing(slow_ms, req, next)
         }))
-        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 언어감지 → 방문자기록 → CSRF → 경로기억
+        // 계층 순서(바깥→안): WAF → IP가드 → 본문제한 → 세션 → 언어감지 → 방문자기록 → CSRF → 관리자 로그인 → 경로기억
         // (세션이 필요한 층은 세션 안쪽)
         // 현재 경로 기억 (D-236) — 헤더의 "지금 여기" 표시 전용. page_context 는 요청을 받지 않는데
         // 110곳의 호출 시그니처를 바꾸는 대신 태스크 로컬로 실어 준다.
         .layer(axum::middleware::from_fn(handlers::track_request_path))
+        // 비로그인 관리자 화면 요청 → 로그인 화면 (D-289). 로그인한 회원의 권한 판정은 가드가 한다.
+        .layer(axum::middleware::from_fn(handlers::admin_login_gate))
         .layer(axum::middleware::from_fn(security::csrf_protect))
         .layer(axum::middleware::from_fn_with_state(state.clone(), handlers::visitor_track))
         // 첫 방문 Accept-Language 감지 → 세션에 언어 고정 (D-096). 세션 바로 안쪽(세션 필요).

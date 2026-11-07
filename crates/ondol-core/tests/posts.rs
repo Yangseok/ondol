@@ -262,6 +262,7 @@ async fn secret_post_hidden_from_others_and_search() {
     );
 }
 
+/// 공지 지정은 `/admin/posts` 로 옮겼다 (D-287) — 글쓰기 폼 값은 관리자가 보내도 무시된다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn admin_can_pin_notice() {
     let Some(app) = TestApp::spawn().await else { return };
@@ -285,13 +286,22 @@ async fn admin_can_pin_notice() {
     assert_eq!(res.status(), 303);
     let pid: i64 = location(&res).trim_start_matches("/post/").parse().unwrap();
 
-    let (is_notice,): (bool,) =
-        ondol_core::sqlx::query_as("SELECT is_notice FROM posts WHERE id = $1")
+    let is_notice = || async {
+        let (v,): (bool,) = ondol_core::sqlx::query_as("SELECT is_notice FROM posts WHERE id = $1")
             .bind(pid)
             .fetch_one(&app.pool)
             .await
             .unwrap();
-    assert!(is_notice, "관리자는 공지로 고정할 수 있어야 함");
+        v
+    };
+    assert!(!is_notice().await, "글쓰기 폼의 is_notice 는 더 이상 효력이 없다");
+
+    let id = pid.to_string();
+    let res = app
+        .post_form(&admin.client, "/admin/posts", "/admin/posts", &[("ids", id.as_str()), ("action", "notice_on")])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert!(is_notice().await, "관리자는 공지로 고정할 수 있어야 함");
     // 목록 상단에 공지로 노출
     assert!(app.get_text(&format!("/board/{slug}")).await.contains(&title));
 }

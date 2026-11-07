@@ -240,8 +240,6 @@ impl TestApp {
             rules_cache: Arc::new(ondol_core::security::RuleCache::new()),
             login_throttle: Arc::new(ondol_core::security::LoginThrottle::new(pool.clone())),
             http: ondol_core::shared_http_client(),
-            #[allow(deprecated)] // D-149: 폐기 유예 중인 필드
-            ai_quota: Arc::new(ondol_core::handlers::ai::AiQuota::new()),
             // 진행 팬아웃도 프로세스 안 전달로 충분하다 — 테스트는 인스턴스가 하나다 (D-181).
             #[cfg(feature = "studio")]
             book_progress: Arc::new(ondol_core::cluster::Fanout::local(256)),
@@ -280,7 +278,7 @@ impl TestApp {
         })
     }
 
-    fn url(&self, path: &str) -> String {
+    pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base, path)
     }
 

@@ -30,7 +30,7 @@
         <a href="/messages">{{ t(key="nav.messages", lang=lang) }}{% if unread_msg_count > 0 %}<span class="badge-n">{{ unread_msg_count }}</span>{% endif %}</a>
         <a href="/profile" class="nick">{{ user.nickname }}{{ t(key="nav.nick_suffix", lang=lang) }}</a>
         {% if user.is_admin or "studio" in user.caps %}<a href="/studio" target="_blank" rel="noopener">📚 {{ t(key="nav.studio", lang=lang) }}</a>{% endif %}
-        {% if user.is_admin %}<a href="/admin">{{ t(key="nav.admin", lang=lang) }}</a>{% endif %}
+        {% if user.is_admin or can_manage_posts %}<a href="/admin">{{ t(key="nav.admin", lang=lang) }}</a>{% endif %}
         <a href="/logout">{{ t(key="nav.logout", lang=lang) }}</a>
       {% else %}
         <a href="/login">{{ t(key="nav.login", lang=lang) }}</a>

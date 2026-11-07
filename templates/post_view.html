@@ -10,7 +10,7 @@
 <p class="breadcrumb"><a href="/board/{{ board.slug }}">&larr; {{ board.name }}</a></p>
 
 {% if post.is_draft %}<p class="error">{{ t(key="post.draft_note", lang=lang) }}</p>{% endif %}
-<article class="post">
+<article class="post"{% if post_lang %} lang="{{ post_lang }}"{% endif %}>
   <h1>
     {% if post.is_notice %}<span class="badge">{{ t(key="board.notice", lang=lang) }}</span>{% endif %}
     {% if post.category %}<span class="cat-badge">{{ post.category }}</span>{% endif %}
@@ -29,7 +29,7 @@
 
   {% if tags and tags | length > 0 %}
   <div class="post-tags">
-    {% for t in tags %}<a href="/board/{{ board.slug }}/tag/{{ t }}" class="tag-chip">{{ t }}</a>{% endfor %}
+    {% for t in tag_items %}<a href="/board/{{ board.slug }}/tag/{{ t.value }}" class="tag-chip">{{ t.label }}</a>{% endfor %}
   </div>
   {% endif %}
 
@@ -112,23 +112,15 @@
   {% if user and user.level >= board.write_level %}
   <a href="/board/{{ board.slug }}/write?reply_to={{ post.id }}" class="btn">↳ {{ t(key="post.reply_post", lang=lang) }}</a>
   {% endif %}
-  {% if move_boards | length > 0 %}
-  <form method="post" action="/post/{{ post.id }}/move" class="inline move-form">
-    {% include "partials/csrf.html" %}
-    <select name="board_id">
-      {% for b in move_boards %}
-      <option value="{{ b.id }}" {% if b.id == board.id %}selected{% endif %}>{{ b.name }}</option>
-      {% endfor %}
-    </select>
-    <button type="submit" class="btn btn-sm">{{ t(key="common.move", lang=lang) }}</button>
-    <button type="submit" formaction="/post/{{ post.id }}/copy" class="btn btn-sm">{{ t(key="common.copy", lang=lang) }}</button>
-  </form>
+  {% if can_manage_board %}
+  <a href="/admin/posts?board_id={{ board.id }}" class="btn btn-sm">{{ t(key="post.manage_in_admin", lang=lang) }}</a>
   {% endif %}
 </div>
 
 {% if can_edit %}
 <div class="post-actions">
   <a href="/post/{{ post.id }}/edit" class="btn">{{ t(key="common.edit", lang=lang) }}</a>
+  {% if can_translate %}<a href="/post/{{ post.id }}/translate" class="btn">{{ t(key="post.tr.button", lang=lang) }}</a>{% endif %}
   <form method="post" action="/post/{{ post.id }}/delete" onsubmit="return confirm('{{ t(key="post.confirm_delete", lang=lang) }}');">
     {% include "partials/csrf.html" %}
     <button type="submit" class="btn btn-danger">{{ t(key="common.delete", lang=lang) }}</button>
