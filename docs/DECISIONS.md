@@ -9238,16 +9238,30 @@ Codex 세션이 같은 안전장치를 잃는다. 도구별 설정 형식은 남
      `POST /oauth/authorize`(화면을 건너뛴 직접 POST 도 코드 없이 `error=access_denied`), 코드 교환(그 사이 빠졌으면 `invalid_grant`),
      **refresh**(`invalid_grant`), userinfo(`401`). refresh 를 막는 이유: 안 막으면 그룹에서 뺀 직원의 외부 앱 세션이
      refresh 토큰 만료(30일)까지 이어진다. 옛 refresh 토큰은 철회하지 않는다 — 어차피 못 쓰고, 그룹에 다시 넣으면 이어 쓴다.
+     **한계**: 외부 앱이 자기 세션을 따로 두면(Outline 은 로그인 뒤 userinfo·refresh 를 다시 부르지 않는 것으로 안다 — 확인 필요)
+     그 세션은 여기서 끊을 수 없다. 그룹에서 뺀 직원은 외부 앱에서도 정지해야 즉시 막힌다.
    - **그룹 FK 는 RESTRICT, 그룹 삭제 화면도 쓰이는 그룹은 지우지 않는다.** CASCADE 면 허용 그룹이 지워질 때 행이 사라져
      "행 없음 = 제한 없음"이 되어 직원 전용 앱이 모든 회원에게 열린다(fail-open). 앱 쪽 FK 는 CASCADE(D-005).
    - 조회 실패는 500 으로 전파한다 — 빈 목록으로 뭉개면 DB 장애가 "제한 없음"이 된다(D-101).
+   - 설정 저장 때 고른 그룹이 **하나라도** 없으면(그 사이 삭제·폼 변조) 롤백하고 안내한다 — 조용히 빼면 0행이 되어 열린다.
 4. **관리 화면 `/admin/api/{id}/settings`**(`Capability::Api`, 목록의 "설정" 버튼): redirect_uri(한 줄에 하나)와 로그인 허용 그룹을
    **한 트랜잭션으로** 저장한다. redirect_uri 는 `parse_redirect_uris` 로 검증 — `http(s)://` 절대 주소, 호스트 필수, `#`·사용자정보(`user@`) 금지
-   (RFC 6749 §3.1.2). 하나라도 틀리면 아무것도 저장하지 않고 틀린 값을 짚어 다시 그린다. 지금까지 redirect_uri 를 넣는 화면이 없어
+   (RFC 6749 §3.1.2), `\`·숫자 아닌 포트 금지, **평문 `http` 는 루프백(`localhost`·`127.0.0.1`·`[::1]`)만**(RFC 9700 §2.1).
+   하나라도 틀리면 아무것도 저장하지 않고 틀린 값을 짚어 다시 그린다. 지금까지 redirect_uri 를 넣는 화면이 없어
    사용자 위임 앱은 DB 를 직접 고쳐야 했다.
 5. **토큰 엔드포인트가 `client_secret_basic` 도 받는다** (RFC 6749 §2.3.1 — 인가 서버는 MUST). 본문에 client_id/secret 이 없으면
    `Authorization: Basic base64(urlencode(id):urlencode(secret))` 에서 채우고(`parse_basic_client_auth`), 그 뒤는 본문 방식과 **같은 검증**을 지난다.
-   본문과 헤더의 client_id 가 다르면 `invalid_request`. 많은 OAuth 라이브러리(passport 계열 등)가 설정에 따라 이 방식으로 보낸다.
+   한 요청에 두 방식을 섞으면(헤더 + 본문 `client_secret`, 또는 client_id 불일치) `invalid_request`(§2.3 MUST NOT).
+   많은 OAuth 라이브러리가 설정에 따라 이 방식으로 보낸다.
+6. **기밀 클라이언트는 PKCE 를 써도 시크릿을 함께 확인한다** (RFC 6749 §4.1.3). 예전 코드 교환은 "code_challenge 가 있으면 시크릿 생략"이라,
+   이번에 관리 화면에서 redirect_uri 를 바꿀 수 있게 되면서 redirect_uri 만 손에 넣으면 기밀 앱 토큰을 시크릿 없이 받는 길이 됐다.
+   공개 클라이언트(`client_type=public`)는 종전대로 PKCE 만. userinfo 401 에는 `WWW-Authenticate: Bearer error="invalid_token"`(RFC 6750 §3),
+   성공에는 `Cache-Control: no-store`.
+
+**확인 필요 (미정)**: 회원이 `/profile` 에서 이메일을 바꿔도 `email_verified` 가 그대로 남는다(기존 동작). userinfo 가 그 값을 신원 주장으로
+내보내므로, 이메일로 계정을 잇는 외부 앱에서 다른 사람의 이메일로 바꿔 그 사람 계정에 들어갈 수 있다. 로그인 허용 그룹이 있으면 그룹
+안 회원(직원)으로 좁혀지지만 막히지는 않는다. 고치는 방법(이메일 변경 시 재인증 / 인증된 이메일 따로 기록 / 직원 이메일 변경 잠금)은
+로그인 동작을 바꾸므로 사용자 결정 뒤에 한다.
 
 **대안**: ① 외부 앱(Outline) 쪽에서 이메일 도메인으로 거르기 — 사내 메일 도메인이 없고, 직원 판정의 원본은 Ondol 회원 그룹이다. 기각.
 ② 앱별 새 "허용 회원 목록" — D-048 그룹과 겹치는 개념이 하나 더 생긴다. 기각. ③ 신원 스코프를 앱 생성 때 고르는 일반 스코프로 —

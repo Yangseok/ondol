@@ -175,8 +175,74 @@ async fn oidc_code_flow_then_userinfo_returns_identity_claims() {
         .execute(&app.pool)
         .await
         .unwrap();
-    let (st, j) = userinfo(&app, &access).await;
-    assert_eq!(st, 401, "정지 회원: {j}");
+    let res = new_client()
+        .get(format!("{}/api/oauth/userinfo", app.base))
+        .header("Authorization", format!("Bearer {access}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401, "정지 회원");
+    assert!(
+        res.headers().get("www-authenticate").is_some_and(|v| v.to_str().unwrap().contains("invalid_token")),
+        "RFC 6750 §3 WWW-Authenticate"
+    );
+}
+
+/// 토큰 엔드포인트의 클라이언트 인증 (D-304): 두 방식 혼용 거부, 기밀 클라이언트는 PKCE 여도 시크릿 필수.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn token_client_auth_rules() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let member = app.register().await;
+    let (_id, cid, secret) = make_wiki_client(&app).await;
+
+    // Basic 헤더 + 본문 시크릿 → invalid_request
+    let res = new_client()
+        .post(format!("{}/api/oauth/token", app.base))
+        .basic_auth(&cid, Some(&secret))
+        .form(&[("grant_type", "client_credentials"), ("client_secret", secret.as_str())])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 400, "인증 방식 혼용");
+
+    // 기밀 클라이언트 + code_challenge: 검증자만 있고 시크릿이 없으면 거부
+    let verifier = "v".repeat(50);
+    // base64url(sha256("v"×50)) — python3 hashlib 로 미리 계산한 값 (S256, RFC 7636 §4.2)
+    let challenge = "CrlVwe1WSHWuTQYh3iczmx3aS-faRx6C92k9_hNxl4A".to_string();
+    let res = app
+        .post_form(
+            &member.client,
+            "/oauth/authorize",
+            "/developer/apps",
+            &[
+                ("decision", "approve"),
+                ("client_id", cid.as_str()),
+                ("redirect_uri", REDIRECT),
+                ("scope", "openid"),
+                ("state", "s"),
+                ("code_challenge", challenge.as_str()),
+            ],
+        )
+        .await;
+    let loc = common::location(&res);
+    let code = loc.split("code=").nth(1).expect("code").split('&').next().unwrap().to_string();
+    let exchange = |with_secret: bool| {
+        let mut f = vec![
+            ("grant_type", "authorization_code".to_string()),
+            ("code", code.clone()),
+            ("client_id", cid.clone()),
+            ("redirect_uri", REDIRECT.to_string()),
+            ("code_verifier", verifier.clone()),
+        ];
+        if with_secret {
+            f.push(("client_secret", secret.clone()));
+        }
+        new_client().post(format!("{}/api/oauth/token", app.base)).form(&f).send()
+    };
+    let res = exchange(false).await.unwrap();
+    assert_eq!(res.status(), 400, "기밀 클라이언트는 PKCE 여도 시크릿 필요");
+    let res = exchange(true).await.unwrap();
+    assert_eq!(res.status(), 200, "PKCE + 시크릿이면 통과");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -247,6 +313,23 @@ async fn login_groups_gate_authorize_refresh_and_userinfo() {
         .await
         .unwrap();
     assert_eq!(n, 0, "redirect_uri 가 틀리면 그룹도 저장하지 않는다");
+
+    // 고른 그룹 중 없는 것이 섞이면 저장하지 않는다 (조용히 빼면 제한 없음으로 열릴 수 있다)
+    let res = app
+        .post_form(
+            &admin.client,
+            &settings,
+            &settings,
+            &[("redirect_uris", REDIRECT), ("login_groups", "999999999999")],
+        )
+        .await;
+    assert_eq!(res.status(), 200, "오류와 함께 다시 그린다");
+    let n: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM api_client_login_groups WHERE client_id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0, "없는 그룹이 섞이면 아무것도 저장하지 않는다");
 
     // 정상 저장
     let res = app

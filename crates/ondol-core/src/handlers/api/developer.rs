@@ -377,15 +377,26 @@ pub async fn admin_api_settings_save(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    // 없는 그룹 id 는 조인으로 걸러진다(폼 변조·그 사이 삭제).
-    sqlx::query(
+    // 고른 그룹이 **전부** 들어가야 저장한다. 그 사이 지워진 그룹(폼 변조 포함)을 조용히 빼면
+    // 남은 행이 0개가 될 수 있고, 그러면 "행 없음 = 제한 없음"으로 직원 전용 앱이 모두에게 열린다.
+    let mut wanted = form.login_groups.clone();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let inserted = sqlx::query(
         "INSERT INTO api_client_login_groups(client_id, group_id)
-         SELECT $1, g.id FROM member_groups g WHERE g.id = ANY($2) ON CONFLICT DO NOTHING",
+         SELECT $1, g.id FROM member_groups g WHERE g.id = ANY($2)",
     )
     .bind(id)
-    .bind(&form.login_groups)
+    .bind(&wanted)
     .execute(&mut *tx)
-    .await?;
+    .await?
+    .rows_affected();
+    if inserted as usize != wanted.len() {
+        tx.rollback().await?;
+        let lang = crate::handlers::ui_lang(&state, &session).await;
+        let msg = crate::i18n::translate(&lang, "adm.api_login_groups_stale");
+        return render_app_settings(&state, &session, user, id, Some(msg), Some(&form.redirect_uris), false).await;
+    }
     tx.commit().await?;
     Ok(Redirect::to(&format!("/admin/api/{id}/settings?saved=1")).into_response())
 }

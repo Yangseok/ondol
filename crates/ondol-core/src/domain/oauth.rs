@@ -122,20 +122,36 @@ pub fn userinfo_claims(scopes: &[&str], s: &UserinfoSubject<'_>) -> Option<Useri
 
 /// 관리자가 입력한 redirect_uri 목록(공백·줄바꿈 구분)을 검증해 정규화한다.
 ///
-/// RFC 6749 §3.1.2: 절대 URI 이고 프래그먼트가 없어야 한다. 스킴은 http/https 만 받는다
-/// (사용자 브라우저가 따라가는 주소다 — `javascript:` 같은 스킴은 열지 않는다).
+/// RFC 6749 §3.1.2: 절대 URI 이고 프래그먼트가 없어야 한다. 스킴은 https 만 받고, `http` 는
+/// 루프백(`localhost`·`127.0.0.1`·`[::1]`)에만 연다 — 평문 구간에서 code·state 가 새지 않게
+/// (RFC 6749 §3.1.2.1, RFC 9700 §2.1). `javascript:` 같은 스킴은 열지 않는다.
 /// URL 파서 의존성을 들이지 않으려고 이 세 조건만 직접 본다.
 /// 비교는 동의 화면에서 **정확 일치**로 하므로(D-059) 여기서 주소를 바꾸지 않는다.
 /// 잘못된 첫 항목을 `Err` 로 돌려준다.
 pub fn parse_redirect_uris(text: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for raw in text.split_whitespace() {
-        let rest = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://"));
+        let (rest, tls) = match raw.strip_prefix("https://") {
+            Some(r) => (Some(r), true),
+            None => (raw.strip_prefix("http://"), false),
+        };
         let ok = rest.is_some_and(|r| {
             // authority = 첫 '/', '?' 앞까지. 사용자정보(`user@`)는 피싱용 주소에 쓰이므로 받지 않는다.
+            // `\` 는 브라우저(WHATWG)가 '/' 로 읽어 화면에 보이는 호스트와 실제 호스트가 갈린다.
             let authority = r.split(['/', '?']).next().unwrap_or("");
-            let host = authority.split(':').next().unwrap_or("");
-            !host.is_empty() && !authority.contains('@') && !raw.contains('#') && !raw.chars().any(char::is_control)
+            let (host, port) = match authority.rsplit_once(':') {
+                // IPv6 리터럴(`[::1]`)의 콜론은 포트 구분자가 아니다
+                Some((h, p)) if !p.contains(']') => (h, Some(p)),
+                _ => (authority, None),
+            };
+            let port_ok = port.is_none_or(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+            let loopback = matches!(host, "localhost" | "127.0.0.1" | "[::1]");
+            !host.is_empty()
+                && port_ok
+                && (tls || loopback)
+                && !authority.contains(['@', '\\'])
+                && !raw.contains('#')
+                && !raw.chars().any(char::is_control)
         });
         if !ok {
             return Err(raw.to_string());
@@ -295,5 +311,18 @@ mod tests {
             Err("https://good.example@evil.example/cb".to_string()),
             "사용자정보로 호스트를 가리는 주소"
         );
+        assert_eq!(
+            parse_redirect_uris("http://wiki.example/cb"),
+            Err("http://wiki.example/cb".to_string()),
+            "평문 http 는 루프백만"
+        );
+        assert!(parse_redirect_uris("http://127.0.0.1:8080/cb http://[::1]/cb").is_ok(), "루프백 http 허용");
+        assert!(parse_redirect_uris("https://[2001:db8::1]:8443/cb").is_ok(), "IPv6 리터럴 + 포트");
+        assert_eq!(
+            parse_redirect_uris("https://evil.example\\good.example/cb"),
+            Err("https://evil.example\\good.example/cb".to_string()),
+            "역슬래시로 호스트를 가리는 주소"
+        );
+        assert_eq!(parse_redirect_uris("https://a.example:abc/cb"), Err("https://a.example:abc/cb".to_string()), "숫자 아닌 포트");
     }
 }

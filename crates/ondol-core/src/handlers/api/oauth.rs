@@ -89,20 +89,23 @@ pub async fn oauth_token(
     headers: axum::http::HeaderMap,
     Form(mut form): Form<TokenForm>,
 ) -> ApiResult {
-    // client_secret_basic (RFC 6749 §2.3.1, D-304) — 본문에 자격이 없으면 Basic 헤더에서 채운다.
-    // 본문 방식(client_secret_post)과 같은 검증 경로를 지나므로 인증 규칙이 둘로 갈라지지 않는다.
-    if form.client_id.is_none() || form.client_secret.is_none() {
-        let basic = headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(crate::domain::oauth::parse_basic_client_auth);
-        if let Some((id, secret)) = basic {
-            if form.client_id.as_deref().is_some_and(|c| c != id) {
-                return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_id in body and Authorization header differ."));
-            }
-            form.client_id = Some(id);
-            form.client_secret = Some(secret);
+    // client_secret_basic (RFC 6749 §2.3.1, D-304) — Basic 헤더의 자격을 본문 칸으로 옮긴다.
+    // 그 뒤는 본문 방식(client_secret_post)과 같은 검증 경로라 인증 규칙이 둘로 갈라지지 않는다.
+    // 한 요청에 두 방식을 함께 쓰면 거부한다(§2.3 MUST NOT) — 어느 쪽을 믿을지 모호해진다.
+    let basic = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(crate::domain::oauth::parse_basic_client_auth);
+    if let Some((id, secret)) = basic {
+        if form.client_secret.is_some() || form.client_id.as_deref().is_some_and(|c| c != id) {
+            return Err(err_json(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "Use one client authentication method: Authorization header or request body.",
+            ));
         }
+        form.client_id = Some(id);
+        form.client_secret = Some(secret);
     }
     match form.grant_type.as_str() {
         "client_credentials" => token_client_credentials(&state, &form).await,
@@ -203,7 +206,7 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> ApiResult {
     if cid_text != cid || stored_redirect != redirect {
         return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "Client/redirect_uri mismatch."));
     }
-    // 인증: PKCE(공개 클라이언트 또는 challenge 존재) 우선, 아니면 client_secret
+    // PKCE: 공개 클라이언트이거나 challenge 가 있으면 검증한다.
     if ctype == "public" || !challenge.is_empty() {
         let Some(verifier) = form.code_verifier.as_deref() else {
             return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "code_verifier is required (PKCE)."));
@@ -211,7 +214,11 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> ApiResult {
         if pkce_s256(verifier) != challenge {
             return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "PKCE verification failed."));
         }
-    } else {
+    }
+    // 기밀 클라이언트는 PKCE 를 썼어도 **시크릿을 함께** 확인한다 (D-304, RFC 6749 §4.1.3).
+    // 예전에는 "PKCE 면 시크릿 생략"이라, redirect_uri 만 손에 넣으면 code_challenge 를 붙여
+    // 시크릿 없이 기밀 앱(직원 전용 위키 등)의 토큰을 받을 수 있었다.
+    if ctype != "public" {
         let Some(secret) = form.client_secret.as_deref() else {
             return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_secret is required."));
         };
@@ -467,21 +474,31 @@ pub async fn oauth_userinfo(
     .await
     .map_err(db_500)?;
     let Some((username, nickname, email, email_verified, is_blocked, is_dormant, is_withdrawing)) = row else {
-        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "The token owner no longer exists."));
+        return Err(userinfo_401("The token owner no longer exists."));
     };
     let st = MemberAuthState { is_blocked, email_verified, is_dormant, is_withdrawing };
     if userinfo_access(&st).is_err() {
-        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "The account is not available for sign-in."));
+        return Err(userinfo_401("The account is not available for sign-in."));
     }
     if !login_allowed(&state, auth.client_db_id, uid).await.map_err(db_500)? {
-        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "This user is not allowed to sign in to this app."));
+        return Err(userinfo_401("This user is not allowed to sign in to this app."));
     }
     let subject = UserinfoSubject { user_id: uid, username: &username, nickname: &nickname, email: &email, email_verified };
     // openid 는 위에서 확인했다 — None 이면 규칙이 바뀐 것이다.
     let Some(claims) = userinfo_claims(&scopes, &subject) else {
         return Err(err_json(StatusCode::FORBIDDEN, "insufficient_scope", "The access token was not issued with the openid scope."));
     };
-    Ok(Json(claims).into_response())
+    // 개인정보 응답 — 중간 캐시에 남지 않게 (RFC 6749 §5.1 과 같은 취지).
+    let mut res = Json(claims).into_response();
+    insert_header(&mut res, "Cache-Control", "no-store");
+    Ok(res)
+}
+
+/// userinfo 의 401 — RFC 6750 §3 대로 `WWW-Authenticate` 를 붙인다.
+fn userinfo_401(msg: &str) -> Response {
+    let mut res = err_json(StatusCode::UNAUTHORIZED, "invalid_token", msg);
+    insert_header(&mut res, "WWW-Authenticate", "Bearer error=\"invalid_token\"");
+    res
 }
 
 // ───────────────────── 동의 화면 (사용자 위임, 웹) ─────────────────────

@@ -41,7 +41,7 @@ D-112 에서 reserve·books 읽기가, D-126 에서 통합검색이 추가됐다
 - 전체 앱·소유자·사용량·정지/삭제.
 - **스코프 승인 큐**: `board:write`/`shop:order` 요청 승인/거부(위키 승인 D-047 패턴). 심사 시 개인정보처리방침·약관 URL 참고.
 - 특정 앱 **`app` 모드 승격** + 서비스 회원 바인딩, 레이트리밋 상향, **앱 검증(verified) 배지**.
-- **앱 로그인 설정 — `/admin/api/{id}/settings` (D-304)**: redirect_uri(한 줄에 하나, `http(s)://` 절대 주소·`#` 금지)와
+- **앱 로그인 설정 — `/admin/api/{id}/settings` (D-304)**: redirect_uri(한 줄에 하나, `https://` 절대 주소 — `http` 는 루프백만, `#` 금지)와
   **로그인 허용 그룹**(D-048 그룹, 비우면 제한 없음)을 지정한다. 직원 전용 외부 앱(예: 사내 위키)은 여기서 그룹을 고른다.
 - **앱 생성 — `/admin/api/apps` (D-207)**: 채팅 스코프를 포함한 **전 스코프**로 앱을
   만들 수 있는 유일한 화면. 회원 콘솔(2.1)에는 `message:*` 선택지가 없으므로, 채팅에 닿는
@@ -102,7 +102,8 @@ POST /api/oauth/token
 ```
 - **public 클라이언트**는 `client_secret` 없이 PKCE(`code_verifier`)로 증명.
 - 기밀 클라이언트 자격은 본문(`client_id`·`client_secret`, client_secret_post) 또는
-  `Authorization: Basic`(client_secret_basic, RFC 6749 §2.3.1) 어느 쪽으로 보내도 된다 (D-304).
+  `Authorization: Basic`(client_secret_basic, RFC 6749 §2.3.1) 어느 쪽으로 보내도 된다 — 한 요청에 둘을 섞으면 400 (D-304).
+- 기밀 클라이언트는 PKCE(`code_challenge`)를 함께 써도 **시크릿이 필요**하다 (D-304, RFC 6749 §4.1.3).
 
 ### 4.3 Refresh / Revoke / Introspect — Phase 2
 ```
