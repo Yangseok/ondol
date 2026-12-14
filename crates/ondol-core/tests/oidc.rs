@@ -390,3 +390,104 @@ async fn login_groups_gate_authorize_refresh_and_userinfo() {
     assert_eq!(res.status(), 303);
     assert_eq!(refresh(&app, &cid, &secret, &rt).await, 200, "제한 해제 뒤 refresh");
 }
+
+/// 동의 생략 (D-305): 관리자가 켠 기밀 앱은 그룹 안 회원에게 동의 화면 없이 바로 code 를 보낸다.
+/// 그룹 밖은 그대로 거절, prompt=consent 면 화면, 공개 앱·redirect 미등록 앱에는 켤 수 없다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn skip_consent_issues_code_without_screen_only_when_safe() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let staff = app.register().await;
+    let outsider = app.register().await;
+    let (id, cid, secret) = make_wiki_client(&app).await;
+    let gid = new_group(&app).await;
+    put_in_group(&app, &staff.username, gid).await;
+    let settings = format!("/admin/api/{id}/settings");
+    let gid_s = gid.to_string();
+
+    // 플래그를 켜기 전: 동의 화면
+    let res = app.cget(&staff.client, &authz_path(&cid)).await;
+    assert_eq!(res.status(), 200);
+    assert!(res.text().await.unwrap().contains("name=\"decision\""), "동의 화면");
+
+    // redirect_uri 없이 켜려 하면 거부 + 아무것도 저장 안 함
+    let res = app
+        .post_form(&admin.client, &settings, &settings, &[("redirect_uris", ""), ("skip_consent", "1")])
+        .await;
+    assert_eq!(res.status(), 200, "오류와 함께 다시 그린다");
+    let (skip, redirects): (bool, String) =
+        ondol_core::sqlx::query_as("SELECT skip_consent, redirect_uris FROM api_clients WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert!(!skip && redirects == REDIRECT, "거부되면 redirect_uri 도 그대로");
+
+    // 정상 저장 (그룹 + 동의 생략)
+    let res = app
+        .post_form(
+            &admin.client,
+            &settings,
+            &settings,
+            &[("redirect_uris", REDIRECT), ("login_groups", gid_s.as_str()), ("skip_consent", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 303);
+    let page = app.cget_text(&admin.client, &settings).await;
+    assert!(page.contains("name=\"skip_consent\" value=\"1\" checked"), "체크 표시");
+
+    // 그룹 안 회원: 화면 없이 redirect_uri?code=..&state=.. → 코드 교환 → userinfo
+    let res = app.cget(&staff.client, &authz_path(&cid)).await;
+    assert_eq!(res.status(), 303, "바로 리다이렉트");
+    let loc = common::location(&res);
+    assert!(loc.starts_with(REDIRECT) && loc.contains("code=") && loc.contains("state=st1"), "{loc}");
+    let code = loc.split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    let res = new_client()
+        .post(format!("{}/api/oauth/token", app.base))
+        .basic_auth(&cid, Some(&secret))
+        .form(&[("grant_type", "authorization_code"), ("code", code.as_str()), ("redirect_uri", REDIRECT)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "자동 발급 코드도 같은 교환 규칙");
+    let j: Value = ondol_core::serde_json::from_str(&res.text().await.unwrap()).unwrap();
+    assert_eq!(j["scope"], "openid profile email");
+    assert_eq!(userinfo(&app, j["access_token"].as_str().unwrap()).await.0, 200);
+
+    // prompt=consent 면 동의 화면
+    let res = app.cget(&staff.client, &format!("{}&prompt=consent", authz_path(&cid))).await;
+    assert_eq!(res.status(), 200, "prompt=consent");
+    // 신원 밖 권한(앱 허용 스코프 board:read)을 함께 요청하면 동의 화면
+    let res = app.cget(&staff.client, &authz_path(&cid).replace("scope=openid%20profile%20email", "scope=openid%20email%20board%3Aread")).await;
+    assert_eq!(res.status(), 200, "신원 밖 스코프");
+
+    // 그룹 밖 회원: 그대로 거절
+    let res = app.cget(&outsider.client, &authz_path(&cid)).await;
+    assert_eq!(res.status(), 403);
+    // prompt=none + 그룹 밖 → 화면 없이 access_denied
+    let res = app.cget(&outsider.client, &format!("{}&prompt=none", authz_path(&cid))).await;
+    assert_eq!(res.status(), 303);
+    let loc = common::location(&res);
+    assert!(loc.contains("error=access_denied") && !loc.contains("code="), "{loc}");
+    // prompt=none + 비로그인 → login_required
+    let res = new_client().get(app.url(&format!("{}&prompt=none", authz_path(&cid)))).send().await.unwrap();
+    assert!(common::location(&res).contains("error=login_required"));
+
+    // 공개 클라이언트로 바뀐 앱: 런타임에서도 자동 승인하지 않고, 켜진 채 저장도 거부
+    ondol_core::sqlx::query("UPDATE api_clients SET client_type = 'public', secret_hash = '' WHERE id = $1")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res = app.cget(&staff.client, &authz_path(&cid)).await;
+    assert_eq!(res.status(), 200, "공개 앱은 동의 화면");
+    let res = app
+        .post_form(
+            &admin.client,
+            &settings,
+            &settings,
+            &[("redirect_uris", REDIRECT), ("login_groups", gid_s.as_str()), ("skip_consent", "1")],
+        )
+        .await;
+    assert_eq!(res.status(), 200, "공개 앱에는 켤 수 없다");
+}

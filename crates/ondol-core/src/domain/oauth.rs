@@ -5,6 +5,7 @@
 //! - 앱별 "로그인 허용 그룹" 판정 (D-048 그룹을 그대로 쓴다 — 새 개념이 아니다)
 //! - userinfo 에 응할 회원 상태와 스코프별 클레임 (OIDC Core 1.0 §5.3·§5.4)
 //! - 관리자가 입력한 redirect_uri 목록 검증 (RFC 6749 §3.1.2)
+//! - 동의 화면 생략 판정 (D-305)
 //!
 //! DB·HTTP 를 모른다 — 핸들러가 값을 읽어 넘기고 결과대로 응답한다.
 
@@ -47,6 +48,101 @@ pub fn delegated_scopes(requested: &str, granted: &str) -> Vec<String> {
 ///   그룹에 넣는 한 번의 동작으로 명시적으로 들어오게 한다.
 pub fn login_group_allowed(allowed_groups: &[i64], member_groups: &[i64]) -> bool {
     allowed_groups.is_empty() || allowed_groups.iter().any(|g| member_groups.contains(g))
+}
+
+/// `/oauth/authorize`(GET) 에서 할 일 — 동의 생략(D-305) 판정.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthorizeStep {
+    /// 로그인 허용 그룹 밖 — 안내 화면(403) + 앱으로 돌아가는 `error=access_denied` 링크 (D-304).
+    Deny,
+    /// 동의 화면을 보인다.
+    Consent,
+    /// 동의 화면 없이 바로 code 를 발급해 redirect_uri 로 보낸다.
+    IssueCode,
+    /// 화면 없이 redirect_uri 로 표준 오류를 보낸다 (`prompt=none`, OIDC Core 1.0 §3.1.2.6).
+    ErrorRedirect(&'static str),
+}
+
+/// 판정에 필요한 값. 클라이언트·redirect_uri 일치와 로그인 여부는 핸들러가 먼저 확인한다.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthorizeFacts<'a> {
+    /// 로그인 허용 그룹 통과 (`login_group_allowed`)
+    pub group_allowed: bool,
+    /// 회원 상태가 로그인 가능 (`userinfo_access` 가 Ok)
+    pub member_ok: bool,
+    /// 관리자가 켠 "동의 생략" (`api_clients.skip_consent`)
+    pub skip_consent: bool,
+    /// 기밀 클라이언트(시크릿 보유)
+    pub confidential: bool,
+    pub response_type: &'a str,
+    /// OIDC `prompt` (공백 구분)
+    pub prompt: &'a str,
+    /// 실제로 부여할 스코프 (`delegated_scopes` 결과)
+    pub scopes: &'a [String],
+}
+
+/// 동의 화면을 건너뛸지 판정한다 (D-305).
+///
+/// 자동 승인은 다음을 **모두** 만족할 때만이다:
+/// - 로그인 허용 그룹 안 (그룹 판정이 언제나 먼저 — 동의 생략이 그룹 제한을 우회하지 못한다)
+/// - 관리자가 "동의 생략"을 켬 = 관리자가 회원을 대신해 미리 동의 (OIDC Core 1.0 §3.1.2.4 "prior administrative consent")
+/// - **기밀 클라이언트** — RFC 9700 §4.1.1 은 공개 클라이언트의 자동 승인을 권하지 않고, RFC 6749 §10.2 는
+///   클라이언트를 인증하지 않고 반복 요청을 자동 처리하지 말라고 한다. 코드는 등록된 redirect_uri 로만 가고(정확 일치)
+///   교환에는 시크릿이 필요하므로(D-304 §6) 남이 만든 요청으로 코드를 받아도 쓰지 못한다.
+/// - `response_type=code`
+/// - 회원 상태가 로그인 가능(정지·탈퇴 유예·휴면·이메일 미인증이 아님)
+/// - 앱이 `prompt=consent` 로 동의를 요구하지 않음 (OIDC Core 1.0 §3.1.2.1)
+/// - 부여 스코프가 `openid` 를 포함한 **신원 스코프뿐** — 그 밖의 권한(쓰기·주문 등)은 본인이 직접 허락한다
+///
+/// `prompt=none` 이면 화면을 띄우지 않는다: 동의가 필요하면 `consent_required`, 그룹 밖이면 `access_denied`.
+pub fn authorize_step(f: &AuthorizeFacts<'_>) -> AuthorizeStep {
+    let prompts: Vec<&str> = f.prompt.split_whitespace().collect();
+    let no_ui = prompts.contains(&"none");
+    if !f.group_allowed {
+        return if no_ui { AuthorizeStep::ErrorRedirect("access_denied") } else { AuthorizeStep::Deny };
+    }
+    let identity_only = f.scopes.iter().any(|s| s == "openid") && f.scopes.iter().all(|s| is_identity_scope(s));
+    let silent = f.skip_consent
+        && f.confidential
+        && f.response_type == "code"
+        && f.member_ok
+        && !prompts.contains(&"consent")
+        && identity_only;
+    if silent {
+        AuthorizeStep::IssueCode
+    } else if no_ui {
+        AuthorizeStep::ErrorRedirect("consent_required")
+    } else {
+        AuthorizeStep::Consent
+    }
+}
+
+/// "동의 생략"을 켤 수 없는 이유.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipConsentRejected {
+    /// 공개 클라이언트이거나 시크릿이 없다.
+    NotConfidential,
+    /// redirect_uri 가 등록되지 않았다.
+    NoRedirect,
+}
+
+/// 관리자가 저장하려는 "동의 생략" 값 검증 (D-305). 끄는 것은 언제나 된다.
+pub fn skip_consent_setting(
+    want: bool,
+    client_type: &str,
+    has_secret: bool,
+    redirect_count: usize,
+) -> Result<(), SkipConsentRejected> {
+    if !want {
+        return Ok(());
+    }
+    if client_type != "confidential" || !has_secret {
+        return Err(SkipConsentRejected::NotConfidential);
+    }
+    if redirect_count == 0 {
+        return Err(SkipConsentRejected::NoRedirect);
+    }
+    Ok(())
 }
 
 /// userinfo 를 거부하는 회원 상태.
@@ -324,5 +420,112 @@ mod tests {
             "역슬래시로 호스트를 가리는 주소"
         );
         assert_eq!(parse_redirect_uris("https://a.example:abc/cb"), Err("https://a.example:abc/cb".to_string()), "숫자 아닌 포트");
+    }
+
+    // ── 동의 생략 (D-305) ──
+
+    fn facts() -> AuthorizeFacts<'static> {
+        AuthorizeFacts {
+            group_allowed: true,
+            member_ok: true,
+            skip_consent: true,
+            confidential: true,
+            response_type: "code",
+            prompt: "",
+            scopes: &[],
+        }
+    }
+
+    fn ids() -> Vec<String> {
+        vec!["openid".into(), "profile".into(), "email".into()]
+    }
+
+    #[test]
+    fn skip_consent_app_issues_code_for_identity_login() {
+        let s = ids();
+        assert_eq!(authorize_step(&AuthorizeFacts { scopes: &s, ..facts() }), AuthorizeStep::IssueCode);
+    }
+
+    #[test]
+    fn without_flag_consent_screen_is_shown() {
+        let s = ids();
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &s, skip_consent: false, ..facts() }),
+            AuthorizeStep::Consent
+        );
+    }
+
+    #[test]
+    fn group_check_wins_over_skip_consent() {
+        let s = ids();
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &s, group_allowed: false, ..facts() }),
+            AuthorizeStep::Deny
+        );
+        // prompt=none 은 화면을 띄울 수 없다 — 표준 오류로 돌려보낸다 (OIDC Core §3.1.2.1)
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &s, group_allowed: false, prompt: "none", ..facts() }),
+            AuthorizeStep::ErrorRedirect("access_denied")
+        );
+    }
+
+    #[test]
+    fn silent_approval_needs_every_safeguard() {
+        let s = ids();
+        let base = AuthorizeFacts { scopes: &s, ..facts() };
+        // 공개 클라이언트는 자동 승인하지 않는다 (RFC 9700 §4.1.1)
+        assert_eq!(authorize_step(&AuthorizeFacts { confidential: false, ..base }), AuthorizeStep::Consent);
+        // 회원 상태가 로그인 불가면(정지·휴면 등) 조용히 코드를 내주지 않는다
+        assert_eq!(authorize_step(&AuthorizeFacts { member_ok: false, ..base }), AuthorizeStep::Consent);
+        // response_type=code 가 아니면 자동 발급하지 않는다
+        assert_eq!(authorize_step(&AuthorizeFacts { response_type: "", ..base }), AuthorizeStep::Consent);
+        assert_eq!(authorize_step(&AuthorizeFacts { response_type: "token", ..base }), AuthorizeStep::Consent);
+        // 앱이 prompt=consent 로 동의를 요구하면 화면을 보인다
+        assert_eq!(authorize_step(&AuthorizeFacts { prompt: "consent", ..base }), AuthorizeStep::Consent);
+        assert_eq!(authorize_step(&AuthorizeFacts { prompt: "login consent", ..base }), AuthorizeStep::Consent);
+    }
+
+    #[test]
+    fn silent_approval_is_for_identity_scopes_only() {
+        let with_write: Vec<String> = vec!["openid".into(), "board:write".into()];
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &with_write, ..facts() }),
+            AuthorizeStep::Consent,
+            "신원 밖 권한은 본인이 직접 허락해야 한다"
+        );
+        let no_openid: Vec<String> = vec!["profile".into()];
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &no_openid, ..facts() }),
+            AuthorizeStep::Consent,
+            "OIDC 로그인(openid)이 아닌 요청"
+        );
+        assert_eq!(authorize_step(&facts()), AuthorizeStep::Consent, "스코프 없음");
+    }
+
+    #[test]
+    fn prompt_none_never_shows_a_screen() {
+        let s = ids();
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &s, prompt: "none", ..facts() }),
+            AuthorizeStep::IssueCode,
+            "동의가 필요 없으면 그대로 발급"
+        );
+        assert_eq!(
+            authorize_step(&AuthorizeFacts { scopes: &s, prompt: "none", skip_consent: false, ..facts() }),
+            AuthorizeStep::ErrorRedirect("consent_required")
+        );
+    }
+
+    #[test]
+    fn skip_consent_setting_requires_confidential_app_with_redirect() {
+        assert_eq!(skip_consent_setting(false, "public", false, 0), Ok(()), "끄는 것은 언제나 된다");
+        assert_eq!(skip_consent_setting(true, "confidential", true, 1), Ok(()));
+        assert_eq!(skip_consent_setting(true, "public", false, 1), Err(SkipConsentRejected::NotConfidential));
+        assert_eq!(
+            skip_consent_setting(true, "confidential", false, 1),
+            Err(SkipConsentRejected::NotConfidential),
+            "시크릿이 없는 앱은 기밀이 아니다"
+        );
+        assert_eq!(skip_consent_setting(true, "confidential", true, 0), Err(SkipConsentRejected::NoRedirect));
     }
 }

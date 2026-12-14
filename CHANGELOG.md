@@ -9,6 +9,11 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
+## 미출시 — 앱별 동의 생략 (D-305)
+
+- **Added**: 마이그레이션 `0055_api_client_skip_consent`(기동 시 자동 적용, 기본 꺼짐). `/admin/api/{id}/settings` 에 "동의 생략" 체크박스 — `admin/api_app_settings.html` 을 덮어쓴 테마는 `skip_consent` 체크박스를 넣을 것(없으면 저장할 때마다 꺼진다).
+- **동작 변경**: `GET /oauth/authorize` 가 OIDC `prompt` 를 읽는다 — `consent` 는 언제나 동의 화면, `none` 은 화면 없이 code 또는 `error=login_required|consent_required|access_denied`. 동의 생략을 켜지 않은 앱의 동작은 `prompt` 를 빼면 그대로다.
+
 ## 미출시 — Ondol 을 로그인 제공자로: OIDC userinfo · 앱별 로그인 허용 그룹 (D-304)
 
 - **Added**: `GET|POST /api/oauth/userinfo`(OIDC Core §5.3) — `require_api` 뒤. 신원 스코프 `openid profile email` 은 앱 허용 스코프에 없어도 사용자 위임에서 부여된다.

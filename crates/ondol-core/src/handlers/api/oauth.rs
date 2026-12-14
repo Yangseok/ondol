@@ -45,10 +45,14 @@ pub(super) fn pkce_s256(verifier: &str) -> String {
     b64url(&h.finalize())
 }
 
-/// redirect_uri 로 돌려보내는 표준 거부 응답 (RFC 6749 §4.1.2.1).
-fn access_denied_url(redirect_uri: &str, state: &str) -> String {
+/// redirect_uri 로 돌려보내는 표준 오류 응답 (RFC 6749 §4.1.2.1, OIDC Core 1.0 §3.1.2.6).
+fn authz_error_url(redirect_uri: &str, error: &str, state: &str) -> String {
     let sep = if redirect_uri.contains('?') { '&' } else { '?' };
-    format!("{redirect_uri}{sep}error=access_denied&state={}", urlencode(state))
+    format!("{redirect_uri}{sep}error={error}&state={}", urlencode(state))
+}
+
+fn access_denied_url(redirect_uri: &str, state: &str) -> String {
+    authz_error_url(redirect_uri, "access_denied", state)
 }
 
 /// 앱의 로그인 허용 그룹 판정 (D-304) — 값을 읽어 도메인 규칙에 넘긴다.
@@ -517,16 +521,35 @@ pub struct AuthorizeQuery {
     pub code_challenge: String,
     #[serde(default)]
     pub code_challenge_method: String,
+    /// OIDC `prompt` (Core 1.0 §3.1.2.1) — `consent` 면 동의 생략 앱이어도 화면을 보이고,
+    /// `none` 이면 화면 없이 결과(코드 또는 표준 오류)만 돌려준다 (D-305).
+    #[serde(default)]
+    pub prompt: String,
 }
 
-/// 클라이언트 + redirect_uri 검증. 통과 시 (client_db_id, name, 부여 스코프).
+/// 검증을 통과한 인가 요청의 클라이언트.
+struct AuthzClient {
+    id: i64,
+    name: String,
+    /// 앱 허용 스코프
+    scopes: String,
+    /// 관리자가 켠 "동의 생략" (D-305)
+    skip_consent: bool,
+    /// 기밀 클라이언트(시크릿 보유)
+    confidential: bool,
+}
+
+/// 클라이언트 + redirect_uri 검증.
 async fn load_authz_client(
     state: &AppState,
     client_id: &str,
     redirect_uri: &str,
-) -> std::result::Result<(i64, String, String), Response> {
-    let row: Option<(i64, String, String, String, bool)> = sqlx::query_as(
-        "SELECT id, name, scopes, redirect_uris, is_active FROM api_clients WHERE client_id = $1",
+) -> std::result::Result<AuthzClient, Response> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(i64, String, String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT id, name, scopes, redirect_uris, is_active, skip_consent,
+                client_type = 'confidential' AND secret_hash <> ''
+         FROM api_clients WHERE client_id = $1",
     )
     .bind(client_id)
     .fetch_optional(&state.pool)
@@ -536,7 +559,7 @@ async fn load_authz_client(
         tracing::error!("[oauth] DB 오류: {e}");
         (StatusCode::INTERNAL_SERVER_ERROR, "Server error.").into_response()
     })?;
-    let Some((id, name, scopes, redirects, active)) = row else {
+    let Some((id, name, scopes, redirects, active, skip_consent, confidential)) = row else {
         return Err((StatusCode::BAD_REQUEST, "Unknown client.").into_response());
     };
     if !active {
@@ -545,49 +568,120 @@ async fn load_authz_client(
     if !redirects.split_whitespace().any(|r| r == redirect_uri) {
         return Err((StatusCode::BAD_REQUEST, "redirect_uri not allowed.").into_response());
     }
-    Ok((id, name, scopes))
+    Ok(AuthzClient { id, name, scopes, skip_consent, confidential })
 }
 
-/// GET /oauth/authorize — 로그인 + 동의 화면.
+/// 인가 코드를 발급하고 redirect_uri?code=..&state=.. 로 보낸다 — 동의(POST)와 동의 생략(GET, D-305)이 같이 쓴다.
+async fn issue_code(
+    state: &AppState,
+    client_db: i64,
+    user_id: i64,
+    scopes: &[String],
+    redirect_uri: &str,
+    code_challenge: &str,
+    st: &str,
+) -> Result<Response> {
+    let code = rand_token("rbcode");
+    sqlx::query(
+        "INSERT INTO api_auth_codes(code_hash, client_id, user_id, scopes, redirect_uri, code_challenge, expires_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(sha256_hex(&code))
+    .bind(client_db)
+    .bind(user_id)
+    .bind(scopes.join(" "))
+    .bind(redirect_uri)
+    .bind(code_challenge)
+    .bind(Utc::now() + chrono::Duration::minutes(10))
+    .execute(&state.pool)
+    .await?;
+    let sep = if redirect_uri.contains('?') { '&' } else { '?' };
+    let url = format!("{redirect_uri}{sep}code={code}&state={}", urlencode(st));
+    Ok(Redirect::to(&url).into_response())
+}
+
+/// GET /oauth/authorize — 로그인 + 동의 화면. 관리자가 "동의 생략"을 켠 앱은 화면 없이 바로 code (D-305).
 pub async fn authorize_get(
     State(state): State<AppState>,
     session: Session,
     Query(q): Query<AuthorizeQuery>,
     axum::extract::RawQuery(raw): axum::extract::RawQuery,
 ) -> Result<Response> {
+    use crate::domain::oauth::{authorize_step, AuthorizeFacts, AuthorizeStep};
+
     let user = current_user(&state.db, &session).await?;
-    if user.is_none() {
+    let Some(u) = user.as_ref() else {
+        // prompt=none 은 로그인 화면도 띄우지 않는다 — 클라이언트를 확인한 뒤 login_required (OIDC Core §3.1.2.6)
+        if q.prompt.split_whitespace().any(|p| p == "none") {
+            return Ok(match load_authz_client(&state, &q.client_id, &q.redirect_uri).await {
+                Ok(_) => Redirect::to(&authz_error_url(&q.redirect_uri, "login_required", &q.state)).into_response(),
+                Err(r) => r,
+            });
+        }
         // 로그인 후 이 동의 화면으로 복귀
         let _ = session
             .insert("oauth_return", format!("/oauth/authorize?{}", raw.unwrap_or_default()))
             .await;
         return Ok(Redirect::to("/login").into_response());
-    }
-    let (cdb, name, granted) = match load_authz_client(&state, &q.client_id, &q.redirect_uri).await {
+    };
+    let client = match load_authz_client(&state, &q.client_id, &q.redirect_uri).await {
         Ok(v) => v,
         Err(r) => return Ok(r),
     };
-    let uid = user.as_ref().map(|u| u.id).unwrap_or_default();
-    if !login_allowed(&state, cdb, uid).await? {
-        // 로그인 허용 그룹 밖 (D-304) — 동의 화면 대신 안내를 보이고, 앱으로 돌아가는 길은
-        // 표준 거부 응답(error=access_denied, RFC 6749 §4.1.2.1)으로 연다.
-        let mut ctx = page_context(&state, &session, &user).await?;
-        ctx.insert("app_name", &name);
-        ctx.insert("back_url", &access_denied_url(&q.redirect_uri, &q.state));
-        let mut res = render(&state, "oauth/denied.html", &ctx)?.into_response();
-        *res.status_mut() = StatusCode::FORBIDDEN;
-        return Ok(res);
+    let uid = u.id;
+    let group_allowed = login_allowed(&state, client.id, uid).await?;
+    // 회원 상태는 동의 생략 판정에만 쓴다 — 기존 동의 화면 동작은 바꾸지 않는다(userinfo 가 다시 거른다).
+    let member_ok = if client.skip_consent {
+        let row: Option<(bool, bool, bool, bool)> = sqlx::query_as(
+            "SELECT is_blocked, email_verified, is_dormant, deleted_at IS NOT NULL FROM users WHERE id = $1",
+        )
+        .bind(uid)
+        .fetch_optional(&state.pool)
+        .await?;
+        row.is_some_and(|(is_blocked, email_verified, is_dormant, is_withdrawing)| {
+            let st = crate::domain::member::MemberAuthState { is_blocked, email_verified, is_dormant, is_withdrawing };
+            crate::domain::oauth::userinfo_access(&st).is_ok()
+        })
+    } else {
+        false
+    };
+    let scopes = crate::domain::oauth::delegated_scopes(&q.scope, &client.scopes);
+    let step = authorize_step(&AuthorizeFacts {
+        group_allowed,
+        member_ok,
+        skip_consent: client.skip_consent,
+        confidential: client.confidential,
+        response_type: &q.response_type,
+        prompt: &q.prompt,
+        scopes: &scopes,
+    });
+    match step {
+        AuthorizeStep::Deny => {
+            // 로그인 허용 그룹 밖 (D-304) — 동의 화면 대신 안내를 보이고, 앱으로 돌아가는 길은
+            // 표준 거부 응답(error=access_denied, RFC 6749 §4.1.2.1)으로 연다.
+            let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert("app_name", &client.name);
+            ctx.insert("back_url", &access_denied_url(&q.redirect_uri, &q.state));
+            let mut res = render(&state, "oauth/denied.html", &ctx)?.into_response();
+            *res.status_mut() = StatusCode::FORBIDDEN;
+            Ok(res)
+        }
+        AuthorizeStep::ErrorRedirect(err) => Ok(Redirect::to(&authz_error_url(&q.redirect_uri, err, &q.state)).into_response()),
+        AuthorizeStep::IssueCode => {
+            issue_code(&state, client.id, uid, &scopes, &q.redirect_uri, &q.code_challenge, &q.state).await
+        }
+        AuthorizeStep::Consent => {
+            let mut ctx = page_context(&state, &session, &user).await?;
+            ctx.insert("app_name", &client.name);
+            ctx.insert("scopes", &scopes);
+            ctx.insert("client_id", &q.client_id);
+            ctx.insert("redirect_uri", &q.redirect_uri);
+            ctx.insert("scope", &scopes.join(" "));
+            ctx.insert("state", &q.state);
+            ctx.insert("code_challenge", &q.code_challenge);
+            Ok(render(&state, "oauth/consent.html", &ctx)?.into_response())
+        }
     }
-    let scopes = crate::domain::oauth::delegated_scopes(&q.scope, &granted);
-    let mut ctx = page_context(&state, &session, &user).await?;
-    ctx.insert("app_name", &name);
-    ctx.insert("scopes", &scopes);
-    ctx.insert("client_id", &q.client_id);
-    ctx.insert("redirect_uri", &q.redirect_uri);
-    ctx.insert("scope", &scopes.join(" "));
-    ctx.insert("state", &q.state);
-    ctx.insert("code_challenge", &q.code_challenge);
-    Ok(render(&state, "oauth/consent.html", &ctx)?.into_response())
 }
 
 #[derive(Deserialize)]
@@ -613,32 +707,16 @@ pub async fn authorize_post(
     let Some(u) = user else {
         return Ok(Redirect::to("/login").into_response());
     };
-    let (cdb, _name, granted) = match load_authz_client(&state, &form.client_id, &form.redirect_uri).await {
+    let client = match load_authz_client(&state, &form.client_id, &form.redirect_uri).await {
         Ok(v) => v,
         Err(r) => return Ok(r),
     };
-    let sep = if form.redirect_uri.contains('?') { '&' } else { '?' };
     // 거부했거나 로그인 허용 그룹 밖이면(D-304 — 화면을 건너뛴 직접 POST 도 여기서 막힌다) 코드 없이 돌려보낸다.
-    if form.decision != "approve" || !login_allowed(&state, cdb, u.id).await? {
+    if form.decision != "approve" || !login_allowed(&state, client.id, u.id).await? {
         return Ok(Redirect::to(&access_denied_url(&form.redirect_uri, &form.state)).into_response());
     }
-    let scopes = crate::domain::oauth::delegated_scopes(&form.scope, &granted);
-    let code = rand_token("rbcode");
-    sqlx::query(
-        "INSERT INTO api_auth_codes(code_hash, client_id, user_id, scopes, redirect_uri, code_challenge, expires_at)
-         VALUES($1,$2,$3,$4,$5,$6,$7)",
-    )
-    .bind(sha256_hex(&code))
-    .bind(cdb)
-    .bind(u.id)
-    .bind(scopes.join(" "))
-    .bind(&form.redirect_uri)
-    .bind(&form.code_challenge)
-    .bind(Utc::now() + chrono::Duration::minutes(10))
-    .execute(&state.pool)
-    .await?;
-    let url = format!("{}{}code={}&state={}", form.redirect_uri, sep, code, urlencode(&form.state));
-    Ok(Redirect::to(&url).into_response())
+    let scopes = crate::domain::oauth::delegated_scopes(&form.scope, &client.scopes);
+    issue_code(&state, client.id, u.id, &scopes, &form.redirect_uri, &form.code_challenge, &form.state).await
 }
 
 // ───────────────────── 읽기 엔드포인트 (Phase 1) ─────────────────────

@@ -43,6 +43,8 @@ D-112 에서 reserve·books 읽기가, D-126 에서 통합검색이 추가됐다
 - 특정 앱 **`app` 모드 승격** + 서비스 회원 바인딩, 레이트리밋 상향, **앱 검증(verified) 배지**.
 - **앱 로그인 설정 — `/admin/api/{id}/settings` (D-304)**: redirect_uri(한 줄에 하나, `https://` 절대 주소 — `http` 는 루프백만, `#` 금지)와
   **로그인 허용 그룹**(D-048 그룹, 비우면 제한 없음)을 지정한다. 직원 전용 외부 앱(예: 사내 위키)은 여기서 그룹을 고른다.
+  **동의 생략**(D-305)을 켜면 그 앱은 동의 화면 없이 바로 code 를 받는다 — 기밀 앱(시크릿 보유) + redirect_uri 등록 앱만,
+  신원 스코프(`openid profile email`)만 요청할 때만, 그룹 검사는 그대로. 회원 콘솔(`/developer/apps`)에는 없는 설정이다.
 - **앱 생성 — `/admin/api/apps` (D-207)**: 채팅 스코프를 포함한 **전 스코프**로 앱을
   만들 수 있는 유일한 화면. 회원 콘솔(2.1)에는 `message:*` 선택지가 없으므로, 채팅에 닿는
   서드파티 앱은 반드시 이 경로를 지난다.
@@ -95,6 +97,8 @@ POST /api/oauth/token
 1) GET /oauth/authorize?response_type=code&client_id=..&redirect_uri=..   # 웹 로그인·동의 화면(브라우저) — /api 접두사 없음
         &scope=shop:order&state=..&code_challenge=..&code_challenge_method=S256
    → (미로그인 시 로그인) → 동의 화면 → redirect_uri?code=..&state=..
+   # 동의 생략 앱(D-305)은 동의 화면 없이 바로 redirect_uri?code=..&state=..
+   # prompt=consent → 언제나 동의 화면 · prompt=none → 화면 없이 code 또는 error=login_required|consent_required|access_denied
 2) POST /api/oauth/token
    grant_type=authorization_code&code=..&client_id=..[&client_secret=..]
         &redirect_uri=..&code_verifier=..
@@ -218,7 +222,8 @@ api_clients(
   write_mode TEXT,                      -- 'user'(기본) | 'app'
   service_user_id BIGINT NULL,
   is_test BOOL, verified BOOL,
-  rate_limit_per_min INT, is_active BOOL, created_at, last_used_at
+  rate_limit_per_min INT, is_active BOOL, created_at, last_used_at,
+  skip_consent BOOL                     -- D-305 동의 생략(관리자만, 기밀+redirect 등록 앱만)
 )
 api_tokens(id, token_hash UNIQUE, refresh_hash NULL, client_id, user_id NULL,
            scopes, is_test BOOL, expires_at, refresh_expires_at, created_at, revoked BOOL)

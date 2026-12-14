@@ -267,7 +267,7 @@ pub async fn admin_api_toggle(
     Ok(Redirect::to("/admin/api"))
 }
 
-// ───────────────────── 앱 설정: redirect_uri · 로그인 허용 그룹 (관리자, D-304) ─────────────────────
+// ───────────────────── 앱 설정: redirect_uri · 로그인 허용 그룹 · 동의 생략 (관리자, D-304·D-305) ─────────────────────
 //
 // 외부 앱이 Ondol 계정으로 로그인하려면(authorization code) redirect_uri 가 등록돼 있어야 하고,
 // 직원 전용 앱이면 로그인 허용 그룹을 지정한다. 둘 다 관리자가 앱마다 정한다.
@@ -286,15 +286,16 @@ async fn render_app_settings(
     user: CurrentUser,
     id: i64,
     error: Option<String>,
-    redirect_text: Option<&str>,
+    // 저장 실패로 다시 그릴 때 관리자가 보낸 값 (redirect_uri 원문, 동의 생략)
+    echo: Option<(&str, bool)>,
     saved: bool,
 ) -> Result<Response> {
-    let app: Option<(i64, String, String, String)> =
-        sqlx::query_as("SELECT id, client_id, name, redirect_uris FROM api_clients WHERE id = $1")
+    let app: Option<(i64, String, String, String, bool)> =
+        sqlx::query_as("SELECT id, client_id, name, redirect_uris, skip_consent FROM api_clients WHERE id = $1")
             .bind(id)
             .fetch_optional(&state.pool)
             .await?;
-    let Some((app_id, client_id, name, redirects)) = app else {
+    let Some((app_id, client_id, name, redirects, saved_skip)) = app else {
         return Ok(Redirect::to("/admin/api").into_response());
     };
     let groups = sqlx::query_as::<_, LoginGroupOpt>(
@@ -306,8 +307,8 @@ async fn render_app_settings(
     .fetch_all(&state.pool)
     .await?;
     // 저장 실패로 다시 그릴 때는 관리자가 친 값을 그대로 돌려준다(고쳐서 다시 보내게).
-    let redirect_text = redirect_text
-        .map(str::to_string)
+    let redirect_text = echo
+        .map(|(t, _)| t.to_string())
         .unwrap_or_else(|| redirects.split_whitespace().collect::<Vec<_>>().join("\n"));
     let mut ctx = page_context(state, session, &Some(user)).await?;
     ctx.insert("app_id", &app_id);
@@ -315,6 +316,7 @@ async fn render_app_settings(
     ctx.insert("app_name", &name);
     ctx.insert("redirect_text", &redirect_text);
     ctx.insert("groups", &groups);
+    ctx.insert("skip_consent", &echo.map_or(saved_skip, |(_, k)| k));
     if let Some(e) = error {
         ctx.insert("error", &e);
     }
@@ -344,6 +346,9 @@ pub struct AppSettingsForm {
     pub redirect_uris: String,
     #[serde(default)]
     pub login_groups: Vec<i64>,
+    /// 동의 생략 (D-305) — 체크박스라 꺼지면 칸 자체가 오지 않는다.
+    #[serde(default)]
+    pub skip_consent: Option<String>,
 }
 
 /// POST /admin/api/{id}/settings — 저장. redirect_uri 하나라도 틀리면 아무것도 바꾸지 않는다.
@@ -354,18 +359,40 @@ pub async fn admin_api_settings_save(
     Path(id): Path<i64>,
     axum_extra::extract::Form(form): axum_extra::extract::Form<AppSettingsForm>,
 ) -> Result<Response> {
+    let skip = form.skip_consent.is_some();
     let redirects = match crate::domain::oauth::parse_redirect_uris(&form.redirect_uris) {
         Ok(v) => v,
         Err(bad) => {
             let lang = crate::handlers::ui_lang(&state, &session).await;
             let msg = crate::i18n::translate(&lang, "adm.api_redirect_invalid").replace("{uri}", &bad);
-            return render_app_settings(&state, &session, user, id, Some(msg), Some(&form.redirect_uris), false).await;
+            return render_app_settings(&state, &session, user, id, Some(msg), Some((&form.redirect_uris, skip)), false).await;
         }
     };
+    // 동의 생략은 기밀 클라이언트 + redirect_uri 등록 앱만 (D-305) — 공개 앱은 시크릿이 없어 남이 만든
+    // 요청과 구별할 수 없다(RFC 6749 §10.2, RFC 9700 §4.1.1).
+    let app: Option<(String, bool)> =
+        sqlx::query_as("SELECT client_type, secret_hash <> '' FROM api_clients WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((client_type, has_secret)) = app else {
+        return Ok(Redirect::to("/admin/api").into_response());
+    };
+    if let Err(why) = crate::domain::oauth::skip_consent_setting(skip, &client_type, has_secret, redirects.len()) {
+        use crate::domain::oauth::SkipConsentRejected;
+        let key = match why {
+            SkipConsentRejected::NotConfidential => "adm.api_skip_consent_not_confidential",
+            SkipConsentRejected::NoRedirect => "adm.api_skip_consent_no_redirect",
+        };
+        let lang = crate::handlers::ui_lang(&state, &session).await;
+        let msg = crate::i18n::translate(&lang, key);
+        return render_app_settings(&state, &session, user, id, Some(msg), Some((&form.redirect_uris, skip)), false).await;
+    }
     // redirect_uri 와 허용 그룹은 한 번에 바뀐다 — 반만 저장된 상태로 직원 전용 앱이 열리지 않게.
     let mut tx = state.pool.begin().await?;
-    let updated = sqlx::query("UPDATE api_clients SET redirect_uris = $1 WHERE id = $2")
+    let updated = sqlx::query("UPDATE api_clients SET redirect_uris = $1, skip_consent = $2 WHERE id = $3")
         .bind(redirects.join(" "))
+        .bind(skip)
         .bind(id)
         .execute(&mut *tx)
         .await?
@@ -395,7 +422,7 @@ pub async fn admin_api_settings_save(
         tx.rollback().await?;
         let lang = crate::handlers::ui_lang(&state, &session).await;
         let msg = crate::i18n::translate(&lang, "adm.api_login_groups_stale");
-        return render_app_settings(&state, &session, user, id, Some(msg), Some(&form.redirect_uris), false).await;
+        return render_app_settings(&state, &session, user, id, Some(msg), Some((&form.redirect_uris, skip)), false).await;
     }
     tx.commit().await?;
     Ok(Redirect::to(&format!("/admin/api/{id}/settings?saved=1")).into_response())

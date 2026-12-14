@@ -23,6 +23,11 @@
       {% endfor %}
     </div>
   </div>
+
+  <div class="form-checks">
+    <label class="checkbox"><input type="checkbox" name="skip_consent" value="1"{% if skip_consent %} checked{% endif %}> <span class="strong">{{ t(key="adm.api_skip_consent", lang=lang) }}</span></label>
+    <p class="desc">{{ t(key="adm.api_skip_consent_help", lang=lang) }}</p>
+  </div>
   <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
 </form>
 {% endblock content %}
