@@ -41,6 +41,8 @@ D-112 에서 reserve·books 읽기가, D-126 에서 통합검색이 추가됐다
 - 전체 앱·소유자·사용량·정지/삭제.
 - **스코프 승인 큐**: `board:write`/`shop:order` 요청 승인/거부(위키 승인 D-047 패턴). 심사 시 개인정보처리방침·약관 URL 참고.
 - 특정 앱 **`app` 모드 승격** + 서비스 회원 바인딩, 레이트리밋 상향, **앱 검증(verified) 배지**.
+- **앱 로그인 설정 — `/admin/api/{id}/settings` (D-304)**: redirect_uri(한 줄에 하나, `http(s)://` 절대 주소·`#` 금지)와
+  **로그인 허용 그룹**(D-048 그룹, 비우면 제한 없음)을 지정한다. 직원 전용 외부 앱(예: 사내 위키)은 여기서 그룹을 고른다.
 - **앱 생성 — `/admin/api/apps` (D-207)**: 채팅 스코프를 포함한 **전 스코프**로 앱을
   만들 수 있는 유일한 화면. 회원 콘솔(2.1)에는 `message:*` 선택지가 없으므로, 채팅에 닿는
   서드파티 앱은 반드시 이 경로를 지난다.
@@ -59,6 +61,15 @@ D-112 에서 reserve·books 읽기가, D-126 에서 통합검색이 추가됐다
 | `shop:order` | 주문 생성/조회 | 클라이언트 정책(app/user) · **관리자 승인** |
 | `message:read` | 채팅 대화·메시지·안읽음 조회 (D-169) | **사용자 토큰 전용** · **관리자만 앱 생성**(D-207) |
 | `message:write` | 메시지 전송·읽음 처리·대화 관리·친구·신고/차단 (D-169) | **사용자 토큰 전용** · **관리자만 앱 생성**(D-207) |
+
+**OIDC 신원 스코프 (D-304)** — 앱 허용 스코프에 적지 않아도 사용자 위임(authorize)에서 항상 부여된다.
+앱 토큰(client_credentials)에는 부여되지 않는다.
+
+| 스코프 | 동작 | 인증 |
+|---|---|---|
+| `openid` | `/api/oauth/userinfo` 호출 허용 + `sub`(회원 id) | 사용자 토큰 전용 |
+| `profile` | userinfo 에 `name`(닉네임)·`preferred_username`(아이디) | 사용자 토큰 전용 |
+| `email` | userinfo 에 `email`·`email_verified` | 사용자 토큰 전용 |
 
 > 위키 쓰기는 협업 특성상 외부 자동작성 위험이 커 **v1 범위 제외**(읽기만).
 
@@ -90,6 +101,8 @@ POST /api/oauth/token
    → { access_token, refresh_token, expires_in, scope }
 ```
 - **public 클라이언트**는 `client_secret` 없이 PKCE(`code_verifier`)로 증명.
+- 기밀 클라이언트 자격은 본문(`client_id`·`client_secret`, client_secret_post) 또는
+  `Authorization: Basic`(client_secret_basic, RFC 6749 §2.3.1) 어느 쪽으로 보내도 된다 (D-304).
 
 ### 4.3 Refresh / Revoke / Introspect — Phase 2
 ```
@@ -97,6 +110,20 @@ POST /api/oauth/token   grant_type=refresh_token&refresh_token=..&client_id=..
 POST /api/oauth/revoke  token=..            (RFC 7009)
 POST /api/oauth/introspect token=..         (RFC 7662 → active/scope/exp)
 ```
+
+### 4.4 UserInfo (OIDC Core 1.0 §5.3) — D-304
+```
+GET|POST /api/oauth/userinfo
+  Authorization: Bearer <사용자 access_token (scope 에 openid)>
+→ { "sub":"42", "name":"닉네임", "preferred_username":"아이디", "email":"a@b.c", "email_verified":true }
+```
+- 토큰 검증은 `/api/v1` 과 같은 미들웨어(만료·철회·레이트리밋·감사로그). 스코프에 없는 클레임·빈 이메일은 키째 빠진다.
+- `403 user_token_required`(앱 토큰) · `403 insufficient_scope`(openid 없음) ·
+  `401 invalid_token`(정지·탈퇴 유예·휴면·이메일 미인증 회원, 또는 앱의 **로그인 허용 그룹** 밖).
+- id_token·discovery(`/.well-known/openid-configuration`)는 **미구현** — 클라이언트에 세 주소를 직접 적는다:
+  `{site}/oauth/authorize` · `{site}/api/oauth/token` · `{site}/api/oauth/userinfo`.
+- **로그인 허용 그룹**이 지정된 앱: 그룹 밖 회원은 동의 화면 대신 안내를 보고 `redirect_uri?error=access_denied` 로 돌아간다.
+  코드 교환·refresh 도 `invalid_grant` 로 거부된다(그룹에서 빠진 뒤의 세션 연장 차단).
 
 ## 5. 엔드포인트 (v1)
 
@@ -194,6 +221,7 @@ api_clients(
 )
 api_tokens(id, token_hash UNIQUE, refresh_hash NULL, client_id, user_id NULL,
            scopes, is_test BOOL, expires_at, refresh_expires_at, created_at, revoked BOOL)
+api_client_login_groups(client_id → api_clients CASCADE, group_id → member_groups RESTRICT) -- D-304 로그인 허용 그룹(없으면 제한 없음)
 api_auth_codes(code_hash UNIQUE, client_id, user_id, scopes, redirect_uri,
                code_challenge, expires_at, used BOOL)               -- Phase 2
 api_idempotency_keys(idem_key, client_id, endpoint, response_json, status, state, created_at) -- Phase 2 (state: in_flight|done, D-148)

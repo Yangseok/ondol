@@ -22,6 +22,8 @@ pub mod comment;
 pub mod device;
 pub mod geo;
 pub mod member;
+/// OAuth2 사용자 위임·OIDC 로그인 (D-304) — 신원 스코프·앱별 로그인 허용 그룹·userinfo 클레임
+pub mod oauth;
 #[cfg(feature = "shop")]
 pub mod order;
 #[cfg(feature = "shop")]

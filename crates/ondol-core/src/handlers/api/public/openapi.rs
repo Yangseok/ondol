@@ -107,6 +107,9 @@ pub async fn openapi(State(state): State<AppState>) -> Response {
 -d client_id=발급ID -d client_secret=발급SECRET \\\n  -d \"scope=board:read shop:read\"\n```\n\n\
 응답의 `access_token`을 Bearer 헤더로 보냅니다. 쓰기·주문(사용자 명의)은 `{site}/oauth/authorize`로 \
 로그인·동의(authorization code + PKCE) 후 코드를 토큰으로 교환합니다.\n\n\
+**외부 앱 로그인(OIDC, D-304)**: scope 에 `openid profile email` 을 넣어 사용자 토큰을 받고 \
+`GET {site}/api/oauth/userinfo` 를 부르면 `sub`·`name`·`preferred_username`·`email`·`email_verified` 를 받습니다. \
+앱에 로그인 허용 그룹이 지정돼 있으면 그 그룹 회원만 통과합니다.\n\n\
 ## 오류 / 레이트리밋\n\n\
 에러는 `{{ \"error\": {{ \"code\", \"message\" }} }}` 형식이며 모든 응답에 `X-Request-Id`가 붙습니다. \
 키별 분당 한도가 있고 초과 시 `429`와 `X-RateLimit-*`·`Retry-After`를 반환합니다."

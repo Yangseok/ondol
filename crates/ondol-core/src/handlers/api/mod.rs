@@ -456,6 +456,8 @@ pub fn web_routes() -> axum::Router<AppState> {
         .route("/admin/api", get(admin_api))
         .route("/admin/api/{id}/approve", post(admin_api_approve))
         .route("/admin/api/{id}/toggle", post(admin_api_toggle))
+        // 앱별 redirect_uri · 로그인 허용 그룹 (D-304)
+        .route("/admin/api/{id}/settings", get(admin_api_settings).post(admin_api_settings_save))
         // 채팅(message:*) 스코프 앱은 관리자만 만든다 (D-207) — 관리 대상 목록·정지는
         // 위 /admin/api(오버사이트)가 이미 다루고, 삭제·시크릿 회전·웹훅은 소유자 기준이라
         // 관리자가 만든 앱도 /developer/apps/{id}/* 를 그대로 쓴다(owner_user_id 가 그 관리자다).
@@ -551,6 +553,11 @@ pub fn v1_routes(state: AppState) -> axum::Router<AppState> {
         // #[cfg] 밖에 둔다(D-163과 같은 이유).
         .route("/api/v1/auth/devices", get(list_devices))
         .route("/api/v1/auth/devices/{device_id}", axum::routing::patch(rename_device).delete(revoke_device));
+
+    // OIDC userinfo (D-304) — 경로는 /api/oauth 지만 Bearer 사용자 토큰으로 부르므로 토큰 검증·
+    // 레이트리밋·감사로그를 /api/v1 과 같은 미들웨어에 맡긴다(검증 경로를 둘로 만들지 않는다).
+    // OIDC Core §5.3.1: GET·POST 둘 다 받아야 한다.
+    let r = r.route("/api/oauth/userinfo", get(oauth_userinfo).post(oauth_userinfo));
 
     r.route_layer(axum::middleware::from_fn_with_state(state, require_api))
         // 추출기 거부까지 JSON 봉투로 (D-165) — route_layer 바깥이라 인증 실패도 포함된다.

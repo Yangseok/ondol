@@ -9,6 +9,12 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
+## 미출시 — Ondol 을 로그인 제공자로: OIDC userinfo · 앱별 로그인 허용 그룹 (D-304)
+
+- **Added**: `GET|POST /api/oauth/userinfo`(OIDC Core §5.3) — `require_api` 뒤. 신원 스코프 `openid profile email` 은 앱 허용 스코프에 없어도 사용자 위임에서 부여된다.
+- **Added**: 마이그레이션 `0054_api_client_login_groups`(기동 시 자동 적용) + 관리 화면 `/admin/api/{id}/settings`(redirect_uri · 로그인 허용 그룹). 새 템플릿 `admin/api_app_settings.html`, `oauth/denied.html`.
+- **동작 변경**: `/api/oauth/token` 이 `Authorization: Basic`(client_secret_basic)도 받는다. 외부 앱의 로그인 허용 그룹으로 쓰이는 그룹은 `/admin/roles` 에서 삭제되지 않는다(FK RESTRICT). `admin/api.html` 을 덮어쓴 테마는 행마다 "설정" 링크(`/admin/api/{id}/settings`)를 넣을 것.
+
 ## 미출시 — 관리자 로그인 유도 · 게시글 다국어 (D-289, D-290)
 
 - **동작 변경**: 비로그인 `GET /admin*` 이 홈(`/`) 대신 `/login?next=<경로>` 로 간다. 로그인 뒤 원래 경로로 돌아간다(탭마다 따로, D-295). 로그인한 비권한자는 그대로 홈. 이미 로그인한 채 `/login` 을 열면 `next`(또는 `/`)로 넘어간다. `login.html` 을 덮어쓴 테마는 숨은 칸 `next` 를 넣을 것.

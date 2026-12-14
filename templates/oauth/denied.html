@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ t(key="oc.denied_title", lang=lang) }}{% endblock title %}
+{% block robots %}noindex,nofollow{% endblock robots %}
+{% block content %}
+<div class="auth-box">
+  <h1>{{ t(key="oc.denied_title", lang=lang) }}</h1>
+  {# 앱 이름은 사용자 입력이다 — escape 뒤 강조 태그만 붙인다 (consent.html 과 같은 이유, D-147). #}
+  {% set app_esc = app_name | escape %}
+  <p class="desc">{{ t(key="oc.denied_body", lang=lang) | replace(from="{app}", to="<strong>" ~ app_esc ~ "</strong>") | safe }}</p>
+  <p class="desc">{{ t(key="oc.denied_hint", lang=lang) }}</p>
+  <div class="form-actions">
+    <a href="{{ back_url }}" class="btn">{{ t(key="oc.denied_back", lang=lang) }}</a>
+  </div>
+</div>
+{% endblock content %}

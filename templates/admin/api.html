@@ -37,6 +37,7 @@
           <button type="submit" class="btn btn-primary btn-sm">{{ t(key="adm.approve_scopes", lang=lang) }}</button>
         </form>
         {% endif %}
+        <a href="/admin/api/{{ a.id }}/settings" class="btn btn-sm">{{ t(key="adm.api_settings_btn", lang=lang) }}</a>
         <form method="post" action="/admin/api/{{ a.id }}/toggle" class="inline">
           {% include "partials/csrf.html" %}
           <button type="submit" class="btn btn-sm">{% if a.is_active %}{{ t(key="adm.suspended", lang=lang) }}{% else %}{{ t(key="adm.activate", lang=lang) }}{% endif %}</button>

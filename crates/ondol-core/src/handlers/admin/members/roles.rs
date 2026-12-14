@@ -224,7 +224,12 @@ pub async fn role_delete(
     _: RequireCap<caps::Roles>,
     Path(id): Path<i64>,
 ) -> Result<Redirect> {
-    sqlx::query("DELETE FROM member_groups WHERE id = $1 AND NOT is_system")
+    // 외부 앱의 로그인 허용 그룹으로 쓰이는 그룹은 지우지 않는다 (D-304) — 지우면 그 앱의
+    // 허용 목록이 비어 "제한 없음"이 된다(직원 전용 앱이 모두에게 열림). FK 도 RESTRICT 로 막는다.
+    sqlx::query(
+        "DELETE FROM member_groups WHERE id = $1 AND NOT is_system
+           AND NOT EXISTS (SELECT 1 FROM api_client_login_groups WHERE group_id = $1)",
+    )
         .bind(id)
         .execute(&state.pool)
         .await?;

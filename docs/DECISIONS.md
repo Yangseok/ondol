@@ -9205,3 +9205,51 @@ Codex 세션이 같은 안전장치를 잃는다. 도구별 설정 형식은 남
 
 **대안**: 세션에 탭별 키를 두는 안 — 탭을 식별할 값이 없다. 주소가 곧 탭의 상태다. 기각.
 
+
+## D-296 ~ D-303: (파생 사이트 결정 — 해당 사이트 저장소에 기록) (2026-12-14)
+
+번호만 예약한다. 공개 화면 개편·국기 언어 전환·디자인 정리 등 한 파생 사이트의 결정이라 그 저장소의 `docs/DECISIONS.md` 에 있다.
+
+## D-304: Ondol 을 로그인 제공자로 — OIDC userinfo · 신원 스코프 · 앱별 로그인 허용 그룹 (2026-12-14)
+
+**배경**: 사내 위키(Outline) 같은 외부 앱이 Ondol 계정으로 로그인하게 하려 한다. Outline 은 OIDC 클라이언트로
+`/oauth/authorize`(authorization code) → `/api/oauth/token`(client_secret) → **userinfo**(Bearer GET, `email` 필수,
+`sub`·`name`·`preferred_username`)를 쓰고 scope 로 `openid profile email` 을 요청한다. id_token·discovery 문서는 쓰지 않는다
+(주소를 직접 설정). 그리고 위키 앱으로는 **지정한 회원(직원)만** 통과해야 한다 — 사용자 결정(2026-12-14): "www 쪽에서 막는다".
+
+**결정**
+1. **`GET|POST /api/oauth/userinfo`** (OIDC Core 1.0 §5.3). 토큰 검증은 `/api/v1` 과 **같은 `require_api` 미들웨어**에 맡긴다
+   (만료·철회·앱 정지·기기 폐기·레이트리밋·감사로그) — 검증 경로를 둘로 만들지 않는다. 그 뒤:
+   - 앱 토큰(client_credentials, `user_id` 없음) → `403 user_token_required`. `openid` 없이 발급된 토큰 → `403 insufficient_scope`.
+   - 응답 `{sub, name, preferred_username, email, email_verified}`. `sub` = 회원 id 문자열(아이디·이메일은 바뀔 수 있다).
+     `profile` → `name`(닉네임)·`preferred_username`(아이디), `email` → `email`·`email_verified`. 스코프에 없는 클레임과 빈 이메일은 **키째 뺀다**.
+   - **회원 상태는 기존 로그인 규칙(`evaluate_login`) 순서로 본다**: 정지 → 탈퇴 유예(D-175) → 휴면 → 이메일 미인증이면 `401 invalid_token`.
+     휴면은 사이트에 직접 로그인해야 풀린다(userinfo 가 휴면을 풀면 안 된다). 이메일 미인증을 막는 이유: 비밀번호 로그인이 이미 막는
+     상태이고, 외부 앱은 이메일로 계정을 잇는 경우가 많아(Outline) 확인 안 된 이메일을 신원으로 내주면 남의 계정에 이어질 수 있다.
+   - 판정은 `domain/oauth.rs`(`userinfo_access`·`userinfo_claims`, 단위 테스트).
+2. **신원 스코프 `openid profile email`** 은 앱별 허용 스코프(`api_clients.scopes`)에 적지 않아도 **사용자 위임(authorize)에서 항상 부여**한다
+   (`delegated_scopes`). 내주는 것은 동의하는 **그 회원 자신의** 식별자·이름·이메일뿐이고 본인이 동의 화면에서 허락한다 —
+   남의 대화가 섞이는 채팅(D-207)과 달리 관리자 승인이 지킬 것이 없다. 앱 토큰(client_credentials)에는 "나"가 없으므로
+   종전 필터(`:read` 만)대로 부여되지 않는다. 그 밖의 모르는 스코프는 종전처럼 조용히 뺀다(RFC 6749 §3.3).
+3. **앱별 로그인 허용 그룹** — 새 표 `api_client_login_groups(client_id, group_id)`(마이그레이션 0054). 그룹은 **D-048 의 `member_groups` 그대로**.
+   - 행이 없으면 제한 없음(기존 동작). 있으면 회원이 그 중 **하나 이상**에 속해야 한다(`login_group_allowed`, 순수 함수).
+   - **슈퍼관리자도 예외 없음** — 요구가 "지정한 회원만"이다. 관리자도 그룹에 넣어야 들어온다(D-048 의 `is_admin` 단축은 관리 권한 판정용).
+   - 거는 자리: `GET /oauth/authorize`(동의 화면 대신 i18n 안내 403 + 앱으로 돌아가는 `error=access_denied` 링크),
+     `POST /oauth/authorize`(화면을 건너뛴 직접 POST 도 코드 없이 `error=access_denied`), 코드 교환(그 사이 빠졌으면 `invalid_grant`),
+     **refresh**(`invalid_grant`), userinfo(`401`). refresh 를 막는 이유: 안 막으면 그룹에서 뺀 직원의 외부 앱 세션이
+     refresh 토큰 만료(30일)까지 이어진다. 옛 refresh 토큰은 철회하지 않는다 — 어차피 못 쓰고, 그룹에 다시 넣으면 이어 쓴다.
+   - **그룹 FK 는 RESTRICT, 그룹 삭제 화면도 쓰이는 그룹은 지우지 않는다.** CASCADE 면 허용 그룹이 지워질 때 행이 사라져
+     "행 없음 = 제한 없음"이 되어 직원 전용 앱이 모든 회원에게 열린다(fail-open). 앱 쪽 FK 는 CASCADE(D-005).
+   - 조회 실패는 500 으로 전파한다 — 빈 목록으로 뭉개면 DB 장애가 "제한 없음"이 된다(D-101).
+4. **관리 화면 `/admin/api/{id}/settings`**(`Capability::Api`, 목록의 "설정" 버튼): redirect_uri(한 줄에 하나)와 로그인 허용 그룹을
+   **한 트랜잭션으로** 저장한다. redirect_uri 는 `parse_redirect_uris` 로 검증 — `http(s)://` 절대 주소, 호스트 필수, `#`·사용자정보(`user@`) 금지
+   (RFC 6749 §3.1.2). 하나라도 틀리면 아무것도 저장하지 않고 틀린 값을 짚어 다시 그린다. 지금까지 redirect_uri 를 넣는 화면이 없어
+   사용자 위임 앱은 DB 를 직접 고쳐야 했다.
+5. **토큰 엔드포인트가 `client_secret_basic` 도 받는다** (RFC 6749 §2.3.1 — 인가 서버는 MUST). 본문에 client_id/secret 이 없으면
+   `Authorization: Basic base64(urlencode(id):urlencode(secret))` 에서 채우고(`parse_basic_client_auth`), 그 뒤는 본문 방식과 **같은 검증**을 지난다.
+   본문과 헤더의 client_id 가 다르면 `invalid_request`. 많은 OAuth 라이브러리(passport 계열 등)가 설정에 따라 이 방식으로 보낸다.
+
+**대안**: ① 외부 앱(Outline) 쪽에서 이메일 도메인으로 거르기 — 사내 메일 도메인이 없고, 직원 판정의 원본은 Ondol 회원 그룹이다. 기각.
+② 앱별 새 "허용 회원 목록" — D-048 그룹과 겹치는 개념이 하나 더 생긴다. 기각. ③ 신원 스코프를 앱 생성 때 고르는 일반 스코프로 —
+본인 정보에 관리자 승인 단계를 두는 셈이라 얻는 것이 없고, 기존 앱마다 다시 등록해야 한다. 기각. ④ id_token(JWT) 발급 —
+서명 키 관리·JWKS 가 따라오는데 지금 쓰는 클라이언트(Outline)는 userinfo 로 충분하다. 필요해지면 그때(미정).

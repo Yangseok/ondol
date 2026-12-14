@@ -1,0 +1,28 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ t(key="adm.api_settings_title", lang=lang) }}{% endblock title %}
+{% block content %}
+<h1>{{ t(key="adm.api_settings_title", lang=lang) }}</h1>
+<p class="desc"><strong>{{ app_name }}</strong> · <code>{{ app_client_id }}</code></p>
+<p><a href="/admin/api" class="btn btn-sm">{{ t(key="adm.api_title", lang=lang) }}</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if saved %}<p class="success">{{ t(key="adm.api_settings_saved", lang=lang) }}</p>{% endif %}
+
+<form method="post" action="/admin/api/{{ app_id }}/settings" class="form">
+  {% include "partials/csrf.html" %}
+  <label>{{ t(key="adm.api_redirect_uris", lang=lang) }}
+    <textarea name="redirect_uris" rows="3" placeholder="https://example.com/auth/callback">{{ redirect_text }}</textarea>
+  </label>
+  <p class="desc">{{ t(key="adm.api_redirect_uris_help", lang=lang) }}</p>
+
+  <div class="form-checks">
+    <p class="strong">{{ t(key="adm.api_login_groups", lang=lang) }}</p>
+    <p class="desc">{{ t(key="adm.api_login_groups_help", lang=lang) }}</p>
+    <div class="cap-grid">
+      {% for g in groups %}
+      <label class="checkbox"><input type="checkbox" name="login_groups" value="{{ g.id }}"{% if g.checked %} checked{% endif %}> {{ g.name }} <span class="muted">({{ g.rank }})</span></label>
+      {% endfor %}
+    </div>
+  </div>
+  <button type="submit" class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+</form>
+{% endblock content %}

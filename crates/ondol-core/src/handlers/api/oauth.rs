@@ -45,6 +45,29 @@ pub(super) fn pkce_s256(verifier: &str) -> String {
     b64url(&h.finalize())
 }
 
+/// redirect_uri 로 돌려보내는 표준 거부 응답 (RFC 6749 §4.1.2.1).
+fn access_denied_url(redirect_uri: &str, state: &str) -> String {
+    let sep = if redirect_uri.contains('?') { '&' } else { '?' };
+    format!("{redirect_uri}{sep}error=access_denied&state={}", urlencode(state))
+}
+
+/// 앱의 로그인 허용 그룹 판정 (D-304) — 값을 읽어 도메인 규칙에 넘긴다.
+/// 조회 실패는 전파한다 — 빈 목록으로 뭉개면 DB 장애가 "제한 없음"으로 바뀐다 (D-101).
+pub(super) async fn login_allowed(state: &AppState, client_db: i64, user_id: i64) -> std::result::Result<bool, sqlx::Error> {
+    let allowed: Vec<i64> = sqlx::query_scalar("SELECT group_id FROM api_client_login_groups WHERE client_id = $1")
+        .bind(client_db)
+        .fetch_all(&state.pool)
+        .await?;
+    if allowed.is_empty() {
+        return Ok(true);
+    }
+    let member: Vec<i64> = sqlx::query_scalar("SELECT group_id FROM user_groups WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(&state.pool)
+        .await?;
+    Ok(crate::domain::oauth::login_group_allowed(&allowed, &member))
+}
+
 #[derive(Deserialize)]
 pub struct TokenForm {
     pub grant_type: String,
@@ -61,7 +84,26 @@ pub struct TokenForm {
 /// POST /api/oauth/token — grant_type 분기 (D-057).
 /// 오류 규약: 무효 자격/코드는 RFC 6749의 invalid_client/invalid_grant로, **DB 장애는 500으로**
 /// 구분해 응답한다 — 장애를 인증 실패로 위장하면 클라이언트가 재인증 루프에 빠진다 (D-100 후속).
-pub async fn oauth_token(State(state): State<AppState>, Form(form): Form<TokenForm>) -> ApiResult {
+pub async fn oauth_token(
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Form(mut form): Form<TokenForm>,
+) -> ApiResult {
+    // client_secret_basic (RFC 6749 §2.3.1, D-304) — 본문에 자격이 없으면 Basic 헤더에서 채운다.
+    // 본문 방식(client_secret_post)과 같은 검증 경로를 지나므로 인증 규칙이 둘로 갈라지지 않는다.
+    if form.client_id.is_none() || form.client_secret.is_none() {
+        let basic = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(crate::domain::oauth::parse_basic_client_auth);
+        if let Some((id, secret)) = basic {
+            if form.client_id.as_deref().is_some_and(|c| c != id) {
+                return Err(err_json(StatusCode::BAD_REQUEST, "invalid_request", "client_id in body and Authorization header differ."));
+            }
+            form.client_id = Some(id);
+            form.client_secret = Some(secret);
+        }
+    }
     match form.grant_type.as_str() {
         "client_credentials" => token_client_credentials(&state, &form).await,
         "authorization_code" => token_auth_code(&state, &form).await,
@@ -177,6 +219,10 @@ async fn token_auth_code(state: &AppState, form: &TokenForm) -> ApiResult {
             return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed."));
         }
     }
+    // 로그인 허용 그룹 (D-304) — 동의 뒤 코드 교환 전에 그룹에서 빠졌을 수 있다.
+    if !login_allowed(state, client_db, user_id).await.map_err(db_500)? {
+        return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "This user is not allowed to sign in to this app."));
+    }
     // 코드 소진(used=true)은 토큰 발급의 전제 — 실패를 무시하면 같은 코드로 재발급(재사용)이
     // 가능해지므로, 마킹에 실패하면 발급도 중단한다 (D-100 후속, 보안).
     sqlx::query("UPDATE api_auth_codes SET used = true WHERE id = $1")
@@ -241,6 +287,15 @@ async fn token_refresh(state: &AppState, form: &TokenForm) -> ApiResult {
         };
         if !secret_ok(secret, &secret_hash, secret_prev.as_deref()).await {
             return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_client", "Client authentication failed."));
+        }
+    }
+
+    // 로그인 허용 그룹 (D-304) — 그룹에서 빠진 회원은 refresh 로도 토큰을 더 받지 못한다.
+    // 이게 없으면 직원 그룹에서 뺀 뒤에도 refresh 토큰 만료(30일)까지 외부 앱 세션이 이어진다.
+    // 옛 refresh 토큰은 살려 둔다 — 다시 그룹에 넣으면 이어서 쓸 수 있고, 지금은 어차피 쓸 수 없다.
+    if let Some(uid) = user_id {
+        if !login_allowed(state, client_db, uid).await.map_err(db_500)? {
+            return Err(err_json(StatusCode::BAD_REQUEST, "invalid_grant", "This user is not allowed to sign in to this app."));
         }
     }
 
@@ -379,6 +434,56 @@ pub async fn oauth_introspect(State(state): State<AppState>, Form(form): Form<To
     }
 }
 
+// ───────────────────── userinfo (OIDC Core 1.0 §5.3, D-304) ─────────────────────
+
+/// GET·POST /api/oauth/userinfo — Bearer 사용자 토큰의 주인 정보.
+///
+/// 토큰 검증(만료·철회·앱 정지·기기 폐기·레이트리밋·감사로그)은 `/api/v1` 과 같은
+/// `require_api` 미들웨어가 한다 — 여기는 그 뒤의 신원 판정만 한다.
+/// 회원 상태·로그인 허용 그룹을 **호출 시점에** 다시 본다: 토큰을 받은 뒤 정지되거나
+/// 그룹에서 빠진 회원의 신원을 외부 앱에 내주지 않는다.
+pub async fn oauth_userinfo(
+    State(state): State<AppState>,
+    axum::Extension(auth): axum::Extension<ApiAuth>,
+) -> ApiResult {
+    use crate::domain::member::MemberAuthState;
+    use crate::domain::oauth::{userinfo_access, userinfo_claims, UserinfoSubject};
+
+    let Some(uid) = auth.user_id else {
+        // client_credentials 토큰에는 "나"가 없다.
+        return Err(err_json(StatusCode::FORBIDDEN, "user_token_required", "This endpoint requires a user-delegated token."));
+    };
+    let scopes: Vec<&str> = auth.scopes.iter().map(String::as_str).collect();
+    if !scopes.contains(&"openid") {
+        return Err(err_json(StatusCode::FORBIDDEN, "insufficient_scope", "The access token was not issued with the openid scope."));
+    }
+    #[allow(clippy::type_complexity)]
+    let row: Option<(String, String, String, bool, bool, bool, bool)> = sqlx::query_as(
+        "SELECT username, nickname, email, email_verified, is_blocked, is_dormant, deleted_at IS NOT NULL
+         FROM users WHERE id = $1",
+    )
+    .bind(uid)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(db_500)?;
+    let Some((username, nickname, email, email_verified, is_blocked, is_dormant, is_withdrawing)) = row else {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "The token owner no longer exists."));
+    };
+    let st = MemberAuthState { is_blocked, email_verified, is_dormant, is_withdrawing };
+    if userinfo_access(&st).is_err() {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "The account is not available for sign-in."));
+    }
+    if !login_allowed(&state, auth.client_db_id, uid).await.map_err(db_500)? {
+        return Err(err_json(StatusCode::UNAUTHORIZED, "invalid_token", "This user is not allowed to sign in to this app."));
+    }
+    let subject = UserinfoSubject { user_id: uid, username: &username, nickname: &nickname, email: &email, email_verified };
+    // openid 는 위에서 확인했다 — None 이면 규칙이 바뀐 것이다.
+    let Some(claims) = userinfo_claims(&scopes, &subject) else {
+        return Err(err_json(StatusCode::FORBIDDEN, "insufficient_scope", "The access token was not issued with the openid scope."));
+    };
+    Ok(Json(claims).into_response())
+}
+
 // ───────────────────── 동의 화면 (사용자 위임, 웹) ─────────────────────
 
 #[derive(Deserialize)]
@@ -441,12 +546,22 @@ pub async fn authorize_get(
             .await;
         return Ok(Redirect::to("/login").into_response());
     }
-    let (_cdb, name, granted) = match load_authz_client(&state, &q.client_id, &q.redirect_uri).await {
+    let (cdb, name, granted) = match load_authz_client(&state, &q.client_id, &q.redirect_uri).await {
         Ok(v) => v,
         Err(r) => return Ok(r),
     };
-    let granted: Vec<&str> = granted.split_whitespace().collect();
-    let scopes: Vec<&str> = q.scope.split_whitespace().filter(|s| granted.contains(s)).collect();
+    let uid = user.as_ref().map(|u| u.id).unwrap_or_default();
+    if !login_allowed(&state, cdb, uid).await? {
+        // 로그인 허용 그룹 밖 (D-304) — 동의 화면 대신 안내를 보이고, 앱으로 돌아가는 길은
+        // 표준 거부 응답(error=access_denied, RFC 6749 §4.1.2.1)으로 연다.
+        let mut ctx = page_context(&state, &session, &user).await?;
+        ctx.insert("app_name", &name);
+        ctx.insert("back_url", &access_denied_url(&q.redirect_uri, &q.state));
+        let mut res = render(&state, "oauth/denied.html", &ctx)?.into_response();
+        *res.status_mut() = StatusCode::FORBIDDEN;
+        return Ok(res);
+    }
+    let scopes = crate::domain::oauth::delegated_scopes(&q.scope, &granted);
     let mut ctx = page_context(&state, &session, &user).await?;
     ctx.insert("app_name", &name);
     ctx.insert("scopes", &scopes);
@@ -486,12 +601,11 @@ pub async fn authorize_post(
         Err(r) => return Ok(r),
     };
     let sep = if form.redirect_uri.contains('?') { '&' } else { '?' };
-    if form.decision != "approve" {
-        let url = format!("{}{}error=access_denied&state={}", form.redirect_uri, sep, urlencode(&form.state));
-        return Ok(Redirect::to(&url).into_response());
+    // 거부했거나 로그인 허용 그룹 밖이면(D-304 — 화면을 건너뛴 직접 POST 도 여기서 막힌다) 코드 없이 돌려보낸다.
+    if form.decision != "approve" || !login_allowed(&state, cdb, u.id).await? {
+        return Ok(Redirect::to(&access_denied_url(&form.redirect_uri, &form.state)).into_response());
     }
-    let granted: Vec<&str> = granted.split_whitespace().collect();
-    let scopes: Vec<&str> = form.scope.split_whitespace().filter(|s| granted.contains(s)).collect();
+    let scopes = crate::domain::oauth::delegated_scopes(&form.scope, &granted);
     let code = rand_token("rbcode");
     sqlx::query(
         "INSERT INTO api_auth_codes(code_hash, client_id, user_id, scopes, redirect_uri, code_challenge, expires_at)

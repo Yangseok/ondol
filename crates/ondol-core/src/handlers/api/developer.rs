@@ -267,6 +267,129 @@ pub async fn admin_api_toggle(
     Ok(Redirect::to("/admin/api"))
 }
 
+// ───────────────────── 앱 설정: redirect_uri · 로그인 허용 그룹 (관리자, D-304) ─────────────────────
+//
+// 외부 앱이 Ondol 계정으로 로그인하려면(authorization code) redirect_uri 가 등록돼 있어야 하고,
+// 직원 전용 앱이면 로그인 허용 그룹을 지정한다. 둘 다 관리자가 앱마다 정한다.
+
+#[derive(Serialize, sqlx::FromRow)]
+struct LoginGroupOpt {
+    id: i64,
+    name: String,
+    rank: i64,
+    checked: bool,
+}
+
+async fn render_app_settings(
+    state: &AppState,
+    session: &Session,
+    user: CurrentUser,
+    id: i64,
+    error: Option<String>,
+    redirect_text: Option<&str>,
+    saved: bool,
+) -> Result<Response> {
+    let app: Option<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, client_id, name, redirect_uris FROM api_clients WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((app_id, client_id, name, redirects)) = app else {
+        return Ok(Redirect::to("/admin/api").into_response());
+    };
+    let groups = sqlx::query_as::<_, LoginGroupOpt>(
+        r#"SELECT g.id, g.name, g.rank,
+                  EXISTS(SELECT 1 FROM api_client_login_groups l WHERE l.client_id = $1 AND l.group_id = g.id) AS checked
+           FROM member_groups g ORDER BY g.sort_order, g.rank, g.id"#,
+    )
+    .bind(app_id)
+    .fetch_all(&state.pool)
+    .await?;
+    // 저장 실패로 다시 그릴 때는 관리자가 친 값을 그대로 돌려준다(고쳐서 다시 보내게).
+    let redirect_text = redirect_text
+        .map(str::to_string)
+        .unwrap_or_else(|| redirects.split_whitespace().collect::<Vec<_>>().join("\n"));
+    let mut ctx = page_context(state, session, &Some(user)).await?;
+    ctx.insert("app_id", &app_id);
+    ctx.insert("app_client_id", &client_id);
+    ctx.insert("app_name", &name);
+    ctx.insert("redirect_text", &redirect_text);
+    ctx.insert("groups", &groups);
+    if let Some(e) = error {
+        ctx.insert("error", &e);
+    }
+    ctx.insert("saved", &saved);
+    Ok(render(state, "admin/api_app_settings.html", &ctx)?.into_response())
+}
+
+/// GET /admin/api/{id}/settings — 앱의 redirect_uri·로그인 허용 그룹.
+pub async fn admin_api_settings(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Api>,
+    Path(id): Path<i64>,
+    axum::extract::Query(q): axum::extract::Query<SavedQuery>,
+) -> Result<Response> {
+    render_app_settings(&state, &session, user, id, None, None, q.saved.is_some()).await
+}
+
+#[derive(Deserialize)]
+pub struct SavedQuery {
+    pub saved: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct AppSettingsForm {
+    #[serde(default)]
+    pub redirect_uris: String,
+    #[serde(default)]
+    pub login_groups: Vec<i64>,
+}
+
+/// POST /admin/api/{id}/settings — 저장. redirect_uri 하나라도 틀리면 아무것도 바꾸지 않는다.
+pub async fn admin_api_settings_save(
+    State(state): State<AppState>,
+    session: Session,
+    RequireCap { user, .. }: RequireCap<caps::Api>,
+    Path(id): Path<i64>,
+    axum_extra::extract::Form(form): axum_extra::extract::Form<AppSettingsForm>,
+) -> Result<Response> {
+    let redirects = match crate::domain::oauth::parse_redirect_uris(&form.redirect_uris) {
+        Ok(v) => v,
+        Err(bad) => {
+            let lang = crate::handlers::ui_lang(&state, &session).await;
+            let msg = crate::i18n::translate(&lang, "adm.api_redirect_invalid").replace("{uri}", &bad);
+            return render_app_settings(&state, &session, user, id, Some(msg), Some(&form.redirect_uris), false).await;
+        }
+    };
+    // redirect_uri 와 허용 그룹은 한 번에 바뀐다 — 반만 저장된 상태로 직원 전용 앱이 열리지 않게.
+    let mut tx = state.pool.begin().await?;
+    let updated = sqlx::query("UPDATE api_clients SET redirect_uris = $1 WHERE id = $2")
+        .bind(redirects.join(" "))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if updated == 0 {
+        return Ok(Redirect::to("/admin/api").into_response());
+    }
+    sqlx::query("DELETE FROM api_client_login_groups WHERE client_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // 없는 그룹 id 는 조인으로 걸러진다(폼 변조·그 사이 삭제).
+    sqlx::query(
+        "INSERT INTO api_client_login_groups(client_id, group_id)
+         SELECT $1, g.id FROM member_groups g WHERE g.id = ANY($2) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(&form.login_groups)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Redirect::to(&format!("/admin/api/{id}/settings?saved=1")).into_response())
+}
+
 // ───────────────────── 채팅 스코프 앱 생성 (관리자 전용, D-207) ─────────────────────
 //
 // `/developer/apps`(회원 셀프서비스)와 나란한 화면이지만 이 화면에서만 `message:*` 를
