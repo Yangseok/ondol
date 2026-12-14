@@ -33,6 +33,9 @@ pub enum AuditAction {
     /// SNS 채널 자격증명 조작 (D-253) — 등록/삭제/연결테스트. 토큰을 쥔 조작이라
     /// 권한 부여와 같은 급으로 본다. 발행 자체는 `social_posts.author_id` 로 충분하다.
     SocialAccountChange,
+    /// 관리자가 회원 이메일을 바꿈 (D-306) — 이메일은 외부 앱(OIDC)에 신원으로 나가므로,
+    /// 확인 링크 없이 바뀌는 유일한 경로를 누가 썼는지 남긴다.
+    MemberEmailChange,
 }
 
 impl AuditAction {
@@ -47,6 +50,7 @@ impl AuditAction {
             AuditAction::ChatReportResolve => "chat_report_resolve",
             AuditAction::ChatConversationView => "chat_conversation_view",
             AuditAction::SocialAccountChange => "social_account_change",
+            AuditAction::MemberEmailChange => "member_email_change",
         }
     }
 }

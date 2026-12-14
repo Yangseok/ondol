@@ -31,7 +31,8 @@ pub async fn verify_email(
     let row = crate::entities::email_tokens::Entity::find_by_id(crate::handlers::api::sha256_hex(&token))
         .one(&state.db)
         .await?
-        .filter(|t| !t.used && t.expires_at >= chrono::Utc::now());
+        // 이메일 변경 토큰(new_email 있음, D-306)은 여기서 받지 않는다 — `/profile/email/confirm` 몫이다.
+        .filter(|t| !t.used && t.expires_at >= chrono::Utc::now() && t.new_email.is_none());
 
     match row {
         Some(t) => {

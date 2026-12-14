@@ -241,16 +241,19 @@ async fn webhooks_render(
     if let Some(s) = new_secret {
         ctx.insert("new_secret", s);
     }
-    Ok(render(state, "developer/webhooks.html", &ctx)?.into_response())
+    let res = render(state, "developer/webhooks.html", &ctx)?.into_response();
+    Ok(if new_secret.is_some() { no_store(res) } else { res })
 }
 
 /// GET /developer/apps/{id}/webhooks
 pub async fn webhooks_page(State(state): State<AppState>, session: Session, Path(app_id): Path<i64>) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    if user.is_none() {
+    let Some(u) = user.as_ref() else {
         return Ok(Redirect::to("/login").into_response());
-    }
-    webhooks_render(&state, &session, &user, app_id, None, None).await
+    };
+    // 등록 POST 가 남긴 시크릿을 한 번만 (PRG, D-307)
+    let once = take_once_secret(&session, u.id, &format!("webhook:{app_id}")).await?;
+    webhooks_render(&state, &session, &user, app_id, None, once.as_ref().map(|(_, s)| s.as_str())).await
 }
 
 #[derive(Deserialize)]
@@ -301,7 +304,9 @@ pub async fn webhook_create(
         .bind(events.join(" "))
         .execute(&state.pool)
         .await?;
-    webhooks_render(&state, &session, &user, app_id, None, Some(&secret)).await
+    // PRG (D-307) — 새로고침이 같은 웹훅을 또 등록하지 않게.
+    put_once_secret(&session, u.id, &format!("webhook:{app_id}"), "", &secret).await?;
+    Ok(Redirect::to(&format!("/developer/apps/{app_id}/webhooks")).into_response())
 }
 
 /// POST /developer/webhooks/{id}/delete

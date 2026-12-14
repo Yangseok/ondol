@@ -80,7 +80,11 @@ impl OauthProvider for Kakao {
             .filter(|n| !n.is_empty())
             .or_else(|| v.pointer("/properties/nickname").map(s))
             .unwrap_or_default();
-        let email = account.get("email").map(s).unwrap_or_default();
+        // 카카오가 **확인한** 이메일만 쓴다 (D-306) — 소셜 가입은 email_verified=true 로 만들어지고
+        // 그 값이 OIDC userinfo 로 외부 앱에 신원으로 나간다. 확인 안 된 주소면 비워 둔다(가입은 된다).
+        let verified = account.get("is_email_valid").and_then(|v| v.as_bool()) == Some(true)
+            && account.get("is_email_verified").and_then(|v| v.as_bool()) == Some(true);
+        let email = if verified { account.get("email").map(s).unwrap_or_default() } else { String::new() };
         Some((uid, nickname, email))
     }
 }
@@ -143,10 +147,12 @@ impl OauthProvider for Google {
         if uid.is_empty() {
             return None;
         }
+        // 구글이 확인한 이메일만 (D-306, 카카오와 같은 이유). OIDC userinfo 의 email_verified 는 불리언이다.
+        let verified = v.get("email_verified").and_then(|b| b.as_bool()) == Some(true);
         Some((
             uid,
             v.get("name").map(s).unwrap_or_default(),
-            v.get("email").map(s).unwrap_or_default(),
+            if verified { v.get("email").map(s).unwrap_or_default() } else { String::new() },
         ))
     }
 }
@@ -554,10 +560,20 @@ mod tests {
         let v = serde_json::json!({
             "id": 12345,
             "properties": {"nickname": "프로필닉"},
-            "kakao_account": {"email": "a@b.c", "profile": {"nickname": "카카오닉"}}
+            "kakao_account": {"email": "a@b.c", "is_email_valid": true, "is_email_verified": true,
+                              "profile": {"nickname": "카카오닉"}}
         });
         let (uid, nick, email) = Kakao.parse_userinfo(&v).unwrap();
         assert_eq!((uid.as_str(), nick.as_str(), email.as_str()), ("12345", "카카오닉", "a@b.c"));
+        // 카카오가 확인하지 않은 이메일은 쓰지 않는다 (D-306) — 플래그가 없거나 false 면 빈 값.
+        for acct in [
+            serde_json::json!({"email": "a@b.c", "is_email_valid": true, "is_email_verified": false}),
+            serde_json::json!({"email": "a@b.c", "is_email_valid": false, "is_email_verified": true}),
+            serde_json::json!({"email": "a@b.c"}),
+        ] {
+            let v = serde_json::json!({"id": 1, "kakao_account": acct});
+            assert_eq!(Kakao.parse_userinfo(&v).unwrap().2, "", "{acct}");
+        }
         // 프로필 동의 없으면 properties 폴백, 이메일 없으면 빈 값
         let v2 = serde_json::json!({"id": 7, "properties": {"nickname": "속성닉"}});
         let (_, nick2, email2) = Kakao.parse_userinfo(&v2).unwrap();
@@ -568,9 +584,14 @@ mod tests {
     fn parses_naver_and_google_userinfo() {
         let n = serde_json::json!({"resultcode": "00", "response": {"id": "N-1", "nickname": "네이버닉", "email": "n@v.er"}});
         assert_eq!(Naver.parse_userinfo(&n).unwrap().0, "N-1");
-        let g = serde_json::json!({"sub": "G-1", "name": "구글이름", "email": "g@g.le"});
+        let g = serde_json::json!({"sub": "G-1", "name": "구글이름", "email": "g@g.le", "email_verified": true});
         let (uid, nick, email) = Google.parse_userinfo(&g).unwrap();
         assert_eq!((uid.as_str(), nick.as_str(), email.as_str()), ("G-1", "구글이름", "g@g.le"));
+        // 확인 안 된 구글 이메일은 쓰지 않는다 (D-306)
+        let g2 = serde_json::json!({"sub": "G-2", "email": "g@g.le", "email_verified": false});
+        assert_eq!(Google.parse_userinfo(&g2).unwrap().2, "");
+        let g3 = serde_json::json!({"sub": "G-3", "email": "g@g.le"});
+        assert_eq!(Google.parse_userinfo(&g3).unwrap().2, "");
         // uid 없음 → None
         assert!(Naver.parse_userinfo(&serde_json::json!({"response": {}})).is_none());
     }

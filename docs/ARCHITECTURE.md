@@ -178,7 +178,7 @@ i18n/              <lang>.json — i18n 카탈로그(include_dir 임베드, ko/e
                    시그니처에서 강제 (D-080/D-084, AOP)
                    ※ 스튜디오는 같은 방식의 전용 추출기 `StudioProject`(handlers/studio/mod.rs, D-231)
     home.rs        / (그룹별 게시판 목록 + 최근 글)
-    user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴, **/user/{id} 공개 회원 프로필**(작성자별 공개 글, D-133)
+    user.rs        가입(+포인트)/로그인/로그아웃, /profile 수정·탈퇴, **/user/{id} 공개 회원 프로필**(작성자별 공개 글, D-133), /profile/email/* 이메일 변경 확인 대기(D-306)
     social.rs      소셜 **로그인** (D-087) — 카카오/네이버/구글 OAuth2, /auth/{p}(+callback),
                    키 미설정 제공자는 미노출. 계정 연결은 user_identities
     post/          게시물 (D-084 분해) — list(목록/태그/임시저장/스크랩)·view(보기+댓글 트리)·

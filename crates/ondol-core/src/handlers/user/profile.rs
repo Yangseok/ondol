@@ -174,6 +174,8 @@ async fn profile_page(state: &AppState, session: &Session, me: users::Model, err
             .is_some_and(|(uid, _, _, _)| uid == me.id),
     );
     ctx.insert("social_linkable", &linkable);
+    // 확인 대기 중인 새 이메일 (D-306) — 링크를 누르기 전까지 me.email 은 기존 주소다.
+    ctx.insert("pending_email", &super::email_change::pending_email(state, me.id).await?);
     if !error.is_empty() {
         ctx.insert("error", error);
     }
@@ -214,13 +216,19 @@ pub async fn profile_form(
     // 아바타 업로드 실패 사유 표시 — 문구는 카탈로그 키(profile.err/msg.*, D-093)
     let ui = ui_lang(&state, &session).await;
     let error = match params.error.as_deref() {
-        Some(k @ ("avatar_type" | "avatar_size" | "avatar_none" | "social_last" | "social_taken")) => {
+        Some(
+            k @ ("avatar_type" | "avatar_size" | "avatar_none" | "social_last" | "social_taken" | "email_wait"
+            | "email_no_pending"),
+        ) => {
             crate::i18n::translate(&ui, &format!("profile.err.{k}"))
         }
         _ => String::new(),
     };
     let message = match params.msg.as_deref() {
-        Some(k @ ("avatar" | "social_linked" | "social_joined" | "social_unlinked" | "social_already")) => {
+        Some(
+            k @ ("avatar" | "social_linked" | "social_joined" | "social_unlinked" | "social_already" | "email_resent"
+            | "email_cancelled" | "email_changed"),
+        ) => {
             crate::i18n::translate(&ui, &format!("profile.msg.{k}"))
         }
         _ => String::new(),
@@ -262,8 +270,15 @@ pub async fn profile_update(
         .ok_or_else(|| anyhow::anyhow!("회원 정보가 없습니다"))?;
     let ui = ui_lang(&state, &session).await;
     match result {
-        Ok(()) => {
-            profile_page(&state, &session, me, "", &crate::i18n::translate(&ui, "profile.msg.updated")).await
+        Ok(updated) => {
+            let mut msg = crate::i18n::translate(&ui, "profile.msg.updated");
+            // 새 이메일은 아직 저장되지 않았다 (D-306) — 확인 메일을 보내고 그 사실을 알린다.
+            if let Some(new_email) = updated.verify_email {
+                super::email_change::start_email_change(&state, me.id, &me.nickname, &new_email, &ui).await?;
+                msg.push(' ');
+                msg.push_str(&crate::i18n::translate(&ui, "profile.msg.email_pending").replace("{email}", &new_email));
+            }
+            profile_page(&state, &session, me, "", &msg).await
         }
         Err(e) => {
             profile_page(&state, &session, me, &crate::i18n::translate(&ui, profile_error_key(&e)), "").await
@@ -281,6 +296,8 @@ fn profile_error_key(e: &crate::domain::member::AccountError) -> &'static str {
         DuplicateNickname => "profile.err.duplicate_nickname",
         ShortNewPassword => "profile.err.new_password_short",
         NewPasswordMismatch => "profile.err.new_password_mismatch",
+        InvalidEmail => "profile.err.email_invalid",
+        EmailTaken => "profile.err.email_taken",
     }
 }
 

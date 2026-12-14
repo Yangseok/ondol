@@ -76,21 +76,26 @@ async fn render_apps(
     if let Some(e) = error {
         ctx.insert("error", e);
     }
+    let has_secret = new.is_some();
     if let Some((cid, secret)) = new {
         ctx.insert("new_client_id", cid);
         ctx.insert("new_secret", secret);
     }
     let template = if admin { "admin/api_apps.html" } else { "developer/apps.html" };
-    Ok(render(state, template, &ctx)?.into_response())
+    let res = render(state, template, &ctx)?.into_response();
+    Ok(if has_secret { no_store(res) } else { res })
 }
 
 /// GET /developer/apps — 내 앱 목록 + 생성 폼
 pub async fn developer_apps(State(state): State<AppState>, session: Session) -> Result<Response> {
     let user = current_user(&state.db, &session).await?;
-    if user.is_none() {
+    let Some(u) = user.as_ref() else {
         return Ok(Redirect::to("/login").into_response());
-    }
-    render_apps(&state, &session, &user, None, None, false).await
+    };
+    // 생성·재발급 POST 가 남긴 시크릿을 한 번만 보여 준다 (PRG, D-307)
+    let once = take_once_secret(&session, u.id, "app").await?;
+    let new = once.as_ref().map(|(cid, s)| (cid.as_str(), s.as_str()));
+    render_apps(&state, &session, &user, None, new, false).await
 }
 
 #[derive(Deserialize)]
@@ -143,7 +148,9 @@ pub async fn developer_create(
     .bind(pending.join(" "))
     .execute(&state.pool)
     .await?;
-    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), false).await
+    // Post/Redirect/Get (D-307) — 응답에서 바로 그리면 새로고침이 POST 를 다시 보내 앱이 또 생긴다.
+    put_once_secret(&session, u.id, "app", &client_id, &secret).await?;
+    Ok(Redirect::to("/developer/apps").into_response())
 }
 
 /// POST /developer/apps/{id}/delete
@@ -164,12 +171,22 @@ pub async fn developer_delete(
     Ok(Redirect::to("/developer/apps"))
 }
 
+/// 재발급 뒤 돌아갈 화면 — 관리자 앱 화면(`/admin/api/apps`)에서도 같은 엔드포인트를 쓴다.
+#[derive(Deserialize, Default)]
+pub struct RotateForm {
+    /// "admin" 이면 관리자 화면으로. 그 밖의 값은 무시(열린 리다이렉트 없음 — 목적지는 고정 두 곳).
+    #[serde(default)]
+    pub from: String,
+}
+
 /// POST /developer/apps/{id}/rotate — 시크릿 재발급(이전 시크릿은 prev로 보존, 무중단)
 pub async fn developer_rotate(
     State(state): State<AppState>,
     session: Session,
     Path(id): Path<i64>,
+    axum::Form(form): axum::Form<RotateForm>,
 ) -> Result<Response> {
+    let back = if form.from == "admin" { "/admin/api/apps" } else { "/developer/apps" };
     let user = current_user(&state.db, &session).await?;
     let Some(u) = user.clone() else {
         return Ok(Redirect::to("/login").into_response());
@@ -182,11 +199,11 @@ pub async fn developer_rotate(
     .fetch_optional(&state.pool)
     .await?;
     let Some((client_id, cur_hash)) = row else {
-        return Ok(Redirect::to("/developer/apps").into_response());
+        return Ok(Redirect::to(back).into_response());
     };
     let secret = rand_token("rbs");
     let Ok(hash) = crate::pwhash::hash(&secret).await else {
-        return render_apps(&state, &session, &user, Some("An error occurred during reissue."), None, false).await;
+        return render_apps(&state, &session, &user, Some("An error occurred during reissue."), None, back != "/developer/apps").await;
     };
     sqlx::query("UPDATE api_clients SET secret_hash = $1, secret_hash_prev = $2 WHERE id = $3")
         .bind(&hash)
@@ -194,7 +211,9 @@ pub async fn developer_rotate(
         .bind(id)
         .execute(&state.pool)
         .await?;
-    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), false).await
+    // PRG (D-307) — 새로고침이 재발급을 또 일으키면 방금 받은 시크릿이 prev 로 밀리고 그 전 것은 버려진다.
+    put_once_secret(&session, u.id, "app", &client_id, &secret).await?;
+    Ok(Redirect::to(back).into_response())
 }
 
 /// GET /admin/api — 전체 앱 오버사이트
@@ -440,7 +459,9 @@ pub async fn admin_api_apps(
     session: Session,
     RequireCap { user, .. }: RequireCap<caps::Api>,
 ) -> Result<Response> {
-    render_apps(&state, &session, &Some(user), None, None, true).await
+    let once = take_once_secret(&session, user.id, "app").await?;
+    let new = once.as_ref().map(|(cid, s)| (cid.as_str(), s.as_str()));
+    render_apps(&state, &session, &Some(user), None, new, true).await
 }
 
 /// POST /admin/api/apps — 관리자 전용 앱 생성. 고른 스코프(채팅 포함) 전부 즉시 활성.
@@ -480,7 +501,9 @@ pub async fn admin_api_apps_create(
     .bind(granted.join(" "))
     .execute(&state.pool)
     .await?;
-    render_apps(&state, &session, &user, None, Some((client_id.as_str(), secret.as_str())), true).await
+    // PRG (D-307) — 운영에서 새로고침으로 같은 앱이 두 번 만들어졌다.
+    put_once_secret(&session, u.id, "app", &client_id, &secret).await?;
+    Ok(Redirect::to("/admin/api/apps").into_response())
 }
 
 // ───────────────────── 쓰기 엔드포인트 (Phase 2b) ─────────────────────

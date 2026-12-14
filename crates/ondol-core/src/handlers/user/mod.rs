@@ -7,12 +7,14 @@
 //! 여러 화면이 공유하는 폼 타입과 `safe_back_path` 는 여기 남는다.
 //! 재수출로 라우터와 기존 경로(`handlers::user::complete_login` 등)는 그대로 동작한다.
 
+pub(crate) mod email_change;
 pub(crate) mod password;
 pub(crate) mod profile;
 pub(crate) mod session;
 pub(crate) mod signup;
 pub(crate) mod verify;
 
+pub use email_change::{email_change_cancel, email_change_confirm, email_change_resend};
 pub use password::*;
 pub use profile::*;
 pub use session::*;
@@ -114,6 +116,10 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/profile", get(profile_form).post(profile_update))
         .route("/profile/delete", post(profile_delete))
         .route("/profile/avatar", post(avatar_upload))
+        // 이메일 변경 확인 대기 (D-306) — 새 주소는 확인 링크를 눌러야 바뀐다
+        .route("/profile/email/resend", post(email_change_resend))
+        .route("/profile/email/cancel", post(email_change_cancel))
+        .route("/profile/email/confirm", get(email_change_confirm))
         // 공개 회원 프로필 (D-133) — 작성자별 공개 글 목록
         .route("/user/{id}", get(public_profile))
         .route("/find-password", get(find_password_form).post(find_password))

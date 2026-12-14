@@ -123,6 +123,9 @@ GET|POST /api/oauth/userinfo
 → { "sub":"42", "name":"닉네임", "preferred_username":"아이디", "email":"a@b.c", "email_verified":true }
 ```
 - 토큰 검증은 `/api/v1` 과 같은 미들웨어(만료·철회·레이트리밋·감사로그). 스코프에 없는 클레임·빈 이메일은 키째 빠진다.
+- `email` 은 **확인된 주소**다 (D-306): 회원이 `/profile` 에서 이메일을 바꾸면 새 주소로 보낸 확인 링크를 누를 때까지
+  userinfo 는 기존 이메일을 낸다. 소셜(카카오·구글) 가입은 제공자가 확인한 이메일만 받는다.
+  관리자가 `/admin/members/{id}` 에서 바꾼 이메일은 확인 없이 즉시 반영된다(감사 로그 `member_email_change`).
 - `403 user_token_required`(앱 토큰) · `403 insufficient_scope`(openid 없음) ·
   `401 invalid_token`(정지·탈퇴 유예·휴면·이메일 미인증 회원, 또는 앱의 **로그인 허용 그룹** 밖).
 - id_token·discovery(`/.well-known/openid-configuration`)는 **미구현** — 클라이언트에 세 주소를 직접 적는다:

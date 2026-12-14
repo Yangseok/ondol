@@ -30,6 +30,22 @@
       <label>{{ t(key="profile.current_pw", lang=lang) }} <input type="password" name="current_password" required></label>
       <button type="submit" class="btn btn-primary">{{ t(key="post.submit_edit", lang=lang) }}</button>
     </form>
+    {# D-306: 새 이메일은 확인 링크를 누르기 전까지 대기 — 그동안 위 칸(me.email)은 기존 주소다 #}
+    {% if pending_email %}
+    <div class="notice email-pending">
+      <p><strong>{{ t(key="profile.email_pending", lang=lang) | replace(from="{email}", to=pending_email.email) }}</strong>
+        <span class="date">(~{{ pending_email.expires_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }})</span></p>
+      <p class="desc">{{ t(key="profile.email_pending_hint", lang=lang) }}</p>
+      <form method="post" action="/profile/email/resend" class="inline">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="btn btn-sm">{{ t(key="profile.email_resend", lang=lang) }}</button>
+      </form>
+      <form method="post" action="/profile/email/cancel" class="inline">
+        {% include "partials/csrf.html" %}
+        <button type="submit" class="btn btn-sm">{{ t(key="profile.email_cancel", lang=lang) }}</button>
+      </form>
+    </div>
+    {% endif %}
 
     <h2>{{ t(key="profile.social", lang=lang) }}</h2>
     {# D-087 #3: 연결된 소셜 계정 목록 + 해제, 설정된 제공자 중 미연결은 연결 버튼 #}

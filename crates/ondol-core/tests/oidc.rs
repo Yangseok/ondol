@@ -491,3 +491,52 @@ async fn skip_consent_issues_code_without_screen_only_when_safe() {
         .await;
     assert_eq!(res.status(), 200, "공개 앱에는 켤 수 없다");
 }
+
+/// D-304 "확인 필요" 해소 (D-306): 프로필에서 남의 이메일로 바꿔도 확인 전에는 userinfo 가 **기존** 이메일을 낸다.
+/// 확인 링크를 누른 뒤에야 새 이메일이 신원으로 나간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn userinfo_keeps_old_email_until_new_one_is_confirmed() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let member = app.register().await;
+    let old = format!("{}@old.example", member.username);
+    let new = format!("{}@new.example", member.username);
+    ondol_core::sqlx::query("UPDATE users SET email = $1 WHERE username = $2")
+        .bind(&old)
+        .bind(&member.username)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let (_id, cid, secret) = make_wiki_client(&app).await;
+    let (access, _rt, _scope) = login_via_oidc(&app, &member, &cid, &secret, false).await;
+
+    let res = app
+        .post_form(&member.client, "/profile", "/profile", &[
+            ("nickname", member.nickname.as_str()),
+            ("email", new.as_str()),
+            ("current_password", common::PW),
+            ("new_password", ""),
+            ("new_password2", ""),
+        ])
+        .await;
+    assert_eq!(res.status(), 200);
+    let (st, j) = userinfo(&app, &access).await;
+    assert_eq!(st, 200, "대기 중에도 로그인·신원 조회는 끊기지 않는다");
+    assert_eq!(j["email"], old.as_str(), "확인 전에는 기존 이메일");
+    assert_eq!(j["email_verified"], true);
+
+    let raw = format!("t{}", uniq());
+    ondol_core::sqlx::query(
+        "UPDATE email_tokens SET token = encode(sha256(convert_to($1, 'UTF8')), 'hex')
+          WHERE user_id = (SELECT id FROM users WHERE username = $2) AND new_email IS NOT NULL",
+    )
+    .bind(&raw)
+    .bind(&member.username)
+    .execute(&app.pool)
+    .await
+    .unwrap();
+    let res = new_client().get(format!("{}/profile/email/confirm?token={raw}", app.base)).send().await.unwrap();
+    assert_eq!(res.status(), 200, "로그인 안 한 브라우저(메일 앱)에서 눌러도 된다");
+    let (_, j) = userinfo(&app, &access).await;
+    assert_eq!(j["email"], new.as_str(), "확인 뒤 새 이메일");
+    assert_eq!(j["email_verified"], true);
+}

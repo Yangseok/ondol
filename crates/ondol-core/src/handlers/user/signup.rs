@@ -152,6 +152,8 @@ pub async fn register(
             user_id: Set(created_id),
             expires_at: Set((chrono::Utc::now() + chrono::Duration::hours(24)).fixed_offset()),
             used: Set(false),
+            new_email: Set(None),
+            created_at: Set(chrono::Utc::now().fixed_offset()),
         }
         .insert(&state.db)
         .await?;

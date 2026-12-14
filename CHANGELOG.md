@@ -9,6 +9,15 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
+## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
+
+- **Added**: 마이그레이션 `0056_email_change_pending`(기동 시 자동 적용) — `email_tokens` 에 `new_email`·`created_at`. 기존 행·`users.email_verified` 는 바뀌지 않는다.
+- **동작 변경**: `/profile` 에서 새 이메일을 넣으면 바로 저장하지 않고 새 주소로 확인 링크(`/profile/email/confirm?token=`)를 보낸다. 대기 중 표시·다시 보내기(`POST /profile/email/resend`)·취소(`POST /profile/email/cancel`). `profile.html` 을 덮어쓴 테마는 `pending_email`(email·expires_at) 블록을 넣을 것(없으면 대기 사실이 화면에 안 보인다). 비우기·대소문자만 바꾸기는 즉시 반영. 형식이 틀리거나 남이 쓰는 주소는 거부.
+- **Added**: 메일 시나리오 `email_change`(새 주소로 링크, `{{link}}`)·`email_changed`(옛 주소로 알림, `{{new_email}}` 가림) — `/admin/mail/templates` 에서 편집. `MAIL_SCENARIOS` 길이가 4→6.
+- **동작 변경**: 관리자 `/admin/members/{id}` 에서 **자기** 이메일은 못 바꾼다(`?error=email_self`). 남의 이메일 변경은 감사 로그(`member_email_change`)에 남고, 그 회원의 확인 대기를 지운다.
+- **동작 변경**: 카카오·구글 소셜 가입은 제공자가 확인한 이메일만 받는다(`is_email_verified`/`email_verified` 가 true 가 아니면 빈 이메일로 가입).
+- **동작 변경 (PRG)**: `POST /developer/apps`·`/admin/api/apps`·`/developer/apps/{id}/rotate`·`/developer/apps/{id}/webhooks` 가 시크릿 화면을 바로 그리지 않고 303 으로 목록 GET 에 보낸다. 시크릿은 그 GET 에서 한 번만 보이고(`Cache-Control: no-store`) 새로고침하면 사라진다. `admin/api_apps.html` 을 덮어쓴 테마는 재발급 폼에 숨은 칸 `from=admin` 을 넣을 것(없으면 재발급 뒤 `/developer/apps` 로 간다). 폼 POST 응답 본문에서 시크릿을 읽던 스크립트는 리다이렉트를 따라가야 한다.
+
 ## 미출시 — 앱별 동의 생략 (D-305)
 
 - **Added**: 마이그레이션 `0055_api_client_skip_consent`(기동 시 자동 적용, 기본 꺼짐). `/admin/api/{id}/settings` 에 "동의 생략" 체크박스 — `admin/api_app_settings.html` 을 덮어쓴 테마는 `skip_consent` 체크박스를 넣을 것(없으면 저장할 때마다 꺼진다).

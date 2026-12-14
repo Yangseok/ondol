@@ -175,11 +175,27 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
         Ok(found.is_some())
     }
 
+    async fn current_email(&self, user_id: i64) -> anyhow::Result<String> {
+        Ok(users::Entity::find_by_id(user_id).one(&self.db).await?.map(|u| u.email).unwrap_or_default())
+    }
+
+    async fn email_taken_by_other(&self, email: &str, exclude_id: i64) -> anyhow::Result<bool> {
+        // DB 부분 유니크 인덱스(uq_users_email_ci)와 같은 기준 — 대소문자 무시, 빈 값 제외.
+        let row: Option<(i64,)> = sqlx::query_as(
+            "SELECT id FROM users WHERE lower(email) = lower($1) AND email <> '' AND id <> $2 LIMIT 1",
+        )
+        .bind(email)
+        .bind(exclude_id)
+        .fetch_optional(self.db.get_postgres_connection_pool())
+        .await?;
+        Ok(row.is_some())
+    }
+
     async fn update_profile(
         &self,
         user_id: i64,
         nickname: &str,
-        email: &str,
+        email: Option<&str>,
         new_password: Option<&str>,
     ) -> anyhow::Result<()> {
         let Some(u) = users::Entity::find_by_id(user_id).one(&self.db).await? else {
@@ -187,7 +203,9 @@ impl MemberAccountRepository for SeaOrmMemberRepository {
         };
         let mut am: users::ActiveModel = u.into();
         am.nickname = Set(nickname.to_string());
-        am.email = Set(email.to_string());
+        if let Some(email) = email {
+            am.email = Set(email.to_string());
+        }
         if let Some(pw) = new_password {
             am.password_hash = Set(crate::pwhash::hash(pw).await?);
             // 이제 이 계정은 로컬 비밀번호를 가진다 (D-175) — 소셜 전용이었어도 여기서 바뀐다.

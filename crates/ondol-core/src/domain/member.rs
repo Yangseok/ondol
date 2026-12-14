@@ -188,6 +188,10 @@ pub enum AccountError {
     DuplicateNickname,
     ShortNewPassword,
     NewPasswordMismatch,
+    /// 이메일 형식이 아니다 (D-306) — 확인 메일을 보낼 주소라 최소한의 모양은 갖춰야 한다.
+    InvalidEmail,
+    /// 다른 회원이 이미 쓰는 이메일 (D-147/D-306) — 대소문자 무시.
+    EmailTaken,
 }
 
 /// 새 비밀번호 입력 검증 — 비어있으면 변경 안 함(None), 있으면 6자 이상 + 확인 일치
@@ -330,6 +334,72 @@ pub fn check_reauth(methods: &ReauthMethods, proof: &ReauthProof) -> Result<(), 
         Ok(())
     } else {
         Err(ReauthError::Failed)
+    }
+}
+
+// ──────────────────── 이메일 변경 (D-306) ────────────────────
+
+/// 프로필에서 받은 이메일 입력을 어떻게 처리할지.
+///
+/// 이메일은 외부 앱(OIDC userinfo, D-304)에 **신원**으로 나간다. 그래서 새 주소는 그 주소의
+/// 주인이 확인 링크를 눌러야만 실제 `users.email` 이 된다 — 그 전까지 기존 주소·인증 상태는 그대로다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmailChange {
+    /// 바뀐 것이 없다
+    Keep,
+    /// 확인 없이 바로 저장해도 되는 변경 — 비우기, 또는 대소문자만 바꾸기(같은 우편함).
+    /// 비운 이메일은 userinfo 에서 빠지므로 남을 사칭할 수 없다.
+    SetNow(String),
+    /// 새 주소 — 확인 메일을 보내고 대기한다
+    Verify(String),
+}
+
+/// 그럴듯한 이메일 주소인가 — 확인 메일을 보낼 최소 형식만 본다(RFC 5321 길이 254).
+/// 진짜 검증은 확인 링크(우편함 소유)가 한다.
+pub fn is_plausible_email(s: &str) -> bool {
+    if s.len() > 254 || s.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, ',' | ';' | '<' | '>' | '"')) {
+        return false;
+    }
+    let mut parts = s.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    !local.is_empty()
+        && local.len() <= 64
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && !domain.contains("..")
+}
+
+/// 현재 이메일과 요청된 이메일로 처리 방식을 정한다 (순수, D-306).
+pub fn email_change(current: &str, requested: &str) -> Result<EmailChange, AccountError> {
+    let current = current.trim();
+    let requested = requested.trim();
+    if requested == current {
+        return Ok(EmailChange::Keep);
+    }
+    if requested.is_empty() {
+        return Ok(EmailChange::SetNow(String::new()));
+    }
+    if !is_plausible_email(requested) {
+        return Err(AccountError::InvalidEmail);
+    }
+    if requested.eq_ignore_ascii_case(current) {
+        return Ok(EmailChange::SetNow(requested.to_string()));
+    }
+    Ok(EmailChange::Verify(requested.to_string()))
+}
+
+/// 알림 메일에 넣을 가린 주소 — `kim@example.com` → `k***@example.com`.
+/// 옛 주소로 "이 주소로 바뀌었다"를 알릴 때 새 주소를 통째로 흘리지 않는다.
+pub fn mask_email(email: &str) -> String {
+    match email.split_once('@') {
+        Some((local, domain)) => {
+            let first: String = local.chars().take(1).collect();
+            format!("{first}***@{domain}")
+        }
+        None => "***".to_string(),
     }
 }
 
@@ -615,4 +685,43 @@ mod tests {
         );
     }
 
+
+    // ── 이메일 변경 (D-306) ──
+
+    #[test]
+    fn email_change_keeps_when_unchanged() {
+        assert_eq!(email_change("a@x.com", " a@x.com "), Ok(EmailChange::Keep));
+        assert_eq!(email_change("", ""), Ok(EmailChange::Keep));
+    }
+
+    #[test]
+    fn email_change_new_address_needs_verification() {
+        assert_eq!(email_change("a@x.com", "b@y.com"), Ok(EmailChange::Verify("b@y.com".into())));
+        // 처음 넣는 이메일도 확인한다 — 빈 칸에서 남의 주소로 바꾸는 것도 같은 구멍이다.
+        assert_eq!(email_change("", "b@y.com"), Ok(EmailChange::Verify("b@y.com".into())));
+    }
+
+    #[test]
+    fn email_change_clear_and_case_only_apply_now() {
+        assert_eq!(email_change("a@x.com", "  "), Ok(EmailChange::SetNow(String::new())));
+        assert_eq!(email_change("kim@x.com", "Kim@X.com"), Ok(EmailChange::SetNow("Kim@X.com".into())));
+    }
+
+    #[test]
+    fn email_change_rejects_malformed() {
+        for bad in ["nope", "a@b", "@x.com", "a@@x.com", "a b@x.com", "a@x..com", "a@.x.com", "a@x.com.", "a,b@x.com", "<a@x.com>"] {
+            assert_eq!(email_change("a@x.com", bad), Err(AccountError::InvalidEmail), "{bad}");
+        }
+        let long = format!("{}@x.com", "a".repeat(65));
+        assert_eq!(email_change("", &long), Err(AccountError::InvalidEmail));
+        let too_long = format!("a@{}.com", "d".repeat(250));
+        assert_eq!(email_change("", &too_long), Err(AccountError::InvalidEmail));
+    }
+
+    #[test]
+    fn mask_email_hides_local_part() {
+        assert_eq!(mask_email("kim@example.com"), "k***@example.com");
+        assert_eq!(mask_email("한글@x.com"), "한***@x.com");
+        assert_eq!(mask_email("broken"), "***");
+    }
 }

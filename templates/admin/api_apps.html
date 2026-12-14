@@ -35,6 +35,7 @@
     <a href="/developer/apps/{{ a.id }}/webhooks" class="btn btn-sm">{{ t(key="dev.webhooks_btn", lang=lang) }}</a>
     <form method="post" action="/developer/apps/{{ a.id }}/rotate" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_rotate", lang=lang) }}');">
       {% include "partials/csrf.html" %}
+      <input type="hidden" name="from" value="admin">{# 재발급 뒤 이 화면으로 돌아온다 (PRG, D-307) #}
       <button type="submit" class="btn btn-sm">{{ t(key="dev.rotate", lang=lang) }}</button>
     </form>
     <form method="post" action="/developer/apps/{{ a.id }}/delete" class="inline" onsubmit="return confirm('{{ t(key="dev.confirm_app_delete", lang=lang) }}');">

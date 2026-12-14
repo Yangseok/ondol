@@ -1,7 +1,7 @@
 //! 외부 연동 API 테스트 (D-057) — client_credentials 토큰 발급 + 읽기 엔드포인트 + 인증/스코프.
 
 mod common;
-use common::{new_client, uniq, TestApp};
+use common::{location, new_client, uniq, TestApp};
 use ondol_core::serde_json::Value;
 
 /// api_clients 행을 직접 만들어 (client_id, secret)을 돌려준다.
@@ -122,8 +122,8 @@ async fn developer_creates_app_and_admin_approves() {
             ],
         )
         .await;
-    assert_eq!(res.status(), 200);
-    let body = res.text().await.unwrap();
+    assert_eq!(location(&res), "/developer/apps", "PRG (D-307)");
+    let body = app.cget_text(&dev.client, "/developer/apps").await;
     assert!(body.contains("client_secret"), "시크릿 1회 노출");
     assert!(body.contains("rbc_"), "client_id 표시");
 
@@ -186,7 +186,7 @@ async fn member_cannot_grant_chat_scopes_via_self_service() {
             ],
         )
         .await;
-    assert_eq!(res.status(), 200);
+    assert_eq!(res.status(), 303, "PRG (D-307)");
 
     let (scopes, pending): (String, String) = ondol_core::sqlx::query_as(
         "SELECT scopes, pending_scopes FROM api_clients WHERE owner_user_id=(SELECT id FROM users WHERE username=$1)",
@@ -237,8 +237,8 @@ async fn admin_creates_chat_scoped_app_and_it_is_active_immediately() {
             &[("name", "채팅 연동앱"), ("scopes", "message:read"), ("scopes", "message:write")],
         )
         .await;
-    assert_eq!(res.status(), 200);
-    let body = res.text().await.unwrap();
+    assert_eq!(location(&res), "/admin/api/apps", "PRG (D-307)");
+    let body = app.cget_text(&admin.client, "/admin/api/apps").await;
     assert!(body.contains("client_secret"), "시크릿 1회 노출");
 
     let (scopes, pending, owner): (String, String, Option<i64>) = ondol_core::sqlx::query_as(
@@ -646,13 +646,10 @@ async fn openapi_and_docs_are_public() {
 
     // 대시보드 통계 — 앱 생성 후 목록에 호출 통계 노출
     let dev = app.register().await;
-    let page = app
-        .post_form(&dev.client, "/developer/apps", "/developer/apps",
-            &[("name", "통계앱"), ("scopes", "board:read")])
-        .await
-        .text()
-        .await
-        .unwrap();
+    app.post_form(&dev.client, "/developer/apps", "/developer/apps",
+        &[("name", "통계앱"), ("scopes", "board:read")])
+        .await;
+    let page = app.cget_text(&dev.client, "/developer/apps").await;
     assert!(page.contains("호출"), "앱별 호출 통계 표시");
 }
 
@@ -673,8 +670,9 @@ async fn webhook_create_and_event_enqueues_delivery() {
     let path = format!("/developer/apps/{app_id}/webhooks");
     let res = app.post_form(&dev.client, &path, &path,
         &[("url", "https://example.com/hook"), ("events", "post.created")]).await;
-    assert_eq!(res.status(), 200);
-    assert!(res.text().await.unwrap().contains("whsec"), "웹훅 시크릿 노출");
+    assert_eq!(location(&res), path, "PRG (D-307)");
+    assert!(app.cget_text(&dev.client, &path).await.contains("whsec"), "웹훅 시크릿 노출");
+    assert!(!app.cget_text(&dev.client, &path).await.contains("whsec_"), "새로고침하면 다시 안 보인다");
 
     // 3) 글을 API로 작성 → post.created 이벤트
     let slug = app.create_board_levels(1, 1, 1).await;
@@ -1456,4 +1454,69 @@ async fn claim_row(app: &TestApp, cdb: i64, key: &str, created_at_sql: &str) {
     .execute(&app.pool)
     .await
     .unwrap();
+}
+
+/// 앱 생성·시크릿 재발급은 Post/Redirect/Get (D-307) — 새로고침해도 앱이 하나 더 생기지 않고,
+/// 시크릿은 리다이렉트 뒤 첫 GET 에서 한 번만 보인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn app_create_and_rotate_follow_post_redirect_get() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let dev = app.register().await;
+    let uid = app.user_id(&dev.username).await;
+    let name = format!("PRG앱{}", uniq());
+
+    let res = app
+        .post_form(&dev.client, "/developer/apps", "/developer/apps", &[("name", name.as_str()), ("scopes", "board:read")])
+        .await;
+    assert_eq!(res.status(), 303);
+    assert_eq!(location(&res), "/developer/apps");
+    let first = app.cget(&dev.client, "/developer/apps").await;
+    assert_eq!(first.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
+    let first = first.text().await.unwrap();
+    assert!(first.contains("rbs_"), "리다이렉트 뒤 첫 화면에 시크릿");
+    let again = app.cget_text(&dev.client, "/developer/apps").await;
+    assert!(!again.contains("rbs_"), "새로고침하면 시크릿은 다시 안 보인다");
+    let (cnt,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM api_clients WHERE owner_user_id = $1 AND name = $2")
+        .bind(uid)
+        .bind(&name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(cnt, 1);
+
+    // 재발급도 같은 모양
+    let (id, h1): (i64, String) = ondol_core::sqlx::query_as("SELECT id, secret_hash FROM api_clients WHERE owner_user_id = $1 AND name = $2")
+        .bind(uid)
+        .bind(&name)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let res = app.post_form(&dev.client, &format!("/developer/apps/{id}/rotate"), "/developer/apps", &[]).await;
+    assert_eq!(location(&res), "/developer/apps");
+    assert!(app.cget_text(&dev.client, "/developer/apps").await.contains("rbs_"));
+    assert!(!app.cget_text(&dev.client, "/developer/apps").await.contains("rbs_"));
+    let (h2,): (String,) = ondol_core::sqlx::query_as("SELECT secret_hash FROM api_clients WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_ne!(h1, h2, "재발급됨");
+
+    // 관리자 화면에서 재발급하면 관리자 화면으로 돌아간다 — 다른 값은 무시(열린 리다이렉트 없음)
+    let admin = app.register_admin().await;
+    app.post_form(&admin.client, "/admin/api/apps", "/admin/api/apps", &[("name", name.as_str())]).await;
+    let aid = app.user_id(&admin.username).await;
+    let (admin_app,): (i64,) = ondol_core::sqlx::query_as("SELECT id FROM api_clients WHERE owner_user_id = $1")
+        .bind(aid)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    let res = app
+        .post_form(&admin.client, &format!("/developer/apps/{admin_app}/rotate"), "/admin/api/apps", &[("from", "admin")])
+        .await;
+    assert_eq!(location(&res), "/admin/api/apps");
+    let res = app
+        .post_form(&admin.client, &format!("/developer/apps/{admin_app}/rotate"), "/admin/api/apps", &[("from", "https://evil.example")])
+        .await;
+    assert_eq!(location(&res), "/developer/apps");
 }

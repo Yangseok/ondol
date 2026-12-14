@@ -5,8 +5,8 @@
 use std::future::Future;
 
 use crate::domain::member::{
-    check_reauth, validate_new_password, withdraw_decision, AccountError, Nickname, ReauthError,
-    ReauthMethods, ReauthProof, Withdrawal,
+    check_reauth, email_change, validate_new_password, withdraw_decision, AccountError, EmailChange,
+    Nickname, ReauthError, ReauthMethods, ReauthProof, Withdrawal,
 };
 
 pub trait MemberAccountRepository {
@@ -24,12 +24,23 @@ pub trait MemberAccountRepository {
         exclude_id: i64,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send;
 
-    /// 닉네임/이메일(+선택적 새 비밀번호) 갱신. 새 비밀번호는 구현체가 해시한다.
+    /// 현재 저장된 이메일 (D-306) — 변경 여부 판정용
+    fn current_email(&self, user_id: i64) -> impl Future<Output = anyhow::Result<String>> + Send;
+
+    /// 이메일이 다른 회원에게 이미 쓰이는가 (대소문자 무시, D-147)
+    fn email_taken_by_other(
+        &self,
+        email: &str,
+        exclude_id: i64,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
+
+    /// 닉네임(+선택적 이메일·새 비밀번호) 갱신. 새 비밀번호는 구현체가 해시한다.
+    /// `email` 이 `None` 이면 이메일은 건드리지 않는다 — 새 주소는 확인 뒤에만 바뀐다 (D-306).
     fn update_profile(
         &self,
         user_id: i64,
         nickname: &str,
-        email: &str,
+        email: Option<&str>,
         new_password: Option<&str>,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
@@ -77,6 +88,13 @@ pub struct UpdateProfileRequest {
     pub new_password2: String,
 }
 
+/// 프로필 수정 결과 (D-306).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProfileUpdated {
+    /// 확인 메일을 보내야 할 새 이메일. 이 주소는 **아직 저장되지 않았다** — 확인 링크를 누를 때 바뀐다.
+    pub verify_email: Option<String>,
+}
+
 pub struct UpdateProfileService<R> {
     repo: R,
 }
@@ -86,7 +104,7 @@ impl<R: MemberAccountRepository> UpdateProfileService<R> {
         Self { repo }
     }
 
-    pub async fn update(&self, req: UpdateProfileRequest) -> anyhow::Result<Result<(), AccountError>> {
+    pub async fn update(&self, req: UpdateProfileRequest) -> anyhow::Result<Result<ProfileUpdated, AccountError>> {
         let Some(hash) = self.repo.password_hash(req.user_id).await? else {
             return Ok(Err(AccountError::WrongPassword));
         };
@@ -101,14 +119,30 @@ impl<R: MemberAccountRepository> UpdateProfileService<R> {
         if self.repo.nickname_taken(nickname.as_str(), req.user_id).await? {
             return Ok(Err(AccountError::DuplicateNickname));
         }
+        // 이메일 (D-306): 새 주소는 저장하지 않고 확인 대기로 돌린다. 중복은 요청 시점에도 거른다
+        // (확인 시점에 한 번 더 본다 — 그 사이 다른 회원이 가져갈 수 있다).
+        let change = match email_change(&self.repo.current_email(req.user_id).await?, &req.email) {
+            Ok(c) => c,
+            Err(e) => return Ok(Err(e)),
+        };
+        if let EmailChange::SetNow(e) | EmailChange::Verify(e) = &change {
+            if !e.is_empty() && self.repo.email_taken_by_other(e, req.user_id).await? {
+                return Ok(Err(AccountError::EmailTaken));
+            }
+        }
         let new_password = match validate_new_password(&req.new_password, &req.new_password2) {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };
+        let (store_email, verify_email) = match change {
+            EmailChange::Keep => (None, None),
+            EmailChange::SetNow(e) => (Some(e), None),
+            EmailChange::Verify(e) => (None, Some(e)),
+        };
         self.repo
-            .update_profile(req.user_id, nickname.as_str(), req.email.trim(), new_password.as_deref())
+            .update_profile(req.user_id, nickname.as_str(), store_email.as_deref(), new_password.as_deref())
             .await?;
-        Ok(Ok(()))
+        Ok(Ok(ProfileUpdated { verify_email }))
     }
 }
 
@@ -196,6 +230,7 @@ mod tests {
     #[derive(Default)]
     struct Calls {
         updated: Option<(String, Option<String>)>, // (nickname, new_password)
+        stored_email: Option<Option<String>>,      // update_profile 에 넘어간 email 인자
         soft: bool,
         hard: bool,
         restored: bool,
@@ -204,6 +239,8 @@ mod tests {
         hash: Option<String>,
         password_ok: bool,
         nickname_taken: bool,
+        email: String,
+        email_taken: bool,
         methods: ReauthMethods,
         calls: Mutex<Calls>,
     }
@@ -213,6 +250,8 @@ mod tests {
                 hash: Some("h".into()),
                 password_ok,
                 nickname_taken,
+                email: "e@x.com".into(),
+                email_taken: false,
                 // 기본은 "비밀번호를 가진 평범한 계정"
                 methods: ReauthMethods { has_local_password: true, has_linked_social: false },
                 calls: Mutex::new(Calls::default()),
@@ -236,8 +275,16 @@ mod tests {
         async fn nickname_taken(&self, _n: &str, _ex: i64) -> anyhow::Result<bool> {
             Ok(self.nickname_taken)
         }
-        async fn update_profile(&self, _id: i64, nick: &str, _email: &str, np: Option<&str>) -> anyhow::Result<()> {
-            self.calls.lock().unwrap().updated = Some((nick.to_string(), np.map(|s| s.to_string())));
+        async fn current_email(&self, _id: i64) -> anyhow::Result<String> {
+            Ok(self.email.clone())
+        }
+        async fn email_taken_by_other(&self, _e: &str, _ex: i64) -> anyhow::Result<bool> {
+            Ok(self.email_taken)
+        }
+        async fn update_profile(&self, _id: i64, nick: &str, email: Option<&str>, np: Option<&str>) -> anyhow::Result<()> {
+            let mut c = self.calls.lock().unwrap();
+            c.updated = Some((nick.to_string(), np.map(|s| s.to_string())));
+            c.stored_email = Some(email.map(str::to_string));
             Ok(())
         }
         async fn soft_delete(&self, _id: i64) -> anyhow::Result<()> {
@@ -278,6 +325,53 @@ mod tests {
         let calls = svc.repo.calls.lock().unwrap();
         assert_eq!(calls.updated.as_ref().unwrap().0, "새닉");
         assert_eq!(calls.updated.as_ref().unwrap().1, None);
+    }
+
+    // ── 이메일 변경 (D-306) ──
+
+    fn with_email(email: &str) -> UpdateProfileRequest {
+        UpdateProfileRequest { email: email.into(), ..profile_req("닉", "", "") }
+    }
+
+    #[tokio::test]
+    async fn profile_new_email_is_not_stored_but_queued_for_verification() {
+        let svc = UpdateProfileService::new(FakeRepo::new(true, false));
+        let out = svc.update(with_email("new@y.com")).await.unwrap().unwrap();
+        assert_eq!(out.verify_email.as_deref(), Some("new@y.com"));
+        assert_eq!(svc.repo.calls.lock().unwrap().stored_email, Some(None), "확인 전에는 이메일을 건드리지 않는다");
+    }
+
+    #[tokio::test]
+    async fn profile_same_email_changes_nothing() {
+        let svc = UpdateProfileService::new(FakeRepo::new(true, false));
+        let out = svc.update(with_email("e@x.com")).await.unwrap().unwrap();
+        assert_eq!(out, ProfileUpdated::default());
+        assert_eq!(svc.repo.calls.lock().unwrap().stored_email, Some(None));
+    }
+
+    #[tokio::test]
+    async fn profile_clearing_or_recasing_email_applies_now() {
+        let svc = UpdateProfileService::new(FakeRepo::new(true, false));
+        svc.update(with_email("")).await.unwrap().unwrap();
+        assert_eq!(svc.repo.calls.lock().unwrap().stored_email, Some(Some(String::new())));
+        svc.update(with_email("E@X.com")).await.unwrap().unwrap();
+        assert_eq!(svc.repo.calls.lock().unwrap().stored_email, Some(Some("E@X.com".into())));
+    }
+
+    #[tokio::test]
+    async fn profile_taken_email_is_rejected_before_anything_is_saved() {
+        let svc = UpdateProfileService::new(FakeRepo { email_taken: true, ..FakeRepo::new(true, false) });
+        let r = svc.update(with_email("other@y.com")).await.unwrap();
+        assert_eq!(r, Err(AccountError::EmailTaken));
+        assert!(svc.repo.calls.lock().unwrap().updated.is_none(), "닉네임도 저장하지 않는다");
+    }
+
+    #[tokio::test]
+    async fn profile_malformed_email_is_rejected() {
+        let svc = UpdateProfileService::new(FakeRepo::new(true, false));
+        let r = svc.update(with_email("not-an-email")).await.unwrap();
+        assert_eq!(r, Err(AccountError::InvalidEmail));
+        assert!(svc.repo.calls.lock().unwrap().updated.is_none());
     }
 
     #[tokio::test]

@@ -237,7 +237,7 @@ pub async fn member_detail(
         _ => String::new(),
     };
     let error = match params.error.as_deref() {
-        Some(k @ ("merge_self" | "merge_target" | "merge_same" | "merge_staff" | "email_taken")) => {
+        Some(k @ ("merge_self" | "merge_target" | "merge_same" | "merge_staff" | "email_taken" | "email_self")) => {
             crate::i18n::translate(&ui, &format!("adm.err.{k}"))
         }
         _ => String::new(),
@@ -255,6 +255,8 @@ pub async fn member_update(
     State(state): State<AppState>,
     _session: Session,
     RequireCap { user: me, .. }: RequireCap<caps::Members>,
+    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<i64>,
     Form(form): Form<MemberUpdateForm>,
 ) -> Result<Redirect> {
@@ -278,6 +280,15 @@ pub async fn member_update(
                 return Ok(Redirect::to(&format!("/admin/members/{id}?error=email_taken")));
             }
         }
+        // 관리자 경로의 이메일 변경은 확인 링크 없이 즉시 반영한다 (D-306) — 관리자의 변경이 곧 보증이다
+        // (오타 정정·메일함 분실 지원). 대신 **자기 이메일은 여기서 못 바꾼다**: 회원과 같은 확인 절차
+        // (/profile)를 거치게 해, "관리 화면으로 내 이메일을 남의 주소로" 하는 우회를 막는다.
+        let old_email = member.email.clone();
+        let email_changed = old_email.trim() != email;
+        if email_changed && me.id == id {
+            return Ok(Redirect::to(&format!("/admin/members/{id}?error=email_self")));
+        }
+        let target_name = member.username.clone();
         let mut am: users::ActiveModel = member.into();
         am.nickname = Set(nickname.to_string());
         am.email = Set(email.to_string());
@@ -293,6 +304,27 @@ pub async fn member_update(
             am.is_blocked = Set(form.is_blocked.is_some());
         }
         am.update(&state.db).await?;
+        if email_changed {
+            // 회원이 걸어 둔 확인 대기도 버린다 — 관리자가 정한 주소를 옛 요청 링크가 뒤엎지 않게.
+            sqlx::query("DELETE FROM email_tokens WHERE user_id = $1 AND new_email IS NOT NULL")
+                .bind(id)
+                .execute(&state.pool)
+                .await?;
+            let ip = crate::security::client_ip(&state.config, addr.ip(), &headers).to_string();
+            audit::record(
+                &state,
+                &me,
+                AuditEntry {
+                    action: AuditAction::MemberEmailChange,
+                    target_kind: "member",
+                    target_id: Some(id),
+                    target_name: &target_name,
+                    detail: &format!("{} -> {}", old_email.trim(), email),
+                    ip: &ip,
+                },
+            )
+            .await;
+        }
     }
     Ok(Redirect::to(&format!("/admin/members/{}", id)))
 }

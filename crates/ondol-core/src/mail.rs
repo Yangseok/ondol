@@ -61,11 +61,14 @@ pub fn from_env() -> Arc<dyn Mailer> {
 }
 
 /// 알려진 메일 템플릿 시나리오 (관리자 편집 대상). (키, 표시이름).
-pub const MAIL_SCENARIOS: [(&str, &str); 4] = [
+pub const MAIL_SCENARIOS: [(&str, &str); 6] = [
     ("verify_email", "가입 인증"),
     ("password_reset", "비밀번호 재설정"),
     ("order_complete", "주문 완료"),
     ("new_device_login", "새 기기 로그인"),
+    // 이메일 변경 (D-306): 새 주소로 확인 링크, 확인 뒤 옛 주소로 변경 알림
+    ("email_change", "이메일 변경 확인"),
+    ("email_changed", "이메일 변경 알림"),
 ];
 
 /// 템플릿 문자열의 `{{key}}`를 vars로 치환한다(단순 치환 — 사용자 입력 본문이라 Tera 미사용).
@@ -297,7 +300,7 @@ mod tests {
     #[test]
     fn default_templates_follow_recipient_language() {
         // 영어로 가입한 사용자가 한국어 인증 메일을 받지 않아야 한다 (D-151).
-        for scenario in ["verify_email", "password_reset", "order_complete", "new_device_login"] {
+        for (scenario, _) in MAIL_SCENARIOS {
             let (ko_s, ko_b) = default_template(scenario, "ko");
             let (en_s, en_b) = default_template(scenario, "en");
             let (ja_s, ja_b) = default_template(scenario, "ja");
@@ -311,7 +314,12 @@ mod tests {
             assert_ne!(en_s, ja_s, "{scenario}: 언어별로 달라야 한다");
             // 치환 변수는 언어와 무관하게 보존돼야 한다(번역하다 깨뜨리면 값이 사라진다).
             // `new_device_login`은 클릭 링크가 아니라 알림이라 `{{link}}`가 없다 — 대신 `{{device}}`.
-            let var = if scenario == "new_device_login" { "{{device}}" } else { "{{link}}" };
+            // `email_changed`도 옛 주소로 가는 알림이라 링크 대신 바뀐 주소(`{{new_email}}`, 가림)를 담는다 (D-306).
+            let var = match scenario {
+                "new_device_login" => "{{device}}",
+                "email_changed" => "{{new_email}}",
+                _ => "{{link}}",
+            };
             for b in [&ko_b, &en_b, &ja_b] {
                 assert!(b.contains(var), "{scenario}: {var} 유실");
             }

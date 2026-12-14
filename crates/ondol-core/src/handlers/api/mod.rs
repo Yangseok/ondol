@@ -33,6 +33,54 @@ pub(super) fn rand_token(prefix: &str) -> String {
     )
 }
 
+// ───────────────────── 1회 표시 시크릿 (Post/Redirect/Get, D-307) ─────────────────────
+
+/// 방금 만든 시크릿을 **다음 GET 한 번**에만 보여 주는 세션 슬롯.
+///
+/// 예전에는 생성 POST 의 응답에서 시크릿 화면을 바로 그려, 새로고침하면 브라우저가 POST 를 다시 보내
+/// 앱이 하나 더 생겼다(운영에서 실제로 중복 2개). 이제 POST 는 결과를 여기 두고 303 으로 목록 GET 에
+/// 보낸다. GET 이 꺼내면서 지우므로 새로고침하면 시크릿은 다시 나오지 않는다.
+const ONCE_SECRET_KEY: &str = "api_once_secret";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OnceSecret {
+    /// 만든 회원 — 다른 회원 세션으로 새지 않게(세션은 사용자별이지만 로그인 전환에도 안전하게)
+    owner: i64,
+    /// 어느 화면의 결과인가 — "app" 또는 "webhook:{app_id}"
+    scope: String,
+    /// 화면에 함께 보일 식별자(client_id 등). 웹훅은 빈 값.
+    id: String,
+    secret: String,
+}
+
+pub(super) async fn put_once_secret(
+    session: &tower_sessions::Session,
+    owner: i64,
+    scope: &str,
+    id: &str,
+    secret: &str,
+) -> crate::error::Result<()> {
+    let v = OnceSecret { owner, scope: scope.into(), id: id.into(), secret: secret.into() };
+    session.insert(ONCE_SECRET_KEY, v).await?;
+    Ok(())
+}
+
+/// 꺼내면서 지운다 — 화면이 맞지 않아도 지운다(시크릿을 세션에 오래 두지 않는다).
+pub(super) async fn take_once_secret(
+    session: &tower_sessions::Session,
+    owner: i64,
+    scope: &str,
+) -> crate::error::Result<Option<(String, String)>> {
+    let v: Option<OnceSecret> = session.remove(ONCE_SECRET_KEY).await?;
+    Ok(v.filter(|v| v.owner == owner && v.scope == scope).map(|v| (v.id, v.secret)))
+}
+
+/// 시크릿이 담긴 화면은 저장·재사용하지 않게 한다(뒤로 가기 캐시·프록시).
+pub(super) fn no_store(mut res: Response) -> Response {
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
 pub(super) fn err_json(status: StatusCode, code: &str, msg: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": msg } }))).into_response()
 }
