@@ -96,31 +96,12 @@ pub async fn critique_run(
     };
     let critic = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
 
-    let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?;
-    let characters: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
-        "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
-    )
-    .bind(id)
-    .fetch_all(&state.pool)
-    .await?
-    .into_iter()
-    .map(|(n, r, p, v)| format!("{n}({r}) 성격:{p} 말투:{v}"))
-    .collect();
-    let open_threads: Vec<String> = sqlx::query_scalar(
-        "SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id",
-    )
-    .bind(id)
-    .fetch_all(&state.pool)
-    .await?;
+    let bible = crate::book::PromptBible::load(&state.pool, id).await?;
 
     let numbered: Vec<(String, String)> =
         sections.iter().map(|(_, t, c)| (t.clone(), c.clone())).collect();
     let (system, prompt) =
-        crate::book::build_critique_prompt(&chapter_title, &numbered, &canon, &characters, &open_threads);
+        crate::book::build_critique_prompt(&chapter_title, &numbered, bible.canon(), &bible.character_notes(), &bible.open_threads());
     let system = crate::book::with_lang(system, &project.writing_lang); // D-094: 산출물 언어
     // 구조화 출력으로 스키마 강제(후처리와 동형) — 미지원 백엔드는 일반 호출 폴백.
     let schema = serde_json::json!({

@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호 (D-308 ~ D-316)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-318)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -27,6 +27,11 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - 템플릿 오버레이로 `studio/node.html`·`node_panel.html` 을 바꾼 파생 사이트는 편집 폼에 숨은 칸 `base_version`(`node.content_version`)을 넣어야 충돌을 알아챈다. 없어도 종전처럼 저장되고 서버 로그에 경고가 남는다.
 - **BREAKING**: `SectionService::edit` 가 `EditRequest` 를 받고 `Saved`·`Unchanged`·`Conflict`·`EmptyRejected` 를 돌려준다. `book::generate_outline` 이 잡 번호를 받고 `OutlineOutcome` 을 돌려준다. `OutlineGenParams` 에 `manuscript` 가 생겼다. 워커 밖에서 직접 부르던 코드만 해당한다.
 - **Added**: `book::{COMPLETE_STATUSES, is_complete_status}`.
+- **Added**: 고른 문장 다듬기·늘리기·대사·문체와 이어쓰기 API(`POST …/node/{nid}/assist`, D-317). 원고에는 쓰지 않고 제안만 돌려준다. 화면은 다음 항목에서 붙는다.
+- **버그 수정**: 확정 저장과 목차 이동·삽입이 겹치면 한쪽이 500 으로 끝나던 교착, 지워진 절의 자동 저장이 404 대신 500 이던 문제.
+- **동작 변경**: 재시도용 짧은 퇴고 프롬프트에서 비평이 만든 지시를 "최우선"으로 올리지 않는다(D-158).
+- **BREAKING**: `book::build_review_prompt_minimal` 이 `directive_from_model` 을 받는다.
+- **Added**: `book::PromptBible`(모델에 보내는 설정 자료, D-318), `domain::ai_cost::estimate_tokens`.
 - **템플릿 컨텍스트 추가**: 절 화면·패널의 `revs[].current`. `studio/node.html`·`studio/node_panel.html` 을 덮어쓴 테마는 `loop.first` 대신 이 값으로 "현재"를 표시할 것.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)

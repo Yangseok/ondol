@@ -17,6 +17,7 @@ use tower_sessions::Session;
 use super::*;
 use crate::application::studio_draft::{AutosaveRequest, DraftOutcome};
 use crate::application::studio_section::{EditOrigin, EditRequest, SectionOutcome};
+use crate::domain::text::normalize_newlines;
 use crate::error::Result;
 use crate::handlers::{page_context, render};
 use crate::AppState;
@@ -443,4 +444,110 @@ pub async fn node_revert(
 ) -> Result<Redirect> {
     let outcome = state.sections().revert(id, nid, rev).await?;
     Ok(back_to_node(outcome, id, nid))
+}
+
+#[derive(Deserialize)]
+pub struct AssistForm {
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub selection: String,
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub after: String,
+    #[serde(default)]
+    pub directive: String,
+    /// 고른 글이 놓인 본문의 판 — 그사이 바뀌었으면 모델을 부르지 않는다.
+    pub base_version: i64,
+    #[serde(default, deserialize_with = "super::outline::checkbox_on")]
+    pub estimate: bool,
+}
+
+/// POST .../assist — 고른 글·이어쓰기의 AI 제안 (D-317). **원고에는 아무것도 쓰지 않는다** —
+/// 적용은 작가가 누른 `edit`(origin=ai)이 한다. 언제나 JSON.
+///
+/// 요청이 잘못됐으면 4xx, 모델 쪽 사정(ai·quota·fail·parse)은 `suggest` 처럼 200 의 `error` 로 답한다.
+pub async fn node_assist(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<AssistForm>,
+) -> Result<Response> {
+    use crate::book::{self, AssistError, AssistInput, AssistMode};
+    let error = |status, code: &str| Ok(json(status, serde_json::json!({ "error": code })));
+
+    let Some((user, project)) = guard_project(&state, &session, id).await? else {
+        return Ok(json_auth());
+    };
+    let node: Option<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT title, brief, order_index, content_version FROM book_nodes WHERE id=$1 AND project_id=$2 AND kind='section'",
+    )
+    .bind(nid)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((title, brief, order_index, version)) = node else {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    };
+    let Some(mode) = AssistMode::parse(&form.mode) else {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "mode");
+    };
+    let [selection, before, after, directive] =
+        [&form.selection, &form.before, &form.after, &form.directive].map(|s| normalize_newlines(s));
+    let input = AssistInput {
+        mode,
+        selection: &selection,
+        before: &before,
+        after: &after,
+        directive: &directive,
+        title: &title,
+        brief: &brief,
+        tone: &project.tone,
+        pov: &project.pov,
+        synopsis: &project.synopsis,
+    };
+    match book::validate_assist(&input) {
+        Ok(()) => {}
+        Err(AssistError::Empty) => return error(StatusCode::UNPROCESSABLE_ENTITY, "empty"),
+        Err(AssistError::TooLong) => return error(StatusCode::UNPROCESSABLE_ENTITY, "too_long"),
+    }
+    if form.base_version != version {
+        return Ok(json(StatusCode::CONFLICT, serde_json::json!({ "error": "conflict", "current_version": version })));
+    }
+    if state.sections().node_busy(id, nid).await? {
+        return error(StatusCode::CONFLICT, "busy");
+    }
+    let Some(preset) = studio_preset_opt(&state, "writer").await else {
+        return error(StatusCode::OK, "ai");
+    };
+
+    // 임베딩 없이 찾는다 — 예상과 실제 호출이 같은 글을 보내야 예상이 맞는다.
+    let query = format!("{brief} {}", if mode == AssistMode::Continue { &before } else { &selection });
+    let budget = book::budget_for(preset.context_window);
+    let ctx = book::load_writing_context(&state, id, order_index, &query, &budget, false).await?;
+    let (system, prompt) = book::build_assist_prompt(&input, &ctx);
+    let system = book::with_lang(system, &project.writing_lang); // D-094
+    if form.estimate {
+        let sent = crate::domain::ai_cost::estimate_tokens(&format!("{system}\n{prompt}"));
+        return Ok(json(
+            StatusCode::OK,
+            serde_json::json!({
+                "estimate": { "in_low": sent.low, "in_high": sent.high, "out_high": preset.max_tokens(), "calls": 1 },
+                "omitted": ctx.omitted,
+            }),
+        ));
+    }
+    let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
+    match writer.generate_json(&system, &prompt, preset.max_tokens(), book::assist_schema()).await {
+        Ok(raw) => match book::parse_assist(&raw) {
+            Some(text) => Ok(json(StatusCode::OK, serde_json::json!({ "text": text, "omitted": ctx.omitted }))),
+            None => error(StatusCode::OK, "parse"),
+        },
+        Err(e) if crate::ai::is_quota_exceeded(&e) => error(StatusCode::OK, "quota"),
+        Err(e) => {
+            tracing::warn!("[studio] 문장 제안 실패(node {nid}): {e}");
+            error(StatusCode::OK, "fail")
+        }
+    }
 }

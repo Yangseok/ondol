@@ -1,0 +1,184 @@
+//! 집필 문맥 조립 (§6, D-318) — 절 하나를 쓸 때 모델에 함께 보내는 자료를 한 곳에서 모은다.
+//! 워커의 집필과 화면의 선택 문장·이어쓰기가 같은 자료를 쓴다.
+
+use super::{canon_capped, join_budget, summary_or_excerpt, Budget, PromptBible, COMPLETE_STATUSES, HUMAN_TEXT_SQL};
+use crate::domain::writing::keywords;
+use crate::AppState;
+
+/// 넣지 못한 자료의 수 — 말없이 빠지면 모델이 왜 그 설정을 몰랐는지 알 수 없다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Omitted {
+    /// 글자 상한을 넘어 빠진 캐논.
+    pub canon: usize,
+    /// 글자 상한을 넘어 줄거리에서 빠진 앞 절 요약.
+    pub summaries: usize,
+    /// 앞이 바뀌었거나 검토가 필요해 내용을 믿을 수 없어 뺀 앞 절.
+    pub stale_summaries: usize,
+}
+
+impl Omitted {
+    /// 돌려줄 화면이 없는 워커는 로그로 남긴다.
+    pub(super) fn log(&self, node_id: i64) {
+        if *self != Self::default() {
+            tracing::info!("[book] 문맥에서 빠진 자료(node {node_id}): {self:?}");
+        }
+    }
+}
+
+pub struct WritingContext {
+    pub(super) bible: PromptBible,
+    /// 앞 절들의 요약 — 최근 것부터 예산만큼.
+    pub(super) rolling: String,
+    /// 같은 사건·용어를 다룬 앞 절 "제목: 요약" (§6).
+    pub(super) rag: Vec<String>,
+    pub(super) canon_cap: usize,
+    pub omitted: Omitted,
+}
+
+/// `order_index` 앞까지의 문맥. `query` 는 관련 절을 찾는 말이다.
+///
+/// `embed` 를 끄면 관련 절을 키워드로만 찾는다 — 임베딩 서버를 부르지 않는다.
+pub(crate) async fn load_writing_context(
+    state: &AppState,
+    project_id: i64,
+    order_index: i64,
+    query: &str,
+    budget: &Budget,
+    embed: bool,
+) -> Result<WritingContext, sqlx::Error> {
+    let bible = PromptBible::load(&state.pool, project_id).await?;
+    // 요약이 없는 절(사람이 고친 절 등)은 본문 발췌로 대신한다.
+    let before: Vec<(String, String, bool)> = sqlx::query_as(&format!(
+        r#"SELECT n.summary, n.content, {} FROM book_nodes n
+           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2 AND n.content <> ''
+           ORDER BY n.order_index"#,
+        usable_in_context("$3")
+    ))
+    .bind(project_id)
+    .bind(order_index)
+    .bind(COMPLETE_STATUSES)
+    .fetch_all(&state.pool)
+    .await?;
+    let total = before.len();
+    let summaries: Vec<String> =
+        before.into_iter().filter(|(_, _, usable)| *usable).map(|(s, c, _)| summary_or_excerpt(&s, &c)).collect();
+    let (rolling, dropped) = join_budget(&summaries, budget.summary_budget);
+    // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
+    let rag = rag_related(state, project_id, order_index, query, budget.rag_k, embed).await?;
+    let omitted = Omitted {
+        canon: bible.canon().len() - canon_capped(bible.canon(), budget.canon_cap).len(),
+        summaries: dropped,
+        stale_summaries: total - summaries.len(),
+    };
+    Ok(WritingContext { bible, rolling, rag, canon_cap: budget.canon_cap, omitted })
+}
+
+/// 집필 문맥(롤링 요약·관련 절)에 넣을 수 있는 절인가 — `$param` 은 [`COMPLETE_STATUSES`].
+///
+/// 완성된 절에 더해 **사람 글은 상태와 무관하게** 넣는다. "이어가기"가 다시 쓰지 않아
+/// `stale` 로 남는데(D-308), 빼면 뒤 절이 그 절의 내용을 모른 채 쓰인다.
+fn usable_in_context(param: &str) -> String {
+    format!("(n.status = ANY({param}) OR {HUMAN_TEXT_SQL})")
+}
+
+/// pgvector(임베딩 RAG) 사용 가능 여부 — 확장이 설치돼 있을 때만.
+pub(super) async fn pgvector_ready(pool: &sqlx::PgPool) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pg_extension WHERE extname='vector'")
+        .fetch_one(pool)
+        .await
+        .map(|n| n > 0)
+        .unwrap_or(false)
+}
+
+/// 임베딩 코사인 유사도로 관련 절 K개 "제목: 요약". (벡터 리터럴은 부동소수라 인라인 안전.)
+async fn vector_search(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    order_index: i64,
+    query: &[f32],
+    k: usize,
+) -> Result<Vec<String>, sqlx::Error> {
+    let lit = format!(
+        "[{}]",
+        query.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",")
+    );
+    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        "SELECT n.title, n.summary, n.content FROM book_embeddings e JOIN book_nodes n ON n.id = e.node_id
+         WHERE n.project_id=$1 AND n.order_index < $2 AND n.content <> '' AND {}
+         ORDER BY e.embedding <=> '{lit}'::vector LIMIT $3",
+        usable_in_context("$4")
+    ))
+    .bind(project_id)
+    .bind(order_index)
+    .bind(k as i64)
+    .bind(COMPLETE_STATUSES)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(t, s, c)| format!("{}: {}", t.trim(), summary_or_excerpt(&s, &c)))
+        .collect())
+}
+
+/// RAG(§6): pgvector+임베더가 있으면 **임베딩 유사도**로, 없으면 **키워드 점수**로 관련 절 K개.
+async fn rag_related(
+    state: &AppState,
+    project_id: i64,
+    order_index: i64,
+    query: &str,
+    k: usize,
+    embed: bool,
+) -> Result<Vec<String>, sqlx::Error> {
+    if k == 0 {
+        return Ok(Vec::new());
+    }
+    let kws = keywords(query);
+    if kws.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 1차: 임베딩 RAG(pgvector + embedder 배정 있을 때). 실패하면 키워드로 폴백.
+    if embed && pgvector_ready(&state.pool).await {
+        if let Ok(Some(ep)) =
+            crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder").await
+        {
+            if !ep.model.trim().is_empty() {
+                if let Some(qvec) = crate::ai::embed(&state.http, state.config.ai_timeout(), &ep.base_url, &ep.model, &ep.api_key, query).await
+                {
+                    if let Ok(rows) = vector_search(&state.pool, project_id, order_index, &qvec, k).await {
+                        if !rows.is_empty() {
+                            return Ok(rows);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 2차(기본): 키워드 점수.
+    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        r#"SELECT n.title, n.summary, n.content FROM book_nodes n
+           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2
+             AND n.content <> '' AND {}
+           ORDER BY n.order_index"#,
+        usable_in_context("$3")
+    ))
+    .bind(project_id)
+    .bind(order_index)
+    .bind(COMPLETE_STATUSES)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut scored: Vec<(usize, String)> = rows
+        .into_iter()
+        .filter_map(|(t, s, c)| {
+            let s = summary_or_excerpt(&s, &c);
+            let hay = format!("{t} {s}");
+            let score = kws.iter().filter(|kw| hay.contains(kw.as_str())).count();
+            if score > 0 {
+                Some((score, format!("{}: {s}", t.trim())))
+            } else {
+                None
+            }
+        })
+        .collect();
+    scored.sort_by_key(|e| std::cmp::Reverse(e.0));
+    Ok(scored.into_iter().take(k).map(|(_, s)| s).collect())
+}

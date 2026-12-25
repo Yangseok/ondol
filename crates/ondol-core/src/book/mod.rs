@@ -5,15 +5,23 @@
 //! 책이 길어도 입력 토큰을 일정하게 유지한다(일관성 §3.5/§6).
 //!
 //! 서브모듈(갓 파일 분해): [`worker`](잡 큐 처리·품질 게이트·RAG) /
+//! [`bible`](모델에 보낼 설정 자료) / [`context`](집필 문맥 조립) /
 //! [`prompts`](프롬프트 조립·응답 파싱, 순수 함수) / [`compile`](발행용 컴파일).
 //! 공용(예산·잡 적재·프리셋 해석)은 이 mod에 두고, 기존 `book::*` 경로는 재노출로 유지한다.
 
+mod assist;
+mod bible;
 mod compile;
+mod context;
 mod outline_gen;
 mod outline_ops;
 mod prompts;
 mod worker;
 
+pub use assist::{assist_schema, build_assist_prompt, parse_assist, validate_assist, AssistError, AssistInput, AssistMode};
+pub use bible::PromptBible;
+pub(crate) use context::load_writing_context;
+pub use context::{Omitted, WritingContext};
 pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
@@ -298,8 +306,8 @@ pub(crate) fn summary_or_excerpt(summary: &str, content: &str) -> String {
     format!("(본문 발췌) {} … {}", head_chars(content, EDGE), tail_chars(content, EDGE))
 }
 
-/// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존).
-fn join_budget(summaries: &[String], budget_chars: usize) -> String {
+/// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존). 뒤 값은 넣지 못한 개수다.
+fn join_budget(summaries: &[String], budget_chars: usize) -> (String, usize) {
     let mut out: Vec<&str> = Vec::new();
     let mut used = 0usize;
     for s in summaries.iter().rev() {
@@ -311,7 +319,7 @@ fn join_budget(summaries: &[String], budget_chars: usize) -> String {
         used += n;
     }
     out.reverse();
-    out.join("\n")
+    (out.join("\n"), summaries.len() - out.len())
 }
 
 /// 문자열의 마지막 n글자(이어쓰기 꼬리).
@@ -355,7 +363,9 @@ mod tests {
     fn join_budget_keeps_recent_within_limit() {
         let s = vec!["aaaa".into(), "bbbb".into(), "cccc".into()];
         // 예산 8글자 → 최근 2개(bbbb,cccc)만, 순서 보존
-        assert_eq!(join_budget(&s, 8), "bbbb\ncccc");
+        assert_eq!(join_budget(&s, 8), ("bbbb\ncccc".to_string(), 1));
+        assert_eq!(join_budget(&s, 12).1, 0);
+        assert_eq!(join_budget(&[], 8), (String::new(), 0));
     }
 
     #[test]

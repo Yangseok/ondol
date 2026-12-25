@@ -262,18 +262,13 @@ pub async fn generate_outline(
     let system = with_lang(system, &writing_lang); // D-094: 목차도 산출물 언어로
     let kind_label = if pkind == "nonfiction" { "논픽션" } else { "소설" };
     // 작품 바이블의 플롯 비트를 구조 가이드로 주입(§1).
-    let beats: Vec<(String, String)> = sqlx::query_as(
-        "SELECT label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id",
-    )
-    .bind(project_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let beats = super::PromptBible::load(&state.pool, project_id).await?.beats();
     let beats_block = if beats.is_empty() {
         String::new()
     } else {
         let mut s = String::from("\n[플롯 구조(이 단계 흐름을 따르도록 장을 배치)]\n");
-        for (l, d) in &beats {
-            s.push_str(&format!("- {}{}\n", l.trim(), if d.trim().is_empty() { String::new() } else { format!(": {}", d.trim()) }));
+        for beat in &beats {
+            s.push_str(&format!("- {beat}\n"));
         }
         s
     };

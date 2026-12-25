@@ -36,16 +36,29 @@ pub struct NodeAddForm {
     pub title: String,
 }
 
+/// 여러 절의 자리를 바꾸기 전에 책 전체를 목차 순서로 잠근다 — 확정 저장도 이 순서로 잠그므로(고친 절 →
+/// 뒤 회차) 겹쳐도 서로를 기다리며 멈추지 않는다.
+async fn lock_outline(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<()> {
+    sqlx::query("SELECT id FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id FOR NO KEY UPDATE")
+        .bind(project_id)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// 새 노드가 들어갈 자리를 비운다 — `pos` 이후를 한 칸씩 민다.
 async fn shift_from(state: &AppState, project_id: i64, pos: i64) -> Result<()> {
+    let mut tx = state.pool.begin().await?;
+    lock_outline(&mut tx, project_id).await?;
     sqlx::query(
         "UPDATE book_nodes SET order_index = order_index + 1
           WHERE project_id=$1 AND order_index >= $2",
     )
     .bind(project_id)
     .bind(pos)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -266,6 +279,7 @@ pub async fn node_move(
     };
     if crate::book::first_changed_pos(&items, &new_ids).is_some() {
         let mut tx = state.pool.begin().await?;
+        lock_outline(&mut tx, id).await?;
         for (pos, node_id) in new_ids.iter().enumerate() {
             sqlx::query("UPDATE book_nodes SET order_index=$3 WHERE id=$2 AND project_id=$1")
                 .bind(id)

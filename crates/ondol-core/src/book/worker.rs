@@ -3,8 +3,9 @@
 
 use crate::AppState;
 
+use super::context::{load_writing_context, pgvector_ready};
 use super::prompts::{parse_review, quality_issue_phrase, sanitize_review_body};
-use crate::domain::writing::{assess, keywords, sentences, QualityIssue};
+use crate::domain::writing::{assess, sentences, QualityIssue};
 use super::*;
 
 /// 워커 advisory lock 키(다중 인스턴스 중 1개만).
@@ -284,14 +285,6 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 집필 문맥(롤링 요약·관련 절)에 넣을 수 있는 절인가 — `$param` 은 [`COMPLETE_STATUSES`].
-///
-/// 완성된 절에 더해 **사람 글은 상태와 무관하게** 넣는다. "이어가기"가 다시 쓰지 않아
-/// `stale` 로 남는데(D-308), 빼면 뒤 절이 그 절의 내용을 모른 채 쓰인다.
-fn usable_in_context(param: &str) -> String {
-    format!("(n.status = ANY({param}) OR {HUMAN_TEXT_SQL})")
-}
-
 /// 잡이 절을 쥐고 있는 동안의 절 상태.
 fn working_status(is_review: bool) -> &'static str {
     if is_review {
@@ -417,46 +410,6 @@ async fn store_ai_result(
     Ok(if stored { StoreOutcome::Stored } else { StoreOutcome::Superseded })
 }
 
-/// 작품 바이블(캐릭터·세계관)을 프롬프트용 짧은 줄로 조립(집필·퇴고 공용, §1).
-async fn fetch_bible(
-    pool: &sqlx::PgPool,
-    project_id: i64,
-) -> Result<(Vec<String>, Vec<String>), sqlx::Error> {
-    let characters: Vec<String> = sqlx::query_as::<_, (String, String, String, String, String)>(
-        "SELECT name, role, personality, voice, motivation FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
-    )
-    .bind(project_id)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|(n, r, p, v, m)| {
-        let mut s = n.trim().to_string();
-        if !r.trim().is_empty() {
-            s.push_str(&format!("({})", r.trim()));
-        }
-        let mut parts: Vec<String> = Vec::new();
-        if !p.trim().is_empty() { parts.push(format!("성격 {}", p.trim())); }
-        if !v.trim().is_empty() { parts.push(format!("말투 {}", v.trim())); }
-        if !m.trim().is_empty() { parts.push(format!("동기 {}", m.trim())); }
-        if !parts.is_empty() {
-            s.push_str(" — ");
-            s.push_str(&parts.join("; "));
-        }
-        s
-    })
-    .collect();
-    let lore: Vec<String> = sqlx::query_as::<_, (String, String)>(
-        r#"SELECT "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#,
-    )
-    .bind(project_id)
-    .fetch_all(pool)
-    .await?
-    .into_iter()
-    .map(|(k, v)| if v.trim().is_empty() { k.trim().to_string() } else { format!("{}: {}", k.trim(), v.trim()) })
-    .collect();
-    Ok((characters, lore))
-}
-
 /// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
 async fn process_one(
     state: &AppState,
@@ -492,44 +445,10 @@ async fn process_one(
         anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
     }
 
-    // 캐논(불변 원문) — 항상 그대로 주입.
-    let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
-            .bind(project_id)
-            .fetch_all(&state.pool)
-            .await?;
-    // 아직 회수 안 된 복선(§3.5) — 회수까지 매 절 주입해 작가가 심은 떡밥을 AI가 잊지 않게.
-    let open_threads: Vec<String> = sqlx::query_scalar(
-        "SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id",
-    )
-    .bind(project_id)
-    .fetch_all(&state.pool)
-    .await?;
-    // 작품 바이블(캐릭터·세계관) 주입 — 인물·설정 일관성(§1).
-    let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
-    // 롤링 요약 — 직전 완료 섹션들의 요약을 예산 안에서 누적.
-    // 요약이 없는 절(사람이 고친 절 등)은 본문 발췌로 대신한다.
-    let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(&format!(
-        r#"SELECT n.summary, n.content FROM book_nodes n
-           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2
-             AND n.content <> '' AND {}
-           ORDER BY n.order_index"#,
-        usable_in_context("$3")
-    ))
-    .bind(project_id)
-    .bind(order_index)
-    .bind(COMPLETE_STATUSES)
-    .fetch_all(&state.pool)
-    .await?
-    .into_iter()
-    .map(|(s, c)| summary_or_excerpt(&s, &c))
-    .collect();
-    // 토큰 예산을 모델 컨텍스트 크기에 맞춰 자동 분배(§7) — 작은 모델에서 입력 폭주 방지.
     let budget = budget_for(preset.context_window);
-    let rolling = join_budget(&summaries, budget.summary_budget);
-    // 키워드 RAG(§6): brief 키워드로 과거 완료 절 중 '관련 절' 요약 K개를 점수순으로.
-    // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
-    let rag = rag_related(state, project_id, order_index, &brief, budget.rag_k).await?;
+    let ctx = load_writing_context(state, project_id, order_index, &brief, &budget, true).await?;
+    ctx.omitted.log(node_id);
+    let (characters, lore, open_threads) = (ctx.bible.characters(), ctx.bible.lore(), ctx.bible.open_threads());
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
     let prev: Option<String> = sqlx::query_scalar(
         r#"SELECT content FROM book_nodes
@@ -549,12 +468,12 @@ async fn process_one(
         tone: &tone,
         pov: &pov,
         synopsis: &synopsis,
-        canon: &canon,
+        canon: ctx.bible.canon(),
         characters: &characters,
         lore: &lore,
         open_threads: &open_threads,
-        rolling_summary: &rolling,
-        rag: &rag,
+        rolling_summary: &ctx.rolling,
+        rag: &ctx.rag,
         prev_tail: &prev_tail,
         brief: &brief,
         target_chars,
@@ -628,7 +547,7 @@ async fn process_one(
     let sum_preset = studio_preset(state, "summarizer").await.unwrap_or_else(|_| preset.clone());
     let summarizer = crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout());
     let (pp, pp_failed) = if summarizer.is_enabled() {
-        let (psys, puser) = build_postprocess_prompt(&content, &canon, &open_threads);
+        let (psys, puser) = build_postprocess_prompt(&content, ctx.bible.canon(), &open_threads);
         let psys = super::prompts::with_lang(psys, &wlang); // D-094
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
         let pp_tokens = sum_preset.max_tokens().max(1000);
@@ -699,7 +618,7 @@ async fn process_one(
     // 작가가 바이블에서 승인해야 주입 대상이 된다(오탐은 그 자리에서 삭제).
     for fact in &pp.canon {
         let f = fact.trim();
-        if f.is_empty() || canon.iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
+        if f.is_empty() || ctx.bible.canon().iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
             continue;
         }
         // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
@@ -810,11 +729,8 @@ async fn process_review(
     }
 
     // 캐논(불변 원문) + 전체 줄거리 요약(앞뒤 일관성) + 직전 꼬리/직후 머리(연속성).
-    let canon: Vec<String> =
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
-            .bind(project_id)
-            .fetch_all(&state.pool)
-            .await?;
+    let bible = PromptBible::load(&state.pool, project_id).await?;
+    let (characters, lore) = (bible.characters(), bible.lore());
     let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(
         "SELECT summary, content FROM book_nodes WHERE project_id=$1 AND kind='section' AND content<>'' ORDER BY order_index",
     )
@@ -825,7 +741,13 @@ async fn process_review(
     .map(|(s, c)| summary_or_excerpt(&s, &c))
     .collect();
     let budget = budget_for(preset.context_window);
-    let outline = join_budget(&summaries, budget.summary_budget);
+    let (outline, dropped) = join_budget(&summaries, budget.summary_budget);
+    Omitted {
+        canon: bible.canon().len() - canon_capped(bible.canon(), budget.canon_cap).len(),
+        summaries: dropped,
+        stale_summaries: 0,
+    }
+    .log(node_id);
     let prev: Option<String> = sqlx::query_scalar(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index<$2 AND content<>'' ORDER BY order_index DESC LIMIT 1",
     )
@@ -834,7 +756,6 @@ async fn process_review(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index>$2 AND content<>'' ORDER BY order_index ASC LIMIT 1",
     )
     .bind(project_id).bind(order_index).fetch_optional(&state.pool).await?;
-    let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
 
     let input = ReviewInput {
         directive_from_model: directive_origin == "model",
@@ -843,7 +764,7 @@ async fn process_review(
         tone: &tone,
         pov: &pov,
         synopsis: &synopsis,
-        canon: &canon,
+        canon: bible.canon(),
         characters: &characters,
         lore: &lore,
         outline: &outline,
@@ -892,7 +813,7 @@ async fn process_review(
     //    여러 버전 채팅을 뱉어 한 토막만 남는 경우 — 컨텍스트를 걷어낸 '최소 프롬프트'로 1회 재시도.
     //    (작은 프롬프트에선 같은 모델도 스키마를 잘 지킨다는 점을 이용.)
     if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
-        let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, target_chars);
+        let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, directive_origin == "model", target_chars);
         let msys = super::prompts::with_lang(msys, &wlang); // D-094
         if let Ok((r2, n2, why)) = run(msys, muser).await {
             refused = refused.or(why);
@@ -944,108 +865,6 @@ async fn process_review(
         },
     )
     .await?)
-}
-
-/// 텍스트에서 2글자+ 키워드 추출(중복 제거 없이 순서 보존).
-/// pgvector(임베딩 RAG) 사용 가능 여부 — 확장이 설치돼 있을 때만.
-async fn pgvector_ready(pool: &sqlx::PgPool) -> bool {
-    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pg_extension WHERE extname='vector'")
-        .fetch_one(pool)
-        .await
-        .map(|n| n > 0)
-        .unwrap_or(false)
-}
-
-/// 임베딩 코사인 유사도로 관련 절 K개 "제목: 요약". (벡터 리터럴은 부동소수라 인라인 안전.)
-async fn vector_search(
-    pool: &sqlx::PgPool,
-    project_id: i64,
-    order_index: i64,
-    query: &[f32],
-    k: usize,
-) -> Result<Vec<String>, sqlx::Error> {
-    let lit = format!(
-        "[{}]",
-        query.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",")
-    );
-    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
-        "SELECT n.title, n.summary, n.content FROM book_embeddings e JOIN book_nodes n ON n.id = e.node_id
-         WHERE n.project_id=$1 AND n.order_index < $2 AND n.content <> '' AND {}
-         ORDER BY e.embedding <=> '{lit}'::vector LIMIT $3",
-        usable_in_context("$4")
-    ))
-    .bind(project_id)
-    .bind(order_index)
-    .bind(k as i64)
-    .bind(COMPLETE_STATUSES)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(t, s, c)| format!("{}: {}", t.trim(), summary_or_excerpt(&s, &c)))
-        .collect())
-}
-
-/// RAG(§6): pgvector+임베더가 있으면 **임베딩 유사도**로, 없으면 **키워드 점수**로 관련 절 K개.
-async fn rag_related(
-    state: &AppState,
-    project_id: i64,
-    order_index: i64,
-    brief: &str,
-    k: usize,
-) -> Result<Vec<String>, sqlx::Error> {
-    if k == 0 {
-        return Ok(Vec::new());
-    }
-    let kws = keywords(brief);
-    if kws.is_empty() {
-        return Ok(Vec::new());
-    }
-    // 1차: 임베딩 RAG(pgvector + embedder 배정 있을 때). 실패하면 키워드로 폴백.
-    if pgvector_ready(&state.pool).await {
-        if let Ok(Some(ep)) =
-            crate::ai::resolve_preset(&state.pool, &state.config.app_secret, "embedder").await
-        {
-            if !ep.model.trim().is_empty() {
-                if let Some(qvec) = crate::ai::embed(&state.http, state.config.ai_timeout(), &ep.base_url, &ep.model, &ep.api_key, brief).await
-                {
-                    if let Ok(rows) = vector_search(&state.pool, project_id, order_index, &qvec, k).await {
-                        if !rows.is_empty() {
-                            return Ok(rows);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // 2차(기본): 키워드 점수.
-    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
-        r#"SELECT n.title, n.summary, n.content FROM book_nodes n
-           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2
-             AND n.content <> '' AND {}
-           ORDER BY n.order_index"#,
-        usable_in_context("$3")
-    ))
-    .bind(project_id)
-    .bind(order_index)
-    .bind(COMPLETE_STATUSES)
-    .fetch_all(&state.pool)
-    .await?;
-    let mut scored: Vec<(usize, String)> = rows
-        .into_iter()
-        .filter_map(|(t, s, c)| {
-            let s = summary_or_excerpt(&s, &c);
-            let hay = format!("{t} {s}");
-            let score = kws.iter().filter(|kw| hay.contains(kw.as_str())).count();
-            if score > 0 {
-                Some((score, format!("{}: {s}", t.trim())))
-            } else {
-                None
-            }
-        })
-        .collect();
-    scored.sort_by_key(|e| std::cmp::Reverse(e.0));
-    Ok(scored.into_iter().take(k).map(|(_, s)| s).collect())
 }
 
 /// 품질 게이트(규칙 기반, §10). 통과면 None, 실패면 사유. ①길이 ②주제 이탈 ③직전 절 중복.

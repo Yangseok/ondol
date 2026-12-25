@@ -203,13 +203,9 @@ pub async fn bible_suggest(
     };
     let target = form.target.trim();
     // 카테고리별 기존 항목 한 줄 요약(중복 회피용).
-    let existing: Vec<String> = match target {
-        "character" => sqlx::query_scalar("SELECT name FROM book_characters WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
-        "lore" => sqlx::query_scalar(r#"SELECT "key" FROM book_lore WHERE project_id=$1 ORDER BY id"#).bind(id).fetch_all(&state.pool).await?,
-        "beat" => sqlx::query_scalar("SELECT label FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
-        "thread" => sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 ORDER BY id").bind(id).fetch_all(&state.pool).await?,
-        "canon" => sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id").bind(id).fetch_all(&state.pool).await?,
-        _ => return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response()),
+    let bible = crate::book::PromptBible::load(&state.pool, id).await?;
+    let Some(existing) = bible.existing(target) else {
+        return Ok(axum::Json(serde_json::json!({"error":"target"})).into_response());
     };
     let Some(preset) = studio_preset_opt(&state, "planner").await else {
         return Ok(axum::Json(serde_json::json!({"error":"ai"})).into_response());
@@ -218,14 +214,7 @@ pub async fn bible_suggest(
     let kind_label = if project.kind == "nonfiction" { "논픽션" } else { "소설" };
     // 캐논은 항상 컨텍스트로 — 제안이 확정 설정과 모순되지 않게, 추출 모드에선 원재료(D-107 후속).
     // (target이 canon일 땐 existing이 이미 캐논이라 중복 주입하지 않는다.)
-    let canon: Vec<String> = if target == "canon" {
-        Vec::new()
-    } else {
-        sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id")
-            .bind(id)
-            .fetch_all(&state.pool)
-            .await?
-    };
+    let canon: &[String] = if target == "canon" { &[] } else { bible.canon() };
     let ctx = crate::book::SuggestCtx {
         kind_label,
         title: &project.title,
@@ -234,7 +223,7 @@ pub async fn bible_suggest(
         synopsis: &project.synopsis,
         tone: &project.tone,
         seed: &project.seed,
-        canon: &canon,
+        canon,
         existing: &existing,
         directive: form.directive.trim(),
         from_canon: form.mode.trim() == "from_canon" && target == "character",
@@ -282,12 +271,7 @@ pub async fn report_run(
         None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
         Some(preset) => {
             let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
-            let canon: Vec<String> = sqlx::query_scalar("SELECT statement FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id").bind(id).fetch_all(&state.pool).await?;
-            let chars: Vec<String> = sqlx::query_as::<_, (String, String, String, String)>(
-                "SELECT name, role, personality, voice FROM book_characters WHERE project_id=$1 ORDER BY order_index, id",
-            ).bind(id).fetch_all(&state.pool).await?
-            .into_iter().map(|(n, r, p, v)| format!("{n}({r}) 성격:{p} 말투:{v}")).collect();
-            let threads: Vec<String> = sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id").bind(id).fetch_all(&state.pool).await?;
+            let bible = crate::book::PromptBible::load(&state.pool, id).await?;
             // 장별 요약(장 제목 + 절 요약)
             let nodes: Vec<(String, String, String, String)> = sqlx::query_as(
                 "SELECT kind, title, summary, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
@@ -301,7 +285,7 @@ pub async fn report_run(
                     outline.push_str(&format!("- {}: {s}\n", t.trim()));
                 }
             }
-            let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
+            let (system, prompt) = crate::book::build_report_prompt(bible.canon(), &bible.character_notes(), &bible.open_threads(), &outline);
             let system = crate::book::with_lang(system, &project.writing_lang); // D-094
             // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
             match writer.generate(&system, &prompt, preset.max_tokens()).await {

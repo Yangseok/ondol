@@ -263,6 +263,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/node/{nid}/edit", post(node_edit))
         .route("/studio/{id}/node/{nid}/draft", post(node_draft))
         .route("/studio/{id}/node/{nid}/draft/discard", post(node_draft_discard))
+        .route("/studio/{id}/node/{nid}/assist", post(node_assist))
         .route("/studio/{id}/node/{nid}/clear", post(node_clear))
         .route("/studio/{id}/node/{nid}/regenerate", post(node_regenerate))
         .route("/studio/{id}/node/{nid}/review", post(node_review))

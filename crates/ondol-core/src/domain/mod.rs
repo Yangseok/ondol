@@ -5,6 +5,7 @@
 //! 첫 적용 대상은 상점(주문) 컨텍스트 — 나머지 컨텍스트로 점진 확대한다.
 
 pub mod access;
+pub mod ai_cost;
 /// 앱 로그인 (§11-1) — 세션 없는 클라이언트의 캡차 챌린지·1st-party 판정
 pub mod app_auth;
 /// Apple 로그인 (§11-1) — id_token 클레임 판정·JWKS 키 선택·client_secret 클레임

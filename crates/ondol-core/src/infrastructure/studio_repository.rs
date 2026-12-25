@@ -195,9 +195,10 @@ impl SectionRepository for SqlxSectionRepository {
     async fn archive_conflict(&self, node_id: i64, content: &str) -> anyhow::Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query(
+            // 그사이 지워진 절이면 넣지 않는다 — 호출부가 "절이 없다"로 답한다.
             "INSERT INTO book_node_revisions (node_id, content, source, reason)
-             SELECT $1, $2, 'human', 'st.rev.conflict' WHERE NOT EXISTS
-             (SELECT 1 FROM book_node_revisions WHERE node_id=$1 AND content=$2)",
+             SELECT n.id, $2, 'human', 'st.rev.conflict' FROM book_nodes n WHERE n.id=$1 AND NOT EXISTS
+             (SELECT 1 FROM book_node_revisions WHERE node_id=$1 AND content=$2) FOR KEY SHARE OF n",
         )
         .bind(node_id)
         .bind(content)

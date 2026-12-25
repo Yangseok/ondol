@@ -200,6 +200,11 @@ impl<R: SectionRepository> SectionService<R> {
         self.repo.project_busy(project_id).await
     }
 
+    /// 이 절을 워커가 쓰는 중인가.
+    pub async fn node_busy(&self, project_id: i64, node_id: i64) -> anyhow::Result<bool> {
+        self.repo.node_busy(project_id, node_id).await
+    }
+
     /// `order_index` 뒤의 완료 절을 stale 로. 목차 편집(추가·삭제·이동)도 같은 파급을
     /// 일으키므로 그쪽에서 이 경로로 부른다 — 규칙이 두 곳에 살지 않게.
     pub async fn stale_after(&self, project_id: i64, order_index: i64) -> anyhow::Result<()> {

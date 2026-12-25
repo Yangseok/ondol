@@ -212,6 +212,27 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 
 목차를 만드는 중에도 둘 다 받는다. 그사이 저장된 글이 있으면 목차를 바꾸지 않는다(D-316).
 
+### 고른 문장 AI 와 이어쓰기 (D-317)
+
+`POST /studio/{id}/node/{nid}/assist` 는 제안만 돌려준다. 원고·초안·버전은 바꾸지 않는다.
+
+| 입력 | |
+|---|---|
+| `mode` | `polish` 다듬기 · `expand` 늘리기 · `dialogue` 대사 · `tone` 문체 · `continue` 이어쓰기 |
+| `selection` | 고른 글(1~6,000자). 이어쓰기는 쓰지 않는다 |
+| `before`·`after` | 고른 글(이어쓰기는 커서) 바로 앞·뒤(각 1,200자까지). 이어쓰기는 `before` 가 있어야 한다 |
+| `directive` | 작가의 지시(2,000자까지, 선택) |
+| `base_version` | 본문의 판(필수) |
+| `estimate=1` | 모델을 부르지 않고 예상만 |
+
+- 예상: `{"estimate":{"in_low","in_high","out_high","calls":1},"omitted":{…}}` — 토큰 수. 금액은 없다. `out_high` 는 모델에 허용한 최대 출력이다.
+- 실행: `{"text":"…","omitted":{"canon","summaries","stale_summaries"}}` — `omitted` 는 넣지 못한 자료의 수.
+- 거절: `{"error":…}` — 403 `auth`, 404 `not_found`, 422 `mode`·`empty`·`too_long`, 409 `conflict`(`current_version` 포함)·`busy`.
+  모델 쪽 사정은 200 으로 `ai`(모델 없음)·`quota`·`fail`·`parse`. 문구는 `st.assist.err.<코드>`.
+
+적용 순서: 편집기에 확정하지 않은 글이 있으면 먼저 `edit` 로 확정 → 받은 `content_version` 으로 `assist` →
+고른 글이 그대로인지 확인 → 바꾼 본문 전체를 `edit`(`origin=ai`)로 저장. 그래야 적용 직전 글로 되돌아갈 수 있다.
+
 ## D. 발행(export) — 마크다운·PDF·게시판·위키
 
 - **마크다운**: 전문 1개 `.md`(보존성).
@@ -289,6 +310,8 @@ LLM 출력이 다시 프롬프트로 들어가는 두 경로(비평 → 퇴고 �
 - 퇴고 지시는 `book_jobs.directive_origin`(human|model)을 갖는다.
   `model` 이면 system 의 "최우선 지시"로 승격하지 않고 user 블록에 `[모델 제안 — 참고]` 로만 싣는다.
 - 지시문은 `escape_directive` 로 프롬프트 구분자(`「」`·줄머리 `[섹션]`)를 무력화하고 2000자로 자른다.
+- 고른 문장·이어쓰기의 원고는 이스케이프하지 않고, 보내는 글 어디에도 없는 길이의 `=` 줄로 감싼다 (D-317).
+- 프롬프트용 설정 조회는 `book/bible.rs` 의 `PromptBible` 한 곳이다 (D-318).
 - 자동 승격 캐논은 `book_canon.status='pending'` 으로 저장되며, **작가가 승인해야** 주입된다.
   집필·퇴고·비평·바이블 제안·리포트의 캐논 조회는 모두 `status='approved'` 만 본다.
 
