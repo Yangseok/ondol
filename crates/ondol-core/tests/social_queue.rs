@@ -17,6 +17,10 @@ async fn clean_slate(app: &TestApp) {
     ondol_core::sqlx::query("DELETE FROM social_deliveries WHERE post_id IN (SELECT id FROM social_posts WHERE is_evergreen OR slot_id IS NOT NULL)").execute(&app.pool).await.unwrap();
     ondol_core::sqlx::query("UPDATE social_posts SET is_evergreen = FALSE, evergreen_recycled_at = NULL, slot_id = NULL").execute(&app.pool).await.unwrap();
     ondol_core::sqlx::query("DELETE FROM social_slots").execute(&app.pool).await.unwrap();
+    // 앞선 실행의 social_rules 가 다음 정각으로 예약해 둔 글이 쌓인다. 정각이 지나 도래하면 워커가
+    // 한 번에 집는 20건을 먼저 채워 이 파일의 전달이 밀리고, 실제 채널 주소로 요청까지 나간다.
+    ondol_core::sqlx::query("UPDATE social_posts SET status = 'failed' WHERE status IN ('scheduled', 'publishing')").execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE social_deliveries SET status = 'failed' WHERE status IN ('pending', 'sending')").execute(&app.pool).await.unwrap();
 }
 
 async fn seed_account(app: &TestApp, admin: &reqwest::Client, kind: &str, label: &str, credential: &str) -> i64 {
