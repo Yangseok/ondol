@@ -2384,6 +2384,7 @@
   "st.resume": "▶ 재개",
   "st.rev.cleared": "본문 비우기",
   "st.rev.edited": "직접 수정",
+  "st.rev.late": "종료 뒤 도착(본문에 넣지 않음)",
   "st.rev.reset_kept": "초기화 전 보존본",
   "st.rev.reverted": "되돌리기",
   "st.rev.written": "집필",

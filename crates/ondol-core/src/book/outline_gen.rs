@@ -137,11 +137,15 @@ pub(crate) fn part_boundaries(chapter_count: usize, parts: i64) -> Vec<usize> {
 
 /// 기획으로 목차 트리를 AI 생성해 **기존 목차를 교체**한다(성공 시에만 교체).
 /// 워커(kind='outline' 잡)에서 호출 — 실패는 anyhow 오류로 올려 잡 재시도/failed 처리에 맡긴다.
+///
+/// 응답을 기다리는 사이 "종료"로 잡이 사라졌으면 아무것도 바꾸지 않고 `false` 를 준다 (D-309) —
+/// 교체는 원고와 버전 이력을 함께 지우므로 늦은 결과를 받아들이면 되돌릴 길이 없다.
 pub async fn generate_outline(
     state: &AppState,
+    job_id: i64,
     project_id: i64,
     params: &OutlineGenParams,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let Some((title, pkind, genre, logline, tone, synopsis, target_chars, writing_lang)) =
         sqlx::query_as::<_, (String, String, String, String, String, String, i64, String)>(
             "SELECT title, kind, genre, logline, tone, synopsis, target_chars, writing_lang
@@ -255,6 +259,15 @@ pub async fn generate_outline(
     // 예전에는 개별 문장이라, 삭제 후 삽입 도중 실패하면 **목차가 빈 채로 남았다**
     // (리비전도 CASCADE 로 함께 사라져 복구 불가). 이제 중간 실패 시 통째로 롤백된다.
     let mut tx = state.pool.begin().await?;
+    // 잡 행을 잠근다 — "종료"가 끼어들면 이 교체가 끝난 뒤에 처리된다.
+    let ours: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM book_jobs WHERE id=$1 AND status='running' FOR UPDATE")
+            .bind(job_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if ours.is_none() {
+        return Ok(false);
+    }
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1")
         .bind(project_id)
         .execute(&mut *tx)
@@ -311,7 +324,7 @@ pub async fn generate_outline(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

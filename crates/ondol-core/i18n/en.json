@@ -2384,6 +2384,7 @@
   "st.resume": "▶ Resume",
   "st.rev.cleared": "Text cleared",
   "st.rev.edited": "Manual edit",
+  "st.rev.late": "Arrived after stop (not applied)",
   "st.rev.reset_kept": "Kept before reset",
   "st.rev.reverted": "Reverted",
   "st.rev.written": "Written",

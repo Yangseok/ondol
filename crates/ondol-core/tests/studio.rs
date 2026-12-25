@@ -1083,9 +1083,9 @@ async fn publish_markdown_and_board() {
     // md 첨부 1건
     let (atts,): (i64,) = ondol_core::sqlx::query_as("SELECT COUNT(*) FROM attachments WHERE post_id=$1").bind(post_id).fetch_one(&app.pool).await.unwrap();
     assert_eq!(atts, 1, "전문 md 첨부");
-    // export 이력 + status published
+    // 초안 글만 만들었다 — 책은 공개되지 않는다(공개는 리더 공개 설정이 맡는다)
     let (st,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
-    assert_eq!(st, "published");
+    assert_eq!(st, "planning");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2622,4 +2622,1184 @@ async fn publisher_does_not_hear_its_own_echo() {
     })
     .await;
     assert!(echo.is_err(), "자기가 보낸 알림이 되돌아와 두 번 도착하면 안 된다");
+}
+
+// ── 원고 보호 (D-308~D-310) — 사람 글·종료·초안 발행·소속 확인 ─────────────────
+
+/// 로컬 포트에 뜨는 가짜 OpenAI 호환 서버. `studio` 용도에 배정된 채로 돌려준다.
+///
+/// 받은 요청(system·user 이어 붙인 글)을 모아 프롬프트 내용을 검사하고, `hold` 면 응답을
+/// [`FakeLlm::release`] 까지 붙잡아 "응답을 기다리는 사이 사람이 손댄" 상황을 만든다.
+struct FakeLlm {
+    preset_id: i64,
+    prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    arrived: std::sync::Arc<ondol_core::tokio::sync::Semaphore>,
+    gate: std::sync::Arc<ondol_core::tokio::sync::Semaphore>,
+}
+
+/// 앞에서부터 이 횟수만큼 500 으로 실패한 뒤 정상 응답한다.
+struct FakeReply {
+    body: String,
+    revised: String,
+    fail_first: usize,
+    hold: bool,
+    /// 구조화 출력을 못 지키는 백엔드 — 퇴고 결과를 JSON 없이 맨 글로 답한다.
+    plain: bool,
+}
+
+impl Default for FakeReply {
+    fn default() -> Self {
+        Self { body: long_text("에이아이"), revised: long_text("퇴고본"), fail_first: 0, hold: false, plain: false }
+    }
+}
+
+impl FakeLlm {
+    async fn start(app: &TestApp, reply: FakeReply) -> Self {
+        use ondol_core::axum;
+        use ondol_core::serde_json::{json, Value};
+        use ondol_core::tokio::sync::Semaphore;
+        let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let arrived = std::sync::Arc::new(Semaphore::new(0));
+        let gate = std::sync::Arc::new(Semaphore::new(if reply.hold { 0 } else { 1000 }));
+        let (p, a, g) = (prompts.clone(), arrived.clone(), gate.clone());
+        let reply = std::sync::Arc::new(reply);
+        let router = axum::Router::new().route(
+            "/v1/embeddings",
+            axum::routing::post(|| async { axum::Json(json!({"data": [{"embedding": vec![0.5; 768]}]})) }),
+        ).route(
+            "/v1/chat/completions",
+            axum::routing::post(move |axum::Json(req): axum::Json<Value>| {
+                let (p, a, g, reply) = (p.clone(), a.clone(), g.clone(), reply.clone());
+                async move {
+                    let text = req["messages"]
+                        .as_array()
+                        .map(|m| m.iter().filter_map(|x| x["content"].as_str()).collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default();
+                    let nth = {
+                        let mut seen = p.lock().unwrap();
+                        seen.push(text);
+                        seen.len()
+                    };
+                    a.add_permits(1);
+                    g.acquire().await.unwrap().forget();
+                    if nth <= reply.fail_first {
+                        return (axum::http::StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({})));
+                    }
+                    let props = &req["response_format"]["json_schema"]["schema"]["properties"];
+                    let content = if props.get("chapters").is_some() {
+                        json!({"chapters": [{"title": "새 장", "sections": [{"title": "새 절", "brief": "새 요지"}]}]}).to_string()
+                    } else if props.get("revised").is_some() && reply.plain {
+                        reply.revised.clone()
+                    } else if props.get("revised").is_some() {
+                        json!({"revised": reply.revised, "note": "다듬음"}).to_string()
+                    } else if props.get("summary").is_some() {
+                        json!({"summary": "새로 만든 요약", "canon": ["에이아이가 뽑은 설정"],
+                               "resolved": ["붉은 열쇠"], "contradictions": []}).to_string()
+                    } else {
+                        reply.body.clone()
+                    };
+                    (axum::http::StatusCode::OK, axum::Json(json!({"choices": [{"message": {"content": content}}]})))
+                }
+            }),
+        );
+        let listener = ondol_core::tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        ondol_core::tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        // 역할별 배정이 남아 있으면 기본 `studio` 대신 그쪽을 쓴다 — 지난 실행 것을 걷어낸다 (D-044).
+        ondol_core::sqlx::query("DELETE FROM ai_assignments WHERE purpose LIKE 'studio%' OR purpose='embedder'")
+            .execute(&app.pool).await.unwrap();
+        let preset_id: i64 = ondol_core::sqlx::query_scalar(
+            "INSERT INTO ai_presets (name, provider, model, base_url) VALUES ($1,'openai_compat','fake',$2) RETURNING id",
+        )
+        .bind(format!("QA-가짜-{}", uniq()))
+        .bind(format!("http://{addr}/v1"))
+        .fetch_one(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("INSERT INTO ai_assignments (purpose, preset_id) VALUES ('studio',$1)")
+            .bind(preset_id).execute(&app.pool).await.unwrap();
+        Self { preset_id, prompts, arrived, gate }
+    }
+
+    fn prompts(&self) -> Vec<String> {
+        self.prompts.lock().unwrap().clone()
+    }
+
+    /// 첫 요청이 도착할 때까지 기다린다 — 워커가 응답을 기다리는 중임이 확정된다.
+    async fn wait_arrival(&self) {
+        ondol_core::tokio::time::timeout(std::time::Duration::from_secs(20), self.arrived.acquire())
+            .await
+            .expect("모델 호출이 오지 않았다")
+            .unwrap()
+            .forget();
+    }
+
+    fn release(&self) {
+        self.gate.add_permits(1000);
+    }
+
+    /// 다른 테스트가 이 배정을 물려받지 않게 회수한다(관례).
+    async fn finish(self, app: &TestApp, pid: i64) {
+        ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("DELETE FROM ai_assignments WHERE preset_id=$1").bind(self.preset_id).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("DELETE FROM ai_presets WHERE id=$1").bind(self.preset_id).execute(&app.pool).await.unwrap();
+    }
+}
+
+/// 품질 게이트를 지나는 본문 — 200자를 넘고 같은 문장·같은 3어절이 없다.
+fn long_text(tag: &str) -> String {
+    (1..=14).map(|i| format!("{tag}{i}째 장면에서 인물{i}이 문을{i} 열었다{i}.")).collect::<Vec<_>>().join(" ")
+}
+
+/// 새 책 — 워커가 이 책의 잡만 집도록 다른 책은 멈춰 둔다 (공유 테스트 DB, D-044).
+async fn new_book(app: &TestApp, u: &common::User, title: &str) -> i64 {
+    let res = app.post_form(&u.client, "/studio", "/studio/new", &[("title", title), ("model_preset", "local")]).await;
+    let pid: i64 = location(&res).trim_start_matches("/studio/").trim_end_matches("/plan").parse().unwrap();
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id<>$1").bind(pid).execute(&app.pool).await.unwrap();
+    pid
+}
+
+/// AI 가 쓴 절 하나 — 본문이 있으면 집필 버전도 함께 남긴다(실제 집필과 같은 모양).
+async fn ai_section(app: &TestApp, pid: i64, oi: i64, content: &str, summary: &str, status: &str) -> i64 {
+    let nid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title,content,summary,char_count,status,target_chars)
+         VALUES ($1,$2,1,'section',$3,$4,$5,char_length($4),$6,0) RETURNING id",
+    )
+    .bind(pid).bind(oi).bind(format!("{oi}절")).bind(content).bind(summary).bind(status)
+    .fetch_one(&app.pool).await.unwrap();
+    if !content.is_empty() {
+        ondol_core::sqlx::query(
+            "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai','st.rev.written')",
+        )
+        .bind(nid).bind(content).bind(summary).execute(&app.pool).await.unwrap();
+    }
+    nid
+}
+
+async fn node_post(app: &TestApp, u: &common::User, pid: i64, nid: i64, action: &str, fields: &[(&str, &str)]) -> reqwest::Response {
+    app.post_form(&u.client, &format!("/studio/{pid}/node/{nid}/{action}"), &format!("/studio/{pid}/outline"), fields).await
+}
+
+/// (본문, 요약, 상태)
+async fn node_row(app: &TestApp, nid: i64) -> (String, String, String) {
+    ondol_core::sqlx::query_as("SELECT content, summary, status FROM book_nodes WHERE id=$1")
+        .bind(nid).fetch_one(&app.pool).await.unwrap()
+}
+
+async fn queued_nodes(app: &TestApp, pid: i64) -> Vec<i64> {
+    ondol_core::sqlx::query_scalar(
+        "SELECT j.node_id FROM book_jobs j JOIN book_nodes n ON n.id=j.node_id
+          WHERE j.project_id=$1 AND j.kind='section' AND j.status='pending' ORDER BY n.order_index",
+    )
+    .bind(pid).fetch_all(&app.pool).await.unwrap()
+}
+
+async fn latest_revision(app: &TestApp, nid: i64) -> (i64, String, String, String) {
+    ondol_core::sqlx::query_as(
+        "SELECT id, content, source, reason FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(nid).fetch_one(&app.pool).await.unwrap()
+}
+
+/// 앞 절을 고쳐 뒤 절이 stale 이 돼도, "이어가기"는 사람이 고친 절을 다시 쓰지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn continue_writing_never_rewrites_a_human_edited_section() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "사람글보호QA").await;
+    let s1 = ai_section(&app, pid, 1, "에이아이 1절", "요약1", "drafted").await;
+    let human = ai_section(&app, pid, 2, "에이아이 2절", "요약2", "drafted").await;
+    let ai = ai_section(&app, pid, 3, "에이아이 3절", "요약3", "drafted").await;
+    let empty = ai_section(&app, pid, 4, "", "", "pending").await;
+
+    node_post(&app, &admin, pid, human, "edit", &[("content", "사람이 고친 2절")]).await;
+    // 승인은 본문을 바꾸지 않는다 — 여전히 사람 글이다.
+    node_post(&app, &admin, pid, human, "approve", &[]).await;
+    node_post(&app, &admin, pid, s1, "edit", &[("content", "사람이 고친 1절")]).await;
+    assert_eq!(node_row(&app, human).await.2, "stale", "앞 절을 고치면 뒤 절은 stale (D-105)");
+    assert_eq!(node_row(&app, ai).await.2, "stale");
+
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/start"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert_eq!(queued_nodes(&app, pid).await, vec![ai, empty], "AI 가 쓴 stale 절과 빈 절만 적재");
+    assert_eq!(node_row(&app, human).await.0, "사람이 고친 2절");
+
+    // 비우면 빈 절이다 — 다시 집필 대상이 된다.
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    node_post(&app, &admin, pid, human, "clear", &[]).await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(queued_nodes(&app, pid).await, vec![human, ai, empty], "사람이 비운 절은 쓴다");
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 사람 글인지는 **지금 본문**을 따라간다 — 되돌리기·콕 집은 재생성 뒤에도 맞아야 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn human_text_protection_follows_reverts_and_explicit_regeneration() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "출처추적QA").await;
+    let nid = ai_section(&app, pid, 1, "에이아이 본문", "요약", "drafted").await;
+    let ai_rev = latest_revision(&app, nid).await.0;
+    node_post(&app, &admin, pid, nid, "edit", &[("content", "사람 본문")]).await;
+    let human_rev = latest_revision(&app, nid).await.0;
+    let make_stale = || async {
+        ondol_core::sqlx::query("UPDATE book_nodes SET status='stale' WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
+        ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    };
+
+    // AI 버전으로 되돌리면 지금 본문은 AI 글이다 (되돌리기 버전의 source 는 'human' 인데도).
+    node_post(&app, &admin, pid, nid, &format!("revert/{ai_rev}"), &[]).await;
+    make_stale().await;
+    assert_eq!(queued_nodes(&app, pid).await, vec![nid], "되돌린 AI 글은 지금처럼 다시 쓴다");
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+
+    // 사람 버전으로 되돌리면 다시 사람 글이다.
+    node_post(&app, &admin, pid, nid, &format!("revert/{human_rev}"), &[]).await;
+    make_stale().await;
+    assert!(queued_nodes(&app, pid).await.is_empty(), "되돌린 사람 글은 다시 쓰지 않는다");
+
+    // 콕 집은 재생성은 사람 글이라도 허용하고, 이어서 누른 "이어가기"가 그 지시를 지우지 않는다.
+    node_post(&app, &admin, pid, nid, "regenerate", &[]).await;
+    assert_eq!(queued_nodes(&app, pid).await, vec![nid]);
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(queued_nodes(&app, pid).await, vec![nid], "명시한 재생성 지시는 남는다");
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 퇴고한 절도 완성된 절이라 앞이 바뀌면 stale 이 된다. 재생성을 지시했다가 "종료"한 사람 글은
+/// "이어가기"가 다시 집지 않고, 내용이 그대로인 저장은 요약을 지우지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn stale_covers_reviewed_and_stop_cancels_explicit_regeneration() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "경계QA").await;
+    let s1 = ai_section(&app, pid, 1, "1절 본문", "1절 요약", "drafted").await;
+    let s2 = ai_section(&app, pid, 2, "2절 본문", "2절 요약", "reviewed").await;
+
+    node_post(&app, &admin, pid, s1, "edit", &[("content", " 1절 본문 ")]).await;
+    assert_eq!(node_row(&app, s1).await.1, "1절 요약", "내용이 그대로면 요약도 그대로다");
+    assert_eq!(node_row(&app, s2).await.2, "stale", "퇴고한 절도 바뀐 맥락 위의 글이 된다");
+
+    node_post(&app, &admin, pid, s2, "edit", &[("content", "사람이 쓴 2절")]).await;
+    node_post(&app, &admin, pid, s2, "regenerate", &[]).await;
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}"), &[]).await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert!(queued_nodes(&app, pid).await.is_empty(), "종료로 거둔 지시를 이어가기가 되살리면 안 된다");
+    assert_eq!(node_row(&app, s2).await.0, "사람이 쓴 2절");
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 대기 중에 사람이 먼저 고친 절은 생성하지 않는다 — 그 뒤 stale 이 돼도 마찬가지다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn queued_section_job_is_skipped_when_human_saved_first() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "대기중수정QA").await;
+    let s1 = ai_section(&app, pid, 1, "에이아이 1절", "요약1", "drafted").await;
+    let s2 = ai_section(&app, pid, 2, "에이아이 2절", "요약2", "stale").await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(queued_nodes(&app, pid).await, vec![s2]);
+
+    node_post(&app, &admin, pid, s2, "edit", &[("content", "사람이 먼저 고친 2절")]).await;
+    node_post(&app, &admin, pid, s1, "edit", &[("content", "사람이 고친 1절")]).await;
+    assert_eq!(node_row(&app, s2).await.2, "stale");
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    assert_eq!(node_row(&app, s2).await.0, "사람이 먼저 고친 2절", "대기 중 고친 글을 덮으면 안 된다");
+
+    // 잡이 남아 있더라도(동시 저장) 선점에 실패하면 모델을 부르지 않고 잡을 닫는다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(s2).execute(&app.pool).await.unwrap();
+    for kind in ["section", "review"] {
+        let status = if kind == "review" { "stale" } else { "drafted" };
+        ondol_core::sqlx::query("UPDATE book_nodes SET status=$2 WHERE id=$1").bind(s2).bind(status).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,$3)")
+            .bind(pid).bind(s2).bind(kind).execute(&app.pool).await.unwrap();
+        ondol_core::book::process_queue(&app.state).await.unwrap();
+        let (content, _, st) = node_row(&app, s2).await;
+        assert_eq!((content.as_str(), st.as_str()), ("사람이 먼저 고친 2절", status), "{kind}");
+    }
+    let open: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM book_jobs WHERE project_id=$1 AND status<>'done'")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(open, 0, "건너뛴 잡은 닫힌다");
+    assert!(llm.prompts().is_empty(), "선점하지 못한 절에 모델을 부르지 않는다");
+    llm.finish(&app, pid).await;
+}
+
+/// "종료" 뒤 도착한 AI 결과는 버전 이력에만 남는다 — 집필·퇴고 모두.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn late_ai_result_after_stop_is_kept_as_revision_only() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    for kind in ["section", "review"] {
+        let llm = FakeLlm::start(&app, FakeReply { hold: true, ..Default::default() }).await;
+        let pid = new_book(&app, &admin, "늦은결과QA").await;
+        let original = long_text("원본");
+        let start = if kind == "review" { "drafted" } else { "stale" };
+        let nid = ai_section(&app, pid, 1, &original, "원래 요약", start).await;
+        ondol_core::sqlx::query("INSERT INTO book_threads (project_id,label) VALUES ($1,'붉은 열쇠')")
+            .bind(pid).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,$3)")
+            .bind(pid).bind(nid).bind(kind).execute(&app.pool).await.unwrap();
+
+        let state = app.state.clone();
+        let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+        llm.wait_arrival().await;
+        app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}"), &[]).await;
+        let after_stop = node_row(&app, nid).await;
+        llm.release();
+        worker.await.unwrap().unwrap();
+
+        assert_eq!(node_row(&app, nid).await, after_stop, "{kind}: 종료 뒤 결과가 본문을 덮었다");
+        assert_eq!(after_stop.0, original);
+        let (late_id, content, source, reason) = latest_revision(&app, nid).await;
+        assert_eq!(content, if kind == "review" { long_text("퇴고본") } else { long_text("에이아이") }, "{kind}: 결과는 이력에 남는다");
+        assert_eq!(source, if kind == "review" { "ai_review" } else { "ai" });
+        assert_eq!(reason, "st.rev.late");
+        let (canon, open): (i64, i64) = ondol_core::sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM book_canon WHERE project_id=$1),
+                    (SELECT COUNT(*) FROM book_threads WHERE project_id=$1 AND status='open')",
+        ).bind(pid).fetch_one(&app.pool).await.unwrap();
+        assert_eq!((canon, open), (0, 1), "{kind}: 캐논 제안·복선 회수가 일어나면 안 된다");
+        // 화면: "현재"는 늦은 결과가 아니라 지금 본문의 버전이고, 늦은 결과는 되돌리기로 꺼낼 수 있다.
+        for view in ["", "/panel"] {
+            let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}{view}")).await;
+            assert!(html.contains(&format!("/revert/{late_id}")), "{kind}{view}: 늦은 결과를 고를 수 없다");
+            assert!(!html.contains("st.rev.late"), "번역 키가 그대로 보인다");
+        }
+        llm.finish(&app, pid).await;
+    }
+}
+
+/// 응답을 기다리는 사이 절이 그 잡의 손을 떠났으면(잡은 아직 running) 역시 본문이 되지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn ai_result_is_not_stored_when_the_section_left_the_job_state() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { hold: true, ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "상태이탈QA").await;
+    let nid = ai_section(&app, pid, 1, "", "", "pending").await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    let state = app.state.clone();
+    let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+    llm.wait_arrival().await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET content='사람 글', status='drafted' WHERE id=$1")
+        .bind(nid).execute(&app.pool).await.unwrap();
+    llm.release();
+    worker.await.unwrap().unwrap();
+    let (content, _, status) = node_row(&app, nid).await;
+    assert_eq!((content.as_str(), status.as_str()), ("사람 글", "drafted"));
+    assert_eq!(latest_revision(&app, nid).await.3, "st.rev.late");
+    llm.finish(&app, pid).await;
+}
+
+/// "종료" 뒤 도착한 **실패**도 절 상태를 바꾸지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn late_failure_after_stop_leaves_the_section_alone() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    for kind in ["section", "review"] {
+        let llm = FakeLlm::start(&app, FakeReply { hold: true, fail_first: 100, ..Default::default() }).await;
+        let pid = new_book(&app, &admin, "늦은실패QA").await;
+        let start = if kind == "review" { "drafted" } else { "stale" };
+        let nid = ai_section(&app, pid, 1, &long_text("원본"), "요약", start).await;
+        // 마지막 시도 — 이번에 실패하면 절 상태를 바꾸는 갈래로 간다.
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,attempts) VALUES ($1,$2,$3,2)")
+            .bind(pid).bind(nid).bind(kind).execute(&app.pool).await.unwrap();
+        let state = app.state.clone();
+        let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+        llm.wait_arrival().await;
+        app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}"), &[]).await;
+        // 종료 직후 사람이 승인했다 — 늦은 실패가 이것을 되돌리면 안 된다.
+        node_post(&app, &admin, pid, nid, "approve", &[]).await;
+        llm.release();
+        worker.await.unwrap().unwrap();
+        assert_eq!(node_row(&app, nid).await.2, "approved", "{kind}: 늦은 실패가 상태를 바꿨다");
+        llm.finish(&app, pid).await;
+    }
+}
+
+/// 한 번 실패한 잡은 다음 시도에서 정상 집필된다 — 선점 조건이 재시도를 막으면 안 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_failed_attempt_is_retried_and_stored() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { fail_first: 1, ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "재시도QA").await;
+    let nid = ai_section(&app, pid, 1, "", "", "pending").await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let (content, summary, status) = node_row(&app, nid).await;
+    assert_eq!((content, summary.as_str(), status.as_str()), (long_text("에이아이"), "새로 만든 요약", "drafted"));
+    llm.finish(&app, pid).await;
+}
+
+/// 퇴고한 절의 요약도 다음 절 집필 문맥에 들어간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn reviewed_section_summary_reaches_the_next_prompt() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "퇴고문맥QA").await;
+    ai_section(&app, pid, 1, "초고 본문", "초고절 요약", "drafted").await;
+    ai_section(&app, pid, 2, "퇴고 본문", "퇴고절 요약", "reviewed").await;
+    ai_section(&app, pid, 3, "검토 본문", "검토필요절 요약", "needs_review").await;
+    let target = ai_section(&app, pid, 4, "", "", "pending").await;
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')")
+        .bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let prompt = llm.prompts().first().cloned().expect("집필 호출");
+    assert!(prompt.contains("초고절 요약"));
+    assert!(prompt.contains("퇴고절 요약"), "퇴고한 절의 요약이 문맥에서 빠졌다");
+    assert!(!prompt.contains("검토필요절 요약"), "검토 필요 절은 완성된 절이 아니다");
+    llm.finish(&app, pid).await;
+}
+
+/// 사람이 고친 절의 옛 요약은 문맥에 들어가지 않고, 본문 발췌가 대신한다. 저장은 모델을 부르지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn edited_section_reaches_prompts_as_excerpt_not_old_summary() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "낡은요약QA").await;
+    let edited = ai_section(&app, pid, 1, "주인공은 살아남았다.", "주인공이 살아남는다는 옛 요약", "drafted").await;
+    let ai_rev = latest_revision(&app, edited).await.0;
+    // 바로 앞 절 본문은 "직전 꼬리"로 원래 들어간다 — 발췌를 가려 보려고 한 절을 사이에 둔다.
+    let between = ai_section(&app, pid, 2, "사이 절 본문", "사이 절 요약", "drafted").await;
+    let target = ai_section(&app, pid, 3, "", "", "pending").await;
+    node_post(&app, &admin, pid, edited, "edit", &[("content", "주인공은 다리에서 떨어졌다.")]).await;
+    assert!(llm.prompts().is_empty(), "저장할 때 모델을 부르지 않는다");
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(between).execute(&app.pool).await.unwrap();
+
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')")
+        .bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let writing = llm.prompts().first().cloned().expect("집필 호출");
+    assert!(!writing.contains("옛 요약"), "낡은 요약이 집필 문맥에 들어갔다");
+    assert!(writing.contains("다리에서 떨어졌다"), "고친 본문이 문맥에서 사라졌다");
+
+    // 퇴고 문맥과 일관성 리포트도 같은 자료를 쓴다.
+    let seen = llm.prompts().len();
+    ondol_core::book::enqueue_review_one(&app.pool, pid, target, "", "human").await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/report/run"), &format!("/studio/{pid}/report"), &[]).await;
+    let later = llm.prompts()[seen..].to_vec();
+    assert!(later.len() >= 2, "퇴고와 리포트 호출");
+    for p in &later {
+        assert!(!p.contains("옛 요약"), "낡은 요약이 들어갔다");
+        assert!(p.contains("다리에서 떨어졌다"), "발췌가 빠졌다");
+    }
+
+    // 되돌리면 그 본문의 요약이 함께 돌아온다.
+    node_post(&app, &admin, pid, edited, &format!("revert/{ai_rev}"), &[]).await;
+    let (content, summary, _) = node_row(&app, edited).await;
+    assert_eq!((content.as_str(), summary.as_str()), ("주인공은 살아남았다.", "주인공이 살아남는다는 옛 요약"));
+    llm.finish(&app, pid).await;
+}
+
+/// 영어·일본어 책의 퇴고가 저장되고, 한국어 책은 영어 사고 과정을 계속 거른다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn review_result_is_judged_in_the_writing_language() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let en = "The lantern went out before midnight. Mara counted the steps back to the harbor and did not turn around.";
+    let ja = "灯りは真夜中の前に消えた。マラは港までの階段を数えながら、一度も振り返らずに歩いていった。";
+    let cases = [("en", en, true), ("ja", ja, true), ("ko", en, false), ("ko", &*long_text("한국어"), true)]
+        .map(|(l, t, ok)| (l, t.to_string(), ok));
+    for (lang, revised, accepted) in cases {
+        let llm = FakeLlm::start(&app, FakeReply { revised: revised.clone(), ..Default::default() }).await;
+        let pid = new_book(&app, &admin, "퇴고언어QA").await;
+        ondol_core::sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1").bind(pid).bind(lang).execute(&app.pool).await.unwrap();
+        let original = revised.chars().rev().collect::<String>();
+        let nid = ai_section(&app, pid, 1, &original, "", "drafted").await;
+        ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "", "human").await.unwrap();
+        for _ in 0..3 {
+            ondol_core::book::process_queue(&app.state).await.unwrap();
+        }
+        let (content, _, status) = node_row(&app, nid).await;
+        let expected = if accepted { (revised, "reviewed") } else { (original, "drafted") };
+        assert_eq!((content, status.as_str()), expected, "{lang}");
+        llm.finish(&app, pid).await;
+    }
+}
+
+/// 게시판·연재로 **초안**을 보내는 것은 책을 공개하지 않는다. 이미 공개한 책은 공개로 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn sending_drafts_to_a_board_does_not_publish_the_book() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let slug = app.create_board().await;
+    for target in ["board", "serial"] {
+        for before in ["writing", "published"] {
+            let pid = new_book(&app, &admin, "초안발행QA").await;
+            ondol_core::sqlx::query("INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장')")
+                .bind(pid).execute(&app.pool).await.unwrap();
+            ai_section(&app, pid, 1, "아직 공개하지 않은 원고", "", "drafted").await;
+            ondol_core::sqlx::query("UPDATE book_projects SET status=$2 WHERE id=$1").bind(pid).bind(before).execute(&app.pool).await.unwrap();
+            app.post_form(&admin.client, &format!("/studio/{pid}/publish/{target}"), &format!("/studio/{pid}/publish"), &[("board", &slug)]).await;
+            let (status, sent): (String, i64) = ondol_core::sqlx::query_as(
+                "SELECT status, (SELECT COUNT(*) FROM book_exports WHERE project_id=$1 AND format=$2) FROM book_projects WHERE id=$1",
+            ).bind(pid).bind(target).fetch_one(&app.pool).await.unwrap();
+            assert_eq!(sent, 1, "{target}: 초안 글은 만들어진다");
+            assert_eq!(status, before, "{target}: 초안이 책 상태를 바꿨다");
+        }
+    }
+}
+
+/// 복선에는 **이 책의 절**만 붙는다 — 남의 책 절 번호는 저장되지 않고 제목도 새지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn threads_only_point_at_sections_of_the_same_project() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let theirs = new_book(&app, &owner, "남의책").await;
+    let foreign = ai_section(&app, theirs, 1, "남의 본문", "", "drafted").await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET title='남의비밀제목' WHERE id=$1").bind(foreign).execute(&app.pool).await.unwrap();
+    let me = app.register().await;
+    app.grant_caps(&me.username, &["studio"]).await;
+    let pid = new_book(&app, &me, "내책").await;
+    let mine = ai_section(&app, pid, 1, "내 본문", "", "drafted").await;
+    let threads = format!("/studio/{pid}/threads");
+
+    app.post_form(&me.client, &format!("{threads}/add"), &threads, &[("label", "떡밥"), ("planted_node", &foreign.to_string())]).await;
+    let (tid, planted): (i64, Option<i64>) = ondol_core::sqlx::query_as("SELECT id, planted_node FROM book_threads WHERE project_id=$1")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(planted, None, "남의 책 절이 심은 절로 들어갔다");
+    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &threads, &[("resolved_node", &foreign.to_string())]).await;
+    let resolved = || async {
+        ondol_core::sqlx::query_as::<_, (String, Option<i64>)>("SELECT status, resolved_node FROM book_threads WHERE id=$1")
+            .bind(tid).fetch_one(&app.pool).await.unwrap()
+    };
+    assert_eq!(resolved().await, ("resolved".into(), None), "남의 책 절이 회수 절로 들어갔다");
+    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &threads, &[("resolved_node", &mine.to_string())]).await;
+    assert_eq!(resolved().await, ("resolved".into(), Some(mine)), "내 책 절은 그대로 붙는다");
+
+    // 이미 잘못 저장된 행이 있어도 남의 절 제목을 보여 주지 않는다.
+    ondol_core::sqlx::query("UPDATE book_threads SET planted_node=$2, resolved_node=$2 WHERE id=$1")
+        .bind(tid).bind(foreign).execute(&app.pool).await.unwrap();
+    let html = app.cget_text(&me.client, &threads).await;
+    assert!(html.contains("떡밥") && !html.contains("남의비밀제목"), "남의 절 제목이 샜다");
+}
+
+/// **내 프로젝트 번호**에 남의 절·버전 번호를 붙여도 읽거나 바꿀 수 없다.
+///
+/// `StudioProject` 추출기는 경로의 `{id}` 만 확인한다 — 하위 번호의 소속은 핸들러마다 따로 봐야 한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn child_ids_of_another_project_are_rejected_under_my_project() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let theirs = new_book(&app, &owner, "남의책").await;
+    let chapter: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','남의장') RETURNING id",
+    ).bind(theirs).fetch_one(&app.pool).await.unwrap();
+    let nid = ai_section(&app, theirs, 1, "남의비밀원고", "", "drafted").await;
+    ai_section(&app, theirs, 2, "남의비밀원고2", "", "stale").await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET parent_id=$2 WHERE project_id=$1 AND kind='section'").bind(theirs).bind(chapter).execute(&app.pool).await.unwrap();
+    let rev = latest_revision(&app, nid).await.0;
+    let insert = |sql: &'static str| {
+        let pool = app.pool.clone();
+        async move { ondol_core::sqlx::query_scalar::<_, i64>(sql).bind(theirs).fetch_one(&pool).await.unwrap() }
+    };
+    let canon = insert("INSERT INTO book_canon (project_id,statement,status) VALUES ($1,'남의설정','pending') RETURNING id").await;
+    let character = insert("INSERT INTO book_characters (project_id,name) VALUES ($1,'남의인물') RETURNING id").await;
+    let lore = insert(r#"INSERT INTO book_lore (project_id,kind,"key",value) VALUES ($1,'setting','남의세계','값') RETURNING id"#).await;
+    let beat = insert("INSERT INTO book_plot_beats (project_id,label) VALUES ($1,'남의비트') RETURNING id").await;
+    let thread = insert("INSERT INTO book_threads (project_id,label) VALUES ($1,'남의복선') RETURNING id").await;
+    let media = insert("INSERT INTO book_node_media (project_id,kind,stored_name,orig_name) VALUES ($1,'image','books/x.jpg','x.jpg') RETURNING id").await;
+    let critique: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_critiques (project_id,chapter_id,overall,findings) VALUES ($1,$2,'남의비평',$3) RETURNING id",
+    ).bind(theirs).bind(chapter).bind(format!(r#"[{{"node_id":{nid},"title":"t","issue":"i","suggestion":"s"}}]"#))
+    .fetch_one(&app.pool).await.unwrap();
+
+    let me = app.register().await;
+    app.grant_caps(&me.username, &["studio"]).await;
+    let pid = new_book(&app, &me, "내책").await;
+
+    let res = app.cget(&me.client, &format!("/studio/{pid}/node/{nid}/revision/{rev}")).await;
+    assert_eq!(res.status(), 404, "남의 버전 본문이 열렸다");
+    let own = app.cget(&owner.client, &format!("/studio/{theirs}/node/{nid}/revision/{rev}")).await;
+    assert_eq!((own.status().as_u16(), own.text().await.unwrap()), (200, "남의비밀원고".to_string()), "주인은 읽는다");
+    for path in [
+        format!("node/{nid}"),
+        format!("node/{nid}/panel"),
+        format!("export/markdown?chapter={chapter}"),
+    ] {
+        let body = app.cget_text(&me.client, &format!("/studio/{pid}/{path}")).await;
+        assert!(!body.contains("남의비밀"), "{path} — 남의 원고가 샜다");
+    }
+
+    let snapshot = || async {
+        ondol_core::sqlx::query_scalar::<_, String>(
+            "SELECT concat_ws('|',
+               (SELECT string_agg(concat_ws(',',id,parent_id,order_index,title,brief,target_chars,status,content), ';' ORDER BY id) FROM book_nodes WHERE project_id=$1),
+               (SELECT COUNT(*) FROM book_node_revisions r JOIN book_nodes n ON n.id=r.node_id WHERE n.project_id=$1),
+               (SELECT string_agg(concat_ws(',',statement,status), ';' ORDER BY id) FROM book_canon WHERE project_id=$1),
+               (SELECT string_agg(name, ';') FROM book_characters WHERE project_id=$1),
+               (SELECT string_agg(value, ';') FROM book_lore WHERE project_id=$1),
+               (SELECT string_agg(label, ';') FROM book_plot_beats WHERE project_id=$1),
+               (SELECT string_agg(concat_ws(',',label,status), ';') FROM book_threads WHERE project_id=$1),
+               (SELECT COUNT(*) FROM book_node_media WHERE project_id=$1),
+               (SELECT COUNT(*) FROM book_critiques WHERE project_id=$1),
+               (SELECT COUNT(*) FROM book_jobs j LEFT JOIN book_nodes n ON n.id=j.node_id WHERE j.project_id=$1 OR n.project_id=$1))",
+        ).bind(theirs).fetch_one(&app.pool).await.unwrap()
+    };
+    let before = snapshot().await;
+    let (nid_s, chapter_s) = (nid.to_string(), chapter.to_string());
+    let posts: Vec<(String, Vec<(&str, &str)>)> = vec![
+        (format!("node/{nid}/edit"), vec![("content", "침입")]),
+        (format!("node/{nid}/clear"), vec![]),
+        (format!("node/{nid}/regenerate"), vec![]),
+        (format!("node/{nid}/review"), vec![]),
+        (format!("node/{nid}/approve"), vec![]),
+        (format!("node/{nid}/revert/{rev}"), vec![]),
+        (format!("outline/node/{nid}"), vec![("title", "침입"), ("brief", "침입"), ("target_chars", "999")]),
+        (format!("outline/node/{nid}/move"), vec![("dir", "down")]),
+        (format!("outline/node/{nid}/delete"), vec![]),
+        ("outline/add".into(), vec![("kind", "section"), ("after", &nid_s), ("title", "침입")]),
+        ("outline/add".into(), vec![("kind", "section"), ("parent_id", &chapter_s), ("title", "침입")]),
+        ("outline/add".into(), vec![("kind", "part"), ("before", &chapter_s), ("title", "침입")]),
+        ("write/start".into(), vec![("chapter", &chapter_s)]),
+        ("review/start".into(), vec![("chapter", &chapter_s)]),
+        ("critique".into(), vec![("chapter", &chapter_s)]),
+        (format!("critique/{critique}/apply"), vec![]),
+        (format!("media/{media}/delete"), vec![]),
+        (format!("bible/canon/{canon}"), vec![("statement", "침입")]),
+        (format!("bible/canon/{canon}/approve"), vec![]),
+        (format!("bible/character/{character}"), vec![("name", "침입")]),
+        (format!("bible/lore/{lore}"), vec![("key", "침입"), ("value", "침입")]),
+        (format!("bible/beat/{beat}"), vec![("label", "침입")]),
+        (format!("bible/canon/{canon}/delete"), vec![]),
+        (format!("bible/character/{character}/delete"), vec![]),
+        (format!("bible/lore/{lore}/delete"), vec![]),
+        (format!("bible/beat/{beat}/delete"), vec![]),
+        (format!("threads/{thread}/resolve"), vec![]),
+        (format!("threads/{thread}/reopen"), vec![]),
+        (format!("threads/{thread}/delete"), vec![]),
+    ];
+    for (path, fields) in posts {
+        app.post_form(&me.client, &format!("/studio/{pid}/{path}"), &format!("/studio/{pid}/outline"), &fields).await;
+        assert_eq!(snapshot().await, before, "{path} — 남의 프로젝트가 바뀌었다");
+    }
+    let leaked: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM book_nodes WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(leaked, 0, "남의 목차를 기준으로 내 책에 노드가 끼어들었다");
+}
+
+/// "이어가기"가 건너뛴 사람 글은 `stale` 로 남지만, 뒤 절의 집필 문맥에는 들어간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn skipped_human_section_still_feeds_later_prompts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "건너뛴사람글문맥QA").await;
+    // 가짜 모델은 절마다 같은 글을 주므로 반복 판정에 걸린다 — 거기서 멈추지 않게 한다.
+    ondol_core::sqlx::query("UPDATE book_projects SET pause_on_review=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let s1 = ai_section(&app, pid, 1, "1절 본문", "1절 요약", "drafted").await;
+    let human = ai_section(&app, pid, 2, "2절 본문", "2절 요약", "drafted").await;
+    let mut last = 0;
+    for oi in 3..=5 {
+        last = ai_section(&app, pid, oi, &format!("{oi}절 본문"), "뒤절 요약", "drafted").await;
+    }
+    ondol_core::sqlx::query("UPDATE book_nodes SET brief='등대 장면에서' WHERE id=$1").bind(last).execute(&app.pool).await.unwrap();
+    node_post(&app, &admin, pid, human, "edit", &[("content", "등대지기가 배를 떠났다.")]).await;
+    node_post(&app, &admin, pid, s1, "edit", &[("content", "고친 1절")]).await;
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+
+    assert_eq!(node_row(&app, human).await.2, "stale");
+    let writing: Vec<String> = llm.prompts().into_iter().filter(|p| p.contains("등대 장면에서")).collect();
+    let prompt = writing.first().expect("마지막 절 집필");
+    assert!(prompt.contains("등대지기가 배를 떠났다."), "건너뛴 사람 글이 문맥에서 사라졌다");
+    assert!(prompt.contains("2절: (본문) 등대지기가"), "관련 절(키워드 RAG)에서 빠졌다");
+    llm.finish(&app, pid).await;
+}
+
+/// 요약이 빈(사람이 고친) 절도 임베딩 검색 결과에 발췌로 나온다 — stale 로 남아 있어도.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn vector_rag_returns_edited_sections_as_excerpts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let has_vector: bool = ondol_core::sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")
+        .fetch_one(&app.pool).await.unwrap();
+    if !has_vector {
+        return;
+    }
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    ondol_core::sqlx::query("INSERT INTO ai_assignments (purpose, preset_id) VALUES ('embedder',$1)")
+        .bind(llm.preset_id).execute(&app.pool).await.unwrap();
+    let pid = new_book(&app, &admin, "벡터발췌QA").await;
+    let s1 = ai_section(&app, pid, 1, "1절 본문", "1절 요약", "drafted").await;
+    let edited = ai_section(&app, pid, 2, "2절 본문", "옛 요약", "drafted").await;
+    let rough = ai_section(&app, pid, 3, "3절 본문", "검토필요절 요약", "needs_review").await;
+    let target = ai_section(&app, pid, 4, "", "", "pending").await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET brief='전혀 다른 낱말' WHERE id=$1").bind(target).execute(&app.pool).await.unwrap();
+    for nid in [s1, edited, rough] {
+        ondol_core::sqlx::query("INSERT INTO book_embeddings (node_id, embedding) VALUES ($1, array_fill(0.5, ARRAY[768])::vector)")
+            .bind(nid).execute(&app.pool).await.unwrap();
+    }
+    node_post(&app, &admin, pid, edited, "edit", &[("content", "주인공은 다리에서 떨어졌다.")]).await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='stale' WHERE id=$1").bind(edited).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')")
+        .bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let prompt = llm.prompts().first().cloned().expect("집필 호출");
+    assert!(prompt.contains("1절: 1절 요약"), "벡터 검색 결과가 쓰였다");
+    assert!(prompt.contains("2절: (본문) 주인공은 다리에서 떨어졌다."), "고친 절이 벡터 검색에서 빠졌다");
+    assert!(!prompt.contains("검토필요절 요약"));
+    llm.finish(&app, pid).await;
+}
+
+/// 퇴고를 기다리던 절에 재생성을 지시하면 집필로 바뀐다. "이어가기"도 stale 이 된 절의
+/// 대기 퇴고 잡을 걷어내고 집필을 넣는다 — 퇴고할 수 없는 상태의 퇴고 잡이 자리를 막지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn writing_orders_replace_pending_review_jobs() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "퇴고대기QA").await;
+    let s1 = ai_section(&app, pid, 1, "1절 본문", "", "drafted").await;
+    let s2 = ai_section(&app, pid, 2, "2절 본문", "", "drafted").await;
+    let s3 = ai_section(&app, pid, 3, "3절 본문", "", "drafted").await;
+    let jobs = || async {
+        ondol_core::sqlx::query_as::<_, (i64, String)>(
+            "SELECT node_id, kind FROM book_jobs WHERE project_id=$1 AND status='pending' ORDER BY node_id",
+        ).bind(pid).fetch_all(&app.pool).await.unwrap()
+    };
+    ondol_core::book::enqueue_reviews(&app.pool, pid, None, "", "human").await.unwrap();
+    assert_eq!(jobs().await.len(), 3);
+
+    node_post(&app, &admin, pid, s2, "regenerate", &[]).await;
+    let (review, section) = ("review".to_string(), "section".to_string());
+    assert_eq!(jobs().await, vec![(s1, review.clone()), (s2, section.clone()), (s3, review.clone())], "재생성 지시가 사라졌다");
+    assert_eq!(node_row(&app, s3).await.2, "stale", "재생성은 뒤 절을 stale 로 만든다");
+
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(jobs().await, vec![(s1, review), (s2, section.clone()), (s3, section)], "stale 절이 퇴고 잡에 막혔다");
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 글의 출처는 "누가 처음 썼는가"다 — 퇴고는 출처를 물려받고, 같은 글을 다시 저장해도 바뀌지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn text_origin_survives_reviews_and_unchanged_saves() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "출처상속QA").await;
+    let human_text = long_text("사람");
+    // (첫 글의 출처, 퇴고 결과) — 고칠 것이 없다고 그대로 돌려준 퇴고도 같다.
+    for (by_human, revised) in [(true, human_text.clone()), (true, long_text("퇴고본")), (false, long_text("퇴고본"))] {
+        let llm = FakeLlm::start(&app, FakeReply { revised: revised.clone(), ..Default::default() }).await;
+        ondol_core::sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+        let nid = ai_section(&app, pid, 1, &long_text("에이아이"), "요약", "drafted").await;
+        if by_human {
+            node_post(&app, &admin, pid, nid, "edit", &[("content", &human_text)]).await;
+        }
+        let requeued = || async {
+            ondol_core::sqlx::query("UPDATE book_nodes SET status='stale' WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
+            ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+            let queued = !queued_nodes(&app, pid).await.is_empty();
+            ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+            ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
+            queued
+        };
+        // 두 번 퇴고해도 물려받는다.
+        for round in 1..=2 {
+            ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "", "human").await.unwrap();
+            ondol_core::book::process_queue(&app.state).await.unwrap();
+            assert_eq!(node_row(&app, nid).await.0, revised);
+            assert_eq!(requeued().await, !by_human, "사람 글 {by_human}, 퇴고 {round}회");
+        }
+        // 바꾸지 않고 저장해도 출처는 그대로다.
+        node_post(&app, &admin, pid, nid, "edit", &[("content", &revised)]).await;
+        assert_eq!(requeued().await, !by_human, "그대로 저장했을 뿐인데 출처가 바뀌었다");
+        // 콕 집어 재생성하면 그때부터 AI 글이다.
+        node_post(&app, &admin, pid, nid, "regenerate", &[]).await;
+        ondol_core::book::process_queue(&app.state).await.unwrap();
+        assert!(requeued().await, "AI 가 새로 쓴 글은 AI 글이다");
+        llm.finish(&app, pid).await;
+        ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    }
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 본문 속 "Here is …:" 줄과 장면 구분선은 글이다 — 거기서 잘라 저장하면 원고 뒤가 사라진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn review_keeps_text_after_scene_breaks_and_colons() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let en = "Mara unfolded the page beside the dying lamp and read it twice.\nHere is what the letter said:\nCome home before the tide turns.\n\n***\n\nBy morning the harbor was empty and the boats were gone.";
+    let ko = "마라는 꺼져 가는 등불 곁에서 편지를 두 번 읽었다. 손끝이 조금 떨렸다.\n\n***\n\n아침이 되자 항구는 텅 비었고 배들은 모두 떠나고 없었다.";
+    for (lang, text) in [("en", en), ("ko", ko)] {
+        for plain in [false, true] {
+            let revised = if plain && lang == "en" { format!("Here is the revised version:\n{text}") } else { text.to_string() };
+            let llm = FakeLlm::start(&app, FakeReply { revised, plain, ..Default::default() }).await;
+            let pid = new_book(&app, &admin, "장면구분QA").await;
+            ondol_core::sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1").bind(pid).bind(lang).execute(&app.pool).await.unwrap();
+            let original = format!("{text} 1");
+            let nid = ai_section(&app, pid, 1, &original, "", "drafted").await;
+            ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "", "human").await.unwrap();
+            ondol_core::book::process_queue(&app.state).await.unwrap();
+            let (content, _, status) = node_row(&app, nid).await;
+            assert_eq!((content.as_str(), status.as_str()), (text, "reviewed"), "{lang}, 맨 글 {plain}");
+            llm.finish(&app, pid).await;
+        }
+    }
+}
+
+/// 게시판 요약본의 줄거리에도 고친 절이 발췌로 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn board_summary_uses_excerpt_for_edited_sections() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "요약본QA").await;
+    let nid = ai_section(&app, pid, 1, "옛 본문", "옛 요약", "drafted").await;
+    ai_section(&app, pid, 2, "", "", "pending").await;
+    node_post(&app, &admin, pid, nid, "edit", &[("content", "주인공은 <다리>에서 떨어졌다.")]).await;
+    let (_, html) = ondol_core::book::compile_board_html(&app.pool, pid).await.unwrap();
+    assert!(html.contains("주인공은 &lt;다리&gt;에서 떨어졌다."), "고친 절의 줄거리가 빠졌다: {html}");
+    assert!(!html.contains("옛 요약"));
+    assert!(!html.contains("<strong>2절</strong>"), "빈 절은 줄거리에 나오지 않는다");
+}
+
+/// 0057 — 예전 편집이 남긴 낡은 요약만 비운다. 확실하지 않거나 요약 원문이 사라질 행은 건드리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn migration_clears_only_summaries_outdated_by_old_edits() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "낡은요약이관QA").await;
+    // 버전 = (본문, 요약, 출처, 사유). 노드는 (본문, 요약).
+    type Rev = (&'static str, &'static str, &'static str, &'static str);
+    const AI: Rev = ("A", "S", "ai", "st.rev.written");
+    let cases = vec![
+        ("편집", vec![AI, ("H", "", "human", "st.rev.edited")], ("H", "S"), true),
+        ("예전 사유 표기", vec![AI, ("H", "", "human", "직접 수정")], ("H", "S"), true),
+        ("편집 뒤 그대로 저장", vec![AI, ("H", "", "human", "st.rev.edited"), ("H", "", "human", "st.rev.edited")], ("H", "S"), true),
+        ("편집 뒤 퇴고", vec![AI, ("H", "", "human", "st.rev.edited"), ("R", "S", "ai_review", "다듬음")], ("R", "S"), true),
+        ("그대로 저장", vec![AI, ("A", "", "human", "st.rev.edited")], ("A", "S"), false),
+        ("퇴고본을 그대로 저장", vec![AI, ("R", "S", "ai_review", "다듬음"), ("R", "", "human", "st.rev.edited")], ("R", "S"), false),
+        ("편집 뒤 재집필", vec![AI, ("H", "", "human", "st.rev.edited"), ("B", "S2", "ai", "st.rev.written")], ("B", "S2"), false),
+        ("편집 뒤 되돌림", vec![AI, ("H", "", "human", "st.rev.edited"), ("A", "S", "human", "st.rev.reverted")], ("A", "S"), false),
+        ("예전 되돌림 표기", vec![AI, ("H", "", "human", "직접 수정"), ("A", "S", "human", "되돌리기")], ("A", "S"), false),
+        ("요약 원문이 어느 버전에도 없음", vec![("A", "", "ai", "st.rev.written"), ("H", "", "human", "st.rev.edited")], ("H", "S"), false),
+        ("버전 없음", vec![], ("H", "S"), false),
+        // 고쳤다가 손으로 원래 글을 되살렸다 — 집필 버전과 본문·요약이 모두 같으니 요약은 맞다.
+        ("편집 뒤 원래 글로 다시 편집", vec![AI, ("H", "", "human", "st.rev.edited"), ("A", "", "human", "st.rev.edited")], ("A", "S"), false),
+        // 퇴고 버전의 요약은 물려받은 것이라 같은 짝이 있어도 믿지 않는다("편집 뒤 퇴고"를 다시 저장한 경우).
+        ("편집 뒤 퇴고본을 다시 저장", vec![AI, ("H", "", "human", "st.rev.edited"), ("R", "S", "ai_review", "다듬음"), ("R", "", "human", "st.rev.edited")], ("R", "S"), true),
+        // 브라우저는 여러 줄 글을 CRLF 로 보낸다 — 줄바꿈 표기만 다르면 같은 글이다.
+        ("여러 줄을 그대로 저장", vec![("A\n\nB", "S", "ai", "st.rev.written"), ("A\r\n\r\nB", "", "human", "st.rev.edited")], ("A\r\n\r\nB", "S"), false),
+        ("여러 줄을 고쳤다가 되살림", vec![("A\n\nB", "S", "ai", "st.rev.written"), ("H", "", "human", "st.rev.edited"), ("A\r\n\r\nB", "", "human", "st.rev.edited")], ("A\r\n\r\nB", "S"), false),
+        ("여러 줄을 편집", vec![("A\n\nB", "S", "ai", "st.rev.written"), ("A\r\n\r\nC", "", "human", "st.rev.edited")], ("A\r\n\r\nC", "S"), true),
+    ];
+    let mut nodes = Vec::new();
+    for (oi, (name, revs, (content, summary), cleared)) in cases.into_iter().enumerate() {
+        let nid = ai_section(&app, pid, oi as i64, "", "", "drafted").await;
+        ondol_core::sqlx::query("UPDATE book_nodes SET content=$2, summary=$3 WHERE id=$1")
+            .bind(nid).bind(content).bind(summary).execute(&app.pool).await.unwrap();
+        for (c, s, source, reason) in revs {
+            ondol_core::sqlx::query("INSERT INTO book_node_revisions (node_id,content,summary,source,reason) VALUES ($1,$2,$3,$4,$5)")
+                .bind(nid).bind(c).bind(s).bind(source).bind(reason).execute(&app.pool).await.unwrap();
+        }
+        nodes.push((name, nid, content, if cleared { "" } else { summary }));
+    }
+    let sql = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/migrations/0057_studio_outdated_summaries.sql"))
+        .expect("0057 마이그레이션이 없다");
+    for _ in 0..2 {
+        ondol_core::sqlx::raw_sql(&sql).execute(&app.pool).await.unwrap();
+        for (name, nid, content, summary) in &nodes {
+            let (c, s, _) = node_row(&app, *nid).await;
+            assert_eq!((c.as_str(), s.as_str()), (*content, *summary), "{name}");
+        }
+    }
+}
+
+/// 공개 중인 책은 "이어가기"를 눌러도 공개로 남고, 진행 표시는 그대로 움직인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn continue_writing_keeps_a_published_book_public() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { hold: true, ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "공개유지QA").await;
+    let s1 = ai_section(&app, pid, 1, "공개된 본문", "요약", "drafted").await;
+    let next = ai_section(&app, pid, 2, "", "", "pending").await;
+    let status = || async {
+        ondol_core::sqlx::query_scalar::<_, String>("SELECT status FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    ondol_core::sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/start"), &format!("/studio/{pid}"), &[]).await;
+    assert_eq!(status().await, "published", "이어가기가 책을 비공개로 만들었다");
+    let guest = common::new_client();
+    assert_eq!(guest.get(app.url(&format!("/books/{pid}/{s1}"))).send().await.unwrap().status(), 200);
+
+    let state = app.state.clone();
+    let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+    llm.wait_arrival().await;
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}")).await;
+    assert!(html.contains("1 / 2") && html.contains(&format!("/studio/{pid}/node/{next}")), "대시보드에 진행률·쓰는 중인 절이 보인다");
+    llm.release();
+    worker.await.unwrap().unwrap();
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}")).await;
+    assert!(html.contains("2 / 2"), "다 쓰면 진행률이 찬다");
+    assert_eq!(status().await, "published", "다 쓴 뒤에도 공개로 남는다");
+
+    // 공개하지 않은 책은 종전대로 집필 중이 된다.
+    ondol_core::sqlx::query("UPDATE book_projects SET status='drafted' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(status().await, "writing");
+    llm.finish(&app, pid).await;
+}
+
+/// "종료" 뒤 도착한 목차가 지금 목차(와 원고)를 갈아치우지 않는다. 늦은 실패도 잡을 되살리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn late_outline_after_stop_does_not_replace_the_manuscript() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { hold: true, ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "늦은목차QA").await;
+    let nid = ai_section(&app, pid, 1, "지키고 싶은 원고", "", "drafted").await;
+    let enqueue = || async {
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id, kind, directive) VALUES ($1,'outline','{}')").bind(pid).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    };
+    let nodes = || async {
+        ondol_core::sqlx::query_scalar::<_, i64>("SELECT id FROM book_nodes WHERE project_id=$1").bind(pid).fetch_all(&app.pool).await.unwrap()
+    };
+    enqueue().await;
+    let state = app.state.clone();
+    let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+    llm.wait_arrival().await;
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/stop"), &format!("/studio/{pid}/outline"), &[]).await;
+    llm.release();
+    worker.await.unwrap().unwrap();
+    assert_eq!(nodes().await, vec![nid], "종료 뒤 도착한 목차가 원고를 지웠다");
+
+    // 종료하지 않으면 종전대로 교체한다.
+    enqueue().await;
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let after = nodes().await;
+    assert!(after.len() == 2 && !after.contains(&nid), "정상 생성은 목차를 바꾼다");
+    llm.finish(&app, pid).await;
+}
+
+/// 앞 절을 되돌리면 뒤 절의 퇴고 완료 표시도 돌아온다 — 초고로 바뀌면 "전체 퇴고"가 다시 돈을 들인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn revert_restores_the_reviewed_mark_downstream() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "퇴고표시QA").await;
+    let s1 = ai_section(&app, pid, 1, "1절 본문", "", "drafted").await;
+    let reviewed = ai_section(&app, pid, 2, "2절 초고", "", "drafted").await;
+    let draft = ai_section(&app, pid, 3, "3절 초고", "", "drafted").await;
+    let edited = ai_section(&app, pid, 4, "4절 퇴고본", "", "drafted").await;
+    for (nid, text) in [(reviewed, "2절 퇴고본"), (edited, "4절 퇴고본")] {
+        ondol_core::sqlx::query("INSERT INTO book_node_revisions (node_id,content,source,reason) VALUES ($1,$2,'ai_review','다듬음')")
+            .bind(nid).bind(text).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_nodes SET content=$2, status='reviewed' WHERE id=$1").bind(nid).bind(text).execute(&app.pool).await.unwrap();
+    }
+    node_post(&app, &admin, pid, edited, "edit", &[("content", "4절 사람이 고침")]).await;
+    let first = latest_revision(&app, s1).await.0;
+    node_post(&app, &admin, pid, s1, "edit", &[("content", "고친 1절")]).await;
+    for nid in [reviewed, draft, edited] {
+        assert_eq!(node_row(&app, nid).await.2, "stale");
+    }
+    node_post(&app, &admin, pid, s1, &format!("revert/{first}"), &[]).await;
+    assert_eq!(node_row(&app, reviewed).await.2, "reviewed", "퇴고 완료 표시가 지워졌다");
+    assert_eq!(node_row(&app, draft).await.2, "drafted");
+    assert_eq!(node_row(&app, edited).await.2, "drafted");
+}
+
+/// 첫 퇴고가 실패하면 같은 틱의 다음 시도가 다시 선점해 끝낸다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_failed_review_is_retried_and_stored() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 구조화 호출이 실패하면 일반 호출로 한 번 더 보내므로, 시도 한 번이 요청 두 건이다.
+    let llm = FakeLlm::start(&app, FakeReply { fail_first: 2, ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "퇴고재시도QA").await;
+    let nid = ai_section(&app, pid, 1, &long_text("원본"), "", "drafted").await;
+    ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "", "human").await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let (content, _, status) = node_row(&app, nid).await;
+    assert_eq!((content, status.as_str()), (long_text("퇴고본"), "reviewed"));
+    llm.finish(&app, pid).await;
+}
+
+/// 퇴고 결과에 여러 안·메모·머리말이 섞여도 본문에는 다듬은 글 하나만 들어간다. 가려낼 수 없으면 원문을 지킨다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn review_never_stores_several_versions_or_chatter() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let ko = ("마라는 꺼져 가는 등불 곁에서 편지를 두 번 읽었다. 손끝이 조금 떨렸다.", "등불이 꺼질 때까지 마라는 편지를 읽고 또 읽었다. 손이 떨려 왔다.");
+    let en = ("Mara read the letter twice beside the dying lamp, her hands shaking.", "Twice Mara read the letter while the lamp died and her hands shook.");
+    let ja = ("マラは消えかけた灯りのそばで手紙を二度読んだ。指先が少し震えていた。", "灯りが消えるまでマラは手紙を何度も読み返した。手が震えていた。");
+    let ko2 = "아침이 되자 항구는 텅 비었고 배들은 모두 떠나고 없었다.";
+    let one = |t: &str| t.to_string();
+    let scenes = |a: &str| format!("{a}\n\n***\n\n{ko2}");
+    // (이름, 언어, 원문, 모델이 준 글, 저장될 글 — None 이면 거부하고 원문 유지)
+    let cases = vec![
+        ("버전 1/2", "ko", one(ko.1), format!("버전 1\n{}\n---\n버전 2\n{}", ko.0, ko.1), Some(one(ko.0))),
+        ("굵은 버전 2", "ko", one(ko.1), format!("{}\n---\n**버전 2**\n{}", ko.0, ko.1), Some(one(ko.0))),
+        ("제목 버전 2", "ko", one(ko.1), format!("## 버전 1\n{}\n## 버전 2\n{}", ko.0, ko.1), Some(one(ko.0))),
+        ("Version 2", "en", one(en.1), format!("Version 1\n{}\n---\nVersion 2\n{}", en.0, en.1), Some(one(en.0))),
+        ("バージョン2", "ja", one(ja.1), format!("バージョン1\n{}\n---\nバージョン2\n{}", ja.0, ja.1), Some(one(ja.0))),
+        ("안마다 장면 구분선", "ko", scenes(ko.1), format!("버전 1\n{}\n---\n버전 2\n{}", scenes(ko.0), scenes(ko.1)), Some(scenes(ko.0))),
+        ("끝에 붙은 수정 메모", "ko", one(ko.1), format!("{}\n---\n수정한 부분: 반복을 줄이고 문장의 리듬을 다듬었습니다.", ko.0), Some(one(ko.0))),
+        ("장면 뒤 수정 메모", "ko", scenes(ko.1), format!("{}\n---\n수정한 부분: 반복을 줄이고 문장의 리듬을 다듬었습니다.", scenes(ko.0)), Some(scenes(ko.0))),
+        ("Changes made", "en", one(en.1), format!("{}\n---\nChanges made: tightened the rhythm and removed repetition.", en.0), Some(one(en.0))),
+        ("修正点", "ja", one(ja.1), format!("{}\n---\n修正点：繰り返しを減らし、文章のリズムを整えました。", ja.0), Some(one(ja.0))),
+        ("머리말과 구분선", "ko", scenes(ko.1), format!("아래는 다듬은 본문입니다.\n---\n{}", scenes(ko.0)), Some(scenes(ko.0))),
+        ("영어 머리말과 구분선", "en", format!("{}\n---\n{}", en.1, en.1), format!("Here is the revised text.\n---\n{}\n---\n{}", en.0, en.0), Some(format!("{}\n---\n{}", en.0, en.0))),
+        ("이름 없는 두 안", "ko", one(ko.1), format!("{}\n---\n{}", ko.0, ko.1), None),
+        ("장면 수보다 많은 구분선", "ko", scenes(ko.1), format!("{}\n---\n{}", scenes(ko.0), scenes(ko.1)), None),
+        ("구분선 없이 이어 붙인 글", "ko", one(ko.1), long_text("덧붙임"), None),
+        ("원문에 있던 버전 줄", "ko", format!("{}\n버전 2\n{ko2}", ko.1), format!("{}\n버전 2\n{ko2}", ko.0), Some(format!("{}\n버전 2\n{ko2}", ko.0))),
+    ];
+    let mut wrong = Vec::new();
+    for (name, lang, original, revised, expected) in cases {
+        // 거부된 퇴고는 재시도까지 하므로 하루 호출 한도(D-149)를 사례끼리 나눠 쓰지 않게 한다.
+        let admin = app.register_admin().await;
+        for plain in [false, true] {
+            let llm = FakeLlm::start(&app, FakeReply { revised: revised.clone(), plain, ..Default::default() }).await;
+            let pid = new_book(&app, &admin, "여러안QA").await;
+            ondol_core::sqlx::query("UPDATE book_projects SET writing_lang=$2 WHERE id=$1").bind(pid).bind(lang).execute(&app.pool).await.unwrap();
+            let nid = ai_section(&app, pid, 1, &original, "", "drafted").await;
+            ondol_core::book::enqueue_review_one(&app.pool, pid, nid, "", "human").await.unwrap();
+            for _ in 0..3 {
+                ondol_core::book::process_queue(&app.state).await.unwrap();
+            }
+            let (content, _, status) = node_row(&app, nid).await;
+            let want = expected.clone().map_or((original.clone(), "drafted"), |t| (t, "reviewed"));
+            if (content.as_str(), status.as_str()) != (want.0.as_str(), want.1) {
+                wrong.push(format!("[{name}, 맨 글 {plain}] {status}: {content}"));
+            }
+            if expected.is_none() {
+                // 거부한 이유가 절 화면에 보인다.
+                let html = admin.client.get(app.url(&format!("/studio/{pid}/node/{nid}/panel"))).send().await.unwrap().text().await.unwrap();
+                if !html.contains("원문 보존") {
+                    wrong.push(format!("[{name}, 맨 글 {plain}] 거부 사유가 보이지 않는다"));
+                }
+            }
+            llm.finish(&app, pid).await;
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// 브라우저 폼은 줄바꿈을 CRLF 로 보낸다 — 여러 줄 AI 글을 그대로 저장해도 AI 글이고 요약도 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn saving_multiline_text_unchanged_keeps_its_origin_and_summary() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "줄바꿈QA").await;
+    let text = "첫 문단이다.\n둘째 줄이다.\n\n둘째 문단이다.";
+    let crlf = text.replace('\n', "\r\n");
+    let saved = ai_section(&app, pid, 1, text, "요약", "drafted").await;
+    node_post(&app, &admin, pid, saved, "edit", &[("content", &crlf)]).await;
+    assert_eq!(node_row(&app, saved).await, (text.to_string(), "요약".to_string(), "drafted".to_string()));
+    assert_eq!(latest_revision(&app, saved).await.1, text, "버전에도 LF 로 남는다");
+
+    // 정규화하기 전에 저장된 절 — 본문과 편집 버전이 CRLF 다.
+    let old = ai_section(&app, pid, 2, text, "요약", "drafted").await;
+    let old_edited = ai_section(&app, pid, 3, text, "요약", "drafted").await;
+    for (nid, body) in [(old, crlf.clone()), (old_edited, format!("{crlf}\r\n사람이 덧붙였다."))] {
+        ondol_core::sqlx::query("UPDATE book_nodes SET content=$2 WHERE id=$1").bind(nid).bind(&body).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("INSERT INTO book_node_revisions (node_id,content,source,reason) VALUES ($1,$2,'human','st.rev.edited')")
+            .bind(nid).bind(&body).execute(&app.pool).await.unwrap();
+    }
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='stale' WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    assert_eq!(queued_nodes(&app, pid).await, vec![saved, old], "그대로 저장한 두 절은 AI 글, 고친 절은 사람 글");
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+
+    // 옛 CRLF 본문을 그대로 다시 저장해도 요약은 남는다.
+    node_post(&app, &admin, pid, old, "edit", &[("content", &crlf)]).await;
+    assert_eq!(node_row(&app, old).await.1, "요약");
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+}
+
+/// 다른 접속이 우리가 쥔 행을 기다릴 때까지 기다린다 — 두 동작이 겹쳤음이 확정된다.
+async fn wait_blocked(app: &TestApp, blocker: i32) {
+    for _ in 0..200 {
+        let blocked: bool = ondol_core::sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+        )
+        .bind(blocker).fetch_one(&app.pool).await.unwrap();
+        if blocked {
+            return;
+        }
+        ondol_core::tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("행을 기다리는 접속이 없다");
+}
+
+/// 목차 잡을 고른 직후 "종료"가 거둬 가면 모델을 부르지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn outline_job_taken_away_before_the_claim_calls_no_model() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "목차선점QA").await;
+    let job: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_jobs (project_id, kind, directive) VALUES ($1,'outline','{}') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let mut stop = app.pool.begin().await.unwrap();
+    let me: i32 = ondol_core::sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *stop).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1").bind(job).execute(&mut *stop).await.unwrap();
+    let state = app.state.clone();
+    let worker = ondol_core::tokio::spawn(async move { ondol_core::book::process_queue(&state).await });
+    wait_blocked(&app, me).await;
+    stop.commit().await.unwrap();
+    worker.await.unwrap().unwrap();
+    assert!(llm.prompts().is_empty(), "종료된 목차 잡으로 모델을 불렀다");
+    llm.finish(&app, pid).await;
+}
+
+/// 재생성을 누르는 사이 워커가 그 절을 집으면 "진행 중"으로 거부한다 — 상태만 pending 이 되고 잡이 없는 절을 남기지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn regenerate_overlapping_a_worker_claim_is_refused() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "재생성겹침QA").await;
+    // 재생성 지시가 대기 중인 절(집필 잡)과 퇴고가 대기 중인 절.
+    for (oi, kind, status, working) in [(1, "section", "pending", "generating"), (2, "review", "drafted", "reviewing")] {
+        let nid = ai_section(&app, pid, oi, "본문", "", status).await;
+        let job: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_jobs (project_id, node_id, kind) VALUES ($1,$2,$3) RETURNING id")
+            .bind(pid).bind(nid).bind(kind).fetch_one(&app.pool).await.unwrap();
+        // 워커의 선점과 같은 순서 — 잡, 절.
+        let mut claim = app.pool.begin().await.unwrap();
+        let me: i32 = ondol_core::sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *claim).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_jobs SET status='running' WHERE id=$1").bind(job).execute(&mut *claim).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_nodes SET status=$2 WHERE id=$1").bind(nid).bind(working).execute(&mut *claim).await.unwrap();
+        let (res, _) = ondol_core::tokio::join!(node_post(&app, &admin, pid, nid, "regenerate", &[]), async {
+            wait_blocked(&app, me).await;
+            claim.commit().await.unwrap();
+        });
+        assert!(location(&res).contains("err=busy"), "{kind}: {}", location(&res));
+        assert_eq!(node_row(&app, nid).await.2, working, "{kind}: 워커가 쓰는 절의 상태를 바꿨다");
+        ondol_core::sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1").bind(job).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
+    }
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=true WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
 }

@@ -95,23 +95,25 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
 
     // 목차 생성 잡(D-109) — 책 전체 구조를 만드는 가장 긴 LLM 호출이라 HTTP 요청에서
     // 잡 큐로 옮겼다. 절 잡보다 먼저(목차가 있어야 절이 있다), 틱당 1개만 처리한다.
+    // 고르기와 선점이 한 문장이다 — 그 사이 "종료"가 거둬 간 잡으로는 모델을 부르지 않는다 (D-309).
     let ojob: Option<(i64, i64, i64, String)> = sqlx::query_as(
-        r#"SELECT j.id, j.project_id, j.attempts, j.directive
-           FROM book_jobs j
-           JOIN book_projects p ON p.id = j.project_id
-           WHERE j.status='pending' AND j.kind='outline' AND NOT p.paused
-           ORDER BY j.id LIMIT 1"#,
+        r#"UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1
+            WHERE status='pending' AND id = (
+                  SELECT j.id FROM book_jobs j
+                  JOIN book_projects p ON p.id = j.project_id
+                  WHERE j.status='pending' AND j.kind='outline' AND NOT p.paused
+                  ORDER BY j.id LIMIT 1)
+           RETURNING id, project_id, attempts, directive"#,
     )
     .fetch_optional(&state.pool)
     .await?;
     if let Some((job_id, project_id, attempts, directive)) = ojob {
-        sqlx::query("UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1 WHERE id=$1")
-            .bind(job_id)
-            .execute(&state.pool)
-            .await?;
         let params: OutlineGenParams = serde_json::from_str(&directive).unwrap_or_default();
-        match generate_outline(state, project_id, &params).await {
-            Ok(()) => {
+        match generate_outline(state, job_id, project_id, &params).await {
+            Ok(replaced) => {
+                if !replaced {
+                    tracing::info!("[studio] 종료 뒤 도착한 목차(project {project_id}) — 버린다");
+                }
                 sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
                     .bind(job_id)
                     .execute(&state.pool)
@@ -121,7 +123,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                 tracing::warn!("[studio] 목차 생성 실패(project {project_id}): {e}");
                 // 예산 소진은 재시도로 풀리지 않는다 — 즉시 실패 처리하고 프로젝트를 멈춘다 (D-149).
                 let failed = pause_if_quota_exceeded(state, project_id, &e).await
-                    || attempts + 1 >= MAX_ATTEMPTS;
+                    || attempts >= MAX_ATTEMPTS;
                 sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
                     .bind(job_id)
                     .bind(if failed { "failed" } else { "pending" })
@@ -151,38 +153,33 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             break;
         };
         let is_review = kind == "review";
-        sqlx::query("UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1 WHERE id=$1")
-            .bind(job_id)
-            .execute(&state.pool)
-            .await?;
         // 작업 시작을 노드 상태로 표시 + 실시간 푸시. 집필=generating("생성 중…"),
         // 퇴고=reviewing("퇴고 중…"). (집필 전이 누락 버그도 함께 해소됨.)
-        if is_review {
-            sqlx::query("UPDATE book_nodes SET status='reviewing' WHERE id=$1 AND status IN ('drafted','approved')")
-                .bind(node_id)
-                .execute(&state.pool)
-                .await?;
-        } else {
-            sqlx::query("UPDATE book_nodes SET status='generating' WHERE id=$1 AND status IN ('pending','stale','needs_review')")
-                .bind(node_id)
-                .execute(&state.pool)
-                .await?;
+        match claim(&state.pool, job_id, node_id, is_review).await? {
+            Claim::Taken => {}
+            Claim::JobGone => continue,
+            Claim::NodeMoved => {
+                tracing::info!("[studio] 잡 {job_id} 건너뜀 — 절 {node_id} 가 이미 다른 상태다");
+                continue;
+            }
         }
         emit_node(state, project_id, node_id).await;
 
         let result = if is_review {
-            process_review(state, project_id, node_id, &directive, &directive_origin).await
+            process_review(state, job_id, project_id, node_id, &directive, &directive_origin).await
         } else {
-            process_one(state, project_id, node_id).await
+            process_one(state, job_id, project_id, node_id).await
         };
         match result {
-            Ok(()) => {
+            Ok(outcome) => {
                 sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
                     .bind(job_id)
                     .execute(&state.pool)
                     .await?;
                 emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
-                if !is_review {
+                if outcome == StoreOutcome::Superseded {
+                    tracing::info!("[studio] 늦은 결과(node {node_id}) — 버전 이력에만 남겼다");
+                } else if !is_review {
                     // 품질 게이트·연속성 모순으로 needs_review가 됐으면 정지 정책 적용(D-105).
                     pause_if_needs_review(state, project_id, node_id).await?;
                 }
@@ -192,13 +189,30 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                 // 예산 소진이면 남은 잡 수백 개가 줄줄이 실패할 뿐이다 — 멈추고 내일 이어간다 (D-149).
                 let failed = pause_if_quota_exceeded(state, project_id, &e).await
                     || attempts + 1 >= MAX_ATTEMPTS;
-                sqlx::query("UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1")
-                    .bind(job_id)
-                    .bind(if failed { "failed" } else { "pending" })
-                    .bind(e.to_string())
-                    .execute(&state.pool)
-                    .await?;
-                if failed {
+                let still_ours = sqlx::query(
+                    "UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1 AND status='running'",
+                )
+                .bind(job_id)
+                .bind(if failed { "failed" } else { "pending" })
+                .bind(e.to_string())
+                .execute(&state.pool)
+                .await?
+                .rows_affected()
+                    > 0;
+                if !still_ours {
+                    // "종료"가 잡을 거둬 간 뒤 도착한 실패 — 절 상태는 이미 사람 손에 있다.
+                    continue;
+                }
+                if !failed {
+                    // 다음 시도가 다시 선점할 수 있게 대기 상태로 돌린다(고아 회수와 같은 값).
+                    sqlx::query("UPDATE book_nodes SET status=$2 WHERE id=$1 AND status=$3")
+                        .bind(node_id)
+                        .bind(if is_review { "drafted" } else { "pending" })
+                        .bind(working_status(is_review))
+                        .execute(&state.pool)
+                        .await?;
+                    emit_node(state, project_id, node_id).await;
+                } else {
                     // 집필 실패→needs_review(재집필 대상). 퇴고 실패→drafted로 복귀(원문 보존).
                     let revert = if is_review { "drafted" } else { "needs_review" };
                     // 집필 실패 사유를 review_reason으로 남겨 프론트에서 보이게(D-105).
@@ -208,10 +222,11 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     } else {
                         format!("st.rr.gen_failed\u{1f}{}", head_chars(&e.to_string(), 300))
                     };
-                    sqlx::query("UPDATE book_nodes SET status=$2, review_reason=$3 WHERE id=$1")
+                    sqlx::query("UPDATE book_nodes SET status=$2, review_reason=$3 WHERE id=$1 AND status=$4")
                         .bind(node_id)
                         .bind(revert)
                         .bind(&reason)
+                        .bind(working_status(is_review))
                         .execute(&state.pool)
                         .await?;
                     emit_node(state, project_id, node_id).await;
@@ -244,11 +259,142 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
              AND EXISTS (SELECT 1 FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section')
              AND NOT EXISTS (SELECT 1 FROM book_nodes n
                              WHERE n.project_id=p.id AND n.kind='section'
-                               AND n.status NOT IN ('drafted','approved','reviewed'))"#,
+                               AND n.status <> ALL($1))"#,
     )
+    .bind(COMPLETE_STATUSES)
     .execute(&state.pool)
     .await?;
     Ok(())
+}
+
+/// 집필 문맥(롤링 요약·관련 절)에 넣을 수 있는 절인가 — `$param` 은 [`COMPLETE_STATUSES`].
+///
+/// 완성된 절에 더해 **사람 글은 상태와 무관하게** 넣는다. "이어가기"가 다시 쓰지 않아
+/// `stale` 로 남는데(D-308), 빼면 뒤 절이 그 절의 내용을 모른 채 쓰인다.
+fn usable_in_context(param: &str) -> String {
+    format!("(n.status = ANY({param}) OR {HUMAN_TEXT_SQL})")
+}
+
+/// 잡이 절을 쥐고 있는 동안의 절 상태.
+fn working_status(is_review: bool) -> &'static str {
+    if is_review {
+        "reviewing"
+    } else {
+        "generating"
+    }
+}
+
+/// 잡과 절을 함께 선점한 결과.
+enum Claim {
+    Taken,
+    /// 고르는 사이 잡이 사라졌다("종료").
+    JobGone,
+    /// 대기하는 사이 절이 바뀌어 할 일이 없어졌다 — 잡을 닫았다.
+    NodeMoved,
+}
+
+/// 잡을 running 으로, 절을 작업 상태로 — **둘 다 되거나 둘 다 안 된다** (D-309).
+///
+/// 대기 중 사람이 고친 절(`drafted`)은 선점에 실패한다. 그 뒤 앞 절이 바뀌어 `stale` 이 됐어도
+/// 사람 글이면 집지 않는다 — `pending` 은 사용자가 그 절을 콕 집어 재생성을 지시한 경우다.
+async fn claim(
+    pool: &sqlx::PgPool,
+    job_id: i64,
+    node_id: i64,
+    is_review: bool,
+) -> Result<Claim, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let job = sqlx::query(
+        "UPDATE book_jobs SET status='running', heartbeat_at=now(), attempts=attempts+1
+          WHERE id=$1 AND status='pending'",
+    )
+    .bind(job_id)
+    .execute(&mut *tx)
+    .await?;
+    if job.rows_affected() == 0 {
+        return Ok(Claim::JobGone);
+    }
+    let claimable = if is_review {
+        "n.status IN ('drafted','approved')".to_string()
+    } else {
+        format!("(n.status='pending' OR (n.status IN ('stale','needs_review') AND NOT {HUMAN_TEXT_SQL}))")
+    };
+    let node = sqlx::query(&format!("UPDATE book_nodes n SET status=$2 WHERE n.id=$1 AND {claimable}"))
+        .bind(node_id)
+        .bind(working_status(is_review))
+        .execute(&mut *tx)
+        .await?;
+    let taken = node.rows_affected() > 0;
+    if !taken {
+        sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
+            .bind(job_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(if taken { Claim::Taken } else { Claim::NodeMoved })
+}
+
+/// AI 결과가 놓인 자리.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StoreOutcome {
+    /// 본문이 됐다.
+    Stored,
+    /// 잡이 종료됐거나 절이 다른 손으로 넘어갔다 — 버전 이력에만 남겼다.
+    Superseded,
+}
+
+/// 집필·퇴고 결과 하나.
+struct AiResult<'a> {
+    content: &'a str,
+    summary: &'a str,
+    status: &'a str,
+    review_reason: &'a str,
+    /// 버전의 출처(`ai` | `ai_review`)와 사유.
+    source: &'a str,
+    reason: &'a str,
+}
+
+/// AI 결과를 저장한다 — **잡이 아직 running 이고 절이 그 잡의 작업 상태일 때만** 본문이 된다
+/// (D-309). 아니면 버전만 남긴다. `Superseded` 면 호출부는 후처리(캐논·복선·임베딩)를 하지 않는다.
+async fn store_ai_result(
+    pool: &sqlx::PgPool,
+    job_id: i64,
+    node_id: i64,
+    expect_status: &str,
+    r: &AiResult<'_>,
+) -> Result<StoreOutcome, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let stored = sqlx::query(
+        "UPDATE book_nodes n
+            SET content=$4, summary=$5, char_count=$6, status=$7, review_reason=$8, updated_at=now()
+           FROM book_jobs j
+          WHERE n.id=$1 AND j.id=$2 AND j.node_id=n.id AND j.status='running' AND n.status=$3",
+    )
+    .bind(node_id)
+    .bind(job_id)
+    .bind(expect_status)
+    .bind(r.content)
+    .bind(r.summary)
+    .bind(r.content.chars().count() as i64)
+    .bind(r.status)
+    .bind(r.review_reason)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    sqlx::query(
+        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(node_id)
+    .bind(r.content)
+    .bind(r.summary)
+    .bind(r.source)
+    .bind(if stored { r.reason } else { "st.rev.late" })
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(if stored { StoreOutcome::Stored } else { StoreOutcome::Superseded })
 }
 
 /// 작품 바이블(캐릭터·세계관)을 프롬프트용 짧은 줄로 조립(집필·퇴고 공용, §1).
@@ -292,7 +438,12 @@ async fn fetch_bible(
 }
 
 /// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
-async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow::Result<()> {
+async fn process_one(
+    state: &AppState,
+    job_id: i64,
+    project_id: i64,
+    node_id: i64,
+) -> anyhow::Result<StoreOutcome> {
     let node: (String, String, i64, i64) = sqlx::query_as(
         "SELECT title, brief, target_chars, order_index FROM book_nodes WHERE id=$1",
     )
@@ -337,16 +488,22 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
     // 작품 바이블(캐릭터·세계관) 주입 — 인물·설정 일관성(§1).
     let (characters, lore) = fetch_bible(&state.pool, project_id).await?;
     // 롤링 요약 — 직전 완료 섹션들의 요약을 예산 안에서 누적.
-    let summaries: Vec<String> = sqlx::query_scalar(
-        r#"SELECT summary FROM book_nodes
-           WHERE project_id=$1 AND kind='section' AND order_index < $2
-             AND status IN ('drafted','approved') AND summary <> ''
-           ORDER BY order_index"#,
-    )
+    // 요약이 없는 절(사람이 고친 절 등)은 본문 발췌로 대신한다.
+    let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(&format!(
+        r#"SELECT n.summary, n.content FROM book_nodes n
+           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2
+             AND n.content <> '' AND {}
+           ORDER BY n.order_index"#,
+        usable_in_context("$3")
+    ))
     .bind(project_id)
     .bind(order_index)
+    .bind(COMPLETE_STATUSES)
     .fetch_all(&state.pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|(s, c)| summary_or_excerpt(&s, &c))
+    .collect();
     // 토큰 예산을 모델 컨텍스트 크기에 맞춰 자동 분배(§7) — 작은 모델에서 입력 폭주 방지.
     let budget = budget_for(preset.context_window);
     let rolling = join_budget(&summaries, budget.summary_budget);
@@ -445,7 +602,6 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
             }
         }
     }
-    let cc = content.chars().count() as i64;
 
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
     // D-072: 요약은 studio_summarizer(없으면 studio) 프리셋으로. 미배정이면 집필 프리셋 재사용.
@@ -497,25 +653,24 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
         ("drafted", String::new())
     };
 
-    sqlx::query(
-        "UPDATE book_nodes SET content=$2, summary=$3, char_count=$4, status=$5, review_reason=$6, updated_at=now() WHERE id=$1",
+    let outcome = store_ai_result(
+        &state.pool,
+        job_id,
+        node_id,
+        working_status(false),
+        &AiResult {
+            content: &content,
+            summary: &summary,
+            status,
+            review_reason: &review_reason,
+            source: "ai",
+            reason: "st.rev.written",
+        },
     )
-    .bind(node_id)
-    .bind(&content)
-    .bind(&summary)
-    .bind(cc)
-    .bind(status)
-    .bind(&review_reason)
-    .execute(&state.pool)
     .await?;
-    sqlx::query(
-        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai','st.rev.written')",
-    )
-    .bind(node_id)
-    .bind(&content)
-    .bind(&summary)
-    .execute(&state.pool)
-    .await?;
+    if outcome == StoreOutcome::Superseded {
+        return Ok(outcome);
+    }
 
     // B-1 캐논 자동 승격: 새로 확정된 불변 사실을 book_canon 으로. 기존과 중복 제외.
     // **status='pending' 으로 저장한다** (D-158) — 모델이 뽑은 문장이 사람 검토 없이
@@ -562,7 +717,7 @@ async fn process_one(state: &AppState, project_id: i64, node_id: i64) -> anyhow:
 
     // 임베딩 RAG가 켜진 환경(pgvector+embedder)이면 이 절의 임베딩을 적재(베스트에포트, §6 2차).
     store_embedding(state, project_id, node_id, &summary, &content).await;
-    Ok(())
+    Ok(outcome)
 }
 
 /// 절 요약(없으면 본문)을 임베딩해 book_embeddings에 upsert. pgvector/embedder 미설정 시 no-op.
@@ -598,12 +753,13 @@ async fn store_embedding(state: &AppState, _project_id: i64, node_id: i64, summa
 /// 결과는 새 버전(source='ai_review', reason=수정메모)으로 보관하고 본문을 교체, 상태는 reviewed.
 async fn process_review(
     state: &AppState,
+    job_id: i64,
     project_id: i64,
     node_id: i64,
     directive: &str,
     // 지시문 출처 — 'model'이면 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
     directive_origin: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<StoreOutcome> {
     let (title, content, summary, order_index, target_chars): (String, String, String, i64, i64) =
         sqlx::query_as(
             "SELECT title, content, summary, order_index, target_chars FROM book_nodes WHERE id=$1",
@@ -638,12 +794,15 @@ async fn process_review(
             .bind(project_id)
             .fetch_all(&state.pool)
             .await?;
-    let summaries: Vec<String> = sqlx::query_scalar(
-        "SELECT summary FROM book_nodes WHERE project_id=$1 AND kind='section' AND summary<>'' ORDER BY order_index",
+    let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(
+        "SELECT summary, content FROM book_nodes WHERE project_id=$1 AND kind='section' AND content<>'' ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(&state.pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|(s, c)| summary_or_excerpt(&s, &c))
+    .collect();
     let budget = budget_for(preset.context_window);
     let outline = join_budget(&summaries, budget.summary_budget);
     let prev: Option<String> = sqlx::query_scalar(
@@ -684,31 +843,38 @@ async fn process_review(
         "required": ["revised"]
     });
     let out_tokens = preset.max_tokens(); // D-071: 캡 제거(유저값), limit_output 꺼지면 writer가 생략
-    // 한 번의 (system,user) 호출 → 파싱·정화한 (본문, 메모)을 돌려주는 헬퍼.
-    let run = |sys: String, usr: String| {
-        let editor = &editor;
-        let schema = schema.clone();
-        async move {
-            let raw = editor.generate_json(&sys, &usr, out_tokens, schema).await?;
-            let (body, note) = parse_review(&raw);
-            // 안전망: 형식을 어겨 새어든 머리말·제목·헤딩·여러 버전 라인을 제거.
-            anyhow::Ok((sanitize_review_body(&body).trim().to_string(), note))
-        }
-    };
-
     let orig_len = content.chars().count() as i64;
     // 목표 분량(미지정이면 원문 길이 기준). 결과가 이 분량의 70% 미만이면 "충분치 않음"으로 본다.
     let want = if target_chars > 0 { target_chars } else { orig_len };
+    // 퇴고는 분량을 지키는 일이다 — 이보다 길면 여러 안을 이어 붙인 것으로 본다.
+    let max_chars = (orig_len.max(want) * 2) as usize;
+    // 한 번의 (system,user) 호출 → 파싱·정화한 (본문, 메모, 거부 사유)를 돌려주는 헬퍼.
+    let run = |sys: String, usr: String| {
+        let editor = &editor;
+        let schema = schema.clone();
+        let wlang = &wlang;
+        let content = &content;
+        async move {
+            let raw = editor.generate_json(&sys, &usr, out_tokens, schema).await?;
+            let (body, note) = parse_review(&raw);
+            // 안전망: 형식을 어겨 새어든 머리말·메모·여러 버전을 걷어낸다. 가려낼 수 없으면 거부한다.
+            anyhow::Ok(match sanitize_review_body(&body, wlang, content, max_chars) {
+                Ok(body) => (body, note, None),
+                Err(why) => (String::new(), note, Some(why)),
+            })
+        }
+    };
 
     // ① 풍부한 컨텍스트 프롬프트로 1차 시도.
-    let (mut revised, mut note) = run(system, user).await?;
+    let (mut revised, mut note, mut refused) = run(system, user).await?;
     // ② 부족(빈 결과/과소 분량)하면 — 추론형 모델이 큰 프롬프트에서 JSON을 무시하고
     //    여러 버전 채팅을 뱉어 한 토막만 남는 경우 — 컨텍스트를 걷어낸 '최소 프롬프트'로 1회 재시도.
     //    (작은 프롬프트에선 같은 모델도 스키마를 잘 지킨다는 점을 이용.)
     if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
         let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, target_chars);
         let msys = super::prompts::with_lang(msys, &wlang); // D-094
-        if let Ok((r2, n2)) = run(msys, muser).await {
+        if let Ok((r2, n2, why)) = run(msys, muser).await {
+            refused = refused.or(why);
             tracing::debug!("퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
                 revised.chars().count(),
                 r2.chars().count()
@@ -723,6 +889,9 @@ async fn process_review(
         }
     }
     let revised = revised.trim();
+    if let (true, Some(why)) = (revised.is_empty(), refused) {
+        anyhow::bail!("{why} — 원문 보존");
+    }
     if revised.is_empty() {
         anyhow::bail!("빈 퇴고 결과(모델이 형식을 지키지 않음)");
     }
@@ -734,20 +903,25 @@ async fn process_review(
             revised.chars().count()
         );
     }
-    let cc = revised.chars().count() as i64;
     let note = if note.trim().is_empty() { "AI 퇴고".to_string() } else { note.trim().to_string() };
 
-    sqlx::query(
-        "UPDATE book_nodes SET content=$2, char_count=$3, status='reviewed', updated_at=now() WHERE id=$1",
-    )
-    .bind(node_id).bind(revised).bind(cc).execute(&state.pool).await?;
     // 직전 본문은 집필 시 이미 revision으로 보관됨. 퇴고본을 새 버전(ai_review)으로 추가.
-    sqlx::query(
-        "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,$2,$3,'ai_review',$4)",
+    // 요약은 그대로 잇는다 — 퇴고는 사건·설정을 바꾸지 않는다(프롬프트 규칙).
+    Ok(store_ai_result(
+        &state.pool,
+        job_id,
+        node_id,
+        working_status(true),
+        &AiResult {
+            content: revised,
+            summary: &summary,
+            status: "reviewed",
+            review_reason: "",
+            source: "ai_review",
+            reason: &note,
+        },
     )
-    .bind(node_id).bind(revised).bind(&summary).bind(&note)
-    .execute(&state.pool).await?;
-    Ok(())
+    .await?)
 }
 
 /// 텍스트에서 2글자+ 키워드 추출(중복 제거 없이 순서 보존).
@@ -772,17 +946,22 @@ async fn vector_search(
         "[{}]",
         query.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",")
     );
-    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
-        "SELECT n.title, n.summary FROM book_embeddings e JOIN book_nodes n ON n.id = e.node_id
-         WHERE n.project_id=$1 AND n.order_index < $2 AND n.summary <> ''
-         ORDER BY e.embedding <=> '{lit}'::vector LIMIT $3"
+    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        "SELECT n.title, n.summary, n.content FROM book_embeddings e JOIN book_nodes n ON n.id = e.node_id
+         WHERE n.project_id=$1 AND n.order_index < $2 AND n.content <> '' AND {}
+         ORDER BY e.embedding <=> '{lit}'::vector LIMIT $3",
+        usable_in_context("$4")
     ))
     .bind(project_id)
     .bind(order_index)
     .bind(k as i64)
+    .bind(COMPLETE_STATUSES)
     .fetch_all(pool)
     .await?;
-    Ok(rows.into_iter().map(|(t, s)| format!("{}: {}", t.trim(), s.trim())).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(t, s, c)| format!("{}: {}", t.trim(), summary_or_excerpt(&s, &c)))
+        .collect())
 }
 
 /// RAG(§6): pgvector+임베더가 있으면 **임베딩 유사도**로, 없으면 **키워드 점수**로 관련 절 K개.
@@ -818,23 +997,26 @@ async fn rag_related(
         }
     }
     // 2차(기본): 키워드 점수.
-    let rows: Vec<(String, String)> = sqlx::query_as(
-        r#"SELECT title, summary FROM book_nodes
-           WHERE project_id=$1 AND kind='section' AND order_index < $2
-             AND status IN ('drafted','approved','reviewed') AND summary <> ''
-           ORDER BY order_index"#,
-    )
+    let rows: Vec<(String, String, String)> = sqlx::query_as(&format!(
+        r#"SELECT n.title, n.summary, n.content FROM book_nodes n
+           WHERE n.project_id=$1 AND n.kind='section' AND n.order_index < $2
+             AND n.content <> '' AND {}
+           ORDER BY n.order_index"#,
+        usable_in_context("$3")
+    ))
     .bind(project_id)
     .bind(order_index)
+    .bind(COMPLETE_STATUSES)
     .fetch_all(&state.pool)
     .await?;
     let mut scored: Vec<(usize, String)> = rows
         .into_iter()
-        .filter_map(|(t, s)| {
+        .filter_map(|(t, s, c)| {
+            let s = summary_or_excerpt(&s, &c);
             let hay = format!("{t} {s}");
             let score = kws.iter().filter(|kw| hay.contains(kw.as_str())).count();
             if score > 0 {
-                Some((score, format!("{}: {}", t.trim(), s.trim())))
+                Some((score, format!("{}: {s}", t.trim())))
             } else {
                 None
             }

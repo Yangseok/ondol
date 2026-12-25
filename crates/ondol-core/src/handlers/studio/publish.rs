@@ -263,8 +263,8 @@ pub async fn publish_board(
         .await?;
     }
     record_export(&state, id, "board", &post_id.to_string()).await;
-    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
     // 임시저장 초안으로 — 게시판 편집에서 최종 검토·발행(자동 게시 X).
+    // 초안을 만든 것뿐이라 책 상태는 그대로 둔다 — 'published' 는 독자에게 공개한다는 뜻이다 (D-149).
     Ok(Redirect::to(&format!("/post/{post_id}/edit")))
 }
 
@@ -348,8 +348,7 @@ pub async fn publish_serial(
         record_export(&state, id, "serial", &post_id.to_string()).await;
         n += 1;
     }
-    sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(id).execute(&state.pool).await?;
-    // 연재는 글이 여러 개 → 해당 게시판 목록으로(모두 초안, 검토 후 발행).
+    // 연재는 글이 여러 개 → 해당 게시판 목록으로(모두 초안, 검토 후 발행). 책 상태는 그대로다.
     Ok(Redirect::to(&format!("/board/{}?published={n}", form.board.trim())))
 }
 

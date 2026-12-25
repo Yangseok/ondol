@@ -289,15 +289,16 @@ pub async fn report_run(
             .into_iter().map(|(n, r, p, v)| format!("{n}({r}) 성격:{p} 말투:{v}")).collect();
             let threads: Vec<String> = sqlx::query_scalar("SELECT label FROM book_threads WHERE project_id=$1 AND status='open' ORDER BY id").bind(id).fetch_all(&state.pool).await?;
             // 장별 요약(장 제목 + 절 요약)
-            let nodes: Vec<(String, String, String)> = sqlx::query_as(
-                "SELECT kind, title, summary FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+            let nodes: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT kind, title, summary, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
             ).bind(id).fetch_all(&state.pool).await?;
             let mut outline = String::new();
-            for (kind, t, s) in &nodes {
+            for (kind, t, s, content) in &nodes {
+                let s = crate::book::summary_or_excerpt(s, content);
                 if kind == "chapter" {
                     outline.push_str(&format!("\n# {}\n", t.trim()));
-                } else if !s.trim().is_empty() {
-                    outline.push_str(&format!("- {}: {}\n", t.trim(), s.trim()));
+                } else if !s.is_empty() {
+                    outline.push_str(&format!("- {}: {s}\n", t.trim()));
                 }
             }
             let (system, prompt) = crate::book::build_report_prompt(&canon, &chars, &threads, &outline);
@@ -405,8 +406,8 @@ pub async fn threads_page(
         r#"SELECT t.id, t.label, t.status, t.planted_node, t.resolved_node,
                   p.title AS planted_title, r.title AS resolved_title
            FROM book_threads t
-           LEFT JOIN book_nodes p ON p.id = t.planted_node
-           LEFT JOIN book_nodes r ON r.id = t.resolved_node
+           LEFT JOIN book_nodes p ON p.id = t.planted_node AND p.project_id = t.project_id
+           LEFT JOIN book_nodes r ON r.id = t.resolved_node AND r.project_id = t.project_id
            WHERE t.project_id=$1 ORDER BY (t.status='resolved'), t.id"#,
     )
     .bind(id)
@@ -435,7 +436,11 @@ pub async fn thread_add(
 ) -> Result<Redirect> {
     let id = project.id;
     if !form.label.trim().is_empty() {
-        sqlx::query("INSERT INTO book_threads (project_id, label, planted_node, status) VALUES ($1,$2,$3,'open')")
+        // 절 번호는 폼에서 온다 — 이 책의 절이 아니면 비워 둔다.
+        sqlx::query(
+            "INSERT INTO book_threads (project_id, label, planted_node, status)
+             VALUES ($1,$2,(SELECT id FROM book_nodes WHERE id=$3 AND project_id=$1 AND kind='section'),'open')",
+        )
             .bind(id).bind(form.label.trim()).bind(form.planted_node)
             .execute(&state.pool).await?;
     }
@@ -454,7 +459,11 @@ pub async fn thread_resolve(
     StudioProject { .. }: StudioProject,
     Form(form): Form<ThreadResolveForm>,
 ) -> Result<Redirect> {
-    sqlx::query("UPDATE book_threads SET status='resolved', resolved_node=$3 WHERE id=$2 AND project_id=$1")
+    sqlx::query(
+        "UPDATE book_threads SET status='resolved',
+                resolved_node=(SELECT id FROM book_nodes WHERE id=$3 AND project_id=$1 AND kind='section')
+          WHERE id=$2 AND project_id=$1",
+    )
         .bind(id).bind(tid).bind(form.resolved_node)
         .execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/threads")))

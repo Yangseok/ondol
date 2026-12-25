@@ -177,3 +177,32 @@ async fn published_book_hides_unfinished_sections_and_respects_upto() {
         "비공개 전환 후 표지 404"
     );
 }
+
+/// AI 퇴고를 마친 절(`reviewed`)도 완성된 절이다 — 그 절과 뒤 절이 독자에게 보인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn reviewed_sections_stay_visible_to_readers() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let pid: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_projects(title, status) VALUES($1, 'published') RETURNING id",
+    )
+    .bind(format!("퇴고책{}", common::uniq()))
+    .fetch_one(&app.pool)
+    .await
+    .unwrap();
+    let guest = new_client();
+    let mut ids = Vec::new();
+    for (oi, status) in [(1i64, "drafted"), (2, "reviewed"), (3, "approved")] {
+        let nid: i64 = ondol_core::sqlx::query_scalar(
+            "INSERT INTO book_nodes(project_id, order_index, depth, kind, title, content, char_count, status)
+             VALUES($1, $2, 0, 'section', '절', '본문이 있습니다.', 8, $3) RETURNING id",
+        )
+        .bind(pid).bind(oi).bind(status)
+        .fetch_one(&app.pool).await.unwrap();
+        ids.push((nid, status));
+    }
+    for (nid, status) in ids {
+        let res = guest.get(format!("{}/books/{pid}/{nid}", app.base)).send().await.unwrap();
+        assert_eq!(res.status(), 200, "{status} 절이 독자에게서 사라졌다");
+    }
+}

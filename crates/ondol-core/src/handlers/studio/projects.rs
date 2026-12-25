@@ -30,13 +30,14 @@ pub async fn home(State(state): State<AppState>, session: Session) -> Result<Res
         r#"SELECT p.id, p.title, p.kind, p.status, p.target_chars,
                   (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section') AS total_sections,
                   (SELECT COUNT(*) FROM book_nodes n WHERE n.project_id=p.id AND n.kind='section'
-                      AND n.status IN ('drafted','approved')) AS done_sections
+                      AND n.status = ANY($3)) AS done_sections
            FROM book_projects p
            WHERE ($1 OR p.created_by = $2)
            ORDER BY p.id DESC"#,
     )
     .bind(user.is_admin)
     .bind(user.id)
+    .bind(crate::book::COMPLETE_STATUSES)
     .fetch_all(&state.pool)
     .await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
@@ -153,12 +154,13 @@ pub async fn dashboard(
     let c = sqlx::query_as::<_, Counts>(
         r#"SELECT
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section') AS total,
-             (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section' AND status IN ('drafted','approved','reviewed')) AS done,
+             (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND kind='section' AND status = ANY($2)) AS done,
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='needs_review') AS review,
              (SELECT COUNT(*) FROM book_nodes WHERE project_id=$1 AND status='stale') AS stale,
              (SELECT COUNT(*) FROM book_threads WHERE project_id=$1 AND status='open') AS open_threads"#,
     )
     .bind(id)
+    .bind(crate::book::COMPLETE_STATUSES)
     .fetch_one(&state.pool)
     .await?;
     let pct = if c.total > 0 { (c.done * 100 / c.total).min(100) } else { 0 };
@@ -223,7 +225,7 @@ async fn reset_plan_for(state: &AppState, project_id: i64) -> Result<crate::book
     let sections: Vec<(i64, bool)> = rows
         .into_iter()
         .map(|(nid, st, has_body)| {
-            (nid, has_body && matches!(st.as_str(), "drafted" | "approved" | "reviewed"))
+            (nid, has_body && crate::book::is_complete_status(&st))
         })
         .collect();
     Ok(crate::book::reset_plan(&sections))

@@ -40,6 +40,8 @@ struct RevRow {
     source: String,
     reason: String,
     chars: i64,
+    /// 지금 본문이 이 버전인가 — 최신 버전이라고 다 본문은 아니다(종료 뒤 늦게 도착한 결과).
+    current: bool,
     created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -58,7 +60,10 @@ async fn load_node(state: &AppState, id: i64, nid: i64) -> Result<Option<NodeVie
 
 async fn load_revisions(state: &AppState, ui: &str, nid: i64) -> Result<Vec<RevRow>> {
     let mut revs = sqlx::query_as::<_, RevRow>(
-        "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at
+        "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at,
+                COALESCE(id = (SELECT MAX(r.id) FROM book_node_revisions r
+                                JOIN book_nodes n ON n.id = r.node_id AND n.content = r.content
+                               WHERE r.node_id = $1), false) AS current
          FROM book_node_revisions WHERE node_id=$1 ORDER BY id DESC",
     )
     .bind(nid)
@@ -256,15 +261,19 @@ pub async fn node_approve(
 /// 페이로드 절약을 위해 버전 목록엔 본문을 안 싣고, 펼칠 때만 이 엔드포인트로 가져온다.
 pub async fn node_revision(
     State(state): State<AppState>,
-    Path((_id, nid, rev)): Path<(i64, i64, i64)>,
+    Path((id, nid, rev)): Path<(i64, i64, i64)>,
     StudioProject { .. }: StudioProject,
 ) -> Result<Response> {
-    let content: Option<String> =
-        sqlx::query_scalar("SELECT content FROM book_node_revisions WHERE id=$1 AND node_id=$2")
-            .bind(rev)
-            .bind(nid)
-            .fetch_optional(&state.pool)
-            .await?;
+    // 추출기는 경로의 프로젝트만 확인한다 — 절이 그 프로젝트의 것인지는 여기서 본다.
+    let content: Option<String> = sqlx::query_scalar(
+        "SELECT r.content FROM book_node_revisions r JOIN book_nodes n ON n.id = r.node_id
+          WHERE r.id=$1 AND r.node_id=$2 AND n.project_id=$3",
+    )
+    .bind(rev)
+    .bind(nid)
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
     if let Some(c) = content {
         return Ok((
             [(axum::http::header::CONTENT_TYPE, "text/plain; charset=utf-8")],

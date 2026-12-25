@@ -171,17 +171,28 @@ pub fn reset_plan(sections: &[(i64, bool)]) -> ResetPlan {
 pub struct ReaderSection {
     pub id: i64,
     pub has_body: bool,
-    /// `book_nodes.status` — pending|generating|drafted|reviewing|approved|needs_review|stale
+    /// `book_nodes.status` — pending|generating|drafted|reviewing|reviewed|approved|needs_review|stale
     pub status: String,
+}
+
+/// **완성된 절**의 상태 — 초고 완료·승인·AI 퇴고 완료 (D-308).
+///
+/// 진행률·독자 공개·집필 문맥·하류 stale 이 모두 이 목록을 본다. SQL 에는
+/// `status = ANY($n)` 로 묶어 넣는다 — 목록을 문장마다 다시 적으면 하나씩 빠진다.
+pub const COMPLETE_STATUSES: [&str; 3] = ["drafted", "approved", "reviewed"];
+
+/// 완성된 절인가 — [`COMPLETE_STATUSES`].
+pub fn is_complete_status(status: &str) -> bool {
+    COMPLETE_STATUSES.contains(&status)
 }
 
 /// 대중에게 내보여도 되는 절 상태인가 (D-149).
 ///
-/// 집필이 끝난 것(`drafted`/`approved`)과 퇴고 중인 것(`reviewing` — 본문은 이미 완성본)만
+/// 집필이 끝난 것([`COMPLETE_STATUSES`])과 퇴고 중인 것(`reviewing` — 본문은 이미 완성본)만
 /// 공개한다. `needs_review`(품질 게이트 탈락)·`stale`(목차 변경으로 어긋남)은 **본문이 있어도**
 /// 작가가 손봐야 하는 원고다 — 발행 한 번에 이런 절까지 익명 방문자에게 나가면 안 된다.
 pub fn is_publishable_status(status: &str) -> bool {
-    matches!(status, "drafted" | "approved" | "reviewing")
+    is_complete_status(status) || status == "reviewing"
 }
 
 /// 리더(D-108)에서 뷰어에게 보이는 절 — **접근 범위의 단일 분기점**.
@@ -390,7 +401,7 @@ mod tests {
 
     #[test]
     fn publishable_status_excludes_work_in_progress() {
-        for s in ["drafted", "approved", "reviewing"] {
+        for s in ["drafted", "approved", "reviewing", "reviewed"] {
             assert!(is_publishable_status(s), "{s} 는 공개 가능해야");
         }
         for s in ["pending", "generating", "needs_review", "stale", ""] {

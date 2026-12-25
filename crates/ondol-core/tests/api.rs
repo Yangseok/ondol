@@ -860,6 +860,19 @@ async fn reserve_and_books_read_endpoints() {
     )
     .unwrap();
     assert_eq!(j["data"]["content"], "공개 본문입니다.");
+    // AI 퇴고를 마친 절도 완성된 절이다 — 공개 API 에서 사라지지 않는다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='reviewed' WHERE id=$1")
+        .bind(node_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res = c
+        .get(format!("{}/api/v1/books/{book_id}/nodes/{node_id}", app.base))
+        .header("Authorization", &auth)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200, "퇴고한 절이 공개 API 에서 사라졌다");
 
     // 5) 미발행 책 표지/노드는 404
     let res = c

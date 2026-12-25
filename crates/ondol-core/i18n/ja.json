@@ -2384,6 +2384,7 @@
   "st.resume": "▶ 再開",
   "st.rev.cleared": "本文クリア",
   "st.rev.edited": "手動修正",
+  "st.rev.late": "停止後に到着（本文には未反映）",
   "st.rev.reset_kept": "初期化前の保存本",
   "st.rev.reverted": "差し戻し",
   "st.rev.written": "執筆",

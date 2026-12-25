@@ -99,12 +99,16 @@ pub async fn compile_board_html(
             .bind(project_id)
             .fetch_one(pool)
             .await?;
-    let nodes: Vec<Node> = sqlx::query_as(
-        "SELECT kind, title, summary FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    // 요약이 빈 절(사람이 고친 절)은 집필 문맥과 같은 발췌로 대신한다 (D-310).
+    let nodes: Vec<Node> = sqlx::query_as::<_, (String, String, String, String)>(
+        "SELECT kind, title, summary, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(pool)
-    .await?;
+    .await?
+    .into_iter()
+    .map(|(kind, title, summary, content)| (kind, title, super::summary_or_excerpt(&summary, &content)))
+    .collect();
     let h = render_board_html(&logline, &synopsis, &nodes);
     Ok((title, h))
 }

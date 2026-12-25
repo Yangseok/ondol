@@ -137,10 +137,11 @@ impl SectionRepository for SqlxSectionRepository {
         sqlx::query(
             "UPDATE book_nodes SET status='stale'
               WHERE project_id=$1 AND kind='section' AND order_index > $2
-                AND status IN ('drafted','approved')",
+                AND status = ANY($3)",
         )
         .bind(project_id)
         .bind(order_index)
+        .bind(crate::book::COMPLETE_STATUSES)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -152,8 +153,14 @@ impl SectionRepository for SqlxSectionRepository {
         order_index: i64,
     ) -> anyhow::Result<()> {
         sqlx::query(
-            "UPDATE book_nodes SET status='drafted'
-              WHERE project_id=$1 AND kind='section' AND order_index > $2 AND status='stale'",
+            // 지금 본문이 퇴고본이면 퇴고 완료로 — 초고로 돌리면 "전체 퇴고"가 다시 돈을 들인다.
+            "UPDATE book_nodes n
+                SET status = CASE WHEN (
+                        SELECT r.source FROM book_node_revisions r
+                         WHERE r.node_id = n.id AND r.content = n.content AND r.reason <> 'st.rev.late'
+                         ORDER BY r.id DESC LIMIT 1) = 'ai_review'
+                    THEN 'reviewed' ELSE 'drafted' END
+              WHERE n.project_id=$1 AND n.kind='section' AND n.order_index > $2 AND n.status='stale'",
         )
         .bind(project_id)
         .bind(order_index)
@@ -180,22 +187,49 @@ impl SectionRepository for SqlxSectionRepository {
         Ok(())
     }
 
-    async fn enqueue_section_job(&self, project_id: i64, node_id: i64) -> anyhow::Result<()> {
-        // 중복 잡 방지 — 이미 대기·실행 중이면 넣지 않는다.
-        sqlx::query(
-            "INSERT INTO book_jobs (project_id, node_id, kind)
-             SELECT $1, $2, 'section' WHERE NOT EXISTS
-             (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))",
+    async fn enqueue_section_job(&self, project_id: i64, node_id: i64) -> anyhow::Result<bool> {
+        // 잡 → 절 순서로 잠근다 — 워커의 선점과 순서가 다르면 서로 기다린다.
+        let mut tx = self.pool.begin().await?;
+        // 새로 쓰라는 지시가 대기 중인 퇴고를 대신한다 — 남겨 두면 아래 중복 방지에 걸려
+        // 집필 지시가 조용히 사라진다.
+        sqlx::query("DELETE FROM book_jobs WHERE node_id=$1 AND kind='review' AND status='pending'")
+            .bind(node_id)
+            .execute(&mut *tx)
+            .await?;
+        // 워커가 쥔 절을 pending 으로 바꾸면 결과는 버려지고 잡은 안 들어가, 잡 없는 pending 이 남는다.
+        let node = sqlx::query(
+            "UPDATE book_nodes SET status='pending', review_reason=''
+              WHERE id=$2 AND project_id=$1 AND status NOT IN ('generating','reviewing')",
         )
         .bind(project_id)
         .bind(node_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
+        .await?;
+        let running: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM book_jobs WHERE node_id=$1 AND status='running')",
+        )
+        .bind(node_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if node.rows_affected() == 0 || running {
+            return Ok(false); // 커밋하지 않았으므로 되돌아간다.
+        }
+        // 중복 잡 방지 — 이미 대기 중이면 넣지 않는다.
+        sqlx::query(
+            "INSERT INTO book_jobs (project_id, node_id, kind)
+             SELECT $1, $2, 'section' WHERE NOT EXISTS
+             (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status='pending')",
+        )
+        .bind(project_id)
+        .bind(node_id)
+        .execute(&mut *tx)
         .await?;
         // 절 집필 지시는 재개 의사 — 검토 정지(pause_on_review) 상태에서도 바로 처리되게.
         sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")
             .bind(project_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        tx.commit().await?;
+        Ok(true)
     }
 }

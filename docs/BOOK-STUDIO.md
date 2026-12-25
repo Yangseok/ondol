@@ -113,7 +113,7 @@ book_threads          id, project_id, label, planted_node, resolved_node,
 
 book_nodes            id, project_id, parent_id, order_index, depth,
                       kind(part|chapter|section), title, brief,
-                      status(pending|generating|drafted|approved|stale|needs_review|failed),
+                      status(pending|generating|drafted|reviewed|approved|stale|needs_review|failed),
                       content, summary, char_count, target_chars, updated_at
 book_node_revisions   id, node_id, content, summary, source(ai|human),
                       reason, created_at                                                      -- 버전 보관(§C)

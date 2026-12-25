@@ -44,6 +44,7 @@ pub mod shop;
 pub mod social;
 pub mod social_rule;
 pub mod social_timing;
+pub mod text;
 pub mod waf;
 #[cfg(feature = "wiki")]
 pub mod wiki;

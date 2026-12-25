@@ -65,7 +65,7 @@
     <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% elif r.source == "ai_review" %}{{ t(key="st.src_review", lang=lang) }}{% else %}AI{% endif %}</span>
     <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars }}{{ t(key="st.chars_unit", lang=lang) }} · <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span></span>
     <button type="button" class="btn btn-sm rev-view" data-rev="{{ r.id }}">{{ t(key="st.js.view", lang=lang) }}</button>
-    {% if not loop.first %}
+    {% if not r.current %}
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="np-form"
           data-confirm="{{ t(key="st.confirm_revert", lang=lang) }}" style="display:inline">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button></form>
     {% else %}<span class="desc" style="font-size:11px">{{ t(key="st.current", lang=lang) }}</span>{% endif %}

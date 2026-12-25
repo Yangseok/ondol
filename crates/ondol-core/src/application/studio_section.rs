@@ -14,6 +14,8 @@
 
 use std::future::Future;
 
+use crate::domain::text::normalize_newlines;
+
 /// 절 하나에 대해 판단에 필요한 사실.
 #[derive(Clone, Debug)]
 pub struct SectionFacts {
@@ -92,14 +94,14 @@ pub trait SectionRepository: Send + Sync {
         order_index: i64,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// 앞선 변경이 만든 하류 stale 을 해제(→ drafted). 되돌리기 전용.
+    /// 앞선 변경이 만든 하류 stale 을 해제(→ drafted, 퇴고본이면 reviewed). 되돌리기 전용.
     fn clear_downstream_stale(
         &self,
         project_id: i64,
         order_index: i64,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// 절 상태만 바꾼다(승인·재생성 준비).
+    /// 절 상태만 바꾼다(승인).
     fn set_status(
         &self,
         project_id: i64,
@@ -107,12 +109,14 @@ pub trait SectionRepository: Send + Sync {
         status: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
-    /// 이 절의 집필 잡을 적재(이미 대기·실행 중이면 넣지 않는다) + 프로젝트 재개.
+    /// 절을 `pending` 으로 돌리고 집필 잡을 적재한 뒤(이미 대기 중이면 넣지 않는다) 프로젝트를
+    /// 재개한다 — **모두 한 트랜잭션**. 대기 중인 퇴고 잡은 집필로 바꾼다.
+    /// 그 사이 워커가 이 절을 집었으면 아무것도 바꾸지 않고 `false`.
     fn enqueue_section_job(
         &self,
         project_id: i64,
         node_id: i64,
-    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
 }
 
 pub struct SectionService<R> {
@@ -151,18 +155,19 @@ impl<R: SectionRepository> SectionService<R> {
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
+        let content = normalize_newlines(content);
+        let content = content.trim();
+        // 본문이 바뀌면 요약은 옛 내용이다 — 비운다. 저장할 때 AI 를 부르지 않으며, 문맥에는
+        // 본문 발췌가 대신 들어간다(`book::summary_or_excerpt`, D-310). 옛 요약은 앞 버전에 남아 있다.
+        let summary = if content == normalize_newlines(&facts.content).trim() { facts.summary.as_str() } else { "" };
         self.repo
             .apply_change(&ContentChange {
                 project_id,
                 node_id,
-                content: content.trim(),
-                // 요약은 그대로 둔다 — 사람이 본문만 고쳤을 뿐이고, 요약 재생성은 워커의 몫이다.
-                summary: &facts.summary,
-                archive_content: content.trim(),
-                // 편집 리비전에는 요약을 싣지 않는다(기존 동작 보존). 이 리비전으로 되돌리면
-                // 요약이 비는 비대칭이 남아 있는데, 집필 엔진의 롤링 요약과 얽혀 있어
-                // 이번 층 분리의 범위 밖으로 뒀다 — 별도 판단이 필요하다.
-                archive_summary: "",
+                content,
+                summary,
+                archive_content: content,
+                archive_summary: summary,
                 status: "drafted",
                 reason: "st.rev.edited",
                 drop_embeddings: false,
@@ -184,9 +189,9 @@ impl<R: SectionRepository> SectionService<R> {
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
-        self.repo.set_status(project_id, node_id, "pending").await?;
-        // 절 집필 지시는 재개 의사다 — 검토 정지(pause_on_review) 상태에서도 바로 처리되게.
-        self.repo.enqueue_section_job(project_id, node_id).await?;
+        if !self.repo.enqueue_section_job(project_id, node_id).await? {
+            return Ok(SectionOutcome::Busy);
+        }
         self.repo.mark_downstream_stale(project_id, facts.order_index).await?;
         Ok(SectionOutcome::Done)
     }
@@ -359,9 +364,11 @@ mod tests {
             self.rec.lock().unwrap().statuses.push(status.into());
             Ok(())
         }
-        async fn enqueue_section_job(&self, _p: i64, n: i64) -> anyhow::Result<()> {
-            self.rec.lock().unwrap().jobs.push(n);
-            Ok(())
+        async fn enqueue_section_job(&self, _p: i64, n: i64) -> anyhow::Result<bool> {
+            let mut rec = self.rec.lock().unwrap();
+            rec.statuses.push("pending".into());
+            rec.jobs.push(n);
+            Ok(true)
         }
     }
 

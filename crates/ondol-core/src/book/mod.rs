@@ -19,9 +19,9 @@ pub use compile::{
 };
 pub use outline_gen::{extract_json, generate_outline, OutlineGenParams};
 pub use outline_ops::{
-    first_changed_pos, first_changed_section_pos, group_outline, is_publishable_status, plan_move,
-    readable_for_viewer, reset_plan, GroupedChapter, GroupedVolume, NodeKind, OutlineItem,
-    ReaderSection, ResetPlan,
+    first_changed_pos, first_changed_section_pos, group_outline, is_complete_status,
+    is_publishable_status, plan_move, readable_for_viewer, reset_plan, GroupedChapter,
+    GroupedVolume, NodeKind, OutlineItem, ReaderSection, ResetPlan, COMPLETE_STATUSES,
 };
 pub use prompts::{
     build_critique_prompt, build_plan_prompt, build_postprocess_prompt, build_report_prompt,
@@ -104,6 +104,37 @@ fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
     out
 }
 
+/// 지금 본문이 **사람 글**인가 — `book_nodes n` 에 붙이는 SQL 조건 (D-308).
+///
+/// 글의 출처는 "누가 처음 썼는가"다. 지금 본문과 내용이 같은 버전 중 **가장 먼저 생긴 것**을 보고,
+/// 그것이 AI 퇴고본이면 퇴고한 바탕글로 거슬러 올라간다 — 사람 글은 AI 가 다듬어도 사람 글이고,
+/// AI 가 새로 집필한 버전에 닿으면 AI 글이다. 거슬러 갈 때마다 `id` 가 줄어 반드시 끝난다.
+///
+/// - 되돌리기·비우기·초기화가 남긴 버전은 늘 'human' 이지만 글쓴이가 아니라 조작의 기록이라,
+///   원래 버전이 있으면 그쪽을 따른다. '되돌리기'는 i18n 키를 쓰기 전(D-105 이전)의 표기다.
+/// - 줄바꿈 표기(CRLF·LF)만 다르면 같은 글이다 — 저장할 때 맞추기 전의 버전에는 CRLF 가 남아 있다.
+/// - 바탕글 = 퇴고본 바로 앞 버전. 늦게 도착한 결과(`st.rev.late`)는 본문이 아니었으므로 뺀다.
+pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
+    WITH RECURSIVE origin AS (
+        (SELECT r.id, r.source FROM book_node_revisions r
+          WHERE r.node_id = n.id AND replace(r.content, chr(13), '') = replace(n.content, chr(13), '')
+          ORDER BY r.source = 'human' AND r.reason IN ('st.rev.reverted','st.rev.cleared','st.rev.reset_kept','되돌리기'), r.id
+          LIMIT 1)
+        UNION ALL
+        SELECT found.id, found.source FROM origin o
+         CROSS JOIN LATERAL (
+            SELECT b.id, b.content FROM book_node_revisions b
+             WHERE b.node_id = n.id AND b.id < o.id AND b.reason <> 'st.rev.late'
+             ORDER BY b.id DESC LIMIT 1) base
+         CROSS JOIN LATERAL (
+            SELECT r.id, r.source FROM book_node_revisions r
+             WHERE r.node_id = n.id AND r.id <= base.id AND replace(r.content, chr(13), '') = replace(base.content, chr(13), '')
+             ORDER BY r.source = 'human' AND r.reason IN ('st.rev.reverted','st.rev.cleared','st.rev.reset_kept','되돌리기'), r.id
+             LIMIT 1) found
+         WHERE o.source = 'ai_review'
+    )
+    SELECT source = 'human' FROM origin WHERE source <> 'ai_review' LIMIT 1), false))";
+
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
 /// `chapter_id`가 Some이면 그 장의 절만(장 단위 집필), None이면 전체.
 ///
@@ -111,23 +142,31 @@ fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
 /// 적재한다 — 큐는 항상 "지금 목차"의 거울이고, 반환값(적재 건수)은 실제 남은 절 수가
 /// 된다. (예전 방식은 누를 때마다 잡이 누적돼, 재적재 절이 큐 꼬리로 밀리고 안내 숫자도
 /// "새로 추가된 수"라는 오해를 낳았다.) 실행 중(running) 잡은 건드리지 않고 중복만 방지.
+///
+/// **사람이 쓴 글은 적재하지 않는다**(D-308, [`HUMAN_TEXT_SQL`]). 다만 사용자가 그 절을 콕 집어
+/// 재생성을 지시해 둔 대기 잡(상태 `pending`)은 지우지 않고 그대로 둔다.
+///
+/// 퇴고할 수 없는 상태가 된 절의 대기 *퇴고* 잡도 함께 비운다 — 워커가 집어도 건너뛸 잡인데,
+/// 남아 있는 동안 중복 방지에 걸려 그 절의 집필이 적재되지 않는다.
 pub async fn enqueue_sections(
     pool: &sqlx::PgPool,
     project_id: i64,
     chapter_id: Option<i64>,
 ) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
-    sqlx::query(
+    sqlx::query(&format!(
         r#"DELETE FROM book_jobs j USING book_nodes n
            WHERE j.node_id = n.id AND j.project_id = $1
-             AND j.kind = 'section' AND j.status = 'pending'
-             AND ($2::bigint IS NULL OR n.parent_id = $2)"#,
-    )
+             AND j.status = 'pending'
+             AND ($2::bigint IS NULL OR n.parent_id = $2)
+             AND ((j.kind = 'section' AND NOT (n.status = 'pending' AND {HUMAN_TEXT_SQL}))
+                  OR (j.kind = 'review' AND n.status IN ('pending','stale','needs_review')))"#,
+    ))
     .bind(project_id)
     .bind(chapter_id)
     .execute(&mut *tx)
     .await?;
-    let res = sqlx::query(
+    let res = sqlx::query(&format!(
         r#"INSERT INTO book_jobs (project_id, node_id, kind)
            SELECT n.project_id, n.id, 'section' FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
@@ -135,15 +174,21 @@ pub async fn enqueue_sections(
              -- 미작성(pending)·앞절수정영향(stale)·실패/과소(needs_review)를 모두 (재)집필 대상으로.
              -- needs_review를 빼면 한 번 실패한 절이 영원히 "이어가기"에서 누락돼 진행이 멈춘다.
              AND n.status IN ('pending','stale','needs_review')
+             AND NOT {HUMAN_TEXT_SQL}
              AND NOT EXISTS (SELECT 1 FROM book_jobs j
                              WHERE j.node_id = n.id AND j.status IN ('pending','running'))
            ORDER BY n.order_index"#,
-    )
+    ))
     .bind(project_id)
     .bind(chapter_id)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("UPDATE book_projects SET status='writing', paused=false WHERE id=$1")
+    // 공개 중인 책은 공개로 둔다 — 공개를 끄는 것은 "리더 공개" 설정뿐이다 (D-311).
+    sqlx::query(
+        "UPDATE book_projects SET paused=false,
+                status=CASE WHEN status='published' THEN status ELSE 'writing' END
+          WHERE id=$1",
+    )
         .bind(project_id)
         .execute(&mut *tx)
         .await?;
@@ -231,6 +276,22 @@ pub(crate) async fn studio_preset(state: &AppState, role: &str) -> anyhow::Resul
     crate::ai::resolve_preset(&state.pool, secret, "studio").await?.ok_or_else(|| {
         anyhow::anyhow!("AI 저작 스튜디오 모델이 배정되지 않았습니다(관리자 ▸ AI 모델 관리에서 배정하세요)")
     })
+}
+
+/// 문맥에 넣을 절 요약 — 요약이 없으면 본문 앞뒤 발췌로 대신한다 (D-310).
+///
+/// 사람이 고친 절은 요약을 비워 둔다(옛 내용이라서). 저장할 때 AI 를 불러 새로 만들지 않고,
+/// 다음 집필·퇴고·리포트가 이 발췌로 그 절을 안다.
+pub(crate) fn summary_or_excerpt(summary: &str, content: &str) -> String {
+    const EDGE: usize = 150;
+    let (summary, content) = (summary.trim(), content.trim());
+    if !summary.is_empty() || content.is_empty() {
+        return summary.to_string();
+    }
+    if content.chars().count() <= EDGE * 2 {
+        return format!("(본문) {content}");
+    }
+    format!("(본문 발췌) {} … {}", head_chars(content, EDGE), tail_chars(content, EDGE))
 }
 
 /// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존).

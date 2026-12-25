@@ -596,6 +596,12 @@ pub fn parse_postprocess(raw: &str) -> PostProcess {
     }
 }
 
+/// 구분선 줄('***'/'---') — 장면 전환이거나 모델이 여러 안을 나눈 자리다.
+fn is_divider(t: &str) -> bool {
+    let m = t.chars().filter(|c| *c == '*' || *c == '-' || *c == '=' || *c == '_').count();
+    m >= 3 && t.chars().all(|c| matches!(c, '*' | '-' | '=' | '_' | ' '))
+}
+
 /// 퇴고 응답을 (다듬은 본문, 수정메모)로 분리.
 /// ① 구조화 JSON {revised, note}(+대체 키) ② `[[수정메모]]` 구분자 ③ 전체를 본문으로 — 순서로 시도.
 pub(super) fn parse_review(raw: &str) -> (String, String) {
@@ -622,61 +628,215 @@ pub(super) fn parse_review(raw: &str) -> (String, String) {
     }
 }
 
-/// 퇴고 본문에서 메타/여러 버전/꼬리 채팅을 걷어내고 **첫 번째 완결 버전 하나만** 남긴다.
-/// 추론형 모델이 한 응답에 "[핵심 변화]…/***구분선/여러 버전/[선택지]/원하시는 톤을…" 식으로
-/// 여러 안을 쏟아내도 발행본이 깨지지 않게 하는 안전망. 산문 블록을 못 찾으면 빈 문자열
-/// (→ process_review가 거부하고 원문 보존).
-pub(super) fn sanitize_review_body(s: &str) -> String {
+/// 퇴고 응답에서 줄 하나의 정체.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReviewLine {
+    Text,
+    /// 장면 전환이거나 모델이 여러 안을 나눈 자리.
+    Divider,
+    /// 새 안의 시작 — "버전 2", "제목: …". `first` 면 첫 안이라 앞의 글은 머리말이다.
+    Draft { first: bool },
+    /// 고친 점을 설명하는 메모의 시작 — "수정한 부분: …".
+    Note,
+    /// 이름표로 알아볼 수 없는 마크다운 제목.
+    Heading,
+}
+
+fn review_line(t: &str) -> ReviewLine {
+    if is_divider(t) {
+        return ReviewLine::Divider;
+    }
+    let bare = t.trim_start_matches(['#', '*', '_', '[', '【', '(', '（', ' ']).to_lowercase();
+    if let Some(first) = version_label(&bare) {
+        return ReviewLine::Draft { first };
+    }
+    if t.contains("[버전") || ["제목:", "제목 :"].iter().any(|l| bare.starts_with(l)) {
+        return ReviewLine::Draft { first: false };
+    }
+    // 이름표 바로 뒤가 콜론이거나 닫는 장식이거나 줄 끝일 때만 — "변경된 일정은…"은 글이다.
+    let is_note = |label: &&str| {
+        bare.strip_prefix(*label)
+            .is_some_and(|rest| rest.trim().is_empty() || rest.trim_start().starts_with([':', '：', '*', '_', ']', '】', ')', '）']))
+    };
+    if t.contains("[핵심 변화]") || NOTE_LABELS.iter().any(is_note) {
+        return ReviewLine::Note;
+    }
+    if t.starts_with('#') { ReviewLine::Heading } else { ReviewLine::Text }
+}
+
+const NOTE_LABELS: &[&str] = &[
+    "핵심 변화", "변경", "변경 사항", "변경사항", "변경점", "변경 내용", "변경한 부분", "수정 사항", "수정사항",
+    "수정 내용", "수정 메모", "수정메모", "수정 포인트", "수정한 부분", "수정한 점", "수정된 부분", "다듬은 부분",
+    "다듬은 점", "개선 사항", "개선점", "개선한 점",
+    "changes", "changes made", "key changes", "what changed", "what i changed", "revision notes", "editor's notes",
+    "変更点", "変更箇所", "変更内容", "修正点", "修正箇所", "修正内容", "修正メモ", "改善点",
+];
+
+/// 안 이름표("버전 1", "Version 2: …", "バージョン2", "첫 번째 버전")면 첫 안인지를 돌려준다.
+/// 번호 뒤에 글이 이어지면("버전 2는 …") 문장이므로 아니다. `s` 는 앞 장식을 뗀 소문자다.
+fn version_label(s: &str) -> Option<bool> {
+    let whole = s.trim_end_matches(['*', '_', ']', '】', ')', '）', ':', '：', '.', ' ']);
+    match whole {
+        "첫 번째 버전" | "첫번째 버전" | "first version" => return Some(true),
+        "두 번째 버전" | "두번째 버전" | "세 번째 버전" | "세번째 버전" | "second version" | "third version" => return Some(false),
+        _ => {}
+    }
+    let rest = ["버전", "수정안", "수정본", "version", "option", "draft", "バージョン", "修正案", "案"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))?
+        .trim_start();
+    let number: String = rest.chars().take_while(|c| c.is_alphanumeric()).collect();
+    let numbered = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) && number.len() <= 2;
+    if !numbered && !matches!(number.as_str(), "a" | "b" | "c") {
+        return None;
+    }
+    let after = rest[number.len()..].trim();
+    let ends = after.is_empty() || after == "." || after.starts_with([':', '：', '-', '–', '—', '(', '（', '*', '_', ']', '】', ')', '）']);
+    ends.then_some(matches!(number.as_str(), "1" | "01" | "a"))
+}
+
+/// 본문을 내놓기 전의 머리말인가 — "아래는 다듬은 본문입니다.", "Here is the revised version:".
+/// 콜론으로 끝나거나 바로 뒤가 구분선일 때, 또는 퇴고를 말하는 공손체일 때만 —
+/// "Here is what the letter said:" 는 글이다.
+fn announces_text(t: &str, before_divider: bool) -> bool {
+    let low = t.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    let starts = |words: &[&str]| words.iter().any(|w| low.starts_with(w));
+    let introduces = before_divider || low.ends_with([':', '：']);
+    if starts(&["here is", "here's", "here’s", "below is"]) {
+        return introduces && has(&["revised", "version", "edited", "polished"]);
+    }
+    if starts(&["다음은", "아래는", "이하는"]) {
+        return introduces && has(&["버전", "다듬", "원문", "본문", "퇴고", "수정"])
+            || has(&["다듬은", "퇴고한", "퇴고본", "수정한", "수정본"]) && low.trim_end_matches('.').ends_with("니다");
+    }
+    starts(&["以下は", "以下が", "次は", "こちらが"])
+        && (introduces || low.trim_end_matches('。').ends_with("です"))
+        && has(&["推敲", "修正", "改稿", "本文", "バージョン"])
+}
+
+/// 퇴고 응답에서 **다듬은 본문 하나**를 꺼낸다. 추론형 모델은 한 응답에 머리말·메모·여러 안·
+/// 꼬리 채팅을 쏟아내기도 한다 — 이름표가 붙은 것은 걷어내고 첫 안만 남긴다.
+///
+/// 원고를 말없이 자르거나 두 안을 이어 붙이느니 거부한다(`Err` 는 사용자에게 보일 사유, 호출부는
+/// 원문을 지킨다) (D-312): 구분선이 원문보다 많거나, `max_chars` 를 넘거나, 이름표 없이 갈라져 어디까지가
+/// 본문인지 알 수 없을 때. 글을 하나도 못 찾으면 빈 문자열이다.
+///
+/// `lang` 은 책의 집필 언어(D-094) — 그 언어의 글자가 든 토막만 글로 본다. 한국어 책에서
+/// 모델이 영어로 쏟아낸 사고 과정이 본문이 되는 것을 이 조건이 막는다. `original` 에 그대로 있는
+/// 줄은 이름표처럼 보여도 원고다.
+pub(super) fn sanitize_review_body(s: &str, lang: &str, original: &str, max_chars: usize) -> Result<String, String> {
+    let is_prose_char: fn(char) -> bool = match lang {
+        "en" => |c| c.is_ascii_alphabetic(),
+        "ja" => |c| matches!(c, '\u{3041}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'),
+        _ => |c| ('가'..='힣').contains(&c),
+    };
     // 1) 선택지/꼬리 채팅이 시작되는 지점부터 잘라낸다(그 뒤는 전부 메타).
-    let tail_markers = [
+    let mut body = s;
+    for m in [
         "[선택지", "**[선택지", "선택지 1", "선택지 2", "세 가지 버전", "두 가지 버전",
         "원하시는 톤", "원하시는 방향", "반영해 드리겠", "선택하시면 됩니다", "말씀해주시면",
-    ];
-    let mut body = s;
-    for m in tail_markers {
-        if let Some(p) = body.find(m) {
+    ] {
+        if let (Some(p), false) = (body.find(m), original.contains(m)) {
             body = &body[..p];
         }
     }
-    // 2) 구분선('***'/'---') 또는 메타 라벨 라인('#', '[핵심 변화]', '제목:', '버전 N' 등)으로
-    //    블록을 나누고, 그 라인 자체는 버린다.
-    fn is_divider(t: &str) -> bool {
-        let m = t.chars().filter(|c| *c == '*' || *c == '-' || *c == '=' || *c == '_').count();
-        m >= 3 && t.chars().all(|c| matches!(c, '*' | '-' | '=' | '_' | ' '))
-    }
-    fn is_meta(t: &str) -> bool {
-        if t.starts_with('#') {
-            return true;
-        }
-        let lab = t.trim_start_matches(['*', '[', ' ']);
-        lab.starts_with("제목:")
-            || lab.starts_with("제목 :")
-            || lab.starts_with("핵심 변화")
-            || lab.starts_with("변경")
-            || lab.starts_with("버전")
-            || t.contains("[핵심 변화]")
-            || t.contains("[버전")
-            || (t.starts_with("다음은") && (t.contains("버전") || t.contains("다듬") || t.contains("원문")))
-    }
-    let mut blocks: Vec<Vec<&str>> = vec![Vec::new()];
-    for line in body.lines() {
-        let t = line.trim();
-        if is_divider(t) || is_meta(t) {
-            if !blocks.last().unwrap().is_empty() {
-                blocks.push(Vec::new());
+    // 2) 이름표마다 새 안으로 나눈다. 메모는 다음 구분선이나 안까지, 없으면 끝까지 버린다.
+    let written: std::collections::HashSet<&str> = original.lines().map(str::trim).collect();
+    let lines: Vec<&str> = body.lines().collect();
+    let kind = |l: &str| match review_line(l.trim()) {
+        ReviewLine::Divider => ReviewLine::Divider,
+        _ if written.contains(l.trim()) => ReviewLine::Text,
+        k => k,
+    };
+    let has_text = |draft: &[&str]| draft.iter().any(|l| !l.trim().is_empty() && !is_divider(l.trim()));
+    let mut drafts: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut in_note = false;
+    for (i, line) in lines.iter().enumerate() {
+        match kind(line) {
+            ReviewLine::Draft { first } => {
+                in_note = false;
+                if first {
+                    drafts.clear();
+                }
+                drafts.push(Vec::new());
             }
+            ReviewLine::Note => {
+                // 맨 앞의 메모는 끝나는 자리를 알 수 있을 때만 여러 줄로 본다.
+                in_note = drafts.iter().any(|d| has_text(d))
+                    || lines[i + 1..].iter().any(|l| matches!(kind(l), ReviewLine::Divider | ReviewLine::Draft { .. }));
+                drafts.push(Vec::new());
+            }
+            ReviewLine::Divider if in_note => in_note = false,
+            _ if in_note => {}
+            ReviewLine::Heading if has_text(drafts.last().unwrap()) => {
+                return Err(format!("퇴고 결과 중간에 원문에 없던 제목이 있음({})", line.trim()));
+            }
+            ReviewLine::Heading => {}
+            ReviewLine::Text if !has_text(drafts.last().unwrap()) && !written.contains(line.trim()) => {
+                let next = lines[i + 1..].iter().find(|l| !l.trim().is_empty());
+                if !announces_text(line.trim(), next.is_some_and(|l| is_divider(l.trim()))) {
+                    drafts.last_mut().unwrap().push(line);
+                }
+            }
+            _ => drafts.last_mut().unwrap().push(line),
+        }
+    }
+    // 3) 집필 언어가 든(20자+) 첫 안을 채택한다.
+    let keep_foreign = scenes(original.lines()).iter().any(|(_, t)| is_foreign(t, is_prose_char));
+    let mut texts = drafts
+        .into_iter()
+        .map(|d| join_scenes(d, is_prose_char, keep_foreign))
+        .filter(|t| t.chars().filter(|c| is_prose_char(*c)).count() >= 20);
+    let Some(text) = texts.next() else { return Ok(String::new()) };
+    let breaks = |t: &str| t.lines().filter(|l| is_divider(l.trim())).count();
+    let (before, after) = (breaks(original), breaks(&text));
+    if after > before {
+        return Err(format!("퇴고 결과의 구분선이 원문보다 많음({before} → {after}개, 여러 버전 출력 의심)"));
+    }
+    if after < before && texts.next().is_some() {
+        return Err("퇴고 결과가 여러 토막이라 어디까지가 본문인지 알 수 없음(여러 버전 출력 의심)".to_string());
+    }
+    let chars = text.chars().count();
+    if chars > max_chars {
+        return Err(format!("퇴고 결과가 지나치게 김({chars}자, 허용 {max_chars}자 — 여러 버전 출력 의심)"));
+    }
+    Ok(text)
+}
+
+/// (앞 구분선, 장면)으로 나눈다.
+fn scenes<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(&'a str, String)> {
+    let mut parts: Vec<(&str, Vec<&str>)> = vec![("", Vec::new())];
+    for line in lines {
+        if is_divider(line.trim()) {
+            parts.push((line, Vec::new()));
+        } else {
+            parts.last_mut().unwrap().1.push(line);
+        }
+    }
+    parts.into_iter().map(|(d, p)| (d, p.join("\n"))).collect()
+}
+
+/// 다른 언어로만 된 토막인가(영어 사고 과정 등).
+fn is_foreign(text: &str, is_prose_char: fn(char) -> bool) -> bool {
+    let prose = text.chars().filter(|c| is_prose_char(*c)).count();
+    let foreign = text.chars().filter(|c| c.is_alphabetic() && !is_prose_char(*c)).count();
+    prose < 20 && foreign >= 20
+}
+
+/// 빈 토막과 다른 언어 토막을 빼고 장면을 구분선으로 다시 잇는다.
+fn join_scenes(lines: Vec<&str>, is_prose_char: fn(char) -> bool, keep_foreign: bool) -> String {
+    let mut out = String::new();
+    for (divider, text) in scenes(lines) {
+        if text.trim().is_empty() || (!keep_foreign && is_foreign(&text, is_prose_char)) {
             continue;
         }
-        blocks.last_mut().unwrap().push(line);
-    }
-    // 3) 한국어가 든(20자+) 첫 산문 블록을 채택(= 첫 번째 완결 버전; 빈/메타 잔여 블록은 건너뜀).
-    for b in blocks {
-        let txt = b.join("\n").trim().to_string();
-        if txt.chars().filter(|c| ('가'..='힣').contains(c)).count() >= 20 {
-            return txt;
+        if !out.is_empty() {
+            out.push_str(&format!("\n{divider}\n"));
         }
+        out.push_str(&text);
     }
-    String::new()
+    out.trim().to_string()
 }
 
 /// 섹션 생성 프롬프트 입력(컨텍스트 조립용 — 순수 함수로 분리해 테스트).
@@ -1057,6 +1217,11 @@ mod tests {
         assert_eq!(n3, "반복 제거");
     }
 
+    /// 거부되지 않을 응답의 정화 결과.
+    fn clean(s: &str, lang: &str, original: &str) -> String {
+        sanitize_review_body(s, lang, original, 10_000).unwrap()
+    }
+
     #[test]
     fn sanitize_review_strips_meta_leak() {
         // 실제 망가진 출력 패턴: [핵심 변화]·*** 구분선·여러 버전·[선택지]·꼬리 채팅.
@@ -1073,14 +1238,87 @@ mod tests {
             1. **[선택지 1]** 몰입감 강화 (추천)\n\
             2. **[선택지 2]** 내면 독백 강화\n\
             원하시는 톤을 말씀해주시면 반영해 드리겠습니다!";
-        let clean = sanitize_review_body(leaked);
-        assert!(clean.contains("낡은 나무 바닥을 닦는 소리"), "첫 버전 본문은 남음");
-        assert!(clean.contains("등을 곧게 세웠다"));
-        assert!(!clean.contains("두 번째 버전"), "둘째 버전은 버림");
-        assert!(!clean.contains("[핵심 변화]") && !clean.contains("선택지") && !clean.contains("원하시는 톤") && !clean.contains("***"));
+        let first = clean(leaked, "ko", "");
+        assert!(first.contains("낡은 나무 바닥을 닦는 소리"), "첫 버전 본문은 남음");
+        assert!(first.contains("등을 곧게 세웠다"));
+        assert!(!first.contains("두 번째 버전"), "둘째 버전은 버림");
+        assert!(!first.contains("[핵심 변화]") && !first.contains("선택지") && !first.contains("원하시는 톤") && !first.contains("***"));
         // 정상 단일 본문은 그대로.
         let normal = "그는 문을 열었다. 빛이 쏟아졌다. 그녀가 천천히 돌아보며 미소를 지었다 그리고 말했다.";
-        assert_eq!(sanitize_review_body(normal), normal);
+        assert_eq!(clean(normal, "ko", ""), normal);
+        // 원문에 장면 구분선이 있어도 이름표가 붙은 여러 안은 첫 안만 남긴다(구분선 수가 같을 때).
+        let scenes = leaked.replacen("미묘하게 달라졌다. ", "미묘하게 달라졌다.\n---\n", 1);
+        assert_eq!(clean(&scenes, "ko", "앞\n---\n뒤"), first.replacen("미묘하게 달라졌다. ", "미묘하게 달라졌다.\n---\n", 1));
+    }
+
+    #[test]
+    fn sanitize_review_accepts_only_the_writing_language() {
+        let ko = "그는 문을 열었다. 빛이 쏟아졌다. 그녀가 천천히 돌아보며 미소를 지었다.";
+        let en = "He opened the door and light poured in. She turned slowly and smiled.";
+        let ja = "彼は扉を開けた。光があふれた。彼女はゆっくりと振り返って微笑んだ。";
+        for original in ["", "앞\n---\n뒤"] {
+            for (lang, own) in [("ko", ko), ("en", en), ("ja", ja)] {
+                for text in [ko, en, ja] {
+                    let expected = if text == own { text } else { "" };
+                    assert_eq!(clean(text, lang, original), expected, "{lang}");
+                }
+            }
+            // 영어 사고 과정이 앞에 와도 한국어 본문만 남는다.
+            let mixed = format!("We need to revise the section and keep the tone.\n---\n{ko}");
+            assert_eq!(clean(&mixed, "ko", original), ko);
+            let preamble = format!("Here is the revised version:\n{en}");
+            assert_eq!(clean(&preamble, "en", original), en);
+            // 경계값 — 그 언어 글자 19자는 버리고 20자는 받는다.
+            for (lang, ch) in [("ko", "가"), ("en", "a"), ("ja", "あ")] {
+                assert_eq!(clean(&ch.repeat(19), lang, original), "");
+                assert_eq!(clean(&ch.repeat(20), lang, original), ch.repeat(20));
+            }
+        }
+    }
+
+    #[test]
+    fn sanitize_review_does_not_cut_prose_at_colons_or_scene_breaks() {
+        let en = "She read it twice by the dying lamp.\nHere is what the letter said:\nCome home before the tide.";
+        let opening = "Here is what the letter said:\nCome home before the tide turns.";
+        for text in [en, opening] {
+            assert_eq!(clean(text, "en", ""), text);
+            assert_eq!(clean(text, "en", text), text);
+        }
+        let ko = "그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.\n\n***\n\n이튿날.\n\n---\n\n그녀가 천천히 돌아보며 미소를 지었다. 봄이었다.";
+        assert_eq!(clean(ko, "ko", ko), ko, "짧은 토막도 글이다");
+        // 끝에 붙은 영어 설명 토막과, 그 앞 구분선은 뺀다.
+        let trailing = format!("{ko}\n---\nI improved the rhythm and removed repetition.");
+        assert_eq!(clean(&trailing, "ko", ko), ko);
+    }
+
+    #[test]
+    fn sanitize_review_keeps_prose_that_only_looks_like_a_label() {
+        let tail = "그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.";
+        for line in ["변경된 일정은 아무도 몰랐다.", "버전 2는 끝내 나오지 않았다.", "수정한 부분이 눈에 띄었다.", "다음은 원문을 읽을 차례였다.", "버전이 다른 두 사람이었다."] {
+            for text in [format!("{line}\n{tail}"), format!("{tail}\n{line}\n{tail}")] {
+                assert_eq!(clean(&text, "ko", ""), text);
+            }
+        }
+        let en = "Version 2 of the letter arrived at dawn.\nChanges came slowly to the harbor that year.\nOption a was to run.";
+        assert_eq!(clean(en, "en", ""), en);
+        // 원문에 있던 줄은 이름표 모양이어도 원고다.
+        let labelled = format!("{tail}\n# 둘째 날\n{tail}\n수정한 부분: 없음\n{tail}");
+        assert_eq!(clean(&labelled, "ko", &labelled), labelled);
+    }
+
+    #[test]
+    fn sanitize_review_refuses_what_it_cannot_tell_apart() {
+        let (a, b) = ("그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.", "문을 열자 어두운 골목이었다. 그는 비를 맞으며 걸어 나갔다.");
+        let refuses = |s: &str, original: &str, max: usize| sanitize_review_body(s, "ko", original, max).is_err();
+        assert!(refuses(&format!("{a}\n---\n{b}"), a, 1000), "원문에 없던 구분선");
+        assert!(refuses(&format!("{a}\n## 다른 느낌\n{b}"), a, 1000), "원문에 없던 제목");
+        assert!(refuses(&format!("{a}\n버전 2\n{b}"), &format!("{a}\n---\n{b}"), 1000), "장면이 사라진 채 여러 안");
+        let n = a.chars().count();
+        assert!(!refuses(a, a, n) && refuses(a, a, n - 1), "길이 경계");
+        // 머리말 채팅 뒤에 "버전 1" 이 오면 채팅은 본문이 아니다.
+        let chat = format!("두 가지 방향으로 다듬어 보았으니 마음에 드는 쪽을 골라 주세요.\n\n버전 1\n{a}\n\n버전 2\n{b}");
+        assert_eq!(clean(&chat, "ko", ""), a);
+        assert_eq!(clean(&format!("첫 번째 버전:\n{a}\n두 번째 버전:\n{b}"), "ko", ""), a);
     }
 
     #[test]

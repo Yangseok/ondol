@@ -122,9 +122,7 @@ pub async fn outline(
     let strip_total = nodes.iter().filter(|n| n.kind == "section").count() as i64;
     let strip_done = nodes
         .iter()
-        .filter(|n| {
-            n.kind == "section" && matches!(n.status.as_str(), "drafted" | "approved" | "reviewed")
-        })
+        .filter(|n| n.kind == "section" && crate::book::is_complete_status(&n.status))
         .count() as i64;
     let strip_current = nodes
         .iter()

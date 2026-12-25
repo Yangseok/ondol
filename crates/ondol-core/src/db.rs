@@ -53,6 +53,7 @@ fn required_feature(version: &str) -> Option<&'static str> {
         ("0040_chat_reports_system_flag", "chat"),
         ("0041_chat_push_deliveries", "chat"),
         ("0042_chat_conversation_avatar", "chat"),
+        ("0057_studio_outdated_summaries", "studio"),
     ];
     MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
 }
