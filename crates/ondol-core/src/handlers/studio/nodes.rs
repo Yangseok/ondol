@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use super::*;
-use crate::application::studio_draft::{AutosaveRequest, DraftOutcome};
+use crate::application::studio_draft::{AutosaveRequest, DraftOutcome, KeepReplaced};
 use crate::application::studio_section::{EditOrigin, EditRequest, SectionOutcome};
 use crate::domain::text::normalize_newlines;
 use crate::error::Result;
@@ -345,7 +345,7 @@ pub struct DraftForm {
     /// 마지막으로 본 초안의 판. 0 = 초안 없음.
     #[serde(default)]
     pub draft_version: i64,
-    /// `1` = 충돌을 풀며 저장한다. 덮이는 다른 탭의 초안을 버전 기록에 남긴다.
+    /// 덮이는 초안을 버전 기록에 남긴다. `1` = 충돌을 풀며 저장한다, `draft` = 지운 글을 되살린 뒤 처음 저장한다.
     #[serde(default)]
     pub keep_replaced: String,
 }
@@ -381,7 +381,11 @@ pub async fn node_draft(
         content: &form.content,
         base_version: form.base_version,
         draft_version: form.draft_version,
-        keep_replaced: form.keep_replaced == "1",
+        keep_replaced: match form.keep_replaced.as_str() {
+            "1" => KeepReplaced::Conflict,
+            "draft" => KeepReplaced::Draft,
+            _ => KeepReplaced::No,
+        },
     };
     Ok(draft_response(state.drafts().autosave(id, nid, user.id, &req).await?))
 }

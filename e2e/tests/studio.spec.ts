@@ -950,6 +950,107 @@ test.describe('한 화면 집필', () => {
     await expect(ta(page)).toHaveValue('저장된 글');
   });
 
+  /** 저장된 초안이 있는 화면에서 전체를 고른 채 한 글자를 잘못 치고 1초 안에 지운 뒤 되살린다. */
+  async function slip(page: Page, long = '초안 길게 이어 쓴 원고') {
+    const b = await book(page, '본문');
+    await page.goto(b.url());
+    await ta(page).fill(long);
+    await kind(page, 'draft');
+    await ta(page).focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await expect(ta(page)).toHaveValue('');
+    await restore(page).click();
+    await expect(ta(page)).toHaveValue('a');
+    return { b, long, kept: async () => (await versions(page, b)).filter((v) => v.includes(long)).length };
+  }
+
+  test('한 글자만 되살려도, 덮이는 초안이 버전에 한 번 남는다', async ({ page }) => {
+    const { b, kept } = await slip(page);
+    await kind(page, 'draft');
+    expect(await kept()).toBe(1);
+    // 그 뒤의 저장은 평소와 같다 — 버전을 더 만들지 않는다.
+    const all = (await versions(page, b)).length;
+    await ta(page).fill('a 이어 쓴 글');
+    await kind(page, 'draft');
+    expect(await versions(page, b)).toHaveLength(all);
+    await page.reload();
+    await expect(ta(page)).toHaveValue('a 이어 쓴 글');
+    await tab(page, '버전').click();
+    await expect(page.locator('#sw-vers')).toContainText('덮이기 전 초안');
+  });
+
+  test('되살린 글을 저장하다 답을 잃고 더 써도, 덮인 초안은 한 번만 남는다', async ({ page }) => {
+    const b = await book(page, '본문');
+    await page.goto(b.url());
+    await ta(page).fill('답 잃기 전 초안');
+    await kind(page, 'draft');
+    await loseReply(page, /\/draft$/);
+    await ta(page).focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await restore(page).click();
+    await kind(page, 'fail');
+    await ta(page).fill('a 더 쓴 글');
+    await kind(page, 'draft');
+    expect((await versions(page, b)).filter((v) => v.includes('답 잃기 전 초안'))).toHaveLength(1);
+    await page.reload();
+    await expect(ta(page)).toHaveValue('a 더 쓴 글');
+  });
+
+  test('되살리자마자 확정해도 덮이는 초안이 남는다', async ({ page }) => {
+    const { kept } = await slip(page);
+    await page.getByRole('button', { name: '확정', exact: true }).click();
+    await kind(page, 'ok');
+    await expect(ta(page)).toHaveValue('a');
+    expect(await kept()).toBe(1);
+  });
+
+  test('답을 잃은 뒤 되살리고 곧바로 확정해도, 확정되고 초안이 남는다', async ({ page }) => {
+    const b = await book(page, '본문');
+    await page.goto(b.url());
+    await loseReply(page, /\/draft$/);
+    await ta(page).fill('답을 잃고 저장된 초안');
+    await kind(page, 'fail');
+    await ta(page).focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await restore(page).click();
+    await page.getByRole('button', { name: '확정', exact: true }).click();
+    await kind(page, 'ok');
+    await expect(ta(page)).toHaveValue('a');
+    expect((await versions(page, b)).filter((v) => v.includes('답을 잃고 저장된 초안'))).toHaveLength(1);
+  });
+
+  test('되살린 뒤 본문과 같은 글로 돌아와 초안을 버릴 때도 남는다', async ({ page }) => {
+    const { kept } = await slip(page);
+    await ta(page).fill('본문');
+    await kind(page, 'ok');
+    expect(await kept()).toBe(1);
+  });
+
+  test('되살린 글이 서버의 초안과 같으면 버전을 만들지 않는다', async ({ page }) => {
+    const b = await book(page, '본문');
+    await page.goto(b.url());
+    await ta(page).fill('저장된 초안');
+    await kind(page, 'draft');
+    const all = (await versions(page, b)).length;
+    const sent = sentDrafts(page);
+    await wipe(page);
+    await restore(page).click();
+    await expect(ta(page)).toHaveValue('저장된 초안');
+    await kind(page, 'draft');
+    await page.waitForTimeout(1_500);
+    expect(sent).toEqual([]);
+    expect(await versions(page, b)).toHaveLength(all);
+    await page.getByRole('button', { name: '확정', exact: true }).click();
+    await kind(page, 'ok');
+    expect(await versions(page, b)).toHaveLength(all + 1);
+  });
+
   test('한 글자씩 끝까지 지워도 지우기 시작할 때의 글을 되살린다', async ({ page }) => {
     const b = await book(page, '본문');
     await page.clock.install();

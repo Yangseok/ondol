@@ -27,8 +27,19 @@ pub struct AutosaveRequest<'a> {
     pub base_version: i64,
     /// 마지막으로 본 초안의 판. 0 = 초안 없음.
     pub draft_version: i64,
-    /// 덮이는 초안을 버전 이력에 남긴다 — 충돌을 풀 때 다른 탭의 초안이 사라지지 않게.
-    pub keep_replaced: bool,
+    /// 덮이는 초안을 버전 이력에 남길 것인가.
+    pub keep_replaced: KeepReplaced,
+}
+
+/// 덮이는 초안을 버전 이력에 남기는 까닭. 평소의 자동 저장은 남기지 않는다 — 멈출 때마다 버전이 쌓인다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeepReplaced {
+    #[default]
+    No,
+    /// 충돌을 푼다 — 다른 탭의 초안이다 (D-323).
+    Conflict,
+    /// 지운 글을 되살린 뒤의 첫 저장이다 — 되살린 글이 초안을 잇지 않을 수 있다 (D-322).
+    Draft,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +73,13 @@ pub trait DraftRepository: SectionRepository {
         node_id: i64,
         draft_version: i64,
     ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send;
+
+    /// 덮이는 초안을 버전 이력에 남긴다. 같은 글이 충돌 아닌 버전으로 이미 있으면 남기지 않는다.
+    fn archive_draft(
+        &self,
+        node_id: i64,
+        content: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// 본문과 초안이 `req` 가 본 판 그대로일 때만 저장하고 새 초안 판을 돌려준다.
     fn save_draft(
@@ -108,9 +126,12 @@ impl<R: DraftRepository> DraftService<R> {
         match decide_autosave(&facts, &req) {
             AutosaveDecision::EmptyRejected => return Ok(DraftOutcome::EmptyRejected),
             AutosaveDecision::Save => {
-                if req.keep_replaced {
-                    if let Some(theirs) = self.repo.draft_content(node_id, req.draft_version).await? {
-                        self.repo.archive_conflict(node_id, &theirs).await?;
+                if req.keep_replaced != KeepReplaced::No {
+                    if let Some(old) = self.repo.draft_content(node_id, req.draft_version).await? {
+                        match req.keep_replaced {
+                            KeepReplaced::Draft => self.repo.archive_draft(node_id, &old).await?,
+                            _ => self.repo.archive_conflict(node_id, &old).await?,
+                        }
                     }
                 }
                 if let Some(draft_version) = self.repo.save_draft(node_id, user_id, &req).await? {
@@ -198,7 +219,7 @@ mod tests {
             (3, 7, "", 2, 6, EmptyRejected),
         ] {
             let facts = DraftFacts { content_version: cur, draft_version: cur_draft };
-            let req = AutosaveRequest { content, base_version: base, draft_version: draft, keep_replaced: false };
+            let req = AutosaveRequest { content, base_version: base, draft_version: draft, keep_replaced: KeepReplaced::No };
             assert_eq!(decide_autosave(&facts, &req), expected, "{facts:?} {req:?}");
         }
     }

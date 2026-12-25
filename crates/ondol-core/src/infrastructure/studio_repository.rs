@@ -355,6 +355,22 @@ impl SectionRepository for SqlxSectionRepository {
 }
 
 impl DraftRepository for SqlxSectionRepository {
+    async fn archive_draft(&self, node_id: i64, content: &str) -> anyhow::Result<()> {
+        // 충돌 버전은 오래되면 지워지므로 "이미 있는 글"로 치지 않는다.
+        sqlx::query(
+            "INSERT INTO book_node_revisions (node_id, content, source, reason)
+             SELECT n.id, $2, 'human', 'st.rev.draft' FROM book_nodes n WHERE n.id=$1 AND NOT EXISTS
+             (SELECT 1 FROM book_node_revisions
+               WHERE node_id=$1 AND reason <> 'st.rev.conflict' AND btrim(content, $3) = btrim($2, $3)) FOR KEY SHARE OF n",
+        )
+        .bind(node_id)
+        .bind(content)
+        .bind(BLANKS)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     async fn draft_facts(&self, project_id: i64, node_id: i64) -> anyhow::Result<Option<DraftFacts>> {
         Ok(sqlx::query_as(
             "SELECT n.content_version, COALESCE(d.draft_version, 0) AS draft_version

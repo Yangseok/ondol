@@ -16,6 +16,8 @@ import { uniq } from '../helpers';
 //   (라) 혼자 쓰면 충돌이 없다. 30초 넘게 늦은 저장이 화면을 떠나거나 글을 바꾼 뒤에 닿은 때만 예외다.
 //   (마) "글 되살리기"는 비우기 직전에 화면에 있던 글을 돌려준다. 1초 안에 잇따라 지운 것은 한 번에 지운 것으로 본다.
 //        빈 화면을 채우는 다른 글은 서버에 있는 것뿐이다.
+//   (바) "글 되살리기"를 누를 때 서버에 있던 초안은, 누른 뒤에 보낸 어떤 저장이 덮거나 버려도 본문·초안·버전에 남는다.
+//        그 화면이 떠 있는 동안이다. 누르기 전에 떠난 요청이 늦게 덮는 것은 예외다.
 //
 // 재현: STUDIO_SEED=123 npx playwright test studio-model   많이: STUDIO_SEEDS=20000 …   다른 코드로: STUDIO_JS=/path.js …
 
@@ -60,18 +62,27 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
 
     // ── 서버 ──
     type Rev = { id: number; content: string; reason: string };
-    type Screen = { before: string; chain: Set<string>; win: Window & typeof globalThis; ta: HTMLTextAreaElement; frame: HTMLIFrameElement; left: { id: number; gone: boolean } | null; busy: number; idle: number };
-    let word = 0, seq = 0, revs = 0;
+    type Screen = { before: string; restores: number; guard: Map<string, number>; chain: Set<string>; win: Window & typeof globalThis; ta: HTMLTextAreaElement; frame: HTMLIFrameElement; left: { id: number; gone: boolean } | null; busy: number; idle: number };
+    let word = 0, seq = 0, revs = 0, since = 0; // since: 지금 처리하는 요청을 보낼 때까지 되살린 횟수
     const fresh = (tag = 'w') => `${tag}${++word}`;
     const srv = { version: 0, body: '', draft: null as { v: number; base: number; content: string } | null, revs: [] as Rev[], token: 'k0', session: true, online: true };
     const others = new Set<string>(); // 다른 탭이 보고 덮은 글
     const archived = (s: string) => srv.revs.some((r) => norm(r.content) === norm(s));
     const held = (s: string) => !s.trim() || norm(srv.body) === norm(s) || (!!srv.draft && norm(srv.draft.content) === norm(s)) || archived(s) || others.has(norm(s));
     const conflict = (s: string) => { if (!srv.revs.some((r) => r.content === s)) srv.revs.push({ id: ++revs, content: s, reason: 'conflict' }); };
+    /** 충돌 버전은 오래되면 지워지므로 이미 있는 글로 치지 않는다. */
+    function keepDraft(s: string) {
+      const kept = srv.revs.filter((r) => r.reason !== 'conflict' && norm(r.content) === norm(s)).at(-1)?.id;
+      if (!kept) srv.revs.push({ id: ++revs, content: s, reason: 'draft' });
+      return kept ?? revs;
+    }
     function dropDraft(by: Screen | null, next = '') {
       const old = srv.draft!.content;
       srv.draft = null;
+      const nth = by?.guard.get(norm(old)) ?? Infinity;
+      if (norm(old) !== norm(next)) by?.guard.delete(norm(old));
       if (norm(old) === norm(next) || held(old)) return;
+      if (nth <= since) bad(`(바) 되살릴 때 서버에 있던 초안을 남기지 않고 덮었다: "${old}" → "${next}"`);
       if (!by) others.add(norm(old));
       else if (!by.chain.has(norm(old))) bad(`(가) 서버의 초안을 남기지 않고 덮었다: "${old}"`);
     }
@@ -87,6 +98,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
         if (!content) return [422, { error: 'empty' }];
         if (base === srv.version && dv === (srv.draft?.v ?? 0)) {
           if (f.keep_replaced === '1' && srv.draft) conflict(srv.draft.content);
+          if (f.keep_replaced === 'draft' && srv.draft) keepDraft(srv.draft.content);
           if (srv.draft) dropDraft(by, content);
           srv.draft = { v: ++seq, base, content };
           return [200, { ok: true, draft_version: seq }];
@@ -113,11 +125,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
         if (+f.base_version !== srv.version) return [409, { error: 'conflict', ...facts() }];
         const rev = srv.revs.find((r) => r.id === +f.rev)!, draft = srv.draft?.content;
         srv.draft = null;
-        let kept = null;
-        if (draft !== undefined) {
-          kept = srv.revs.filter((r) => r.reason !== 'conflict' && norm(r.content) === norm(draft)).at(-1)?.id ?? null;
-          if (!kept) { srv.revs.push({ id: ++revs, content: draft, reason: 'draft' }); kept = revs; }
-        }
+        const kept = draft === undefined ? null : keepDraft(draft);
         setBody(rev.content, 'reverted');
         return [200, { ok: true, content_version: srv.version, content: srv.body, draft_revision_id: kept }];
       },
@@ -154,7 +162,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
     function send(me: Screen, url: string, init: RequestInit = {}) {
       const route = new URL(url, location.href).pathname.replace(/^\/studio\/\d+\/node\/\d+/, '').slice(1), write = init.method === 'POST';
       const form = Object.fromEntries(new URLSearchParams(String(init.body ?? '')));
-      const saving = write && /^(draft|edit)/.test(route), counts = !/status$|^assist$/.test(route);
+      const saving = write && /^(draft|edit)/.test(route), sentAt = me.restores, counts = !/status$|^assist$/.test(route);
       if (saving) me.idle = 0;
       if (now - burst.at > 1000) burst = { at: now, n: 0 };
       if (++burst.n > 100) broken ??= new Error('1초에 요청을 100번 넘게 보냈다');
@@ -177,6 +185,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
           else if (write && form.csrf_token !== srv.token) { status = 403; body = 'csrf'; }
           else if (write) {
             const [name, rev] = route.startsWith('revert/') ? ['revert', route.slice(7)] : [route];
+            since = sentAt;
             try { [status, body] = api[name]({ ...form, rev }, me); } catch (e) { broken ??= e as Error; return; }
             if (status === 409) tally('409');
             if (fate === 'late' && status === 200 && !(me === page && me.chain.has(norm(form.content ?? '')))) strayed = true;
@@ -201,7 +210,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
     async function open() {
       const frame = document.createElement('iframe');
       frame.width = '1200'; frame.height = '800';
-      const me = { before: '', chain: new Set(), frame, left: null, busy: 0, idle: 0 } as unknown as Screen;
+      const me = { before: '', restores: 0, guard: new Map(), chain: new Set(), frame, left: null, busy: 0, idle: 0 } as unknown as Screen;
       const go = (e: Event | null, what: string) => {
         e?.preventDefault();
         if (me.left) return;
@@ -256,7 +265,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
       nativeSet = Object.getOwnPropertyDescriptor(me.win.HTMLTextAreaElement.prototype, 'value')!.set!;
       composing = '';
     }
-    let nativeSet = nativeValue.set!, composing = '', clip = '', hanging = 0, rest = 0, rub = '', burst = { at: 0, n: 0 }, strayed = false;
+    let nativeSet = nativeValue.set!, composing = '', clip = '', hanging = 0, rest = 0, rub = '', slip = -1, burst = { at: 0, n: 0 }, strayed = false;
     const $ = (q: string) => page.win.document.querySelector<HTMLElement>(q);
     const $$ = (q: string) => [...page.win.document.querySelectorAll<HTMLElement>(q)];
     const text = (k: string) => $(`#sw-text i[data-k="${k}"]`)?.textContent ?? '?';
@@ -324,6 +333,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
       [4, '조합 끝', () => { if (!composing) return false; composing = ''; page.ta.dispatchEvent(new page.win.CompositionEvent('compositionend')); }],
       [4, '다 지우기', () => { if (!editable() || composing || !value()) return false; clip = value(); write(''); }],
       [2, '지우개 누르고 있기', () => { if (!editable() || composing || !value().trim()) return false; rub = value(); }],
+      [3, '전체를 고른 채 잘못 치고 되살리기', () => { if (!editable() || composing || !value().trim()) return false; slip = pick([0, between(0, 900), 998, 999, 1000, 1001]); }],
       [4, '붙여넣기', () => { if (!editable() || composing || !clip) return false; write(value() + clip + ' ' + fresh()); }],
       [2, '확정한 글로 되돌려 쓰기', () => { if (!editable() || composing || !srv.body) return false; write(srv.body); }],
       [10, '잠깐', () => {}],
@@ -341,6 +351,7 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
       [8, '상태 단추', () => { const b = $('#sw-save button'); if (!usable(b)) return false; 
         const was = label(), before = page.before;
         tally('단추 ' + was);
+        if (was === 'empty' && !page.ta.readOnly) { page.restores++; if (srv.draft) page.guard.set(norm(srv.draft.content), page.restores); }
         b.click();
         if (was === 'empty' && !page.ta.readOnly) { tally('되살림'); if (value() !== before) bad(`(마) 비우기 직전의 글 "${before}" 대신 "${value()}"를 되살렸다`); }
       }],
@@ -393,9 +404,21 @@ async function explore({ html, js, first, seeds, steps }: { html: string; js: st
           break;
         }
         for (; hanging > 0; hanging--) { if (editable()) write(value() + '.' + fresh('')); await pass(between(100, 900)); }
+        if (slip >= 0) {
+          write(fresh('a'));
+          await pass(slip);
+          slip = -1;
+          if (editable() && !composing && value().trim()) {
+            write('');
+            await check();
+            await pass(pick([0, between(0, 900)]));
+            if (label() === 'empty') acts.find((x) => x[1] === '상태 단추')![2]();
+            await check();
+          }
+        }
         if (rub) {
-          const cut = Math.ceil(rub.length / between(3, 30));
-          while (editable() && value()) { write(value().slice(0, -cut), rub); await pass(between(30, 300)); }
+          const cut = Math.ceil(rub.length / between(3, 30)), here = page; // 새로 연 화면의 글은 지우던 글이 아니다
+          while (page === here && editable() && value()) { write(value().slice(0, -cut), rub); await pass(between(30, 300)); }
           rub = '';
           await pass(1_000); // 다음 지우기와 이어지지 않게
         }
@@ -451,6 +474,6 @@ test.describe('한 화면 집필 — 무작위 순서', () => {
     if (process.env.STUDIO_SEEDS || ONE) console.log(JSON.stringify(count), report);
     expect(failures.length, `씨앗 ${FIRST}~${FIRST + SEEDS - 1} 중 실패${report}`).toBe(0);
     // 시험이 비어 있지 않은지 — 어려운 자리에 실제로 들렀다.
-    if (!ONE) for (const k of ['단추 empty', '단추 fail', '단추 conflict', '되살림', '지우개 누르고 있기', '충돌 풀기', '충돌 나중에', '되돌리기', '새 글 불러오기', 'AI 적용', '떠남', '403', '409', '답 잃음 after', '답 잃음 late']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
+    if (!ONE) for (const k of ['단추 empty', '단추 fail', '단추 conflict', '되살림', '전체를 고른 채 잘못 치고 되살리기', '지우개 누르고 있기', '충돌 풀기', '충돌 나중에', '되돌리기', '새 글 불러오기', 'AI 적용', '떠남', '403', '409', '답 잃음 after', '답 잃음 late']) expect(count[k] ?? 0, k).toBeGreaterThan(0);
   });
 });

@@ -5285,6 +5285,40 @@ async fn resolving_a_conflict_keeps_the_draft_it_replaces() {
     pause(&app, pid).await;
 }
 
+/// 지운 글을 되살린 뒤의 저장은 덮이는 초안을 "덮이기 전 초안"으로 남긴다. 답을 잃고 다시 보내도 한 벌이다 (D-322).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn saving_after_a_restore_keeps_the_draft_it_replaces_once() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "되살리기QA").await;
+    let nid = ai_section(&app, pid, 1, "본문", "", "drafted").await;
+    let long = autosave(&app, &admin, pid, nid, "길게 쓴 초안", 0, 0).await.1["draft_version"].to_string();
+    // 충돌 버전은 오래되면 지워진다 — 그것만 있으면 남은 것이 아니다.
+    ondol_core::sqlx::query("INSERT INTO book_node_revisions (node_id,content,source,reason) VALUES ($1,'길게 쓴 초안','human','st.rev.conflict')").bind(nid).execute(&app.pool).await.unwrap();
+    let save = |content: &'static str, draft: String| {
+        let (app, admin) = (&app, &admin);
+        async move { node_fetch(app, admin, pid, nid, "draft", &[("content", content), ("base_version", "0"), ("draft_version", &draft), ("keep_replaced", "draft")]).await }
+    };
+    let (code, body) = save("a", long.clone()).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(draft_row(&app, nid).await.unwrap().0, "a");
+    assert_eq!(revisions_of(&app, nid, "길게 쓴 초안").await, vec!["st.rev.conflict", "st.rev.draft"], "덮인 초안이 버전에 없다");
+    // 답을 잃고 같은 요청을 다시 보냈다.
+    assert_eq!(save("a", long).await, (200, body.clone()));
+    // 같은 글을 또 덮어도 버전은 하나다.
+    let again = autosave(&app, &admin, pid, nid, "길게 쓴 초안", 0, body["draft_version"].as_i64().unwrap()).await.1["draft_version"].to_string();
+    assert_eq!(save("b", again).await.0, 200);
+    assert_eq!(revisions_of(&app, nid, "길게 쓴 초안").await, vec!["st.rev.conflict", "st.rev.draft"]);
+    assert!(revisions_of(&app, nid, "a").await.is_empty(), "덮지 않은 글까지 남겼다");
+    // 초안이 없으면 남길 것도 없다.
+    let nid = ai_section(&app, pid, 2, "본문", "", "drafted").await;
+    let (code, _) = node_fetch(&app, &admin, pid, nid, "draft", &[("content", "첫 초안"), ("base_version", "0"), ("keep_replaced", "draft")]).await;
+    let made: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM book_node_revisions WHERE node_id=$1 AND reason='st.rev.draft'").bind(nid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((code, made), (200, 0));
+    pause(&app, pid).await;
+}
+
 /// 집필 화면은 쓰다 만 초안을 원고 칸에 되살리고, 확정 본문·판·복선·퇴고 실패를 함께 보인다 (D-322).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]

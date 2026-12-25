@@ -2428,7 +2428,7 @@
   "st.rev.ai_applied": "AI提案を適用",
   "st.rev.cleared": "本文クリア",
   "st.rev.conflict": "保存の競合（本文には未反映）",
-  "st.rev.draft": "元に戻す前の下書き（本文には入れていません）",
+  "st.rev.draft": "置き換える前の下書き（本文には入れていません）",
   "st.rev.edited": "手動修正",
   "st.rev.late": "停止後に到着（本文には未反映）",
   "st.rev.reset_kept": "初期化前の保存本",

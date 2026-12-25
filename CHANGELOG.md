@@ -40,7 +40,8 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 절 화면(`studio/node.html`)이 한 화면 집필로 바뀌었다(D-322) — 회차 목록·원고·바이블/AI/버전 탭, 자동 저장, 고른 문장 AI, 버전 비교, 충돌 풀기, 지운 글 되살리기. 이 화면은 `Cache-Control: no-store` 로 답한다. `/static/studio-write.{css,js}` 를 쓰므로 `STATIC_DIR` 를 따로 두는 사이트는 두 파일을 복사할 것. `studio/node.html` 을 덮어쓴 테마는 예전 화면 그대로 동작한다.
 - **동작 변경**: 목차의 본문 모달은 승인·되돌리기·퇴고·다시 쓰기 전에 고친 글을 먼저 저장하고, 저장이 안 되면 그 동작을 하지 않는다. 고친 글을 둔 채 닫으면 묻는다. 답을 받아 다시 그릴 때까지 글 칸은 읽기 전용이다(그사이 친 글이 사라졌다). `studio/base.html` 을 덮어쓴 테마는 `saveFirst`·`unsaved`·`hold` 를 옮겨 올 것.
 - **Added**: 자동 저장 API 의 `keep_replaced=1`(D-323) — 충돌을 풀며 저장할 때 덮이는 초안을 버전으로 남긴다.
-- **BREAKING**: `AutosaveRequest` 에 `keep_replaced`, `studio_repository` 의 `revision()` 이 `RevisionText` 를 돌려준다.
+- **Added**: `keep_replaced=draft`(D-322) — 지운 글을 되살린 뒤 처음 저장할 때 덮이는 초안을 `st.rev.draft` 버전으로 남긴다. 이 버전의 이름을 "되돌리기 전 초안"에서 "덮이기 전 초안"으로 바꿨다. `studio-write.js` 를 복사해 쓰는 사이트는 다시 복사할 것.
+- **BREAKING**: `AutosaveRequest` 에 `keep_replaced`(`KeepReplaced`), `DraftRepository` 에 `archive_draft`, `studio_repository` 의 `revision()` 이 `RevisionText` 를 돌려준다.
 - **템플릿 컨텍스트 추가**: 절 화면의 `threads`(거두지 않은 복선, `planted_no`)·`review_error`, `node.updated_at`.
 - **템플릿 컨텍스트 추가**: 절 화면·패널의 `revs[].current`. `studio/node.html`·`studio/node_panel.html` 을 덮어쓴 테마는 `loop.first` 대신 이 값으로 "현재"를 표시할 것.
 - **Added**: 설정 자료의 "AI에 보내지 않기"(D-324) — 작품 바이블의 새 탭과 `POST …/bible/{kind}/{item}/visibility`. 켠 캐논·인물·세계관·플롯 비트·복선과 인물의 칸은 모델에 보내는 어떤 요청에도 들어가지 않는다. 인물에 `secret`(비밀) 칸이 생겼고 처음부터 숨김이다.

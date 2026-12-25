@@ -46,6 +46,8 @@
    *   sent·body   서버가 받은 마지막 글 · 확정된 본문
    *   unsure      sent 뒤에 보낸 글의 답을 잃었다 — 그것이 서버에 있을 수 있어, sent 와 같은 글도 다시 보낸다
    *   last        비우기 직전에 화면에 있던 글 — 되살릴 때 쓴다. 저장과 상관없이 화면만 따른다(noteText)
+   *   keep        되살린 횟수. 되살릴 때 서버에 있던 초안을 덮기 전에 버전에 남겨야 한다 — 남겼다는 답을 받으면 0
+   *   early       되살리기 전에 보낸 저장의 답을 모른다 — 서버의 초안이 그것일 수 있어, 다음 답 하나로는 남겼다고 보지 않는다
    *   lost        이 글을 쓰며 보냈지만 답을 못 받은 것 — 서버에 있으면 다른 곳의 글이 아니라 내 글이다. 늦게 닿을
    *               수도 있어 다음 저장이 되어도 지우지 않는다. 오래 끊기면 수백 번 다시 보내므로 글 대신 지문을 둔다
    *   fail·halt   마지막 저장이 실패한 까닭(코드) · 다시 보내도 같은 답이라 멈췄다
@@ -64,6 +66,8 @@
     body: id('body') ? id('body').value : ta.value,
     at: new Date(app.dataset.saved),
     last: ta.value,
+    keep: 0,
+    early: false,
     lost: new Set(),
     fail: '',
     halt: false,
@@ -152,6 +156,7 @@
   // ── 서버 ────────────────────────────────────────────────────────
   /** 언제나 객체를 준다 — 답을 못 읽었으면 `{error:'net'}`. */
   async function post(path, fields, signal, again) {
+    const keep = S.keep;
     writing++;
     try {
       const r = await fetch(app.dataset.url + path, {
@@ -168,6 +173,7 @@
       if (r.status !== 403) return { error: 'net' };
       if (again) return { error: 'net' }; // 로그인은 살아 있다 — 그사이 토큰이 또 바뀌었다
       if (!(await renew())) return { error: 'auth' };
+      if (S.keep !== keep) return { error: 'net' }; // 그사이 되살렸다 — 덮이는 초안을 남기도록 처음부터 다시 보낸다
       return await post(path, fields, signal, true);
     } catch (e) {
       return { error: 'net' };
@@ -261,18 +267,19 @@
     S.sending = true;
     render();
     // 확정된 글로 돌아왔으면 초안이 필요 없다 — 남겨 두면 다음 판이 나왔을 때 헛된 충돌이 된다.
-    const back = empty || (text === S.body && !force);
-    const r = !back ? await post('/draft', { content: text, base_version: S.base, draft_version: S.draft })
-      : !S.draft ? { ok: true } : empty ? await drop() : await post('/draft/discard', { draft_version: S.draft });
+    const back = empty || (text === S.body && !force), keep = S.keep;
+    const r = !back ? await post('/draft', { content: text, base_version: S.base, draft_version: S.draft, ...(keep && { keep_replaced: 'draft' }) })
+      : !S.draft ? { ok: true } : empty || keep ? await drop() : await post('/draft/discard', { draft_version: S.draft });
     // 초안 번호 0 은 "보낸 글이 이미 확정돼 있다" — 다른 곳이나 답을 잃은 확정이 앞서 갔으니 판을 다시 읽는다.
     if (r.error === 'conflict' || (r.ok && !back && !r.draft_version)) return meet(text);
     if (!r.ok) { failed(r.error, text); return false; }
+    if ((S.draft || !back) && !S.early) S.keep = 0;
     stored({ draft: r.draft_version || 0, sent: text });
     return !dirty();
   }
   /** 서버가 글을 받았다 — 받은 글과 판을 적고, 실패와 충돌은 끝난 것으로 한다. */
   function stored(facts) {
-    Object.assign(S, { at: new Date(), unsure: false, fail: '', halt: false, conflict: false }, facts);
+    Object.assign(S, { at: new Date(), unsure: false, early: false, fail: '', halt: false, conflict: false }, facts);
     retries = 0;
   }
   /** 서버가 받았다는 답이 없다. `text` 는 보낸 글 — 답만 잃었을 수 있다. */
@@ -288,12 +295,15 @@
     if (!again && dirty()) (code === 'net' ? say : toast)(t('save_fail') + '. ' + why());
   }
 
-  /** 글을 모두 지웠을 때 서버의 초안을 버린다. 되찾을 수 있게 먼저 버전에 남긴다. */
+  /** 서버의 초안을 버린다. 되찾을 수 있게 먼저 버전에 남긴다. */
   async function drop() {
-    const r = await post('/draft', { content: S.sent, base_version: S.base, draft_version: S.draft, keep_replaced: '1' });
-    if (r.error === 'net') S.lost.add(digest(S.sent));
-    if (!r.draft_version) return r;
-    S.draft = r.draft_version; // 같은 글이다
+    // 앞 저장의 답을 잃었으면 첫 답은 "이미 있다"일 수 있다 — 남기지 않았으니 그 판을 두고 한 번 더 보낸다.
+    for (let left = S.unsure ? 2 : 1; left; left--) {
+      const r = await post('/draft', { content: S.sent, base_version: S.base, draft_version: S.draft, keep_replaced: S.keep ? 'draft' : '1' });
+      if (r.error === 'net') S.lost.add(digest(S.sent));
+      if (!r.draft_version) return r;
+      S.draft = r.draft_version; // 같은 글이다
+    }
     return post('/draft/discard', { draft_version: S.draft });
   }
 
@@ -306,6 +316,11 @@
     await composed();
     return serial(async () => {
       if (S.conflict && !(await save(true))) return 'conflict';
+      // 확정은 초안을 지운다 — 되살릴 때 있던 초안이면 먼저 버전에 남긴다.
+      if (S.keep && !blank() && (S.draft || S.unsure) && (given ?? ta.value) !== S.sent) {
+        for (let left = 2; S.keep && left && !S.conflict && (left > 1 || !S.fail); left--) await save(true);
+        if (S.keep) return S.conflict ? 'conflict' : S.fail || (given === undefined ? 'typed' : 'changed');
+      }
       if (given !== undefined && ta.value !== seen) return 'changed';
       const shown = ta.value, text = given ?? shown, known = !dirty();
       if (!text.trim()) return erased() ? 'empty' : (await save()) ? 'blank' : 'net';
@@ -448,6 +463,7 @@
   document.addEventListener('selectionchange', readSel);
   /** 원고로 돌아가 그 자리를 다시 고른다. */
   function backTo(s, e) {
+    [s, e] = [s, e].map((i) => Math.min(i, ta.value.length)); // 그사이 더 짧은 글을 불러왔을 수 있다
     ta.focus({ preventScroll: true });
     ta.setSelectionRange(s, e);
     sel = { s, e };
@@ -858,7 +874,7 @@
       const r = await put(now, text);
       if (r.ok && ta.value !== mine) await save(true); // 닫고 더 썼다 — 고른 글을 덮지 않고 다시 견준다
       else if (r.ok) {
-        stored({ base: now.version, body: now.body, draft: r.draft_version, sent: text });
+        stored({ base: now.version, body: now.body, draft: r.draft_version, sent: text, keep: 0 });
         closeStage();
         replaceText(mine, text);
         await refresh();
@@ -960,7 +976,7 @@
     const kind = mode();
     if (kind === 'fail') resume();
     else if (kind === 'conflict') { if (!stageNow) flush(true); }
-    else if (kind === 'empty') { if (S.leaving) return; replaceText(ta.value, S.last); plan(); ta.focus(); }
+    else if (kind === 'empty') { if (S.leaving) return; S.keep++; S.early ||= S.unsure || S.sending; replaceText(ta.value, S.last); plan(); ta.focus(); }
     else { setPanel('ver'); id('confirm').focus(); }
   };
 

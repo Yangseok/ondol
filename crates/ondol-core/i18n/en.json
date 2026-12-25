@@ -2428,7 +2428,7 @@
   "st.rev.ai_applied": "AI suggestion applied",
   "st.rev.cleared": "Text cleared",
   "st.rev.conflict": "Save conflict (not applied)",
-  "st.rev.draft": "Draft before revert (not in the text)",
+  "st.rev.draft": "Draft before it was replaced (not in the text)",
   "st.rev.edited": "Manual edit",
   "st.rev.late": "Arrived after stop (not applied)",
   "st.rev.reset_kept": "Kept before reset",

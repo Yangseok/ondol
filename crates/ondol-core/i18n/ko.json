@@ -2428,7 +2428,7 @@
   "st.rev.ai_applied": "AI 제안 적용",
   "st.rev.cleared": "본문 비우기",
   "st.rev.conflict": "저장 충돌(본문에 넣지 않음)",
-  "st.rev.draft": "되돌리기 전 초안(본문에 넣지 않음)",
+  "st.rev.draft": "덮이기 전 초안(본문에 넣지 않음)",
   "st.rev.edited": "직접 수정",
   "st.rev.late": "종료 뒤 도착(본문에 넣지 않음)",
   "st.rev.reset_kept": "초기화 전 보존본",
