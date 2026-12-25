@@ -28,7 +28,7 @@
     <span class="badge" style="{% if t.status == 'resolved' %}background:#dcfce7{% else %}background:#fee2e2{% endif %}">
       {% if t.status == "resolved" %}{{ t(key="st.resolved", lang=lang) }}{% else %}{{ t(key="st.unresolved", lang=lang) }}{% endif %}</span>
     <div style="flex:1">
-      <div style="font-weight:600">{{ t.label }}</div>
+      <div style="font-weight:600">{{ t.label }}{% if t.ai_hidden %} <span style="display:inline-block;font-size:12px;line-height:1;padding:4px 8px;border-radius:99px;white-space:nowrap;background:var(--c-surface-2);color:var(--c-text);font-weight:400">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</div>
       <div class="desc" style="font-size:12px">
         {% if t.planted_title %}{{ t(key="st.planted_prefix", lang=lang) }}{{ t.planted_title }}{% else %}{{ t(key="st.planted_none", lang=lang) }}{% endif %}
         {% if t.status == "resolved" and t.resolved_title %} · {{ t(key="st.resolved_prefix", lang=lang) }}{{ t.resolved_title }}{% endif %}

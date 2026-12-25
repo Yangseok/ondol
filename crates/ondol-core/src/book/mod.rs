@@ -22,7 +22,11 @@ pub use assist::{
     assist_schema, build_assist_prompt, output_fit, parse_assist, validate_assist, AssistError, AssistInput, AssistMode,
     OutputFit,
 };
-pub use bible::PromptBible;
+pub use bible::{PromptBible, CHARACTER_FIELDS};
+
+/// 비평에서 나온 퇴고를 돌리지 않고 버린 까닭 — `book_jobs.last_error` 에 남기는 문구 키다 (D-324).
+/// 비평을 받은 뒤 작가가 설정 자료를 숨겼다. 화면이 표시 언어로 바꾼다.
+pub const REVIEW_DROPPED_HIDDEN: &str = "st.review.dropped_hidden";
 pub(crate) use context::load_writing_context;
 pub use context::{Omitted, WritingContext};
 pub use compile::{
@@ -222,9 +226,24 @@ pub async fn enqueue_reviews(
     // 지시문 출처 — "human"(작가) | "model"(비평 등 LLM 산출). D-158.
     origin: &str,
 ) -> Result<u64, sqlx::Error> {
+    enqueue_reviews_at(pool, project_id, chapter_id, directive, origin, None).await
+}
+
+/// [`enqueue_reviews`] 와 같되 잡이 지닐 숨김 순번을 정한다 (D-324). 비평에서 나온 퇴고는 **비평의** 순번을
+/// 지녀야 한다 — 지금 순번을 적으면 적용 확인과 적재 사이에 숨긴 것을 놓친다. `None` 이면 책의 지금 순번.
+pub(crate) async fn enqueue_reviews_at(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    chapter_id: Option<i64>,
+    directive: &str,
+    origin: &str,
+    hidden_seq: Option<i64>,
+) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin)
-           SELECT n.project_id, n.id, 'review', $3, $4 FROM book_nodes n
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin, hidden_seq)
+           SELECT n.project_id, n.id, 'review', $3, $4,
+                  COALESCE($5, (SELECT ai_hidden_seq FROM book_projects WHERE id = $1))
+             FROM book_nodes n
            WHERE n.project_id = $1 AND n.kind = 'section'
              AND ($2::bigint IS NULL OR n.parent_id = $2)
              AND n.status IN ('drafted','approved') AND n.content <> ''
@@ -236,6 +255,7 @@ pub async fn enqueue_reviews(
     .bind(chapter_id)
     .bind(directive.trim())
     .bind(origin)
+    .bind(hidden_seq)
     .execute(pool)
     .await?;
     // 워커가 처리하도록 일시정지만 해제(집필처럼 status를 writing으로 바꾸진 않음).
@@ -256,9 +276,21 @@ pub async fn enqueue_review_one(
     // 지시문 출처 — "human" | "model" (D-158).
     origin: &str,
 ) -> Result<u64, sqlx::Error> {
+    enqueue_review_one_at(pool, project_id, node_id, directive, origin, None).await
+}
+
+/// [`enqueue_review_one`] 과 같되 잡이 지닐 숨김 순번을 정한다 ([`enqueue_reviews_at`] 참고).
+pub(crate) async fn enqueue_review_one_at(
+    pool: &sqlx::PgPool,
+    project_id: i64,
+    node_id: i64,
+    directive: &str,
+    origin: &str,
+    hidden_seq: Option<i64>,
+) -> Result<u64, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin)
-           SELECT $1, $2, 'review', $3, $4
+        r#"INSERT INTO book_jobs (project_id, node_id, kind, directive, directive_origin, hidden_seq)
+           SELECT $1, $2, 'review', $3, $4, COALESCE($5, (SELECT ai_hidden_seq FROM book_projects WHERE id = $1))
            WHERE EXISTS (SELECT 1 FROM book_nodes WHERE id=$2 AND project_id=$1 AND kind='section'
                          AND status IN ('drafted','approved') AND content <> '')
              AND NOT EXISTS (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status IN ('pending','running'))"#,
@@ -267,6 +299,7 @@ pub async fn enqueue_review_one(
     .bind(node_id)
     .bind(directive.trim())
     .bind(origin)
+    .bind(hidden_seq)
     .execute(pool)
     .await?;
     sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1")

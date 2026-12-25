@@ -12,16 +12,22 @@ use super::*;
 // ── /studio/{id}/bible — 작품 바이블(캐논·캐릭터·세계관·플롯비트) (D-070 §1) ──────────
 // 여기 등록한 설정은 집필·퇴고 프롬프트에 주입돼 장편 일관성을 유지한다.
 #[derive(Serialize, sqlx::FromRow)]
-struct CanonRow { id: i64, statement: String, status: String, source: String }
+struct CanonRow { id: i64, statement: String, status: String, source: String, ai_hidden: bool }
 #[derive(Serialize, sqlx::FromRow)]
 struct CharacterRow {
     id: i64, name: String, role: String, appearance: String, personality: String,
     motivation: String, flaw: String, arc: String, voice: String, relationships: String,
+    /// 작가만 보는 칸 — 처음부터 AI에 보내지 않는다 (D-324).
+    secret: String,
+    ai_hidden: bool,
+    ai_hidden_fields: Vec<String>,
 }
 #[derive(Serialize, sqlx::FromRow)]
-struct LoreRow { id: i64, kind: String, key: String, value: String }
+struct LoreRow { id: i64, kind: String, key: String, value: String, ai_hidden: bool }
 #[derive(Serialize, sqlx::FromRow)]
-struct BeatRow { id: i64, label: String, description: String }
+struct BeatRow { id: i64, label: String, description: String, ai_hidden: bool }
+#[derive(Serialize, sqlx::FromRow)]
+struct ThreadVisibility { id: i64, label: String, ai_hidden: bool }
 
 /// 작가가 보는 작품 바이블 — 승인 전 캐논까지 전부. 모델에 보내는 자료는 이것이 아니라
 /// [`crate::book::PromptBible`] 이다 (D-318).
@@ -37,13 +43,13 @@ pub(super) async fn load_author_bible(state: &AppState, id: i64) -> Result<Autho
     Ok(AuthorBible {
         // 대기(모델 제안) 캐논을 먼저 보여준다 — 승인 전에는 프롬프트에 주입되지 않는다 (D-158).
         canon: sqlx::query_as(
-            "SELECT id, statement, status, source FROM book_canon WHERE project_id=$1
+            "SELECT id, statement, status, source, ai_hidden FROM book_canon WHERE project_id=$1
              ORDER BY (status = 'pending') DESC, id",
         ).bind(id).fetch_all(&state.pool).await?,
         characters: sqlx::query_as(
-            "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
-        lore: sqlx::query_as(r#"SELECT id, kind, "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?,
-        beats: sqlx::query_as("SELECT id, label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+            "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships, secret, ai_hidden, ai_hidden_fields FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+        lore: sqlx::query_as(r#"SELECT id, kind, "key", value, ai_hidden FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?,
+        beats: sqlx::query_as("SELECT id, label, description, ai_hidden FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
     })
 }
 
@@ -59,6 +65,13 @@ pub async fn bible_page(
     ctx.insert("characters", &bible.characters);
     ctx.insert("lore", &bible.lore);
     ctx.insert("beats", &bible.beats);
+    // "AI에 보내지 않기" 탭은 복선까지 한 자리에서 고른다.
+    let threads: Vec<ThreadVisibility> =
+        sqlx::query_as("SELECT id, label, ai_hidden FROM book_threads WHERE project_id=$1 ORDER BY id")
+            .bind(project.id)
+            .fetch_all(&state.pool)
+            .await?;
+    ctx.insert("threads", &threads);
     ctx.insert("studio_screen", "bible");
     Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
 }
@@ -101,13 +114,16 @@ pub struct CharacterAddForm {
     #[serde(default)] pub arc: String,
     #[serde(default)] pub voice: String,
     #[serde(default)] pub relationships: String,
+    /// 없으면(옛 화면을 덮어쓴 테마) 적어 둔 비밀을 건드리지 않는다.
+    #[serde(default)] pub secret: Option<String>,
 }
 pub async fn character_add(State(state): State<AppState>, StudioProject { project, .. }: StudioProject, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
     let id = project.id;
     if !f.name.trim().is_empty() {
-        sqlx::query("INSERT INTO book_characters (project_id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)")
+        sqlx::query("INSERT INTO book_characters (project_id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships, secret) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE($11,''))")
             .bind(id).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
             .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
+            .bind(f.secret.as_deref().map(str::trim))
             .execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
@@ -150,9 +166,10 @@ pub async fn canon_update(State(state): State<AppState>, StudioProject { .. }: S
 /// POST /studio/{id}/bible/character/{item} — 캐릭터 전 필드 수정.
 pub async fn character_update(State(state): State<AppState>, StudioProject { .. }: StudioProject, Path((id, item)): Path<(i64, i64)>, Form(f): Form<CharacterAddForm>) -> Result<Redirect> {
     if !f.name.trim().is_empty() {
-        sqlx::query("UPDATE book_characters SET name=$3, role=$4, appearance=$5, personality=$6, motivation=$7, flaw=$8, arc=$9, voice=$10, relationships=$11 WHERE id=$2 AND project_id=$1")
+        sqlx::query("UPDATE book_characters SET name=$3, role=$4, appearance=$5, personality=$6, motivation=$7, flaw=$8, arc=$9, voice=$10, relationships=$11, secret=COALESCE($12, secret) WHERE id=$2 AND project_id=$1")
             .bind(id).bind(item).bind(f.name.trim()).bind(f.role.trim()).bind(f.appearance.trim()).bind(f.personality.trim())
             .bind(f.motivation.trim()).bind(f.flaw.trim()).bind(f.arc.trim()).bind(f.voice.trim()).bind(f.relationships.trim())
+            .bind(f.secret.as_deref().map(str::trim))
             .execute(&state.pool).await?;
     }
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
@@ -188,6 +205,112 @@ pub async fn bible_delete(State(state): State<AppState>, StudioProject { .. }: S
     };
     sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
     Ok(Redirect::to(&format!("/studio/{id}/bible")))
+}
+
+#[derive(Deserialize)]
+pub struct VisibilityForm {
+    /// "1" 이면 AI에 보내지 않는다.
+    #[serde(default)]
+    pub hidden: String,
+    /// 인물의 칸 하나만 바꿀 때 그 칸 이름. 비우면 항목 전체.
+    #[serde(default)]
+    pub field: String,
+}
+
+/// POST /studio/{id}/bible/{kind}/{item}/visibility — 설정 자료를 AI에 보낼지 (D-324).
+///
+/// 화면의 스위치가 fetch 로 부른다 — 답은 항상 JSON 이다. 숨기는 쪽으로 **실제로 바뀌었을 때만**
+/// 책에 그때를 적고, 비평에서 나와 아직 돌지 않은 퇴고를 거둔다: 비평은 모델이 쓴 글이라 방금 숨긴
+/// 내용을 담고 있을 수 있고, 그대로 두면 퇴고 지시문으로 모델에 다시 간다.
+pub async fn bible_visibility(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, kind, item)): Path<(i64, String, i64)>,
+    Form(form): Form<VisibilityForm>,
+) -> Result<Response> {
+    use axum::http::StatusCode;
+    let answer = |code: StatusCode, body: serde_json::Value| (code, axum::Json(body)).into_response();
+    if guard_project(&state, &session, id).await?.is_none() {
+        return Ok(answer(StatusCode::FORBIDDEN, serde_json::json!({"error": "auth"})));
+    }
+    let table = match kind.as_str() {
+        "canon" => "book_canon",
+        "character" => "book_characters",
+        "lore" => "book_lore",
+        "beat" => "book_plot_beats",
+        "thread" => "book_threads",
+        _ => return Ok(answer(StatusCode::NOT_FOUND, serde_json::json!({"error": "not_found"}))),
+    };
+    let field = form.field.trim();
+    // 칸 이름은 정해 둔 것만 받는다 — 이름(name)은 없다. 이름을 숨기려면 인물 전체를 숨긴다.
+    if !field.is_empty() && (kind != "character" || !crate::book::CHARACTER_FIELDS.contains(&field)) {
+        return Ok(answer(StatusCode::BAD_REQUEST, serde_json::json!({"error": "field"})));
+    }
+    // `1`·`0` 만 받는다 — 칸이 빠졌거나 다른 값일 때 "보냄"으로 읽으면 숨긴 것이 풀린다.
+    let hidden = match form.hidden.as_str() {
+        "1" => true,
+        "0" => false,
+        _ => return Ok(answer(StatusCode::BAD_REQUEST, serde_json::json!({"error": "hidden"}))),
+    };
+    let mut tx = state.pool.begin().await?;
+    // 바꾸기 전 값을 잠근 채 읽어, 두 번 누른 것과 처음 누른 것을 가른다.
+    let changed: Option<bool> = if field.is_empty() {
+        sqlx::query_scalar(&format!(
+            "UPDATE {table} t SET ai_hidden=$3
+               FROM (SELECT id, ai_hidden AS was FROM {table} WHERE id=$1 AND project_id=$2 FOR UPDATE) o
+              WHERE t.id=o.id RETURNING o.was <> $3"
+        ))
+        .bind(item)
+        .bind(id)
+        .bind(hidden)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_scalar(
+            "UPDATE book_characters t
+                SET ai_hidden_fields = CASE WHEN NOT $3 THEN array_remove(t.ai_hidden_fields, $4)
+                                            WHEN o.was THEN t.ai_hidden_fields
+                                            ELSE array_append(t.ai_hidden_fields, $4) END
+               FROM (SELECT id, $4 = ANY(ai_hidden_fields) AS was FROM book_characters
+                      WHERE id=$1 AND project_id=$2 FOR UPDATE) o
+              WHERE t.id=o.id RETURNING o.was <> $3",
+        )
+        .bind(item)
+        .bind(id)
+        .bind(hidden)
+        .bind(field)
+        .fetch_optional(&mut *tx)
+        .await?
+    };
+    let Some(changed) = changed else {
+        return Ok(answer(StatusCode::NOT_FOUND, serde_json::json!({"error": "not_found"})));
+    };
+    let mut critiques_stale = false;
+    let mut dropped_reviews = 0;
+    if hidden && changed {
+        // 순번을 올린다. 비평과 비평에서 나온 퇴고는 만들어질 때의 순번을 지니므로, 이 커밋보다 먼저
+        // 설정을 읽은 것은 모두 옛 순번이다 — 시각으로 견주면 커밋 전에 읽은 비평을 놓친다.
+        sqlx::query("UPDATE book_projects SET ai_hidden_seq=ai_hidden_seq+1, ai_hidden_at=clock_timestamp() WHERE id=$1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        // 기다리던 비평 퇴고는 여기서 거둔다(지우지 않고 까닭을 남긴다). 돌던 것이 다시 대기로 오면 워커가 버린다.
+        dropped_reviews = sqlx::query(
+            "UPDATE book_jobs SET status='failed', last_error=$2
+              WHERE project_id=$1 AND kind='review' AND status='pending' AND directive_origin='model'",
+        )
+        .bind(id)
+        .bind(crate::book::REVIEW_DROPPED_HIDDEN)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        critiques_stale = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM book_critiques WHERE project_id=$1)")
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(answer(StatusCode::OK, serde_json::json!({"ok": true, "hidden": hidden, "critiques_stale": critiques_stale, "dropped_reviews": dropped_reviews})))
 }
 
 /// POST /studio/{id}/suggest — 바이블/복선 AI 제안(비파괴).
@@ -249,11 +372,12 @@ pub async fn bible_suggest(
         Ok(text) => {
             // 모델이 {"items":[...]} 또는 배열만 줄 수 있어 둘 다 수용.
             let v: serde_json::Value = serde_json::from_str(extract_json(&text)).unwrap_or(serde_json::Value::Null);
-            let items = v.get("items").cloned().unwrap_or(v);
-            if items.is_array() {
-                Ok(axum::Json(serde_json::json!({"items": items})).into_response())
-            } else {
-                Ok(axum::Json(serde_json::json!({"error":"parse"})).into_response())
+            match v.get("items").cloned().unwrap_or(v) {
+                // 숨긴 항목과 이름이 같은 제안은 여기서 뺀다 — 모델은 그 이름을 모른다 (D-324).
+                serde_json::Value::Array(items) => {
+                    Ok(axum::Json(serde_json::json!({"items": bible.without_hidden(target, items)})).into_response())
+                }
+                _ => Ok(axum::Json(serde_json::json!({"error":"parse"})).into_response()),
             }
         }
         Err(_) => Ok(axum::Json(serde_json::json!({"error":"fail"})).into_response()),
@@ -376,6 +500,7 @@ struct ThreadRow {
     resolved_node: Option<i64>,
     planted_title: Option<String>,
     resolved_title: Option<String>,
+    ai_hidden: bool,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -403,7 +528,7 @@ pub async fn threads_page(
     let id = project.id;
     let threads = sqlx::query_as::<_, ThreadRow>(
         r#"SELECT t.id, t.label, t.status, t.planted_node, t.resolved_node,
-                  p.title AS planted_title, r.title AS resolved_title
+                  p.title AS planted_title, r.title AS resolved_title, t.ai_hidden
            FROM book_threads t
            LEFT JOIN book_nodes p ON p.id = t.planted_node AND p.project_id = t.project_id
            LEFT JOIN book_nodes r ON r.id = t.resolved_node AND r.project_id = t.project_id

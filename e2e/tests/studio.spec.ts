@@ -1127,3 +1127,265 @@ test.describe('한 화면 집필', () => {
     });
   }
 });
+
+// AI에 보내지 않기 (D-324). 모델은 부르지 않는다 — 스위치가 저장되고 화면이 그 상태를 말하는지만 본다.
+test.describe('AI에 보내지 않기', () => {
+  test.use({ storageState: ADMIN_STATE });
+  test.beforeEach(async ({ context }) => {
+    await context.route((u) => !['127.0.0.1', 'localhost'].includes(u.hostname), (r) => r.abort());
+  });
+
+  async function post(page: Page, path: string, form: Record<string, string>) {
+    const html = await (await page.request.get('/studio/new')).text();
+    const csrf_token = html.match(/name="csrf_token" value="([^"]+)"/)![1];
+    return page.request.post(path, { form: { csrf_token, ...form }, maxRedirects: 0 });
+  }
+  /** 인물 둘(하나는 비밀이 있다)·캐논·세계관·복선이 있는 책. */
+  async function book(page: Page) {
+    const res = await page.request.post('/studio', {
+      form: { csrf_token: (await (await page.request.get('/studio/new')).text()).match(/name="csrf_token" value="([^"]+)"/)![1], title: `E2E숨김 ${uniq()}`, kind: 'fiction', model_preset: 'local' },
+    });
+    const pid = res.url().match(/\/studio\/(\d+)/)![1];
+    await post(page, `/studio/${pid}/bible/character/add`, { name: '서이도', role: '폐역 관리인', personality: '무뚝뚝하다', secret: '승강장에서 하진을 봤다' });
+    await post(page, `/studio/${pid}/bible/character/add`, { name: '문하진', role: '승객' });
+    await post(page, `/studio/${pid}/bible/canon/add`, { statement: '밤 열차는 혼자 있을 때만 온다' });
+    await post(page, `/studio/${pid}/bible/lore/add`, { kind: 'term', key: '수칙 7조', value: '역이 닫혔다고 말하지 말 것' });
+    await post(page, `/studio/${pid}/threads/add`, { label: '두 번째 칸의 승객' });
+    return pid;
+  }
+  const sw = (page: Page, name: string) => page.getByRole('switch', { name: `${name}, AI에 보내지 않기`, exact: true });
+  const on = (page: Page, name: string) => expect(sw(page, name)).toHaveAttribute('aria-checked', 'true');
+  const off = (page: Page, name: string) => expect(sw(page, name)).toHaveAttribute('aria-checked', 'false');
+
+  test('스위치를 켜면 바로 저장되고, 설정 자료에는 보내지 않는다는 표시가 남는다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible`);
+    await expect(page.getByRole('tabpanel', { name: 'AI에 보내지 않기' })).toBeHidden();
+    await page.getByRole('tab', { name: 'AI에 보내지 않기' }).click();
+    await expect(page).toHaveURL(/#ai$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'AI에 보내지 않기' })).toBeVisible();
+
+    // 비밀 칸은 처음부터 켜져 있다. 나머지는 꺼져 있다.
+    await on(page, '서이도 비밀');
+    await off(page, '서이도 역할');
+    await off(page, '밤 열차는 혼자 있을 때만 온다');
+    const person = page.locator('.bv-ppl', { hasText: '서이도' });
+    await expect(person.locator('.bv-sum')).toHaveText('비밀 칸을 보내지 않음');
+    await expect(page.locator('.bv-ppl', { hasText: '문하진' }).locator('.bv-sum')).toHaveText('모두 보냄');
+
+    for (const name of ['밤 열차는 혼자 있을 때만 온다', '수칙 7조', '두 번째 칸의 승객', '서이도 역할']) {
+      await sw(page, name).click();
+      await on(page, name);
+      await expect(sw(page, name)).toHaveText('보내지 않음');
+    }
+    await expect(person.locator('.bv-sum')).toHaveText('역할, 비밀 칸을 보내지 않음');
+
+    // 다시 열어도 그대로다 — 화면만 바뀐 것이 아니다.
+    await page.reload();
+    await expect(page.getByRole('tab', { name: 'AI에 보내지 않기' })).toHaveAttribute('aria-selected', 'true');
+    for (const name of ['밤 열차는 혼자 있을 때만 온다', '수칙 7조', '두 번째 칸의 승객', '서이도 역할', '서이도 비밀']) await on(page, name);
+    await off(page, '서이도 성격');
+
+    // 숨긴 항목은 설정 자료 탭에 그대로 보이고, 표시가 붙는다.
+    await page.getByRole('tab', { name: '설정 자료' }).click();
+    const canon = page.locator('#bv-p-set details', { hasText: '밤 열차는 혼자 있을 때만 온다' });
+    await expect(canon.getByText('AI에 보내지 않음')).toBeVisible();
+    await expect(page.locator('#bv-p-set details', { hasText: '서이도' }).first().getByText('AI에 보내지 않음')).toBeHidden();
+    await page.goto(`/studio/${pid}/threads`);
+    await expect(page.getByText('AI에 보내지 않음')).toBeVisible();
+
+    // 끄면 표시도 사라진다.
+    await page.goto(`/studio/${pid}/bible#ai`);
+    await sw(page, '밤 열차는 혼자 있을 때만 온다').click();
+    await off(page, '밤 열차는 혼자 있을 때만 온다');
+    await page.getByRole('tab', { name: '설정 자료' }).click();
+    await expect(canon.getByText('AI에 보내지 않음')).toBeHidden();
+  });
+
+  test('인물 전체를 켜면 칸은 함께 켜진 채 잠기고, 끄면 칸마다의 값으로 돌아온다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible#ai`);
+    const person = page.locator('.bv-ppl', { hasText: '서이도' });
+    await sw(page, '서이도 전체').click();
+    await on(page, '서이도 전체');
+    for (const name of ['서이도 역할', '서이도 성격', '서이도 비밀']) {
+      await on(page, name);
+      await expect(sw(page, name)).toBeDisabled();
+    }
+    await expect(person.locator('.bv-sum')).toHaveText('인물 전체를 보내지 않음');
+    await page.getByRole('tab', { name: '설정 자료' }).click();
+    await expect(page.locator('#bv-p-set details', { hasText: '서이도' }).first().getByText('AI에 보내지 않음')).toBeVisible();
+
+    await page.reload();
+    await page.getByRole('tab', { name: 'AI에 보내지 않기' }).click();
+    await expect(sw(page, '서이도 역할')).toBeDisabled();
+    await sw(page, '서이도 전체').click();
+    await off(page, '서이도 전체');
+    await off(page, '서이도 역할');
+    await on(page, '서이도 비밀');
+    await expect(sw(page, '서이도 역할')).toBeEnabled();
+    await expect(person.locator('.bv-sum')).toHaveText('비밀 칸을 보내지 않음');
+  });
+
+  test('저장에 실패하면 스위치를 그대로 두고 알린다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible#ai`);
+    await page.route(/\/visibility$/, (r) => r.fulfill({ status: 500, body: 'oops' }));
+    await sw(page, '수칙 7조').click();
+    await expect(page.getByRole('alert')).toContainText('바꾸지 못했습니다.');
+    await off(page, '수칙 7조');
+    await expect(sw(page, '수칙 7조')).toHaveText('보냄');
+    // 서버가 거절한 것도 같다(다른 탭에서 지운 항목).
+    await page.unroute(/\/visibility$/);
+    await page.route(/\/visibility$/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' }));
+    await sw(page, '수칙 7조').click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await off(page, '수칙 7조');
+    // 다시 누르면 되고, 알림은 사라진다.
+    await page.unroute(/\/visibility$/);
+    await sw(page, '수칙 7조').click();
+    await on(page, '수칙 7조');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.reload();
+    await on(page, '수칙 7조');
+  });
+
+  test('받아 둔 비평이 있으면 숨길 때 다시 받아야 한다고 알리고, 옛 비평은 퇴고에 쓰이지 않는다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible#ai`);
+    // 비평 없이 숨기면 알릴 것이 없다.
+    await sw(page, '수칙 7조').click();
+    await on(page, '수칙 7조');
+    await expect(page.locator('#bv-msg')).toBeEmpty();
+    // 서버가 비평이 있다고 답한 경우.
+    await page.route(/\/visibility$/, async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, json: { ...(await res.json()), critiques_stale: true } });
+    });
+    await sw(page, '두 번째 칸의 승객').click();
+    await on(page, '두 번째 칸의 승객');
+    await expect(page.locator('#bv-msg')).toContainText('지금까지 받은 비평은 퇴고에 쓸 수 없습니다.');
+    await page.goto(`/studio/${pid}/outline?err=crit_hidden`);
+    await expect(page.getByText('비평을 다시 받아 주세요')).toBeVisible();
+  });
+
+  test('키보드만으로 탭을 옮기고 스위치를 바꾼다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible`);
+    const set = page.getByRole('tab', { name: '설정 자료' }), ai = page.getByRole('tab', { name: 'AI에 보내지 않기' });
+    await set.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(ai).toBeFocused();
+    await expect(ai).toHaveAttribute('aria-selected', 'true');
+    await expect(set).toHaveAttribute('tabindex', '-1');
+    await page.keyboard.press('ArrowRight');
+    await expect(set).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(ai).toBeFocused();
+    // 탭 다음 초점은 첫 인물이고, 그 안의 스위치로 이어진다.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.bv-ppl summary').first()).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(sw(page, '서이도 전체')).toBeFocused();
+    await page.keyboard.press('Space');
+    await on(page, '서이도 전체');
+    await expect(sw(page, '서이도 전체')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await off(page, '서이도 전체');
+    // 잠긴 칸은 건너뛴다 — 전체를 켠 뒤 다음 초점은 다음 인물이다.
+    await page.keyboard.press('Space');
+    await on(page, '서이도 전체');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('.bv-ppl summary').nth(1)).toBeFocused();
+  });
+
+  test('390px 에서도 옆으로 넘치지 않고 스위치를 누를 수 있다', async ({ page }) => {
+    const pid = await book(page);
+    await post(page, `/studio/${pid}/bible/canon/add`, { statement: '띄어쓰기없이아주길게이어지는설정문장'.repeat(8) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/studio/${pid}/bible#ai`);
+    await on(page, '서이도 비밀');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    for (const b of await page.getByRole('switch').all()) {
+      const box = (await b.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
+    await sw(page, '서이도 성격').click();
+    await on(page, '서이도 성격');
+  });
+
+  test('거둔 퇴고가 있으면 몇 건인지 알린다', async ({ page }) => {
+    const pid = await book(page);
+    await page.goto(`/studio/${pid}/bible#ai`);
+    await page.route(/\/visibility$/, async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, json: { ...(await res.json()), critiques_stale: true, dropped_reviews: 2 } });
+    });
+    await sw(page, '수칙 7조').click();
+    await on(page, '수칙 7조');
+    await expect(page.locator('#bv-msg')).toContainText('지금까지 받은 비평은 퇴고에 쓸 수 없습니다.');
+    await expect(page.locator('#bv-msg')).toContainText('기다리던 퇴고 2건은 돌리지 않습니다');
+    // 거둔 것이 없으면 그 말은 하지 않는다.
+    await page.unroute(/\/visibility$/);
+    await sw(page, '두 번째 칸의 승객').click();
+    await on(page, '두 번째 칸의 승객');
+    await expect(page.locator('#bv-msg')).not.toContainText('돌리지 않습니다');
+  });
+
+  test('집필 화면은 숨긴 자료에 표시를 붙이고, AI가 읽는 것에서 뺀다', async ({ page }) => {
+    const pid = await book(page);
+    await post(page, `/studio/${pid}/outline/add`, { kind: 'chapter', title: '첫 장' });
+    const parent_id = (await (await page.request.get(`/studio/${pid}/outline`)).text()).match(/name="parent_id" value="(\d+)"/)![1];
+    await post(page, `/studio/${pid}/outline/add`, { kind: 'section', parent_id, title: '절 1' });
+    const nid = ((await (await page.request.get(`/studio/${pid}/outline/status`)).json()) as { id: number }[])[0].id;
+    const reads = (label: string) => page.locator('#sw-p-ai .reads li', { has: page.getByText(label, { exact: true }) }).locator('span').last();
+    const badge = 'AI에 보내지 않음';
+
+    await page.goto(`/studio/${pid}/node/${nid}`);
+    await expect(page.locator('#sw-p-bible').getByText(badge)).toHaveCount(0);
+    await page.getByRole('tab', { name: 'AI', exact: true }).click();
+    await expect(reads('캐릭터')).toHaveText('2');
+    await expect(reads('캐논')).toHaveText('1');
+    await expect(reads('세계관 · 설정')).toHaveText('1');
+    await expect(reads('복선')).toHaveText('1');
+
+    // 설정 자료 화면에서 숨긴다 — 인물 하나 전체, 캐논, 복선, 그리고 다른 인물의 칸 하나.
+    await page.goto(`/studio/${pid}/bible#ai`);
+    for (const name of ['문하진 전체', '밤 열차는 혼자 있을 때만 온다', '두 번째 칸의 승객', '서이도 역할']) {
+      await sw(page, name).click();
+      await on(page, name);
+    }
+    await page.goto(`/studio/${pid}/node/${nid}`);
+    const bible = page.locator('#sw-p-bible');
+    await page.getByRole('tab', { name: '바이블', exact: true }).click(); // 마지막에 본 탭(AI)으로 열린다.
+    // 숨긴 것도 그대로 보이고, 표시가 붙는다.
+    await expect(bible.locator('details.who', { hasText: '문하진' }).getByText(badge)).toBeVisible();
+    await expect(bible.locator('details.who', { hasText: '서이도' }).getByText(badge)).toHaveCount(0);
+    await expect(bible.locator('li', { hasText: '밤 열차는 혼자 있을 때만 온다' }).getByText(badge)).toBeVisible();
+    await expect(bible.locator('li', { hasText: '두 번째 칸의 승객' }).getByText(badge)).toBeVisible();
+    await expect(bible.locator('li', { hasText: '수칙 7조' }).getByText(badge)).toHaveCount(0);
+    await expect(bible.getByText(badge)).toHaveCount(3);
+    // 칸만 숨긴 인물은 펼치면 어느 칸이 가지 않는지 알린다.
+    await bible.locator('details.who', { hasText: '서이도' }).locator('summary').click();
+    await expect(bible.getByText('역할, 비밀 칸을 보내지 않음')).toBeVisible();
+    // 세는 것은 모델이 실제로 읽는 것뿐이다.
+    await page.getByRole('tab', { name: 'AI', exact: true }).click();
+    await expect(reads('캐릭터')).toHaveText('1');
+    await expect(reads('캐논')).toHaveText('0');
+    await expect(reads('세계관 · 설정')).toHaveText('1');
+    await expect(reads('복선')).toHaveText('0');
+    // 좁은 화면에서도 표시가 넘치지 않는다.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/studio/${pid}/node/${nid}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
+  test('설정 자료가 없으면 비어 있다고 알린다', async ({ page }) => {
+    const res = await post(page, '/studio', { title: `E2E빈책 ${uniq()}`, kind: 'fiction', model_preset: 'local' });
+    const pid = res.headers()['location'].match(/\/studio\/(\d+)/)![1];
+    await page.goto(`/studio/${pid}/bible#ai`);
+    await expect(page.getByText('적어 둔 설정 자료가 없습니다')).toBeVisible();
+    await expect(page.getByRole('switch')).toHaveCount(0);
+  });
+});

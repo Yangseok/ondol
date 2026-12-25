@@ -29,6 +29,7 @@
 .sw-st[data-s=approved] { background: #edfce9; color: #003c33; }
 .sw-st[data-s=reviewed] { background: #eeece7; color: #17171c; }
 .sw-st[data-s=stale] { background: #fff3bf; color: #6b5400; }
+.sw-st[data-s=ai_hidden] { background: var(--c-surface-2); color: var(--c-text); } /* 설정 자료 화면의 표시와 같다 (D-324) */
 .sw-st[data-s=needs_review] { background: #fef2f2; color: #8f0000; }
 .sw-st[data-s=generating], .sw-st[data-s=reviewing] { background: #eff6ff; color: #114a9f; }
 .sw-st[data-s=pending] { background: transparent; color: var(--c-muted); box-shadow: inset 0 0 0 1px var(--c-border); }
@@ -135,6 +136,7 @@
 .sw .who .say { grid-column: 1/-1; font-size: 13px; }
 .sw .who .chev { color: var(--c-muted); transition: transform .15s; }
 .sw .who[open] .chev { transform: rotate(180deg); }
+.sw .who .held { margin: 0; padding: 0 0 12px; font-size: 12px; color: var(--c-muted); }
 .sw .who dl { padding: 0 0 12px; display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; font-size: 13px; }
 .sw .who dt { color: var(--c-muted); }
 .sw .canon li { position: relative; padding: 5px 0 5px 14px; font-size: 13px; text-wrap: pretty; }

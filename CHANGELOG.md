@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-323)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-324)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -43,6 +43,12 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **BREAKING**: `AutosaveRequest` 에 `keep_replaced`, `studio_repository` 의 `revision()` 이 `RevisionText` 를 돌려준다.
 - **템플릿 컨텍스트 추가**: 절 화면의 `threads`(거두지 않은 복선, `planted_no`)·`review_error`, `node.updated_at`.
 - **템플릿 컨텍스트 추가**: 절 화면·패널의 `revs[].current`. `studio/node.html`·`studio/node_panel.html` 을 덮어쓴 테마는 `loop.first` 대신 이 값으로 "현재"를 표시할 것.
+- **Added**: 설정 자료의 "AI에 보내지 않기"(D-324) — 작품 바이블의 새 탭과 `POST …/bible/{kind}/{item}/visibility`. 켠 캐논·인물·세계관·플롯 비트·복선과 인물의 칸은 모델에 보내는 어떤 요청에도 들어가지 않는다. 인물에 `secret`(비밀) 칸이 생겼고 처음부터 숨김이다.
+- **Added**: 마이그레이션 `0059_studio_ai_visibility`·`0060_studio_ai_hidden_seq`(기동 시 자동 적용, studio) — 설정 표 다섯 개의 `ai_hidden`, `book_characters.secret`·`ai_hidden_fields`, `book_projects.ai_hidden_at`·`ai_hidden_seq`, `book_critiques.hidden_seq`, `book_jobs.hidden_seq`. 추가만 한다. **되돌리기 주의**: 코드만 옛 버전으로 돌리면 숨긴 자료가 다시 모델로 간다(옛 코드는 `ai_hidden` 을 보지 않는다).
+- **동작 변경**: 설정 자료를 숨긴 뒤에는 그 전에 받은 비평을 퇴고에 쓸 수 없고(`?err=crit_hidden`), 비평에서 나온 퇴고 잡은 돌리지 않는다 — 지우지 않고 `failed` 로 두며 `last_error` 에 문구 키 `st.review.dropped_hidden` 을 남긴다. 작가가 쓴 지시의 퇴고는 그대로 돈다. 숨긴 복선은 모델의 답으로 닫히지 않는다.
+- **동작 변경**: 집필 화면의 "AI가 함께 읽는 것"이 숨기지 않은 설정 자료만 센다. `studio/node.html` 을 덮어쓴 테마는 `bible.*[].ai_hidden`·`threads[].ai_hidden` 으로 같은 처리를 해야 한다.
+- **Added**: `book::{CHARACTER_FIELDS, REVIEW_DROPPED_HIDDEN}`, `PromptBible::{has_canon, without_hidden}`.
+- **템플릿 컨텍스트 추가**: `studio/bible.html` 의 `threads`(복선 번호·라벨·`ai_hidden`), 캐논·인물·세계관·비트 행의 `ai_hidden`, 인물의 `secret`·`ai_hidden_fields`. `studio/threads.html` 의 복선 행에 `ai_hidden`. `studio/bible.html` 을 덮어쓴 테마는 새 탭이 없어 숨길 수 없다(보내는 동작은 종전과 같다). 인물 폼에 `secret` 칸이 없으면 적어 둔 비밀은 그대로 둔다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

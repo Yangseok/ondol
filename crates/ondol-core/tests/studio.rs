@@ -2649,6 +2649,8 @@ struct FakeLlm {
     preset_id: i64,
     prompts: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     embeds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// 임베딩 서버가 받은 요청 본문 그대로.
+    embedded: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     arrived: std::sync::Arc<ondol_core::tokio::sync::Semaphore>,
     gate: std::sync::Arc<ondol_core::tokio::sync::Semaphore>,
 }
@@ -2681,10 +2683,13 @@ impl FakeLlm {
         let reply = std::sync::Arc::new(reply);
         let embeds = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let e = embeds.clone();
+        let embedded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let et = embedded.clone();
         let router = axum::Router::new().route(
             "/v1/embeddings",
-            axum::routing::post(move || {
+            axum::routing::post(move |body: String| {
                 e.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                et.lock().unwrap().push(body);
                 async { axum::Json(json!({"data": [{"embedding": vec![0.5; 768]}]})) }
             }),
         ).route(
@@ -2739,7 +2744,7 @@ impl FakeLlm {
         .fetch_one(&app.pool).await.unwrap();
         ondol_core::sqlx::query("INSERT INTO ai_assignments (purpose, preset_id) VALUES ('studio',$1)")
             .bind(preset_id).execute(&app.pool).await.unwrap();
-        Self { preset_id, prompts, embeds, arrived, gate }
+        Self { preset_id, prompts, embeds, embedded, arrived, gate }
     }
 
     fn prompts(&self) -> Vec<String> {
@@ -5313,4 +5318,714 @@ async fn writing_screen_restores_the_draft_with_its_versions() {
     assert_eq!(area(&html, "sw-ta"), "\n\n쓰다 만 &lt;&#x2F;textarea&gt;&lt;script&gt;글");
     assert_eq!(area(&html, "sw-body"), "\n확정한 글");
     assert!(html.contains(r#"name="base_version" value="0""#) && html.contains(&format!(r#"name="draft_version" value="{saved}""#)));
+}
+
+// ── S2-B1: AI에 보내지 않기 (D-324) ───────────────────────────────────────────
+
+/// 화면의 스위치처럼 보낸다 — `field` 가 있으면 인물의 그 칸만.
+async fn set_ai_hidden(app: &TestApp, u: &common::User, pid: i64, kind: &str, item: i64, field: &str, hidden: bool) -> (u16, serde_json::Value) {
+    // 로그인하지 않은 사람은 스튜디오 화면을 못 여니 로그인 화면의 토큰을 쓴다.
+    let token = app.csrf(&u.client, if u.username.is_empty() { "/login" } else { "/studio/new" }).await;
+    let res = u.client.post(app.url(&format!("/studio/{pid}/bible/{kind}/{item}/visibility")))
+        .header("X-Requested-With", "fetch").header("Accept", "application/json")
+        .form(&[("csrf_token", token.as_str()), ("hidden", if hidden { "1" } else { "0" }), ("field", field)])
+        .send().await.unwrap();
+    let code = res.status().as_u16();
+    (code, res.json().await.unwrap_or_else(|e| panic!("visibility {kind}: JSON 이 아니다({code}): {e}")))
+}
+
+/// 숨길 설정 자료에 심는 표식 — 어느 칸이 새는지 이름으로 드러난다.
+const M_CANON: &str = "표식캐논QZ1";
+const M_CHAR: &str = "표식인물QZ2";
+const M_CHAR_ROLE: &str = "표식역할QZ3";
+const M_FIELD: &str = "표식성격QZ4";
+const M_SECRET: &str = "표식비밀QZ5";
+const M_LORE_KEY: &str = "표식용어QZ6";
+const M_LORE: &str = "표식설명QZ7";
+const M_BEAT: &str = "표식단계QZ8";
+const M_BEAT_DESC: &str = "표식단계설명QZ9";
+const M_THREAD: &str = "표식복선QZ10";
+const MARKERS: [&str; 10] = [M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_BEAT, M_BEAT_DESC, M_THREAD];
+
+/// 표식을 심은 설정 자료 — (종류, 번호, 인물 칸). 숨기거나 다시 보일 대상 전부다.
+async fn plant_markers(app: &TestApp, pid: i64) -> Vec<(&'static str, i64, &'static str)> {
+    let one = |sql: &'static str| async move {
+        ondol_core::sqlx::query_scalar::<_, i64>(sql).bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    let canon = one("INSERT INTO book_canon (project_id, statement, status) VALUES ($1,'표식캐논QZ1 은 밝히지 않는다','approved') RETURNING id").await;
+    let whole = one("INSERT INTO book_characters (project_id, name, role, personality, voice, motivation) VALUES ($1,'표식인물QZ2','표식역할QZ3','조용함','낮은 말투','숨는다') RETURNING id").await;
+    let partly = one("INSERT INTO book_characters (project_id, name, role, personality, voice, motivation, secret) VALUES ($1,'보이는이','길잡이','표식성격QZ4','밝은 말투','돕는다','표식비밀QZ5') RETURNING id").await;
+    let lore = one("INSERT INTO book_lore (project_id, kind, \"key\", value) VALUES ($1,'term','표식용어QZ6','표식설명QZ7') RETURNING id").await;
+    let beat = one("INSERT INTO book_plot_beats (project_id, label, description, order_index) VALUES ($1,'표식단계QZ8','표식단계설명QZ9',3) RETURNING id").await;
+    let thread = one("INSERT INTO book_threads (project_id, label, status) VALUES ($1,'표식복선QZ10','open') RETURNING id").await;
+    vec![("canon", canon, ""), ("character", whole, ""), ("character", partly, "personality"), ("character", partly, "secret"),
+         ("lore", lore, ""), ("beat", beat, ""), ("thread", thread, "")]
+}
+
+/// 모델을 부르는 길을 모두 한 번씩 돌리고 (길 이름, 그때 모델이 받은 글) 을 돌려준다.
+async fn run_every_prompt(app: &TestApp, u: &common::User, llm: &FakeLlm, pid: i64, chapter: i64, target: i64) -> Vec<(String, String)> {
+    let mut seen = llm.prompts().len();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut record = |label: &str| {
+        let all = llm.prompts();
+        assert!(all.len() > seen, "{label}: 모델 호출이 없다 — 이 길을 검사하지 못했다");
+        out.push((label.to_string(), all[seen..].join("\n")));
+        seen = all.len();
+    };
+    let resume = || ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool);
+    let page = format!("/studio/{pid}/outline");
+
+    for mode in ["polish", "expand", "dialogue", "tone", "continue"] {
+        let (code, body) = node_fetch(app, u, pid, target, "assist",
+            &[("mode", mode), ("selection", "고른 글"), ("before", "앞 글"), ("after", "뒤 글"), ("base_version", "0")]).await;
+        assert_eq!(code, 200, "{mode}: {body}");
+        record(&format!("고른 문장 {mode}"));
+    }
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')").bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    resume().await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    record("집필·후처리");
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(target).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,directive,attempts) VALUES ($1,$2,'review','대사를 줄여 주세요',2)").bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    resume().await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    record("퇴고");
+    app.post_form(&u.client, &format!("/studio/{pid}/critique"), &page, &[("chapter", &chapter.to_string())]).await;
+    record("비평");
+    app.post_form(&u.client, &format!("/studio/{pid}/report/run"), &page, &[]).await;
+    record("리포트");
+    for kind in ["canon", "character", "lore", "beat", "thread"] {
+        app.post_form(&u.client, &format!("/studio/{pid}/suggest"), &page, &[("target", kind), ("directive", "더 어둡게")]).await;
+        record(&format!("제안 {kind}"));
+    }
+    app.post_form(&u.client, &format!("/studio/{pid}/suggest"), &page, &[("target", "character"), ("mode", "from_canon")]).await;
+    record("제안 캐논에서 인물");
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id, kind, directive) VALUES ($1,'outline','{}')").bind(pid).execute(&app.pool).await.unwrap();
+    resume().await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    record("목차");
+    out
+}
+
+/// 길마다 원래 들어가는 표식 — 숨기지 않았을 때 이것이 보여야 "안 보인다"는 검사가 뜻을 가진다.
+fn markers_sent_by(label: &str) -> Vec<&'static str> {
+    match label {
+        l if l.starts_with("고른 문장") => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD],
+        "집필·후처리" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD],
+        "퇴고" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE],
+        "비평" | "리포트" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_THREAD],
+        "제안 canon" => vec![M_CANON],
+        "제안 character" | "제안 캐논에서 인물" => vec![M_CANON, M_CHAR],
+        "제안 lore" => vec![M_CANON, M_LORE_KEY],
+        "제안 beat" => vec![M_CANON, M_BEAT],
+        "제안 thread" => vec![M_CANON, M_THREAD],
+        "목차" => vec![M_BEAT, M_BEAT_DESC],
+        other => panic!("모르는 길: {other}"),
+    }
+}
+
+/// 숨긴 설정 자료의 글자는 모델로 가는 어떤 요청에도 없다 — 집필·퇴고·비평·리포트·제안·목차·고른 문장·임베딩 (I1).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn hidden_marker_never_reaches_any_model_request() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 짧은 퇴고 결과는 최소 프롬프트 재시도까지 부른다.
+    let llm = FakeLlm::start(&app, FakeReply { revised: "짧다.".into(), ..Default::default() }).await;
+    ondol_core::sqlx::query("INSERT INTO ai_assignments (purpose, preset_id) VALUES ('embedder',$1)")
+        .bind(llm.preset_id).execute(&app.pool).await.unwrap();
+    let (pid, chapter, target) = book_with_full_bible(&app, &admin, "숨김QA").await;
+    for (kind, item, field) in plant_markers(&app, pid).await {
+        if field == "secret" {
+            continue; // 비밀 칸은 손대지 않아도 숨겨져 있어야 한다 (I3).
+        }
+        let (code, body) = set_ai_hidden(&app, &admin, pid, kind, item, field, true).await;
+        assert_eq!((code, body["hidden"].as_bool()), (200, Some(true)), "{kind} {field}: {body}");
+    }
+
+    let sent = run_every_prompt(&app, &admin, &llm, pid, chapter, target).await;
+    assert_eq!(sent.len(), 16, "검사한 길: {:?}", sent.iter().map(|(l, _)| l).collect::<Vec<_>>());
+    // 모델을 부르는 자리마다 적어 둔 길을 실제로 돌렸다 — 자리만 늘고 길이 없으면 여기서 걸린다.
+    for (file, _, paths) in MODEL_CALLS {
+        for path in paths.iter().filter(|p| **p != NOT_FROM_BIBLE) {
+            assert!(sent.iter().any(|(label, _)| label == path), "{file}: `{path}` 길을 돌리지 않았다");
+        }
+    }
+    for (label, _) in &sent {
+        assert!(MODEL_CALLS.iter().any(|(_, _, paths)| paths.contains(&label.as_str())), "{label}: 어느 호출 자리를 지나는지 MODEL_CALLS 에 없다");
+    }
+    for (label, text) in &sent {
+        let leaked: Vec<&str> = MARKERS.into_iter().filter(|m| text.contains(m)).collect();
+        assert!(leaked.is_empty(), "{label}: 숨긴 글자가 모델로 갔다 {leaked:?}");
+        // 숨기지 않은 설정은 그대로 간다 — 설정을 통째로 빼서 통과한 것이 아니다.
+        if label != "목차" {
+            assert!(text.contains("등대는 북쪽 끝에 있다."), "{label}: 보이는 캐논까지 빠졌다");
+        }
+    }
+    let sections = sent.iter().find(|(l, _)| l == "집필·후처리").unwrap();
+    assert!(sections.1.contains("보이는이(길잡이)") && sections.1.contains("말투 밝은 말투"), "칸 하나만 숨긴 인물의 나머지 칸은 간다");
+    let embedded = llm.embedded.lock().unwrap().join("\n");
+    let leaked: Vec<&str> = MARKERS.into_iter().filter(|m| embedded.contains(m)).collect();
+    assert!(leaked.is_empty(), "임베딩 요청에 숨긴 글자가 있다 {leaked:?}");
+    let has_vector: bool = ondol_core::sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")
+        .fetch_one(&app.pool).await.unwrap();
+    if has_vector {
+        assert!(!embedded.is_empty(), "임베딩을 부르지 않았다 — 위 검사가 아무것도 말해 주지 않는다");
+    }
+    llm.finish(&app, pid).await;
+}
+
+/// 숨김을 풀면 같은 글자가 길마다 다시 들어간다 — 위 테스트가 "원래 안 가는 글자"를 본 것이 아니다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn unhiding_sends_the_item_again_on_every_path() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { revised: "짧다.".into(), ..Default::default() }).await;
+    let (pid, chapter, target) = book_with_full_bible(&app, &admin, "숨김풀기QA").await;
+    let planted = plant_markers(&app, pid).await;
+    for hidden in [true, false] {
+        for (kind, item, field) in &planted {
+            let (code, body) = set_ai_hidden(&app, &admin, pid, kind, *item, field, hidden).await;
+            assert_eq!((code, body["hidden"].as_bool()), (200, Some(hidden)), "{kind} {field}: {body}");
+        }
+    }
+    for (label, text) in run_every_prompt(&app, &admin, &llm, pid, chapter, target).await {
+        let missing: Vec<&str> = markers_sent_by(&label).into_iter().filter(|m| !text.contains(m)).collect();
+        assert!(missing.is_empty(), "{label}: 숨김을 풀었는데 들어가지 않았다 {missing:?}");
+    }
+    llm.finish(&app, pid).await;
+}
+
+/// 인물의 비밀 칸은 처음부터 보내지 않는다 — 칸이 생기기 전에 있던 인물도, 화면으로 새로 만든 인물도 (I3).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn secret_field_is_hidden_by_default() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { body: r#"{"text":"ok"}"#.into(), ..Default::default() }).await;
+    let (pid, _, target) = book_with_full_bible(&app, &admin, "비밀QA").await;
+    let page = format!("/studio/{pid}/bible");
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/character/add"), &page, &[("name", "새인물"), ("secret", "화면비밀QZ")]).await;
+    let (cid, fields): (i64, Vec<String>) = ondol_core::sqlx::query_as("SELECT id, ai_hidden_fields FROM book_characters WHERE project_id=$1 AND name='새인물' AND secret='화면비밀QZ'")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    let old: Vec<Vec<String>> = ondol_core::sqlx::query_scalar("SELECT ai_hidden_fields FROM book_characters WHERE project_id=$1 AND name='서린'")
+        .bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!((fields, old), (vec!["secret".to_string()], vec![vec!["secret".to_string()]]));
+    // 고쳐 저장해도 숨김이 풀리지 않는다.
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/character/{cid}"), &page, &[("name", "새인물"), ("role", "객"), ("secret", "고친비밀QZ")]).await;
+    // 비밀 칸이 없는 옛 화면으로 고쳐도 적어 둔 비밀은 지워지지 않는다.
+    app.post_form(&admin.client, &format!("/studio/{pid}/bible/character/{cid}"), &page, &[("name", "새인물"), ("role", "객")]).await;
+    let ask = || node_fetch(&app, &admin, pid, target, "assist", &[("mode", "polish"), ("selection", "고른 글"), ("base_version", "0")]);
+    assert_eq!(ask().await.0, 200);
+    let prompt = llm.prompts().pop().unwrap();
+    assert!(prompt.contains("새인물(객)") && !prompt.contains("비밀QZ"), "{prompt}");
+    // 작가에게는 보인다.
+    let html = app.cget_text(&admin.client, &page).await;
+    assert!(html.contains("고친비밀QZ"));
+
+    let (code, body) = set_ai_hidden(&app, &admin, pid, "character", cid, "secret", false).await;
+    assert_eq!((code, body["hidden"].as_bool()), (200, Some(false)), "{body}");
+    assert_eq!(ask().await.0, 200);
+    assert!(llm.prompts().pop().unwrap().contains("비밀 고친비밀QZ"));
+    llm.finish(&app, pid).await;
+}
+
+/// 숨긴 항목과 이름이 같은 제안은 서버가 걸러 내고, 그 이름을 모델에 알려 주지 않는다 (I4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn suggestion_colliding_with_hidden_item_is_filtered_on_server() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let body = r#"{"items":["숨긴 문장QZ", {"name":"  숨긴  이QZ "}, {"key":"숨긴용어QZ"}, {"label":"숨긴단계QZ"}, {"label":"숨긴복선QZ"}, {"name":"새사람", "key":"새용어", "label":"새단계"}, "새 문장"]}"#;
+    let llm = FakeLlm::start(&app, FakeReply { body: body.into(), ..Default::default() }).await;
+    let pid = new_book(&app, &admin, "제안거르기QA").await;
+    for sql in [
+        "INSERT INTO book_canon (project_id, statement, status, ai_hidden) VALUES ($1,'숨긴 문장QZ','approved',true)",
+        "INSERT INTO book_characters (project_id, name, ai_hidden) VALUES ($1,'숨긴 이QZ',true)",
+        "INSERT INTO book_lore (project_id, kind, \"key\", value, ai_hidden) VALUES ($1,'term','숨긴용어QZ','',true)",
+        "INSERT INTO book_plot_beats (project_id, label, ai_hidden) VALUES ($1,'숨긴단계QZ',true)",
+        "INSERT INTO book_threads (project_id, label, status, ai_hidden) VALUES ($1,'숨긴복선QZ','open',true)",
+    ] {
+        ondol_core::sqlx::query(sql).bind(pid).execute(&app.pool).await.unwrap();
+    }
+    let page = format!("/studio/{pid}/bible");
+    for (target, hidden) in [("canon", "숨긴 문장QZ"), ("character", "숨긴  이QZ"), ("lore", "숨긴용어QZ"), ("beat", "숨긴단계QZ"), ("thread", "숨긴복선QZ")] {
+        let res = app.post_form(&admin.client, &format!("/studio/{pid}/suggest"), &page, &[("target", target)]).await;
+        let answer = res.text().await.unwrap();
+        assert!(!answer.contains(hidden), "{target}: 숨긴 것과 같은 제안이 나왔다 {answer}");
+        assert!(answer.contains("새사람") && answer.contains("새 문장"), "{target}: 다른 제안은 남는다 {answer}");
+        let prompt = llm.prompts().pop().unwrap();
+        assert!(!prompt.contains("QZ"), "{target}: 숨긴 이름을 모델에 알려 줬다");
+    }
+    llm.finish(&app, pid).await;
+}
+
+/// 숨기기 전에 받은 비평은 퇴고 지시로 쓸 수 없고, 비평에서 나온 대기 중인 퇴고도 거둔다 (L12).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn critique_made_before_hiding_cannot_be_applied() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "숨긴뒤비평QA").await;
+    pause(&app, pid).await;
+    let chapter: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    let (a, b) = (ai_section(&app, pid, 1, "첫 글", "", "drafted").await, ai_section(&app, pid, 2, "둘째 글", "", "drafted").await);
+    ondol_core::sqlx::query("UPDATE book_nodes SET parent_id=$2 WHERE project_id=$1 AND kind='section'").bind(pid).bind(chapter).execute(&app.pool).await.unwrap();
+    let critique = || async {
+        ondol_core::sqlx::query_scalar::<_, i64>("INSERT INTO book_critiques (project_id, chapter_id, overall, findings, hidden_seq) SELECT $1,$2,'숨긴 사실을 드러내세요','[]', ai_hidden_seq FROM book_projects WHERE id=$1 RETURNING id")
+            .bind(pid).bind(chapter).fetch_one(&app.pool).await.unwrap()
+    };
+    let jobs = || async {
+        ondol_core::sqlx::query_as::<_, (i64, String)>("SELECT node_id, directive_origin FROM book_jobs WHERE project_id=$1 AND status='pending' ORDER BY node_id")
+            .bind(pid).fetch_all(&app.pool).await.unwrap()
+    };
+    let hidden_at = || async {
+        ondol_core::sqlx::query_scalar::<_, Option<String>>("SELECT ai_hidden_at::text FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    let apply = |cid: i64| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let res = app.post_form(&admin.client, &format!("/studio/{pid}/critique/{cid}/apply"), &format!("/studio/{pid}/outline"), &[("scope", "chapter")]).await;
+            location(&res)
+        }
+    };
+    let old = critique().await;
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,directive,directive_origin) VALUES ($1,$2,'review','비평에서 온 지시','model'), ($1,$3,'review','작가의 지시','human')")
+        .bind(pid).bind(a).bind(b).execute(&app.pool).await.unwrap();
+    let canon: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_canon (project_id, statement, status) VALUES ($1,'숨길 사실','approved') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(hidden_at().await, None);
+
+    // 보이게 두는 것은 아무것도 막지 않는다.
+    let (_, body) = set_ai_hidden(&app, &admin, pid, "canon", canon, "", false).await;
+    assert_eq!((body["hidden"].as_bool(), body["critiques_stale"].as_bool(), hidden_at().await), (Some(false), Some(false), None), "{body}");
+
+    let (code, body) = set_ai_hidden(&app, &admin, pid, "canon", canon, "", true).await;
+    assert_eq!((code, body["critiques_stale"].as_bool()), (200, Some(true)), "{body}");
+    assert_eq!(jobs().await, vec![(b, "human".to_string())], "비평에서 온 대기 퇴고만 거둔다");
+    // 거둔 것은 사라지지 않는다 — 몇 건인지 답하고, 그 절의 화면이 까닭을 말한다.
+    assert_eq!(body["dropped_reviews"].as_i64(), Some(1), "{body}");
+    let dropped: (String, Option<String>) = ondol_core::sqlx::query_as("SELECT status, last_error FROM book_jobs WHERE project_id=$1 AND node_id=$2")
+        .bind(pid).bind(a).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(dropped, ("failed".to_string(), Some("st.review.dropped_hidden".to_string())));
+    let screen = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{a}")).await;
+    assert!(screen.contains("설정 자료를 AI에 보내지 않도록 바꾸기 전에 받은 비평"), "절 화면이 거둔 까닭을 알린다");
+    assert!(!screen.contains("st.review.dropped_hidden"));
+    let first = hidden_at().await;
+    assert!(first.is_some());
+    assert!(apply(old).await.contains("err=crit_hidden"));
+    assert_eq!(jobs().await.len(), 1, "거절한 비평은 퇴고를 만들지 않는다");
+    let outline = app.cget_text(&admin.client, &format!("/studio/{pid}/outline?err=crit_hidden")).await;
+    assert!(outline.contains("비평을 다시 받아"), "거절한 까닭을 알린다");
+
+    // 이미 숨긴 것을 또 숨겨도 때가 밀리지 않고, 풀어도 옛 비평은 살아나지 않는다.
+    let (_, body) = set_ai_hidden(&app, &admin, pid, "canon", canon, "", true).await;
+    assert_eq!((body["critiques_stale"].as_bool(), hidden_at().await), (Some(false), first.clone()), "{body}");
+    set_ai_hidden(&app, &admin, pid, "canon", canon, "", false).await;
+    assert_eq!(hidden_at().await, first);
+    assert!(apply(old).await.contains("err=crit_hidden"));
+
+    // 때가 아니라 순번으로 가른다 — 숨김이 커밋되기 전에 설정을 읽은 비평은 시각이 더 늦어도 "숨기기 전"이다.
+    let racing: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_critiques (project_id, chapter_id, overall, findings, hidden_seq, created_at) VALUES ($1,$2,'틈에서 읽은 비평','[]',0, now() + interval '1 hour') RETURNING id")
+        .bind(pid).bind(chapter).fetch_one(&app.pool).await.unwrap();
+    assert!(apply(racing).await.contains("err=crit_hidden"), "숨긴 때보다 늦은 시각이어도 옛 순번이면 거절한다");
+
+    // 숨긴 뒤에 받은 비평은 쓸 수 있다.
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let fresh = critique().await;
+    assert!(apply(fresh).await.contains("started=2"));
+    assert_eq!(jobs().await, vec![(a, "model".to_string()), (b, "model".to_string())]);
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    pause(&app, pid).await;
+}
+
+/// 스위치는 내 책의 항목만 바꾼다 — 남의 책, 남의 항목 번호, 모르는 종류·칸, 이름 칸은 모두 거절한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn visibility_only_changes_items_of_my_own_project() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register().await;
+    let other = app.register().await;
+    for u in [&owner, &other] {
+        app.grant_caps(&u.username, &["studio"]).await;
+    }
+    let (mine, theirs) = (new_book(&app, &owner, "주인의 책").await, new_book(&app, &other, "남의 책").await);
+    let mut items: Vec<(&str, i64, &str)> = Vec::new();
+    for (kind, sql) in [
+        ("canon", "INSERT INTO book_canon (project_id, statement, status) VALUES ($1,'사실','approved') RETURNING id"),
+        ("character", "INSERT INTO book_characters (project_id, name, role) VALUES ($1,'인물','역할') RETURNING id"),
+        ("lore", "INSERT INTO book_lore (project_id, kind, \"key\", value) VALUES ($1,'term','용어','') RETURNING id"),
+        ("beat", "INSERT INTO book_plot_beats (project_id, label) VALUES ($1,'단계') RETURNING id"),
+        ("thread", "INSERT INTO book_threads (project_id, label, status) VALUES ($1,'복선','open') RETURNING id"),
+    ] {
+        let id: i64 = ondol_core::sqlx::query_scalar(sql).bind(mine).fetch_one(&app.pool).await.unwrap();
+        items.push((kind, id, ""));
+        if kind == "character" {
+            items.push((kind, id, "role"));
+        }
+    }
+    let state = || async {
+        ondol_core::sqlx::query_scalar::<_, String>(
+            r#"SELECT string_agg(x, '|' ORDER BY x) FROM (
+                 SELECT 'canon' || id || ai_hidden AS x FROM book_canon WHERE project_id=$1
+                 UNION ALL SELECT 'character' || id || ai_hidden || ai_hidden_fields::text FROM book_characters WHERE project_id=$1
+                 UNION ALL SELECT 'lore' || id || ai_hidden FROM book_lore WHERE project_id=$1
+                 UNION ALL SELECT 'beat' || id || ai_hidden FROM book_plot_beats WHERE project_id=$1
+                 UNION ALL SELECT 'thread' || id || ai_hidden FROM book_threads WHERE project_id=$1
+                 UNION ALL SELECT 'at' || COALESCE(ai_hidden_at::text,'') FROM book_projects WHERE id=$1) t"#,
+        ).bind(mine).fetch_one(&app.pool).await.unwrap()
+    };
+    let before = state().await;
+    for (kind, item, field) in &items {
+        // 남이 주인의 책 번호로.
+        let (code, body) = set_ai_hidden(&app, &other, mine, kind, *item, field, true).await;
+        assert_eq!((code, body["error"].as_str()), (403, Some("auth")), "{kind}: {body}");
+        // 남이 자기 책 번호에 주인의 항목 번호를 붙여서.
+        let (code, body) = set_ai_hidden(&app, &other, theirs, kind, *item, field, true).await;
+        assert_eq!((code, body["error"].as_str()), (404, Some("not_found")), "{kind}: {body}");
+    }
+    // 로그인하지 않은 사람.
+    let guest = common::User { username: String::new(), nickname: String::new(), client: common::new_client() };
+    let (code, body) = set_ai_hidden(&app, &guest, mine, "canon", items[0].1, "", true).await;
+    assert_eq!((code, body["error"].as_str()), (403, Some("auth")), "{body}");
+    // 주인이라도: 모르는 종류, 없는 번호, 모르는 칸, 이름 칸, 인물이 아닌 것의 칸.
+    let character = items[1].1;
+    for (kind, item, field, code, error) in [
+        ("bogus", character, "", 404, "not_found"),
+        ("canon", i64::MAX, "", 404, "not_found"),
+        ("canon", 0, "", 404, "not_found"),
+        ("character", character, "name", 400, "field"),
+        ("character", character, "relationships", 400, "field"),
+        ("character", character, "role; DROP TABLE users", 400, "field"),
+        ("canon", items[0].1, "role", 400, "field"),
+    ] {
+        let (got, body) = set_ai_hidden(&app, &owner, mine, kind, item, field, true).await;
+        assert_eq!((got, body["error"].as_str()), (code, Some(error)), "{kind} {item} {field}: {body}");
+    }
+    assert_eq!(state().await, before, "거절한 요청은 아무것도 바꾸지 않는다");
+
+    // 주인은 바꾼다 — 칸은 한 번만 들어가고, 풀면 빠진다.
+    for (kind, item, field) in &items {
+        for _ in 0..2 {
+            let (code, body) = set_ai_hidden(&app, &owner, mine, kind, *item, field, true).await;
+            assert_eq!((code, body["hidden"].as_bool()), (200, Some(true)), "{kind}: {body}");
+        }
+    }
+    let fields: Vec<String> = ondol_core::sqlx::query_scalar("SELECT ai_hidden_fields FROM book_characters WHERE id=$1").bind(character).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(fields, vec!["secret".to_string(), "role".to_string()]);
+    set_ai_hidden(&app, &owner, mine, "character", character, "role", false).await;
+    set_ai_hidden(&app, &owner, mine, "character", character, "secret", false).await;
+    let (fields, whole): (Vec<String>, bool) = ondol_core::sqlx::query_as("SELECT ai_hidden_fields, ai_hidden FROM book_characters WHERE id=$1").bind(character).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((fields, whole), (Vec::<String>::new(), true), "칸을 풀어도 인물 전체 숨김은 그대로다");
+}
+
+/// 모델이 숨긴 복선을 우연히 거뒀다고 해도 닫지 않고, 숨긴 캐논과 같은 사실을 다시 쌓지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn hidden_items_are_not_touched_by_what_the_model_returns() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let (pid, _, target) = book_with_full_bible(&app, &admin, "숨긴복선QA").await;
+    // 가짜 모델의 후처리 답: canon ["에이아이가 뽑은 설정"], resolved ["붉은 열쇠"].
+    ondol_core::sqlx::query("INSERT INTO book_threads (project_id, label, status, ai_hidden) VALUES ($1,'붉은 열쇠','open',true)").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_canon (project_id, statement, status, ai_hidden) VALUES ($1,'에이아이가  뽑은 설정','approved',true)").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')").bind(pid).bind(target).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    assert!(llm.prompts().len() >= 2, "집필과 후처리를 불렀다");
+    let thread: String = ondol_core::sqlx::query_scalar("SELECT status FROM book_threads WHERE project_id=$1 AND label='붉은 열쇠'").bind(pid).fetch_one(&app.pool).await.unwrap();
+    let canon: i64 = ondol_core::sqlx::query_scalar("SELECT count(*) FROM book_canon WHERE project_id=$1 AND statement LIKE '에이아이가%'").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((thread.as_str(), canon), ("open", 1));
+    llm.finish(&app, pid).await;
+}
+
+/// 소스 검사에 쓰는 `.rs` 파일 — 코어의 `src` 와 파생 사이트 전부. 이름은 저장소 기준 경로다.
+fn source_files() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path.file_name().is_some_and(|n| n != "target" && n != "node_modules") { walk(&path, out) }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path)
+            }
+        }
+    }
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut files = Vec::new();
+    walk(&repo.join("crates/ondol-core/src"), &mut files);
+    walk(&repo.join("sites"), &mut files);
+    assert!(files.len() > 100, "소스를 찾지 못했다");
+    files.into_iter().map(|f| (f.strip_prefix(&repo).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read_to_string(&f).unwrap())).collect()
+}
+
+/// 설정 자료 표의 이름이 나오는 자리는 파일마다 정해 둔 수뿐이다 (I2).
+/// 프롬프트용으로 읽는 곳은 `book/bible.rs` 하나다. 다른 파일에 한 자리라도 늘면 여기서 걸린다 — 허용된 파일
+/// 안에서 늘어도, 파생 사이트에서 늘어도 같다. 읽기·쓰기·주석을 가리지 않고 센다(가리려 들면 빠져나갈 틈이 생긴다).
+/// 걸렸다면: 모델에 보낼 자료면 `PromptBible` 로 옮기고, 작가 화면·쓰기라면 그 까닭을 확인한 뒤 아래 수를 고친다.
+#[test]
+fn bible_tables_are_named_only_where_listed() {
+    const TABLES: [&str; 5] = ["book_canon", "book_characters", "book_lore", "book_threads", "book_plot_beats"];
+    // (파일, [canon, characters, lore, threads, plot_beats]) — 무엇을 하는 자리인지 함께 적는다.
+    const NAMED: [(&str, [usize; 5]); 7] = [
+        // 프롬프트용 조회(보이는 것)와 숨긴 이름 조회 — 표마다 둘.
+        ("crates/ondol-core/src/book/bible.rs", [2, 2, 2, 2, 2]),
+        // 후처리가 찾은 캐논을 대기로 쌓기(읽기 없음), 모델이 거뒀다는 복선 대조(숨긴 것 제외)와 닫기.
+        ("crates/ondol-core/src/book/worker.rs", [2, 0, 0, 2, 0]),
+        // 기능 게이트 주석.
+        ("crates/ondol-core/src/db.rs", [0, 0, 0, 0, 1]),
+        // 작가 화면(숨긴 것도 보인다)·추가·수정·삭제·보내지 않기 스위치. 제안·리포트의 모델 호출은 PromptBible 만 쓴다.
+        ("crates/ondol-core/src/handlers/studio/bible.rs", [6, 7, 5, 7, 6]),
+        // 집필 화면의 열린 복선 목록(작가 화면).
+        ("crates/ondol-core/src/handlers/studio/nodes.rs", [0, 0, 0, 1, 0]),
+        // 대시보드의 개수.
+        ("crates/ondol-core/src/handlers/studio/projects.rs", [1, 0, 0, 2, 0]),
+        // 발행 전 확인의 열린 복선 수.
+        ("crates/ondol-core/src/handlers/studio/publish.rs", [0, 0, 0, 1, 0]),
+    ];
+    let mut found = Vec::new();
+    for (name, text) in source_files() {
+        // 표 이름을 조립해 쓰면 세지 못한다 — 그런 글자열을 두지 않는다.
+        for glued in ["book_{", "\"book_\"", "concat!(\"book_"] {
+            assert!(!text.contains(glued), "{name}: 표 이름을 조립한다({glued}) — 이 검사가 세지 못한다");
+        }
+        let counts = TABLES.map(|t| text.matches(t).count());
+        if counts.iter().any(|n| *n > 0) {
+            found.push((name, counts));
+        }
+    }
+    let expected: Vec<(String, [usize; 5])> = NAMED.iter().map(|(f, n)| (f.to_string(), *n)).collect();
+    found.sort();
+    assert_eq!(found, expected, "설정 자료 표를 쓰는 자리가 달라졌다 — 모델에 보낼 자료면 PromptBible 로 옮긴다");
+}
+
+/// 스튜디오에서 모델·임베딩을 부르는 자리와, 그 자리를 지나는 `run_every_prompt` 의 길.
+/// 호출이 늘면 `model_calls_are_all_covered_by_the_marker_test` 가 걸리고, 여기에 길 이름을 적으면
+/// `hidden_marker_never_reaches_any_model_request` 가 그 길을 실제로 돌렸는지 본다.
+const NOT_FROM_BIBLE: &str = "설정 자료를 쓰지 않음";
+const MODEL_CALLS: [(&str, usize, &[&str]); 6] = [
+    // 질의 임베딩 — 요지·제목만 보낸다(집필·고른 문장 길에서 함께 불린다).
+    ("crates/ondol-core/src/book/context.rs", 1, &["집필·후처리", "고른 문장 polish"]),
+    ("crates/ondol-core/src/book/outline_gen.rs", 1, &["목차"]),
+    // 집필·이어 생성·교정 재생성·후처리·요약 임베딩·퇴고(최소 퇴고는 같은 호출 자리를 다시 지난다).
+    ("crates/ondol-core/src/book/worker.rs", 6, &["집필·후처리", "퇴고"]),
+    // 제안, 리포트, 기획 초안(폼 값만 쓴다).
+    ("crates/ondol-core/src/handlers/studio/bible.rs", 3, &["제안 canon", "제안 character", "제안 lore", "제안 beat", "제안 thread", "제안 캐논에서 인물", "리포트", NOT_FROM_BIBLE]),
+    ("crates/ondol-core/src/handlers/studio/critique.rs", 1, &["비평"]),
+    ("crates/ondol-core/src/handlers/studio/nodes.rs", 1, &["고른 문장 polish", "고른 문장 expand", "고른 문장 dialogue", "고른 문장 tone", "고른 문장 continue"]),
+];
+
+#[test]
+fn model_calls_are_all_covered_by_the_marker_test() {
+    let mut found = Vec::new();
+    for (name, text) in source_files() {
+        let in_studio = name.starts_with("crates/ondol-core/src/book/") || name.starts_with("crates/ondol-core/src/handlers/studio/") || name.starts_with("sites/studio/");
+        // 다른 기능(번역·검수·글쓰기 도우미)의 호출은 책의 설정 자료와 닿지 않는다 — 닿는지는 표 이름 검사가 본다.
+        if !in_studio {
+            continue;
+        }
+        let calls = [".generate(", ".generate_json(", "ai::embed("].iter().map(|c| text.matches(c).count()).sum::<usize>();
+        if calls > 0 {
+            found.push((name, calls));
+        }
+    }
+    found.sort();
+    let expected: Vec<(String, usize)> = MODEL_CALLS.iter().map(|(f, n, _)| (f.to_string(), *n)).collect();
+    assert_eq!(found, expected, "모델을 부르는 자리가 달라졌다 — run_every_prompt 에 길을 더하고 MODEL_CALLS 에 그 이름을 적는다");
+    for (file, _, paths) in MODEL_CALLS {
+        assert!(!paths.is_empty(), "{file}: 지나는 길이 없다");
+        for path in paths.iter().filter(|p| **p != NOT_FROM_BIBLE) {
+            markers_sent_by(path); // 모르는 길이면 여기서 멈춘다.
+        }
+    }
+}
+
+/// `hidden` 은 `1`·`0` 만 받는다 — 빠지거나 다른 값이면 "보냄"으로 풀지 않고 거절한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn visibility_rejects_anything_but_one_or_zero() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "숨김값QA").await;
+    let canon: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_canon (project_id, statement, status, ai_hidden) VALUES ($1,'숨긴 사실','approved',true) RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    let token = app.csrf(&admin.client, "/studio/new").await;
+    let send = |fields: Vec<(&'static str, &'static str)>| {
+        let (app, admin, token) = (&app, &admin, token.clone());
+        async move {
+            let mut form = vec![("csrf_token".to_string(), token)];
+            form.extend(fields.into_iter().map(|(k, v)| (k.to_string(), v.to_string())));
+            let res = admin.client.post(app.url(&format!("/studio/{pid}/bible/canon/{canon}/visibility")))
+                .header("X-Requested-With", "fetch").header("Accept", "application/json").form(&form).send().await.unwrap();
+            let code = res.status().as_u16();
+            (code, res.json::<serde_json::Value>().await.unwrap_or_default())
+        }
+    };
+    let hidden = || async {
+        ondol_core::sqlx::query_scalar::<_, bool>("SELECT ai_hidden FROM book_canon WHERE id=$1").bind(canon).fetch_one(&app.pool).await.unwrap()
+    };
+    for bad in [vec![], vec![("hidden", "")], vec![("hidden", "true")], vec![("hidden", "on")], vec![("hidden", "2")], vec![("hidden", " 1")], vec![("hidden", "01")]] {
+        let (code, body) = send(bad.clone()).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some("hidden")), "{bad:?}: {body}");
+        assert!(hidden().await, "{bad:?}: 거절한 요청이 숨긴 항목을 풀었다");
+    }
+    assert_eq!(send(vec![("hidden", "0")]).await.0, 200);
+    assert!(!hidden().await);
+    assert_eq!(send(vec![("hidden", "1")]).await.0, 200);
+    assert!(hidden().await);
+}
+
+/// 비평에서 나온 퇴고는 그 뒤에 무언가를 숨겼으면 돌리지 않는다 — 실패해 다시 대기로 돌아간 잡,
+/// 적용 확인과 적재 사이에 숨긴 경우도 같다. 작가가 쓴 지시는 그대로 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn worker_drops_model_review_made_before_hiding() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "늦은퇴고QA").await;
+    pause(&app, pid).await;
+    let chapter: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    let body = "서린이 항구에 닿았다. ".repeat(20);
+    let (a, b, c) = (ai_section(&app, pid, 1, &body, "", "drafted").await, ai_section(&app, pid, 2, &body, "", "drafted").await, ai_section(&app, pid, 3, &body, "", "drafted").await);
+    ondol_core::sqlx::query("UPDATE book_nodes SET parent_id=$2 WHERE project_id=$1 AND kind='section'").bind(pid).bind(chapter).execute(&app.pool).await.unwrap();
+    let canon: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_canon (project_id, statement, status) VALUES ($1,'숨길 사실','approved') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    // 비평을 적용해 퇴고를 쌓는다 — 잡은 비평의 순번을 지닌다.
+    let critique: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_critiques (project_id, chapter_id, overall, findings, hidden_seq) VALUES ($1,$2,'옛비평지시QX1','[]',0) RETURNING id")
+        .bind(pid).bind(chapter).fetch_one(&app.pool).await.unwrap();
+    let res = app.post_form(&admin.client, &format!("/studio/{pid}/critique/{critique}/apply"), &format!("/studio/{pid}/outline"), &[("scope", "chapter")]).await;
+    assert!(location(&res).contains("started=3"));
+    pause(&app, pid).await;
+    // 첫 절은 돌다가 실패해 대기로 돌아온 것으로, 둘째는 적용 확인과 적재 사이에 숨긴 것으로 만든다:
+    // 숨기는 순간에는 대기가 아니어서(running) 거둬지지 않았다가, 그 뒤에 대기가 된다.
+    ondol_core::sqlx::query("UPDATE book_jobs SET status='running' WHERE project_id=$1 AND node_id IN ($2,$3)").bind(pid).bind(a).bind(b).execute(&app.pool).await.unwrap();
+    // 작가가 쓴 지시는 숨기기 전에 쌓았어도 돈다.
+    ondol_core::sqlx::query("UPDATE book_jobs SET directive='작가지시QX2', directive_origin='human' WHERE project_id=$1 AND node_id=$2").bind(pid).bind(c).execute(&app.pool).await.unwrap();
+    let (code, answer) = set_ai_hidden(&app, &admin, pid, "canon", canon, "", true).await;
+    assert_eq!((code, answer["dropped_reviews"].as_i64()), (200, Some(0)), "{answer}");
+    // 워커가 다시 뜨면 running 은 대기로 돌아간다(고아 회수) — 그리고 집는다.
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let before = llm.prompts().len();
+    for _ in 0..3 {
+        ondol_core::book::process_queue(&app.state).await.unwrap();
+    }
+    let sent = llm.prompts()[before..].join("\n");
+    assert!(!sent.contains("옛비평지시QX1"), "숨기기 전 비평의 지시가 모델로 갔다");
+    assert!(sent.contains("작가지시QX2"), "작가의 지시는 돌아야 한다");
+    let jobs: Vec<(i64, String, Option<String>)> = ondol_core::sqlx::query_as("SELECT node_id, status, last_error FROM book_jobs WHERE project_id=$1 ORDER BY node_id")
+        .bind(pid).fetch_all(&app.pool).await.unwrap();
+    let key = Some("st.review.dropped_hidden".to_string());
+    assert_eq!((&jobs[0], &jobs[1]), (&(a, "failed".to_string(), key.clone()), &(b, "failed".to_string(), key)));
+    assert_eq!((jobs[2].0, jobs[2].1.as_str()), (c, "done"));
+    // 버린 절은 손대지 않았고, 화면이 까닭을 말한다.
+    let (status, content): (String, String) = ondol_core::sqlx::query_as("SELECT status, content FROM book_nodes WHERE id=$1").bind(a).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((status.as_str(), content), ("drafted", body.clone()));
+    let screen = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{a}")).await;
+    assert!(screen.contains("설정 자료를 AI에 보내지 않도록 바꾸기 전에 받은 비평"));
+    // 숨긴 뒤에 받은 비평의 퇴고는 돈다.
+    let fresh: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_critiques (project_id, chapter_id, overall, findings, hidden_seq) SELECT $1,$2,'새비평지시QX3','[]', ai_hidden_seq FROM book_projects WHERE id=$1 RETURNING id")
+        .bind(pid).bind(chapter).fetch_one(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE project_id=$1 AND kind='section'").bind(pid).execute(&app.pool).await.unwrap();
+    app.post_form(&admin.client, &format!("/studio/{pid}/critique/{fresh}/apply"), &format!("/studio/{pid}/outline"), &[("scope", "chapter")]).await;
+    let before = llm.prompts().len();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    assert!(llm.prompts()[before..].join("\n").contains("새비평지시QX3"));
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    llm.finish(&app, pid).await;
+}
+
+/// 비평은 설정 자료를 읽기 전의 순번을 지닌다 — 그래야 읽은 뒤의 숨김이 이 비평을 막는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn critique_carries_the_hide_sequence_it_was_made_under() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let (pid, chapter, _) = book_with_full_bible(&app, &admin, "비평순번QA").await;
+    let canon: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM book_canon WHERE project_id=$1 AND status='approved' ORDER BY id LIMIT 1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    let page = format!("/studio/{pid}/outline");
+    let run = || async {
+        app.post_form(&admin.client, &format!("/studio/{pid}/critique"), &page, &[("chapter", &chapter.to_string())]).await;
+        ondol_core::sqlx::query_as::<_, (i64, i64)>("SELECT id, hidden_seq FROM book_critiques WHERE project_id=$1 ORDER BY id DESC LIMIT 1").bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    let seq = || async {
+        ondol_core::sqlx::query_scalar::<_, i64>("SELECT ai_hidden_seq FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    let (first, at) = run().await;
+    assert_eq!((at, seq().await), (0, 0));
+    set_ai_hidden(&app, &admin, pid, "canon", canon, "", true).await;
+    assert_eq!(seq().await, 1, "숨길 때마다 순번이 오른다");
+    set_ai_hidden(&app, &admin, pid, "canon", canon, "", true).await;
+    set_ai_hidden(&app, &admin, pid, "canon", canon, "", false).await;
+    assert_eq!(seq().await, 1, "이미 숨긴 것을 또 숨기거나 푸는 것은 순번을 올리지 않는다");
+    let (second, at) = run().await;
+    assert_eq!(at, 1);
+    let apply = |cid: i64| {
+        let (app, admin, page) = (&app, &admin, &page);
+        async move { location(&app.post_form(&admin.client, &format!("/studio/{pid}/critique/{cid}/apply"), page, &[("scope", "chapter")]).await) }
+    };
+    assert!(apply(first).await.contains("err=crit_hidden"));
+    assert!(apply(second).await.contains("started="));
+    let stamped: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT hidden_seq FROM book_jobs WHERE project_id=$1 AND kind='review'").bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert!(!stamped.is_empty() && stamped.iter().all(|s| *s == 1), "퇴고 잡은 비평의 순번을 지닌다: {stamped:?}");
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    llm.finish(&app, pid).await;
+}
+
+/// 집필 화면은 모델이 실제로 읽는 것만 센다 — 숨긴 자료는 목록에 보이되 표시가 붙고, 개수에서는 빠진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn writing_screen_counts_only_what_the_model_reads() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (pid, _, target) = book_with_full_bible(&app, &admin, "집필화면숨김QA").await;
+    // 기준: 인물 3, 승인 캐논 2(대기 1), 세계관 2, 열린 복선 1.
+    let reads = |html: &str| -> Vec<String> {
+        let from = html.find("AI가 함께 읽는 것").expect("읽는 것 묶음");
+        let list = &html[from..from + html[from..].find("</ul>").unwrap()];
+        ["캐릭터", "캐논", "세계관 · 설정", "복선"].iter().map(|label| {
+            let at = list.find(&format!("<span>{label}</span><span>")).unwrap_or_else(|| panic!("{label} 줄이 없다"));
+            let rest = &list[at + format!("<span>{label}</span><span>").len()..];
+            rest[..rest.find('<').unwrap()].to_string()
+        }).collect()
+    };
+    const BADGE: &str = r#"data-s="ai_hidden">AI에 보내지 않음</span>"#;
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{target}")).await;
+    assert_eq!(reads(&html), ["3", "2", "2", "1"]);
+    assert_eq!(html.matches(BADGE).count(), 0);
+
+    ondol_core::sqlx::query("INSERT INTO book_threads (project_id, label, status) VALUES ($1,'둘째 복선','open')").bind(pid).execute(&app.pool).await.unwrap();
+    for sql in [
+        "UPDATE book_characters SET ai_hidden=true WHERE project_id=$1 AND name='노아'",
+        "UPDATE book_canon SET ai_hidden=true WHERE project_id=$1 AND statement='등대는 북쪽 끝에 있다.'",
+        // 승인 전 캐논은 원래 세지 않는다 — 숨겨도 개수는 그대로이고 표시만 붙는다.
+        "UPDATE book_canon SET ai_hidden=true WHERE project_id=$1 AND status='pending'",
+        "UPDATE book_lore SET ai_hidden=true WHERE project_id=$1 AND \"key\"='안개종'",
+        "UPDATE book_threads SET ai_hidden=true WHERE project_id=$1 AND label='시계탑의 종소리'",
+        // 칸만 숨긴 인물은 여전히 간다(이름과 남은 칸).
+        "UPDATE book_characters SET ai_hidden_fields='{secret,role}' WHERE project_id=$1 AND name='서린'",
+    ] {
+        ondol_core::sqlx::query(sql).bind(pid).execute(&app.pool).await.unwrap();
+    }
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{target}")).await;
+    assert_eq!(reads(&html), ["2", "1", "1", "1"]);
+    // 숨긴 것도 작가에게는 그대로 보인다 — 인물·캐논 둘·세계관·복선에 표시 다섯.
+    for shown in ["노아", "등대는 북쪽 끝에 있다.", "승인 전 설정", "안개종", "시계탑의 종소리", "둘째 복선"] {
+        assert!(html.contains(shown), "{shown} 이 화면에서 사라졌다");
+    }
+    assert_eq!(html.matches(BADGE).count(), 5);
+    // 표시는 숨긴 항목 바로 옆에 있다.
+    for (item, hidden) in [("<b>노아</b>", true), ("<b>서린</b>", false), ("시계탑의 종소리", true), ("둘째 복선", false), ("서린은 왼손잡이다.", false)] {
+        let at = html.find(item).unwrap_or_else(|| panic!("{item}"));
+        let rest = &html[at..];
+        let near = &rest[..rest.find("</li>").unwrap_or(rest.len()).min(rest.find("</summary>").unwrap_or(rest.len()))];
+        assert_eq!(near.contains(BADGE), hidden, "{item}: {near}");
+    }
+    // 칸을 숨긴 인물은 어느 칸이 가지 않는지 알린다.
+    assert!(html.contains("역할 칸을 보내지 않음"), "칸 숨김 알림이 없다");
 }

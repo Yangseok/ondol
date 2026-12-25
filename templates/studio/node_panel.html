@@ -23,7 +23,7 @@
     {% if review_reason_h %}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}</span>{% endif %}</div>
   {% endif %}
   {% if review_error %}
-  <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}</span><br><span class="desc" style="font-size:12px">{{ t(key="st.review_rejected_hint", lang=lang) }}</span></div>
+  <div class="np-warn" style="border-color:#fca5a5;background:#fef2f2">⚠️ <b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}</span>{% if review_error != t(key="st.review.dropped_hidden", lang=lang) %}<br><span class="desc" style="font-size:12px">{{ t(key="st.review_rejected_hint", lang=lang) }}</span>{% endif %}</div>
   {% endif %}
   {% if node.status == "reviewed" %}
   <div class="np-warn" style="border-color:#86efac;background:#f0fdf4">🔍 {{ t(key="st.reviewed_note", lang=lang) }}</div>

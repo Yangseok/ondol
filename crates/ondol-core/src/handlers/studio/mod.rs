@@ -232,6 +232,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/bible/lore/{item}", post(lore_update))
         .route("/studio/{id}/bible/beat/{item}", post(beat_update))
         .route("/studio/{id}/bible/{kind}/{item}/delete", post(bible_delete))
+        .route("/studio/{id}/bible/{kind}/{item}/visibility", post(bible_visibility))
         .route("/studio/{id}/suggest", post(bible_suggest))
         .route("/studio/{id}/threads", get(threads_page))
         .route("/studio/{id}/threads/add", post(thread_add))

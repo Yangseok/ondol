@@ -96,6 +96,13 @@ pub async fn critique_run(
     };
     let critic = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
 
+    // 설정 자료를 읽기 **전** 의 숨김 순번을 비평에 적는다 — 그 뒤에 커밋된 숨김은 순번이 더 크므로
+    // 이 비평은 "숨기기 전에 받은 것"이 되어 퇴고 지시로 쓰이지 않는다 (D-324). 시각으로 견주면 안 된다:
+    // 숨김이 때를 찍고 커밋하기 전에 여기서 설정을 읽으면 비평의 시각이 더 늦다.
+    let hidden_seq: i64 = sqlx::query_scalar("SELECT ai_hidden_seq FROM book_projects WHERE id=$1")
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
     let bible = crate::book::PromptBible::load(&state.pool, id).await?;
 
     let numbered: Vec<(String, String)> =
@@ -140,12 +147,13 @@ pub async fn critique_run(
         })
         .collect();
     sqlx::query(
-        "INSERT INTO book_critiques (project_id, chapter_id, overall, findings) VALUES ($1,$2,$3,$4)",
+        "INSERT INTO book_critiques (project_id, chapter_id, overall, findings, hidden_seq) VALUES ($1,$2,$3,$4,$5)",
     )
     .bind(id)
     .bind(form.chapter)
     .bind(critique.overall.trim())
     .bind(serde_json::to_string(&findings).unwrap_or_else(|_| "[]".into()))
+    .bind(hidden_seq)
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to(&outline_url))
@@ -167,19 +175,27 @@ pub async fn critique_apply(
 ) -> Result<Redirect> {
     let mut started = 0u64;
 
-    let row: Option<(i64, String, String)> = sqlx::query_as(
-        "SELECT chapter_id, overall, findings FROM book_critiques WHERE id=$1 AND project_id=$2",
+    // 비평은 모델이 쓴 글이다. 작가가 그 뒤에 무언가를 숨겼다면 숨긴 내용이 비평에 남아 있을 수 있고,
+    // 퇴고 지시문으로 쓰면 그대로 모델에 다시 간다 — 숨기기 전에 받은 비평은 쓰지 않는다 (D-324).
+    let row: Option<(i64, String, String, i64, bool)> = sqlx::query_as(
+        "SELECT c.chapter_id, c.overall, c.findings, c.hidden_seq, c.hidden_seq < p.ai_hidden_seq
+           FROM book_critiques c JOIN book_projects p ON p.id = c.project_id
+          WHERE c.id=$1 AND c.project_id=$2",
     )
     .bind(cid)
     .bind(id)
     .fetch_optional(&state.pool)
     .await?;
-    if let Some((chapter_id, overall, findings)) = row {
+    if matches!(row, Some((.., true))) {
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=crit_hidden")));
+    }
+    // 퇴고 잡은 비평의 순번을 지닌다 — 위 확인과 아래 적재 사이에 숨겨도 워커가 집을 때 버린다.
+    if let Some((chapter_id, overall, findings, seq, _)) = row {
         if form.scope == "chapter" {
             // 장 전체 소견 → 그 장의 완료 절 전부에 같은 지시문(문체처럼 전 절 공통 문제).
             if !overall.trim().is_empty() {
                 started =
-                    crate::book::enqueue_reviews(&state.pool, id, Some(chapter_id), overall.trim(), "model")
+                    crate::book::enqueue_reviews_at(&state.pool, id, Some(chapter_id), overall.trim(), "model", Some(seq))
                         .await?;
             }
         } else {
@@ -193,7 +209,7 @@ pub async fn critique_apply(
                     format!("{} — {}", f.issue, f.suggestion)
                 };
                 // 비평은 **모델 산출물** — 퇴고 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
-                started += crate::book::enqueue_review_one(&state.pool, id, f.node_id, &directive, "model")
+                started += crate::book::enqueue_review_one_at(&state.pool, id, f.node_id, &directive, "model", Some(seq))
                     .await?;
             }
         }

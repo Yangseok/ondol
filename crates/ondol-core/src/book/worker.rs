@@ -149,8 +149,11 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         // 처리 순서는 잡 등록순(j.id)이 아니라 **현재 목차의 서사 순서**(order_index) —
         // 책은 앞→뒤로 이어 써야 하므로, 비우거나 실패해 재적재된 절도 항상 제 위치에서
         // 먼저 처리된다(등록순이면 큐 꼬리로 밀려 뒤 절이 빈 문맥 위에 쓰인다, D-106).
-        let job: Option<(i64, i64, i64, i64, String, String, String)> = sqlx::query_as(
-            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive, j.directive_origin
+        // (잡, 책, 절, 시도 수, 종류, 지시문, 지시문 출처, 숨기기 전에 만든 잡인가)
+        type Picked = (i64, i64, i64, i64, String, String, String, bool);
+        let job: Option<Picked> = sqlx::query_as(
+            r#"SELECT j.id, j.project_id, j.node_id, j.attempts, j.kind, j.directive, j.directive_origin,
+                      j.hidden_seq < p.ai_hidden_seq
                FROM book_jobs j
                JOIN book_projects p ON p.id = j.project_id
                JOIN book_nodes n ON n.id = j.node_id
@@ -159,10 +162,26 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         )
         .fetch_optional(&state.pool)
         .await?;
-        let Some((job_id, project_id, node_id, attempts, kind, directive, directive_origin)) = job else {
+        let Some((job_id, project_id, node_id, attempts, kind, directive, directive_origin, made_before_hiding)) = job
+        else {
             break;
         };
         let is_review = kind == "review";
+        // 비평에서 나온 지시문은 모델이 쓴 글이다. 그 뒤에 작가가 무언가를 숨겼다면 숨긴 내용이 지시문에
+        // 남아 있을 수 있다 — 돌리지 않고 버린다. 실패해 대기로 돌아온 잡, 적용 확인과 적재 사이에 숨긴
+        // 경우가 모두 여기서 걸린다 (D-324). 작가가 쓴 지시는 작가의 뜻이라 그대로 돈다.
+        if is_review && directive_origin == "model" && made_before_hiding {
+            let dropped = sqlx::query("UPDATE book_jobs SET status='failed', last_error=$2 WHERE id=$1 AND status='pending'")
+                .bind(job_id)
+                .bind(crate::book::REVIEW_DROPPED_HIDDEN)
+                .execute(&state.pool)
+                .await?
+                .rows_affected();
+            if dropped > 0 {
+                tracing::info!("[studio] 퇴고 잡 {job_id}(node {node_id}) 버림 — 비평을 받은 뒤 설정 자료를 숨겼다");
+            }
+            continue;
+        }
         // 작업 시작을 노드 상태로 표시 + 실시간 푸시. 집필=generating("생성 중…"),
         // 퇴고=reviewing("퇴고 중…"). (집필 전이 누락 버그도 함께 해소됨.)
         match claim(&state.pool, job_id, node_id, is_review).await? {
@@ -618,7 +637,8 @@ async fn process_one(
     // 작가가 바이블에서 승인해야 주입 대상이 된다(오탐은 그 자리에서 삭제).
     for fact in &pp.canon {
         let f = fact.trim();
-        if f.is_empty() || ctx.bible.canon().iter().any(|c| c.trim().eq_ignore_ascii_case(f)) {
+        // 작가가 숨긴 캐논과 같은 사실도 다시 쌓지 않는다 (D-324).
+        if f.is_empty() || ctx.bible.has_canon(f) {
             continue;
         }
         // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
@@ -636,7 +656,8 @@ async fn process_one(
     // B-2 복선 자동 회수: 모델이 회수됐다고 한 라벨을 미회수 복선과 강일치(라벨 상호 포함)로 매칭해 닫는다.
     if !pp.resolved.is_empty() {
         let open: Vec<(i64, String)> =
-            sqlx::query_as("SELECT id, label FROM book_threads WHERE project_id=$1 AND status='open'")
+            // 숨긴 복선은 모델에 보여 주지 않았다 — 답에 우연히 겹쳐도 닫지 않는다 (D-324).
+            sqlx::query_as("SELECT id, label FROM book_threads WHERE project_id=$1 AND status='open' AND NOT ai_hidden")
                 .bind(project_id)
                 .fetch_all(&state.pool)
                 .await?;

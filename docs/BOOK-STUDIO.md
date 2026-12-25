@@ -93,6 +93,25 @@
 3. **연속성 점검(Continuity Check)** — 섹션 생성 직후 캐논·바이블과 **모순 여부**를 점검. 1차는 규칙(이름/날짜/상태 키워드 대조), 2차는 LLM 판정. 모순 의심 시 'needs_review' 표시.
 4. **롤링 요약** — 가변 맥락(분위기·최근 전개)은 계속 요약해 압축. 캐논(불변) + 롤링(가변)의 **2층 구조**가 핵심.
 
+### AI에 보내지 않기 (D-324)
+
+작가만 알아야 하는 설정(결말, 인물의 비밀)을 모델에 보내지 않는다. 작품 바이블의 "AI에 보내지 않기" 탭에서 항목마다 켠다.
+
+| 대상 | 칸 |
+|---|---|
+| 캐논·세계관·플롯 비트·복선 | 항목 전체(`ai_hidden`) |
+| 인물 | 전체(`ai_hidden`) 또는 칸별(`ai_hidden_fields`: `role`·`personality`·`voice`·`motivation`·`secret`). 이름만 따로 숨길 수는 없다 |
+| 인물의 비밀(`secret`) | 처음부터 숨김 |
+
+- 켠 것은 집필·퇴고·비평·리포트·제안·목차·고른 문장 AI 어디에도 들어가지 않는다. 거르는 곳은 `book/bible.rs` 의 `PromptBible::load` 하나다.
+- 제안은 숨긴 이름을 모델에 알려 주지 않고, 같은 이름의 제안은 서버가 뺀다.
+- 무언가를 숨기면 그 전에 받은 비평은 퇴고에 쓸 수 없다(다시 받는다). 비평에서 나온 퇴고는 워커가 집을 때 버리고, 그 절의 화면에 까닭을 남긴다(`book_jobs.last_error = st.review.dropped_hidden`). 가르는 기준은 시각이 아니라 순번이다(`book_projects.ai_hidden_seq`, 비평·잡의 `hidden_seq`).
+- 이미 돌고 있는 잡은 시작할 때 읽은 설정으로 끝까지 간다. 다음 잡부터 빠진다.
+- 원고·절 요지·시놉시스에 직접 쓴 내용은 막지 않는다. 화면이 이 점을 알린다.
+- `POST /studio/{id}/bible/{kind}/{item}/visibility` — `kind` 는 `canon`·`character`·`lore`·`beat`·`thread`, `hidden` 은 `1`/`0`(다른 값·빈 값은 거절), 인물의 칸 하나만 바꿀 때 `field`.
+  답은 `{"ok":true,"hidden":…,"critiques_stale":…,"dropped_reviews":n}` 또는 `{"error":…}`(403 `auth`, 404 `not_found`, 400 `field`·`hidden`). `dropped_reviews` 는 이번에 거둔 대기 퇴고의 수.
+- 숨긴 항목은 설정 자료 탭·복선 화면·집필 화면의 설정 탭에 그대로 보이고 "AI에 보내지 않음" 표시가 붙는다. 집필 화면의 "AI가 함께 읽는 것"은 숨기지 않은 것만 센다.
+
 ## 4. 데이터 모델
 
 ```
@@ -104,12 +123,14 @@ book_projects
   created_by, created_at
 
 book_characters       id, project_id, name, role, appearance, personality,
-                      motivation, flaw, arc, voice, relationships, order_index
+                      motivation, flaw, arc, voice, relationships, order_index,
+                      secret, ai_hidden, ai_hidden_fields                                    -- D-324
 book_lore             id, project_id, kind(setting|rule|term|fact), key, value, order_index
 book_plot_beats       id, project_id, order_index, label, description
 book_canon            id, project_id, statement, source(plan|writing), locked, created_at   -- 불변 정전(§3.5)
 book_threads          id, project_id, label, planted_node, resolved_node,
                       status(open|resolved), created_at                                      -- 복선 추적(§3.5)
+                      -- book_lore·book_plot_beats·book_canon·book_threads 에도 ai_hidden (D-324)
 
 book_nodes            id, project_id, parent_id, order_index, depth,
                       kind(part|chapter|section), title, brief,

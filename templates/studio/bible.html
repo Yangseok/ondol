@@ -1,6 +1,58 @@
 {% extends "studio/base.html" %}
 {% block title %}{{ project.title }} — {{ t(key="st.bible", lang=lang) }}{% endblock title %}
+{# AI에 보내지 않기 스위치 한 줄 (D-324). `name` 은 스위치를 읽어 줄 때의 이름, `own` 은 칸 자체의 값(인물 전체를 켜면 화면에서만 함께 켜진다). #}
+{% macro sw(kind, item, field, title, sub, name, on, own, off, lang) %}
+<div class="bv-sw"><span class="bv-ttl">{{ title }}</span>{% if sub %}<span class="bv-sub">{{ sub }}</span>{% endif %}
+  <button type="button" role="switch" aria-checked="{% if on %}true{% else %}false{% endif %}" aria-label="{{ t(key="st.ai.switch_label", lang=lang) | replace(from="{name}", to=name) }}" data-kind="{{ kind }}" data-item="{{ item }}"{% if field %} data-field="{{ field }}" data-name="{{ title }}" data-own="{% if own %}true{% else %}false{% endif %}"{% endif %}{% if off %} disabled{% endif %}><span>{% if on %}{{ t(key="st.ai.on", lang=lang) }}{% else %}{{ t(key="st.ai.off", lang=lang) }}{% endif %}</span><i aria-hidden="true"></i></button>
+</div>
+{% endmacro sw %}
 {% block studio %}
+<style>
+  .bv-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none}
+  .bv-tabs button{height:52px;border:0;border-top:3px solid transparent;border-bottom:3px solid transparent;background:none;padding:0;color:var(--c-muted);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;border-radius:0}
+  .bv-tabs button:hover{color:var(--c-ink)}
+  .bv-tabs [aria-selected=true]{color:var(--c-ink);font-weight:600;border-bottom-color:var(--c-coral)}
+  .bv-tabs button:focus-visible{box-shadow:inset var(--ring)}
+  .bv-wrap{max-width:760px;margin:0 auto;padding:0 0 72px}
+  .bv-wrap[hidden],.bv-badge[hidden]{display:none}
+  .bv-head h1{font-size:30px;font-weight:500;letter-spacing:-.02em;line-height:1.25;color:var(--c-ink);margin:18px 0 0}
+  .bv-head p{margin:8px 0 0;max-width:60ch;font-size:14px;color:var(--c-muted)}
+  .bv-note{margin-top:20px;padding:12px 16px;border-radius:8px;background:var(--c-surface-2);font-size:14px;color:var(--c-text)}
+  .bv-note b{font-weight:600}
+  .bv-note.warn{background:#fff3bf;color:#4d3d00}
+  .bv-note.bad{background:#fef2f2;color:var(--c-danger-dark)}
+  .bv-wrap h2{font-size:16px;font-weight:600;color:var(--c-ink);margin:36px 0 4px}
+  .bv-sw{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--c-border-light)}
+  .bv-ttl{color:var(--c-ink);overflow-wrap:anywhere}
+  .bv-ttl:nth-last-child(2){grid-row:1/3}  /* 덧붙인 글이 없는 줄은 스위치와 가운데를 맞춘다 */
+  .bv-sub{grid-column:1;font-size:13px;color:var(--c-muted);overflow-wrap:anywhere}
+  .bv-sw button{grid-column:2;grid-row:1/3;display:flex;gap:10px;align-items:center;border:0;background:none;font:inherit;font-size:13px;color:var(--c-muted);padding:8px 0;white-space:nowrap;cursor:pointer}
+  .bv-sw i{width:40px;height:24px;border-radius:99px;background:#8c8c96;position:relative;flex:none;transition:background .15s}
+  .bv-sw i::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}
+  .bv-sw [aria-checked=true]{color:var(--c-ink);font-weight:600}
+  .bv-sw [aria-checked=true] i{background:var(--c-ink)}
+  .bv-sw [aria-checked=true] i::after{transform:translateX(16px)}
+  .bv-sw button[disabled]{cursor:not-allowed}
+  .bv-sw button[disabled] i{opacity:.45}
+  .bv-ppl{border-bottom:1px solid var(--c-border-light)}
+  .bv-ppl>summary{list-style:none;cursor:pointer;padding:14px 0;display:flex;gap:10px;align-items:baseline}
+  .bv-ppl>summary::-webkit-details-marker{display:none}
+  .bv-ppl>summary b{color:var(--c-ink);font-weight:600}
+  .bv-ppl>summary svg{margin-left:auto;width:18px;height:18px;flex:none;align-self:center;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;color:var(--c-muted);transition:transform .15s}
+  .bv-ppl[open]>summary svg{transform:rotate(180deg)}
+  .bv-ppl>div{padding:0 0 12px 16px}
+  .bv-ppl .bv-sw:last-child{border:0}
+  .bv-none{margin-top:28px;padding:28px 20px;border:1px dashed var(--c-border);border-radius:12px;text-align:center;color:var(--c-muted);font-size:14px}
+  .bv-none b{display:block;color:var(--c-ink);font-weight:600;margin-bottom:4px}
+  .bv-badge{display:inline-block;font-size:12px;line-height:1;padding:4px 8px;border-radius:99px;white-space:nowrap;background:var(--c-surface-2);color:var(--c-text);font-weight:400;margin-left:6px}
+  @media(max-width:820px){.bv-tabs{gap:18px}.bv-head h1{font-size:24px}.bv-sw button{min-height:44px}}
+  @media(prefers-reduced-motion:reduce){.bv-sw i,.bv-sw i::after,.bv-ppl>summary svg{transition:none}}
+</style>
+<div class="bv-tabs" role="tablist" aria-label="{{ t(key="st.bible", lang=lang) }}">
+  <button type="button" role="tab" id="bv-t-set" aria-controls="bv-p-set" aria-selected="true" tabindex="0">{{ t(key="st.ai.tab_bible", lang=lang) }}</button>
+  <button type="button" role="tab" id="bv-t-ai" aria-controls="bv-p-ai" aria-selected="false" tabindex="-1">{{ t(key="st.ai.tab", lang=lang) }}</button>
+</div>
+<section id="bv-p-set" role="tabpanel" aria-labelledby="bv-t-set">
 <h1>{{ t(key="st.bible", lang=lang) }} <span class="studio-help" title="{{ t(key="st.bible_tip", lang=lang) }}">?</span></h1>
 <p class="desc">{{ t(key="st.bible_desc", lang=lang) }}</p>
 
@@ -19,7 +71,7 @@
   {% for c in canon %}
   <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
-      <span style="flex:1">{% if c.status == "pending" %}<span class="badge" style="background:#fff3bf;color:#8a6d00;padding:1px 6px;border-radius:8px;font-size:11px">{{ t(key="st.canon_pending", lang=lang) }}</span> {% endif %}{{ c.statement }}</span>
+      <span style="flex:1">{% if c.status == "pending" %}<span class="badge" style="background:#fff3bf;color:#8a6d00;padding:1px 6px;border-radius:8px;font-size:11px">{{ t(key="st.canon_pending", lang=lang) }}</span> {% endif %}{{ c.statement }}<span class="bv-badge" data-ai-badge="canon-{{ c.id }}"{% if not c.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span></span>
       <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
         {% if c.status == "pending" %}
         <form method="post" action="/studio/{{ project.id }}/bible/canon/{{ c.id }}/approve" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-sm btn-primary">{{ t(key="st.canon_approve", lang=lang) }}</button></form>
@@ -57,6 +109,7 @@
     <label class="f">{{ t(key="st.arc_label", lang=lang) }} <span class="studio-help" title="{{ t(key="st.arc_tip", lang=lang) }}">?</span> / {{ t(key="st.char_relationships", lang=lang) }} <span class="studio-help" title="{{ t(key="st.rel_tip", lang=lang) }}">?</span></label>
     <input type="text" name="arc" placeholder="{{ t(key="st.arc_ph", lang=lang) }}"><input type="text" name="relationships" placeholder="{{ t(key="st.rel_ph", lang=lang) }}" style="margin-top:4px">
     <label class="f">{{ t(key="st.char_appearance", lang=lang) }} <span class="studio-help" title="{{ t(key="st.appearance_tip", lang=lang) }}">?</span></label><input type="text" name="appearance" placeholder="{{ t(key="st.appearance_ph", lang=lang) }}">
+    <label class="f">{{ t(key="st.char_secret", lang=lang) }} <span class="studio-help" title="{{ t(key="st.secret_tip", lang=lang) }}">?</span></label><input type="text" name="secret" placeholder="{{ t(key="st.secret_ph", lang=lang) }}">
     <div style="margin-top:10px"><button class="btn btn-sm btn-primary">{{ t(key="st.add_character", lang=lang) }}</button>
       <button type="button" class="btn btn-sm ai-suggest" data-target="character" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/bible/character/add" data-label="{{ t(key="st.character", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
       {# 캐논에서 인물 추출(D-107 후속): 집필 중 캐논에 등장했지만 캐릭터 목록에 없는 인물을
@@ -68,7 +121,7 @@
   {% for c in characters %}
   <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
-      <b>{{ c.name }}</b>{% if c.role %}<span class="badge">{{ c.role }}</span>{% endif %}
+      <b>{{ c.name }}</b>{% if c.role %}<span class="badge">{{ c.role }}</span>{% endif %}<span class="bv-badge" data-ai-badge="character-{{ c.id }}"{% if not c.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span>
       <span class="desc" style="font-size:12px;margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
         <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
@@ -91,6 +144,7 @@
       <label class="f">{{ t(key="st.arc_label", lang=lang) }}</label><input type="text" name="arc" value="{{ c.arc }}">
       <label class="f">{{ t(key="st.char_relationships", lang=lang) }}</label><input type="text" name="relationships" value="{{ c.relationships }}">
       <label class="f">{{ t(key="st.char_appearance", lang=lang) }}</label><input type="text" name="appearance" value="{{ c.appearance }}">
+      <label class="f">{{ t(key="st.char_secret", lang=lang) }} <span class="studio-help" title="{{ t(key="st.secret_tip", lang=lang) }}">?</span></label><input type="text" name="secret" value="{{ c.secret }}" placeholder="{{ t(key="st.secret_ph", lang=lang) }}">
       <div style="margin-top:8px"><button class="btn btn-sm btn-primary">{{ t(key="common.save", lang=lang) }}</button></div>
     </form>
   </details>
@@ -114,7 +168,7 @@
   {% for l in lore %}
   <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
-      <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span style="flex:1" class="desc">{{ l.value }}</span>
+      <span class="badge">{{ l.kind }}</span><b>{{ l.key }}</b><span class="bv-badge" data-ai-badge="lore-{{ l.id }}"{% if not l.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span><span style="flex:1" class="desc">{{ l.value }}</span>
       <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
         <form method="post" action="/studio/{{ project.id }}/bible/lore/{{ l.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
@@ -151,7 +205,7 @@
   {% for b in beats %}
   <details class="bible-row" style="display:block">
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
-      <b>{{ b.label }}</b><span style="flex:1" class="desc">{{ b.description }}</span>
+      <b>{{ b.label }}</b><span class="bv-badge" data-ai-badge="beat-{{ b.id }}"{% if not b.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span><span style="flex:1" class="desc">{{ b.description }}</span>
       <span style="display:inline-flex;gap:6px" onclick="event.stopPropagation()">
         <form method="post" action="/studio/{{ project.id }}/bible/beat/{{ b.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
@@ -165,4 +219,131 @@
   </details>
   {% endfor %}
 </div>
+</section>
+
+{# AI에 보내지 않기 (D-324) — 켠 항목·칸은 모델에 보내는 어떤 요청에도 들어가지 않는다. #}
+<section id="bv-p-ai" role="tabpanel" aria-labelledby="bv-t-ai" class="bv-wrap" hidden
+         data-base="/studio/{{ project.id }}/bible" data-csrf="{{ csrf_token }}"
+         data-on="{{ t(key="st.ai.on", lang=lang) }}" data-off="{{ t(key="st.ai.off", lang=lang) }}"
+         data-sum-whole="{{ t(key="st.ai.sum_whole", lang=lang) }}" data-sum-fields="{{ t(key="st.ai.sum_fields", lang=lang) }}" data-sum-none="{{ t(key="st.ai.sum_none", lang=lang) }}">
+  <div class="bv-head"><h1>{{ t(key="st.ai.tab", lang=lang) }}</h1><p>{{ t(key="st.ai.lead", lang=lang) }}</p></div>
+  <div class="bv-note"><span>{{ t(key="st.ai.note", lang=lang) }}</span></div>
+  <div id="bv-msg" aria-live="polite"></div>
+  <template id="bv-tpl-fail"><div class="bv-note bad" role="alert"><span><b>{{ t(key="st.ai.fail_title", lang=lang) }}</b> {{ t(key="st.ai.fail", lang=lang) }}</span></div></template>
+  <template id="bv-tpl-drop"><div class="bv-note warn"><span>{{ t(key="st.ai.dropped", lang=lang) }}</span></div></template>
+  <template id="bv-tpl-crit"><div class="bv-note warn"><span><b>{{ t(key="st.ai.crit_title", lang=lang) }}</b> {{ t(key="st.ai.crit", lang=lang) }}</span></div></template>
+  {% set approved = canon | filter(attribute="status", value="approved") %}
+  {% if characters | length == 0 and approved | length == 0 and lore | length == 0 and beats | length == 0 and threads | length == 0 %}
+  <div class="bv-none"><b>{{ t(key="st.ai.empty_title", lang=lang) }}</b>{{ t(key="st.ai.empty", lang=lang) }}</div>
+  {% endif %}
+  {% if characters | length > 0 %}
+  <h2>{{ t(key="st.character", lang=lang) }}</h2>
+  {% for c in characters %}
+  {% set role_h = c.ai_hidden_fields is containing("role") %}{% set pers_h = c.ai_hidden_fields is containing("personality") %}
+  {% set voice_h = c.ai_hidden_fields is containing("voice") %}{% set moti_h = c.ai_hidden_fields is containing("motivation") %}
+  {% set secr_h = c.ai_hidden_fields is containing("secret") %}
+  {% set whole = t(key="st.ai.whole", lang=lang) | replace(from="{name}", to=c.name) %}
+  <details class="bv-ppl"{% if loop.index <= 2 %} open{% endif %}>
+    <summary><b>{{ c.name }}</b><span class="bv-sub bv-sum"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+    <div>
+      {{ self::sw(kind="character", item=c.id, field="", title=whole, sub=t(key="st.ai.whole_note", lang=lang), name=whole, on=c.ai_hidden, own=c.ai_hidden, off=false, lang=lang) }}
+      {% if c.role %}{{ self::sw(kind="character", item=c.id, field="role", title=t(key="st.role", lang=lang), sub=c.role, name=c.name ~ " " ~ t(key="st.role", lang=lang), on=c.ai_hidden or role_h, own=role_h, off=c.ai_hidden, lang=lang) }}{% endif %}
+      {% if c.personality %}{{ self::sw(kind="character", item=c.id, field="personality", title=t(key="st.char_personality", lang=lang), sub=c.personality, name=c.name ~ " " ~ t(key="st.char_personality", lang=lang), on=c.ai_hidden or pers_h, own=pers_h, off=c.ai_hidden, lang=lang) }}{% endif %}
+      {% if c.voice %}{{ self::sw(kind="character", item=c.id, field="voice", title=t(key="st.voice_label", lang=lang), sub=c.voice, name=c.name ~ " " ~ t(key="st.voice_label", lang=lang), on=c.ai_hidden or voice_h, own=voice_h, off=c.ai_hidden, lang=lang) }}{% endif %}
+      {% if c.motivation %}{{ self::sw(kind="character", item=c.id, field="motivation", title=t(key="st.char_motivation", lang=lang), sub=c.motivation, name=c.name ~ " " ~ t(key="st.char_motivation", lang=lang), on=c.ai_hidden or moti_h, own=moti_h, off=c.ai_hidden, lang=lang) }}{% endif %}
+      {% if c.secret %}{{ self::sw(kind="character", item=c.id, field="secret", title=t(key="st.char_secret", lang=lang), sub=c.secret, name=c.name ~ " " ~ t(key="st.char_secret", lang=lang), on=c.ai_hidden or secr_h, own=secr_h, off=c.ai_hidden, lang=lang) }}{% endif %}
+    </div>
+  </details>
+  {% endfor %}
+  {% endif %}
+  {# 승인 전 캐논은 어차피 보내지 않는다 (D-158) — 승인된 것만 고른다. #}
+  {% if approved | length > 0 %}
+  <h2>{{ t(key="st.canon", lang=lang) }}</h2>
+  {% for c in approved %}{{ self::sw(kind="canon", item=c.id, field="", title=c.statement, sub="", name=c.statement, on=c.ai_hidden, own=c.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+  {% if lore | length > 0 %}
+  <h2>{{ t(key="st.lore", lang=lang) }}</h2>
+  {% for l in lore %}{{ self::sw(kind="lore", item=l.id, field="", title=l.key, sub=l.value, name=l.key, on=l.ai_hidden, own=l.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+  {% if beats | length > 0 %}
+  <h2>{{ t(key="st.beats", lang=lang) }}</h2>
+  {% for b in beats %}{{ self::sw(kind="beat", item=b.id, field="", title=b.label, sub=b.description, name=b.label, on=b.ai_hidden, own=b.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+  {% if threads | length > 0 %}
+  <h2>{{ t(key="st.w.threads", lang=lang) }}</h2>
+  {% for h in threads %}{{ self::sw(kind="thread", item=h.id, field="", title=h.label, sub="", name=h.label, on=h.ai_hidden, own=h.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+</section>
+<script>
+(function(){
+  var panel=document.getElementById('bv-p-ai'), tabs=[].slice.call(document.querySelectorAll('.bv-tabs [role=tab]'));
+  function show(tab, focus){
+    tabs.forEach(function(t){
+      var on=t===tab; t.setAttribute('aria-selected', on); t.tabIndex=on?0:-1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden=!on;
+    });
+    if(focus) tab.focus();
+    try{ history.replaceState(null, '', tab.id==='bv-t-ai' ? '#ai' : location.pathname+location.search); }catch(e){}
+  }
+  tabs.forEach(function(t, i){
+    t.addEventListener('click', function(){ show(t); });
+    t.addEventListener('keydown', function(e){
+      var to={ArrowRight:i+1, ArrowLeft:i-1, Home:0, End:tabs.length-1}[e.key];
+      if(to===undefined) return;
+      e.preventDefault(); show(tabs[(to+tabs.length)%tabs.length], true);
+    });
+  });
+  if(location.hash==='#ai') show(tabs[1]);
+  window.addEventListener('hashchange', function(){ show(tabs[location.hash==='#ai'?1:0]); });
+
+  function set(b, on){ b.setAttribute('aria-checked', on); b.firstElementChild.textContent=on?panel.dataset.on:panel.dataset.off; }
+  // 인물 한 줄 요약 — 전체를 켰는지, 아니면 어느 칸을 켰는지.
+  function sum(box){
+    var whole=box.querySelector('[role=switch]:not([data-field])').getAttribute('aria-checked')==='true';
+    var names=[].slice.call(box.querySelectorAll('[data-field][data-own=true]')).map(function(b){ return b.dataset.name; });
+    box.querySelector('.bv-sum').textContent=whole?panel.dataset.sumWhole:names.length?panel.dataset.sumFields.replace('{fields}', names.join(', ')):panel.dataset.sumNone;
+  }
+  function apply(b, on){
+    var box=b.closest('.bv-ppl');
+    set(b, on);
+    if(b.dataset.field){ b.dataset.own=on; }
+    else{
+      // 전체를 켜면 칸은 함께 켜진 채 잠기고, 끄면 칸마다의 값으로 돌아간다.
+      if(box) [].forEach.call(box.querySelectorAll('[data-field]'), function(f){ f.disabled=on; set(f, on||f.dataset.own==='true'); });
+      [].forEach.call(document.querySelectorAll('[data-ai-badge="'+b.dataset.kind+'-'+b.dataset.item+'"]'), function(x){ x.hidden=!on; });
+    }
+    if(box) sum(box);
+  }
+  function say(kind){
+    var box=document.getElementById('bv-msg'); box.textContent='';
+    if(kind) box.appendChild(document.getElementById('bv-tpl-'+kind).content.cloneNode(true));
+    return box;
+  }
+  [].forEach.call(panel.querySelectorAll('.bv-ppl'), sum);
+  panel.addEventListener('click', function(e){
+    var b=e.target.closest('[role=switch]');
+    if(!b || b.disabled || b.getAttribute('aria-busy')==='true') return;
+    var on=b.getAttribute('aria-checked')!=='true';
+    b.setAttribute('aria-busy', 'true');
+    fetch(panel.dataset.base+'/'+b.dataset.kind+'/'+b.dataset.item+'/visibility', {
+      method:'POST', credentials:'same-origin',
+      headers:{'Accept':'application/json', 'X-Requested-With':'fetch', 'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({csrf_token:panel.dataset.csrf, hidden:on?'1':'0', field:b.dataset.field||''})
+    }).then(function(r){
+      return r.json().then(function(d){ if(!r.ok || !d.ok) throw new Error('save'); return d; });
+    }).then(function(d){
+      apply(b, d.hidden);
+      var box=say(d.critiques_stale?'crit':'');
+      // 기다리던 비평 퇴고를 거뒀으면 몇 건인지 알린다 — 말없이 사라지지 않게.
+      if(d.dropped_reviews>0){
+        var note=document.getElementById('bv-tpl-drop').content.cloneNode(true);
+        var line=note.querySelector('span'); line.textContent=line.textContent.replace('{n}', d.dropped_reviews);
+        box.appendChild(note);
+      }
+    })
+      .catch(function(){ say('fail'); })   // 스위치는 바꾸지 않았으니 원래 그대로다.
+      .then(function(){ b.removeAttribute('aria-busy'); });
+  });
+})();
+</script>
 {% endblock studio %}

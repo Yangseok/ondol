@@ -76,7 +76,7 @@
         {% if node.status == "generating" or node.status == "reviewing" %}<p class="sw-note">{{ t(key="st.w.working", lang=lang) }}</p>{% endif %}
         {% if node.status == "stale" %}<p class="sw-note">{{ t(key="st.stale_warn", lang=lang) }}</p>{% endif %}
         {% if node.status == "needs_review" %}<p class="sw-note bad"><b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}{% if review_reason_h %}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}{% endif %}</p>{% endif %}
-        {% if review_error %}<p class="sw-note bad"><b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}<br>{{ t(key="st.review_rejected_hint", lang=lang) }}</p>{% endif %}
+        {% if review_error %}<p class="sw-note bad"><b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}{% if review_error != t(key="st.review.dropped_hidden", lang=lang) %}<br>{{ t(key="st.review_rejected_hint", lang=lang) }}{% endif %}</p>{% endif %}
       </div>
       <p class="sw-note bad" id="sw-fail" hidden></p>
     </div>
@@ -106,17 +106,26 @@
   <div class="sw-panel" id="sw-p-bible" role="tabpanel" aria-labelledby="sw-t-bible" tabindex="0">
     <section class="sec"><h3>{{ t(key="st.character", lang=lang) }} <small>{{ bible.characters | length }}</small></h3>
       {% for c in bible.characters %}
-      <details class="who"><summary><b>{{ c.name }}</b><span class="role">{{ c.role }}</span><svg class="sw-i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>{% if c.voice %}<span class="say">{{ c.voice }}</span>{% endif %}</summary>
+      <details class="who"><summary><b>{{ c.name }}</b><span class="role">{{ c.role }}{% if c.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</span><svg class="sw-i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>{% if c.voice %}<span class="say">{{ c.voice }}</span>{% endif %}</summary>
         <dl>{% if c.personality %}<dt>{{ t(key="st.char_personality", lang=lang) }}</dt><dd>{{ c.personality }}</dd>{% endif %}{% if c.motivation %}<dt>{{ t(key="st.char_motivation", lang=lang) }}</dt><dd>{{ c.motivation }}</dd>{% endif %}{% if c.flaw %}<dt>{{ t(key="st.char_flaw", lang=lang) }}</dt><dd>{{ c.flaw }}</dd>{% endif %}{% if c.appearance %}<dt>{{ t(key="st.char_appearance", lang=lang) }}</dt><dd>{{ c.appearance }}</dd>{% endif %}{% if c.arc %}<dt>{{ t(key="st.char_arc", lang=lang) }}</dt><dd>{{ c.arc }}</dd>{% endif %}{% if c.relationships %}<dt>{{ t(key="st.char_relationships", lang=lang) }}</dt><dd>{{ c.relationships }}</dd>{% endif %}</dl>
+        {# 칸만 숨긴 인물 — 어느 칸이 모델에 가지 않는지 알린다. 값이 있는 칸만 말한다(설정 자료 화면과 같다). #}
+        {% if not c.ai_hidden %}{% set_global held = [] %}
+          {% if c.role and c.ai_hidden_fields is containing("role") %}{% set_global held = held | concat(with=t(key="st.role", lang=lang)) %}{% endif %}
+          {% if c.personality and c.ai_hidden_fields is containing("personality") %}{% set_global held = held | concat(with=t(key="st.char_personality", lang=lang)) %}{% endif %}
+          {% if c.voice and c.ai_hidden_fields is containing("voice") %}{% set_global held = held | concat(with=t(key="st.voice_label", lang=lang)) %}{% endif %}
+          {% if c.motivation and c.ai_hidden_fields is containing("motivation") %}{% set_global held = held | concat(with=t(key="st.char_motivation", lang=lang)) %}{% endif %}
+          {% if c.secret and c.ai_hidden_fields is containing("secret") %}{% set_global held = held | concat(with=t(key="st.char_secret", lang=lang)) %}{% endif %}
+          {% if held %}{% set held_s = held | join(sep=", ") %}<p class="held">{{ t(key="st.ai.sum_fields", lang=lang) | replace(from="{fields}", to=held_s) }}</p>{% endif %}
+        {% endif %}
       </details>
       {% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endfor %}
     </section>
     <section class="sec"><h3>{{ t(key="st.canon", lang=lang) }} <small>{{ t(key="st.w.canon_note", lang=lang) }}</small></h3>
-      {% if bible.canon %}<ul class="canon">{% for c in bible.canon %}<li>{{ c.statement }}{% if c.status == "pending" %} <span class="sw-st" data-s="stale">{{ t(key="st.canon_pending", lang=lang) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
+      {% if bible.canon %}<ul class="canon">{% for c in bible.canon %}<li>{{ c.statement }}{% if c.status == "pending" %} <span class="sw-st" data-s="stale">{{ t(key="st.canon_pending", lang=lang) }}</span>{% endif %}{% if c.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
     </section>
-    {% if bible.lore %}<section class="sec"><h3>{{ t(key="st.lore", lang=lang) }}</h3><ul class="canon">{% for l in bible.lore %}<li><b>{{ l.key }}</b> {{ l.value }}</li>{% endfor %}</ul></section>{% endif %}
+    {% if bible.lore %}<section class="sec"><h3>{{ t(key="st.lore", lang=lang) }}</h3><ul class="canon">{% for l in bible.lore %}<li><b>{{ l.key }}</b> {{ l.value }}{% if l.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</li>{% endfor %}</ul></section>{% endif %}
     <section class="sec"><h3>{{ t(key="st.w.threads", lang=lang) }} <small>{{ t(key="st.w.threads_note", lang=lang) }}</small></h3>
-      {% if threads %}<ul class="thread">{% for h in threads %}<li>{{ h.label }}{% if h.planted_no %}{% set ps = h.planted_no ~ "" %}{% set pl = ep_label | replace(from="{n}", to=ps) %}<span class="sw-st" data-s="drafted">{{ t(key="st.w.planted", lang=lang) | replace(from="{at}", to=pl) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
+      {% if threads %}<ul class="thread">{% for h in threads %}<li><span>{{ h.label }}{% if h.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</span>{% if h.planted_no %}{% set ps = h.planted_no ~ "" %}{% set pl = ep_label | replace(from="{n}", to=ps) %}<span class="sw-st" data-s="drafted">{{ t(key="st.w.planted", lang=lang) | replace(from="{at}", to=pl) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
     </section>
   </div>
   <div class="sw-panel" id="sw-p-ai" role="tabpanel" aria-labelledby="sw-t-ai" tabindex="0">
@@ -134,10 +143,10 @@
     </section>
     <section class="sec"><h3>{{ t(key="st.w.reads", lang=lang) }}</h3><ul class="reads">
       {% if here > 1 %}{% set before = here - 1 %}{% set hb = before ~ "" %}{% set upto = ep_label | replace(from="{n}", to=hb) %}<li><span>{{ t(key="st.w.reads_summaries", lang=lang) }}</span><span>1~{{ upto }}</span></li>{% endif %}
-      <li><span>{{ t(key="st.character", lang=lang) }}</span><span>{{ bible.characters | length }}</span></li>
-      <li><span>{{ t(key="st.canon", lang=lang) }}</span><span>{{ bible.canon | filter(attribute="status", value="approved") | length }}</span></li>
-      <li><span>{{ t(key="st.lore", lang=lang) }}</span><span>{{ bible.lore | length }}</span></li>
-      <li><span>{{ t(key="st.w.threads", lang=lang) }}</span><span>{{ threads | length }}</span></li>
+      <li><span>{{ t(key="st.character", lang=lang) }}</span><span>{{ bible.characters | filter(attribute="ai_hidden", value=false) | length }}</span></li>
+      <li><span>{{ t(key="st.canon", lang=lang) }}</span><span>{{ bible.canon | filter(attribute="status", value="approved") | filter(attribute="ai_hidden", value=false) | length }}</span></li>
+      <li><span>{{ t(key="st.lore", lang=lang) }}</span><span>{{ bible.lore | filter(attribute="ai_hidden", value=false) | length }}</span></li>
+      <li><span>{{ t(key="st.w.threads", lang=lang) }}</span><span>{{ threads | filter(attribute="ai_hidden", value=false) | length }}</span></li>
     </ul></section>
     </div>
     <section class="sec"><h3>{{ t(key="st.w.whole", lang=lang) }}</h3>

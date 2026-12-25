@@ -110,6 +110,7 @@ pub async fn outline(
         "busy" => Some("st.banner.err_busy"),
         "has_content" => Some("st.banner.has_content"),
         "crit_empty" => Some("st.banner.crit_empty"),
+        "crit_hidden" => Some("st.banner.crit_hidden"),
         "media_type" => Some("st.banner.media_type"),
         "media_size" => Some("st.banner.media_size"),
         _ => None,

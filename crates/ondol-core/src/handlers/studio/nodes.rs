@@ -101,7 +101,7 @@ async fn load_draft(state: &AppState, nid: i64) -> Result<Option<DraftView>> {
 
 /// 가장 최근 퇴고 잡이 실패(failed)로 끝났으면 그 사유 — 백그라운드 실패가 묻히지 않게.
 /// (이후 성공한 퇴고가 있으면 최신 잡이 done이라 표시 안 됨 = 잔상 방지.)
-async fn load_review_error(state: &AppState, nid: i64) -> Result<Option<String>> {
+async fn load_review_error(state: &AppState, ui: &str, nid: i64) -> Result<Option<String>> {
     Ok(sqlx::query_as::<_, (String, Option<String>)>(
         "SELECT status, last_error FROM book_jobs WHERE node_id=$1 AND kind='review'
          ORDER BY id DESC LIMIT 1",
@@ -110,7 +110,9 @@ async fn load_review_error(state: &AppState, nid: i64) -> Result<Option<String>>
     .fetch_optional(&state.pool)
     .await?
     .filter(|(st, _)| st == "failed")
-    .and_then(|(_, err)| err))
+    .and_then(|(_, err)| err)
+    // 숨김 때문에 버린 퇴고는 문구 키로 남아 있다 (D-324).
+    .map(|err| if err == crate::book::REVIEW_DROPPED_HIDDEN { crate::i18n::translate(ui, &err) } else { err }))
 }
 
 /// 아직 거두지 않은 복선 — `planted_no` 는 심은 절이 책에서 몇 번째인가.
@@ -118,11 +120,13 @@ async fn load_review_error(state: &AppState, nid: i64) -> Result<Option<String>>
 struct OpenThread {
     label: String,
     planted_no: Option<i64>,
+    /// 작가에게는 보이고 모델에는 가지 않는다 (D-324).
+    ai_hidden: bool,
 }
 
 async fn load_open_threads(state: &AppState, id: i64) -> Result<Vec<OpenThread>> {
     Ok(sqlx::query_as(
-        "SELECT t.label, s.no AS planted_no FROM book_threads t
+        "SELECT t.label, s.no AS planted_no, t.ai_hidden FROM book_threads t
            LEFT JOIN (SELECT id, row_number() OVER (ORDER BY order_index) AS no
                         FROM book_nodes WHERE project_id=$1 AND kind='section') s ON s.id = t.planted_node
           WHERE t.project_id=$1 AND t.status='open' ORDER BY t.id",
@@ -197,7 +201,7 @@ pub async fn node_view(
     ctx.insert("volumes", &group_volumes(&load_outline(&state, &ui, id).await?));
     ctx.insert("bible", &load_author_bible(&state, id).await?);
     ctx.insert("threads", &load_open_threads(&state, id).await?);
-    ctx.insert("review_error", &load_review_error(&state, nid).await?);
+    ctx.insert("review_error", &load_review_error(&state, &ui, nid).await?);
     ctx.insert("draft", &load_draft(&state, nid).await?);
     ctx.insert("studio_screen", "node");
     // 뒤로 와도 새로 받게 한다 — 브라우저가 담아 둔 옛 글에 이어 쓰면 자기 초안과 충돌한다.
@@ -231,7 +235,7 @@ pub async fn node_panel(
     };
     let revs = load_revisions(&state, &ui, nid).await?;
     let reason_h = humanized_reason(&ui, &node.status, &node.review_reason);
-    let review_error = load_review_error(&state, nid).await?;
+    let review_error = load_review_error(&state, &ui, nid).await?;
     // csrf_token이 필요해 page_context를 재사용(나머지 컨텍스트는 fragment에서 미사용).
     let hidden = hidden_after_edit(&state, &project, nid).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
