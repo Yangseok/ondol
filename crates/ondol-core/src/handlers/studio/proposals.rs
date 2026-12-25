@@ -166,6 +166,7 @@ async fn decide(state: &AppState, session: &Session, id: i64, card: &str, accept
         Decision::Dismissed => error(StatusCode::CONFLICT, "dismissed"),
         Decision::Accepted => error(StatusCode::CONFLICT, "accepted"),
         Decision::Duplicate => error(StatusCode::CONFLICT, "duplicate"),
+        Decision::MissingCharacter => error(StatusCode::CONFLICT, "character"),
         Decision::NotFound => error(StatusCode::NOT_FOUND, "not_found"),
     })
 }

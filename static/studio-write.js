@@ -680,7 +680,7 @@
   }
 
   function omittedLine(o) {
-    const parts = o ? [['om_canon', o.canon], ['om_summaries', o.summaries], ['om_stale', o.stale_summaries]].filter((x) => x[1]).map(([k, n]) => t(k, { n: fmt(n) })) : [];
+    const parts = o ? [['om_canon', o.canon], ['om_summaries', o.summaries], ['om_stale', o.stale_summaries], ['om_relations', o.relations], ['om_events', o.events]].filter((x) => x[1]).map(([k, n]) => t(k, { n: fmt(n) })) : [];
     return parts.length ? h('p', { class: 'muted est' }, t('omitted', { x: parts.join(', ') })) : null;
   }
   function drawAi() {

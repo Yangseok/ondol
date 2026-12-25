@@ -254,6 +254,10 @@ pub struct ReviewInput<'a> {
     pub canon: &'a [String],
     pub characters: &'a [String],
     pub lore: &'a [String],
+    /// 이 절을 쓸 때의 인물 관계 (D-326) — 뒤 회차에서 달라지는 관계는 없다.
+    pub relations: &'a [String],
+    /// 이 절까지 나온 사건, 이야기 속 순서 (D-326).
+    pub events: &'a [String],
     pub outline: &'a str,
     pub prev_tail: &'a str,
     pub next_head: &'a str,
@@ -339,6 +343,7 @@ pub fn build_review_prompt(i: &ReviewInput) -> (String, String) {
         }
         u.push('\n');
     }
+    push_story(&mut u, i.relations, i.events);
     if !i.outline.trim().is_empty() {
         u.push_str(&format!("[전체 줄거리 요약(일관성 참고)]\n{}\n\n", i.outline.trim()));
     }
@@ -944,7 +949,11 @@ pub struct SectionInput<'a> {
     pub canon: &'a [String],
     pub characters: &'a [String],
     pub lore: &'a [String],
-    /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입.
+    /// 이 절을 쓸 때의 인물 관계 (D-326) — 뒤 회차에서 달라지는 관계는 없다.
+    pub relations: &'a [String],
+    /// 이 절까지 나온 사건, 이야기 속 순서 (D-326).
+    pub events: &'a [String],
+    /// 아직 회수 안 된 복선 라벨들(§3.5) — 매 절 주입. 이 절에서 거두기로 한 것에는 그 말이 붙어 온다.
     pub open_threads: &'a [String],
     pub rolling_summary: &'a str,
     /// 키워드 RAG로 끌어온 관련 절 "제목: 요약"(§6).
@@ -954,6 +963,19 @@ pub struct SectionInput<'a> {
     pub target_chars: i64,
     /// 캐논 주입 글자 상한(0=무제한). 컨텍스트 크기에 맞춰 budget_for로 산정(§7).
     pub canon_cap: usize,
+}
+
+/// 회차에 따라 달라지는 설정 두 묶음 (D-326). 비어 있으면 아무것도 쓰지 않는다 — 관계·사건이 없는 책의 프롬프트는 그대로다.
+fn push_story(u: &mut String, relations: &[String], events: &[String]) {
+    for (label, items) in [("인물 관계(이 절 기준)", relations), ("지금까지 일어난 사건(이야기 속 순서)", events)] {
+        if !items.is_empty() {
+            u.push_str(&format!("[{label}]\n"));
+            for item in items {
+                u.push_str(&format!("- {}\n", item.trim()));
+            }
+            u.push('\n');
+        }
+    }
 }
 
 /// 컨텍스트를 (system, user) 프롬프트로 조립. 캐논은 원문, 나머지는 요약·선별(§6).
@@ -1002,6 +1024,7 @@ pub fn build_section_prompt(i: &SectionInput) -> (String, String) {
         }
         u.push('\n');
     }
+    push_story(&mut u, i.relations, i.events);
     if !i.open_threads.is_empty() {
         u.push_str("[아직 회수 안 된 복선(잊지 말 것 — 자연스럽게 유지하거나 적절히 회수)]\n");
         for t in i.open_threads {
@@ -1068,7 +1091,7 @@ mod tests {
             synopsis: "등대지기 이야기",
             canon: &[],
             characters: &[],
-            lore: &[],
+            lore: &[], relations: &[], events: &[],
             open_threads: &[],
             rolling_summary: "",
             rag: &[],
@@ -1091,7 +1114,7 @@ mod tests {
             synopsis: "",
             canon: &[],
             characters: &[],
-            lore: &[],
+            lore: &[], relations: &[], events: &[],
             outline: "",
             prev_tail: "",
             next_head: "",
@@ -1486,7 +1509,7 @@ mod tests {
             synopsis: "시놉",
             canon: &canon,
             characters: &[],
-            lore: &[],
+            lore: &[], relations: &[], events: &[],
             outline: "지금까지 줄거리",
             prev_tail: "앞 절 끝",
             next_head: "다음 절 시작",
@@ -1505,7 +1528,7 @@ mod tests {
         let (sys, user) = build_review_prompt(&ReviewInput {
             directive_from_model: false,
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
-            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            canon: &[], characters: &[], lore: &[], relations: &[], events: &[], outline: "", prev_tail: "", next_head: "",
             content: "초고", directive: "대사를 줄이고 묘사 위주로", canon_cap: 0, target_chars: 0,
         });
         assert!(sys.contains("대사를 줄이고 묘사 위주로"), "시스템에 작가 지시 반영");
@@ -1519,7 +1542,7 @@ mod tests {
         let (sys, _) = build_review_prompt(&ReviewInput {
             directive_from_model: false,
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
-            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            canon: &[], characters: &[], lore: &[], relations: &[], events: &[], outline: "", prev_tail: "", next_head: "",
             content: "초고", directive: "", canon_cap: 0, target_chars: 0,
         });
         assert!(sys.contains("재설명") && sys.contains("어휘") && sys.contains("영어 병기"));
@@ -1531,7 +1554,7 @@ mod tests {
         let (sys, _) = build_review_prompt(&ReviewInput {
             directive_from_model: false,
             title: "1절", kind: "fiction", tone: "", pov: "", synopsis: "",
-            canon: &[], characters: &[], lore: &[], outline: "", prev_tail: "", next_head: "",
+            canon: &[], characters: &[], lore: &[], relations: &[], events: &[], outline: "", prev_tail: "", next_head: "",
             content: "초고", directive: "", canon_cap: 0, target_chars: 2000,
         });
         assert!(sys.contains("2000자"), "목표 글자수 명시: {sys}");

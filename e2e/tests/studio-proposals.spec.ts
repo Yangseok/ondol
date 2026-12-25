@@ -214,8 +214,10 @@ test.describe('설정 제안 카드', () => {
     await expect(rerun).toBeFocused();
     await shot(page, '남은것없음');
     // 복선은 이 회차에 심은 것으로 들어간다.
+    // 옛 복선 화면의 주소는 작품 바이블의 복선 탭으로 간다 (D-326).
     await page.goto(`/studio/${b.pid}/threads`);
-    await expect(page.getByText('접수일이 내일인 꼬리표')).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/studio/${b.pid}/bible#threads$`));
+    await expect(page.locator('#bv-p-th li', { hasText: '접수일이 내일인 꼬리표' })).toContainText('1화에 심음');
     // 다시 뽑아도 이미 넣은 것은 새 카드가 아니다.
     await page.goto(`/studio/${b.pid}/proposals`);
     await page.getByRole('button', { name: '1화에서 다시 뽑기' }).click();

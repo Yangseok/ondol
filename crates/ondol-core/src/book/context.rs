@@ -1,6 +1,7 @@
 //! 집필 문맥 조립 (§6, D-318) — 절 하나를 쓸 때 모델에 함께 보내는 자료를 한 곳에서 모은다.
 //! 워커의 집필과 화면의 선택 문장·이어쓰기가 같은 자료를 쓴다.
 
+use super::bible::capped_lines;
 use super::{canon_capped, join_budget, summary_or_excerpt, Budget, PromptBible, COMPLETE_STATUSES, HUMAN_TEXT_SQL};
 use crate::domain::writing::keywords;
 use crate::AppState;
@@ -14,6 +15,10 @@ pub struct Omitted {
     pub summaries: usize,
     /// 앞이 바뀌었거나 검토가 필요해 내용을 믿을 수 없어 뺀 앞 절.
     pub stale_summaries: usize,
+    /// 글자 상한을 넘어 빠진 인물 관계 (D-326).
+    pub relations: usize,
+    /// 글자 상한을 넘어 빠진 사건 (D-326).
+    pub events: usize,
 }
 
 impl Omitted {
@@ -32,15 +37,20 @@ pub struct WritingContext {
     /// 같은 사건·용어를 다룬 앞 절 "제목: 요약" (§6).
     pub(super) rag: Vec<String>,
     pub(super) canon_cap: usize,
+    /// 이 절을 쓸 때의 인물 관계·이 절까지 나온 사건·열린 복선 (D-326) — 뒤 회차의 것은 없다.
+    pub(super) relations: Vec<String>,
+    pub(super) events: Vec<String>,
+    pub(super) open_threads: Vec<String>,
     pub omitted: Omitted,
 }
 
-/// `order_index` 앞까지의 문맥. `query` 는 관련 절을 찾는 말이다.
+/// `node_id`(목차 순서 `order_index`) 절을 쓸 때의 문맥. `query` 는 관련 절을 찾는 말이다.
 ///
 /// `embed` 를 끄면 관련 절을 키워드로만 찾는다 — 임베딩 서버를 부르지 않는다.
 pub(crate) async fn load_writing_context(
     state: &AppState,
     project_id: i64,
+    node_id: i64,
     order_index: i64,
     query: &str,
     budget: &Budget,
@@ -65,12 +75,17 @@ pub(crate) async fn load_writing_context(
     let (rolling, dropped) = join_budget(&summaries, budget.summary_budget);
     // 롤링 요약(최근)과 달리, 멀리 떨어졌어도 같은 사건/용어를 다룬 절을 끌어와 일관성 유지.
     let rag = rag_related(state, project_id, order_index, query, budget.rag_k, embed).await?;
+    let (relations, relations_dropped) = capped_lines(bible.relations_at(order_index), budget.story_cap);
+    let (events, events_dropped) = capped_lines(bible.events_at(order_index), budget.story_cap);
+    let open_threads = bible.open_threads_at(node_id);
     let omitted = Omitted {
         canon: bible.canon().len() - canon_capped(bible.canon(), budget.canon_cap).len(),
         summaries: dropped,
         stale_summaries: total - summaries.len(),
+        relations: relations_dropped,
+        events: events_dropped,
     };
-    Ok(WritingContext { bible, rolling, rag, canon_cap: budget.canon_cap, omitted })
+    Ok(WritingContext { bible, rolling, rag, canon_cap: budget.canon_cap, relations, events, open_threads, omitted })
 }
 
 /// 집필 문맥(롤링 요약·관련 절)에 넣을 수 있는 절인가 — `$param` 은 [`COMPLETE_STATUSES`].

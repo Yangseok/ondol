@@ -895,9 +895,9 @@ async fn threads_crud_and_fk_set_null_on_node_delete() {
     ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
 
     // 페이지 진입
-    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/threads")).await.status(), 200);
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/bible")).await.status(), 200);
     // 복선 등록(심은 절 지정)
-    app.post_form(&admin.client, &format!("/studio/{pid}/threads/add"), &format!("/studio/{pid}/threads"),
+    app.post_form(&admin.client, &format!("/studio/{pid}/threads/add"), &format!("/studio/{pid}/bible"),
         &[("label", "낡은 편지의 정체"), ("planted_node", &sec.to_string())]).await;
     let (tid, status, planted): (i64, String, Option<i64>) = ondol_core::sqlx::query_as(
         "SELECT id, status, planted_node FROM book_threads WHERE project_id=$1", ).bind(pid).fetch_one(&app.pool).await.unwrap();
@@ -905,7 +905,7 @@ async fn threads_crud_and_fk_set_null_on_node_delete() {
     assert_eq!(planted, Some(sec), "심은 절 보존");
 
     // 회수 처리 → resolved
-    app.post_form(&admin.client, &format!("/studio/{pid}/threads/{tid}/resolve"), &format!("/studio/{pid}/threads"),
+    app.post_form(&admin.client, &format!("/studio/{pid}/threads/{tid}/resolve"), &format!("/studio/{pid}/bible"),
         &[("resolved_node", &sec.to_string())]).await;
     let (st2,): (String,) = ondol_core::sqlx::query_as("SELECT status FROM book_threads WHERE id=$1").bind(tid).fetch_one(&app.pool).await.unwrap();
     assert_eq!(st2, "resolved");
@@ -3210,24 +3210,26 @@ async fn threads_only_point_at_sections_of_the_same_project() {
     let pid = new_book(&app, &me, "내책").await;
     let mine = ai_section(&app, pid, 1, "내 본문", "", "drafted").await;
     let threads = format!("/studio/{pid}/threads");
+    // 폼이 있는 화면 — 옛 복선 화면은 작품 바이블의 탭이 됐다 (D-326).
+    let page = format!("/studio/{pid}/bible");
 
-    app.post_form(&me.client, &format!("{threads}/add"), &threads, &[("label", "떡밥"), ("planted_node", &foreign.to_string())]).await;
+    app.post_form(&me.client, &format!("{threads}/add"), &page, &[("label", "떡밥"), ("planted_node", &foreign.to_string())]).await;
     let (tid, planted): (i64, Option<i64>) = ondol_core::sqlx::query_as("SELECT id, planted_node FROM book_threads WHERE project_id=$1")
         .bind(pid).fetch_one(&app.pool).await.unwrap();
     assert_eq!(planted, None, "남의 책 절이 심은 절로 들어갔다");
-    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &threads, &[("resolved_node", &foreign.to_string())]).await;
+    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &page, &[("resolved_node", &foreign.to_string())]).await;
     let resolved = || async {
         ondol_core::sqlx::query_as::<_, (String, Option<i64>)>("SELECT status, resolved_node FROM book_threads WHERE id=$1")
             .bind(tid).fetch_one(&app.pool).await.unwrap()
     };
     assert_eq!(resolved().await, ("resolved".into(), None), "남의 책 절이 회수 절로 들어갔다");
-    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &threads, &[("resolved_node", &mine.to_string())]).await;
+    app.post_form(&me.client, &format!("{threads}/{tid}/resolve"), &page, &[("resolved_node", &mine.to_string())]).await;
     assert_eq!(resolved().await, ("resolved".into(), Some(mine)), "내 책 절은 그대로 붙는다");
 
     // 이미 잘못 저장된 행이 있어도 남의 절 제목을 보여 주지 않는다.
     ondol_core::sqlx::query("UPDATE book_threads SET planted_node=$2, resolved_node=$2 WHERE id=$1")
         .bind(tid).bind(foreign).execute(&app.pool).await.unwrap();
-    let html = app.cget_text(&me.client, &threads).await;
+    let html = app.cget_text(&me.client, &format!("/studio/{pid}/bible")).await;
     assert!(html.contains("떡밥") && !html.contains("남의비밀제목"), "남의 절 제목이 샜다");
 }
 
@@ -4678,7 +4680,7 @@ async fn assist_response_changes_no_manuscript_rows() {
             &[("mode", mode), ("selection", "고른 글"), ("before", "앞 글"), ("after", "뒤 글"), ("base_version", "0")]).await;
         assert_eq!((code, body["text"].as_str()), (200, Some("AI 가 고친 글")), "{mode}: {body}");
         // 앞이 바뀐 절 하나는 믿을 수 없어 뺐다고 알린다.
-        assert_eq!(body["omitted"], serde_json::json!({"canon": 0, "summaries": 0, "stale_summaries": 1}), "{mode}");
+        assert_eq!(body["omitted"], serde_json::json!({"canon": 0, "summaries": 0, "stale_summaries": 1, "relations": 0, "events": 0}), "{mode}");
         assert_eq!(ai_calls_today(&app, &admin).await, n as i64 + 1, "{mode}");
     }
     assert_eq!(manuscript(&app, pid).await, before);
@@ -5385,7 +5387,13 @@ const M_LORE: &str = "표식설명QZ7";
 const M_BEAT: &str = "표식단계QZ8";
 const M_BEAT_DESC: &str = "표식단계설명QZ9";
 const M_THREAD: &str = "표식복선QZ10";
-const MARKERS: [&str; 10] = [M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_BEAT, M_BEAT_DESC, M_THREAD];
+const M_REL: &str = "표식관계QZ11";
+const M_REL_NOTE: &str = "표식관계덧말QZ12";
+const M_EVENT: &str = "표식사건QZ13";
+const M_EVENT_TIME: &str = "표식사건때QZ14";
+const M_EVENT_NOTE: &str = "표식사건덧말QZ15";
+const MARKERS: [&str; 15] = [M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_BEAT, M_BEAT_DESC, M_THREAD,
+    M_REL, M_REL_NOTE, M_EVENT, M_EVENT_TIME, M_EVENT_NOTE];
 
 /// 표식을 심은 설정 자료 — (종류, 번호, 인물 칸). 숨기거나 다시 보일 대상 전부다.
 async fn plant_markers(app: &TestApp, pid: i64) -> Vec<(&'static str, i64, &'static str)> {
@@ -5398,8 +5406,15 @@ async fn plant_markers(app: &TestApp, pid: i64) -> Vec<(&'static str, i64, &'sta
     let lore = one("INSERT INTO book_lore (project_id, kind, \"key\", value) VALUES ($1,'term','표식용어QZ6','표식설명QZ7') RETURNING id").await;
     let beat = one("INSERT INTO book_plot_beats (project_id, label, description, order_index) VALUES ($1,'표식단계QZ8','표식단계설명QZ9',3) RETURNING id").await;
     let thread = one("INSERT INTO book_threads (project_id, label, status) VALUES ($1,'표식복선QZ10','open') RETURNING id").await;
+    // 관계는 숨기지 않은 두 인물 사이에, 사건은 첫 회차에 둔다 — 어느 회차를 써도 실리는 자리다.
+    let relation = one("INSERT INTO book_relations (project_id, from_character, to_character, label, note)
+        SELECT $1, a.id, b.id, '표식관계QZ11', '표식관계덧말QZ12' FROM book_characters a, book_characters b
+         WHERE a.project_id=$1 AND b.project_id=$1 AND a.name='서린' AND b.name='노아' RETURNING id").await;
+    let event = one("INSERT INTO book_events (project_id, title, note, story_time, node_id)
+        SELECT $1, '표식사건QZ13', '표식사건덧말QZ15', '표식사건때QZ14', id FROM book_nodes
+         WHERE project_id=$1 AND kind='section' ORDER BY order_index LIMIT 1 RETURNING id").await;
     vec![("canon", canon, ""), ("character", whole, ""), ("character", partly, "personality"), ("character", partly, "secret"),
-         ("lore", lore, ""), ("beat", beat, ""), ("thread", thread, "")]
+         ("lore", lore, ""), ("beat", beat, ""), ("thread", thread, ""), ("relation", relation, ""), ("event", event, "")]
 }
 
 /// 모델을 부르는 길을 모두 한 번씩 돌리고 (길 이름, 그때 모델이 받은 글) 을 돌려준다.
@@ -5453,9 +5468,10 @@ async fn run_every_prompt(app: &TestApp, u: &common::User, llm: &FakeLlm, pid: i
 /// 길마다 원래 들어가는 표식 — 숨기지 않았을 때 이것이 보여야 "안 보인다"는 검사가 뜻을 가진다.
 fn markers_sent_by(label: &str) -> Vec<&'static str> {
     match label {
-        l if l.starts_with("고른 문장") => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD],
-        "집필·후처리" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD],
-        "퇴고" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE],
+        // 관계·사건은 어느 회차를 쓰는지 아는 길(고른 문장·집필·퇴고)에만 싣는다.
+        l if l.starts_with("고른 문장") => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD, M_REL, M_REL_NOTE, M_EVENT, M_EVENT_TIME, M_EVENT_NOTE],
+        "집필·후처리" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_THREAD, M_REL, M_REL_NOTE, M_EVENT, M_EVENT_TIME, M_EVENT_NOTE],
+        "퇴고" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_LORE_KEY, M_LORE, M_REL, M_REL_NOTE, M_EVENT, M_EVENT_TIME, M_EVENT_NOTE],
         "비평" | "리포트" => vec![M_CANON, M_CHAR, M_CHAR_ROLE, M_FIELD, M_SECRET, M_THREAD],
         // 이미 있는 항목의 이름만 보낸다 — 모델이 같은 것을 다시 내지 않게.
         "설정 뽑기" => vec![M_CANON, M_CHAR, M_LORE_KEY, M_THREAD],
@@ -5813,27 +5829,35 @@ fn source_files() -> Vec<(String, String)> {
 /// 걸렸다면: 모델에 보낼 자료면 `PromptBible` 로 옮기고, 작가 화면·쓰기라면 그 까닭을 확인한 뒤 아래 수를 고친다.
 #[test]
 fn bible_tables_are_named_only_where_listed() {
-    const TABLES: [&str; 5] = ["book_canon", "book_characters", "book_lore", "book_threads", "book_plot_beats"];
-    // (파일, [canon, characters, lore, threads, plot_beats]) — 무엇을 하는 자리인지 함께 적는다.
-    const NAMED: [(&str, [usize; 5]); 8] = [
-        // 프롬프트용 조회(보이는 것)와 숨긴 이름 조회 — 표마다 둘.
-        ("crates/ondol-core/src/book/bible.rs", [2, 2, 2, 2, 2]),
+    const TABLES: [&str; 7] = ["book_canon", "book_characters", "book_lore", "book_threads", "book_plot_beats", "book_relations", "book_events"];
+    // (파일, [canon, characters, lore, threads, plot_beats, relations, events]) — 무엇을 하는 자리인지 함께 적는다.
+    const NAMED: [(&str, [usize; 7]); 9] = [
+        // 프롬프트용 조회(보이는 것)와 숨긴 이름 조회 — 표마다 둘. 인물은 넷이 더 있다: 관계의 두 사람 이름을 잇는 조인이
+        // 보이는 관계 조회에 둘(숨긴 인물이 낀 관계를 여기서 뺀다), 숨긴 관계의 이름 조회에 둘 (D-326).
+        ("crates/ondol-core/src/book/bible.rs", [2, 6, 2, 2, 2, 2, 2]),
         // 후처리가 찾은 캐논을 대기로 쌓기(읽기 없음), 모델이 거뒀다는 복선 대조(숨긴 것 제외)와 닫기.
-        ("crates/ondol-core/src/book/worker.rs", [2, 0, 0, 2, 0]),
+        ("crates/ondol-core/src/book/worker.rs", [2, 0, 0, 2, 0, 0, 0]),
         // 기능 게이트 주석.
-        ("crates/ondol-core/src/db.rs", [0, 0, 0, 0, 1]),
+        ("crates/ondol-core/src/db.rs", [0, 0, 0, 0, 1, 0, 0]),
         // 작가 화면(숨긴 것도 보인다)·추가·수정·삭제·보내지 않기 스위치. 제안·리포트의 모델 호출은 PromptBible 만 쓴다.
-        ("crates/ondol-core/src/handlers/studio/bible.rs", [6, 7, 5, 7, 6]),
+        // 복선 목록 조회는 storyline.rs 로 옮겼다(복선 하나 줄었다). 관계: 인물마다 딸린 관계 수·삭제·스위치. 사건: 삭제·스위치.
+        ("crates/ondol-core/src/handlers/studio/bible.rs", [6, 7, 5, 5, 6, 3, 2]),
         // 집필 화면의 열린 복선 목록(작가 화면).
-        ("crates/ondol-core/src/handlers/studio/nodes.rs", [0, 0, 0, 1, 0]),
+        ("crates/ondol-core/src/handlers/studio/nodes.rs", [0, 0, 0, 1, 0, 0, 0]),
         // 대시보드의 개수.
-        ("crates/ondol-core/src/handlers/studio/projects.rs", [1, 0, 0, 2, 0]),
+        ("crates/ondol-core/src/handlers/studio/projects.rs", [1, 0, 0, 2, 0, 0, 0]),
         // 발행 전 확인의 열린 복선 수.
-        ("crates/ondol-core/src/handlers/studio/publish.rs", [0, 0, 0, 1, 0]),
+        ("crates/ondol-core/src/handlers/studio/publish.rs", [0, 0, 0, 1, 0, 0, 0]),
+        // 작품 바이블의 관계·사건·복선 탭 (D-326) — 작가 화면(숨긴 것·뒤 회차의 것도 보인다)과 그 저장.
+        // 인물: 관계 탭의 두 사람 이름 조인 둘, 관계를 적을 때 이 책의 인물인지 확인 하나. 복선: 탭 목록, 거둘 회차 확인·저장.
+        // 관계: 탭 목록·추가·수정. 사건: 탭 목록·추가(맨 뒤 순서 조회 포함)·수정·옮기기(순서 읽기·다시 매기기).
+        // 모델에 보낼 글은 여기서 만들지 않는다.
+        ("crates/ondol-core/src/handlers/studio/storyline.rs", [0, 3, 0, 4, 0, 3, 6]),
         // 설정 제안 카드 (D-325) — 작가가 누른 카드 한 장을 넣기(표마다 하나), "이미 있는 이름인가" 견주기(표마다 하나, 숨긴 것도 본다),
         // 집필이 남긴 대기 캐논을 카드로 보이기·장수 세기·승인·버리기·상태 확인(캐논 다섯)과 머리말 주석(캐논 하나).
+        // 관계·사건 카드 (D-326): 인물은 같은 관계가 있는지 볼 때의 이름 조인 둘과 받을 때 이름으로 인물 찾기 하나가 늘었다.
         // 모델에 보낼 글은 여기서 만들지 않는다 — 뽑기 프롬프트는 PromptBible 만 쓴다.
-        ("crates/ondol-core/src/infrastructure/studio_proposals.rs", [8, 3, 2, 2, 0]),
+        ("crates/ondol-core/src/infrastructure/studio_proposals.rs", [8, 6, 2, 2, 0, 2, 3]),
     ];
     let mut found = Vec::new();
     for (name, text) in source_files() {
@@ -5846,7 +5870,7 @@ fn bible_tables_are_named_only_where_listed() {
             found.push((name, counts));
         }
     }
-    let expected: Vec<(String, [usize; 5])> = NAMED.iter().map(|(f, n)| (f.to_string(), *n)).collect();
+    let expected: Vec<(String, [usize; 7])> = NAMED.iter().map(|(f, n)| (f.to_string(), *n)).collect();
     found.sort();
     assert_eq!(found, expected, "설정 자료 표를 쓰는 자리가 달라졌다 — 모델에 보낼 자료면 PromptBible 로 옮긴다");
 }
@@ -6155,7 +6179,7 @@ async fn bible_rows(app: &TestApp, pid: i64) -> Vec<String> {
 async fn extract_writes_only_proposals() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
-    // 관계·사건은 아직 받지 않는다. 이름이 없는 것, 객체가 아닌 것은 형식이 틀린 것이다.
+    // 무슨 관계인지 없는 관계, 이름이 없는 것, 객체가 아닌 것은 형식이 틀린 것이다. 사건은 카드가 된다 (D-326).
     let reply = format!(r#"{FOUR_ITEMS}, {{"kind":"relation","from":"서이도","to":"문하진","quote":"청운역은 육 년 전에 폐역이 됐다."}},
         {{"kind":"event","title":"청운역이 폐역이 된다","quote":"청운역은 육 년 전에 폐역이 됐다."}}, {{"kind":"character","role":"이름 없는 사람"}}, "글자열 항목", {{"kind":"lore","key":"  ","value":"빈 이름"}}"#);
     let llm = FakeLlm::start(&app, items_reply(&reply)).await;
@@ -6165,14 +6189,14 @@ async fn extract_writes_only_proposals() {
     let calls = ai_calls_today(&app, &admin).await;
 
     let (code, body) = extract(&app, &admin, pid, nid).await;
-    assert_eq!((code, body["added"].as_i64(), body["dropped"].as_i64(), body["unread"].as_i64()), (200, Some(4), Some(5), Some(0)), "{body}");
+    assert_eq!((code, body["added"].as_i64(), body["dropped"].as_i64(), body["unread"].as_i64()), (200, Some(5), Some(4), Some(0)), "{body}");
     assert_eq!(llm.prompts().len(), 1);
     // 제안을 만드는 호출도 하루 한도에 센다 (D-149).
     assert_eq!(ai_calls_today(&app, &admin).await, calls + 1);
     assert_eq!((bible_rows(&app, pid).await, manuscript(&app, pid).await), before, "뽑기만 했는데 설정 자료나 원고가 바뀌었다");
 
     let listed = cards(&app, &admin, pid, nid).await;
-    assert_eq!(titles(&listed), ["canon:밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 눕는다", "character:문하진", "lore:미수령 장부", "thread:접수일이 내일인 꼬리표"]);
+    assert_eq!(titles(&listed), ["canon:밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 눕는다", "character:문하진", "event:청운역이 폐역이 된다", "lore:미수령 장부", "thread:접수일이 내일인 꼬리표"]);
     for card in &listed {
         assert_eq!((card["quote_state"].as_str(), card["stale"].as_bool()), (Some("found"), Some(false)), "{card}");
     }
@@ -6181,7 +6205,7 @@ async fn extract_writes_only_proposals() {
     // 같은 원고에서 다시 뽑아도 같은 카드가 두 장이 되지 않는다.
     let (_, again) = extract(&app, &admin, pid, nid).await;
     assert_eq!(again["added"].as_i64(), Some(0), "{again}");
-    assert_eq!(cards(&app, &admin, pid, nid).await.len(), 4);
+    assert_eq!(cards(&app, &admin, pid, nid).await.len(), 5);
     // 다른 회차의 카드는 섞이지 않는다.
     let other = ai_section(&app, pid, 10, "다른 회차의 글", "", "drafted").await;
     assert!(cards(&app, &admin, pid, other).await.is_empty());
@@ -6775,4 +6799,910 @@ async fn proposals_page_lists_sections_with_card_counts() {
         assert!(app.cget_text(&admin.client, &url).await.contains(&format!("/studio/{pid}/proposals")), "{url}: 제안 화면으로 가는 길이 없다");
     }
     llm.finish(&app, pid).await;
+}
+
+// ── S2-B2: 관계 · 사건 · 회수 예정 · 복선 탭 (D-326~) ─────────────────────────────
+
+/// 책 하나와 회차 다섯(1~5화, 3화까지 완성), 인물 셋. (책, 회차들, 인물들)
+async fn book_with_cast(app: &TestApp, u: &common::User, title: &str) -> (i64, Vec<i64>, Vec<i64>) {
+    let pid = new_book(app, u, title).await;
+    let mut nodes = Vec::new();
+    for (oi, status) in [(1, "drafted"), (2, "drafted"), (3, "drafted"), (4, "pending"), (5, "pending")] {
+        nodes.push(ai_section(app, pid, oi, if status == "drafted" { "본문" } else { "" }, "", status).await);
+    }
+    let mut cast = Vec::new();
+    for name in ["서이도", "문하진", "윤 역장"] {
+        cast.push(ondol_core::sqlx::query_scalar::<_, i64>("INSERT INTO book_characters (project_id, name) VALUES ($1,$2) RETURNING id")
+            .bind(pid).bind(name).fetch_one(&app.pool).await.unwrap());
+    }
+    (pid, nodes, cast)
+}
+
+/// (누가, 누구를, 관계, 처음부터인가, 시작 회차) — 번호순.
+async fn relation_rows(app: &TestApp, pid: i64) -> Vec<(i64, i64, String, bool, Option<i64>)> {
+    ondol_core::sqlx::query_as("SELECT from_character, to_character, label, from_start, from_node FROM book_relations WHERE project_id=$1 ORDER BY id")
+        .bind(pid).fetch_all(&app.pool).await.unwrap()
+}
+
+/// 관계를 만들고 고치고 지운다. 남의 책·다른 책의 인물·자기 자신·같은 시작의 중복·없는 인물은 받지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn relations_are_made_changed_and_removed_only_inside_one_book() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "관계QA").await;
+    let (a, b, c) = (cast[0].to_string(), cast[1].to_string(), cast[2].to_string());
+    let add = |from: String, to: String, label: &'static str, start: String| {
+        let (app, owner) = (&app, &owner);
+        async move { studio_fetch(app, owner, pid, "bible/relation/add", &[("from", &from), ("to", &to), ("label", label), ("note", "덧붙임"), ("start", &start)]).await }
+    };
+
+    let (code, body) = add(a.clone(), b.clone(), " 장부의 이름 ", String::new()).await;
+    assert_eq!((code, body["ok"].as_bool()), (200, Some(true)), "{body}");
+    let first = body["id"].as_i64().expect("만든 관계의 번호");
+    let (code, body) = add(a.clone(), b.clone(), "우산을 맡아 준 승객", nodes[2].to_string()).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(relation_rows(&app, pid).await, vec![
+        (cast[0], cast[1], "장부의 이름".to_string(), true, None),
+        (cast[0], cast[1], "우산을 맡아 준 승객".to_string(), false, Some(nodes[2])),
+    ]);
+
+    // 받지 않는 것 — 무엇이 틀렸는지 코드로 답하고 아무것도 만들지 않는다.
+    let other = new_book(&app, &owner, "다른책").await;
+    let foreign_char: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_characters (project_id, name) VALUES ($1,'남의 인물') RETURNING id")
+        .bind(other).fetch_one(&app.pool).await.unwrap();
+    let foreign_node = ai_section(&app, other, 1, "남의 본문", "", "drafted").await;
+    let chapter: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_nodes (project_id,order_index,depth,kind,title) VALUES ($1,0,0,'chapter','1장') RETURNING id")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    for (from, to, label, start, error) in [
+        (a.clone(), a.clone(), "나", String::new(), "same"),
+        (a.clone(), foreign_char.to_string(), "남", String::new(), "character"),
+        (foreign_char.to_string(), b.clone(), "남", String::new(), "character"),
+        (a.clone(), "999999999".to_string(), "없음", String::new(), "character"),
+        (a.clone(), String::new(), "빈칸", String::new(), "character"),
+        (a.clone(), c.clone(), "   ", String::new(), "label"),
+        (a.clone(), b.clone(), "또 처음부터", String::new(), "dup"),
+        (a.clone(), b.clone(), "같은 회차에서 또", nodes[2].to_string(), "dup"),
+        (a.clone(), c.clone(), "남의 회차", foreign_node.to_string(), "node"),
+        (a.clone(), c.clone(), "장은 회차가 아니다", chapter.to_string(), "node"),
+        (a.clone(), c.clone(), "없는 회차", "999999999".to_string(), "node"),
+    ] {
+        let (code, body) = add(from, to, label, start).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some(error)), "{label}: {body}");
+    }
+    assert_eq!(relation_rows(&app, pid).await.len(), 2, "거절한 관계가 들어갔다");
+    // 거꾸로 된 방향은 다른 관계다.
+    assert_eq!(add(b.clone(), a.clone(), "역 문을 닫은 아저씨", String::new()).await.0, 200);
+
+    // 고치기 — 관계의 말, 덧붙임, 시작 회차. 누가·누구를은 바꾸지 않는다.
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{first}"), &[("label", "얼굴 모르는 이름"), ("note", ""), ("start", &nodes[0].to_string())]).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(relation_rows(&app, pid).await[0], (cast[0], cast[1], "얼굴 모르는 이름".to_string(), false, Some(nodes[0])));
+    // 시작 회차만 보내면 나머지는 그대로다("시작 회차 고르기").
+    let (code, _) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{first}"), &[("start", "")]).await;
+    assert_eq!(code, 200);
+    assert_eq!(relation_rows(&app, pid).await[0], (cast[0], cast[1], "얼굴 모르는 이름".to_string(), true, None));
+    // 다른 관계와 같은 시작으로는 옮기지 못한다.
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{first}"), &[("start", &nodes[2].to_string())]).await;
+    assert_eq!((code, body["error"].as_str()), (400, Some("dup")));
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{first}"), &[("label", " ")]).await;
+    assert_eq!((code, body["error"].as_str()), (400, Some("label")));
+    // 다른 책 번호 아래에서는 없는 관계다.
+    let (code, body) = studio_fetch(&app, &owner, other, &format!("bible/relation/{first}"), &[("label", "남의 책에서")]).await;
+    assert_eq!((code, body["error"].as_str()), (404, Some("not_found")));
+
+    // 다른 작가는 만들지도 고치지도 지우지도 못한다.
+    let stranger = app.register().await;
+    app.grant_caps(&stranger.username, &["studio"]).await;
+    for (path, fields) in [
+        ("bible/relation/add".to_string(), vec![("from", a.as_str()), ("to", c.as_str()), ("label", "남이 만든 관계")]),
+        (format!("bible/relation/{first}"), vec![("label", "남이 고친 관계")]),
+    ] {
+        let (code, body) = studio_fetch(&app, &stranger, pid, &path, &fields).await;
+        assert_eq!((code, body["error"].as_str()), (403, Some("auth")), "{path}");
+    }
+    app.post_form(&stranger.client, &format!("/studio/{pid}/bible/relation/{first}/delete"), "/studio/new", &[]).await;
+    app.post_form(&owner.client, &format!("/studio/{other}/bible/relation/{first}/delete"), &format!("/studio/{other}/bible"), &[]).await;
+    let labels: Vec<String> = relation_rows(&app, pid).await.into_iter().map(|r| r.2).collect();
+    assert_eq!(labels, ["얼굴 모르는 이름", "우산을 맡아 준 승객", "역 문을 닫은 아저씨"]);
+
+    // 지우기 — 관계 탭으로 돌아온다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/bible/relation/{first}/delete"), &format!("/studio/{pid}/bible"), &[]).await;
+    assert_eq!(location(&res), format!("/studio/{pid}/bible#relations"));
+    assert_eq!(relation_rows(&app, pid).await.len(), 2);
+}
+
+/// 인물을 지우면 그 인물이 낀 관계도 함께 사라진다. 다른 관계는 남는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn deleting_a_character_removes_the_relations_it_is_part_of() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, _, cast) = book_with_cast(&app, &owner, "인물삭제QA").await;
+    for (from, to, label) in [(0, 1, "이도가 하진을"), (1, 0, "하진이 이도를"), (0, 2, "이도가 역장을"), (2, 1, "역장이 하진을")] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &cast[from].to_string()), ("to", &cast[to].to_string()), ("label", label)]).await;
+        assert_eq!(code, 200, "{body}");
+    }
+    app.post_form(&owner.client, &format!("/studio/{pid}/bible/character/{}/delete", cast[1]), &format!("/studio/{pid}/bible"), &[]).await;
+    let labels: Vec<String> = relation_rows(&app, pid).await.into_iter().map(|r| r.2).collect();
+    assert_eq!(labels, ["이도가 역장을"], "지운 인물의 관계가 남았거나 다른 관계가 사라졌다");
+    // 지우기 전에 몇 개가 함께 사라지는지 화면이 알려 준다.
+    let html = app.cget_text(&owner.client, &format!("/studio/{pid}/bible")).await;
+    assert!(html.contains(&format!(r#"data-relations-of="{}" data-count="1""#, cast[0])), "인물 지우기 단추에 딸린 관계 수가 없다");
+}
+
+/// (제목, 순서) — 이야기 속 차례대로.
+async fn event_rows(app: &TestApp, pid: i64) -> Vec<(String, i64)> {
+    ondol_core::sqlx::query_as("SELECT title, story_order FROM book_events WHERE project_id=$1 ORDER BY story_order, id")
+        .bind(pid).fetch_all(&app.pool).await.unwrap()
+}
+
+/// 사건을 만들고 고치고 옮기고 지운다. 순서가 같거나 아주 커도 차례는 하나로 정해지고, 방향이 비면 받지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn events_keep_one_order_through_ties_huge_values_and_empty_moves() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "사건QA").await;
+    let node = nodes[1].to_string();
+    let mut ids = Vec::new();
+    for title in ["막차", "폐역", "밑줄"] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", title), ("story_time", "육 년 전"), ("node", &node)]).await;
+        assert_eq!(code, 200, "{body}");
+        ids.push(body["id"].as_i64().unwrap());
+    }
+    let titles = || async { event_rows(&app, pid).await.into_iter().map(|e| e.0).collect::<Vec<_>>() };
+    assert_eq!(event_rows(&app, pid).await, [("막차".into(), 0), ("폐역".into(), 1), ("밑줄".into(), 2)], "새 사건은 맨 뒤에 선다");
+    let mv = |id: i64, dir: &'static str| {
+        let (app, owner) = (&app, &owner);
+        async move { studio_fetch(app, owner, pid, &format!("bible/event/{id}/move"), &[("dir", dir)]).await }
+    };
+
+    let (code, body) = mv(ids[2], "up").await;
+    assert_eq!((code, body["moved"].as_bool()), (200, Some(true)), "{body}");
+    assert_eq!(titles().await, ["막차", "밑줄", "폐역"]);
+    // 끝에서 더 가지 못한다 — 실패가 아니라 "안 옮김"이다.
+    let (code, body) = mv(ids[0], "up").await;
+    assert_eq!((code, body["moved"].as_bool()), (200, Some(false)));
+    let (code, body) = mv(ids[1], "down").await;
+    assert_eq!((code, body["moved"].as_bool()), (200, Some(false)));
+    // 방향이 비었거나 모르는 값이면 받지 않는다.
+    for dir in ["", "sideways", "UP"] {
+        let (code, body) = mv(ids[0], dir).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some("dir")), "dir={dir:?}");
+    }
+    assert_eq!(titles().await, ["막차", "밑줄", "폐역"]);
+
+    // 순서가 모두 같아도(옛 자료·동시 추가) 번호순으로 한 줄이고, 옮기면 그 줄에서 한 칸만 움직인다.
+    ondol_core::sqlx::query("UPDATE book_events SET story_order=7 WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    assert_eq!(titles().await, ["막차", "폐역", "밑줄"]);
+    assert_eq!(mv(ids[0], "down").await.1["moved"].as_bool(), Some(true));
+    assert_eq!(titles().await, ["폐역", "막차", "밑줄"]);
+    let orders: Vec<i64> = event_rows(&app, pid).await.into_iter().map(|e| e.1).collect();
+    assert_eq!(orders, [0, 1, 2], "옮긴 뒤에는 순서가 겹치지 않는다");
+
+    // 아주 큰 순서가 있어도 추가와 옮기기가 넘치지 않는다.
+    ondol_core::sqlx::query("UPDATE book_events SET story_order=$2 WHERE id=$1").bind(ids[2]).bind(i64::MAX).execute(&app.pool).await.unwrap();
+    let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", "감사"), ("node", &node)]).await;
+    assert_eq!(code, 200, "{body}");
+    let last = body["id"].as_i64().unwrap();
+    assert_eq!(titles().await, ["폐역", "막차", "밑줄", "감사"]);
+    assert_eq!(mv(last, "up").await.1["moved"].as_bool(), Some(true));
+    assert_eq!(titles().await, ["폐역", "막차", "감사", "밑줄"]);
+    assert_eq!(event_rows(&app, pid).await.into_iter().map(|e| e.1).collect::<Vec<_>>(), [0, 1, 2, 3]);
+
+    // 받지 않는 것.
+    let other = new_book(&app, &owner, "다른책").await;
+    let foreign_node = ai_section(&app, other, 1, "남의 본문", "", "drafted").await;
+    for (title, at, error) in [("  ", node.clone(), "title"), ("남의 회차", foreign_node.to_string(), "node"), ("회차 없음", String::new(), "node"), ("없는 회차", "999999999".into(), "node")] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", title), ("node", &at)]).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some(error)), "{title}: {body}");
+    }
+    assert_eq!(titles().await.len(), 4);
+
+    // 고치기 — 보낸 칸만 바뀐다.
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/event/{}", ids[0]), &[("title", "문하진이 막차를 탄다"), ("story_time", "육 년 전 겨울"), ("note", "아무도 못 봤다"), ("node", &nodes[3].to_string())]).await;
+    assert_eq!(code, 200, "{body}");
+    let row: (String, String, String, Option<i64>) = ondol_core::sqlx::query_as("SELECT title, story_time, note, node_id FROM book_events WHERE id=$1").bind(ids[0]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(row, ("문하진이 막차를 탄다".into(), "육 년 전 겨울".into(), "아무도 못 봤다".into(), Some(nodes[3])));
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/event/{}", ids[0]), &[("node", &foreign_node.to_string())]).await;
+    assert_eq!((code, body["error"].as_str()), (400, Some("node")));
+    let (code, body) = studio_fetch(&app, &owner, other, &format!("bible/event/{}", ids[0]), &[("title", "남의 책에서")]).await;
+    assert_eq!((code, body["error"].as_str()), (404, Some("not_found")));
+    let (code, body) = studio_fetch(&app, &owner, other, &format!("bible/event/{}/move", ids[0]), &[("dir", "down")]).await;
+    assert_eq!((code, body["error"].as_str()), (404, Some("not_found")));
+
+    // 다른 작가.
+    let stranger = app.register().await;
+    app.grant_caps(&stranger.username, &["studio"]).await;
+    for (path, fields) in [
+        ("bible/event/add".to_string(), vec![("title", "남이 만든 사건"), ("node", node.as_str())]),
+        (format!("bible/event/{}", ids[0]), vec![("title", "남이 고친 사건")]),
+        (format!("bible/event/{}/move", ids[0]), vec![("dir", "down")]),
+    ] {
+        let (code, body) = studio_fetch(&app, &stranger, pid, &path, &fields).await;
+        assert_eq!((code, body["error"].as_str()), (403, Some("auth")), "{path}");
+    }
+    app.post_form(&stranger.client, &format!("/studio/{pid}/bible/event/{}/delete", ids[0]), "/studio/new", &[]).await;
+    assert_eq!(titles().await, ["폐역", "문하진이 막차를 탄다", "감사", "밑줄"]);
+
+    // 지우기 — 사건 탭으로 돌아온다. 사건이 나오는 회차를 지워도 사건은 남고 자리만 빈다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/bible/event/{}/delete", ids[1]), &format!("/studio/{pid}/bible"), &[]).await;
+    assert_eq!(location(&res), format!("/studio/{pid}/bible#events"));
+    ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nodes[3]).execute(&app.pool).await.unwrap();
+    let row: (i64, Option<i64>) = ondol_core::sqlx::query_as("SELECT COUNT(*), MAX(node_id) FROM book_events WHERE id=$1").bind(ids[0]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(row, (1, None));
+    assert_eq!(titles().await.len(), 3);
+}
+
+/// 바이블 화면에서 `id="{id}"` 인 묶음의 글만 잘라 낸다.
+fn bible_group<'a>(html: &'a str, id: &str) -> &'a str {
+    let Some(start) = html.find(&format!(r#"id="{id}""#)) else { return "" };
+    let rest = &html[start..];
+    &rest[..rest.find(&format!("<!--/{id}-->")).unwrap_or(rest.len())]
+}
+
+/// 거둘 회차를 정하고, 그 회차가 지나도록 거두지 못한 복선은 "지남"으로 따로 보인다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_thread_past_its_due_episode_is_shown_as_overdue() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    // 3화까지 썼다 — 지금 쓰는 회차는 3화다.
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "회수예정QA").await;
+    let page = format!("/studio/{pid}/bible");
+    let mut tids = Vec::new();
+    for label in ["지난복선", "이번복선", "나중복선", "안정한복선", "거둔복선"] {
+        app.post_form(&owner.client, &format!("/studio/{pid}/threads/add"), &page, &[("label", label), ("planted_node", &nodes[0].to_string())]).await;
+        tids.push(ondol_core::sqlx::query_scalar::<_, i64>("SELECT id FROM book_threads WHERE project_id=$1 AND label=$2").bind(pid).bind(label).fetch_one(&app.pool).await.unwrap());
+    }
+    let due = |tid: i64, node: String| {
+        let (app, owner) = (&app, &owner);
+        async move { studio_fetch(app, owner, pid, &format!("threads/{tid}/due"), &[("due_node", &node)]).await }
+    };
+    for (tid, node) in [(tids[0], nodes[1]), (tids[1], nodes[2]), (tids[2], nodes[4]), (tids[4], nodes[0])] {
+        let (code, body) = due(tid, node.to_string()).await;
+        assert_eq!((code, body["due"].as_i64()), (200, Some(node)), "{body}");
+    }
+    // 거둔 복선은 거둘 회차가 지났어도 "지남"이 아니다.
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{}/resolve", tids[4]), &page, &[("resolved_node", &nodes[1].to_string())]).await;
+
+    let html = app.cget_text(&owner.client, &page).await;
+    let (late, now, rest, done) = (bible_group(&html, "bv-th-late"), bible_group(&html, "bv-th-now"), bible_group(&html, "bv-th-rest"), bible_group(&html, "bv-th-done"));
+    assert!(late.contains("지난복선") && late.contains("지남"), "지난 복선이 따로 보이지 않는다: {late}");
+    for other in ["이번복선", "나중복선", "안정한복선", "거둔복선"] {
+        assert!(!late.contains(other), "{other} 이(가) 지난 묶음에 있다");
+    }
+    assert!(now.contains("이번복선") && !now.contains("지남"));
+    assert!(rest.contains("나중복선") && rest.contains("안정한복선") && !rest.contains("지남"));
+    assert!(done.contains("거둔복선") && !done.contains("지남"));
+
+    // 앞 회차를 더 쓰면(4화 완성) 이번 회차였던 것이 지난 것이 된다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted', content='본문' WHERE id=$1").bind(nodes[3]).execute(&app.pool).await.unwrap();
+    let html = app.cget_text(&owner.client, &page).await;
+    assert!(bible_group(&html, "bv-th-late").contains("이번복선"));
+
+    // 거둘 회차를 비우면 남은 복선으로 돌아간다. 남의 회차·장·없는 번호는 받지 않고, 다른 책 번호 아래에서는 없는 복선이다.
+    let (code, body) = due(tids[0], String::new()).await;
+    assert_eq!((code, body["due"].is_null()), (200, true), "{body}");
+    assert!(bible_group(&app.cget_text(&owner.client, &page).await, "bv-th-rest").contains("지난복선"));
+    let other = new_book(&app, &owner, "다른책").await;
+    let foreign = ai_section(&app, other, 1, "남의 본문", "", "drafted").await;
+    for bad in [foreign.to_string(), "999999999".to_string()] {
+        let (code, body) = due(tids[2], bad).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some("node")));
+    }
+    let (code, body) = studio_fetch(&app, &owner, other, &format!("threads/{}/due", tids[2]), &[("due_node", &foreign.to_string())]).await;
+    assert_eq!((code, body["error"].as_str()), (404, Some("not_found")));
+    let stranger = app.register().await;
+    app.grant_caps(&stranger.username, &["studio"]).await;
+    let (code, body) = studio_fetch(&app, &stranger, pid, &format!("threads/{}/due", tids[2]), &[("due_node", "")]).await;
+    assert_eq!((code, body["error"].as_str()), (403, Some("auth")));
+    let kept: Option<i64> = ondol_core::sqlx::query_scalar("SELECT due_node FROM book_threads WHERE id=$1").bind(tids[2]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(kept, Some(nodes[4]));
+
+    // "거둠"만 누르면 거두기로 한 회차(5화)가 있든 없든 지금 쓰는 회차(4화)에서 거둔 것이다.
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{}/resolve", tids[2]), &page, &[]).await;
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{}/resolve", tids[3]), &page, &[]).await;
+    let resolved: Vec<(String, Option<i64>)> = ondol_core::sqlx::query_as("SELECT status, resolved_node FROM book_threads WHERE id = ANY($1) ORDER BY id")
+        .bind(vec![tids[2], tids[3]]).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(resolved, [("resolved".to_string(), Some(nodes[3])), ("resolved".to_string(), Some(nodes[3]))]);
+
+    // 거두기로 한 회차를 지워도 복선은 남고 예정만 빈다.
+    ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nodes[2]).execute(&app.pool).await.unwrap();
+    let row: (i64, Option<i64>) = ondol_core::sqlx::query_as("SELECT COUNT(*), MAX(due_node) FROM book_threads WHERE id=$1").bind(tids[1]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(row, (1, None));
+}
+
+/// 옛 "복선 추적" 주소는 바이블의 복선 탭으로 가고, 옛 화면에서 하던 일은 그 탭에서 모두 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn the_old_threads_address_moves_to_the_bible_tab_with_every_feature() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "복선탭QA").await;
+    let tab = format!("/studio/{pid}/bible#threads");
+    let res = app.cget(&owner.client, &format!("/studio/{pid}/threads")).await;
+    assert!(res.status().is_redirection(), "옛 주소가 옮겨 가지 않는다: {}", res.status());
+    assert_eq!(location(&res), tab);
+
+    // 추가(심은 회차·거둘 회차) → 거둠(회차 지정) → 다시 열기 → 지우기. 모두 복선 탭으로 돌아온다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/add"), &tab, &[("label", "오르골의 태엽"), ("planted_node", &nodes[0].to_string()), ("due_node", &nodes[3].to_string())]).await;
+    assert_eq!(location(&res), tab);
+    let (tid, planted, due): (i64, Option<i64>, Option<i64>) = ondol_core::sqlx::query_as("SELECT id, planted_node, due_node FROM book_threads WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((planted, due), (Some(nodes[0]), Some(nodes[3])));
+    ondol_core::sqlx::query("UPDATE book_threads SET ai_hidden=true WHERE id=$1").bind(tid).execute(&app.pool).await.unwrap();
+
+    let html = app.cget_text(&owner.client, &format!("/studio/{pid}/bible")).await;
+    let panel = bible_group(&html, "bv-p-th");
+    for (what, needle) in [
+        ("복선 이름", "오르골의 태엽".to_string()),
+        ("추가 폼", format!(r#"action="/studio/{pid}/threads/add""#)),
+        ("심은 회차 고르기", r#"name="planted_node""#.to_string()),
+        ("거둘 회차 고르기", r#"name="due_node""#.to_string()),
+        ("AI 제안", format!(r#"data-target="thread" data-suggest="/studio/{pid}/suggest" data-add="/studio/{pid}/threads/add""#)),
+        ("거둠", format!(r#"action="/studio/{pid}/threads/{tid}/resolve""#)),
+        ("지우기", format!(r#"action="/studio/{pid}/threads/{tid}/delete""#)),
+        ("심은 곳", "1화".to_string()),
+        ("AI에 보내지 않음 표시", r#"data-ai-badge="thread-"#.to_string()),
+    ] {
+        assert!(panel.contains(&needle), "복선 탭에 {what} 이(가) 없다");
+    }
+    // 왼쪽 메뉴와 다른 화면의 링크는 탭을 가리킨다 — 옛 주소로 가는 링크는 남지 않는다.
+    for url in [format!("/studio/{pid}/bible"), format!("/studio/{pid}/node/{}", nodes[0]), format!("/studio/{pid}/proposals"), format!("/studio/{pid}/publish")] {
+        let html = app.cget_text(&owner.client, &url).await;
+        assert!(!html.contains(&format!(r#"href="/studio/{pid}/threads""#)), "{url}: 옛 복선 주소로 가는 링크가 남았다");
+    }
+
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/{tid}/resolve"), &tab, &[("resolved_node", &nodes[1].to_string())]).await;
+    assert_eq!(location(&res), tab);
+    let html = app.cget_text(&owner.client, &format!("/studio/{pid}/bible")).await;
+    let done = bible_group(&html, "bv-th-done");
+    assert!(done.contains("오르골의 태엽") && done.contains("2화") && done.contains(&format!(r#"action="/studio/{pid}/threads/{tid}/reopen""#)), "거둔 복선에 거둔 회차와 다시 열기가 없다: {done}");
+    // 옛 화면의 "거둔 회차 고르기"는 거둔 복선의 줄에 있다.
+    assert!(done.contains(&format!(r#"action="/studio/{pid}/threads/{tid}/resolve""#)) && done.contains(r#"name="resolved_node""#) && done.contains(&format!(r#"<option value="{}" selected>"#, nodes[1])), "거둔 회차를 고르는 칸이 없다: {done}");
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/{tid}/reopen"), &tab, &[]).await;
+    assert_eq!(location(&res), tab);
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/{tid}/delete"), &tab, &[]).await;
+    assert_eq!(location(&res), tab);
+    let left: i64 = ondol_core::sqlx::query_scalar("SELECT COUNT(*) FROM book_threads WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+/// 바이블 화면의 탭은 다섯 개이고 이 순서다. 관계·사건도 "AI에 보내지 않기"에서 고른다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn the_bible_has_five_tabs_and_lists_relations_and_events() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "탭QA").await;
+    let rel = |label: &'static str, start: String| {
+        let (app, owner, from, to) = (&app, &owner, cast[0].to_string(), cast[1].to_string());
+        async move { studio_fetch(app, owner, pid, "bible/relation/add", &[("from", &from), ("to", &to), ("label", label), ("start", &start)]).await.1["id"].as_i64().unwrap() }
+    };
+    rel("처음관계", String::new()).await;
+    let now = rel("지금관계", nodes[2].to_string()).await;
+    let later = rel("나중관계", nodes[4].to_string()).await;
+    let lost = rel("자리잃은관계", nodes[3].to_string()).await;
+    ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nodes[3]).execute(&app.pool).await.unwrap();
+    let (_, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", "나온사건"), ("story_time", "육 년 전"), ("node", &nodes[0].to_string())]).await;
+    let shown = body["id"].as_i64().unwrap();
+    studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", "아직사건"), ("node", &nodes[4].to_string())]).await;
+
+    let html = app.cget_text(&owner.client, &format!("/studio/{pid}/bible")).await;
+    let tabs: Vec<&str> = html.split(r#"role="tab" id=""#).skip(1).map(|s| s.split('"').next().unwrap()).collect();
+    assert_eq!(tabs, ["bv-t-set", "bv-t-rel", "bv-t-ev", "bv-t-th", "bv-t-ai"]);
+
+    // 관계 — 지금 쓰는 회차(3화)의 관계에 표시가 붙고, 뒤 회차의 것은 "아직 보내지 않음", 시작 회차가 지워진 것은 "위치 없음"이다.
+    let panel = bible_group(&html, "bv-p-rel");
+    let step = |id: i64| panel.split(&format!(r#"data-relation="{id}""#)).nth(1).unwrap_or("").split("</li>").next().unwrap_or("").to_string();
+    assert!(panel.contains("서이도") && panel.contains("문하진") && panel.contains("처음관계"));
+    assert!(step(now).contains("3화"), "지금 관계 표시: {}", step(now));
+    assert!(html.contains(&format!(r#"data-relation="{now}" data-state="now""#)));
+    assert!(html.contains(&format!(r#"data-relation="{later}" data-state="later""#)));
+    assert!(html.contains(&format!(r#"data-relation="{lost}" data-state="lost""#)));
+    // 기준 회차를 5화로 바꾸면 나중 관계가 그 회차의 관계다.
+    let html5 = app.cget_text(&owner.client, &format!("/studio/{pid}/bible?at={}", nodes[4])).await;
+    assert!(html5.contains(&format!(r#"data-relation="{later}" data-state="now""#)));
+    assert!(html5.contains(&format!(r#"data-relation="{now}" data-state="past""#)));
+
+    // 사건 — 지금 회차보다 뒤에 나오는 사건은 "아직 보내지 않음".
+    assert!(html.contains(&format!(r#"data-event="{shown}" data-state="shown""#)));
+    let events = bible_group(&html, "bv-p-ev");
+    assert!(events.contains("나온사건") && events.contains("육 년 전") && events.contains("아직사건") && events.contains(r#"data-state="later""#));
+
+    // AI에 보내지 않기 — 관계와 사건이 줄로 나오고, 켜면 관계 탭에 표시가 붙는다.
+    let ai = bible_group(&html, "bv-p-ai");
+    assert!(ai.contains(&format!(r#"data-kind="relation" data-item="{now}""#)) && ai.contains(&format!(r#"data-kind="event" data-item="{shown}""#)), "관계·사건 스위치가 없다");
+    for (kind, item) in [("relation", now), ("event", shown)] {
+        let (code, body) = set_ai_hidden(&app, &owner, pid, kind, item, "", true).await;
+        assert_eq!((code, body["hidden"].as_bool()), (200, Some(true)), "{kind}: {body}");
+        // 인물 칸은 관계·사건에 없다.
+        assert_eq!(set_ai_hidden(&app, &owner, pid, kind, item, "role", true).await.0, 400);
+    }
+    let hidden: (bool, bool, i64) = ondol_core::sqlx::query_as("SELECT (SELECT ai_hidden FROM book_relations WHERE id=$1), (SELECT ai_hidden FROM book_events WHERE id=$2), (SELECT ai_hidden_seq FROM book_projects WHERE id=$3)")
+        .bind(now).bind(shown).bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(hidden, (true, true, 2), "숨길 때마다 책의 순번이 오른다");
+    // 다른 책 번호 아래에서는 없는 항목이다.
+    let other = new_book(&app, &owner, "다른책").await;
+    assert_eq!(set_ai_hidden(&app, &owner, other, "relation", later, "", true).await.0, 404);
+}
+
+/// 이후 회차의 관계·사건은 앞 회차를 쓸 때 모델에 가지 않는다. 그 회차까지 시작된 관계 가운데 가장 나중 것만 간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn later_relations_and_events_stay_out_of_earlier_prompts() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { body: r#"{"text":"이어 쓴 글"}"#.into(), ..Default::default() }).await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "회차경계QA").await;
+    let add = |from: usize, to: usize, label: &'static str, start: String| {
+        let (app, owner, from, to) = (&app, &owner, cast[from].to_string(), cast[to].to_string());
+        async move {
+            let (code, body) = studio_fetch(app, owner, pid, "bible/relation/add", &[("from", &from), ("to", &to), ("label", label), ("note", "덧말QX"), ("start", &start)]).await;
+            assert_eq!(code, 200, "{label}: {body}");
+            body["id"].as_i64().unwrap()
+        }
+    };
+    add(0, 1, "처음관계QX", String::new()).await;
+    add(0, 1, "둘째화관계QX", nodes[1].to_string()).await;
+    add(0, 1, "넷째화관계QX", nodes[3].to_string()).await;
+    add(0, 1, "다섯째화관계QX", nodes[4].to_string()).await;
+    add(1, 0, "거꾸로관계QX", String::new()).await;
+    let lost = add(0, 2, "자리잃은관계QX", nodes[2].to_string()).await;
+    add(2, 1, "숨긴인물관계QX", String::new()).await;
+    let hidden_rel = add(2, 0, "숨긴관계QX", String::new()).await;
+    for (title, node) in [("둘째화사건QX", nodes[1]), ("넷째화사건QX", nodes[3]), ("다섯째화사건QX", nodes[4]), ("자리잃은사건QX", nodes[2]), ("숨긴사건QX", nodes[0])] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", title), ("story_time", "때QX"), ("node", &node.to_string())]).await;
+        assert_eq!(code, 200, "{title}: {body}");
+        if title == "숨긴사건QX" {
+            assert_eq!(set_ai_hidden(&app, &owner, pid, "event", body["id"].as_i64().unwrap(), "", true).await.0, 200);
+        }
+    }
+    assert_eq!(set_ai_hidden(&app, &owner, pid, "relation", hidden_rel, "", true).await.0, 200);
+    // 복선 — 거둘 회차가 지금 쓰는 절일 때만 "이번 절에서 회수"가 붙는다.
+    for (label, due) in [("넷째화회수복선QX", Some(nodes[3])), ("다섯째화회수복선QX", Some(nodes[4])), ("예정없는복선QX", None)] {
+        ondol_core::sqlx::query("INSERT INTO book_threads (project_id, label, status, due_node) VALUES ($1,$2,'open',$3)").bind(pid).bind(label).bind(due).execute(&app.pool).await.unwrap();
+    }
+    // 3화를 지운다 — 3화에서 시작한 관계와 3화의 사건은 자리를 잃는다("처음부터"로 바뀌지 않는다).
+    ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nodes[2]).execute(&app.pool).await.unwrap();
+    assert_eq!(relation_rows(&app, pid).await.into_iter().find(|r| r.2 == "자리잃은관계QX").map(|r| (r.3, r.4)), Some((false, None)));
+    let _ = lost;
+
+    let prompt_for = |nid: i64| {
+        let (app, owner, llm) = (&app, &owner, &llm);
+        async move {
+            let seen = llm.prompts().len();
+            let (code, body) = node_fetch(app, owner, pid, nid, "assist", &[("mode", "continue"), ("selection", ""), ("before", "앞 글"), ("after", ""), ("base_version", "0")]).await;
+            assert_eq!(code, 200, "{body}");
+            llm.prompts()[seen..].join("\n")
+        }
+    };
+    // 4화를 쓸 때.
+    let p4 = prompt_for(nodes[3]).await;
+    for present in ["넷째화관계QX", "거꾸로관계QX", "덧말QX", "서이도", "문하진", "둘째화사건QX", "넷째화사건QX", "때QX", "넷째화회수복선QX", "다섯째화회수복선QX", "예정없는복선QX"] {
+        assert!(p4.contains(present), "4화 프롬프트에 {present} 이(가) 없다");
+    }
+    for absent in ["처음관계QX", "둘째화관계QX", "다섯째화관계QX", "자리잃은관계QX", "숨긴관계QX", "다섯째화사건QX", "자리잃은사건QX", "숨긴사건QX"] {
+        assert!(!p4.contains(absent), "4화 프롬프트에 {absent} 이(가) 들어갔다");
+    }
+    let due_line = |p: &str, label: &str| p.lines().find(|l| l.contains(label)).unwrap_or("").to_string();
+    assert!(due_line(&p4, "넷째화회수복선QX").contains("이번 절에서 회수"), "{}", due_line(&p4, "넷째화회수복선QX"));
+    assert!(!due_line(&p4, "다섯째화회수복선QX").contains("이번 절에서 회수") && !due_line(&p4, "예정없는복선QX").contains("이번 절에서 회수"));
+    // 2화를 쓸 때 — 당일에 시작한 관계는 들어가고 그 뒤의 것은 하나도 없다.
+    let p2 = prompt_for(nodes[1]).await;
+    assert!(p2.contains("둘째화관계QX") && p2.contains("둘째화사건QX"));
+    for absent in ["처음관계QX", "넷째화관계QX", "다섯째화관계QX", "넷째화사건QX", "다섯째화사건QX", "이번 절에서 회수"] {
+        assert!(!p2.contains(absent), "2화 프롬프트에 {absent} 이(가) 들어갔다");
+    }
+    // 1화를 쓸 때 — 시작 전이다. 처음부터의 관계만 간다.
+    let p1 = prompt_for(nodes[0]).await;
+    assert!(p1.contains("처음관계QX") && !p1.contains("둘째화관계QX") && !p1.contains("둘째화사건QX"));
+    // 5화를 쓸 때 — 가장 나중 것 하나만.
+    let p5 = prompt_for(nodes[4]).await;
+    assert!(p5.contains("다섯째화관계QX") && !p5.contains("넷째화관계QX") && p5.contains("다섯째화사건QX"));
+    assert!(due_line(&p5, "다섯째화회수복선QX").contains("이번 절에서 회수"));
+
+    // 인물 전체를 숨기면 그 인물이 낀 관계도 가지 않는다 — 이름이 관계 줄로 새지 않는다.
+    assert_eq!(set_ai_hidden(&app, &owner, pid, "character", cast[2], "", true).await.0, 200);
+    let p4 = prompt_for(nodes[3]).await;
+    assert!(!p4.contains("숨긴인물관계QX") && !p4.contains("윤 역장"), "숨긴 인물이 관계 줄로 갔다");
+
+    // 회차를 옮기면 다시 계산한다 — 5화를 맨 앞으로 옮기면 5화에서 시작한 관계가 4화 프롬프트에 들어간다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET order_index=0 WHERE id=$1").bind(nodes[4]).execute(&app.pool).await.unwrap();
+    let p4 = prompt_for(nodes[3]).await;
+    assert!(p4.contains("넷째화관계QX") && !p4.contains("다섯째화관계QX") && p4.contains("다섯째화사건QX"), "옮긴 뒤 다시 계산하지 않았다");
+    llm.finish(&app, pid).await;
+}
+
+/// 원고에서 뽑은 관계·사건 제안 (D-326) — 받으면 그 회차부터의 관계, 그 회차에 나온 사건이 된다.
+/// 없는 인물이 낀 관계는 받지 못하고 카드로 남으며, 숨긴 인물이 낀 관계는 카드가 되지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn relation_and_event_proposals_go_into_the_bible_at_their_episode() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "관계제안QA").await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET content=$2 WHERE id=$1").bind(nodes[1]).bind(STORY).execute(&app.pool).await.unwrap();
+    // 뒤 회차의 관계·사건 — 2화에서 뽑을 때 모델이 알면 안 된다.
+    ondol_core::sqlx::query("INSERT INTO book_relations (project_id, from_character, to_character, label, from_start, from_node) VALUES ($1,$2,$3,'표식뒤관계QZ',false,$4)")
+        .bind(pid).bind(cast[2]).bind(cast[0]).bind(nodes[4]).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_events (project_id, title, node_id) VALUES ($1,'표식뒤사건QZ',$2)").bind(pid).bind(nodes[4]).execute(&app.pool).await.unwrap();
+    let quote = "청운역은 육 년 전에 폐역이 됐다.";
+    let llm = FakeLlm::start(&app, items_reply(&format!(
+        r#"{{"kind":"relation","from":"서이도","to":"문하진","label":"믿기 시작한 동료","quote":"{quote}"}},
+           {{"kind":"relation","from":"서이도","to":"없는 사람","label":"모르는 사이","quote":"{quote}"}},
+           {{"kind":"relation","from":"서이도","to":" 서이도 ","label":"자기 자신","quote":"{quote}"}},
+           {{"kind":"relation","from":"서이도","to":"문하진","quote":"{quote}"}},
+           {{"kind":"event","title":"청운역이 폐역이 된다","story_time":"육 년 전","quote":"{quote}"}}"#
+    ))).await;
+
+    let (code, body) = extract(&app, &owner, pid, nodes[1]).await;
+    // 자기 자신과의 관계, 무슨 관계인지 없는 것은 형식이 틀린 것이다.
+    assert_eq!((code, body["added"].as_i64(), body["dropped"].as_i64()), (200, Some(3), Some(2)), "{body}");
+    let sent = llm.prompts().join("\n");
+    assert!(!sent.contains("표식뒤관계QZ") && !sent.contains("표식뒤사건QZ"), "뒤 회차의 관계·사건이 모델에 갔다");
+    let listed = cards(&app, &owner, pid, nodes[1]).await;
+    assert_eq!(titles(&listed), ["event:청운역이 폐역이 된다", "relation:서이도 → 문하진", "relation:서이도 → 없는 사람"]);
+    let relation = listed.iter().find(|c| c["title"] == "서이도 → 문하진").unwrap();
+    assert_eq!(relation["fields"], serde_json::json!([["label", "믿기 시작한 동료"]]), "{relation}");
+    let event = listed.iter().find(|c| c["kind"] == "event").unwrap();
+    assert_eq!(event["fields"], serde_json::json!([["story_time", "육 년 전"]]), "{event}");
+
+    // 받으면 뽑은 회차(2화)부터의 관계가 된다.
+    let before = relation_rows(&app, pid).await.len();
+    let (code, body) = decide(&app, &owner, pid, &card_id(&listed, "서이도 → 문하진"), "accept").await;
+    assert_eq!(code, 200, "{body}");
+    let rows = relation_rows(&app, pid).await;
+    assert_eq!(rows.len(), before + 1);
+    assert_eq!(rows.last().unwrap(), &(cast[0], cast[1], "믿기 시작한 동료".to_string(), false, Some(nodes[1])));
+    // 설정 자료에 없는 인물과의 관계는 넣지 못한다 — 카드는 남는다.
+    let (code, body) = decide(&app, &owner, pid, &card_id(&listed, "서이도 → 없는 사람"), "accept").await;
+    assert_eq!((code, body["error"].as_str()), (409, Some("character")), "{body}");
+    assert_eq!(relation_rows(&app, pid).await.len(), before + 1);
+    assert!(titles(&cards(&app, &owner, pid, nodes[1]).await).contains(&"relation:서이도 → 없는 사람".to_string()));
+    // 사건은 뽑은 회차에 나온 것으로, 차례의 맨 뒤에 들어간다.
+    let (code, body) = decide(&app, &owner, pid, &card_id(&listed, "청운역이 폐역이 된다"), "accept").await;
+    assert_eq!(code, 200, "{body}");
+    let made: (String, Option<i64>, i64) = ondol_core::sqlx::query_as("SELECT story_time, node_id, story_order FROM book_events WHERE project_id=$1 AND title='청운역이 폐역이 된다'")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(made, ("육 년 전".to_string(), Some(nodes[1]), 1));
+    // 이미 넣은 것은 다시 카드가 되지 않는다.
+    let (_, again) = extract(&app, &owner, pid, nodes[1]).await;
+    assert_eq!(again["added"].as_i64(), Some(0), "{again}");
+    // 같은 두 사람이라도 다른 회차에서 달라진 관계는 새 카드다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET content=$2 WHERE id=$1").bind(nodes[2]).bind(STORY).execute(&app.pool).await.unwrap();
+    let _next = FakeLlm::start(&app, items_reply(&format!(
+        r#"{{"kind":"relation","from":"서이도","to":"문하진","label":"등을 돌린 사이","quote":"{quote}"}},
+           {{"kind":"relation","from":"윤 역장","to":"문하진","label":"딸","quote":"{quote}"}}"#
+    ))).await;
+    // 숨긴 인물이 낀 관계는 카드가 되지 않는다 (D-324).
+    ondol_core::sqlx::query("UPDATE book_characters SET ai_hidden=true WHERE id=$1").bind(cast[2]).execute(&app.pool).await.unwrap();
+    let (code, body) = extract(&app, &owner, pid, nodes[2]).await;
+    assert_eq!((code, body["added"].as_i64()), (200, Some(1)), "{body}");
+    let later = cards(&app, &owner, pid, nodes[2]).await;
+    assert_eq!(titles(&later), ["relation:서이도 → 문하진"]);
+    let (code, body) = decide(&app, &owner, pid, &card_id(&later, "서이도 → 문하진"), "accept").await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(relation_rows(&app, pid).await.last().unwrap(), &(cast[0], cast[1], "등을 돌린 사이".to_string(), false, Some(nodes[2])));
+}
+
+// ── S2-B2 검수 1바퀴에서 나온 것 ──────────────────────────────────────────────
+
+/// (상태, 거둔 회차) — 복선 하나.
+async fn thread_state(app: &TestApp, tid: i64) -> (String, Option<i64>) {
+    ondol_core::sqlx::query_as("SELECT status, resolved_node FROM book_threads WHERE id=$1").bind(tid).fetch_one(&app.pool).await.unwrap()
+}
+
+async fn add_thread(app: &TestApp, pid: i64, label: &str, planted: Option<i64>, due: Option<i64>) -> i64 {
+    ondol_core::sqlx::query_scalar("INSERT INTO book_threads (project_id, label, status, planted_node, due_node) VALUES ($1,$2,'open',$3,$4) RETURNING id")
+        .bind(pid).bind(label).bind(planted).bind(due).fetch_one(&app.pool).await.unwrap()
+}
+
+/// "거둠"만 누르면 언제나 지금 쓰는 회차에서 거둔 것이다 — 거두기로 한 회차가 앞이든 뒤든.
+/// 거둔 회차는 골라서 고칠 수 있고, 미리 거둔 복선은 "완료 보존 초기화"에도 다시 열리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn resolving_a_thread_records_the_episode_being_written() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    // 3화까지 썼다 — 지금 쓰는 회차는 3화다. 5화는 앞이 비어 떨어져 있는 글(섬)이다.
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "거둠QA").await;
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted', content='섬' WHERE id=$1").bind(nodes[4]).execute(&app.pool).await.unwrap();
+    let page = format!("/studio/{pid}/bible");
+    let past = add_thread(&app, pid, "지난복선", Some(nodes[0]), Some(nodes[1])).await;
+    let ahead = add_thread(&app, pid, "미리거둔복선", Some(nodes[0]), Some(nodes[4])).await;
+    let plain = add_thread(&app, pid, "안정한복선", Some(nodes[0]), None).await;
+    let picked = add_thread(&app, pid, "고른복선", Some(nodes[0]), Some(nodes[2])).await;
+    let island = add_thread(&app, pid, "섬에서거둔복선", Some(nodes[0]), None).await;
+    for tid in [past, ahead, plain] {
+        app.post_form(&owner.client, &format!("/studio/{pid}/threads/{tid}/resolve"), &page, &[]).await;
+        assert_eq!(thread_state(&app, tid).await, ("resolved".to_string(), Some(nodes[2])), "거둠은 지금 쓰는 회차(3화)로 적어야 한다");
+    }
+    // 빈 값을 보내도 같다(폼의 빈 칸).
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{picked}/resolve"), &page, &[("resolved_node", "")]).await;
+    assert_eq!(thread_state(&app, picked).await.1, Some(nodes[2]));
+    // 거둔 회차를 고르면 그 회차다 — 거둔 뒤에도 고칠 수 있다.
+    for node in [nodes[1], nodes[4]] {
+        app.post_form(&owner.client, &format!("/studio/{pid}/threads/{picked}/resolve"), &page, &[("resolved_node", &node.to_string())]).await;
+        assert_eq!(thread_state(&app, picked).await, ("resolved".to_string(), Some(node)));
+    }
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{island}/resolve"), &page, &[("resolved_node", &nodes[4].to_string())]).await;
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{picked}/resolve"), &page, &[("resolved_node", &nodes[1].to_string())]).await;
+
+    // 화면 — 거둔 복선마다 거둔 회차를 고르는 칸이 있고 지금 값이 골라져 있다.
+    let html = app.cget_text(&owner.client, &page).await;
+    let done = bible_group(&html, "bv-th-done");
+    for tid in [past, ahead, plain, picked, island] {
+        assert!(done.contains(&format!(r#"data-resolved="{tid}""#)), "거둔 회차를 고르는 칸이 없다({tid}): {done}");
+    }
+    assert!(done.contains(&format!(r#"<option value="{}" selected>"#, nodes[1])) && done.contains(&format!(r#"<option value="{}" selected>"#, nodes[2])), "지금 값이 골라져 있지 않다: {done}");
+    assert!(done.contains("3화에서 거둠") && done.contains("2화에서 거둠"));
+
+    // 완료 보존 초기화 — 5화(섬)가 비워진다. 5화에서 거둔 것만 다시 열리고, 3화에서 미리 거둔 것은 그대로다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/reset"), &format!("/studio/{pid}/outline"), &[]).await;
+    assert_eq!(res.status(), 303);
+    let emptied: String = ondol_core::sqlx::query_scalar("SELECT content FROM book_nodes WHERE id=$1").bind(nodes[4]).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(emptied, "", "초기화가 5화를 비우지 않았다");
+    assert_eq!(thread_state(&app, island).await, ("open".to_string(), None));
+    assert_eq!(thread_state(&app, ahead).await, ("resolved".to_string(), Some(nodes[2])), "미리 거둔 복선이 초기화로 다시 열렸다");
+    assert_eq!(thread_state(&app, past).await.0, "resolved");
+
+    // 회차가 하나도 없는 책에서는 거둔 회차 없이 거둔 것이 된다.
+    let empty = new_book(&app, &owner, "빈책").await;
+    let lone = add_thread(&app, empty, "빈책복선", None, None).await;
+    app.post_form(&owner.client, &format!("/studio/{empty}/threads/{lone}/resolve"), &format!("/studio/{empty}/bible"), &[]).await;
+    assert_eq!(thread_state(&app, lone).await, ("resolved".to_string(), None));
+}
+
+/// 앞 카드를 정하지 않은 채 다른 회차에서 달라진 관계가 나오면 새 카드다 (D-326 12).
+/// 한 회차에 같은 두 사람의 관계가 둘이어도 둘 다 카드가 된다. 같은 말의 관계는 대기 카드가 하나뿐이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_changed_relation_is_a_new_card_while_the_earlier_one_still_waits() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "관계카드QA").await;
+    for node in [nodes[1], nodes[2]] {
+        ondol_core::sqlx::query("UPDATE book_nodes SET content=$2 WHERE id=$1").bind(node).bind(STORY).execute(&app.pool).await.unwrap();
+    }
+    let quote = "청운역은 육 년 전에 폐역이 됐다.";
+    let relation = |label: &str| format!(r#"{{"kind":"relation","from":"서이도","to":"문하진","label":"{label}","quote":"{quote}"}}"#);
+    let labels = |cards: &[serde_json::Value]| {
+        let mut all: Vec<String> = cards.iter().filter(|c| c["title"] == "서이도 → 문하진").map(|c| c["fields"][0][1].as_str().unwrap_or("?").to_string()).collect();
+        all.sort();
+        all
+    };
+    let id_of = |cards: &[serde_json::Value], label: &str| {
+        cards.iter().find(|c| c["fields"][0][1] == label).unwrap_or_else(|| panic!("`{label}` 카드가 없다: {cards:?}"))["id"].as_str().unwrap().to_string()
+    };
+
+    // 2화에서 "동료"를 뽑고 정하지 않는다.
+    let _two = FakeLlm::start(&app, items_reply(&relation("동료"))).await;
+    assert_eq!(extract(&app, &owner, pid, nodes[1]).await.1["added"].as_i64(), Some(1));
+    // 3화에서 달라진 관계 둘과, 2화의 것과 같은 말 하나가 나온다 — 새 카드는 둘이다.
+    let _three = FakeLlm::start(&app, items_reply(&[relation("등을 돌린 사이"), relation("서로 빚진 사이"), relation(" 동료 ")].join(","))).await;
+    let (code, body) = extract(&app, &owner, pid, nodes[2]).await;
+    assert_eq!((code, body["added"].as_i64()), (200, Some(2)), "달라진 관계가 대기 카드에 가려 사라졌다: {body}");
+    assert_eq!(labels(&cards(&app, &owner, pid, nodes[1]).await), ["동료"]);
+    let third = cards(&app, &owner, pid, nodes[2]).await;
+    assert_eq!(labels(&third), ["등을 돌린 사이", "서로 빚진 사이"]);
+    // 다시 뽑아도 늘지 않는다.
+    assert_eq!(extract(&app, &owner, pid, nodes[2]).await.1["added"].as_i64(), Some(0));
+
+    // 버린 것은 이름과 설명이 모두 같을 때만 다시 나오지 않는다 (D-325).
+    assert_eq!(decide(&app, &owner, pid, &id_of(&third, "서로 빚진 사이"), "dismiss").await.0, 200);
+    let _again = FakeLlm::start(&app, items_reply(&[relation("서로 빚진 사이"), relation("원수")].join(","))).await;
+    let (_, body) = extract(&app, &owner, pid, nodes[2]).await;
+    assert_eq!(body["added"].as_i64(), Some(1), "{body}");
+    let third = cards(&app, &owner, pid, nodes[2]).await;
+    assert_eq!(labels(&third), ["등을 돌린 사이", "원수"]);
+
+    // 받으면 각자 뽑은 회차부터의 관계가 된다. 한 회차에 같은 두 사람의 관계는 하나뿐이라 둘째는 넣지 못한다.
+    assert_eq!(decide(&app, &owner, pid, &id_of(&third, "등을 돌린 사이"), "accept").await.0, 200);
+    let two = cards(&app, &owner, pid, nodes[1]).await;
+    assert_eq!(decide(&app, &owner, pid, &id_of(&two, "동료"), "accept").await.0, 200);
+    let rows: Vec<(String, Option<i64>)> = relation_rows(&app, pid).await.into_iter().map(|r| (r.2, r.4)).collect();
+    assert_eq!(rows, [("등을 돌린 사이".to_string(), Some(nodes[2])), ("동료".to_string(), Some(nodes[1]))]);
+    let (code, body) = decide(&app, &owner, pid, &id_of(&third, "원수"), "accept").await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(relation_rows(&app, pid).await.len(), 2);
+    let _ = cast;
+}
+
+/// 앞 회차를 고쳐 뒤 회차가 "다시 봐야 함"(stale)이 되어도 글이 있으니 쓴 회차다 — 지금 쓰는 회차가 뒤로 돌아가지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_stale_episode_still_counts_as_written() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "스테일QA").await;
+    let page = format!("/studio/{pid}/bible");
+    add_thread(&app, pid, "지난복선", Some(nodes[0]), Some(nodes[1])).await;
+    let plain = add_thread(&app, pid, "안정한복선", Some(nodes[0]), None).await;
+    let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", "셋째화사건"), ("node", &nodes[2].to_string())]).await;
+    assert_eq!(code, 200, "{body}");
+    let shown = |html: &str| {
+        let events = bible_group(html, "bv-p-ev").to_string();
+        (bible_group(html, "bv-th-late").contains("지난복선"), events.contains(r#"data-state="shown""#), events.contains("지금 쓰는 3화까지"))
+    };
+    assert_eq!(shown(&app.cget_text(&owner.client, &page).await), (true, true, true));
+    // 1화를 고쳐 2·3화가 stale 이 됐다.
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='stale' WHERE id = ANY($1)").bind(vec![nodes[1], nodes[2]]).execute(&app.pool).await.unwrap();
+    assert_eq!(shown(&app.cget_text(&owner.client, &page).await), (true, true, true), "stale 회차를 안 쓴 회차로 셌다");
+    app.post_form(&owner.client, &format!("/studio/{pid}/threads/{plain}/resolve"), &page, &[]).await;
+    assert_eq!(thread_state(&app, plain).await.1, Some(nodes[2]));
+    // 글이 없는 stale 과 검토가 필요한 회차는 쓴 회차가 아니다(경계).
+    ondol_core::sqlx::query("UPDATE book_nodes SET content='' WHERE id=$1").bind(nodes[2]).execute(&app.pool).await.unwrap();
+    assert!(bible_group(&app.cget_text(&owner.client, &page).await, "bv-p-ev").contains("지금 쓰는 2화까지"));
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='needs_review' WHERE id=$1").bind(nodes[1]).execute(&app.pool).await.unwrap();
+    assert!(bible_group(&app.cget_text(&owner.client, &page).await, "bv-p-ev").contains("지금 쓰는 1화까지"));
+}
+
+/// 관계와 사건은 탭에서 고치고 지운다. 나오는 회차를 잃은 사건은 회차를 다시 골라 되살린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn relations_and_events_are_fixed_and_removed_from_their_tabs() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "고치기QA").await;
+    let page = format!("/studio/{pid}/bible");
+    let (_, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &cast[0].to_string()), ("to", &cast[1].to_string()), ("label", "동료"), ("note", "덧말"), ("start", &nodes[1].to_string())]).await;
+    let rid = body["id"].as_i64().unwrap();
+    let (_, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", "막차가 선다"), ("story_time", "그날 밤"), ("node", &nodes[2].to_string())]).await;
+    let eid = body["id"].as_i64().unwrap();
+    // 3화를 지우면 사건은 자리를 잃는다.
+    ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nodes[2]).execute(&app.pool).await.unwrap();
+
+    let html = app.cget_text(&owner.client, &page).await;
+    let (rel, ev) = (bible_group(&html, "bv-p-rel"), bible_group(&html, "bv-p-ev"));
+    for (what, panel, needle) in [
+        ("관계 고치기 단추", rel, format!(r#"data-open="rel-edit" data-id="{rid}""#)),
+        ("관계 지우기", rel, format!(r#"action="/studio/{pid}/bible/relation/{rid}/delete""#)),
+        ("관계 고치기 폼", rel, r#"id="bv-f-rel-edit""#.to_string()),
+        ("사건 고치기 단추", ev, format!(r#"data-open="ev-edit" data-id="{eid}""#)),
+        ("사건 지우기", ev, format!(r#"action="/studio/{pid}/bible/event/{eid}/delete""#)),
+        ("사건 고치기 폼", ev, r#"id="bv-f-ev-edit""#.to_string()),
+        ("자리 잃은 사건", ev, r#"data-state="lost""#.to_string()),
+    ] {
+        assert!(panel.contains(&needle), "{what} 이(가) 없다");
+    }
+    // 지우기는 확인을 거친다.
+    assert_eq!(rel.matches("onsubmit=\"return confirm(").count(), 1, "관계 지우기에 확인이 없다");
+    assert_eq!(ev.matches("onsubmit=\"return confirm(").count(), 1, "사건 지우기에 확인이 없다");
+
+    // 회차를 다시 고르면 되살아난다.
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/event/{eid}"), &[("title", "막차가 멈춘다"), ("story_time", ""), ("node", &nodes[1].to_string())]).await;
+    assert_eq!(code, 200, "{body}");
+    let ev = bible_group(&app.cget_text(&owner.client, &page).await, "bv-p-ev").to_string();
+    assert!(ev.contains("막차가 멈춘다") && ev.contains(r#"data-state="shown""#) && !ev.contains(r#"data-state="lost""#), "{ev}");
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{rid}"), &[("label", "등을 돌린 사이"), ("note", ""), ("start", "")]).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(relation_rows(&app, pid).await, [(cast[0], cast[1], "등을 돌린 사이".to_string(), true, None)]);
+
+    // 지우면 각자의 탭으로 돌아온다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/bible/relation/{rid}/delete"), &page, &[]).await;
+    assert_eq!(location(&res), format!("/studio/{pid}/bible#relations"));
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/bible/event/{eid}/delete"), &page, &[]).await;
+    assert_eq!(location(&res), format!("/studio/{pid}/bible#events"));
+    assert!(relation_rows(&app, pid).await.is_empty() && event_rows(&app, pid).await.is_empty());
+}
+
+/// 거둘 회차는 심은 회차보다 앞일 수 없다 — 추가할 때도, 나중에 고를 때도. 심은 그 회차는 된다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_thread_cannot_be_due_before_it_was_planted() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, _) = book_with_cast(&app, &owner, "거둘회차QA").await;
+    let page = format!("/studio/{pid}/bible");
+    let count = || {
+        let app = &app;
+        async move { ondol_core::sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM book_threads WHERE project_id=$1").bind(pid).fetch_one(&app.pool).await.unwrap() }
+    };
+    // 3화에 심고 2화에 거둔다 — 받지 않는다.
+    let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/add"), &page, &[("label", "앞선복선"), ("planted_node", &nodes[2].to_string()), ("due_node", &nodes[1].to_string())]).await;
+    assert_eq!(res.status(), 400);
+    assert_eq!(count().await, 0, "심은 회차보다 앞선 거둘 회차를 받았다");
+    // 같은 회차와 뒤 회차는 된다. 심은 회차가 없으면 어느 회차든 된다.
+    for (label, planted, due) in [("같은회차", Some(nodes[2]), nodes[2]), ("뒤회차", Some(nodes[2]), nodes[4]), ("심은곳없음", None, nodes[0])] {
+        let planted = planted.map(|n: i64| n.to_string()).unwrap_or_default();
+        let res = app.post_form(&owner.client, &format!("/studio/{pid}/threads/add"), &page, &[("label", label), ("planted_node", &planted), ("due_node", &due.to_string())]).await;
+        assert_eq!(res.status(), 303, "{label}");
+    }
+    assert_eq!(count().await, 3);
+    let tid: i64 = ondol_core::sqlx::query_scalar("SELECT id FROM book_threads WHERE project_id=$1 AND label='뒤회차'").bind(pid).fetch_one(&app.pool).await.unwrap();
+    for (node, want) in [(nodes[1], (400, Some("early"))), (nodes[0], (400, Some("early"))), (nodes[2], (200, None)), (nodes[3], (200, None))] {
+        let (code, body) = studio_fetch(&app, &owner, pid, &format!("threads/{tid}/due"), &[("due_node", &node.to_string())]).await;
+        assert_eq!((code, body["error"].as_str()), want, "{body}");
+    }
+    let kept: Option<i64> = ondol_core::sqlx::query_scalar("SELECT due_node FROM book_threads WHERE id=$1").bind(tid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(kept, Some(nodes[3]));
+    // 추가 폼은 저장 알림을 띄운다.
+    let panel = bible_group(&app.cget_text(&owner.client, &page).await, "bv-p-th").to_string();
+    assert!(panel.contains(&format!(r#"action="/studio/{pid}/threads/add" data-toast="복선을 저장했습니다.""#)), "복선 추가 폼에 저장 알림이 없다");
+}
+
+/// 집필 화면의 "AI가 함께 읽는 것"은 그 회차에 실제로 보내는 관계·사건의 수를 적는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn the_writing_screen_counts_the_relations_and_events_it_sends() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "읽는것QA").await;
+    let (a, b, c) = (cast[0].to_string(), cast[1].to_string(), cast[2].to_string());
+    // 서이도→문하진: 처음부터·4화부터(둘 중 하나만 간다), 문하진→서이도: 숨김, 윤 역장→서이도: 5화부터.
+    for (from, to, label, start) in [(&a, &b, "동료", String::new()), (&a, &b, "원수", nodes[3].to_string()), (&c, &a, "스승", nodes[4].to_string())] {
+        assert_eq!(studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", from), ("to", to), ("label", label), ("start", &start)]).await.0, 200);
+    }
+    let (_, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &b), ("to", &a), ("label", "숨긴관계"), ("start", "")]).await;
+    assert_eq!(set_ai_hidden(&app, &owner, pid, "relation", body["id"].as_i64().unwrap(), "", true).await.0, 200);
+    for (title, node) in [("첫화사건", nodes[0]), ("넷째화사건", nodes[3]), ("다섯째화사건", nodes[4])] {
+        assert_eq!(studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", title), ("node", &node.to_string())]).await.0, 200);
+    }
+    let reads = |html: &str, what: &str| {
+        let at = html.find(&format!(r#"data-reads="{what}""#)).unwrap_or_else(|| panic!("읽는 것에 {what} 이(가) 없다"));
+        let tail = &html[at..];
+        let line = &tail[..tail.find("</li>").unwrap()];
+        line.rsplit("<span>").next().unwrap().trim_end_matches("</span>").to_string()
+    };
+    for (node, relations, events) in [(nodes[0], "1", "1"), (nodes[3], "1", "2"), (nodes[4], "2", "3")] {
+        let html = app.cget_text(&owner.client, &format!("/studio/{pid}/node/{node}")).await;
+        assert_eq!((reads(&html, "relations").as_str(), reads(&html, "events").as_str()), (relations, events), "{node}");
+    }
+}
+
+/// 가장 나중 관계만 숨기면 그 앞의 관계가 "지금의 관계"로 모델에 간다 (D-326 — 뜻한 동작).
+/// 숨긴다는 것은 "그 줄을 보내지 않는다"이지 "두 사람의 관계를 모두 보내지 않는다"가 아니다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn hiding_only_the_latest_relation_sends_the_one_before_it() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply { body: r#"{"text":"이어 쓴 글"}"#.into(), ..Default::default() }).await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "숨긴최신QA").await;
+    let (a, b) = (cast[0].to_string(), cast[1].to_string());
+    assert_eq!(studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &a), ("to", &b), ("label", "앞관계QS"), ("start", "")]).await.0, 200);
+    let (_, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &a), ("to", &b), ("label", "숨긴최신관계QS"), ("start", &nodes[1].to_string())]).await;
+    assert_eq!(set_ai_hidden(&app, &owner, pid, "relation", body["id"].as_i64().unwrap(), "", true).await.0, 200);
+    let (code, body) = node_fetch(&app, &owner, pid, nodes[2], "assist", &[("mode", "continue"), ("selection", ""), ("before", "앞 글"), ("after", ""), ("base_version", "0")]).await;
+    assert_eq!(code, 200, "{body}");
+    let sent = llm.prompts().join("\n");
+    assert!(sent.contains("앞관계QS"), "숨긴 것 앞의 관계가 가지 않았다");
+    assert!(!sent.contains("숨긴최신관계QS"), "숨긴 관계가 모델에 갔다");
+    llm.finish(&app, pid).await;
+}
+
+/// 관계·사건의 글자 길이에는 서버 상한이 있다 — 화면의 입력 칸과 같은 길이다. 딱 그 길이는 받는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn relation_and_event_text_has_a_length_limit() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let owner = app.register_admin().await;
+    let (pid, nodes, cast) = book_with_cast(&app, &owner, "길이QA").await;
+    let (a, b, c, node) = (cast[0].to_string(), cast[1].to_string(), cast[2].to_string(), nodes[0].to_string());
+    let long = |n: usize| "가".repeat(n);
+    // 추가 — 넘으면 `long`, 아무것도 생기지 않는다.
+    for (label, note) in [(long(201), String::new()), ("동료".to_string(), long(501))] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &a), ("to", &b), ("label", &label), ("note", &note), ("start", "")]).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some("long")), "{body}");
+    }
+    for (title, time, note) in [(long(201), String::new(), String::new()), ("일".to_string(), long(101), String::new()), ("일".to_string(), String::new(), long(501))] {
+        let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", &title), ("story_time", &time), ("note", &note), ("node", &node)]).await;
+        assert_eq!((code, body["error"].as_str()), (400, Some("long")), "{body}");
+    }
+    assert!(relation_rows(&app, pid).await.is_empty() && event_rows(&app, pid).await.is_empty());
+    // 딱 상한은 받는다(글자 수로 센다 — 한글 200자는 600바이트다).
+    let (code, body) = studio_fetch(&app, &owner, pid, "bible/relation/add", &[("from", &a), ("to", &c), ("label", &long(200)), ("note", &long(500)), ("start", "")]).await;
+    assert_eq!(code, 200, "{body}");
+    let rid = body["id"].as_i64().unwrap();
+    let (code, body) = studio_fetch(&app, &owner, pid, "bible/event/add", &[("title", &long(200)), ("story_time", &long(100)), ("note", &long(500)), ("node", &node)]).await;
+    assert_eq!(code, 200, "{body}");
+    let eid = body["id"].as_i64().unwrap();
+    // 고칠 때도 같다 — 넘으면 그대로 둔다.
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/relation/{rid}"), &[("label", &long(201))]).await;
+    assert_eq!((code, body["error"].as_str()), (400, Some("long")), "{body}");
+    let (code, body) = studio_fetch(&app, &owner, pid, &format!("bible/event/{eid}"), &[("story_time", &long(101))]).await;
+    assert_eq!((code, body["error"].as_str()), (400, Some("long")), "{body}");
+    assert_eq!(relation_rows(&app, pid).await[0].2.chars().count(), 200);
 }

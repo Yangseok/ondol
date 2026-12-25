@@ -465,7 +465,7 @@ async fn process_one(
     }
 
     let budget = budget_for(preset.context_window);
-    let ctx = load_writing_context(state, project_id, order_index, &brief, &budget, true).await?;
+    let ctx = load_writing_context(state, project_id, node_id, order_index, &brief, &budget, true).await?;
     ctx.omitted.log(node_id);
     let (characters, lore, open_threads) = (ctx.bible.characters(), ctx.bible.lore(), ctx.bible.open_threads());
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
@@ -490,7 +490,10 @@ async fn process_one(
         canon: ctx.bible.canon(),
         characters: &characters,
         lore: &lore,
-        open_threads: &open_threads,
+        relations: &ctx.relations,
+        events: &ctx.events,
+        // 이 절에서 거두기로 한 복선에는 그 말이 붙는다. 후처리에는 이름만 보낸다 — 모델이 거뒀다고 답한 이름을 견줘야 한다.
+        open_threads: &ctx.open_threads,
         rolling_summary: &ctx.rolling,
         rag: &ctx.rag,
         prev_tail: &prev_tail,
@@ -762,6 +765,10 @@ async fn process_review(
     // 캐논(불변 원문) + 전체 줄거리 요약(앞뒤 일관성) + 직전 꼬리/직후 머리(연속성).
     let bible = PromptBible::load(&state.pool, project_id).await?;
     let (characters, lore) = (bible.characters(), bible.lore());
+    let budget = budget_for(preset.context_window);
+    // 이 절을 쓸 때의 관계와 이 절까지의 사건만 (D-326).
+    let (relations, relations_dropped) = super::bible::capped_lines(bible.relations_at(order_index), budget.story_cap);
+    let (events, events_dropped) = super::bible::capped_lines(bible.events_at(order_index), budget.story_cap);
     let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(
         "SELECT summary, content FROM book_nodes WHERE project_id=$1 AND kind='section' AND content<>'' ORDER BY order_index",
     )
@@ -771,12 +778,13 @@ async fn process_review(
     .into_iter()
     .map(|(s, c)| summary_or_excerpt(&s, &c))
     .collect();
-    let budget = budget_for(preset.context_window);
     let (outline, dropped) = join_budget(&summaries, budget.summary_budget);
     Omitted {
         canon: bible.canon().len() - canon_capped(bible.canon(), budget.canon_cap).len(),
         summaries: dropped,
         stale_summaries: 0,
+        relations: relations_dropped,
+        events: events_dropped,
     }
     .log(node_id);
     let prev: Option<String> = sqlx::query_scalar(
@@ -798,6 +806,8 @@ async fn process_review(
         canon: bible.canon(),
         characters: &characters,
         lore: &lore,
+        relations: &relations,
+        events: &events,
         outline: &outline,
         prev_tail: &prev.map(|c| tail_chars(&c, 400)).unwrap_or_default(),
         next_head: &next.map(|c| head_chars(&c, 400)).unwrap_or_default(),

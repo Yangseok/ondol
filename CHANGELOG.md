@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-325)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-326)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -54,6 +54,20 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 집필 후처리는 작가가 카드에서 버린 사실을 승인 전 캐논으로 다시 쌓지 않는다(D-325).
 - **템플릿 컨텍스트 추가**(D-325, 기존 키는 유지): `studio/node.html` 에 `proposal_count`(이 회차의 남은 카드 수)·`proposal_ran`(이 회차에서 뽑은 적이 있는가). 새 `studio/proposals.html` 은 `project`, `episodes[]`(`id`·`no`·`title`·`has_text`·`cards`), `current`(고른 회차, 없으면 null), `ran`, `studio_screen = "proposals"` 를 받는다.
 - **동작 변경**: 숨긴 항목과 "같은 이름"을 견줄 때(D-324) 보이지 않는 글자·풀어 쓴 한글 자모·전각/반각 차이를 같은 이름으로 본다(D-325). 더 많이 걸러지는 쪽으로만 바뀐다.
+- **주소 이동**(D-326): "복선 추적" 화면이 작품 바이블의 **복선 탭**으로 옮겨졌다. `GET /studio/{id}/threads` 는 `/studio/{id}/bible#threads` 로 보내고(303), 왼쪽 메뉴의 복선 항목은 없앴다. 복선을 더하고·거두고·다시 열고·지우는 `POST /studio/{id}/threads/…` 는 그대로이며 끝나면 복선 탭으로 돌아간다. `/studio/{id}/threads` 로 링크를 건 테마·파생 사이트는 그대로 동작하지만 `…/bible#threads` 로 바꾸기를 권한다.
+- **Removed**(D-326): 템플릿 `studio/threads.html`. 이 파일을 덮어쓴 테마는 더 쓰이지 않는다 — 고친 내용은 `studio/bible.html` 의 복선 탭으로 옮길 것. `studio/bible.html` 의 컨텍스트 `threads` 도 없앴다(아래 `story.thread_list` 로 대신한다). `studio/bible.html` 을 덮어쓴 테마는 탭 다섯을 그리도록 고쳐야 관계·사건·복선을 쓸 수 있다.
+- **Added**(D-326): 인물 관계·사건 순서·복선의 거둘 회차. 작품 바이블의 탭이 다섯이 됐다(설정 자료·관계·사건·복선·AI에 보내지 않기, 주소 끝 `#relations`·`#events`·`#threads`·`#ai`). 길: `POST …/bible/relation/add`, `…/bible/relation/{item}`, `…/bible/event/add`, `…/bible/event/{item}`, `…/bible/event/{item}/move`, `…/threads/{tid}/due`(모두 JSON). `…/bible/{kind}/{item}/delete`·`/visibility` 의 `kind` 에 `relation`·`event` 가 더해졌다. `…/threads/add` 는 `due_node` 도 받는다.
+- **Added**: 마이그레이션 `0063_studio_relations`(기동 시 자동 적용, studio) — `book_relations`, `book_events`, `book_threads.due_node`. 추가만 한다.
+- **동작 변경**(D-326): 본문 집필·퇴고·고른 문장 AI 의 프롬프트에 그 절까지의 인물 관계와 사건이 실린다(적어 둔 것이 없으면 프롬프트는 그대로다). 그 절에서 거두기로 한 복선에는 "이번 절에서 회수"가 붙는다. 고른 문장 AI·이어쓰기에도 거두지 않은 복선이 실린다.
+- **동작 변경**(D-326): 복선을 "거둠"으로 바꿀 때 회차를 주지 않으면(빈 값 포함) 지금 쓰는 회차가 거둔 회차로 적힌다. 예전에는 비어 있었다. 거둔 회차는 거둔 복선의 줄에서 골라 고친다(`resolved_node`).
+- **동작 변경**(D-326): 거둘 회차가 심은 회차보다 앞이면 받지 않는다 — `POST …/threads/add` 는 400, `POST …/threads/{tid}/due` 는 400 `early`.
+- **동작 변경**(D-326): 관계·사건의 글자 상한(관계의 말·사건 이름 200자, 덧붙임 500자, 이야기 속 언제 100자). 넘으면 400 `long`.
+- **동작 변경**(D-326): 집필 화면의 "AI가 함께 읽는 것"에 그 회차에 보내는 관계·사건의 수가 더해졌다(컨텍스트 `sent_relations`·`sent_events`). `studio/node.html` 을 덮어쓴 테마에는 보이지 않는다.
+- **Removed**(D-326): 옛 복선 화면의 번역 키 `st.threads_heading`·`st.threads_tip`·`st.threads_desc`·`st.resolve_tip`·`st.planted_tip`·`st.planted_prefix`·`st.resolved_prefix`·`st.resolved_at_ph`·`st.no_threads`. 테마가 이 키를 쓰면 키 이름이 그대로 보인다.
+- **동작 변경**(D-326): 설정 제안 카드가 관계·사건도 받는다(`kind` `relation`·`event`). 받기의 답에 409 `character`(설정 자료에 없는 인물)가 더해졌다. 예전에는 형식이 틀린 것으로 세어 버렸다.
+- **BREAKING**(D-326): `book::load_writing_context` 가 절 번호(`node_id`)를 받는다. `book::{SectionInput, ReviewInput}` 에 `relations`·`events`, `WritingContext` 에 `relations`·`events`·`open_threads`, `Omitted` 에 `relations`·`events`, `Budget` 에 `story_cap` 칸이 생겼다 — 이 구조체를 직접 만드는 파생 사이트는 칸을 채워야 한다. `book::ProposalKind` 에 `Relation`·`Event` 가 생겼다(`ALL` 은 여섯) — 빠짐없이 가르는 `match` 는 가지를 더해야 한다.
+- **Added**(D-326): `domain::storyline`(`Start`, `effective_relations`, `event_visible`, `thread_overdue`, `current_episode`), `PromptBible::{relations_at, events_at, open_threads_at, hides}`.
+- **템플릿 컨텍스트 추가**(D-326): `studio/bible.html` 의 `story` — `episodes[]`(`id`·`no`·`title`), `current`·`at`(지금 쓰는 회차·관계 탭의 기준 회차, 없으면 null), `pairs[]`(`from_id`·`to_id`·`from_name`·`to_name`·`steps[]`: `id`·`label`·`note`·`state` now|past|later|lost·`start_no`·`start_node`·`ai_hidden`), `events[]`(`id`·`title`·`note`·`story_time`·`state` shown|later|lost·`episode_no`·`node_id`·`ai_hidden`), `threads.{late,now,rest,done}[]`(`id`·`label`·`open`·`planted_no`·`resolved_no`·`resolved_node`·`due_node`·`due_no`·`from_no`·`ai_hidden`), `thread_list[]`(`id`·`label`·`ai_hidden`). `characters[]` 에 `relation_count`. 주소의 `?at={절 번호}` 가 관계 탭의 기준 회차를 바꾼다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

@@ -200,6 +200,8 @@ mod write;
 mod critique;
 mod media;
 mod proposals;
+/// 작품 바이블의 관계·사건·복선 탭 — 회차에 따라 달라지는 설정 (D-326).
+mod storyline;
 pub use projects::*;
 pub use outline::*;
 pub use bible::*;
@@ -210,6 +212,7 @@ pub use write::*;
 pub use critique::*;
 pub use media::*;
 pub use proposals::*;
+pub use storyline::{event_add, event_move, event_update, relation_add, relation_update, thread_due};
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
@@ -233,6 +236,11 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/bible/character/{item}", post(character_update))
         .route("/studio/{id}/bible/lore/{item}", post(lore_update))
         .route("/studio/{id}/bible/beat/{item}", post(beat_update))
+        .route("/studio/{id}/bible/relation/add", post(relation_add))
+        .route("/studio/{id}/bible/relation/{item}", post(relation_update))
+        .route("/studio/{id}/bible/event/add", post(event_add))
+        .route("/studio/{id}/bible/event/{item}", post(event_update))
+        .route("/studio/{id}/bible/event/{item}/move", post(event_move))
         .route("/studio/{id}/bible/{kind}/{item}/delete", post(bible_delete))
         .route("/studio/{id}/bible/{kind}/{item}/visibility", post(bible_visibility))
         .route("/studio/{id}/suggest", post(bible_suggest))
@@ -241,6 +249,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/threads/{tid}/resolve", post(thread_resolve))
         .route("/studio/{id}/threads/{tid}/reopen", post(thread_reopen))
         .route("/studio/{id}/threads/{tid}/delete", post(thread_delete))
+        .route("/studio/{id}/threads/{tid}/due", post(thread_due))
         .route("/studio/{id}/outline", get(outline))
         .route("/studio/{id}/outline/status", get(outline_status))
         .route("/studio/{id}/outline/gen-status", get(outline_gen_status))

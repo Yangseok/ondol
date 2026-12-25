@@ -1292,8 +1292,9 @@ test.describe('AI에 보내지 않기', () => {
     const canon = page.locator('#bv-p-set details', { hasText: '밤 열차는 혼자 있을 때만 온다' });
     await expect(canon.getByText('AI에 보내지 않음')).toBeVisible();
     await expect(page.locator('#bv-p-set details', { hasText: '서이도' }).first().getByText('AI에 보내지 않음')).toBeHidden();
+    // 복선은 작품 바이블의 복선 탭에 있다 — 옛 주소로 가도 그 탭이 열린다 (D-326).
     await page.goto(`/studio/${pid}/threads`);
-    await expect(page.getByText('AI에 보내지 않음')).toBeVisible();
+    await expect(page.locator('#bv-p-th li', { hasText: '두 번째 칸의 승객' }).getByText('AI에 보내지 않음')).toBeVisible();
 
     // 끄면 표시도 사라진다.
     await page.goto(`/studio/${pid}/bible#ai`);
@@ -1375,7 +1376,8 @@ test.describe('AI에 보내지 않기', () => {
     await page.goto(`/studio/${pid}/bible`);
     const set = page.getByRole('tab', { name: '설정 자료' }), ai = page.getByRole('tab', { name: 'AI에 보내지 않기' });
     await set.focus();
-    await page.keyboard.press('ArrowRight');
+    // 탭이 다섯이 됐다 (D-326) — 첫 탭에서 왼쪽으로 가면 끝 탭이고, 끝 탭에서 오른쪽으로 가면 첫 탭이다.
+    await page.keyboard.press('ArrowLeft');
     await expect(ai).toBeFocused();
     await expect(ai).toHaveAttribute('aria-selected', 'true');
     await expect(set).toHaveAttribute('tabindex', '-1');

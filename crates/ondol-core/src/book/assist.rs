@@ -126,7 +126,9 @@ pub fn build_assist_prompt(i: &AssistInput<'_>, ctx: &WritingContext) -> (String
     list("절대 지켜야 할 설정(불변)", &canon);
     list("등장인물(말투·성격 일관 유지)", &ctx.bible.characters());
     list("세계관·설정", &ctx.bible.lore());
-    list("아직 회수 안 된 복선", &ctx.bible.open_threads());
+    list("인물 관계(이 절 기준)", &ctx.relations);
+    list("지금까지 일어난 사건(이야기 속 순서)", &ctx.events);
+    list("아직 회수 안 된 복선", &ctx.open_threads);
     list("관련 절(참고)", &ctx.rag);
     for (label, text) in [
         ("작품 시놉시스", i.synopsis.trim()),
@@ -229,6 +231,9 @@ mod tests {
             rolling: "앞 절의 요약".into(),
             rag: vec!["1절: 관련 요약".into()],
             canon_cap: 12,
+            relations: vec![],
+            events: vec![],
+            open_threads: vec![],
             omitted: Omitted::default(),
         }
     }

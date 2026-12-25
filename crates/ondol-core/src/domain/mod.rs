@@ -48,6 +48,8 @@ pub mod shop;
 pub mod social;
 pub mod social_rule;
 pub mod social_timing;
+/// 회차에 따라 달라지는 설정 — 관계·사건·거둘 회차 (D-326).
+pub mod storyline;
 pub mod text;
 #[cfg(feature = "studio")]
 pub mod text_diff;

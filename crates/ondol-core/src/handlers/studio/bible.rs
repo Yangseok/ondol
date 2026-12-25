@@ -10,6 +10,7 @@ use crate::AppState;
 use super::*;
 
 // ── /studio/{id}/bible — 작품 바이블(캐논·캐릭터·세계관·플롯비트) (D-070 §1) ──────────
+// 관계·사건·복선 탭이 그리는 것과 그 저장은 `storyline.rs` 에 있다 (D-326).
 // 여기 등록한 설정은 집필·퇴고 프롬프트에 주입돼 장편 일관성을 유지한다.
 #[derive(Serialize, sqlx::FromRow)]
 struct CanonRow { id: i64, statement: String, status: String, source: String, ai_hidden: bool }
@@ -21,14 +22,13 @@ struct CharacterRow {
     secret: String,
     ai_hidden: bool,
     ai_hidden_fields: Vec<String>,
+    /// 이 인물이 낀 관계의 수 — 인물을 지우면 함께 사라진다고 지우기 전에 알린다 (D-326).
+    relation_count: i64,
 }
 #[derive(Serialize, sqlx::FromRow)]
 struct LoreRow { id: i64, kind: String, key: String, value: String, ai_hidden: bool }
 #[derive(Serialize, sqlx::FromRow)]
 struct BeatRow { id: i64, label: String, description: String, ai_hidden: bool }
-#[derive(Serialize, sqlx::FromRow)]
-struct ThreadVisibility { id: i64, label: String, ai_hidden: bool }
-
 /// 작가가 보는 작품 바이블 — 승인 전 캐논까지 전부. 모델에 보내는 자료는 이것이 아니라
 /// [`crate::book::PromptBible`] 이다 (D-318).
 #[derive(Serialize)]
@@ -47,31 +47,39 @@ pub(super) async fn load_author_bible(state: &AppState, id: i64) -> Result<Autho
              ORDER BY (status = 'pending') DESC, id",
         ).bind(id).fetch_all(&state.pool).await?,
         characters: sqlx::query_as(
-            "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships, secret, ai_hidden, ai_hidden_fields FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+            "SELECT c.id, c.name, c.role, c.appearance, c.personality, c.motivation, c.flaw, c.arc, c.voice, c.relationships, c.secret, c.ai_hidden, c.ai_hidden_fields,
+                    (SELECT COUNT(*) FROM book_relations r
+                      WHERE r.project_id = c.project_id AND (r.from_character = c.id OR r.to_character = c.id)) AS relation_count
+               FROM book_characters c WHERE c.project_id=$1 ORDER BY c.order_index, c.id").bind(id).fetch_all(&state.pool).await?,
         lore: sqlx::query_as(r#"SELECT id, kind, "key", value, ai_hidden FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?,
         beats: sqlx::query_as("SELECT id, label, description, ai_hidden FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
     })
 }
 
+#[derive(Deserialize)]
+pub struct BibleQuery {
+    /// 관계 탭의 기준 회차(절 번호). 숫자가 아니거나 이 책의 절이 아니면 지금 쓰는 회차다.
+    #[serde(default)]
+    pub at: String,
+}
+
+/// GET /studio/{id}/bible — 탭 다섯: 설정 자료 · 관계 · 사건 · 복선 · AI에 보내지 않기 (D-326).
 pub async fn bible_page(
     State(state): State<AppState>,
     session: Session,
     StudioProject { user, project }: StudioProject,
+    axum::extract::Query(query): axum::extract::Query<BibleQuery>,
 ) -> Result<Response> {
     let bible = load_author_bible(&state, project.id).await?;
+    let story = super::storyline::load_storyline(&state.pool, project.id, query.at.trim().parse().ok()).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("canon", &bible.canon);
     ctx.insert("characters", &bible.characters);
     ctx.insert("lore", &bible.lore);
     ctx.insert("beats", &bible.beats);
-    // "AI에 보내지 않기" 탭은 복선까지 한 자리에서 고른다.
-    let threads: Vec<ThreadVisibility> =
-        sqlx::query_as("SELECT id, label, ai_hidden FROM book_threads WHERE project_id=$1 ORDER BY id")
-            .bind(project.id)
-            .fetch_all(&state.pool)
-            .await?;
-    ctx.insert("threads", &threads);
+    // 관계·사건·복선 탭과 "AI에 보내지 않기" 탭이 함께 쓴다.
+    ctx.insert("story", &story);
     ctx.insert("studio_screen", "bible");
     Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
 }
@@ -201,10 +209,18 @@ pub async fn bible_delete(State(state): State<AppState>, StudioProject { .. }: S
         "character" => "book_characters",
         "lore" => "book_lore",
         "beat" => "book_plot_beats",
+        "relation" => "book_relations",
+        "event" => "book_events",
         _ => return Ok(Redirect::to(&format!("/studio/{id}/bible"))),
     };
     sqlx::query(&format!("DELETE FROM {table} WHERE id=$1 AND project_id=$2")).bind(item).bind(id).execute(&state.pool).await?;
-    Ok(Redirect::to(&format!("/studio/{id}/bible")))
+    // 지운 것이 있던 탭으로 돌아간다.
+    let tab = match kind.as_str() {
+        "relation" => "#relations",
+        "event" => "#events",
+        _ => "",
+    };
+    Ok(Redirect::to(&format!("/studio/{id}/bible{tab}")))
 }
 
 #[derive(Deserialize)]
@@ -239,6 +255,8 @@ pub async fn bible_visibility(
         "lore" => "book_lore",
         "beat" => "book_plot_beats",
         "thread" => "book_threads",
+        "relation" => "book_relations",
+        "event" => "book_events",
         _ => return Ok(answer(StatusCode::NOT_FOUND, serde_json::json!({"error": "not_found"}))),
     };
     let field = form.field.trim();
@@ -491,89 +509,54 @@ pub async fn plan_draft(
 // ── /studio/{id}/threads — 복선(떡밥) 추적 (D-070 §3.5) ──────────
 // 회수해야 할 복선을 등록해 두면 ①집필 시 writer 프롬프트에 "회수 안 된 복선"으로
 // 주입되고 ②발행 전 미회수 경고가 뜬다. planted/resolved_node는 절을 가리킨다(FK SET NULL).
-#[derive(Serialize, sqlx::FromRow)]
-struct ThreadRow {
-    id: i64,
-    label: String,
-    status: String,
-    planted_node: Option<i64>,
-    resolved_node: Option<i64>,
-    planted_title: Option<String>,
-    resolved_title: Option<String>,
-    ai_hidden: bool,
+/// 복선 탭의 주소 — 복선을 고친 뒤 돌아갈 곳.
+fn threads_tab(id: i64) -> String {
+    format!("/studio/{id}/bible#threads")
 }
 
-#[derive(Serialize, sqlx::FromRow)]
-struct SectionOpt {
-    id: i64,
-    label: String,
-}
-
-async fn section_options(state: &AppState, project_id: i64) -> Result<Vec<SectionOpt>> {
-    Ok(sqlx::query_as::<_, SectionOpt>(
-        r#"SELECT s.id, COALESCE(c.title,'') || ' › ' || s.title AS label
-           FROM book_nodes s LEFT JOIN book_nodes c ON c.id = s.parent_id
-           WHERE s.project_id=$1 AND s.kind='section' ORDER BY s.order_index"#,
-    )
-    .bind(project_id)
-    .fetch_all(&state.pool)
-    .await?)
-}
-
-pub async fn threads_page(
-    State(state): State<AppState>,
-    session: Session,
-    StudioProject { user, project }: StudioProject,
-) -> Result<Response> {
-    let id = project.id;
-    let threads = sqlx::query_as::<_, ThreadRow>(
-        r#"SELECT t.id, t.label, t.status, t.planted_node, t.resolved_node,
-                  p.title AS planted_title, r.title AS resolved_title, t.ai_hidden
-           FROM book_threads t
-           LEFT JOIN book_nodes p ON p.id = t.planted_node AND p.project_id = t.project_id
-           LEFT JOIN book_nodes r ON r.id = t.resolved_node AND r.project_id = t.project_id
-           WHERE t.project_id=$1 ORDER BY (t.status='resolved'), t.id"#,
-    )
-    .bind(id)
-    .fetch_all(&state.pool)
-    .await?;
-    let sections = section_options(&state, id).await?;
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("project", &project);
-    ctx.insert("threads", &threads);
-    ctx.insert("sections", &sections);
-    ctx.insert("studio_screen", "threads");
-    Ok(render(&state, "studio/threads.html", &ctx)?.into_response())
+/// GET /studio/{id}/threads — 옛 "복선 추적" 화면의 주소. 작품 바이블의 복선 탭으로 보낸다 (D-326).
+///
+/// 화면은 합쳤지만 주소는 남긴다 — 책갈피와 다른 글에 적어 둔 링크가 깨지지 않게.
+pub async fn threads_page(StudioProject { project, .. }: StudioProject) -> Redirect {
+    Redirect::to(&threads_tab(project.id))
 }
 
 #[derive(Deserialize)]
 pub struct ThreadAddForm {
     pub label: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::outline::empty_string_as_none")]
     pub planted_node: Option<i64>,
+    /// 거두기로 한 회차 (D-326). 없어도 된다.
+    #[serde(default, deserialize_with = "super::outline::empty_string_as_none")]
+    pub due_node: Option<i64>,
 }
 
 pub async fn thread_add(
     State(state): State<AppState>,
     StudioProject { project, .. }: StudioProject,
     Form(form): Form<ThreadAddForm>,
-) -> Result<Redirect> {
+) -> Result<Response> {
     let id = project.id;
+    // 심기도 전에 거둘 수는 없다 — 넣자마자 "지남"이 된다. 화면의 폼도 막지만 여기서도 받지 않는다.
+    if super::storyline::due_before_planted(&state.pool, id, form.due_node, form.planted_node).await? {
+        return Ok(axum::http::StatusCode::BAD_REQUEST.into_response());
+    }
     if !form.label.trim().is_empty() {
         // 절 번호는 폼에서 온다 — 이 책의 절이 아니면 비워 둔다.
         sqlx::query(
-            "INSERT INTO book_threads (project_id, label, planted_node, status)
-             VALUES ($1,$2,(SELECT id FROM book_nodes WHERE id=$3 AND project_id=$1 AND kind='section'),'open')",
+            "INSERT INTO book_threads (project_id, label, planted_node, due_node, status)
+             VALUES ($1,$2,(SELECT id FROM book_nodes WHERE id=$3 AND project_id=$1 AND kind='section'),
+                     (SELECT id FROM book_nodes WHERE id=$4 AND project_id=$1 AND kind='section'),'open')",
         )
-            .bind(id).bind(form.label.trim()).bind(form.planted_node)
+            .bind(id).bind(form.label.trim()).bind(form.planted_node).bind(form.due_node)
             .execute(&state.pool).await?;
     }
-    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+    Ok(Redirect::to(&threads_tab(id)).into_response())
 }
 
 #[derive(Deserialize)]
 pub struct ThreadResolveForm {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::outline::empty_string_as_none")]
     pub resolved_node: Option<i64>,
 }
 
@@ -583,14 +566,24 @@ pub async fn thread_resolve(
     StudioProject { .. }: StudioProject,
     Form(form): Form<ThreadResolveForm>,
 ) -> Result<Redirect> {
+    // 회차를 고르지 않고 "거둠"만 누르면 언제나 지금 쓰는 회차에서 거둔 것으로 적는다 (D-326).
+    // 거두기로 한 회차로 적지 않는다 — 지난 복선은 그 회차에서 거두지 못한 것이고, 아직 쓰지 않은 회차로 적으면
+    // "완료 보존 초기화"가 그 회차를 비울 때 이미 거둔 복선이 다시 열린다.
+    let node = match form.resolved_node {
+        Some(node) => Some(node),
+        None => {
+            let (episodes, current) = super::storyline::load_episodes(&state.pool, id).await?;
+            current.map(|i| episodes[i].id)
+        }
+    };
     sqlx::query(
         "UPDATE book_threads SET status='resolved',
                 resolved_node=(SELECT id FROM book_nodes WHERE id=$3 AND project_id=$1 AND kind='section')
           WHERE id=$2 AND project_id=$1",
     )
-        .bind(id).bind(tid).bind(form.resolved_node)
+        .bind(id).bind(tid).bind(node)
         .execute(&state.pool).await?;
-    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+    Ok(Redirect::to(&threads_tab(id)))
 }
 
 pub async fn thread_reopen(
@@ -600,7 +593,7 @@ pub async fn thread_reopen(
 ) -> Result<Redirect> {
     sqlx::query("UPDATE book_threads SET status='open', resolved_node=NULL WHERE id=$2 AND project_id=$1")
         .bind(id).bind(tid).execute(&state.pool).await?;
-    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+    Ok(Redirect::to(&threads_tab(id)))
 }
 
 pub async fn thread_delete(
@@ -610,6 +603,6 @@ pub async fn thread_delete(
 ) -> Result<Redirect> {
     sqlx::query("DELETE FROM book_threads WHERE id=$2 AND project_id=$1")
         .bind(id).bind(tid).execute(&state.pool).await?;
-    Ok(Redirect::to(&format!("/studio/{id}/threads")))
+    Ok(Redirect::to(&threads_tab(id)))
 }
 

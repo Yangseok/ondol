@@ -6,6 +6,26 @@
   <button type="button" role="switch" aria-checked="{% if on %}true{% else %}false{% endif %}" aria-label="{{ t(key="st.ai.switch_label", lang=lang) | replace(from="{name}", to=name) }}" data-kind="{{ kind }}" data-item="{{ item }}"{% if field %} data-field="{{ field }}" data-name="{{ title }}" data-own="{% if own %}true{% else %}false{% endif %}"{% endif %}{% if off %} disabled{% endif %}><span>{% if on %}{{ t(key="st.ai.on", lang=lang) }}{% else %}{{ t(key="st.ai.off", lang=lang) }}{% endif %}</span><i aria-hidden="true"></i></button>
 </div>
 {% endmacro sw %}
+{% macro thread(h, late, project, story, lang) %}
+<li data-thread="{{ h.id }}">
+  <span class="name"><b>{{ h.label }}</b>{% if late %} <span class="bv-st check">{{ t(key="st.th.late", lang=lang) }}</span>{% endif %} <span class="bv-st wait" data-ai-badge="thread-{{ h.id }}"{% if not h.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span></span>
+  <span class="sub">{% if h.planted_no %}{{ t(key="st.th.planted", lang=lang) | replace(from="{n}", to=h.planted_no ~ "") }}{% else %}{{ t(key="st.planted_none", lang=lang) }}{% endif %}{% if not h.open and h.resolved_no %} · {{ t(key="st.th.resolved_at", lang=lang) | replace(from="{n}", to=h.resolved_no ~ "") }}{% elif late and h.due_no %} · {{ t(key="st.th.due_was", lang=lang) | replace(from="{n}", to=h.due_no ~ "") }}{% endif %}</span>
+  {% if h.open %}
+  <span class="due"><select data-due="{{ h.id }}" aria-label="{{ t(key="st.th.due_label", lang=lang) | replace(from="{title}", to=h.label) }}"><option value="">{{ t(key="st.th.due_none", lang=lang) }}</option>{% for e in story.episodes %}{% if e.no >= h.from_no or h.due_node == e.id %}<option value="{{ e.id }}" data-no="{{ e.no }}"{% if h.due_node == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endif %}{% endfor %}</select></span>
+  {% elif story.episodes | length > 0 %}
+  {# 거둔 회차는 여기서 고친다 — "거둠"은 늘 지금 쓰는 회차로 적는다. #}
+  <span class="due"><form method="post" action="/studio/{{ project.id }}/threads/{{ h.id }}/resolve">{% include "partials/csrf.html" %}<select name="resolved_node" data-resolved="{{ h.id }}" aria-label="{{ t(key="st.th.resolved_label", lang=lang) | replace(from="{title}", to=h.label) }}">{% if not h.resolved_node %}<option value="" selected disabled>{{ t(key="st.th.resolved_none", lang=lang) }}</option>{% endif %}{% for e in story.episodes %}{% if e.no >= h.from_no or h.resolved_node == e.id %}<option value="{{ e.id }}"{% if h.resolved_node == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endif %}{% endfor %}</select></form></span>
+  {% endif %}
+  <span class="do">
+    {% if h.open %}
+    <form method="post" action="/studio/{{ project.id }}/threads/{{ h.id }}/resolve" data-toast="{% if story.current %}{{ t(key="st.th.done_toast_at", lang=lang) | replace(from="{n}", to=story.current.no ~ "") }}{% else %}{{ t(key="st.th.done_toast", lang=lang) }}{% endif %}">{% include "partials/csrf.html" %}<button class="btn btn-sm" aria-label="{{ t(key="st.th.done_label", lang=lang) | replace(from="{title}", to=h.label) }}">{{ t(key="st.th.done_btn", lang=lang) }}</button></form>
+    {% else %}
+    <form method="post" action="/studio/{{ project.id }}/threads/{{ h.id }}/reopen" data-toast="{{ t(key="st.th.reopened", lang=lang) }}">{% include "partials/csrf.html" %}<button class="btn btn-sm" aria-label="{{ t(key="st.th.reopen_label", lang=lang) | replace(from="{title}", to=h.label) }}">{{ t(key="st.th.reopen", lang=lang) }}</button></form>
+    {% endif %}
+    <form method="post" action="/studio/{{ project.id }}/threads/{{ h.id }}/delete" onsubmit="return confirm('{{ t(key="st.confirm_thread_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm bv-del" aria-label="{{ t(key="st.th.delete_label", lang=lang) | replace(from="{title}", to=h.label) }}">🗑</button></form>
+  </span>
+</li>
+{% endmacro thread %}
 {% block studio %}
 <style>
   .bv-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none}
@@ -45,12 +65,122 @@
   .bv-none{margin-top:28px;padding:28px 20px;border:1px dashed var(--c-border);border-radius:12px;text-align:center;color:var(--c-muted);font-size:14px}
   .bv-none b{display:block;color:var(--c-ink);font-weight:600;margin-bottom:4px}
   .bv-badge{display:inline-block;font-size:12px;line-height:1;padding:4px 8px;border-radius:99px;white-space:nowrap;background:var(--c-surface-2);color:var(--c-text);font-weight:400;margin-left:6px}
+  /* 관계·사건·복선 탭 (D-326) */
+  .bv-wide{max-width:860px}
+  .bv-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .bv-act{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 16px;align-items:end}
+  .bv-act h1,.bv-act p{grid-column:1}
+  .bv-act>.btn,.bv-act>.bv-btns{grid-column:2;grid-row:1/3;align-self:end}
+  .bv-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  .bv-st{display:inline-block;font-size:12px;line-height:1.2;padding:4px 8px;border-radius:99px;white-space:nowrap;font-weight:400}
+  .bv-st[hidden]{display:none}
+  .bv-st.draft{background:var(--c-primary-soft,var(--c-surface-2));color:var(--c-text)}
+  .bv-st.check{background:#fef2f2;color:var(--c-danger-dark)}
+  .bv-st.wait{background:transparent;color:var(--c-muted);box-shadow:inset 0 0 0 1px var(--c-border)}
+  .bv-link{background:none;border:0;padding:2px 0;text-decoration:underline;text-underline-offset:3px;color:var(--c-ink);font:inherit;font-size:13px;cursor:pointer}
+  .bv-wide .sub{font-size:13px;color:var(--c-muted);font-weight:400;overflow-wrap:anywhere}
+  .bv-wide .sub.bad{color:var(--c-danger-dark)}
+  .bv-at{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:22px;font-size:14px}
+  .bv-at select{min-width:220px;max-width:100%}
+  .bv-pair{display:grid;grid-template-columns:200px minmax(0,1fr);gap:4px 28px;padding:20px 0;border-bottom:1px solid var(--c-border-light)}
+  .bv-pair h2{margin:0;line-height:1.5;overflow-wrap:anywhere}
+  .bv-pair h2 .ar{color:var(--c-muted);font-weight:400;padding:0 4px}
+  .bv-pair ol,.bv-tl,.bv-th{list-style:none;margin:0;padding:0}
+  .bv-step{display:grid;grid-template-columns:64px minmax(0,1fr) auto auto;gap:2px 12px;padding:5px 0 5px 14px;border-left:3px solid var(--c-border);font-size:14px;align-items:baseline}
+  .bv-step .w{color:var(--c-muted);font-size:13px}
+  .bv-step b{font-weight:400;overflow-wrap:anywhere}
+  .bv-step.now{border-left-color:var(--c-coral)}
+  .bv-step.now b{color:var(--c-ink);font-weight:600}
+  .bv-step.later{border-left-style:dashed;color:var(--c-muted)}
+  .bv-step .tags{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .bv-step .sub{grid-column:2/-1}
+  .bv-chg{margin:8px 0 0 17px}
+  .bv-pills{display:flex;gap:6px;flex-wrap:wrap;border:0;margin:22px 0 0;padding:0}
+  .bv-pills label{position:relative;font-size:14px}
+  .bv-pills input{position:absolute;inset:0;margin:0;opacity:0;width:100%;height:100%;cursor:pointer}
+  .bv-pills span{display:block;padding:7px 14px;border:1px solid var(--c-border);border-radius:99px}
+  .bv-pills input:checked+span{background:var(--c-ink);color:var(--c-surface,#fff);border-color:var(--c-ink)}
+  .bv-pills input:focus-visible+span{box-shadow:var(--ring)}
+  .bv-tl{margin-top:12px}
+  .bv-tl li{display:grid;grid-template-columns:120px minmax(0,1fr) auto auto auto;gap:2px 16px;padding:12px 0;border-bottom:1px solid var(--c-border-light);align-items:center}
+  .bv-tl .when{font-size:14px;color:var(--c-ink);overflow-wrap:anywhere}
+  .bv-tl .ttl{font-weight:600;color:var(--c-ink);overflow-wrap:anywhere}
+  .bv-tl .what .sub{display:block}
+  .bv-tl .ep{font-size:13px;color:var(--c-muted);white-space:nowrap}
+  .bv-tl .mv{display:flex}
+  .bv-tl .later .ttl,.bv-tl .later .when{color:var(--c-muted);font-weight:400}
+  .bv-tl.by-ep .mv{visibility:hidden}
+  .bv-icon{width:36px;height:36px;display:inline-grid;place-items:center;border:0;background:none;border-radius:8px;color:var(--c-text);cursor:pointer}
+  .bv-icon:hover{background:var(--c-surface-2)}
+  .bv-icon:focus-visible,.bv-link:focus-visible{box-shadow:var(--ring);outline:none}
+  .bv-icon[disabled]{opacity:.35;cursor:not-allowed}
+  .bv-icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+  .bv-wrap h2.bv-g{margin:32px 0 4px}
+  .bv-th li{display:grid;grid-template-columns:minmax(0,1fr) 220px auto;gap:4px 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--c-border-light)}
+  .bv-th li:last-child{border-bottom:0}
+  .bv-th .name{overflow-wrap:anywhere}
+  .bv-th .name b{font-weight:600;color:var(--c-ink)}
+  .bv-th .sub{grid-column:1}
+  .bv-th .due{grid-row:1/3;grid-column:2}
+  .bv-th .due select{width:100%}
+  .bv-th .do{grid-row:1/3;grid-column:3;justify-self:end}
+  .bv-wide .do{display:flex;gap:6px;align-items:center}
+  .bv-wide .do form,.bv-th .due form{margin:0}
+  .bv-del{color:#c92a2a}
+  .bv-done{margin-top:28px}
+  .bv-done>summary{cursor:pointer;font-size:14px;color:var(--c-text);padding:8px 0}
+  .bv-side{position:fixed;top:0;right:0;bottom:0;width:336px;z-index:40;background:var(--c-surface,#fff);border-left:1px solid var(--c-border);display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(17,23,41,.08)}
+  .bv-side[hidden],.bv-toast[hidden]{display:none}
+  .bv-side .ph{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 4px 20px}
+  .bv-side .ph h2{font-size:16px;font-weight:600;color:var(--c-ink);margin:0;outline:none}
+  .bv-side .pb{padding:0 20px 24px;overflow:auto}
+  .bv-f{margin-top:14px}
+  .bv-f label{display:block;font-size:13px;color:var(--c-muted);margin-bottom:4px}
+  .bv-f input,.bv-f select,.bv-at select,.bv-th select{border:1px solid #8c8c96;border-radius:8px;padding:9px 11px;font:inherit;font-size:14px;background-color:var(--c-surface,#fff);color:var(--c-text)}
+  .bv-f input,.bv-f select{width:100%}
+  .bv-f input::placeholder{color:var(--c-muted)}
+  .bv-form .btn{margin-top:18px}
+  .bv-hint{font-size:13px;color:var(--c-muted);margin:10px 0 0}
+  .bv-err{color:var(--c-danger-dark);font-size:13px;margin:10px 0 0}
+  .bv-err[hidden]{display:none}
+  .bv-fixed{font-size:14px;color:var(--c-ink);font-weight:600;margin:14px 0 0}
+  .bv-toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:60;background:var(--c-ink);color:var(--c-surface,#fff);border-radius:8px;padding:11px 16px;font-size:14px;box-shadow:0 10px 30px rgba(17,23,41,.25);max-width:calc(100vw - 32px)}
+  @media(min-width:821px){body.bv-side-on .bv-wide{margin-right:calc(336px - 28px)}}
+  @media(max-width:1240px) and (min-width:821px){.bv-side{width:320px}}
+  @media(max-width:820px){
+    .bv-pair{grid-template-columns:minmax(0,1fr)}
+    .bv-at select{width:100%}
+    .bv-step{grid-template-columns:52px minmax(0,1fr)}
+    .bv-step .tags,.bv-step .do{grid-column:2;justify-content:flex-start}
+    .bv-tl li{grid-template-columns:minmax(0,1fr) auto}
+    .bv-tl .when{grid-column:1;font-size:13px;color:var(--c-muted)}
+    .bv-tl .what{grid-column:1}
+    .bv-tl .ep{grid-column:1}
+    .bv-tl .mv{grid-column:2;grid-row:1/4}
+    .bv-tl .do{grid-column:1}
+    .bv-th li{grid-template-columns:minmax(0,1fr) auto}
+    .bv-th .due{grid-row:auto;grid-column:1}
+    .bv-th .do{grid-row:1/3;grid-column:2}
+    .bv-act{grid-template-columns:minmax(0,1fr)}
+    .bv-act>.btn,.bv-act>.bv-btns{grid-column:1;grid-row:auto;justify-self:start;margin-top:14px;justify-content:flex-start}
+    .bv-icon{width:44px;height:44px}
+    .bv-side .btn,.bv-wide .btn{min-height:44px}
+    .bv-wide .btn-sm{min-height:40px}
+    .bv-link{min-height:44px;font-size:14px}
+    .bv-pills span{padding:10px 14px}
+    .bv-f input,.bv-f select,.bv-at select,.bv-th select{font-size:16px;min-height:44px}
+    .bv-side{top:auto;left:0;width:auto;max-height:82dvh;min-height:40dvh;border:0;border-top:1px solid var(--c-ink);border-radius:16px 16px 0 0;box-shadow:0 -8px 30px rgba(17,23,41,.16)}
+    .bv-toast{bottom:16px;width:calc(100vw - 32px)}
+  }
   @media(max-width:820px){.bv-tabs{gap:18px}.bv-head h1{font-size:24px}.bv-sw button{min-height:44px}}
   @media(prefers-reduced-motion:reduce){.bv-sw i,.bv-sw i::after,.bv-ppl>summary svg{transition:none}}
 </style>
 <div class="bv-tabs" role="tablist" aria-label="{{ t(key="st.bible", lang=lang) }}">
   <button type="button" role="tab" id="bv-t-set" aria-controls="bv-p-set" aria-selected="true" tabindex="0">{{ t(key="st.ai.tab_bible", lang=lang) }}</button>
-  <button type="button" role="tab" id="bv-t-ai" aria-controls="bv-p-ai" aria-selected="false" tabindex="-1">{{ t(key="st.ai.tab", lang=lang) }}</button>
+  <button type="button" role="tab" id="bv-t-rel" aria-controls="bv-p-rel" aria-selected="false" tabindex="-1" data-hash="#relations">{{ t(key="st.rel.tab", lang=lang) }}</button>
+  <button type="button" role="tab" id="bv-t-ev" aria-controls="bv-p-ev" aria-selected="false" tabindex="-1" data-hash="#events">{{ t(key="st.ev.tab", lang=lang) }}</button>
+  <button type="button" role="tab" id="bv-t-th" aria-controls="bv-p-th" aria-selected="false" tabindex="-1" data-hash="#threads">{{ t(key="st.w.threads", lang=lang) }}</button>
+  <button type="button" role="tab" id="bv-t-ai" aria-controls="bv-p-ai" aria-selected="false" tabindex="-1" data-hash="#ai">{{ t(key="st.ai.tab", lang=lang) }}</button>
 </div>
 <section id="bv-p-set" role="tabpanel" aria-labelledby="bv-t-set">
 <h1>{{ t(key="st.bible", lang=lang) }} <span class="studio-help" title="{{ t(key="st.bible_tip", lang=lang) }}">?</span></h1>
@@ -123,7 +253,7 @@
     <summary style="cursor:pointer;display:flex;gap:8px;align-items:center">
       <b>{{ c.name }}</b>{% if c.role %}<span class="badge">{{ c.role }}</span>{% endif %}<span class="bv-badge" data-ai-badge="character-{{ c.id }}"{% if not c.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span>
       <span class="desc" style="font-size:12px;margin-left:auto;display:inline-flex;gap:6px" onclick="event.stopPropagation()">
-        <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" onsubmit="return confirm('{{ t(key="st.confirm_delete_q", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
+        <form method="post" action="/studio/{{ project.id }}/bible/character/{{ c.id }}/delete" style="display:inline" data-relations-of="{{ c.id }}" data-count="{{ c.relation_count }}" onsubmit="return confirm('{% if c.relation_count > 0 %}{{ t(key="st.rel.confirm_char", lang=lang) | replace(from="{n}", to=c.relation_count ~ "") }}{% else %}{{ t(key="st.confirm_delete_q", lang=lang) }}{% endif %}');">{% include "partials/csrf.html" %}<button class="btn btn-sm" style="color:#c92a2a">🗑</button></form>
       </span>
     </summary>
     {# 펼침 = 수정 폼(D-107 후속) — 값이 입력칸에 채워져 그대로 고쳐 저장. #}
@@ -222,6 +352,150 @@
 </section>
 
 {# AI에 보내지 않기 (D-324) — 켠 항목·칸은 모델에 보내는 어떤 요청에도 들어가지 않는다. #}
+
+{# ── 관계 (D-326) — 회차마다 달라지는 관계. 기준 회차의 관계에 표시를 붙인다. ── #}
+<section id="bv-p-rel" role="tabpanel" aria-labelledby="bv-t-rel" class="bv-wrap bv-wide" hidden>
+  <div class="bv-head bv-act"><h1>{{ t(key="st.rel.title", lang=lang) }}</h1><p>{{ t(key="st.rel.lead", lang=lang) }}</p>
+    <button type="button" class="btn btn-primary" data-open="rel-add"{% if characters | length < 2 %} disabled{% endif %}>{{ t(key="st.rel.add", lang=lang) }}</button></div>
+  {% if characters | length < 2 %}<div class="bv-note"><span>{{ t(key="st.rel.need_cast", lang=lang) }}</span></div>{% endif %}
+  {% if story.pairs | length > 0 and story.episodes | length > 0 %}
+  <div class="bv-at"><label for="bv-at">{{ t(key="st.rel.at", lang=lang) }}</label>
+    <select id="bv-at">{% for e in story.episodes %}<option value="{{ e.id }}"{% if story.at and story.at.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+  {% endif %}
+  {% if story.pairs | length == 0 and characters | length >= 2 %}
+  <div class="bv-none"><b>{{ t(key="st.rel.empty_title", lang=lang) }}</b>{{ t(key="st.rel.empty", lang=lang) }}</div>
+  {% endif %}
+  {% for p in story.pairs %}
+  <div class="bv-pair"><h2>{{ p.from_name }}<span class="ar" aria-hidden="true">→</span><span class="bv-sr">{{ t(key="st.rel.to_sr", lang=lang) }}</span>{{ p.to_name }}</h2>
+    <div><ol>
+      {% for s in p.steps %}
+      <li class="bv-step {{ s.state }}" data-relation="{{ s.id }}" data-state="{{ s.state }}">
+        <span class="w">{% if s.state == "lost" %}{{ t(key="st.rel.lost", lang=lang) }}{% elif s.start_no == 0 %}{{ t(key="st.rel.from_start", lang=lang) }}{% else %}{{ t(key="st.rel.from_ep", lang=lang) | replace(from="{n}", to=s.start_no ~ "") }}{% endif %}</span>
+        <b>{{ s.label }}</b>
+        <span class="tags">{% if s.state == "now" and story.at %}<span class="bv-st draft">{{ t(key="st.rel.now", lang=lang) | replace(from="{n}", to=story.at.no ~ "") }}</span>{% elif s.state == "later" %}<span class="bv-st wait">{{ t(key="st.rel.later", lang=lang) }}</span>{% endif %}<span class="bv-st wait" data-ai-badge="relation-{{ s.id }}"{% if not s.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span></span>
+        {% set rel_name = p.from_name ~ " → " ~ p.to_name ~ ": " ~ s.label %}
+        <span class="do"><button type="button" class="btn btn-sm" data-open="rel-edit" data-id="{{ s.id }}" data-label="{{ s.label }}" data-note="{{ s.note }}" data-start="{% if s.state == "lost" %}lost{% elif s.start_node %}{{ s.start_node }}{% endif %}" aria-label="{{ t(key="st.rel.edit_label", lang=lang) | replace(from="{title}", to=rel_name) }}">{{ t(key="common.edit", lang=lang) }}</button>
+          <form method="post" action="/studio/{{ project.id }}/bible/relation/{{ s.id }}/delete" onsubmit="return confirm('{{ t(key="st.rel.confirm_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm bv-del" aria-label="{{ t(key="st.th.delete_label", lang=lang) | replace(from="{title}", to=rel_name) }}">🗑</button></form></span>
+        {% if s.note %}<span class="sub">{{ s.note }}</span>{% endif %}
+        {% if s.state == "lost" %}<span class="sub bad">{{ t(key="st.rel.lost_note", lang=lang) }}{% if story.episodes | length > 0 %} <button type="button" class="bv-link" data-open="rel-fix" data-id="{{ s.id }}">{{ t(key="st.rel.fix", lang=lang) }}</button>{% endif %}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <button type="button" class="bv-link bv-chg" data-open="rel-change" data-from="{{ p.from_id }}" data-to="{{ p.to_id }}" data-title="{{ p.from_name }} → {{ p.to_name }}" aria-label="{{ t(key="st.rel.change_label", lang=lang) | replace(from="{from}", to=p.from_name) | replace(from="{to}", to=p.to_name) }}">{{ t(key="st.rel.change", lang=lang) }}</button></div>
+  </div>
+  {% endfor %}
+  <template id="bv-f-rel-add" data-title="{{ t(key="st.rel.add", lang=lang) }}">
+    <form class="bv-form" data-json="/studio/{{ project.id }}/bible/relation/add" data-toast="{{ t(key="st.rel.saved", lang=lang) }}" data-tab="#relations" novalidate>
+      <div class="bv-f" data-pick><label for="bv-i-from">{{ t(key="st.rel.f_from", lang=lang) }}</label><select id="bv-i-from" name="from">{% for c in characters %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></div>
+      <div class="bv-f" data-pick><label for="bv-i-to">{{ t(key="st.rel.f_to", lang=lang) }}</label><select id="bv-i-to" name="to">{% for c in characters %}<option value="{{ c.id }}"{% if loop.index == 2 %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+      <div class="bv-f"><label for="bv-i-label">{{ t(key="st.rel.f_label", lang=lang) }}</label><input type="text" id="bv-i-label" name="label" placeholder="{{ t(key="st.rel.f_label_ph", lang=lang) }}" maxlength="200"></div>
+      <div class="bv-f"><label for="bv-i-note">{{ t(key="st.rel.f_note", lang=lang) }}</label><input type="text" id="bv-i-note" name="note" maxlength="500"></div>
+      <div class="bv-f"><label for="bv-i-start">{{ t(key="st.rel.f_start", lang=lang) }}</label><select id="bv-i-start" name="start"><option value="">{{ t(key="st.rel.from_start", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}">{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <p class="bv-err" role="alert" hidden data-label="{{ t(key="st.rel.err_label", lang=lang) }}" data-long="{{ t(key="st.rel.err_long", lang=lang) }}" data-same="{{ t(key="st.rel.err_same", lang=lang) }}" data-dup="{{ t(key="st.rel.err_dup", lang=lang) }}" data-character="{{ t(key="st.rel.err_character", lang=lang) }}" data-node="{{ t(key="st.rel.err_node", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}"></p>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+  <template id="bv-f-rel-edit" data-title="{{ t(key="st.rel.edit", lang=lang) }}">
+    <form class="bv-form" data-json="/studio/{{ project.id }}/bible/relation/" data-toast="{{ t(key="st.rel.saved", lang=lang) }}" data-tab="#relations" novalidate>
+      <div class="bv-f"><label for="bv-i-label">{{ t(key="st.rel.f_label", lang=lang) }}</label><input type="text" id="bv-i-label" name="label" maxlength="200"></div>
+      <div class="bv-f"><label for="bv-i-note">{{ t(key="st.rel.f_note", lang=lang) }}</label><input type="text" id="bv-i-note" name="note" maxlength="500"></div>
+      <div class="bv-f"><label for="bv-i-start">{{ t(key="st.rel.f_start", lang=lang) }}</label><select id="bv-i-start" name="start"><option value="">{{ t(key="st.rel.from_start", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <p class="bv-err" role="alert" hidden data-label="{{ t(key="st.rel.err_label", lang=lang) }}" data-long="{{ t(key="st.rel.err_long", lang=lang) }}" data-dup="{{ t(key="st.rel.err_dup", lang=lang) }}" data-node="{{ t(key="st.rel.err_node", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}"></p>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+  <template id="bv-f-rel-fix" data-title="{{ t(key="st.rel.fix", lang=lang) }}">
+    <form class="bv-form" data-json="/studio/{{ project.id }}/bible/relation/" data-toast="{{ t(key="st.rel.fixed", lang=lang) }}" data-tab="#relations" novalidate>
+      <div class="bv-f"><label for="bv-i-start">{{ t(key="st.rel.f_start_ep", lang=lang) }}</label><select id="bv-i-start" name="start">{% for e in story.episodes %}<option value="{{ e.id }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <p class="bv-err" role="alert" hidden data-dup="{{ t(key="st.rel.err_dup", lang=lang) }}" data-node="{{ t(key="st.rel.err_node", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}"></p>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+<!--/bv-p-rel--></section>
+
+{# ── 사건 (D-326) — 이야기 속에서 일어난 차례. 지금 쓰는 회차까지 나온 것만 모델에 간다. ── #}
+<section id="bv-p-ev" role="tabpanel" aria-labelledby="bv-t-ev" class="bv-wrap bv-wide" hidden>
+  <div class="bv-head bv-act"><h1>{{ t(key="st.ev.title", lang=lang) }}</h1><p>{% if story.current %}{{ t(key="st.ev.lead", lang=lang) | replace(from="{n}", to=story.current.no ~ "") }}{% else %}{{ t(key="st.ev.lead_none", lang=lang) }}{% endif %}</p>
+    <button type="button" class="btn btn-primary" data-open="ev-add"{% if story.episodes | length == 0 %} disabled{% endif %}>{{ t(key="st.ev.add", lang=lang) }}</button></div>
+  {% if story.episodes | length == 0 %}<div class="bv-note"><span>{{ t(key="st.ev.need_ep", lang=lang) }}</span></div>
+  {% elif story.events | length == 0 %}<div class="bv-none"><b>{{ t(key="st.ev.empty_title", lang=lang) }}</b>{{ t(key="st.ev.empty", lang=lang) }}</div>{% endif %}
+  {% if story.events | length > 0 %}
+  <fieldset class="bv-pills"><legend class="bv-sr">{{ t(key="st.ev.order_legend", lang=lang) }}</legend>
+    <label><input type="radio" name="bv-ord" value="story" checked><span>{{ t(key="st.ev.by_story", lang=lang) }}</span></label>
+    <label><input type="radio" name="bv-ord" value="ep"><span>{{ t(key="st.ev.by_ep", lang=lang) }}</span></label></fieldset>
+  <ol class="bv-tl" id="bv-evs" data-move="/studio/{{ project.id }}/bible/event/">
+    {% for e in story.events %}
+    <li class="{{ e.state }}" data-event="{{ e.id }}" data-state="{{ e.state }}" data-pos="{{ loop.index }}" data-ep="{% if e.episode_no %}{{ e.episode_no }}{% else %}999999{% endif %}">
+      <span class="when">{% if e.story_time %}{{ e.story_time }}{% else %}{{ t(key="st.ev.no_time", lang=lang) }}{% endif %}</span>
+      <span class="what"><span class="ttl">{{ e.title }}</span>{% if e.state == "later" %} <span class="bv-st wait">{{ t(key="st.rel.later", lang=lang) }}</span>{% endif %} <span class="bv-st wait" data-ai-badge="event-{{ e.id }}"{% if not e.ai_hidden %} hidden{% endif %}>{{ t(key="st.ai.badge", lang=lang) }}</span>{% if e.note %}<span class="sub">{{ e.note }}</span>{% endif %}{% if e.state == "lost" %}<span class="sub bad">{{ t(key="st.ev.lost_note", lang=lang) }}</span>{% endif %}</span>
+      <span class="ep">{% if e.episode_no %}{{ t(key="st.ev.at_ep", lang=lang) | replace(from="{n}", to=e.episode_no ~ "") }}{% else %}{{ t(key="st.rel.lost", lang=lang) }}{% endif %}</span>
+      <span class="mv"><button type="button" class="bv-icon" data-mv="up" data-id="{{ e.id }}" aria-label="{{ t(key="st.ev.mv_up", lang=lang) | replace(from="{title}", to=e.title) }}"{% if loop.first %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button type="button" class="bv-icon" data-mv="down" data-id="{{ e.id }}" aria-label="{{ t(key="st.ev.mv_down", lang=lang) | replace(from="{title}", to=e.title) }}"{% if loop.last %} disabled{% endif %}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></span>
+      <span class="do"><button type="button" class="btn btn-sm" data-open="ev-edit" data-id="{{ e.id }}" data-title="{{ e.title }}" data-time="{{ e.story_time }}" data-node="{% if e.node_id %}{{ e.node_id }}{% endif %}" aria-label="{{ t(key="st.rel.edit_label", lang=lang) | replace(from="{title}", to=e.title) }}">{{ t(key="common.edit", lang=lang) }}</button>
+        <form method="post" action="/studio/{{ project.id }}/bible/event/{{ e.id }}/delete" onsubmit="return confirm('{{ t(key="st.ev.confirm_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm bv-del" aria-label="{{ t(key="st.th.delete_label", lang=lang) | replace(from="{title}", to=e.title) }}">🗑</button></form></span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  <template id="bv-f-ev-add" data-title="{{ t(key="st.ev.add", lang=lang) }}">
+    <form class="bv-form" data-json="/studio/{{ project.id }}/bible/event/add" data-toast="{{ t(key="st.ev.saved", lang=lang) }}" data-tab="#events" novalidate>
+      <div class="bv-f"><label for="bv-i-title">{{ t(key="st.ev.f_title", lang=lang) }}</label><input type="text" id="bv-i-title" name="title" maxlength="200"></div>
+      <div class="bv-f"><label for="bv-i-time">{{ t(key="st.ev.f_time", lang=lang) }}</label><input type="text" id="bv-i-time" name="story_time" placeholder="{{ t(key="st.ev.f_time_ph", lang=lang) }}" maxlength="100"></div>
+      <div class="bv-f"><label for="bv-i-node">{{ t(key="st.ev.f_node", lang=lang) }}</label><select id="bv-i-node" name="node">{% for e in story.episodes %}<option value="{{ e.id }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <p class="bv-hint">{{ t(key="st.ev.f_hint", lang=lang) }}</p>
+      <p class="bv-err" role="alert" hidden data-title="{{ t(key="st.ev.err_title", lang=lang) }}" data-long="{{ t(key="st.rel.err_long", lang=lang) }}" data-node="{{ t(key="st.rel.err_node", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}"></p>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+  <template id="bv-f-ev-edit" data-title="{{ t(key="st.ev.edit", lang=lang) }}">
+    <form class="bv-form" data-json="/studio/{{ project.id }}/bible/event/" data-toast="{{ t(key="st.ev.saved", lang=lang) }}" data-tab="#events" novalidate>
+      <div class="bv-f"><label for="bv-i-title">{{ t(key="st.ev.f_title", lang=lang) }}</label><input type="text" id="bv-i-title" name="title" maxlength="200"></div>
+      <div class="bv-f"><label for="bv-i-time">{{ t(key="st.ev.f_time", lang=lang) }}</label><input type="text" id="bv-i-time" name="story_time" placeholder="{{ t(key="st.ev.f_time_ph", lang=lang) }}" maxlength="100"></div>
+      <div class="bv-f"><label for="bv-i-node">{{ t(key="st.ev.f_node", lang=lang) }}</label><select id="bv-i-node" name="node">{% for e in story.episodes %}<option value="{{ e.id }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <p class="bv-err" role="alert" hidden data-title="{{ t(key="st.ev.err_title", lang=lang) }}" data-long="{{ t(key="st.rel.err_long", lang=lang) }}" data-node="{{ t(key="st.rel.err_node", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}"></p>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+<!--/bv-p-ev--></section>
+
+{# ── 복선 (D-326) — 옛 "복선 추적" 화면을 합쳤다. 거둘 회차가 지난 것을 맨 위에 따로 보인다. ── #}
+<section id="bv-p-th" role="tabpanel" aria-labelledby="bv-t-th" class="bv-wrap bv-wide" hidden data-due="/studio/{{ project.id }}/threads/"
+         data-due-saved="{{ t(key="st.th.due_saved", lang=lang) }}" data-due-cleared="{{ t(key="st.th.due_cleared", lang=lang) }}" data-resolved-saved="{{ t(key="st.th.resolved_saved", lang=lang) }}" data-early="{{ t(key="st.th.err_early", lang=lang) }}" data-fail="{{ t(key="st.rel.err_fail", lang=lang) }}">
+  <div class="bv-head bv-act"><h1>{{ t(key="st.th.title", lang=lang) }}</h1><p>{{ t(key="st.th.lead", lang=lang) }}</p>
+    <span class="bv-btns"><button type="button" class="btn ai-suggest" data-target="thread" data-suggest="/studio/{{ project.id }}/suggest" data-add="/studio/{{ project.id }}/threads/add" data-label="{{ t(key="st.thread_label", lang=lang) }}">{{ t(key="st.js.ai_suggest", lang=lang) }}</button>
+    <button type="button" class="btn btn-primary" data-open="th-add">{{ t(key="st.th.add", lang=lang) }}</button></span></div>
+  {% if story.thread_list | length == 0 %}<div class="bv-none"><b>{{ t(key="st.th.empty_title", lang=lang) }}</b>{{ t(key="st.th.empty", lang=lang) }}</div>{% endif %}
+  {% if story.threads.late | length > 0 %}
+  <div id="bv-th-late"><h2 class="bv-g">{{ t(key="st.th.g_late", lang=lang) }}{% if story.current %} <span class="sub">{{ t(key="st.th.g_late_sub", lang=lang) | replace(from="{n}", to=story.current.no ~ "") }}</span>{% endif %}</h2>
+    <ul class="bv-th">{% for h in story.threads.late %}{{ self::thread(h=h, late=true, project=project, story=story, lang=lang) }}{% endfor %}</ul>
+  <!--/bv-th-late--></div>
+  {% endif %}
+  {% if story.threads.now | length > 0 %}
+  <div id="bv-th-now"><h2 class="bv-g">{{ t(key="st.th.g_now", lang=lang) }}{% if story.current %} <span class="sub">{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=story.current.no ~ "") }}</span>{% endif %}</h2>
+    <ul class="bv-th">{% for h in story.threads.now %}{{ self::thread(h=h, late=false, project=project, story=story, lang=lang) }}{% endfor %}</ul>
+  <!--/bv-th-now--></div>
+  {% endif %}
+  {% if story.threads.rest | length > 0 %}
+  <div id="bv-th-rest"><h2 class="bv-g">{{ t(key="st.th.g_rest", lang=lang) }}</h2>
+    <ul class="bv-th">{% for h in story.threads.rest %}{{ self::thread(h=h, late=false, project=project, story=story, lang=lang) }}{% endfor %}</ul>
+  <!--/bv-th-rest--></div>
+  {% endif %}
+  {% if story.threads.done | length > 0 %}
+  <details id="bv-th-done" class="bv-done">{% set done_n = story.threads.done | length %}<summary>{{ t(key="st.th.g_done", lang=lang) | replace(from="{n}", to=done_n ~ "") }}</summary>
+    <ul class="bv-th">{% for h in story.threads.done %}{{ self::thread(h=h, late=false, project=project, story=story, lang=lang) }}{% endfor %}</ul>
+  <!--/bv-th-done--></details>
+  {% endif %}
+  <template id="bv-f-th-add" data-title="{{ t(key="st.th.add", lang=lang) }}">
+    <form class="bv-form" method="post" action="/studio/{{ project.id }}/threads/add" data-toast="{{ t(key="st.th.saved", lang=lang) }}">
+      {% include "partials/csrf.html" %}
+      <div class="bv-f"><label for="bv-i-label">{{ t(key="st.th.f_label", lang=lang) }}</label><input type="text" id="bv-i-label" name="label" required maxlength="300"></div>
+      <div class="bv-f"><label for="bv-i-planted">{{ t(key="st.th.f_planted", lang=lang) }}</label><select id="bv-i-planted" name="planted_node"><option value="">{{ t(key="st.th.f_none", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}" data-no="{{ e.no }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      {# 심은 회차보다 앞은 고를 수 없다 — 스크립트가 앞 회차를 막고, 서버도 받지 않는다. #}
+      <div class="bv-f"><label for="bv-i-due">{{ t(key="st.th.f_due", lang=lang) }}</label><select id="bv-i-due" name="due_node"><option value="">{{ t(key="st.th.f_none", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}" data-no="{{ e.no }}">{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
+      <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+    </form>
+  </template>
+<!--/bv-p-th--></section>
+
 <section id="bv-p-ai" role="tabpanel" aria-labelledby="bv-t-ai" class="bv-wrap" hidden
          data-base="/studio/{{ project.id }}/bible" data-csrf="{{ csrf_token }}"
          data-on="{{ t(key="st.ai.on", lang=lang) }}" data-off="{{ t(key="st.ai.off", lang=lang) }}"
@@ -233,7 +507,7 @@
   <template id="bv-tpl-drop"><div class="bv-note warn"><span>{{ t(key="st.ai.dropped", lang=lang) }}</span></div></template>
   <template id="bv-tpl-crit"><div class="bv-note warn"><span><b>{{ t(key="st.ai.crit_title", lang=lang) }}</b> {{ t(key="st.ai.crit", lang=lang) }}</span></div></template>
   {% set approved = canon | filter(attribute="status", value="approved") %}
-  {% if characters | length == 0 and approved | length == 0 and lore | length == 0 and beats | length == 0 and threads | length == 0 %}
+  {% if characters | length == 0 and approved | length == 0 and lore | length == 0 and beats | length == 0 and story.thread_list | length == 0 and story.pairs | length == 0 and story.events | length == 0 %}
   <div class="bv-none"><b>{{ t(key="st.ai.empty_title", lang=lang) }}</b>{{ t(key="st.ai.empty", lang=lang) }}</div>
   {% endif %}
   {% if characters | length > 0 %}
@@ -269,11 +543,26 @@
   <h2>{{ t(key="st.beats", lang=lang) }}</h2>
   {% for b in beats %}{{ self::sw(kind="beat", item=b.id, field="", title=b.label, sub=b.description, name=b.label, on=b.ai_hidden, own=b.ai_hidden, off=false, lang=lang) }}{% endfor %}
   {% endif %}
-  {% if threads | length > 0 %}
-  <h2>{{ t(key="st.w.threads", lang=lang) }}</h2>
-  {% for h in threads %}{{ self::sw(kind="thread", item=h.id, field="", title=h.label, sub="", name=h.label, on=h.ai_hidden, own=h.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% if story.pairs | length > 0 %}
+  <h2>{{ t(key="st.rel.tab", lang=lang) }}</h2>
+  {% for p in story.pairs %}{% for r in p.steps %}{% set name = p.from_name ~ " → " ~ p.to_name ~ ": " ~ r.label %}{{ self::sw(kind="relation", item=r.id, field="", title=name, sub=r.note, name=name, on=r.ai_hidden, own=r.ai_hidden, off=false, lang=lang) }}{% endfor %}{% endfor %}
   {% endif %}
-</section>
+  {% if story.events | length > 0 %}
+  <h2>{{ t(key="st.ev.tab", lang=lang) }}</h2>
+  {% for e in story.events %}{{ self::sw(kind="event", item=e.id, field="", title=e.title, sub=e.story_time, name=e.title, on=e.ai_hidden, own=e.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+  {% if story.thread_list | length > 0 %}
+  <h2>{{ t(key="st.w.threads", lang=lang) }}</h2>
+  {% for h in story.thread_list %}{{ self::sw(kind="thread", item=h.id, field="", title=h.label, sub="", name=h.label, on=h.ai_hidden, own=h.ai_hidden, off=false, lang=lang) }}{% endfor %}
+  {% endif %}
+<!--/bv-p-ai--></section>
+
+{# 관계·사건·복선을 적는 옆 패널 — 넓은 화면에서는 오른쪽, 좁은 화면에서는 아래에서 올라온다. #}
+<aside id="bv-side" class="bv-side" hidden aria-labelledby="bv-side-h" data-csrf="{{ csrf_token }}">
+  <div class="ph"><h2 id="bv-side-h" tabindex="-1"></h2><button type="button" class="bv-icon" id="bv-side-x" aria-label="{{ t(key="st.rel.side_close", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="pb" id="bv-side-b"></div>
+</aside>
+<div id="bv-toast" class="bv-toast" role="status" aria-live="polite" hidden></div>
 <script>
 (function(){
   var panel=document.getElementById('bv-p-ai'), tabs=[].slice.call(document.querySelectorAll('.bv-tabs [role=tab]'));
@@ -283,8 +572,12 @@
       document.getElementById(t.getAttribute('aria-controls')).hidden=!on;
     });
     if(focus) tab.focus();
-    try{ history.replaceState(null, '', tab.id==='bv-t-ai' ? '#ai' : location.pathname+location.search); }catch(e){}
+    try{ history.replaceState(null, '', tab.dataset.hash || location.pathname+location.search); }catch(e){}
+    // 좁은 화면에서 탭 줄이 넘치면 고른 탭이 보이게 옆으로 민다.
+    if(tab.scrollIntoView) tab.scrollIntoView({block:'nearest', inline:'nearest'});
+    if(window.bvSideClose) window.bvSideClose();
   }
+  function byHash(){ return tabs.filter(function(t){ return t.dataset.hash===location.hash; })[0]; }
   tabs.forEach(function(t, i){
     t.addEventListener('click', function(){ show(t); });
     t.addEventListener('keydown', function(e){
@@ -293,8 +586,8 @@
       e.preventDefault(); show(tabs[(to+tabs.length)%tabs.length], true);
     });
   });
-  if(location.hash==='#ai') show(tabs[1]);
-  window.addEventListener('hashchange', function(){ show(tabs[location.hash==='#ai'?1:0]); });
+  if(byHash()) show(byHash());
+  window.addEventListener('hashchange', function(){ show(byHash()||tabs[0]); });
 
   function set(b, on){ b.setAttribute('aria-checked', on); b.firstElementChild.textContent=on?panel.dataset.on:panel.dataset.off; }
   // 인물 한 줄 요약 — 전체를 켰는지, 아니면 어느 칸을 켰는지.
@@ -344,6 +637,158 @@
       .catch(function(){ say('fail'); })   // 스위치는 바꾸지 않았으니 원래 그대로다.
       .then(function(){ b.removeAttribute('aria-busy'); });
   });
+})();
+</script>
+<script>
+// 관계·사건·복선 탭 (D-326) — 옆 패널의 폼, 사건 옮기기, 거둘 회차.
+(function(){
+  var side=document.getElementById('bv-side'), body=document.getElementById('bv-side-b'), head=document.getElementById('bv-side-h');
+  var toast=document.getElementById('bv-toast'), csrf=side.dataset.csrf, opener=null;
+  var KEY='bv-toast';
+  function say(text){
+    toast.textContent=text; toast.hidden=false;
+    clearTimeout(say.t); say.t=setTimeout(function(){ toast.hidden=true; }, 4000);
+  }
+  // 저장하고 화면을 다시 읽은 뒤에 알린다 — 다시 읽기 전에 띄우면 곧 사라진다.
+  function later(text){ try{ sessionStorage.setItem(KEY, text); }catch(e){} }
+  try{ var kept=sessionStorage.getItem(KEY); if(kept){ sessionStorage.removeItem(KEY); say(kept); } }catch(e){}
+  function reload(hash){
+    if(hash) try{ history.replaceState(null, '', location.pathname+location.search+hash); }catch(e){}
+    location.reload();
+  }
+  function post(url, fields){
+    fields.csrf_token=csrf;
+    return fetch(url, {
+      method:'POST', credentials:'same-origin',
+      headers:{'Accept':'application/json', 'X-Requested-With':'fetch', 'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams(fields)
+    }).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(d){ if(!r.ok || !d.ok) throw new Error(d.error||'fail'); return d; });
+    });
+  }
+  function close(){
+    if(side.hidden) return;
+    side.hidden=true; body.textContent=''; document.body.classList.remove('bv-side-on');
+    if(opener && document.contains(opener)) opener.focus();
+    opener=null;
+  }
+  window.bvSideClose=close;
+  function open(b){
+    var kind=b.dataset.open, tpl=document.getElementById('bv-f-'+(kind==='rel-change'?'rel-add':kind));
+    if(!tpl) return;
+    body.textContent=''; body.appendChild(tpl.content.cloneNode(true));
+    var form=body.querySelector('form');
+    head.textContent=kind==='rel-change' ? b.dataset.title : tpl.dataset.title;
+    if(kind==='rel-change'){
+      // 누가·누구를은 정해져 있다 — 고르는 칸을 감추고 값만 보낸다.
+      form.elements.from.value=b.dataset.from; form.elements.to.value=b.dataset.to;
+      [].forEach.call(form.querySelectorAll('[data-pick]'), function(f){ f.hidden=true; });
+    }
+    if(kind==='rel-fix' || kind==='rel-edit' || kind==='ev-edit') form.dataset.json+=b.dataset.id;
+    // 고치기 — 지금 값을 채운다. 자리를 잃은 것은 회차 칸을 지금 쓰는 회차로 둔다(폼의 기본값).
+    if(kind==='rel-edit'){
+      form.elements.label.value=b.dataset.label; form.elements.note.value=b.dataset.note;
+      if(b.dataset.start!=='lost') form.elements.start.value=b.dataset.start;
+    }
+    if(kind==='ev-edit'){
+      form.elements.title.value=b.dataset.title; form.elements.story_time.value=b.dataset.time;
+      if(b.dataset.node) form.elements.node.value=b.dataset.node;
+    }
+    if(kind==='th-add') dueFrom(form);
+    opener=b; side.hidden=false; document.body.classList.add('bv-side-on');
+    var first=form.querySelector('.bv-f:not([hidden]) input, .bv-f:not([hidden]) select');
+    (first||head).focus();
+  }
+  // 복선 추가 — 거둘 회차는 심은 회차부터 고를 수 있다.
+  function dueFrom(form){
+    var planted=form.elements.planted_node, due=form.elements.due_node;
+    var from=Number((planted.selectedOptions[0]||{dataset:{}}).dataset.no||0);
+    [].forEach.call(due.options, function(o){ o.disabled=!!o.value && Number(o.dataset.no)<from; });
+    if(due.selectedOptions[0] && due.selectedOptions[0].disabled) due.value='';
+  }
+  side.addEventListener('change', function(e){ if(e.target.name==='planted_node') dueFrom(e.target.form); });
+  document.addEventListener('click', function(e){
+    var b=e.target.closest('[data-open]');
+    if(b && !b.disabled) open(b);
+  });
+  document.getElementById('bv-side-x').addEventListener('click', close);
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape' && !side.hidden) close(); });
+
+  side.addEventListener('submit', function(e){
+    var form=e.target;
+    if(!form.dataset.json){             // 복선 추가는 보통 폼으로 보낸다 — 다시 읽은 화면에서 알린다.
+      if(form.dataset.toast) later(form.dataset.toast);
+      return;
+    }
+    e.preventDefault();
+    var err=form.querySelector('.bv-err'), btn=form.querySelector('button.btn');
+    var fields={};
+    [].forEach.call(form.elements, function(el){ if(el.name) fields[el.name]=el.value; });
+    if(btn.getAttribute('aria-busy')==='true') return;
+    btn.setAttribute('aria-busy', 'true'); err.hidden=true;
+    post(form.dataset.json, fields).then(function(){
+      later(form.dataset.toast); reload(form.dataset.tab);
+    }).catch(function(x){
+      // 적은 글은 그대로 둔다 — 고쳐서 다시 보낼 수 있게.
+      err.textContent=err.dataset[x.message]||err.dataset.fail; err.hidden=false;
+      btn.removeAttribute('aria-busy');
+      var bad=form.elements[{label:'label', title:'title', long:form.elements.label?'label':'title', same:'to', character:'from', dup:'start', node:form.elements.node?'node':'start'}[x.message]];
+      if(bad && !bad.closest('[hidden]')) bad.focus();
+    });
+  });
+
+  // 기준 회차 — 서버가 그 회차의 관계로 다시 그린다.
+  var at=document.getElementById('bv-at');
+  if(at) at.addEventListener('change', function(){ location.href=location.pathname+'?at='+encodeURIComponent(at.value)+'#relations'; });
+
+  // 사건 — 늘어놓는 순서와 옮기기.
+  var list=document.getElementById('bv-evs');
+  if(list){
+    [].forEach.call(document.querySelectorAll('input[name=bv-ord]'), function(r){
+      r.addEventListener('change', function(){
+        var byEp=r.value==='ep' && r.checked;
+        var rows=[].slice.call(list.children);
+        rows.sort(function(a, b){
+          return byEp ? (a.dataset.ep-b.dataset.ep)||(a.dataset.pos-b.dataset.pos) : a.dataset.pos-b.dataset.pos;
+        }).forEach(function(li){ list.appendChild(li); });
+        // 회차 순서로 볼 때는 옮기지 않는다 — 옮기는 것은 이야기 속 차례다.
+        list.classList.toggle('by-ep', byEp);
+        [].forEach.call(list.querySelectorAll('[data-mv]'), function(b){ b.tabIndex=byEp?-1:0; b.setAttribute('aria-hidden', byEp); });
+      });
+    });
+    list.addEventListener('click', function(e){
+      var b=e.target.closest('[data-mv]');
+      if(!b || b.disabled || list.classList.contains('by-ep')) return;
+      b.disabled=true;
+      post(list.dataset.move+b.dataset.id+'/move', {dir:b.dataset.mv}).then(function(){
+        try{ sessionStorage.setItem('bv-focus', b.dataset.mv+':'+b.dataset.id); }catch(x){}
+        reload('#events');
+      }).catch(function(){ b.disabled=false; say(document.getElementById('bv-p-th').dataset.fail); });
+    });
+    // 옮긴 뒤에도 같은 단추에 초점을 둔다 — 키보드로 여러 칸을 이어 옮길 수 있게.
+    try{
+      var f=(sessionStorage.getItem('bv-focus')||'').split(':'); sessionStorage.removeItem('bv-focus');
+      var again=f[1] && list.querySelector('[data-mv="'+f[0]+'"][data-id="'+f[1]+'"]');
+      if(again){ if(again.disabled) again=again.parentNode.querySelector('[data-mv]:not([disabled])'); if(again) again.focus(); }
+    }catch(x){}
+  }
+
+  // 복선 — 거둘 회차는 고르면 바로 저장한다.
+  var th=document.getElementById('bv-p-th');
+  th.addEventListener('change', function(e){
+    // 거둔 회차를 고치면 바로 저장한다.
+    var got=e.target.closest('select[data-resolved]');
+    if(got){ later(th.dataset.resolvedSaved); got.form.submit(); return; }
+    var sel=e.target.closest('select[data-due]');
+    if(!sel) return;
+    var was=sel.dataset.was===undefined ? [].filter.call(sel.options, function(o){ return o.defaultSelected; }).map(function(o){ return o.value; })[0]||'' : sel.dataset.was;
+    sel.disabled=true;
+    post(th.dataset.due+sel.dataset.due+'/due', {due_node:sel.value}).then(function(){
+      var no=sel.selectedOptions[0].dataset.no;
+      later(no ? th.dataset.dueSaved.replace('{n}', no) : th.dataset.dueCleared); reload('#threads');
+    }).catch(function(x){ sel.value=was; sel.disabled=false; say(x.message==='early' ? th.dataset.early : th.dataset.fail); sel.focus(); });
+  });
+  th.addEventListener('submit', function(e){ if(e.target.dataset.toast) later(e.target.dataset.toast); });
 })();
 </script>
 {% endblock studio %}

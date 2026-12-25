@@ -289,7 +289,7 @@ async fn outline_ws_loop(
 /// 빈 문자열("")을 None으로 역직렬화. HTML number 입력을 비우면 브라우저가 `name=`(빈 값)으로
 /// 보내는데, `Option<i64>`는 ""를 i64로 파싱하려다 **폼 전체가 실패**한다(장수·절수 비운 자동
 /// 목차 생성이 안 되던 원인). 비었으면 None, 값이 있으면 파싱.
-fn empty_string_as_none<'de, D>(d: D) -> std::result::Result<Option<i64>, D::Error>
+pub(super) fn empty_string_as_none<'de, D>(d: D) -> std::result::Result<Option<i64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

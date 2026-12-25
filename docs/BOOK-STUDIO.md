@@ -112,6 +112,39 @@
   답은 `{"ok":true,"hidden":…,"critiques_stale":…,"dropped_reviews":n}` 또는 `{"error":…}`(403 `auth`, 404 `not_found`, 400 `field`·`hidden`). `dropped_reviews` 는 이번에 거둔 대기 퇴고의 수.
 - 숨긴 항목은 설정 자료 탭·복선 화면·집필 화면의 설정 탭에 그대로 보이고 "AI에 보내지 않음" 표시가 붙는다. 집필 화면의 "AI가 함께 읽는 것"은 숨기지 않은 것만 센다.
 
+### 관계·사건·복선 — 회차를 따라가는 설정 (D-326)
+
+작품 바이블의 관계·사건·복선 탭에서 적는다. 셋 다 **회차**(절)에 매여 있고, 모델에는 지금 쓰는 절까지의 것만 간다.
+
+| 탭 | 적는 것 | 모델에 가는 것 |
+|---|---|---|
+| 관계 | 누가 → 누구를, 어떤 관계, 덧붙일 말, 언제부터(처음부터 또는 회차) | 두 사람마다 그 절까지 시작된 것 가운데 가장 나중 것 하나 |
+| 사건 | 무슨 일, 이야기 속 언제, 나오는 회차. 차례는 목록에서 옮긴다 | 그 절까지 나온 사건, 이야기 속 차례대로 |
+| 복선 | 심은 내용, 심은 회차, 거둘 회차 | 거두지 않은 것 모두. 그 절에서 거두기로 한 것에는 "이번 절에서 회수" |
+
+- 싣는 길은 본문 집필·퇴고·고른 문장 AI(이어쓰기 포함)다. 비평·리포트·바이블 제안·설정 뽑기·목차 생성에는 관계·사건을 싣지 않는다.
+- 시작 회차가 지워진 관계, 나오는 회차가 지워진 사건은 "위치 없음"이 되어 모델에 가지 않는다. "처음부터"로 바뀌지 않는다. 관계는 화면에서 회차를 다시 고른다.
+- 숨긴 관계·사건과 숨긴 인물이 낀 관계는 가지 않는다(D-324). "AI에 보내지 않기" 탭에 관계·사건 묶음이 있다.
+- 지금 쓰는 회차 = 앞에서부터 쓴 회차가 이어진 마지막 회차(없으면 첫 회차). 쓴 회차는 글이 있는 완성 회차이고, 앞 회차를 고쳐 `stale` 이 된 회차도 센다. 사건 탭의 "아직 보내지 않음", 복선의 "거두지 못하고 지난 것"·"이번 회차에서 거둘 것"이 이것으로 갈린다. 관계 탭은 기준 회차를 골라 그 회차의 관계를 본다(`?at=절 번호`).
+- 글자 상한(`Budget::story_cap`)을 넘으면 뒤의 것(사건은 가장 최근 일)부터 빼고, 고른 문장 AI 의 "보내지 못한 자료"에 관계·사건 몇 건인지 보인다. 줄을 잘라 보내지는 않는다. 한 줄의 길이는 서버가 막는다(관계의 말·사건 이름 200자, 덧붙임 500자, 이야기 속 언제 100자 — 넘으면 400 `long`).
+- "거둠"은 언제나 지금 쓰는 회차에서 거둔 것으로 적는다. 거둔 회차는 거둔 복선의 줄에서 골라 고친다. 거둘 회차는 심은 회차보다 앞일 수 없다(400, 고르기는 `early`).
+- 관계·사건은 줄 끝의 "수정"·지우기 단추로 고치고 지운다. 나오는 회차가 지워진 사건("위치 없음")은 "수정"에서 회차를 다시 고른다.
+- 가장 나중 관계만 숨기면 그 앞의 관계가 모델에 간다 — 숨기기는 줄 단위다.
+- 집필 화면의 "AI가 함께 읽는 것"은 그 회차에 보내는 관계·사건의 수도 적는다.
+- 인물을 지우면 그 인물이 낀 관계도 지워진다. 지우기 전에 몇 개인지 묻는다.
+
+| 길 | 답 |
+|---|---|
+| `POST /studio/{id}/bible/relation/add` (`from`·`to`·`label`·`note`·`start`) | `{"ok":true,"id"}`. 400 `label`·`same`·`character`·`dup`·`node` |
+| `POST /studio/{id}/bible/relation/{item}` (보낸 칸만 고친다: `label`·`note`·`start`) | `{"ok":true}`. 400 `label`·`dup`·`node`, 404 `not_found` |
+| `POST /studio/{id}/bible/event/add` (`title`·`note`·`story_time`·`node`) | `{"ok":true,"id"}` — 차례의 맨 뒤. 400 `title`·`node` |
+| `POST /studio/{id}/bible/event/{item}` (보낸 칸만) | `{"ok":true}`. 400 `title`·`node`, 404 |
+| `POST /studio/{id}/bible/event/{item}/move` (`dir` = `up`·`down`) | `{"ok":true,"moved":bool}`. 400 `dir`, 404 |
+| `POST /studio/{id}/threads/{tid}/due` (`due_node`, 비우면 안 정함) | `{"ok":true,"due":번호|null}`. 400 `node`, 404 |
+| `POST /studio/{id}/bible/{relation|event}/{item}/delete` | 그 탭으로 돌아간다 |
+
+로그인이 풀렸으면 모두 403 `{"error":"auth"}` 다. 화면은 관계·사건을 옆 패널에서 적고(틀린 까닭은 패널 안에 보이고 적은 글은 남는다), 복선은 같은 패널의 보통 폼으로 보낸다.
+
 ### 설정 제안 카드 (D-325)
 
 원고에 새로 나온 인물·캐논·세계관·복선을 모델이 찾아 카드로 보여 준다. **작가가 누른 카드만, 한 장씩** 바이블에 들어간다.
@@ -125,13 +158,13 @@
 - 카드로 넣은 캐논은 집필이 남긴 캐논과 같은 출처(`writing`)라, 그 회차를 비우는 "완료 보존 초기화"에서 함께 지워진다. 바이블 화면에서 지운 승인 전 캐논은 버린 것으로 기억하지 않는다.
 - 숨긴 항목(D-324)은 뽑기 프롬프트에 가지 않고, 같은 이름의 제안은 카드가 되지 않는다.
 - 집필이 남긴 승인 전 캐논(D-158)도 같은 자리에 카드로 나온다(근거 구절 없음). 바이블 화면의 승인 단추도 그대로 쓸 수 있다.
-- 관계·사건은 아직 받지 않는다.
+- 관계·사건도 받는다(D-326). 관계 카드의 이름은 두 사람이고, 받으면 뽑은 회차부터의 관계가 된다 — 설정 자료에 없는 인물이 있으면 409 `character` 로 답하고 카드를 남긴다. 사건 카드는 뽑은 회차에 나온 사건으로 차례의 맨 뒤에 들어간다. 숨긴 인물이 낀 관계는 카드가 되지 않는다. 관계의 대기 카드는 두 사람과 관계의 말로 가른다 — 앞 회차의 카드를 정하지 않아도 다른 회차의 달라진 관계는 새 카드가 된다.
 
 | 길 | 답 |
 |---|---|
 | `POST /studio/{id}/node/{nid}/extract` (`estimate=1` 이면 예상만) | `{"added":n,"dropped":n,"unread":n}` 또는 `{"estimate":{"in_low","in_high","calls":1},"unread":n}`. 403 `auth`, 404 `not_found`, 422 `empty`, 409 `busy`, 모델 쪽 사정은 200 의 `error`: `ai`·`quota`·`fail`·`parse` |
 | `GET /studio/{id}/node/{nid}/proposals` | `{"cards":[{"id","kind","title","fields":[[칸,값]],"quote","quote_state","stale"}],"ran":bool}`. `ran` 은 이 회차에서 뽑은 적이 있는가. `quote_state` 는 `found`·`missing`·`gone`·`none` |
-| `POST /studio/{id}/proposals/{card}/accept` | `{"ok":true}`(다시 눌렀으면 `"already":true`). 409 `duplicate`(같은 내용이 이미 있음)·`dismissed`, 404 `not_found` |
+| `POST /studio/{id}/proposals/{card}/accept` | `{"ok":true}`(다시 눌렀으면 `"already":true`). 409 `duplicate`(같은 내용이 이미 있음)·`dismissed`·`character`(관계 카드의 인물이 설정 자료에 없음, D-326), 404 `not_found` |
 | `POST /studio/{id}/proposals/{card}/dismiss` | `{"ok":true}`. 409 `accepted`, 404 `not_found` |
 | `GET /studio/{id}/proposals?node=` | 화면. 카드의 글은 싣지 않는다 — `/static/studio-proposals.js` 가 위 JSON 을 받아 글자로 넣는다 |
 
@@ -155,12 +188,16 @@ book_threads          id, project_id, label, planted_node, resolved_node,
                       status(open|resolved), created_at                                      -- 복선 추적(§3.5)
                       -- book_lore·book_plot_beats·book_canon·book_threads 에도 ai_hidden (D-324)
 book_proposals        id, project_id, node_id(회차를 지우면 NULL — 버린 기억은 남는다),
-                      kind(canon|character|lore|thread|relation|event — 뒤의 둘은 아직 받지 않는다),
-                      payload(JSON, 종류마다 정해 둔 칸만), dedupe_key(이름의 열쇠 — 대기 카드의 유일함. 버린 내용은 payload 로 견준다),
+                      kind(canon|character|lore|thread|relation|event),
+                      payload(JSON, 종류마다 정해 둔 칸만), dedupe_key(이름의 열쇠, 관계는 두 사람+관계의 말 — 대기 카드의 유일함. 버린 내용은 payload 로 견준다),
                       quote, quote_found(서버가 원고와 견준 값), content_version(뽑을 때의 본문 판),
                       status(pending|accepted|dismissed), created_at, decided_at             -- 설정 제안 카드(D-325)
                       -- 같은 내용의 대기 카드는 책에 한 장(부분 유일 색인). 설정 자료 표에 쓰는 길은 "추가" 하나.
 book_proposal_runs    node_id, project_id, ran_at   -- 설정을 뽑은 회차. 단추 문구를 가른다(D-325)
+book_relations        project_id, from_character, to_character, label, note,
+                      from_start, from_node(회차, 지워지면 NULL = 위치 없음), ai_hidden      -- 인물 관계(D-326)
+book_events           project_id, title, note, story_time, story_order, node_id(나오는 회차), ai_hidden  -- 사건 순서(D-326)
+book_threads.due_node 거둘 회차(D-326)
 
 book_nodes            id, project_id, parent_id, order_index, depth,
                       kind(part|chapter|section), title, brief,
@@ -370,13 +407,14 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 
 **진입 동선**: `/studio`(내 책 목록) → "새 책 만들기"(제목·종류·한 줄 주제·모델 최소 입력 → 빈 프로젝트 생성) **또는** 기존 책 선택 → `/studio/{id}` 작업 화면(좌상단에 '현재 열린 책' 고정). "생성"은 빈 프로젝트를 만들 뿐, **본문 생성은 ③ 집필 단계**에서 시작.
 
-**실제 구현 라우트**(설계의 `/characters`·`/lore`·`/plot`·`/canon`은 한 화면 `/bible`로 통합, 복선은 `/threads`로 분리):
+**실제 구현 라우트**(설계의 `/characters`·`/lore`·`/plot`·`/canon`은 한 화면 `/bible`로 통합. 복선도 `/bible` 의 탭이다 — D-326):
 ```
 /studio                     내 책 목록 + 새 책 만들기
 /studio/{id}                대시보드(진행률·게이트)
 /studio/{id}/plan           기획(메타·시놉시스) + AI 전체 초안(plan/draft)
-/studio/{id}/bible          작품 바이블(캐논·캐릭터·세계관·플롯비트) + AI 제안(suggest)
-/studio/{id}/threads        복선(떡밥) 추적 + AI 제안
+/studio/{id}/bible          작품 바이블 — 탭 다섯: 설정 자료(캐논·캐릭터·세계관·플롯비트) + AI 제안(suggest),
+                            관계(#relations) · 사건(#events) · 복선(#threads, AI 제안) · AI에 보내지 않기(#ai)
+/studio/{id}/threads        옛 복선 화면의 주소 — /bible#threads 로 보낸다(D-326). POST …/threads/… 는 그대로
 /studio/{id}/outline        목차 트리(생성·편집, WebSocket 진행)
 /studio/{id}/node/{n}       섹션 검토·재생성·퇴고·버전 (모달 panel)
 /studio/{id}/report         전체 일관성 리포트

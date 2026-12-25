@@ -96,15 +96,17 @@ pub struct Budget {
     pub summary_budget: usize,
     pub rag_k: usize,
     pub canon_cap: usize,
+    /// 인물 관계와 사건에 각각 주는 글자 상한 (D-326).
+    pub story_cap: usize,
     pub output: i64,
 }
 pub fn budget_for(context_window: i64) -> Budget {
     if context_window < 16_000 {
-        Budget { summary_budget: 1_500, rag_k: 2, canon_cap: 1_000, output: 3_000 }
+        Budget { summary_budget: 1_500, rag_k: 2, canon_cap: 1_000, story_cap: 600, output: 3_000 }
     } else if context_window < 64_000 {
-        Budget { summary_budget: 8_000, rag_k: 4, canon_cap: 3_000, output: 4_000 }
+        Budget { summary_budget: 8_000, rag_k: 4, canon_cap: 3_000, story_cap: 2_000, output: 4_000 }
     } else {
-        Budget { summary_budget: 24_000, rag_k: 8, canon_cap: 8_000, output: 6_000 }
+        Budget { summary_budget: 24_000, rag_k: 8, canon_cap: 8_000, story_cap: 6_000, output: 6_000 }
     }
 }
 

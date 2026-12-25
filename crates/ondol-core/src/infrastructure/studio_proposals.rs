@@ -68,6 +68,8 @@ pub enum Decision {
     Accepted,
     /// 같은 내용이 설정 자료에 이미 있다. 카드는 그대로 둔다.
     Duplicate,
+    /// 관계 카드의 두 사람 가운데 설정 자료에 없는 인물이 있다 (D-326). 카드는 그대로 둔다 — 인물을 넣고 다시 누르면 된다.
+    MissingCharacter,
     NotFound,
 }
 
@@ -78,12 +80,38 @@ async fn bible_names(conn: &mut PgConnection, project_id: i64, kind: ProposalKin
         ProposalKind::Character => "SELECT name FROM book_characters WHERE project_id=$1",
         ProposalKind::Lore => "SELECT \"key\" FROM book_lore WHERE project_id=$1",
         ProposalKind::Thread => "SELECT label FROM book_threads WHERE project_id=$1",
+        ProposalKind::Event => "SELECT title FROM book_events WHERE project_id=$1",
+        // 관계는 이름 하나로 가르지 않는다 — [`relation_in_bible`].
+        ProposalKind::Relation => return Ok(Vec::new()),
     };
     sqlx::query_scalar(sql).bind(project_id).fetch_all(conn).await
 }
 
-async fn in_bible(conn: &mut PgConnection, project_id: i64, kind: ProposalKind, key: &str) -> sqlx::Result<bool> {
+/// 같은 것이 설정 자료에 이미 있는가. `node_id` 는 카드를 뽑은 회차다.
+async fn in_bible(conn: &mut PgConnection, project_id: i64, kind: ProposalKind, payload: &Value, node_id: i64) -> sqlx::Result<bool> {
+    if kind == ProposalKind::Relation {
+        return relation_in_bible(conn, project_id, payload, node_id).await;
+    }
+    let key = item_key(payload_text(payload, kind.title_field()));
     Ok(bible_names(conn, project_id, kind).await?.iter().any(|name| item_key(name) == key))
+}
+
+/// 같은 두 사람의 관계가 **그 회차에서 시작하는 것으로** 이미 있거나, 같은 말로 이미 적혀 있는가 (D-326).
+///
+/// 두 사람이 같다는 것만으로는 "이미 있다"가 아니다 — 회차마다 달라지는 것이 관계다. 숨긴 관계와 숨긴 인물도 센다.
+async fn relation_in_bible(conn: &mut PgConnection, project_id: i64, payload: &Value, node_id: i64) -> sqlx::Result<bool> {
+    let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT a.name, b.name, r.label, r.from_node FROM book_relations r
+           JOIN book_characters a ON a.id = r.from_character
+           JOIN book_characters b ON b.id = r.to_character
+          WHERE r.project_id=$1",
+    )
+    .bind(project_id)
+    .fetch_all(conn)
+    .await?;
+    let key = |name: &str| item_key(payload_text(payload, name));
+    let (from, to, label) = (key("from"), key("to"), key("label"));
+    Ok(rows.iter().any(|(a, b, said, start)| item_key(a) == from && item_key(b) == to && (*start == Some(node_id) || item_key(said) == label)))
 }
 
 /// 한 책의 제안을 쌓는 일과 버리는 일을 한 줄로 세운다 — 트랜잭션이 끝나면 풀린다.
@@ -145,9 +173,13 @@ pub async fn record(
     let mut added = 0;
     for (item, quote_found) in items {
         let (kind, key) = (item.kind, item.key());
-        if bible.without_hidden(kind.as_str(), vec![item.payload.clone()]).is_empty()
+        // 숨긴 인물이 낀 관계도 카드로 만들지 않는다 — 받으면 그 인물의 이름이 관계로 다시 드러난다 (D-324).
+        let hidden_person = kind == ProposalKind::Relation
+            && ["from", "to"].iter().any(|side| bible.hides("character", payload_text(&item.payload, side)));
+        if hidden_person
+            || bible.without_hidden(kind.as_str(), vec![item.payload.clone()]).is_empty()
             || dismissed.contains(&(kind, item.content_key()))
-            || in_bible(&mut tx, project_id, kind, &key).await?
+            || in_bible(&mut tx, project_id, kind, &item.payload, node_id).await?
         {
             continue;
         }
@@ -324,7 +356,7 @@ pub async fn accept(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Resul
     if item_key(&title).is_empty() {
         return Ok(Decision::NotFound);
     }
-    if in_bible(&mut tx, project_id, kind, &item_key(&title)).await? {
+    if in_bible(&mut tx, project_id, kind, &payload, node_id).await? {
         return Ok(Decision::Duplicate);
     }
     match kind {
@@ -365,6 +397,52 @@ pub async fn accept(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Resul
                 .bind(node_id)
                 .execute(&mut *tx)
                 .await?
+        }
+        // 뽑은 회차부터의 관계다. 두 사람은 이름으로 찾는다 — 없으면 넣지 않고 카드를 남긴다.
+        ProposalKind::Relation => {
+            let cast: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM book_characters WHERE project_id=$1 ORDER BY order_index, id")
+                .bind(project_id)
+                .fetch_all(&mut *tx)
+                .await?;
+            let find = |side: &str| cast.iter().find(|(_, name)| item_key(name) == item_key(&field(side))).map(|(id, _)| *id);
+            let (Some(from), Some(to)) = (find("from"), find("to")) else {
+                return Ok(Decision::MissingCharacter);
+            };
+            // 이름이 달라도 같은 인물로 읽히면(띄어쓰기만 다른 두 이름) 자기 자신과의 관계다 — 넣지 않는다.
+            if from == to {
+                return Ok(Decision::NotFound);
+            }
+            let made = sqlx::query(
+                "INSERT INTO book_relations (project_id, from_character, to_character, label, from_start, from_node)
+                 VALUES ($1,$2,$3,$4,false,$5)
+                 ON CONFLICT (from_character, to_character, from_node) WHERE from_node IS NOT NULL DO NOTHING",
+            )
+            .bind(project_id)
+            .bind(from)
+            .bind(to)
+            .bind(field("label"))
+            .bind(node_id)
+            .execute(&mut *tx)
+            .await?;
+            // 그 사이에 같은 시작의 관계가 생겼다.
+            if made.rows_affected() == 0 {
+                return Ok(Decision::Duplicate);
+            }
+            made
+        }
+        // 뽑은 회차에 나온 사건이다. 이야기 속 차례는 맨 뒤 — 작가가 목록에서 옮긴다.
+        ProposalKind::Event => {
+            sqlx::query(
+                "INSERT INTO book_events (project_id, title, story_time, node_id, story_order)
+                 VALUES ($1,$2,$3,$4,(SELECT LEAST(COALESCE(MAX(story_order), -1), 9223372036854775806) + 1
+                                        FROM book_events WHERE project_id=$1))",
+            )
+            .bind(project_id)
+            .bind(&title)
+            .bind(field("story_time"))
+            .bind(node_id)
+            .execute(&mut *tx)
+            .await?
         }
     };
     tx.commit().await?;

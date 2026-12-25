@@ -7,7 +7,7 @@
 <div class="card" style="border-color:#fca5a5;background:#fff5f5">
   ⚠️ <b>{{ t(key="st.open_threads_warn_pre", lang=lang) }}{{ open_threads | length }}{{ t(key="st.open_threads_warn_post", lang=lang) }}</b>
   <ul style="margin:6px 0 0;padding-left:18px">{% for t in open_threads %}<li>{{ t }}</li>{% endfor %}</ul>
-  <a href="/studio/{{ project.id }}/threads" class="btn btn-sm" style="margin-top:6px">{{ t(key="st.open_threads_btn", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/bible#threads" class="btn btn-sm" style="margin-top:6px">{{ t(key="st.open_threads_btn", lang=lang) }}</a>
 </div>
 {% endif %}
 <div class="studio-cols">

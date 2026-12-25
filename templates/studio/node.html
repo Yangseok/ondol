@@ -30,7 +30,7 @@
         <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/proposals?node={{ node.id }}">{{ t(key="st.proposals", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/threads">{{ t(key="st.threads", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/bible#threads">{{ t(key="st.threads", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/report">{{ t(key="st.report", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/publish">{{ t(key="st.publish", lang=lang) }}</a>
@@ -156,6 +156,8 @@
       <li><span>{{ t(key="st.character", lang=lang) }}</span><span>{{ bible.characters | filter(attribute="ai_hidden", value=false) | length }}</span></li>
       <li><span>{{ t(key="st.canon", lang=lang) }}</span><span>{{ bible.canon | filter(attribute="status", value="approved") | filter(attribute="ai_hidden", value=false) | length }}</span></li>
       <li><span>{{ t(key="st.lore", lang=lang) }}</span><span>{{ bible.lore | filter(attribute="ai_hidden", value=false) | length }}</span></li>
+      <li data-reads="relations"><span>{{ t(key="st.rel.tab", lang=lang) }}</span><span>{{ sent_relations }}</span></li>
+      <li data-reads="events"><span>{{ t(key="st.ev.tab", lang=lang) }}</span><span>{{ sent_events }}</span></li>
       <li><span>{{ t(key="st.w.threads", lang=lang) }}</span><span>{{ threads | filter(attribute="ai_hidden", value=false) | length }}</span></li>
     </ul></section>
     </div>
@@ -196,7 +198,7 @@
 {# 정적 JS 가 읽는 번역 — 속성·본문 이스케이프를 그대로 쓰려고 JSON 대신 숨은 글로 둔다. #}
 {% include "studio/proposal_text.html" %}
 <div id="sw-text" hidden>
-  {% for k in ["saved", "saved_draft", "blank", "dirty", "saving", "save_fail", "stopped", "empty", "empty_hint", "retry", "do_compare", "restore", "confirm", "fail_note", "nosp", "rest", "reached", "goal_text", "confirmed", "typed", "not_saved", "leave_conflict", "leaving_slow", "keep_writing", "hidden_confirm", "today", "original", "result", "before_caret", "continued", "estimating", "est_in", "est_out", "est_calls", "est_note", "will_confirm", "run", "running", "cost_note", "omitted", "om_canon", "om_summaries", "om_stale", "apply", "discard", "close", "again", "changed", "load", "applied", "applied_aside", "undo", "keep", "tone_label", "tone_cool", "tone_calm", "tone_light", "compare", "changed_n", "no_change", "only_old", "only_now", "revert", "next", "reverted", "undo_revert", "too_large", "now", "cf_title", "cf_note", "cf_later", "cf_all_mine", "cf_all_theirs", "cf_save", "cf_mine", "cf_theirs", "cf_none", "cf_pair", "cf_same", "cf_done", "new_version", "loaded", "m.polish", "m.expand", "m.dialogue", "m.tone", "m.continue", "s.pending", "s.generating", "s.drafted", "s.needs_review", "s.reviewing", "s.reviewed", "s.approved", "s.stale"] %}<i data-k="{{ k }}">{{ t(key="st.w." ~ k, lang=lang) }}</i>
+  {% for k in ["saved", "saved_draft", "blank", "dirty", "saving", "save_fail", "stopped", "empty", "empty_hint", "retry", "do_compare", "restore", "confirm", "fail_note", "nosp", "rest", "reached", "goal_text", "confirmed", "typed", "not_saved", "leave_conflict", "leaving_slow", "keep_writing", "hidden_confirm", "today", "original", "result", "before_caret", "continued", "estimating", "est_in", "est_out", "est_calls", "est_note", "will_confirm", "run", "running", "cost_note", "omitted", "om_canon", "om_summaries", "om_stale", "om_relations", "om_events", "apply", "discard", "close", "again", "changed", "load", "applied", "applied_aside", "undo", "keep", "tone_label", "tone_cool", "tone_calm", "tone_light", "compare", "changed_n", "no_change", "only_old", "only_now", "revert", "next", "reverted", "undo_revert", "too_large", "now", "cf_title", "cf_note", "cf_later", "cf_all_mine", "cf_all_theirs", "cf_save", "cf_mine", "cf_theirs", "cf_none", "cf_pair", "cf_same", "cf_done", "new_version", "loaded", "m.polish", "m.expand", "m.dialogue", "m.tone", "m.continue", "s.pending", "s.generating", "s.drafted", "s.needs_review", "s.reviewing", "s.reviewed", "s.approved", "s.stale"] %}<i data-k="{{ k }}">{{ t(key="st.w." ~ k, lang=lang) }}</i>
   {% endfor %}
   {% for k in ["ai", "auth", "busy", "conflict", "empty", "fail", "form", "mode", "not_found", "output_limit", "parse", "quota", "too_long"] %}<i data-k="e.{{ k }}">{{ t(key="st.assist.err." ~ k, lang=lang) }}</i>
   {% endfor %}
