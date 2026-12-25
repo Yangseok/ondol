@@ -76,6 +76,7 @@
       <span class="studio-pill">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %} · {{ project.status }}</span></div>
     <nav class="studio-nav">
       <a href="/studio">📚 {{ t(key="st.my_books", lang=lang) }}</a>
+      {% include "studio/site_nav.html" %}
       <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 {{ t(key="st.dashboard", lang=lang) }}</a>
       <div class="ph">{{ t(key="st.phase_plan", lang=lang) }}</div>
       <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 {{ t(key="st.plan", lang=lang) }}</a>

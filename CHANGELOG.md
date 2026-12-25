@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-328)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-329)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -86,6 +86,9 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - 템플릿 `studio/transfer.html` 이 새 파일 `/static/studio-transfer.{css,js}` 를 쓴다(D-328) — `STATIC_DIR` 를 따로 두는 사이트는 두 파일을 복사할 것. `studio/base.html`·`node.html`·`proposals.html` 을 덮어쓴 테마는 메뉴에 `/studio/{id}/import` 링크를 넣어야 화면에 들어갈 수 있다.
 - **Added**(D-328): `domain::manuscript`(`SplitRule`, `split_manuscript`, `SplitManuscript`), `book::{decode_text, import_base, lock_for_import, import_sections, load_export_book, render_txt, render_epub, render_docx}`.
 - **테스트 환경**(D-328): `cargo test` 와 스튜디오 E2E 에 `epubcheck` 가 필요하다(macOS `brew install epubcheck`, CI·리눅스 `scripts/install-epubcheck.sh`). 서버를 돌리는 데는 필요 없다.
+- **Added**(D-329): `SiteHooks::minutely`(기본 구현 있음) — 1분 주기의 사이트 전용 작업. 한 인스턴스만 실행한다. 기존 사이트는 고칠 것이 없다.
+- **Added**(D-329): `ondol_core::studio::{StudioProject, ProjectFull}` — 사이트의 핸들러가 스튜디오 권한과 책의 주인을 확인하는 추출기. 경로의 책 번호 이름은 `{id}` 여야 한다.
+- **Added**(D-329): 템플릿 자리 `studio/site_nav.html` — 작품 메뉴에 사이트 항목을 넣는다. 코어에서는 비어 있다. `studio/base.html`·`node.html`·`proposals.html` 을 덮어쓴 테마는 "내 책 목록" 뒤에 `{% include "studio/site_nav.html" %}` 를 넣어야 나온다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

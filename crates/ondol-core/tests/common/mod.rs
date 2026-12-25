@@ -125,6 +125,11 @@ impl TestApp {
     }
 
     pub async fn spawn() -> Option<TestApp> {
+        Self::spawn_with(Router::new()).await
+    }
+
+    /// 파생 사이트의 라우트를 얹어 띄운다 — `run()` 이 `SiteHooks::routes()` 를 넘기는 자리와 같다 (D-329).
+    pub async fn spawn_with(site_routes: Router<AppState>) -> Option<TestApp> {
         // 개발 DB와 분리된 전용 테스트 DB를 쓴다 (D-044). 없으면 자동 생성하므로
         // 별도 셋업 없이 동작한다. TEST_DATABASE_URL로 재정의 가능.
         let database_url = std::env::var("TEST_DATABASE_URL")
@@ -258,7 +263,7 @@ impl TestApp {
 
         // state는 백그라운드 워커(file_jobs/maintenance) 구동을 위해 테스트에 노출한다.
         let state_for_test = state.clone();
-        let app = build_app(state, Router::new()).await.expect("build_app 실패");
+        let app = build_app(state, site_routes).await.expect("build_app 실패");
         let listener = ondol_core::tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("바인드 실패");

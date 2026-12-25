@@ -25,9 +25,10 @@ use ondol_core::{anyhow, bcrypt, chrono, serde, serde_json, sqlx, tokio};
 // ── 코어 확장점 ──
 use ondol_core::entities::{board_groups, boards, posts, site_settings, users};
 use ondol_core::handlers::{guard, page_context, render};
+use ondol_core::studio::{ProjectFull, StudioProject};
 use ondol_core::{AppState, DefaultSite, SiteHooks};
 
-/// `SiteHooks` 4메서드를 파생 사이트와 **같은 형태**로 구현할 수 있는가.
+/// `SiteHooks` 5메서드를 파생 사이트와 **같은 형태**로 구현할 수 있는가.
 /// 시그니처가 바뀌면 11벌이 전부 컴파일 실패하므로 여기서 먼저 잡는다.
 struct ContractSite;
 
@@ -42,6 +43,8 @@ impl SiteHooks for ContractSite {
             .route("/contract/json", post(json_handler))
             // 회원 프로필 JSON (D-132) — 사이트가 마운트하는 코어 핸들러 (D-286)
             .route("/profile.json", get(ondol_core::demo::member_profile_json))
+            // 책 한 권을 다루는 사이트 화면 — 소유 확인은 추출기가 한다 (D-329)
+            .route("/contract/book/{id}", get(book_handler))
     }
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
@@ -55,6 +58,11 @@ impl SiteHooks for ContractSite {
     }
 
     async fn hourly(&self, _state: &AppState) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn minutely(&self, state: &AppState) -> anyhow::Result<()> {
+        sqlx::query("SELECT 1").execute(&state.pool).await?;
         Ok(())
     }
 
@@ -153,6 +161,17 @@ async fn page_handler(
     Ok(render(&state, "index.html", &ctx)?.into_response())
 }
 
+/// 스튜디오를 늘리는 사이트의 핸들러 — `StudioProject` 를 받으면 본인(또는 관리자)의 책이다 (D-329).
+async fn book_handler(
+    State(state): State<AppState>,
+    session: Session,
+    StudioProject { user, project, .. }: StudioProject,
+) -> ondol_core::error::Result<Response> {
+    let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    ctx.insert("project", &project);
+    Ok(render(&state, "studio/base.html", &ctx)?.into_response())
+}
+
 /// 헤드리스(트랙 B) 파생 사이트의 전형적인 JSON 핸들러.
 async fn json_handler(
     State(_state): State<AppState>,
@@ -176,6 +195,9 @@ fn type_paths_exist() {
         std::any::type_name::<board_groups::Model>(),
         std::any::type_name::<site_settings::Model>(),
     );
+    let _ = std::any::type_name::<ProjectFull>();
+    // 사람이 부른 AI 호출은 하루 한도를 세는 이 길로 한다 (D-149) — 스튜디오 사이트의 모델 호출도 같다.
+    let _ = ondol_core::ai::resolve_writer_metered;
     let _ = bcrypt::DEFAULT_COST;
     let _: fn() -> chrono::DateTime<chrono::Utc> = chrono::Utc::now;
 }
@@ -249,4 +271,45 @@ async fn derived_site_contract_compiles() {
     // 여기서 확인하는 것은 "계약이 여전히 이 모양인가"뿐이다.
     assert_eq!(ContractSite.name(), "contract");
     assert!(ContractSite.routes().has_routes(), "라우트 병합 경로가 열려 있어야 한다");
+}
+
+fn read(path: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// 스튜디오에서 밖으로 여는 것은 두 타입뿐이다 (D-329).
+/// 소유 판정(`can_access`)이나 핸들러 모듈을 통째로 열면, 부르는 것을 잊을 수 있는 길이 생긴다 (D-231).
+#[test]
+fn studio_opens_only_the_project_guard() {
+    let window = read("src/studio.rs");
+    let code: Vec<&str> = window.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
+    assert_eq!(code, ["pub use crate::handlers::studio::{ProjectFull, StudioProject};"]);
+    assert!(read("src/handlers/mod.rs").contains("\npub(crate) mod studio;"), "핸들러 모듈은 크레이트 안에만 둔다");
+    assert!(read("src/handlers/studio/mod.rs").contains("\nfn can_access("), "소유 판정은 모듈 밖으로 내보내지 않는다");
+}
+
+/// 의존은 사이트 → 코어 한쪽뿐이다. 스튜디오 사이트 전용 기능의 주소와 표는 코어에 나오지 않는다 (D-329).
+#[test]
+fn core_does_not_know_the_studio_site() {
+    const SITE_ONLY: [&str; 6] = ["/desk/", "studio_section_stage", "studio_goals", "studio_daily_log", "studio_releases", "studio_reader_reviews"];
+    fn walk(dir: &std::path::Path, seen: &mut usize) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, seen);
+            } else if let Ok(text) = std::fs::read_to_string(&path) {
+                *seen += 1;
+                for name in SITE_ONLY {
+                    assert!(!text.contains(name), "{}: 코어에 사이트 전용 이름({name})이 있다", path.display());
+                }
+            }
+        }
+    }
+    assert!(!read("Cargo.toml").contains("sites/"), "코어가 사이트 크레이트에 기댄다");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = 0;
+    for dir in ["src", "migrations", "../../templates", "i18n"] {
+        walk(&root.join(dir), &mut seen);
+    }
+    assert!(seen > 200, "코어 소스를 찾지 못했다({seen})");
 }

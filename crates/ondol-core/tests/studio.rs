@@ -9062,3 +9062,90 @@ async fn import_screen_states_the_smaller_upload_limit() {
     let res = admin.client.post(small.url(&format!("/studio/{pid}/import/preview?csrf_token={token}"))).multipart(form).send().await.unwrap();
     assert_eq!(res.status(), 413);
 }
+
+// ── 파생 사이트의 확장 (D-329) ─────────────────────────────────────────────
+
+/// 가짜 사이트의 화면과 저장 — 프로젝트는 추출기로만 얻는다.
+fn extension_routes() -> ondol_core::axum::Router<ondol_core::AppState> {
+    use ondol_core::axum::extract::State;
+    use ondol_core::axum::routing::{get, post};
+    use ondol_core::studio::StudioProject;
+    async fn show(p: StudioProject) -> String {
+        format!("{}|{}", p.project.id, p.project.title)
+    }
+    async fn mark(State(state): State<ondol_core::AppState>, p: StudioProject) -> &'static str {
+        ondol_core::sqlx::query("UPDATE book_projects SET genre='확장이 씀' WHERE id=$1").bind(p.project.id).execute(&state.pool).await.unwrap();
+        "ok"
+    }
+    ondol_core::axum::Router::new()
+        .route("/ext/{id}", get(show))
+        .route("/ext/{id}/mark", post(mark))
+        // 경로 이름을 잘못 지은 사이트 — 어느 책인지 모르면 열지 않는다.
+        .route("/ext-misnamed/{book}", get(show))
+}
+
+/// 사이트가 더한 주소도 코어의 스튜디오와 같은 문을 지난다 — 권한·소유·CSRF.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn extension_routes_keep_ownership_and_csrf() {
+    let Some(app) = TestApp::spawn_with(extension_routes()).await else { return };
+    let (owner, other, member, admin) = (app.register().await, app.register().await, app.register().await, app.register_admin().await);
+    app.grant_caps(&owner.username, &["studio"]).await;
+    app.grant_caps(&other.username, &["studio"]).await;
+    let pid = new_book(&app, &owner, "확장QA").await;
+    let anonymous = common::new_client();
+    let get = |c: reqwest::Client, path: String| {
+        let app = &app;
+        async move {
+            let res = app.cget(&c, &path).await;
+            let (code, to) = (res.status().as_u16(), res.headers().get("location").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default());
+            (code, to, if code == 200 { res.text().await.unwrap() } else { String::new() })
+        }
+    };
+    let opened = (200, String::new(), format!("{pid}|확장QA"));
+    let refused = |to: &str| (303, to.to_string(), String::new());
+
+    let page = format!("/ext/{pid}");
+    assert_eq!(get(owner.client.clone(), page.clone()).await, opened, "주인");
+    assert_eq!(get(admin.client.clone(), page.clone()).await, opened, "관리자");
+    assert_eq!(get(other.client.clone(), page.clone()).await, refused("/studio"), "남의 책");
+    assert_eq!(get(other.client.clone(), "/ext/999999999".into()).await, refused("/studio"), "없는 책의 답이 남의 책과 달라 번호가 샌다");
+    assert_eq!(get(member.client.clone(), page.clone()).await, refused("/"), "스튜디오 권한이 없는 회원");
+    assert_eq!(get(anonymous, page).await, refused("/"), "비로그인");
+    assert_eq!(get(owner.client.clone(), format!("/ext-misnamed/{pid}")).await, refused("/studio"), "책을 모르는 주소");
+
+    let genre = || async { ondol_core::sqlx::query_scalar::<_, String>("SELECT genre FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap() };
+    let before = genre().await;
+    let mark = format!("/ext/{pid}/mark");
+    assert_eq!(app.post_form(&other.client, &mark, "/studio/new", &[]).await.status(), 303);
+    assert_eq!(owner.client.post(app.url(&mark)).form(&[("a", "b")]).send().await.unwrap().status(), 403, "CSRF 토큰 없이 통했다");
+    assert_eq!(genre().await, before, "막힌 요청이 저장했다");
+    assert_eq!(app.post_form(&owner.client, &mark, "/studio/new", &[]).await.status(), 200);
+    assert_eq!(genre().await, "확장이 씀");
+}
+
+/// 작품 메뉴에는 사이트가 항목을 넣을 자리가 있다. 채우지 않으면 아무것도 보이지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn site_nav_slot_is_empty_until_a_site_fills_it() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "메뉴QA").await;
+    let nid = ai_section(&app, pid, 1, "본문", "", "drafted").await;
+    let slot = app.state.tera.load().render("studio/site_nav.html", &ondol_core::tera::Context::new()).expect("메뉴의 사이트 자리가 없다");
+    assert_eq!(slot.trim(), "", "채우지 않은 자리에 무언가 보인다");
+
+    let dir = std::env::temp_dir().join(format!("ondol-sitenav-{}", uniq()));
+    std::fs::create_dir_all(dir.join("studio")).unwrap();
+    std::fs::write(dir.join("studio/site_nav.html"), "<a href=\"/ext/{{ project.id }}\">사이트 메뉴</a>").unwrap();
+    let mut cfg = app.state.config.clone();
+    cfg.site_template_dir = Some(dir.to_string_lossy().into_owned());
+    app.state.tera.store(std::sync::Arc::new(ondol_core::build_tera(&cfg, None).unwrap()));
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let link = format!("<a href=\"/ext/{pid}\">사이트 메뉴</a>");
+    for path in [format!("/studio/{pid}"), format!("/studio/{pid}/node/{nid}"), format!("/studio/{pid}/proposals")] {
+        assert_eq!(app.cget_text(&admin.client, &path).await.matches(&link).count(), 1, "{path}");
+    }
+    assert!(!app.cget_text(&admin.client, "/studio").await.contains("사이트 메뉴"), "책을 고르기 전 화면에는 없다");
+}

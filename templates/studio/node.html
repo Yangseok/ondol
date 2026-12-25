@@ -26,6 +26,7 @@
       <summary><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>{{ t(key="st.w.menu", lang=lang) }}</summary>
       <nav aria-label="{{ t(key="st.w.menu", lang=lang) }}">
         <a href="/studio">{{ t(key="st.my_books", lang=lang) }}</a>
+        {% include "studio/site_nav.html" %}
         <a href="/studio/{{ project.id }}">{{ t(key="st.dashboard", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>

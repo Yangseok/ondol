@@ -7,6 +7,8 @@ use crate::AppState;
 
 /// 스케줄러 advisory lock 키 (D-025) — 다중 인스턴스 중 1개만 실행
 const LOCK_MAINTENANCE: i64 = 727_002;
+/// 사이트의 분 단위 작업 (D-329). 배정 목록은 `book/worker.rs`.
+const LOCK_SITE_MINUTELY: i64 = 727_009;
 
 /// 다중 인스턴스 안전 진입점: pg_try_advisory_lock을 잡은 인스턴스만 run()을 수행한다.
 /// advisory lock은 커넥션(세션) 단위이므로 잠금/해제를 같은 커넥션에서 수행해야 한다.
@@ -28,6 +30,25 @@ pub async fn run_locked<S: crate::SiteHooks>(state: &AppState, site: &S) -> anyh
         .bind(LOCK_MAINTENANCE)
         .execute(&mut *conn)
         .await;
+    result
+}
+
+/// 사이트의 분 단위 훅을 한 인스턴스에서만 부른다 (D-329).
+///
+/// 잠금은 트랜잭션에 건다. [`run_locked`] 처럼 세션에 걸면 훅이 패닉할 때 풀지 못한 채 커넥션이 풀로 돌아가,
+/// 다른 인스턴스가 그 커넥션이 닫힐 때까지 훅을 부르지 못한다. 트랜잭션 잠금은 롤백되면 풀린다.
+pub async fn run_site_minutely<S: crate::SiteHooks>(state: &AppState, site: &S) -> anyhow::Result<()> {
+    let mut lock = state.pool.begin().await?;
+    let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+        .bind(LOCK_SITE_MINUTELY)
+        .fetch_one(&mut *lock)
+        .await?;
+    if !got {
+        return Ok(()); // 다른 인스턴스가 실행 중 — 이번 분은 건너뜀
+    }
+    let result = site.minutely(state).await;
+    // 이 트랜잭션은 잠금만 쥔다 — 훅의 쓰기는 훅이 스스로 커밋한다.
+    let _ = lock.rollback().await;
     result
 }
 

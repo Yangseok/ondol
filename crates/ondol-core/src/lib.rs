@@ -101,6 +101,8 @@ pub use startup::{init_logging, run};
 /// 한 코드베이스에서 `social` 이 두 가지를 뜻하면 읽는 사람이 매번 확인해야 한다.
 pub mod socialpub;
 pub mod storage;
+#[cfg(feature = "studio")]
+pub mod studio;
 pub mod templating;
 pub use templating::{build_tera, reload_tera, try_build_tera};
 
@@ -321,6 +323,13 @@ pub trait SiteHooks: Send + Sync + Sized + 'static {
     /// 1시간 주기 유지보수 직후, 같은 advisory lock 안에서 실행되는 사이트 전용 작업
     /// (다중 인스턴스에서도 1개 인스턴스만 실행됨)
     fn hourly(&self, _state: &AppState) -> impl Future<Output = anyhow::Result<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// 1분 주기 사이트 전용 작업 (D-329). 여러 인스턴스 중 하나만 실행하고, 실패하거나 패닉해도
+    /// 다음 분에 다시 부른다. 도는 동안 풀의 커넥션 하나를 잡고 있으므로 **짧은 DB 작업만** 넣는다 —
+    /// 모델 호출이나 외부 전송은 넣지 않는다. 두 번 돌아도 결과가 같게 쓸 것(중간에 죽으면 다시 돈다).
+    fn minutely(&self, _state: &AppState) -> impl Future<Output = anyhow::Result<()>> + Send {
         async { Ok(()) }
     }
 

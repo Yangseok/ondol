@@ -26,7 +26,9 @@ pub(super) async fn gate(state: &AppState, session: &Session) -> Result<Option<C
 /// (본체는 목차 생성 코어와 함께 book 모듈로 이동, D-109)
 pub(super) use crate::book::extract_json;
 
+/// 파생 사이트도 읽는다 (D-329) — 칸을 더해도 사이트가 깨지지 않게 `non_exhaustive` 로 둔다.
 #[derive(Serialize, sqlx::FromRow)]
+#[non_exhaustive]
 pub struct ProjectFull {
     pub id: i64,
     pub title: String,

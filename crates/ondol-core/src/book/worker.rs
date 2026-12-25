@@ -10,7 +10,7 @@ use super::*;
 
 /// 워커 advisory lock 키(다중 인스턴스 중 1개만).
 /// 배정: 727001 db::init · 727002 maintenance · 727005 여기 · 727006 reserve-admit (D-180) · 727007 chat-retention
-/// · 727008 일관성 점검(책마다, 두 칸 잠금 — `handlers/studio/report.rs`).
+/// · 727008 일관성 점검(책마다, 두 칸 잠금 — `handlers/studio/report.rs`) · 727009 사이트의 분 단위 작업(`maintenance.rs`).
 const LOCK_BOOK_JOBS: i64 = 727_005;
 /// 한 틱에 처리할 최대 섹션 수(LLM이 느려 틱이 과도하게 길지 않게).
 const PER_TICK: usize = 3;

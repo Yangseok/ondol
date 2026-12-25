@@ -249,6 +249,12 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
         let site = sched_site.clone();
         async move { maintenance::run_locked(&s, site.as_ref()).await }
     });
+    // 사이트 전용 1분 작업 (D-329) — 훅을 구현하지 않은 사이트에서는 잠금 조회 1회로 끝난다.
+    let minute_site = site.clone();
+    spawn_periodic("site-minutely", 60, state.clone(), move |s| {
+        let site = minute_site.clone();
+        async move { maintenance::run_site_minutely(&s, site.as_ref()).await }
+    });
     // 채팅 메시지 보존 (§11-6, D-205) — 기본은 무제한(끔)이라 평상시 비용은 SELECT 1회.
     #[cfg(feature = "chat")]
     spawn_periodic("chat-retention", 3600, state.clone(), |s| async move {

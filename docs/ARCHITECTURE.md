@@ -95,7 +95,7 @@ src/
                    인메모리 `ai_quota` 필드는 유예 만료로 제거했다(D-286). http는 리다이렉트 추종 금지 +
                    **기본 타임아웃 15초/연결 5초**(요청별 .timeout()이 우선, D-138) —
                    아웃바운드 호출은 새 Client 생성 금지·state.http 재사용),
-                   SiteHooks(name/routes/init_db/hourly), 템플릿 오버레이 +
+                   SiteHooks(name/routes/init_db/hourly/minutely), 템플릿 오버레이 +
                    **i18n 오버레이 적재**(SITE_I18N_DIR, D-146),
                    주요 의존성 재노출(axum/sea_orm/chrono_tz/...)
   config.rs        .env/환경변수 → Config (D-015)
@@ -463,7 +463,8 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
   `s3`(S3 호환 오브젝트 스토리지, feature `objectstore`). 원격이면 `/uploads`도 함께 옮겨가
   공개 base URL이 있으면 302, 없으면 앱이 읽어 스트리밍한다. NFS 마운트도 여전히 가능
 - **advisory lock**: `db::init`=727001(블로킹, 순차 기동), `maintenance`=727002(try-lock, 1개만 실행),
-  `book::worker`=727005(풀 밖 전용 커넥션, D-154), `reserve-admit`=727006, `chat_retention`=727007(D-205).
+  `book::worker`=727005(풀 밖 전용 커넥션, D-154), `reserve-admit`=727006, `chat_retention`=727007(D-205),
+  일관성 점검=727008(책마다, D-327), 사이트의 `minutely`=727009(트랜잭션 잠금, D-329).
   잠금/해제는 같은 커넥션에서(`pool.acquire()`).
   **키는 DB 전역**이라 겹치면 서로를 막는다 — 유일성은 `tests/workers.rs` 가 소스에서 긁어 고정한다(D-180)
 - **잡 큐는 잠그지 않는다** (D-180): 메일·파일 삭제 큐는 `FOR UPDATE SKIP LOCKED` 로 상태를 바꾸며

@@ -555,6 +555,107 @@ async fn stale_claims_are_returned_to_the_queue() {
     assert_eq!(status, "pending", "죽은 프로세스가 쥐고 있던 잡은 큐로 돌아와야 한다");
 }
 
+// ── 사이트 전용 1분 작업 (D-329) ──
+
+/// 분 단위 훅을 세는 가짜 사이트.
+struct MinuteSite {
+    act: Act,
+    ran: std::sync::atomic::AtomicUsize,
+    started: ondol_core::tokio::sync::Notify,
+    release: ondol_core::tokio::sync::Notify,
+}
+
+#[derive(PartialEq)]
+enum Act {
+    Finish,
+    Hold,
+    Fail,
+    Panic,
+}
+
+impl MinuteSite {
+    fn new(act: Act) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self { act, ran: Default::default(), started: Default::default(), release: Default::default() })
+    }
+    fn ran(&self) -> usize {
+        self.ran.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl ondol_core::SiteHooks for MinuteSite {
+    async fn minutely(&self, _state: &ondol_core::AppState) -> ondol_core::anyhow::Result<()> {
+        self.ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.started.notify_one();
+        match self.act {
+            Act::Finish => {}
+            Act::Hold => self.release.notified().await,
+            Act::Fail => ondol_core::anyhow::bail!("사이트 작업 실패"),
+            Act::Panic => panic!("사이트 작업 안에서 터짐"),
+        }
+        Ok(())
+    }
+}
+
+/// 한 인스턴스의 훅이 도는 동안 다른 인스턴스는 건너뛰고, 끝나면 다음 분에는 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn minutely_runs_once_when_two_instances_tick() {
+    use ondol_core::maintenance::run_site_minutely;
+    let _serialize = common::lock_worker_queue().await;
+    // 인스턴스마다 풀이 따로다. 세션 잠금은 같은 커넥션에서 다시 잡히므로, 풀을 나눠 써야 남은 잠금이 드러난다.
+    let (Some(app), Some(other)) = (TestApp::spawn().await, TestApp::spawn().await) else { return };
+    let (first, second) = (MinuteSite::new(Act::Hold), MinuteSite::new(Act::Finish));
+
+    let (state, site) = (app.state.clone(), first.clone());
+    let running = tokio::spawn(async move { run_site_minutely(&state, site.as_ref()).await });
+    let wait = std::time::Duration::from_secs(10);
+    tokio::time::timeout(wait, first.started.notified()).await.expect("사이트의 분 단위 훅이 불리지 않았다");
+
+    run_site_minutely(&other.state, second.as_ref()).await.unwrap();
+    assert_eq!((first.ran(), second.ran()), (1, 0), "두 인스턴스가 같은 분에 함께 돌았다");
+
+    first.release.notify_one();
+    tokio::time::timeout(wait, running).await.expect("첫 훅이 끝나지 않았다").unwrap().unwrap();
+    run_site_minutely(&other.state, second.as_ref()).await.unwrap();
+    assert_eq!((first.ran(), second.ran()), (1, 1), "앞의 것이 끝났는데 다음 분에 돌지 않았다");
+}
+
+/// 훅이 실패하거나 패닉해도 잠금이 남지 않아 다음 분에 다시 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn minutely_runs_again_after_failure_and_panic() {
+    use ondol_core::maintenance::run_site_minutely;
+    let _serialize = common::lock_worker_queue().await;
+    let (Some(app), Some(other)) = (TestApp::spawn().await, TestApp::spawn().await) else { return };
+
+    let failing = MinuteSite::new(Act::Fail);
+    let err = run_site_minutely(&app.state, failing.as_ref()).await.expect_err("훅의 오류를 삼켰다");
+    assert_eq!((err.to_string().as_str(), failing.ran()), ("사이트 작업 실패", 1));
+    let next = MinuteSite::new(Act::Finish);
+    run_site_minutely(&other.state, next.as_ref()).await.unwrap();
+    assert_eq!(next.ran(), 1, "실패한 뒤 다음 분에 돌지 않았다");
+
+    let (state, site) = (app.state.clone(), MinuteSite::new(Act::Panic));
+    let died = tokio::spawn(async move { run_site_minutely(&state, site.as_ref()).await }).await;
+    assert!(died.is_err_and(|e| e.is_panic()));
+    // 롤백은 커넥션이 풀로 돌아가며 끝난다 — 다음 분(60초)보다 훨씬 짧게만 기다린다.
+    let next = MinuteSite::new(Act::Finish);
+    for _ in 0..50 {
+        run_site_minutely(&other.state, next.as_ref()).await.unwrap();
+        if next.ran() > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(next.ran(), 1, "패닉한 훅의 잠금이 남아 다음 분에 돌지 않았다");
+}
+
+/// `run()` 이 1분마다 부른다 — 함수만 있고 등록이 빠지면 사이트의 훅은 조용히 돌지 않는다.
+#[test]
+fn site_minutely_is_registered_every_minute() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/startup.rs")).unwrap();
+    let at = src.find("spawn_periodic(\"site-minutely\", 60,").expect("분 단위 작업이 등록되지 않았다");
+    assert!(src[at..].lines().take(5).any(|l| l.contains("maintenance::run_site_minutely(")));
+}
+
 /// advisory lock 키는 **DB 전역 네임스페이스**다 — 두 워커가 같은 숫자를 쓰면 서로를 막는다.
 ///
 /// 실제로 겹쳐 있었다: 집필 워커와 예매 입장 워커가 둘 다 `727_005` 였다. 집필은 LLM 왕복

@@ -46,7 +46,7 @@ cargo run   # 첫 기동 시 스키마 생성 + admin 비밀번호 콘솔 출력
 | `static/` 추가 파일·테마 | 코어 static 파일 수정 |
 
 - **화면 변경**: 코어 템플릿을 직접 고치지 말고, 같은 상대 경로로 `SITE_TEMPLATE_DIR`에 복사해 수정한다 (예: `site-templates/base.html`). 기동 시 코어 템플릿을 덮어쓴다.
-- **기능 추가**: `SiteHooks` 구현 — `routes()`(새 경로만, 코어와 겹치면 기동 시 패닉), `init_db()`(사이트 전용 테이블, IF NOT EXISTS로 멱등하게), `hourly()`(주기 작업). 예시는 `sites/main/src/main.rs` 주석 참고.
+- **기능 추가**: `SiteHooks` 구현 — `routes()`(새 경로만, 코어와 겹치면 기동 시 패닉), `init_db()`(사이트 전용 테이블, IF NOT EXISTS로 멱등하게), `hourly()`(1시간 주기 작업), `minutely()`(1분 주기의 짧은 DB 작업, D-329). 예시는 `sites/main/src/main.rs` 주석 참고.
 - **데모·초기 데이터 시드**: 그룹/게시판/글/댓글/회원/테마 활성은 직접 SQL·SeaORM 을 쓰지 말고 코어 `ondol_core::demo` 툴킷(`ensure_group`·`ensure_board`·`board_is_empty`·`insert_posts`·`activate_theme_once` …, D-286)을 쓴다 — 전부 멱등이고 코어 통합 테스트가 덮는다. 본보기는 `sites/forum/src/main.rs`. 회원 프로필 JSON(`/profile.json`)도 `demo::member_profile_json` 을 `routes()` 에 마운트하면 된다.
 - **의존성**: axum/sea_orm 등은 `ondol_core::axum`처럼 **코어 재노출을 사용**한다. 자체 버전을 추가하면 타입이 안 맞는다.
 - **코어를 고치고 싶다면**: 그것은 뼈대가 일반화가 덜 된 신호다. 뼈대 저장소에서 설정/확장 지점으로 구현하고 태그를 발행한 뒤 머지로 받는다.
@@ -199,3 +199,41 @@ impl SiteHooks for MySite {
 
 무엇이 확장 가능한지의 정본은 `crates/ondol-core/tests/public_contract.rs` 다 (D-161).
 거기에 세 확장점이 **실제로 구현돼 있고**, 그 파일이 컴파일된다는 것이 곧 계약의 증명이다.
+
+## 저작 스튜디오를 늘리는 것 (D-329)
+
+집필 화면·바이블·독자 화면은 코어에 있다. 사이트만의 기능(일정, 목표, 예약 같은 것)은 자기 크레이트에 두고 아래 셋으로 붙인다.
+
+```rust
+use ondol_core::studio::StudioProject;
+
+impl SiteHooks for MySite {
+    fn routes(&self) -> Router<AppState> {
+        // 책 번호의 이름은 {id} 여야 한다 — StudioProject 가 이 이름을 읽는다
+        Router::new()
+            .route("/desk/{id}", get(desk))
+            .route("/desk/{id}/section/{nid}/stage", post(stage))
+    }
+
+    // 1분마다, 여러 인스턴스 중 하나만. 짧은 DB 작업만 넣는다
+    async fn minutely(&self, state: &AppState) -> anyhow::Result<()> {
+        daily::recount(&state.pool).await
+    }
+}
+
+async fn stage(
+    State(state): State<AppState>,
+    StudioProject { project, .. }: StudioProject, // 스튜디오 권한 + 본인(또는 관리자)의 책
+    Path((_, nid)): Path<(i64, i64)>,
+    Form(f): Form<StageForm>,
+) -> Result<Response> {
+    // 추출기는 책까지만 확인한다 — 절은 `WHERE id = $1 AND project_id = $2` 로 다시 확인한다
+}
+```
+
+- **소유 확인**: `StudioProject` 를 받는 핸들러만 만든다. 권한이 없으면 `/`, 남의 책·없는 책·`{id}` 가 없는 주소는 `/studio` 로 간다(303). `fetch` 로 부르는 길도 303 을 받으므로 화면 쪽에서 `res.redirected` 를 본다. `ProjectFull` 은 추출기가 준 것을 읽기만 한다.
+- **CSRF**: 사이트의 POST 도 코어의 미들웨어를 지난다. 폼에 `partials/csrf.html` 을 넣는다.
+- **`minutely`**: 실패하거나 패닉해도 다음 분에 다시 불린다. 도는 동안 풀의 커넥션 하나를 잡고, 끝나지 않으면 다음 분도 시작하지 않는다 — 모델 호출이나 외부 전송은 넣지 않는다. 중간에 죽으면 처음부터 다시 돌므로 두 번 돌아도 결과가 같아야 하고, 한 번만 일어나야 하는 일은 상태 변경과 완료 기록을 한 트랜잭션에 넣는다. 최대 1분 남짓 늦을 수 있다.
+- **메뉴**: `SITE_TEMPLATE_DIR` 에 `studio/site_nav.html` 을 두면 작품 메뉴의 "내 책 목록" 바로 뒤에 나온다(대시보드 쪽 화면·집필 화면·설정 제안 화면). `project.id` 를 쓸 수 있고, `studio/base.html` 을 쓰는 화면에는 `studio_screen` 도 있다. 자기 화면은 `studio/base.html` 을 상속하고 컨텍스트에 `project` 를 넣는다.
+- **모델 호출**: `ondol_core::ai::resolve_writer_metered` 로 한다 — 부른 사람의 하루 한도를 센다. 책의 설정 자료(캐논·인물·세계관·복선·비트·관계·사건) 표는 직접 읽지 않는다. "AI에 보내지 않기"는 코어의 `PromptBible` 만 지킨다. `tests/studio.rs` 의 소스 검사가 표는 이 저장소의 `sites/` 전체에서, 모델 호출은 `sites/studio` 에서 본다.
+- **원고와 공개 범위**: 원고(`book_nodes.content`·초안·버전)는 사이트가 직접 고치지 않는다 — 판 번호와 사람 글 보호를 지나치게 된다.
