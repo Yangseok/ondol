@@ -16,6 +16,16 @@ struct AiPresetRow {
     output_tokens: i64,
     #[sqlx(rename = "has_key")]
     has_key: bool,
+    #[serde(serialize_with = "price_field")]
+    price_in_micros: Option<i64>,
+    #[serde(serialize_with = "price_field")]
+    price_out_micros: Option<i64>,
+    price_currency: String,
+}
+
+/// 단가를 입력칸에 되돌려 쓸 글자로 — 모르면 빈칸 (D-327).
+fn price_field<S: serde::Serializer>(micros: &Option<i64>, s: S) -> std::result::Result<S::Ok, S::Error> {
+    s.serialize_str(&micros.map(crate::domain::ai_cost::price_text).unwrap_or_default())
 }
 
 /// 용도별 현재 배정(purpose → preset_id). 템플릿에서 셀렉트 선택 표시용.
@@ -29,7 +39,7 @@ struct AiAssignRow {
 pub async fn ai_models_page(State(state): State<AppState>, session: Session, RequireCap { user, .. }: RequireCap<caps::Settings>) -> Result<Response> {
     let presets = sqlx::query_as::<_, AiPresetRow>(
         "SELECT id, name, provider, model, base_url, context_window, limit_output, output_tokens,
-                (api_key_enc <> '') AS has_key
+                (api_key_enc <> '') AS has_key, price_in_micros, price_out_micros, price_currency
          FROM ai_presets ORDER BY name",
     )
     .fetch_all(&state.pool)
@@ -95,6 +105,10 @@ pub struct AiPresetForm {
     limit_output: Option<String>,
     #[serde(default)]
     output_tokens: Option<i64>,
+    /// 토큰 100만 개당 단가 (D-327). 빈칸은 "모름", 칸이 아예 없으면(옛 화면) 그대로 둔다.
+    price_in: Option<String>,
+    price_out: Option<String>,
+    price_currency: Option<String>,
 }
 
 fn norm_provider(p: &str) -> &'static str {
@@ -110,6 +124,22 @@ struct PresetInput<'a> {
     context_window: i64,
     limit_output: bool,
     output_tokens: i64,
+    /// 폼에 단가 칸이 있을 때만.
+    prices: Option<Prices>,
+}
+
+/// (입력 단가, 출력 단가, 통화). 단가는 100만 토큰당 마이크로 단위이고 `None` 은 "모름".
+type Prices = (Option<i64>, Option<i64>, String);
+
+/// 단가 칸 검증. 숫자로 읽을 수 없으면 "모름"으로 넘기지 않고 거절한다.
+fn price_input(form: &AiPresetForm) -> std::result::Result<Option<Prices>, &'static str> {
+    let (Some(input), Some(output)) = (&form.price_in, &form.price_out) else { return Ok(None) };
+    let read = |text: &str| crate::domain::ai_cost::parse_price(text).map_err(|_| "aim.msg.bad_price");
+    let currency = form.price_currency.as_deref().unwrap_or("USD").trim().to_ascii_uppercase();
+    if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
+        return Err("aim.msg.bad_price");
+    }
+    Ok(Some((read(input)?, read(output)?, currency)))
 }
 
 /// 프리셋 폼 검증 — 실패면 플래시로 띄울 카탈로그 키를 돌려준다.
@@ -131,6 +161,7 @@ fn preset_input(form: &AiPresetForm) -> std::result::Result<PresetInput<'_>, &'s
         context_window: form.context_window.unwrap_or(32000).clamp(1, 1_000_000),
         limit_output: form.limit_output.is_some(),
         output_tokens: form.output_tokens.unwrap_or(4000).clamp(1, 1_000_000),
+        prices: price_input(form)?,
     })
 }
 
@@ -155,9 +186,11 @@ pub async fn ai_preset_create(
             return Ok(Redirect::to("/admin/ai"));
         }
     };
+    let (price_in, price_out, currency) = p.prices.unwrap_or((None, None, "USD".into()));
     let res = sqlx::query(
-        "INSERT INTO ai_presets (name, provider, model, base_url, api_key_enc, context_window, limit_output, output_tokens)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        "INSERT INTO ai_presets (name, provider, model, base_url, api_key_enc, context_window, limit_output, output_tokens,
+                                 price_in_micros, price_out_micros, price_currency)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(p.name)
     .bind(p.provider)
@@ -167,6 +200,9 @@ pub async fn ai_preset_create(
     .bind(p.context_window)
     .bind(p.limit_output)
     .bind(p.output_tokens)
+    .bind(price_in)
+    .bind(price_out)
+    .bind(currency)
     .execute(&state.pool)
     .await;
     match res {
@@ -191,10 +227,15 @@ pub async fn ai_preset_update(
             return Ok(Redirect::to("/admin/ai"));
         }
     };
-    // 공통 필드 업데이트.
+    // 공통 필드 업데이트. 단가 칸이 없는 화면에서 왔으면($9 = false) 적어 둔 단가를 지우지 않는다.
+    let has_prices = p.prices.is_some();
+    let (price_in, price_out, currency) = p.prices.unwrap_or_default();
     if sqlx::query(
         "UPDATE ai_presets SET name=$2, provider=$3, model=$4, base_url=$5,
-           context_window=$6, limit_output=$7, output_tokens=$8 WHERE id=$1",
+           context_window=$6, limit_output=$7, output_tokens=$8,
+           price_in_micros=CASE WHEN $9 THEN $10 ELSE price_in_micros END,
+           price_out_micros=CASE WHEN $9 THEN $11 ELSE price_out_micros END,
+           price_currency=CASE WHEN $9 THEN $12 ELSE price_currency END WHERE id=$1",
     )
     .bind(id)
     .bind(p.name)
@@ -204,6 +245,10 @@ pub async fn ai_preset_update(
     .bind(p.context_window)
     .bind(p.limit_output)
     .bind(p.output_tokens)
+    .bind(has_prices)
+    .bind(price_in)
+    .bind(price_out)
+    .bind(currency)
     .execute(&state.pool)
     .await
     .is_err()

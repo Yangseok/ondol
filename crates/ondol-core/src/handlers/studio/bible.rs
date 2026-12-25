@@ -402,65 +402,6 @@ pub async fn bible_suggest(
     }
 }
 
-// ── /studio/{id}/report — 전체 일관성 리포트 (D-070 §10) ──────────
-pub async fn report_page(
-    State(state): State<AppState>,
-    session: Session,
-    StudioProject { user, project }: StudioProject,
-) -> Result<Response> {
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("project", &project);
-    ctx.insert("report", &Option::<String>::None);
-    ctx.insert("report_html", &Option::<String>::None);
-    ctx.insert("studio_screen", "report");
-    Ok(render(&state, "studio/report.html", &ctx)?.into_response())
-}
-
-/// POST .../report/run — 캐논·캐릭터·복선·장별 요약을 LLM에 주어 일관성 점검 리포트를 생성.
-pub async fn report_run(
-    State(state): State<AppState>,
-    session: Session,
-    StudioProject { user, project }: StudioProject,
-) -> Result<Response> {
-    let id = project.id;
-    let ui = crate::handlers::ui_lang(&state, &session).await;
-    let report: String = match studio_preset_opt(&state, "planner").await {
-        None => crate::i18n::translate(&ui, "st.banner.report_no_model"),
-        Some(preset) => {
-            let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
-            let bible = crate::book::PromptBible::load(&state.pool, id).await?;
-            // 장별 요약(장 제목 + 절 요약)
-            let nodes: Vec<(String, String, String, String)> = sqlx::query_as(
-                "SELECT kind, title, summary, content FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
-            ).bind(id).fetch_all(&state.pool).await?;
-            let mut outline = String::new();
-            for (kind, t, s, content) in &nodes {
-                let s = crate::book::summary_or_excerpt(s, content);
-                if kind == "chapter" {
-                    outline.push_str(&format!("\n# {}\n", t.trim()));
-                } else if !s.is_empty() {
-                    outline.push_str(&format!("- {}: {s}\n", t.trim()));
-                }
-            }
-            let (system, prompt) = crate::book::build_report_prompt(bible.canon(), &bible.character_notes(), &bible.open_threads(), &outline);
-            let system = crate::book::with_lang(system, &project.writing_lang); // D-094
-            // 추론형 모델은 사고에 토큰을 먼저 쓰므로 하한을 넉넉히(2000~8192) 둔다.
-            match writer.generate(&system, &prompt, preset.max_tokens()).await {
-                Ok(t) => t.trim().to_string(),
-                Err(e) => crate::i18n::translate(&ui, "st.banner.report_fail").replace("{err}", &e.to_string()),
-            }
-        }
-    };
-    // 마크다운 리포트를 안전한 HTML로 렌더(웹 표기) + 원문은 펼치기/복사용으로 함께 전달.
-    let report_html = crate::book::render_report_html(&report);
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("project", &project);
-    ctx.insert("report", &Some(report));
-    ctx.insert("report_html", &Some(report_html));
-    ctx.insert("studio_screen", "report");
-    Ok(render(&state, "studio/report.html", &ctx)?.into_response())
-}
-
 /// POST .../plan/draft — 제목·장르·시드로 기획 칸 초안을 AI가 제안해 **JSON으로 반환**.
 /// DB에 바로 쓰지 않는다(비파괴): 클라이언트가 폼의 *빈 칸만* 미리 채워 보여주고,
 /// 사용자가 확인·수정한 뒤 [기획 저장]을 눌러야 반영된다. 모델 미설정/호출 실패도

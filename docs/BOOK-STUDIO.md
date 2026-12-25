@@ -135,15 +135,42 @@
 
 | 길 | 답 |
 |---|---|
-| `POST /studio/{id}/bible/relation/add` (`from`·`to`·`label`·`note`·`start`) | `{"ok":true,"id"}`. 400 `label`·`same`·`character`·`dup`·`node` |
-| `POST /studio/{id}/bible/relation/{item}` (보낸 칸만 고친다: `label`·`note`·`start`) | `{"ok":true}`. 400 `label`·`dup`·`node`, 404 `not_found` |
-| `POST /studio/{id}/bible/event/add` (`title`·`note`·`story_time`·`node`) | `{"ok":true,"id"}` — 차례의 맨 뒤. 400 `title`·`node` |
-| `POST /studio/{id}/bible/event/{item}` (보낸 칸만) | `{"ok":true}`. 400 `title`·`node`, 404 |
+| `POST /studio/{id}/bible/relation/add` (`from`·`to`·`label`·`note`·`start`) | `{"ok":true,"id"}`. 400 `label`·`long`·`same`·`character`·`dup`·`node` |
+| `POST /studio/{id}/bible/relation/{item}` (보낸 칸만 고친다: `label`·`note`·`start`) | `{"ok":true}`. 400 `label`·`long`·`dup`·`node`, 404 `not_found` |
+| `POST /studio/{id}/bible/event/add` (`title`·`note`·`story_time`·`node`) | `{"ok":true,"id"}` — 차례의 맨 뒤. 400 `title`·`long`·`node` |
+| `POST /studio/{id}/bible/event/{item}` (보낸 칸만) | `{"ok":true}`. 400 `title`·`long`·`node`, 404 |
 | `POST /studio/{id}/bible/event/{item}/move` (`dir` = `up`·`down`) | `{"ok":true,"moved":bool}`. 400 `dir`, 404 |
-| `POST /studio/{id}/threads/{tid}/due` (`due_node`, 비우면 안 정함) | `{"ok":true,"due":번호|null}`. 400 `node`, 404 |
+| `POST /studio/{id}/threads/{tid}/due` (`due_node`, 비우면 안 정함) | `{"ok":true,"due":번호|null}`. 400 `node`·`early`(심은 회차보다 앞), 404 |
 | `POST /studio/{id}/bible/{relation|event}/{item}/delete` | 그 탭으로 돌아간다 |
 
 로그인이 풀렸으면 모두 403 `{"error":"auth"}` 다. 화면은 관계·사건을 옆 패널에서 적고(틀린 까닭은 패널 안에 보이고 적은 글은 남는다), 복선은 같은 패널의 보통 폼으로 보낸다.
+
+### 일관성 점검과 실행 전 예상 (D-327)
+
+점검은 캐논·인물·복선·회차 요약을 모델이 한 번에 읽고 어긋난 곳을 적는다. 원고는 바꾸지 않는다.
+
+- 화면(`/studio/{id}/report`)은 누르기 전에 예상 비용·토큰·호출 수·읽는 자료·못 읽는 자료·모델을 보이고, 지난 리포트를 최근 것부터 50개 보인다.
+- 성공한 점검만 `book_reports` 에 남는다. 칸: `body`, `model`, `est_input_low`·`est_input_high`, `est_cost_low_micros`·`est_cost_high_micros`·`est_cost_currency`(셋 다 있거나 셋 다 NULL), `omitted`(JSON: `canon`·`summaries` 는 수, `episodes[]` 는 `no`·`title`), `hidden_seq`(설정을 읽기 전의 숨김 순번 — 책의 `ai_hidden_seq` 가 더 크면 그 뒤에 숨긴 것이 있다), `created_at`.
+- 담는 양은 모델의 창으로 정한다. 캐논을 먼저 담고(넘치면 나중에 적은 것부터 뺀다) 남은 자리에 회차 요약을 담는다(넘치면 앞쪽부터 뺀다). 남은 첫 회차의 장 제목은 남긴다.
+- 답을 기다리는 동안 설정을 숨기면 결과를 버린다. 끝난 뒤에 숨기면 리포트에 표시하고, 작가가 지울 수 있다.
+- 한 책에서 점검은 한 번에 하나만 돈다. 리포트 화면은 바깥 그림을 부르지 않는다.
+- 집필·재개·퇴고·비평·비평 적용은 누르면 확인 창이 먼저 뜬다. 폼에 `data-est="write|resume|review|critique|apply"`(절 하나면 `data-est-node="번호"`, 비평 적용이면 `data-est-critique="번호"`)를 붙이고 `studio/estimate_dialog.html` 을 넣으면 걸린다.
+
+| 작업 | 절마다 부르는 수 | 한도를 내는 사람 |
+|---|---|---|
+| 집필 | 보통 2(집필·요약), 최대 4(분량 보충·교정) | 책 주인 |
+| 요약만 빚진 절(`pp_quota`·`pp_retry`)의 "이어가기"·"재개" | 1(요약) — 본문은 그대로 둔다. 앞 절이 바뀌었으면 본문부터 | 책 주인 |
+| 퇴고 | 보통 1, 최대 2 | 책 주인 |
+| 점검·비평 | 한 번(절 수와 무관) | 누른 사람 |
+
+- 단가는 관리자 ▸ AI 모델 관리에서 프리셋마다 적는다(100만 토큰당, 소수 여섯째 자리까지). 빈칸은 모름, 0 은 공짜다. 모르면 금액을 보이지 않는다.
+
+| 길 | 답 |
+|---|---|
+| `GET /studio/{id}/estimate?action=report|write|resume|review|critique|apply` (`chapter`·`node`·`directive`=지시문의 글자 수, `apply` 는 `critique`=비평 번호와 `scope`=`flagged`\|`chapter`) | `targets`, `calls_min`·`calls_max`, `in_low`·`in_high`, `out_high`(상한을 모르면 null), `cost`(`low`·`high`·`free` 또는 null), `cost_unknown`(`price`·`cap`·`currency` 또는 null), `model`, `reads`, `missing`·`missing_names`, `omitted`, `quota`, `title`, `html`. 모델이 없으면 200 `{"error":"ai"}`. 400 `action`, 403 `auth`, 404 `not_found` |
+| `POST /studio/{id}/report/run` | 303 — 끝나면 `/report/{번호}`, 아니면 `/report?err=fail`·`quota`·`ai`·`busy`(이미 도는 중)·`hidden`(기다리는 동안 숨겨 버림) |
+| `GET /studio/{id}/report/{번호}` | 결과 화면. 이 책의 것이 아니면 점검 화면으로 |
+| `POST /studio/{id}/report/{번호}/delete` | 303 `/report`. 이 책의 것만 지운다 |
 
 ### 설정 제안 카드 (D-325)
 
@@ -417,7 +444,8 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 /studio/{id}/threads        옛 복선 화면의 주소 — /bible#threads 로 보낸다(D-326). POST …/threads/… 는 그대로
 /studio/{id}/outline        목차 트리(생성·편집, WebSocket 진행)
 /studio/{id}/node/{n}       섹션 검토·재생성·퇴고·버전 (모달 panel)
-/studio/{id}/report         전체 일관성 리포트
+/studio/{id}/report         일관성 점검 — 실행 전 예상 + 지난 리포트, 결과는 /report/{번호} (D-327)
+/studio/{id}/estimate       집필·재개·퇴고·비평·점검의 실행 전 예상(JSON, D-327)
 /studio/{id}/settings       모델·컨텍스트(§7,B — 컨텍스트 크기로 예산 자동분배)
 /studio/{id}/publish        발행(md/pdf/board/serial/wiki)
 ```

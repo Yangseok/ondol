@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use super::guard_project;
+use crate::book::{LABEL_MAX, STORY_TIME_MAX};
 use crate::domain::storyline::{current_episode, effective_relations, event_visible, thread_overdue, Start};
 use crate::error::Result;
 use crate::AppState;
@@ -49,9 +50,7 @@ async fn is_section(pool: &sqlx::PgPool, project_id: i64, node_id: i64) -> sqlx:
 }
 
 /// 글자 상한 — 화면의 입력 칸(`maxlength`)과 같다. 관계·사건은 회차마다 모델에 가는 글이라 끝없이 길면 안 된다.
-const LABEL_MAX: usize = 200;
 const NOTE_MAX: usize = 500;
-const STORY_TIME_MAX: usize = 100;
 
 /// 보낸 칸이 상한보다 긴가 — 글자 수로 센다. 안 보낸 칸은 길지 않다.
 fn too_long(text: Option<&str>, max: usize) -> bool {

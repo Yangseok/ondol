@@ -1,0 +1,11 @@
+{# 모델을 부르는 단추를 누르면 먼저 뜨는 확인 창 (D-327). `data-est` 가 붙은 폼에만 걸린다 — 동작은 /static/studio-estimate.js.
+   스크립트가 없으면 폼은 예전처럼 바로 간다. #}
+<link rel="stylesheet" href="/static/studio-report.css?v={{ asset_version }}">
+<dialog id="est-dlg" class="rp-dlg" aria-labelledby="est-title" data-url="/studio/{{ project.id }}/estimate">
+  <h2 id="est-title"></h2>
+  <p id="est-lead" class="rp-lead" hidden></p>
+  <div id="est-box" class="rp-body" aria-live="polite"></div>
+  <div class="rp-go"><button type="button" class="btn btn-primary" id="est-yes"></button><button type="button" class="btn" id="est-no">{{ t(key="st.rp.cancel", lang=lang) }}</button></div>
+  <div hidden>{% for k in ["wait_title", "wait", "fail", "no_model", "go_write", "go_resume", "go_review", "go_apply", "go_critique"] %}<i data-k="{{ k }}">{{ t(key="st.rp." ~ k, lang=lang) }}</i>{% endfor %}</div>
+</dialog>
+<script defer src="/static/studio-estimate.js?v={{ asset_version }}"></script>

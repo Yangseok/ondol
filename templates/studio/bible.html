@@ -488,6 +488,7 @@
     <form class="bv-form" method="post" action="/studio/{{ project.id }}/threads/add" data-toast="{{ t(key="st.th.saved", lang=lang) }}">
       {% include "partials/csrf.html" %}
       <div class="bv-f"><label for="bv-i-label">{{ t(key="st.th.f_label", lang=lang) }}</label><input type="text" id="bv-i-label" name="label" required maxlength="300"></div>
+      <div class="bv-err" role="alert" hidden>{{ t(key="st.th.err_label", lang=lang) }}</div>
       <div class="bv-f"><label for="bv-i-planted">{{ t(key="st.th.f_planted", lang=lang) }}</label><select id="bv-i-planted" name="planted_node"><option value="">{{ t(key="st.th.f_none", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}" data-no="{{ e.no }}"{% if story.current and story.current.id == e.id %} selected{% endif %}>{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
       {# 심은 회차보다 앞은 고를 수 없다 — 스크립트가 앞 회차를 막고, 서버도 받지 않는다. #}
       <div class="bv-f"><label for="bv-i-due">{{ t(key="st.th.f_due", lang=lang) }}</label><select id="bv-i-due" name="due_node"><option value="">{{ t(key="st.th.f_none", lang=lang) }}</option>{% for e in story.episodes %}<option value="{{ e.id }}" data-no="{{ e.no }}">{{ t(key="st.w.episode", lang=lang) | replace(from="{n}", to=e.no ~ "") }} {{ e.title }}</option>{% endfor %}</select></div>
@@ -717,6 +718,10 @@
   side.addEventListener('submit', function(e){
     var form=e.target;
     if(!form.dataset.json){             // 복선 추가는 보통 폼으로 보낸다 — 다시 읽은 화면에서 알린다.
+      // 빈칸뿐인 이름은 서버가 저장하지 않는다 — "저장했습니다"가 뜨기 전에 막는다.
+      var blank=!form.elements.label.value.trim();
+      form.querySelector('.bv-err').hidden=!blank;
+      if(blank){ e.preventDefault(); form.elements.label.focus(); return; }
       if(form.dataset.toast) later(form.dataset.toast);
       return;
     }

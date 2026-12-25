@@ -1,0 +1,19 @@
+{# 실행 전 예상 표 (D-327) — 점검 화면과 실행 전 확인 창이 함께 쓴다. est=예상. 금액을 모르면 0 으로 보이지 않고 까닭을 말한다. #}
+<dl class="rp-dl">
+  <dt>{{ t(key="st.rp.cost", lang=lang) }}</dt>
+  <dd>{% if est.cost and est.cost.free %}<span class="rp-cost">{{ t(key="st.rp.cost_free", lang=lang) }}</span><span class="rp-sub">{{ t(key="st.rp.cost_free_note", lang=lang) }}</span>
+    {%- elif est.cost %}<span class="rp-cost">{{ est.cost.low }} ~ {{ est.cost.high }}</span><span class="rp-sub">{{ t(key="st.rp.cost_note", lang=lang) }}</span>
+    {%- else %}<span class="rp-cost rp-word">{{ t(key="st.rp.cost_unknown", lang=lang) }}</span><span class="rp-sub">{{ t(key="st.rp.unknown_" ~ est.cost_unknown, lang=lang) }}</span>{% endif %}</dd>
+  <dt>{{ t(key="st.rp.tokens", lang=lang) }}</dt>
+  <dd>{{ t(key="st.rp.tok_in", lang=lang) | replace(from="{a}", to=est.in_low | num) | replace(from="{b}", to=est.in_high | num) }}<br>
+    {%- if est.out_high %}{{ t(key="st.rp.tok_out", lang=lang) | replace(from="{n}", to=est.out_high | num) }}{% else %}{{ t(key="st.rp.tok_out_unknown", lang=lang) }}{% endif %}</dd>
+  <dt>{{ t(key="st.rp.calls", lang=lang) }}</dt>
+  <dd>{% if est.calls_min == est.calls_max %}{{ t(key="st.rp.calls_n", lang=lang) | replace(from="{n}", to=est.calls_max | num) }}{% else %}{{ t(key="st.rp.calls_range", lang=lang) | replace(from="{a}", to=est.calls_min | num) | replace(from="{b}", to=est.calls_max | num) }}<span class="rp-sub">{{ t(key="st.rp.calls_retry", lang=lang) }}</span>{% endif %}</dd>
+  {% if est.reads %}<dt>{{ t(key="st.rp.reads", lang=lang) }}</dt>
+  <dd>{{ est.reads }}</dd>{% endif %}
+  {% if est.missing > 0 %}<dt>{{ t(key="st.rp.missing", lang=lang) }}</dt>
+  <dd><details><summary>{{ t(key="st.rp.missing_n", lang=lang) | replace(from="{n}", to=est.missing | num) }}</summary><ul>{% for m in est.missing_names %}<li>{{ m }}</li>{% endfor %}</ul></details>{% if est.cut_episodes or est.cut_canon %}<span class="rp-sub">{{ t(key="st.rp.missing_note", lang=lang) }}{% if est.cut_episodes %} {{ t(key="st.rp.cut_episodes", lang=lang) }}{% endif %}{% if est.cut_canon %} {{ t(key="st.rp.cut_canon", lang=lang) }}{% endif %}</span>{% endif %}</dd>{% endif %}
+  <dt>{{ t(key="st.rp.model", lang=lang) }}</dt>
+  <dd>{{ est.model }}</dd>
+</dl>
+{% if quota | default(value=false) %}<p class="rp-note bad" role="alert"><b>{{ t(key="st.rp.quota_title", lang=lang) }}</b> {{ t(key="st.rp.quota_job", lang=lang) }}</p>{% endif %}

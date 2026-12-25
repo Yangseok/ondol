@@ -171,6 +171,19 @@ pub async fn resolve_preset(
     Ok(Some(Preset { provider, model, base_url, api_key, context_window, limit_output, output_tokens }))
 }
 
+/// 용도에 배정된 프리셋의 단가 (D-327). 배정이 없거나 단가 둘 가운데 하나라도 비어 있으면 `None`.
+/// [`Preset`] 에 칸을 늘리지 않는다 — 밖에서 직접 만드는 코드가 깨진다.
+pub async fn preset_price(pool: &sqlx::PgPool, purpose: &str) -> anyhow::Result<Option<crate::domain::ai_cost::ModelPrice>> {
+    let row: Option<(Option<i64>, Option<i64>, String)> = sqlx::query_as(
+        "SELECT p.price_in_micros, p.price_out_micros, p.price_currency
+         FROM ai_assignments a JOIN ai_presets p ON p.id = a.preset_id WHERE a.purpose = $1",
+    )
+    .bind(purpose)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(|(input, output, currency)| crate::domain::ai_cost::ModelPrice::from_columns(input, output, &currency)))
+}
+
 /// 용도에 배정된 writer를 바로 생성(배정 없으면 None). 컨텍스트/토큰이 필요하면 `resolve_preset` 사용.
 pub async fn resolve_writer(
     pool: &sqlx::PgPool,

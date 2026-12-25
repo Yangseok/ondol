@@ -3,13 +3,14 @@
 
 use crate::AppState;
 
-use super::context::{load_writing_context, pgvector_ready};
+use super::context::{load_writing_context, pgvector_ready, ContextSource};
 use super::prompts::{parse_review, quality_issue_phrase, sanitize_review_body};
 use crate::domain::writing::{assess, sentences, QualityIssue};
 use super::*;
 
 /// 워커 advisory lock 키(다중 인스턴스 중 1개만).
-/// 배정: 727001 db::init · 727002 maintenance · 727005 여기 · 727006 reserve-admit (D-180).
+/// 배정: 727001 db::init · 727002 maintenance · 727005 여기 · 727006 reserve-admit (D-180) · 727007 chat-retention
+/// · 727008 일관성 점검(책마다, 두 칸 잠금 — `handlers/studio/report.rs`).
 const LOCK_BOOK_JOBS: i64 = 727_005;
 /// 한 틱에 처리할 최대 섹션 수(LLM이 느려 틱이 과도하게 길지 않게).
 const PER_TICK: usize = 3;
@@ -184,20 +185,20 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         }
         // 작업 시작을 노드 상태로 표시 + 실시간 푸시. 집필=generating("생성 중…"),
         // 퇴고=reviewing("퇴고 중…"). (집필 전이 누락 버그도 함께 해소됨.)
-        match claim(&state.pool, job_id, node_id, is_review).await? {
-            Claim::Taken => {}
+        let summary_only = match claim(&state.pool, job_id, node_id, is_review).await? {
+            Claim::Taken { summary_only } => summary_only,
             Claim::JobGone => continue,
             Claim::NodeMoved => {
                 tracing::info!("[studio] 잡 {job_id} 건너뜀 — 절 {node_id} 가 이미 다른 상태다");
                 continue;
             }
-        }
+        };
         emit_node(state, project_id, node_id).await;
 
         let result = if is_review {
             process_review(state, job_id, project_id, node_id, &directive, &directive_origin).await
         } else {
-            process_one(state, job_id, project_id, node_id).await
+            process_one(state, job_id, project_id, node_id, summary_only).await
         };
         match result {
             Ok(outcome) => {
@@ -224,8 +225,8 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             Err(e) => {
                 tracing::warn!("{}(node {node_id}) 실패: {e}", if is_review { "퇴고" } else { "섹션 생성" });
                 // 예산 소진이면 남은 잡 수백 개가 줄줄이 실패할 뿐이다 — 멈추고 내일 이어간다 (D-149).
-                let failed = pause_if_quota_exceeded(state, project_id, &e).await
-                    || attempts + 1 >= MAX_ATTEMPTS;
+                let quota = pause_if_quota_exceeded(state, project_id, &e).await;
+                let failed = quota || attempts + 1 >= MAX_ATTEMPTS;
                 let still_ours = sqlx::query(
                     "UPDATE book_jobs SET status=$2, last_error=$3 WHERE id=$1 AND status='running'",
                 )
@@ -256,6 +257,8 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     // key␟param 형태(D-093) — 표시 시점에 humanize가 언어별 문장으로 푼다.
                     let reason = if is_review {
                         String::new()
+                    } else if summary_only {
+                        (if quota { PP_QUOTA } else { PP_RETRY }).to_string() // 본문은 그대로다 — 다음에도 요약만 한다.
                     } else {
                         format!("st.rr.gen_failed\u{1f}{}", head_chars(&e.to_string(), 300))
                     };
@@ -315,7 +318,8 @@ fn working_status(is_review: bool) -> &'static str {
 
 /// 잡과 절을 함께 선점한 결과.
 enum Claim {
-    Taken,
+    /// `summary_only` — 요약만 빚진 절이다([`SUMMARY_OWED_SQL`]).
+    Taken { summary_only: bool },
     /// 고르는 사이 잡이 사라졌다("종료").
     JobGone,
     /// 대기하는 사이 절이 바뀌어 할 일이 없어졌다 — 잡을 닫았다.
@@ -324,8 +328,8 @@ enum Claim {
 
 /// 잡을 running 으로, 절을 작업 상태로 — **둘 다 되거나 둘 다 안 된다** (D-309).
 ///
-/// 대기 중 사람이 고친 절(`drafted`)은 선점에 실패한다. 그 뒤 앞 절이 바뀌어 `stale` 이 됐어도
-/// 사람 글이면 집지 않는다 — `pending` 은 사용자가 그 절을 콕 집어 재생성을 지시한 경우다.
+/// 집을 수 있는 절은 [`writable_sql`]·[`REVISABLE_SQL`]. 본문을 쓸 절은 검토 사유를 비운다 — 쓰다가 실패하거나
+/// 서버가 꺼져 대기로 돌아와도 "요약만 빚진 절"로 읽히지 않는다 (D-327).
 async fn claim(
     pool: &sqlx::PgPool,
     job_id: i64,
@@ -343,25 +347,24 @@ async fn claim(
     if job.rows_affected() == 0 {
         return Ok(Claim::JobGone);
     }
-    let claimable = if is_review {
-        "n.status IN ('drafted','approved')".to_string()
-    } else {
-        format!("(n.status='pending' OR (n.status IN ('stale','needs_review') AND NOT {HUMAN_TEXT_SQL}))")
-    };
-    let node = sqlx::query(&format!("UPDATE book_nodes n SET status=$2 WHERE n.id=$1 AND {claimable}"))
-        .bind(node_id)
-        .bind(working_status(is_review))
-        .execute(&mut *tx)
-        .await?;
-    let taken = node.rows_affected() > 0;
-    if !taken {
+    let claimable = if is_review { REVISABLE_SQL.to_string() } else { writable_sql() };
+    // RETURNING 은 바뀐 뒤의 값을 본다 — `generating` 이고 사유가 남았으면 요약만 할 절이다.
+    let summary_only: Option<bool> = sqlx::query_scalar(&format!(
+        "UPDATE book_nodes n SET status=$2, review_reason=CASE WHEN {SUMMARY_OWED_SQL} THEN n.review_reason ELSE '' END
+          WHERE n.id=$1 AND {claimable} RETURNING {SUMMARY_OWED_SQL}"
+    ))
+    .bind(node_id)
+    .bind(working_status(is_review))
+    .fetch_optional(&mut *tx)
+    .await?;
+    if summary_only.is_none() {
         sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
             .bind(job_id)
             .execute(&mut *tx)
             .await?;
     }
     tx.commit().await?;
-    Ok(if taken { Claim::Taken } else { Claim::NodeMoved })
+    Ok(summary_only.map_or(Claim::NodeMoved, |summary_only| Claim::Taken { summary_only }))
 }
 
 /// AI 결과가 놓인 자리.
@@ -425,49 +428,97 @@ async fn store_ai_result(
     .bind(if stored { r.reason } else { "st.rev.late" })
     .execute(&mut *tx)
     .await?;
+    if stored && expect_status == working_status(false) {
+        // 본문을 새로 썼으니 요약만 빚진 뒤 절은 옛 글 위에 쓴 것이다 — 요약만 하고 끝내지 않는다 (D-327).
+        // 완성된 뒤 절은 전처럼 건드리지 않는다.
+        sqlx::query(&format!(
+            "WITH later AS MATERIALIZED (
+                 SELECT n.id FROM book_nodes n JOIN book_nodes me ON me.id=$1
+                  WHERE n.project_id=me.project_id AND n.kind='section' AND n.order_index > me.order_index AND {SUMMARY_OWED_SQL}
+                  ORDER BY n.order_index, n.id FOR NO KEY UPDATE OF n)
+             UPDATE book_nodes n SET status='stale' FROM later WHERE n.id = later.id"
+        ))
+        .bind(node_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(if stored { StoreOutcome::Stored } else { StoreOutcome::Superseded })
 }
 
-/// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
-async fn process_one(
-    state: &AppState,
+/// 요약만 새로 한 절을 저장한다 — [`store_ai_result`] 와 같은 때에만 바꾼다. 본문이 그대로라 버전은 남기지 않는다.
+async fn store_summary(
+    pool: &sqlx::PgPool,
     job_id: i64,
+    node_id: i64,
+    base_version: i64,
+    summary: &str,
+    status: &str,
+    review_reason: &str,
+) -> Result<StoreOutcome, sqlx::Error> {
+    let stored = sqlx::query(
+        "UPDATE book_nodes n SET summary=$4, status=$5, review_reason=$6, updated_at=now()
+           FROM book_jobs j
+          WHERE n.id=$1 AND j.id=$2 AND j.node_id=n.id AND j.status='running' AND n.status=$3
+            AND n.content_version=$7",
+    )
+    .bind(node_id)
+    .bind(job_id)
+    .bind(working_status(false))
+    .bind(summary)
+    .bind(status)
+    .bind(review_reason)
+    .bind(base_version)
+    .execute(pool)
+    .await?
+    .rows_affected()
+        > 0;
+    Ok(if stored { StoreOutcome::Stored } else { StoreOutcome::Superseded })
+}
+
+/// 절 하나를 집필할 때 모델에 보내는 글과, 그 글을 만든 재료. 실행 전 예상도 이 글로 셈한다 (D-327).
+pub(super) struct SectionRequest {
+    pub title: String,
+    pub brief: String,
+    pub target_chars: i64,
+    pub order_index: i64,
+    pub base_version: i64,
+    /// 지금 저장된 본문.
+    pub written: String,
+    pub writing_lang: String,
+    pub ctx: super::WritingContext,
+    /// 바로 앞 절의 본문 전체 — 되풀이를 볼 때 쓴다.
+    pub prev_full: String,
+    pub system: String,
+    pub user: String,
+}
+
+/// 집필 요청을 조립한다. `embed` 를 끄면 임베딩 서버도 부르지 않는다.
+pub(super) async fn section_request(
+    state: &AppState,
+    source: &ContextSource,
     project_id: i64,
     node_id: i64,
-) -> anyhow::Result<StoreOutcome> {
-    let node: (String, String, i64, i64, i64) = sqlx::query_as(
-        "SELECT title, brief, target_chars, order_index, content_version FROM book_nodes WHERE id=$1",
+    preset: &crate::ai::Preset,
+    embed: bool,
+) -> anyhow::Result<SectionRequest> {
+    let node: (String, String, i64, i64, i64, String) = sqlx::query_as(
+        "SELECT title, brief, target_chars, order_index, content_version, content FROM book_nodes WHERE id=$1",
     )
     .bind(node_id)
     .fetch_one(&state.pool)
     .await?;
-    let (title, brief, target_chars, order_index, base_version) = node;
-    let project: (String, String, String, String, String, String) = sqlx::query_as(
-        "SELECT kind, tone, pov, synopsis, title, writing_lang FROM book_projects WHERE id=$1",
+    let (title, brief, target_chars, order_index, base_version, written) = node;
+    let project: (String, String, String, String, String) = sqlx::query_as(
+        "SELECT kind, tone, pov, synopsis, writing_lang FROM book_projects WHERE id=$1",
     )
     .bind(project_id)
     .fetch_one(&state.pool)
     .await?;
-    let (kind, tone, pov, synopsis, _ptitle, wlang) = project;
-
-    // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
-    let preset = studio_preset(state, "writer").await?;
-    // D-149: 절 하나가 최대 4회 호출로 퍼지므로 예산은 호출 단위로 소유자에게 청구한다.
-    let writer = super::owner_metered(
-        state,
-        project_id,
-        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
-    )
-    .await;
-    if !writer.is_enabled() {
-        anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
-    }
-
+    let (kind, tone, pov, synopsis, writing_lang) = project;
     let budget = budget_for(preset.context_window);
-    let ctx = load_writing_context(state, project_id, node_id, order_index, &brief, &budget, true).await?;
-    ctx.omitted.log(node_id);
-    let (characters, lore, open_threads) = (ctx.bible.characters(), ctx.bible.lore(), ctx.bible.open_threads());
+    let ctx = load_writing_context(state, source, node_id, order_index, &brief, &budget, embed).await?;
+    let (characters, lore) = (ctx.bible.characters(), ctx.bible.lore());
     // 직전 섹션 본문 꼬리(자연스러운 이어쓰기).
     let prev: Option<String> = sqlx::query_scalar(
         r#"SELECT content FROM book_nodes
@@ -502,16 +553,52 @@ async fn process_one(
         canon_cap: budget.canon_cap,
     };
     let (system, user) = build_section_prompt(&input);
-    let system = super::prompts::with_lang(system, &wlang); // D-094: 산출물 언어
+    let system = super::prompts::with_lang(system, &writing_lang); // D-094: 산출물 언어
+    Ok(SectionRequest { title, brief, target_chars, order_index, base_version, written, writing_lang, ctx, prev_full, system, user })
+}
+
+/// 후처리(요약·새 사실·거둔 복선·모순) 요청.
+pub(super) fn postprocess_request(ctx: &super::WritingContext, content: &str, writing_lang: &str) -> (String, String) {
+    let (system, user) = build_postprocess_prompt(content, ctx.bible.canon(), &ctx.bible.open_threads());
+    (super::prompts::with_lang(system, writing_lang), user) // D-094
+}
+
+/// 섹션 한 개 생성: 컨텍스트 조립 → writer 생성 → 요약 갱신 → drafted + revision.
+/// `summary_only` 면 저장된 본문을 그대로 두고 요약부터 한다 (D-327).
+async fn process_one(
+    state: &AppState,
+    job_id: i64,
+    project_id: i64,
+    node_id: i64,
+    summary_only: bool,
+) -> anyhow::Result<StoreOutcome> {
+    // D-072: 집필은 studio_writer(없으면 studio) 프리셋으로.
+    let preset = studio_preset(state, "writer").await?;
+    // D-149: 절 하나가 최대 4회 호출로 퍼지므로 예산은 호출 단위로 소유자에게 청구한다.
+    let writer = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
+    )
+    .await;
+    if !summary_only && !writer.is_enabled() {
+        anyhow::bail!("writer 모델이 비활성(키/엔드포인트 미설정)");
+    }
+
+    let source = ContextSource::load(&state.pool, project_id).await?;
+    let SectionRequest { title, brief, target_chars, order_index, base_version, written, writing_lang: wlang, ctx, prev_full, system, user } =
+        section_request(state, &source, project_id, node_id, &preset, !summary_only).await?;
+    ctx.omitted.log(node_id);
     // D-071: 캡 제거 — 유저가 설정한 출력 토큰을 그대로(limit_output 꺼졌으면 writer가 생략).
     let out_tokens = preset.max_tokens();
-    let mut content = writer.generate(&system, &user, out_tokens).await?.trim().to_string();
+    let mut content =
+        if summary_only { written } else { writer.generate(&system, &user, out_tokens).await?.trim().to_string() };
     if content.is_empty() {
         anyhow::bail!("빈 본문이 생성됨");
     }
     // 목표 분량 미달 보충(§E): 결과가 목표의 70% 미만이면 "이어쓰기"로 1회만 더 생성해 잇는다.
     // (한 번만 — 무한 보충/비용 폭증 방지. 그래도 짧으면 아래 품질 게이트가 needs_review로 잡음.)
-    if target_chars > 0 && (content.chars().count() as i64) < target_chars * 7 / 10 {
+    if !summary_only && target_chars > 0 && (content.chars().count() as i64) < target_chars * 7 / 10 {
         let cont_user = format!(
             "아래는 '{}' 절의 지금까지 쓴 본문입니다. 같은 흐름·톤·시점으로 자연스럽게 \
              **이어서** 더 써서 약 {}자 분량을 채우세요. 이미 쓴 부분을 반복하지 말고, \
@@ -547,7 +634,7 @@ async fn process_one(
 
     // (a) 교정 재생성 (§E "실패 시 1회 자동 재시도"): needs_review로 넘기기 전에 집필 시점에 고친다.
     // 문제를 구체적으로 지목해 한 번만 다시 쓰게 한다(1회 상한 — 무한 루프·LLM 과열 방지).
-    if let Some(reason) = issue_of(&content) {
+    if let Some(reason) = issue_of(&content).filter(|_| !summary_only) {
         let fix_user = format!(
             "{user}\n\n[교정 요청] 직전 초안에 '{}' 문제가 있었습니다. \
              앞 절의 문장을 그대로 반복하지 말고, 반드시 이 절의 핵심(「{}」)을 본문에서 다루며 \
@@ -567,10 +654,16 @@ async fn process_one(
     // 후처리(요약 + 자동 캐논 승격 + 복선 회수 + 연속성 모순) — summarizer 1회 호출(§3.5/§5).
     // D-072: 요약은 studio_summarizer(없으면 studio) 프리셋으로. 미배정이면 집필 프리셋 재사용.
     let sum_preset = studio_preset(state, "summarizer").await.unwrap_or_else(|_| preset.clone());
-    let summarizer = crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout());
+    // 요약도 소유자의 하루 한도에서 뺀다 — 예산은 호출 단위로 센다 (D-149, D-327).
+    let summarizer = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&sum_preset, &state.http, state.config.ai_timeout()),
+    )
+    .await;
+    // 후처리를 하지 못한 까닭 — "검토 필요" 사유로 남긴다.
     let (pp, pp_failed) = if summarizer.is_enabled() {
-        let (psys, puser) = build_postprocess_prompt(&content, ctx.bible.canon(), &open_threads);
-        let psys = super::prompts::with_lang(psys, &wlang); // D-094
+        let (psys, puser) = postprocess_request(&ctx, &content, &wlang);
         // limit_output이 켜진(유료) 경우에만 의미 — 너무 작으면 JSON이 잘리므로 최소 1000 보장.
         let pp_tokens = sum_preset.max_tokens().max(1000);
         // 구조화 출력으로 스키마(요약+캐논+회수+모순, 문자열 배열)를 강제 → 추론형 모델이
@@ -586,24 +679,31 @@ async fn process_one(
             "required": ["summary"]
         });
         match summarizer.generate_json(&psys, &puser, pp_tokens, pp_schema).await {
-            Ok(raw) => (parse_postprocess(&raw), false),
+            Ok(raw) => (parse_postprocess(&raw), None),
             // 호출 실패를 빈 결과로 뭉개면 요약·캐논 승격·모순 검사가 전부 생략된 채
             // drafted가 된다(요약은 후속 절의 연속성 컨텍스트) → needs_review로 강등 (D-101)
+            // 한도가 끝난 것은 모델 고장이 아니다. 이미 쓴 글은 남기고 책을 멈춘다 — 다음 절을 시작해도
+            // 첫 호출에서 막힌다 (D-327).
             Err(e) => {
-                tracing::warn!("후처리 호출 실패(node {node_id}) — needs_review로 강등: {e}");
-                (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, true)
+                let why = if pause_if_quota_exceeded(state, project_id, &e).await {
+                    PP_QUOTA
+                } else {
+                    tracing::warn!("후처리 호출 실패(node {node_id}) — needs_review로 강등: {e}");
+                    if summary_only { PP_RETRY } else { "st.rr.pp_failed" }
+                };
+                (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, Some(why))
             }
         }
     } else {
         // 요약기 미배정은 후처리 없이 운용하는 의도된 모드 — 강등하지 않는다
-        (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, false)
+        (PostProcess { summary: String::new(), canon: vec![], resolved: vec![], contradictions: vec![] }, None)
     };
     let summary = pp.summary.clone();
 
     // 최종 상태: 후처리 호출 실패 → 연속성 모순(§3.5#3) → (교정 후에도 남은) 품질 문제 순.
     // 사유는 review_reason(key␟params, D-093)으로 함께 저장해 프론트에서 보이게 한다(D-105).
-    let (status, review_reason) = if pp_failed {
-        ("needs_review", "st.rr.pp_failed".to_string())
+    let (status, review_reason) = if let Some(why) = pp_failed {
+        ("needs_review", why.to_string())
     } else if !pp.contradictions.is_empty() {
         tracing::info!("연속성 모순 needs_review(node {node_id}): {}", pp.contradictions.join(" / "));
         ("needs_review", format!("st.rr.contradiction\u{1f}{}", head_chars(&pp.contradictions.join(" / "), 300)))
@@ -614,22 +714,26 @@ async fn process_one(
         ("drafted", String::new())
     };
 
-    let outcome = store_ai_result(
-        &state.pool,
-        job_id,
-        node_id,
-        base_version,
-        working_status(false),
-        &AiResult {
-            content: &content,
-            summary: &summary,
-            status,
-            review_reason: &review_reason,
-            source: "ai",
-            reason: "st.rev.written",
-        },
-    )
-    .await?;
+    let outcome = if summary_only {
+        store_summary(&state.pool, job_id, node_id, base_version, &summary, status, &review_reason).await?
+    } else {
+        store_ai_result(
+            &state.pool,
+            job_id,
+            node_id,
+            base_version,
+            working_status(false),
+            &AiResult {
+                content: &content,
+                summary: &summary,
+                status,
+                review_reason: &review_reason,
+                source: "ai",
+                reason: "st.rev.written",
+            },
+        )
+        .await?
+    };
     if outcome == StoreOutcome::Superseded {
         return Ok(outcome);
     }
@@ -723,17 +827,30 @@ async fn store_embedding(state: &AppState, _project_id: i64, node_id: i64, summa
     }
 }
 
-/// 섹션 한 개 퇴고: 기존 본문을 입력으로 받아 일관성·연속성·반복·캐릭터·문체 관점으로 다듬는다.
-/// 결과는 새 버전(source='ai_review', reason=수정메모)으로 보관하고 본문을 교체, 상태는 reviewed.
-async fn process_review(
+/// 절 하나를 퇴고할 때 모델에 보내는 글과, 그 글을 만든 재료. 실행 전 예상도 이 글로 셈한다 (D-327).
+pub(super) struct ReviewRequest {
+    pub title: String,
+    pub content: String,
+    pub summary: String,
+    pub target_chars: i64,
+    pub base_version: i64,
+    pub writing_lang: String,
+    pub bible: std::sync::Arc<super::PromptBible>,
+    pub omitted: Omitted,
+    pub system: String,
+    pub user: String,
+}
+
+/// 퇴고 요청을 조립한다. 지시문의 출처가 'model' 이면 최우선 지시로 승격하지 않는다 (D-158).
+pub(super) async fn review_request(
     state: &AppState,
-    job_id: i64,
+    source: &ContextSource,
     project_id: i64,
     node_id: i64,
+    preset: &crate::ai::Preset,
     directive: &str,
-    // 지시문 출처 — 'model'이면 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
     directive_origin: &str,
-) -> anyhow::Result<StoreOutcome> {
+) -> anyhow::Result<ReviewRequest> {
     let (title, content, summary, order_index, target_chars, base_version): (String, String, String, i64, i64, i64) =
         sqlx::query_as(
             "SELECT title, content, summary, order_index, target_chars, content_version FROM book_nodes WHERE id=$1",
@@ -744,49 +861,28 @@ async fn process_review(
     if content.trim().is_empty() {
         anyhow::bail!("퇴고할 본문이 비어 있음");
     }
-    let (pkind, tone, pov, synopsis, wlang): (String, String, String, String, String) =
+    let (pkind, tone, pov, synopsis, writing_lang): (String, String, String, String, String) =
         sqlx::query_as("SELECT kind, tone, pov, synopsis, writing_lang FROM book_projects WHERE id=$1")
             .bind(project_id)
             .fetch_one(&state.pool)
             .await?;
 
-    // D-072: 퇴고는 집필과 같은 studio_writer(없으면 studio) 프리셋 사용.
-    let preset = studio_preset(state, "writer").await?;
-    let editor = super::owner_metered(
-        state,
-        project_id,
-        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
-    )
-    .await; // D-149
-    if !editor.is_enabled() {
-        anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
-    }
-
     // 캐논(불변 원문) + 전체 줄거리 요약(앞뒤 일관성) + 직전 꼬리/직후 머리(연속성).
-    let bible = PromptBible::load(&state.pool, project_id).await?;
+    let bible = source.bible.clone();
     let (characters, lore) = (bible.characters(), bible.lore());
     let budget = budget_for(preset.context_window);
     // 이 절을 쓸 때의 관계와 이 절까지의 사건만 (D-326).
     let (relations, relations_dropped) = super::bible::capped_lines(bible.relations_at(order_index), budget.story_cap);
     let (events, events_dropped) = super::bible::capped_lines(bible.events_at(order_index), budget.story_cap);
-    let summaries: Vec<String> = sqlx::query_as::<_, (String, String)>(
-        "SELECT summary, content FROM book_nodes WHERE project_id=$1 AND kind='section' AND content<>'' ORDER BY order_index",
-    )
-    .bind(project_id)
-    .fetch_all(&state.pool)
-    .await?
-    .into_iter()
-    .map(|(s, c)| summary_or_excerpt(&s, &c))
-    .collect();
+    let summaries: Vec<&str> = source.sections.iter().map(|s| s.summary.as_str()).collect();
     let (outline, dropped) = join_budget(&summaries, budget.summary_budget);
-    Omitted {
+    let omitted = Omitted {
         canon: bible.canon().len() - canon_capped(bible.canon(), budget.canon_cap).len(),
         summaries: dropped,
         stale_summaries: 0,
         relations: relations_dropped,
         events: events_dropped,
-    }
-    .log(node_id);
+    };
     let prev: Option<String> = sqlx::query_scalar(
         "SELECT content FROM book_nodes WHERE project_id=$1 AND kind='section' AND order_index<$2 AND content<>'' ORDER BY order_index DESC LIMIT 1",
     )
@@ -817,7 +913,45 @@ async fn process_review(
         target_chars,
     };
     let (system, user) = build_review_prompt(&input);
-    let system = super::prompts::with_lang(system, &wlang); // D-094
+    let system = super::prompts::with_lang(system, &writing_lang); // D-094
+    Ok(ReviewRequest { title, content, summary, target_chars, base_version, writing_lang, bible, omitted, system, user })
+}
+
+/// 큰 프롬프트가 부족한 답을 냈을 때 한 번 더 보내는 짧은 퇴고 요청.
+pub(super) fn minimal_review_request(r: &ReviewRequest, directive: &str, directive_origin: &str) -> (String, String) {
+    let (system, user) = build_review_prompt_minimal(&r.title, &r.content, directive, directive_origin == "model", r.target_chars);
+    (super::prompts::with_lang(system, &r.writing_lang), user) // D-094
+}
+
+/// 섹션 한 개 퇴고: 기존 본문을 입력으로 받아 일관성·연속성·반복·캐릭터·문체 관점으로 다듬는다.
+/// 결과는 새 버전(source='ai_review', reason=수정메모)으로 보관하고 본문을 교체, 상태는 reviewed.
+async fn process_review(
+    state: &AppState,
+    job_id: i64,
+    project_id: i64,
+    node_id: i64,
+    directive: &str,
+    // 지시문 출처 — 'model'이면 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
+    directive_origin: &str,
+) -> anyhow::Result<StoreOutcome> {
+    // D-072: 퇴고는 집필과 같은 studio_writer(없으면 studio) 프리셋 사용.
+    let preset = studio_preset(state, "writer").await?;
+    let editor = super::owner_metered(
+        state,
+        project_id,
+        crate::ai::writer_from_preset(&preset, &state.http, state.config.ai_timeout()),
+    )
+    .await; // D-149
+    if !editor.is_enabled() {
+        anyhow::bail!("writer(퇴고) 모델이 비활성(키/엔드포인트 미설정)");
+    }
+
+    let source = ContextSource::load(&state.pool, project_id).await?;
+    let mut request = review_request(state, &source, project_id, node_id, &preset, directive, directive_origin).await?;
+    request.omitted.log(node_id);
+    let (system, user) = (std::mem::take(&mut request.system), std::mem::take(&mut request.user));
+    let ReviewRequest { content, summary, target_chars, base_version, writing_lang: wlang, .. } = &request;
+    let (target_chars, base_version) = (*target_chars, *base_version);
     // 구조화 출력으로 {revised, note}를 강제 → 추론형 모델이 머리말·여러 버전·제목을 본문에
     // 쏟아내 발행본을 망가뜨리던 문제 차단. 미지원 백엔드는 일반 호출 폴백.
     let schema = serde_json::json!({
@@ -854,8 +988,7 @@ async fn process_review(
     //    여러 버전 채팅을 뱉어 한 토막만 남는 경우 — 컨텍스트를 걷어낸 '최소 프롬프트'로 1회 재시도.
     //    (작은 프롬프트에선 같은 모델도 스키마를 잘 지킨다는 점을 이용.)
     if revised.is_empty() || (revised.chars().count() as i64) < want * 7 / 10 {
-        let (msys, muser) = build_review_prompt_minimal(&title, &content, directive, directive_origin == "model", target_chars);
-        let msys = super::prompts::with_lang(msys, &wlang); // D-094
+        let (msys, muser) = minimal_review_request(&request, directive, directive_origin);
         if let Ok((r2, n2, why)) = run(msys, muser).await {
             refused = refused.or(why);
             tracing::debug!("퇴고 재시도(node {node_id}, 최소 프롬프트): {}자 → {}자",
@@ -898,7 +1031,7 @@ async fn process_review(
         working_status(true),
         &AiResult {
             content: revised,
-            summary: &summary,
+            summary,
             status: "reviewed",
             review_reason: "",
             source: "ai_review",

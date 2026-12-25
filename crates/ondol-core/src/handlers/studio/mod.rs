@@ -150,11 +150,16 @@ impl FromRequestParts<AppState> for StudioProject {
 /// 저작 스튜디오 역할(role: planner|writer|summarizer) 배정 프리셋 — 동기 핸들러의 graceful용.
 /// 세부 역할(`studio_{role}`) 우선, 없으면 기본 `studio`. 빈 모델/미배정이면 None. D-072.
 pub(super) async fn studio_preset_opt(state: &AppState, role: &str) -> Option<crate::ai::Preset> {
+    studio_preset_for(state, role).await.map(|(_, preset)| preset)
+}
+
+/// [`studio_preset_opt`] 와 같되, 어느 배정에서 골랐는지(purpose)도 준다 — 단가를 같은 배정에서 찾는다 (D-327).
+pub(super) async fn studio_preset_for(state: &AppState, role: &str) -> Option<(String, crate::ai::Preset)> {
     let secret = &state.config.app_secret;
     for purpose in [format!("studio_{role}"), "studio".to_string()] {
         if let Ok(Some(p)) = crate::ai::resolve_preset(&state.pool, secret, &purpose).await {
             if !p.model.trim().is_empty() {
-                return Some(p);
+                return Some((purpose, p));
             }
         }
     }
@@ -200,6 +205,8 @@ mod write;
 mod critique;
 mod media;
 mod proposals;
+/// 일관성 점검 리포트의 이력과 실행 전 예상 (D-327).
+mod report;
 /// 작품 바이블의 관계·사건·복선 탭 — 회차에 따라 달라지는 설정 (D-326).
 mod storyline;
 pub use projects::*;
@@ -212,6 +219,7 @@ pub use write::*;
 pub use critique::*;
 pub use media::*;
 pub use proposals::*;
+pub use report::*;
 pub use storyline::{event_add, event_move, event_update, relation_add, relation_update, thread_due};
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
@@ -226,6 +234,9 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/writing-lang", post(writing_lang_set))
         .route("/studio/{id}/report", get(report_page))
         .route("/studio/{id}/report/run", post(report_run))
+        .route("/studio/{id}/report/{rid}", get(report_view))
+        .route("/studio/{id}/report/{rid}/delete", post(report_delete))
+        .route("/studio/{id}/estimate", get(estimate))
         .route("/studio/{id}/bible", get(bible_page))
         .route("/studio/{id}/bible/canon/add", post(canon_add))
         .route("/studio/{id}/bible/character/add", post(character_add))

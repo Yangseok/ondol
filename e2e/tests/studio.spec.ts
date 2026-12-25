@@ -244,7 +244,10 @@ test.describe('한 화면 집필', () => {
     page.on('request', (r) => { left ||= /\/review$/.test(r.url()) || r.url().endsWith(b.url(1)); });
     page.on('dialog', (d) => d.accept());
     await tab(page, 'AI').click();
+    // 퇴고는 예상 비용을 먼저 묻는다(D-327). 이 시험에는 모델이 없으므로 예상을 받지 못한 것으로 둔다.
+    await page.route('**/estimate?**', (r) => r.abort());
     await page.getByRole('button', { name: 'AI 퇴고' }).click();
+    await page.locator('#est-dlg').getByRole('button', { name: '퇴고 시작' }).click();
     await expect(toast(page)).toContainText('저장하지 못해');
     await page.locator('#sw-eps a').nth(1).click();
     await expect(toast(page)).toContainText('저장하지 못해');

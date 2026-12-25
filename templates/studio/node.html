@@ -162,10 +162,10 @@
     </ul></section>
     </div>
     <section class="sec"><h3>{{ t(key="st.w.whole", lang=lang) }}</h3>
-      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" class="sw-act f" data-confirm="{{ t(key="st.confirm_review_section", lang=lang) }}">{% include "partials/csrf.html" %}
+      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" data-est="review" data-est-node="{{ node.id }}" class="sw-act f" data-confirm="{{ t(key="st.confirm_review_section", lang=lang) }}">{% include "partials/csrf.html" %}
         <label for="sw-rev-dir">{{ t(key="st.section_review_ph", lang=lang) }}</label><input type="text" id="sw-rev-dir" name="directive" maxlength="2000">
         <button class="btn btn-sm">{{ t(key="st.w.review", lang=lang) }}</button></form>
-      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" class="sw-act" data-confirm="{{ t(key="st.confirm_regen_brief", lang=lang) }}">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.w.rewrite", lang=lang) }}</button></form>
+      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" data-est="write" data-est-node="{{ node.id }}" class="sw-act" data-confirm="{{ t(key="st.confirm_regen_brief", lang=lang) }}">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.w.rewrite", lang=lang) }}</button></form>
       {% if node.summary %}<details class="sum"><summary>{{ t(key="st.w.summary", lang=lang) }}</summary><p>{{ node.summary }}</p></details>{% endif %}
     </section>
   </div>
@@ -209,4 +209,5 @@
   <i data-k="request_fail">{{ t(key="st.js.request_fail", lang=lang) }}</i>
   <i data-k="chars">{{ t(key="st.chars_unit", lang=lang) }}</i>
 </div>
+{% include "studio/estimate_dialog.html" %}
 {% endblock content %}

@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-326)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-327)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -68,6 +68,18 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **BREAKING**(D-326): `book::load_writing_context` 가 절 번호(`node_id`)를 받는다. `book::{SectionInput, ReviewInput}` 에 `relations`·`events`, `WritingContext` 에 `relations`·`events`·`open_threads`, `Omitted` 에 `relations`·`events`, `Budget` 에 `story_cap` 칸이 생겼다 — 이 구조체를 직접 만드는 파생 사이트는 칸을 채워야 한다. `book::ProposalKind` 에 `Relation`·`Event` 가 생겼다(`ALL` 은 여섯) — 빠짐없이 가르는 `match` 는 가지를 더해야 한다.
 - **Added**(D-326): `domain::storyline`(`Start`, `effective_relations`, `event_visible`, `thread_overdue`, `current_episode`), `PromptBible::{relations_at, events_at, open_threads_at, hides}`.
 - **템플릿 컨텍스트 추가**(D-326): `studio/bible.html` 의 `story` — `episodes[]`(`id`·`no`·`title`), `current`·`at`(지금 쓰는 회차·관계 탭의 기준 회차, 없으면 null), `pairs[]`(`from_id`·`to_id`·`from_name`·`to_name`·`steps[]`: `id`·`label`·`note`·`state` now|past|later|lost·`start_no`·`start_node`·`ai_hidden`), `events[]`(`id`·`title`·`note`·`story_time`·`state` shown|later|lost·`episode_no`·`node_id`·`ai_hidden`), `threads.{late,now,rest,done}[]`(`id`·`label`·`open`·`planted_no`·`resolved_no`·`resolved_node`·`due_node`·`due_no`·`from_no`·`ai_hidden`), `thread_list[]`(`id`·`label`·`ai_hidden`). `characters[]` 에 `relation_count`. 주소의 `?at={절 번호}` 가 관계 탭의 기준 회차를 바꾼다.
+- **동작 변경**(D-327): 집필 뒤의 요약·연속성 검사 호출도 책 주인의 일일 한도(`AI_DAILY_LIMIT`)에 센다. **같은 분량을 써도 한도가 약 두 배 빨리 닳는다** — 한도를 빠듯하게 둔 사이트는 값을 올릴 것. 본문을 쓴 뒤 한도가 끝나면 본문은 저장하고 책을 멈춘다(`review_reason` = `st.rr.pp_quota`). 다음에 "이어가기"를 누르면 그 절은 본문을 두고 요약만 한다. 요약만 하다가 모델이 실패하면 사유가 `st.rr.pp_retry` 가 되고 다음에도 요약만 한다. 그사이 앞 절이 바뀌었으면 그 절도 `stale` 이 되어 본문부터 다시 쓴다.
+- **동작 변경**(D-327): 일관성 점검이 모델의 창을 넘는 자료를 뺀다. 예전에는 늘 전부 보냈다. 창에 들면 지금도 전부 간다. 넘치면 회차 요약은 앞쪽부터, 캐논은 나중에 적은 것부터 빼고 무엇을 뺐는지 화면에 보인다. 창은 관리자 ▸ AI 모델 관리의 컨텍스트 크기다 — 실제보다 작게 적어 두었으면 고칠 것.
+- **동작 변경**(D-327): 점검은 한 책에서 한 번에 하나만 돈다(도는 중이면 `/report?err=busy`). 답을 기다리는 동안 설정을 숨기면 결과를 저장하지 않는다(`?err=hidden`).
+- **Security**(D-327): 리포트 화면이 모델이 쓴 그림·틀·스타일을 버린다 — 화면을 여는 것만으로 바깥 주소를 부르지 않는다. `book::render_report_html` 의 결과에서 `img` 등이 사라지고 링크에 `nofollow` 가 붙는다.
+- **동작 변경**(D-327): `POST /studio/{id}/report/run` 이 화면을 바로 그리지 않고 303 으로 결과 화면에 보낸다. 성공한 점검만 저장한다.
+- **Added**(D-327): 마이그레이션 `0064_studio_reports`(기동 시 자동 적용, studio) — `book_reports`. `0065_ai_preset_prices` — `ai_presets.price_in_micros`·`price_out_micros`·`price_currency`. `0066_studio_report_hidden_seq`(studio) — `book_reports.hidden_seq`. 추가만 한다. 단가를 적지 않으면 금액 없이 토큰만 보인다.
+- **Added**(D-327): 길 `GET /studio/{id}/report/{번호}`, `POST /studio/{id}/report/{번호}/delete`, `GET /studio/{id}/estimate`. 템플릿 `studio/report_view.html`·`studio/estimate.html`·`studio/estimate_dialog.html`, 정적 파일 `static/studio-report.css`·`static/studio-estimate.js`(`STATIC_DIR` 를 따로 두는 사이트는 복사할 것).
+- **동작 변경**(D-327): 집필·재개·퇴고·비평·비평 적용 단추를 누르면 예상 비용을 보이는 확인 창이 먼저 뜬다. `studio/outline.html`·`dashboard.html`·`node.html`·`node_panel.html` 을 덮어쓴 테마는 예전처럼 바로 시작한다 — 쓰려면 폼에 `data-est` 를 붙이고 `studio/estimate_dialog.html` 을 넣을 것.
+- **템플릿 컨텍스트 변경**(D-327): `studio/report.html` 이 `est`(예상 또는 null)·`reports[]`·`notice`(`fail`·`quota`·`ai`·`busy`·`hidden`·빈 값)를 받는다. 예전의 결과 값(`report`·`report_html`)은 `studio/report_view.html` 이 받는다(`rep`·`mentioned[]` 와 함께). `studio/report.html` 을 덮어쓴 테마는 결과가 보이지 않으므로 새로 맞출 것.
+- **동작 변경**(D-327): 관리자 AI 프리셋 폼에 `price_in`·`price_out`·`price_currency` 가 생겼다. 이 칸이 없는 옛 폼으로 저장하면 적어 둔 단가를 그대로 둔다.
+- **Added**(D-327): `domain::ai_cost`(`ModelPrice`, `CallPlan`, `CostRange`, `estimate_cost`, `add_cost`, `parse_price`, `price_text`), `ai::preset_price`.
+- **Removed**(D-327): 번역 키 `st.report_title`·`st.report_desc`·`st.run_report`·`st.report_hint`·`st.report_result`·`st.analyzing`·`st.banner.report_no_model`·`st.banner.report_fail`.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

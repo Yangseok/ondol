@@ -26,4 +26,17 @@
     <label style="font-weight:400;font-size:13px"><input type="checkbox" name="limit_output" value="on" class="ai-limit-cb"{% if p and p.limit_output %} checked{% endif %}> {{ t(key="aim.f_limit_label", lang=lang) }}</label>
     <input type="number" name="output_tokens" class="ai-limit-num" value="{% if p %}{{ p.output_tokens }}{% else %}4000{% endif %}" min="1" step="1" style="margin-top:4px;display:block"{% if not p or not p.limit_output %} disabled{% endif %}>
   </div>
+
+  {# 단가 (D-327) — 실행 전 예상 금액에만 쓴다. 빈칸은 "모름", 0 은 "공짜". #}
+  <label class="f">{{ t(key="aim.f_price", lang=lang) }} <span class="ai-help" tabindex="0" data-tip="{{ t(key="aim.f_price_tip", lang=lang) }}">?</span></label>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <input type="text" inputmode="decimal" name="price_in" value="{% if p %}{{ p.price_in_micros }}{% endif %}" placeholder="{{ t(key="aim.f_price_in", lang=lang) }}" aria-label="{{ t(key="aim.f_price_in", lang=lang) }}" autocomplete="off" style="flex:1 1 110px;min-width:0">
+    <input type="text" inputmode="decimal" name="price_out" value="{% if p %}{{ p.price_out_micros }}{% endif %}" placeholder="{{ t(key="aim.f_price_out", lang=lang) }}" aria-label="{{ t(key="aim.f_price_out", lang=lang) }}" autocomplete="off" style="flex:1 1 110px;min-width:0">
+    {% if p %}{% set cur = p.price_currency %}{% else %}{% set cur = "USD" %}{% endif %}
+    <select name="price_currency" aria-label="{{ t(key="aim.f_price_currency", lang=lang) }}" style="flex:0 0 auto;width:auto">
+      {% set known = ["USD", "KRW", "JPY", "EUR"] %}
+      {% for c in known %}<option value="{{ c }}"{% if c == cur %} selected{% endif %}>{{ c }}</option>{% endfor %}
+      {% if cur not in known %}<option value="{{ cur }}" selected>{{ cur }}</option>{% endif %}
+    </select>
+  </div>
 </div>

@@ -315,6 +315,26 @@ test.describe('작품 바이블: 관계·사건·복선', () => {
     await expect(page.locator('#bv-p-th')).not.toContainText('접수일이 내일인 꼬리표');
   });
 
+  test('복선 이름이 빈칸뿐이면 보내지 않고 까닭을 알린다', async ({ page }) => {
+    const { pid } = await book(page);
+    await page.goto(`/studio/${pid}/bible#threads`);
+    await page.getByRole('button', { name: '복선 추가' }).click();
+    let sent = 0;
+    page.on('request', (r) => { if (r.method() === 'POST') sent++; });
+    await side(page).getByLabel('심은 내용').fill('   ');
+    await side(page).getByLabel('심은 회차').selectOption({ label: '2화 꼬리표' });
+    await side(page).getByRole('button', { name: '저장' }).click();
+    await expect(side(page).getByRole('alert')).toHaveText('심은 내용을 적어 주세요.');
+    await expect(side(page).getByLabel('심은 내용')).toBeFocused();
+    await expect(side(page).getByLabel('심은 회차').locator('option:checked')).toHaveText('2화 꼬리표');
+    expect(sent).toBe(0);
+    // 고쳐서 다시 누르면 저장한다.
+    await side(page).getByLabel('심은 내용').fill('보관 기한 없음');
+    await page.keyboard.press('Enter');
+    await expect(toast(page)).toHaveText('복선을 저장했습니다.');
+    await expect(page.locator('#bv-p-th')).toContainText('보관 기한 없음');
+  });
+
   test('관계와 사건도 AI에 보내지 않을 수 있다', async ({ page }) => {
     const { pid, ids } = await book(page);
     const cast = [...(await (await page.request.get(`/studio/${pid}/bible`)).text()).matchAll(/data-relations-of="(\d+)"/g)].map((m) => m[1]);

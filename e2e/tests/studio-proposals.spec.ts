@@ -260,6 +260,19 @@ test.describe('설정 제안 카드', () => {
     await expect(page.locator('.sw-menu a', { hasText: '설정 제안' })).toHaveAttribute('href', `/studio/${b.pid}/proposals?node=${b.ids[0]}`);
   });
 
+  test('그 회차에 이미 다른 관계가 있으면 관계용 문구로 알린다', async ({ page }) => {
+    const { pid, ids } = await book(page, STORY);
+    for (const name of ['서이도', '문하진']) await post(page, `/studio/${pid}/bible/character/add`, { name });
+    reply = ['역무원과 승객', '지키지 못한 아이'].map((label) => ({ kind: 'relation', from: '서이도', to: '문하진', label, quote: '청운역은 육 년 전에 폐역이 됐다.' }));
+    expect((await post(page, `/studio/${pid}/node/${ids[0]}/extract`, {})).status()).toBe(200);
+    await page.goto(`/studio/${pid}/proposals?node=${ids[0]}`);
+    const add = cards(page).getByRole('button', { name: /추가/ });
+    await add.first().click();
+    await expect(toast(page)).toContainText('서이도 → 문하진');
+    await add.first().click();
+    await expect(cards(page).getByRole('alert')).toHaveText('이 회차에서 시작하는 두 사람의 관계가 이미 있어 추가하지 않았습니다. 관계 탭에서 고치거나 이 카드를 버리세요.');
+  });
+
   test('뽑지 못한 까닭과 읽지 못한 분량을 알린다', async ({ page }) => {
     const b = await book(page, STORY);
     await page.goto(`/studio/${b.pid}/proposals`);

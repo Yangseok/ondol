@@ -13,26 +13,28 @@ mod assist;
 mod bible;
 mod compile;
 mod context;
+mod estimate;
 mod extract;
 mod outline_gen;
 mod outline_ops;
 mod prompts;
+mod report;
 mod worker;
 
 pub use assist::{
     assist_schema, build_assist_prompt, output_fit, parse_assist, validate_assist, AssistError, AssistInput, AssistMode,
     OutputFit,
 };
-pub use bible::{PromptBible, CHARACTER_FIELDS};
+pub use bible::{capped_lines, PromptBible, CHARACTER_FIELDS};
 pub use extract::{
     build_extract_prompt, content_key_of, extract_schema, parse_extract, payload_text, readable, ExtractResult, ProposalKind,
-    ProposedItem,
+    ProposedItem, LABEL_MAX, STORY_TIME_MAX,
 };
 
 /// 비평에서 나온 퇴고를 돌리지 않고 버린 까닭 — `book_jobs.last_error` 에 남기는 문구 키다 (D-324).
 /// 비평을 받은 뒤 작가가 설정 자료를 숨겼다. 화면이 표시 언어로 바꾼다.
 pub const REVIEW_DROPPED_HIDDEN: &str = "st.review.dropped_hidden";
-pub(crate) use context::load_writing_context;
+pub(crate) use context::{load_writing_context, ContextSource};
 pub use context::{Omitted, WritingContext};
 pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
@@ -52,6 +54,8 @@ pub use prompts::{
     lang_directive, parse_critique, parse_postprocess, render_report_html, with_lang, Critique,
     CritiqueFinding, PostProcess, ReviewInput, SectionInput, SuggestCtx,
 };
+pub(crate) use estimate::{estimate_directed_reviews, estimate_resume, estimate_reviews, estimate_sections, ActionEstimate, CostUnknown, ModelUse, Reads, Scope};
+pub(crate) use report::{report_request, ReportOmitted};
 pub use worker::process_queue;
 
 use crate::AppState;
@@ -161,6 +165,25 @@ pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
     )
     SELECT source = 'human' FROM origin WHERE source <> 'ai_review' LIMIT 1), false))";
 
+/// 본문은 저장했으나 하루 한도가 끝나 요약(후처리)을 못 한 절의 사유 (D-327).
+pub(crate) const PP_QUOTA: &str = "st.rr.pp_quota";
+/// 요약만 다시 하다가 한도 아닌 까닭으로 실패한 절의 사유 (D-327).
+pub(crate) const PP_RETRY: &str = "st.rr.pp_retry";
+/// 본문은 있고 **요약만 빚진** 절인가 — `book_nodes n` 에 붙이는 SQL 조건 (D-327). 집필 잡이 이런 절을 만나면
+/// 본문을 두고 후처리만 한다. 사유가 곧 표시라 잡에는 적지 않는다: 앞 절이 바뀌면 `stale` 이 되고, 작가가
+/// 고치거나 다시 쓰라고 하면 사유가 비워져 저절로 빠진다. `generating` 은 지금 요약하는 중이다.
+pub(crate) const SUMMARY_OWED_SQL: &str = "(n.review_reason IN ('st.rr.pp_quota','st.rr.pp_retry')
+    AND n.status IN ('pending','needs_review','generating') AND n.content <> '')";
+/// 대기 중인 집필 잡이 집을 수 있는 절인가 — 워커의 선점과 "재개"의 예상이 함께 쓴다.
+///
+/// 대기 중 사람이 고친 절(`drafted`)은 집지 않는다. 그 뒤 앞 절이 바뀌어 `stale` 이 됐어도
+/// 사람 글이면 집지 않는다 — `pending` 은 사용자가 그 절을 콕 집어 재생성을 지시한 경우다.
+pub(crate) fn writable_sql() -> String {
+    format!("(n.status='pending' OR (n.status IN ('stale','needs_review') AND NOT {HUMAN_TEXT_SQL}))")
+}
+/// 대기 중인 퇴고 잡이 집을 수 있는 절인가 — 쓰는 곳은 [`writable_sql`] 과 같다.
+pub(crate) const REVISABLE_SQL: &str = "n.status IN ('drafted','approved')";
+
 /// 집필 시작 — 아직 안 쓴(또는 stale) 섹션을 잡큐에 적재하고 프로젝트를 writing으로.
 /// `chapter_id`가 Some이면 그 장의 절만(장 단위 집필), None이면 전체.
 ///
@@ -171,6 +194,8 @@ pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
 ///
 /// **사람이 쓴 글은 적재하지 않는다**(D-308, [`HUMAN_TEXT_SQL`]). 다만 사용자가 그 절을 콕 집어
 /// 재생성을 지시해 둔 대기 잡(상태 `pending`)은 지우지 않고 그대로 둔다.
+///
+/// 요약만 빚진 절([`SUMMARY_OWED_SQL`])도 넣는다 — 워커가 본문은 두고 요약만 한다 (D-327).
 ///
 /// 퇴고할 수 없는 상태가 된 절의 대기 *퇴고* 잡도 함께 비운다 — 워커가 집어도 건너뛸 잡인데,
 /// 남아 있는 동안 중복 방지에 걸려 그 절의 집필이 적재되지 않는다.
@@ -320,18 +345,26 @@ pub(crate) async fn enqueue_review_one_at(
 /// 세부 역할(`studio_{role}`)이 배정돼 있으면 그것을, 없으면 기본 `studio`를 쓴다(D-072).
 /// 어느 것도 없으면 에러.
 pub(crate) async fn studio_preset(state: &AppState, role: &str) -> anyhow::Result<crate::ai::Preset> {
+    Ok(studio_preset_for(state, role).await?.1)
+}
+
+/// [`studio_preset`] 과 같되, 어느 배정에서 골랐는지(purpose)도 준다 — 단가를 같은 배정에서 찾는다 (D-327).
+async fn studio_preset_for(state: &AppState, role: &str) -> anyhow::Result<(String, crate::ai::Preset)> {
     let secret = &state.config.app_secret;
     if !role.is_empty() {
-        if let Some(p) =
-            crate::ai::resolve_preset(&state.pool, secret, &format!("studio_{role}")).await?
-        {
-            return Ok(p);
+        let purpose = format!("studio_{role}");
+        if let Some(p) = crate::ai::resolve_preset(&state.pool, secret, &purpose).await? {
+            return Ok((purpose, p));
         }
     }
-    crate::ai::resolve_preset(&state.pool, secret, "studio").await?.ok_or_else(|| {
+    let preset = crate::ai::resolve_preset(&state.pool, secret, "studio").await?;
+    preset.map(|p| ("studio".to_string(), p)).ok_or_else(|| {
         anyhow::anyhow!("AI 저작 스튜디오 모델이 배정되지 않았습니다(관리자 ▸ AI 모델 관리에서 배정하세요)")
     })
 }
+
+/// [`summary_or_excerpt`] 에 넘길 본문 칸 — 요약이 있으면 본문을 읽어 오지 않는다(긴 책에서 절마다 전체 원고를 옮기게 된다).
+pub(crate) const EXCERPT_SOURCE_SQL: &str = r"CASE WHEN n.summary ~ '\S' THEN '' ELSE n.content END";
 
 /// 문맥에 넣을 절 요약 — 요약이 없으면 본문 앞뒤 발췌로 대신한다 (D-310).
 ///
@@ -350,7 +383,7 @@ pub(crate) fn summary_or_excerpt(summary: &str, content: &str) -> String {
 }
 
 /// 요약 블록들을 글자수 예산 안에서 합친다(최근 것 우선 보존). 뒤 값은 넣지 못한 개수다.
-fn join_budget(summaries: &[String], budget_chars: usize) -> (String, usize) {
+fn join_budget(summaries: &[&str], budget_chars: usize) -> (String, usize) {
     let mut out: Vec<&str> = Vec::new();
     let mut used = 0usize;
     for s in summaries.iter().rev() {
@@ -404,7 +437,7 @@ mod tests {
 
     #[test]
     fn join_budget_keeps_recent_within_limit() {
-        let s = vec!["aaaa".into(), "bbbb".into(), "cccc".into()];
+        let s = ["aaaa", "bbbb", "cccc"];
         // 예산 8글자 → 최근 2개(bbbb,cccc)만, 순서 보존
         assert_eq!(join_budget(&s, 8), ("bbbb\ncccc".to_string(), 1));
         assert_eq!(join_budget(&s, 12).1, 0);

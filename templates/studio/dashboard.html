@@ -38,9 +38,9 @@
   <p class="desc" style="color:#c92a2a">⚠️ {{ t(key="st.auto_paused_review", lang=lang) }}</p>
   {% endif %}
   <p class="desc">{{ t(key="st.writing_note", lang=lang) }}</p>
-  <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.continue", lang=lang) }}</button></form>
+  <form method="post" action="/studio/{{ project.id }}/write/start" data-est="write" style="display:inline">{% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.continue", lang=lang) }}</button></form>
   {% if project.paused %}
-  <form method="post" action="/studio/{{ project.id }}/write/resume" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.resume", lang=lang) }}</button></form>
+  <form method="post" action="/studio/{{ project.id }}/write/resume" data-est="resume" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.resume", lang=lang) }}</button></form>
   {% else %}
   <form method="post" action="/studio/{{ project.id }}/write/pause" style="display:inline">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.pause", lang=lang) }}</button></form>
   {% endif %}
@@ -70,4 +70,5 @@
   </form>
 </div>
 {% endif %}
+{% include "studio/estimate_dialog.html" %}
 {% endblock studio %}

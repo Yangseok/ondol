@@ -227,7 +227,7 @@ mod tests {
 
     fn ctx() -> WritingContext {
         WritingContext {
-            bible: PromptBible::sample(&["등대는 북쪽에 있다.", "두 번째 설정"], &[("안개종", "울리는 종")]),
+            bible: PromptBible::sample(&["등대는 북쪽에 있다.", "두 번째 설정"], &[("안개종", "울리는 종")]).into(),
             rolling: "앞 절의 요약".into(),
             rag: vec!["1절: 관련 요약".into()],
             canon_cap: 12,

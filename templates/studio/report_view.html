@@ -1,0 +1,36 @@
+{# 저장한 일관성 점검 리포트 하나 (D-327). #}
+{% extends "studio/base.html" %}
+{% block title %}{{ rep.title }} — {{ project.title }}{% endblock title %}
+{% block studio %}
+<link rel="stylesheet" href="/static/studio-report.css?v={{ asset_version }}">
+<div class="rp-wrap">
+  <a class="rp-back" href="/studio/{{ project.id }}/report">{{ t(key="st.rp.back", lang=lang) }}</a>
+  <div class="rp-head"><h1>{{ rep.title }}</h1>
+    <p class="rp-meta"><time datetime="{{ rep.created_at }}">{{ rep.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</time> · {{ rep.model }} · {{ t(key="st.rp.hist_tokens", lang=lang) | replace(from="{a}", to=rep.in_low | num) | replace(from="{b}", to=rep.in_high | num) }}{% if rep.cost %} · {% if rep.cost.free %}{{ t(key="st.rp.cost_free", lang=lang) }}{% else %}{{ t(key="st.rp.hist_cost", lang=lang) | replace(from="{a}", to=rep.cost.low) | replace(from="{b}", to=rep.cost.high) }}{% endif %}{% endif %}</p></div>
+  {% if rep.missing > 0 %}<p class="rp-note"><b>{{ t(key="st.rp.partial", lang=lang) | replace(from="{n}", to=rep.missing | num) }}</b> {{ rep.missing_line }}.{% if rep.cut_episodes %} {{ t(key="st.rp.cut_episodes", lang=lang) }}{% endif %}{% if rep.cut_canon %} {{ t(key="st.rp.cut_canon", lang=lang) }}{% endif %} {{ t(key="st.rp.partial_note", lang=lang) }}</p>{% endif %}
+  {% if rep.hidden_after %}<p class="rp-note"><b>{{ t(key="st.rp.hidden_after", lang=lang) }}</b> {{ t(key="st.rp.hidden_after_note", lang=lang) }}</p>{% endif %}
+  <div class="rp-text">{{ report_html | safe }}</div>
+  {% if mentioned %}
+  <h2 class="rp-h">{{ t(key="st.rp.mentioned", lang=lang) }}</h2>
+  <ul class="rp-open">{% for m in mentioned %}<li><a class="btn btn-sm" href="/studio/{{ project.id }}/node/{{ m.id }}">{{ t(key="st.rp.open_episode", lang=lang) | replace(from="{title}", to=m.label) }}</a></li>{% endfor %}</ul>
+  {% endif %}
+  <details class="rp-raw"><summary>{{ t(key="st.raw_md", lang=lang) }}</summary>
+    <pre id="rp-src" tabindex="0">{{ report }}</pre>
+    <button type="button" class="btn btn-sm" id="rp-copy">{{ t(key="st.copy", lang=lang) }}</button> <span id="rp-copied" role="status"></span>
+  </details>
+  <form method="post" action="/studio/{{ project.id }}/report/{{ rep.id }}/delete" class="rp-del" data-msg="{{ t(key="st.rp.confirm_delete", lang=lang) }}"
+        onsubmit="return confirm(this.dataset.msg);">{% include "partials/csrf.html" %}<button type="submit" class="btn btn-sm">{{ t(key="st.rp.delete", lang=lang) }}</button></form>
+</div>
+<script>
+document.getElementById('rp-copy').addEventListener('click', async function(){
+  var src = document.getElementById('rp-src');
+  try{ await navigator.clipboard.writeText(src.textContent); }
+  catch(e){
+    // 클립보드를 쓸 수 없는 곳(http)에서는 골라 놓고 옛 방식으로 복사한다.
+    getSelection().selectAllChildren(src);
+    document.execCommand('copy');
+  }
+  document.getElementById('rp-copied').textContent = '{{ t(key=`st.copied`, lang=lang) }}';
+});
+</script>
+{% endblock studio %}

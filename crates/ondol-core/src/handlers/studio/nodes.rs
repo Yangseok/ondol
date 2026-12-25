@@ -203,8 +203,10 @@ pub async fn node_view(
     ctx.insert("threads", &load_open_threads(&state, id).await?);
     // "AI가 함께 읽는 것" — 이 회차를 쓸 때 실제로 보내는 관계·사건의 수 (D-326). 모델에 보내는 것과 같은 곳에서 센다.
     let sent = crate::book::PromptBible::load(&state.pool, id).await?;
-    ctx.insert("sent_relations", &sent.relations_at(node.order_index).len());
-    ctx.insert("sent_events", &sent.events_at(node.order_index).len());
+    // 글자 상한에 걸려 빠지는 것은 세지 않는다. 배정된 모델이 없으면 상한도 없다(0).
+    let cap = studio_preset_opt(&state, "writer").await.map_or(0, |p| crate::book::budget_for(p.context_window).story_cap);
+    ctx.insert("sent_relations", &crate::book::capped_lines(sent.relations_at(node.order_index), cap).0.len());
+    ctx.insert("sent_events", &crate::book::capped_lines(sent.events_at(node.order_index), cap).0.len());
     ctx.insert("review_error", &load_review_error(&state, &ui, nid).await?);
     ctx.insert("draft", &load_draft(&state, nid).await?);
     // 설정 제안 (D-325) — 장수만 싣는다. 카드의 글은 화면이 따로 받는다.
@@ -722,7 +724,8 @@ pub async fn node_assist(
     // 임베딩 없이 찾는다 — 예상과 실제 호출이 같은 글을 보내야 예상이 맞는다.
     let query = format!("{brief} {}", if mode == AssistMode::Continue { &before } else { &selection });
     let budget = book::budget_for(preset.context_window);
-    let ctx = book::load_writing_context(&state, id, nid, order_index, &query, &budget, false).await?;
+    let source = book::ContextSource::load(&state.pool, id).await?;
+    let ctx = book::load_writing_context(&state, &source, nid, order_index, &query, &budget, false).await?;
     let (system, prompt) = book::build_assist_prompt(&input, &ctx);
     let system = book::with_lang(system, &project.writing_lang); // D-094
     if form.estimate {

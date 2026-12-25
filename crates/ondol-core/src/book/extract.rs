@@ -16,6 +16,9 @@ pub const TITLE_MAX: usize = 200;
 pub const NAME_MAX: usize = 90;
 /// 나머지 칸의 상한(글자).
 pub const FIELD_MAX: usize = 500;
+/// 관계의 말과 "이야기 속 언제"의 상한(글자) — 손으로 적는 폼과 카드가 함께 쓴다 (D-326).
+pub const LABEL_MAX: usize = 200;
+pub const STORY_TIME_MAX: usize = 100;
 /// 근거 구절의 상한(글자).
 pub const QUOTE_MAX: usize = 600;
 
@@ -76,6 +79,15 @@ impl ProposalKind {
             Self::Relation => &["label"],
             Self::Event => &["story_time"],
             Self::Canon | Self::Thread => &[],
+        }
+    }
+
+    /// `detail_fields` 한 칸의 상한(글자).
+    fn detail_max(self) -> usize {
+        match self {
+            Self::Relation => LABEL_MAX,
+            Self::Event => STORY_TIME_MAX,
+            _ => FIELD_MAX,
         }
     }
 }
@@ -168,7 +180,7 @@ pub fn parse_extract(raw: &str) -> Option<ExtractResult> {
                 // 두 사람과 무슨 관계인지가 모두 있어야 한다. 자기 자신과의 관계는 없다.
                 let (from, to) = (text_of(item, "from", NAME_MAX), text_of(item, "to", NAME_MAX));
                 let unusable = item_key(&from).is_empty() || item_key(&to).is_empty() || item_key(&from) == item_key(&to);
-                if unusable || text_of(item, "label", FIELD_MAX).is_empty() {
+                if unusable || text_of(item, "label", LABEL_MAX).is_empty() {
                     return None;
                 }
                 let title = relation_title(&from, &to);
@@ -183,7 +195,7 @@ pub fn parse_extract(raw: &str) -> Option<ExtractResult> {
             }
             payload.insert(kind.title_field().to_string(), Value::String(title));
             for field in kind.detail_fields() {
-                payload.insert((*field).to_string(), Value::String(text_of(item, field, FIELD_MAX)));
+                payload.insert((*field).to_string(), Value::String(text_of(item, field, kind.detail_max())));
             }
             Some(ProposedItem { kind, payload: Value::Object(payload), quote: text_of(item, "quote", QUOTE_MAX) })
         });
@@ -350,6 +362,23 @@ mod tests {
         assert_eq!(r.items[0].key(), one(" 믿기  시작한 동료. ").key());
         // 다른 종류의 열쇠는 이름뿐이다.
         assert_eq!(r.items[1].key(), item_key("청운역이 폐역이 된다"));
+    }
+
+    /// 카드로 들어가는 관계의 말·"이야기 속 언제"도 손으로 적을 때와 같은 상한이다 — 경계값은 그대로, 넘으면 뽑을 때 자른다.
+    #[test]
+    fn relation_and_event_cards_keep_the_same_length_limits_as_the_form() {
+        let one = |label: usize, time: usize| {
+            let raw = json!({"items": [
+                {"kind": "relation", "from": "서이도", "to": "문하진", "label": "가".repeat(label)},
+                {"kind": "event", "title": "폐역", "story_time": "나".repeat(time)},
+            ]});
+            let r = parse_extract(&raw.to_string()).unwrap();
+            let len = |i: usize, field: &str| payload_text(&r.items[i].payload, field).chars().count();
+            (len(0, "label"), len(1, "story_time"))
+        };
+        for (sent, kept) in [((199, 99), (199, 99)), ((200, 100), (200, 100)), ((201, 101), (200, 100)), ((900, 900), (200, 100))] {
+            assert_eq!(one(sent.0, sent.1), kept, "{sent:?}");
+        }
     }
 
     #[test]

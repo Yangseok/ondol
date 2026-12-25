@@ -214,7 +214,7 @@
       return;
     }
     if (status === 409 && body.error === 'duplicate') {
-      c.err = t('dup', { kind: kindName(c.kind) });
+      c.err = c.kind === 'relation' ? t('dup_rel') : t('dup', { kind: kindName(c.kind) });
       draw();
       $(`[data-drop="${CSS.escape(c.id)}"]`, box)?.focus();
       return;

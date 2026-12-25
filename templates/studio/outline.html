@@ -115,7 +115,7 @@
               title="{{ t(key="st.new_part_here_tip", lang=lang) }}">{% include "partials/csrf.html" %}<input type="hidden" name="kind" value="part"><input type="hidden" name="before" value="{{ g.chapter.id }}"><button class="btn btn-sm">📚 {{ t(key="st.new_part_here", lang=lang) }}</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}">↑</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/move" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}">↓</button></form>
-        <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">{{ t(key="st.write_chapter", lang=lang) }}</button></form>
+        <form method="post" action="/studio/{{ project.id }}/write/start" data-est="write" style="display:inline">{% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}"><button class="btn btn-sm btn-primary">{{ t(key="st.write_chapter", lang=lang) }}</button></form>
         <form method="post" action="/studio/{{ project.id }}/outline/node/{{ g.chapter.id }}/delete" style="display:inline"
               onsubmit="return confirm('{{ t(key="st.confirm_chapter_delete", lang=lang) }}');">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="common.delete", lang=lang) }}</button></form>
       </span>
@@ -168,7 +168,7 @@
           {# 본문이 있으면(재생성 대기·생성 중 포함) 언제든 보기. 비어 있으면 숨김(폴링이 토글). #}
           <a href="/studio/{{ project.id }}/node/{{ n.id }}" class="btn btn-sm node-open sec-view"{% if n.char_count == 0 %} hidden{% endif %} onclick="event.stopPropagation();event.preventDefault();window.openNodePanel(this.getAttribute('href'));return false;">{{ t(key="st.view_body", lang=lang) }}</a>
           {# 본문 없는 절(미집필·집필 실패)은 여기서 바로 집필(D-105) — 진입로가 없던 문제 해소. #}
-          <form method="post" action="/studio/{{ project.id }}/node/{{ n.id }}/regenerate" class="sec-write" style="display:inline"{% if n.char_count > 0 %} hidden{% endif %}
+          <form method="post" action="/studio/{{ project.id }}/node/{{ n.id }}/regenerate" data-est="write" data-est-node="{{ n.id }}" class="sec-write" style="display:inline"{% if n.char_count > 0 %} hidden{% endif %}
                 onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="from" value="outline"><button class="btn btn-sm btn-primary" onclick="event.stopPropagation()">▶ {{ t(key="st.write_section", lang=lang) }}</button></form>
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/move" style="display:inline" onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="up"><button class="btn btn-sm" title="{{ t(key="st.move_up", lang=lang) }}" onclick="event.stopPropagation()">↑</button></form>
           <form method="post" action="/studio/{{ project.id }}/outline/node/{{ n.id }}/move" style="display:inline" onclick="event.stopPropagation()">{% include "partials/csrf.html" %}<input type="hidden" name="dir" value="down"><button class="btn btn-sm" title="{{ t(key="st.move_down", lang=lang) }}" onclick="event.stopPropagation()">↓</button></form>
@@ -208,7 +208,7 @@
         <input type="text" name="title" placeholder="{{ t(key="st.add_section_ph", lang=lang) }}" style="flex:1">
         <button class="btn btn-sm">{{ t(key="st.add_section", lang=lang) }}</button>
       </form>
-      <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
+      <form method="post" action="/studio/{{ project.id }}/review/start" data-est="review" class="studio-form" style="margin-top:6px;display:flex;gap:6px;align-items:center">
         {% include "partials/csrf.html" %}
         <input type="hidden" name="chapter" value="{{ g.chapter.id }}">
         <input type="text" name="directive" placeholder="{{ t(key="st.chapter_review_ph", lang=lang) }}" style="flex:1">
@@ -216,7 +216,7 @@
       </form>
       {# 장 비평(D-107): 편집자 AI가 문제 절만 지목 → "지적된 절만" 정밀 퇴고. #}
       <div style="margin-top:6px">
-        <form method="post" action="/studio/{{ project.id }}/critique" style="display:inline"
+        <form method="post" action="/studio/{{ project.id }}/critique" data-est="critique" style="display:inline"
               onsubmit="var b=this.querySelector('button');b.disabled=true;b.textContent='{{ t(key=`st.critique_running`, lang=lang) }}';">
           {% include "partials/csrf.html" %}<input type="hidden" name="chapter" value="{{ g.chapter.id }}">
           <button class="btn btn-sm">🧐 {{ t(key="st.critique_btn", lang=lang) }}</button>
@@ -237,15 +237,15 @@
           {% endif %}
           <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
             {% if crit.findings | length > 0 %}
-            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" style="display:inline"
-                  onsubmit="return confirm('{{ t(key="st.critique_confirm_flagged", lang=lang) }}');">
+            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" data-est="apply" data-est-critique="{{ crit.id }}" style="display:inline"
+                  data-confirm="{{ t(key="st.critique_confirm_flagged", lang=lang) }}">
               {% include "partials/csrf.html" %}<input type="hidden" name="scope" value="flagged">
               <button class="btn btn-sm btn-primary">{{ t(key="st.critique_apply_flagged", lang=lang) }} ({{ crit.findings | length }})</button>
             </form>
             {% endif %}
             {% if crit.overall %}
-            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" style="display:inline"
-                  onsubmit="return confirm('{{ t(key="st.critique_confirm_chapter", lang=lang) }}');">
+            <form method="post" action="/studio/{{ project.id }}/critique/{{ crit.id }}/apply" data-est="apply" data-est-critique="{{ crit.id }}" style="display:inline"
+                  data-confirm="{{ t(key="st.critique_confirm_chapter", lang=lang) }}">
               {% include "partials/csrf.html" %}<input type="hidden" name="scope" value="chapter">
               <button class="btn btn-sm">{{ t(key="st.critique_apply_chapter", lang=lang) }}</button>
             </form>
@@ -285,7 +285,7 @@
 <div class="card">
   <h3 style="margin:0 0 8px">{{ t(key="st.phase3", lang=lang) }}</h3>
   <p class="desc">{{ t(key="st.phase3_desc", lang=lang) }}</p>
-  <form method="post" action="/studio/{{ project.id }}/write/start" style="display:inline">
+  <form method="post" action="/studio/{{ project.id }}/write/start" data-est="write" style="display:inline">
     {% include "partials/csrf.html" %}
     <button type="submit" class="btn btn-primary">{{ t(key="st.write_all", lang=lang) }}</button>
   </form>
@@ -295,7 +295,7 @@
 <div class="card">
   <h3 style="margin:0 0 8px">{{ t(key="st.phase4", lang=lang) }}</h3>
   <p class="desc">{{ t(key="st.phase4_desc", lang=lang) }}</p>
-  <form method="post" action="/studio/{{ project.id }}/review/start" class="studio-form">
+  <form method="post" action="/studio/{{ project.id }}/review/start" data-est="review" class="studio-form">
     {% include "partials/csrf.html" %}
     <label class="f" for="review-directive">{{ t(key="st.review_directive", lang=lang) }} <small>{{ t(key="st.review_directive_hint", lang=lang) }}</small></label>
     <textarea id="review-directive" name="directive" placeholder="{{ t(key="st.review_directive_ph", lang=lang) }}" style="min-height:54px"></textarea>
@@ -477,4 +477,5 @@
   .studio-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
   .studio-toast.err{background:#6b7280}
 </style>
+{% include "studio/estimate_dialog.html" %}
 {% endblock studio %}

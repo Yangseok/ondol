@@ -1,70 +1,51 @@
+{# 일관성 점검 (D-327) — 누르기 전의 예상과 지난 리포트. 결과는 studio/report_view.html. #}
 {% extends "studio/base.html" %}
 {% block title %}{{ project.title }} — {{ t(key="st.report", lang=lang) }}{% endblock title %}
 {% block studio %}
-<h1>{{ t(key="st.report_title", lang=lang) }}</h1>
-<p class="desc">{{ t(key="st.report_desc", lang=lang) }}</p>
-<div class="card">
-  <form method="post" action="/studio/{{ project.id }}/report/run"
-        onsubmit="this.querySelector('button').disabled=true;this.querySelector('button').textContent='{{ t(key=`st.analyzing`, lang=lang) }}';">
-    {% include "partials/csrf.html" %}
-    <button type="submit" class="btn btn-primary">{{ t(key="st.run_report", lang=lang) }}</button>
-    <span class="desc" style="font-size:12px">{{ t(key="st.report_hint", lang=lang) }}</span>
-  </form>
+<link rel="stylesheet" href="/static/studio-report.css?v={{ asset_version }}">
+<div class="rp-wrap">
+  <div class="rp-head"><h1>{{ t(key="st.report", lang=lang) }}</h1><p>{{ t(key="st.rp.desc", lang=lang) }}</p></div>
+  {% if notice == "fail" %}<p class="rp-note bad" role="alert"><b>{{ t(key="st.rp.fail_title", lang=lang) }}</b> {{ t(key="st.rp.fail_note", lang=lang) }}</p>
+  {% elif notice == "quota" %}<p class="rp-note bad" role="alert"><b>{{ t(key="st.rp.quota_title", lang=lang) }}</b> {{ t(key="st.rp.quota_note", lang=lang) }}</p>
+  {% elif notice == "busy" %}<p class="rp-note" role="status"><b>{{ t(key="st.rp.busy_title", lang=lang) }}</b> {{ t(key="st.rp.busy_note", lang=lang) }}</p>
+  {% elif notice == "hidden" %}<p class="rp-note bad" role="alert"><b>{{ t(key="st.rp.hidden_title", lang=lang) }}</b> {{ t(key="st.rp.hidden_note", lang=lang) }}</p>
+  {% elif notice == "ai" %}<p class="rp-note bad" role="alert">{{ t(key="st.rp.no_model", lang=lang) }}</p>{% endif %}
+  {% if est %}
+  <div class="rp-est" id="rp-est" tabindex="-1">
+    {% include "studio/estimate.html" %}
+    <form method="post" action="/studio/{{ project.id }}/report/run" class="rp-go" id="rp-form">{% include "partials/csrf.html" %}
+      <button type="submit" class="btn btn-primary" id="rp-go"{% if notice == "quota" or notice == "busy" %} disabled{% endif %}>{{ t(key="st.rp.go_report", lang=lang) }}</button>
+      <span class="rp-sub">{{ t(key="st.rp.no_call_yet", lang=lang) }}</span>
+    </form>
+  </div>
+  <template id="rp-busy"><p class="rp-busy" role="status">{{ t(key="st.rp.busy", lang=lang) }}</p></template>
+  {% endif %}
+  <h2 class="rp-h">{{ t(key="st.rp.history", lang=lang) }}</h2>
+  {% if reports %}
+  <ul class="rp-hist">
+    {% for r in reports %}{% set when = r.created_at | date(format="%Y-%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) %}
+    <li><time datetime="{{ r.created_at }}">{{ when }}</time><span class="rp-ttl">{{ r.title }}</span>
+      <span class="rp-sub">{{ t(key="st.rp.hist_tokens", lang=lang) | replace(from="{a}", to=r.in_low | num) | replace(from="{b}", to=r.in_high | num) }}{% if r.cost %} · {% if r.cost.free %}{{ t(key="st.rp.cost_free", lang=lang) }}{% else %}{{ r.cost.low }} ~ {{ r.cost.high }}{% endif %}{% endif %}{% if r.missing > 0 %} · {{ t(key="st.rp.hist_missing", lang=lang) | replace(from="{n}", to=r.missing | num) }}{% endif %}{% if r.hidden_after %} · {{ t(key="st.rp.hidden_after", lang=lang) }}{% endif %}</span>
+      <a class="btn btn-sm" href="/studio/{{ project.id }}/report/{{ r.id }}" aria-label="{{ t(key="st.rp.open_label", lang=lang) | replace(from="{when}", to=when) }}">{{ t(key="st.js.view", lang=lang) }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="rp-sub" style="padding:12px 0">{{ t(key="st.rp.empty", lang=lang) }}</p>{% endif %}
 </div>
-{% if report_html %}
-<div class="card">
-  <h3 style="margin:0 0 10px">{{ t(key="st.report_result", lang=lang) }}</h3>
-  <div class="report-md">{{ report_html | safe }}</div>
-
-  <details class="report-raw">
-    <summary>
-      <span class="report-raw-toggle">{{ t(key="st.raw_md", lang=lang) }}</span>
-      <button type="button" class="btn btn-sm" onclick="copyReportMd(event, this)">{{ t(key="st.copy", lang=lang) }}</button>
-    </summary>
-    <pre id="report-md-src">{{ report }}</pre>
-  </details>
-</div>
-
-<style>
-  .report-md{line-height:1.75;font-size:14px;color:var(--text,#1f2328)}
-  .report-md h1,.report-md h2,.report-md h3{line-height:1.3;margin:1.2em 0 .5em;font-weight:700}
-  .report-md h1{font-size:1.5em;border-bottom:1px solid var(--border,#e5e7eb);padding-bottom:.3em}
-  .report-md h2{font-size:1.25em;border-bottom:1px solid var(--border,#eef0f2);padding-bottom:.25em}
-  .report-md h3{font-size:1.08em}
-  .report-md p{margin:.6em 0}
-  .report-md ul,.report-md ol{margin:.5em 0;padding-left:1.4em}
-  .report-md li{margin:.25em 0}
-  .report-md hr{border:0;border-top:1px solid var(--border,#e5e7eb);margin:1.4em 0}
-  .report-md blockquote{margin:.8em 0;padding:.2em 1em;border-left:3px solid var(--border,#d0d7de);color:var(--muted,#57606a)}
-  .report-md code{background:var(--surface-2,#f3f4f6);padding:.1em .35em;border-radius:4px;font-size:.92em}
-  .report-md pre code{display:block;padding:.8em;overflow:auto}
-  .report-md table{border-collapse:collapse;width:100%;margin:.9em 0;font-size:13.5px;display:block;overflow-x:auto}
-  .report-md th,.report-md td{border:1px solid var(--border,#d0d7de);padding:7px 10px;text-align:left;vertical-align:top}
-  .report-md thead th{background:var(--surface-2,#f3f4f6);font-weight:700}
-  .report-md tbody tr:nth-child(even){background:var(--surface-2,#fafbfc)}
-  .report-raw{margin-top:16px;border-top:1px dashed var(--border,#e5e7eb);padding-top:10px}
-  .report-raw summary{cursor:pointer;display:flex;align-items:center;gap:10px;flex-wrap:wrap;list-style:none}
-  .report-raw summary::-webkit-details-marker{display:none}
-  .report-raw-toggle{font-size:13px;color:var(--muted,#57606a)}
-  .report-raw[open] .report-raw-toggle::before{content:"▼ "}
-  .report-raw:not([open]) .report-raw-toggle::before{content:"▶ "}
-  #report-md-src{white-space:pre-wrap;margin:10px 0 0;padding:12px;background:var(--surface-2,#f6f8fa);border:1px solid var(--border,#e5e7eb);border-radius:6px;font-size:12.5px;line-height:1.6;max-height:420px;overflow:auto}
-</style>
+{% if est %}
 <script>
-  function copyReportMd(ev, btn){
-    ev.preventDefault(); ev.stopPropagation(); // 복사 버튼이 펼치기를 토글하지 않게
-    var src = document.getElementById('report-md-src');
-    var text = src ? src.textContent : '';
-    var done = function(){ var t = btn.textContent; btn.textContent = '{{ t(key=`st.copied`, lang=lang) }}'; setTimeout(function(){ btn.textContent = t; }, 1500); };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(text, done); });
-    } else { fallbackCopy(text, done); }
-  }
-  function fallbackCopy(text, done){
-    var ta = document.createElement('textarea'); ta.value = text;
-    ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
-    try{ document.execCommand('copy'); done(); }catch(e){} document.body.removeChild(ta);
-  }
+(function(){
+  var form = document.getElementById('rp-form');
+  form.addEventListener('submit', function(){
+    // 제출이 시작된 뒤에 바꾼다 — 폼을 먼저 치우면 보내지지 않는다.
+    setTimeout(function(){
+      var box = document.getElementById('rp-est');
+      box.replaceChildren(document.getElementById('rp-busy').content.cloneNode(true));
+      box.focus({preventScroll:true});
+    }, 0);
+  });
+  // 뒤로 가기로 돌아오면 "읽는 중"이 그대로 남아 있다 — 새로 그린다.
+  window.addEventListener('pageshow', function(e){ if(e.persisted) location.reload(); });
+})();
 </script>
 {% endif %}
 {% endblock studio %}

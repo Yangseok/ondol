@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use crate::application::studio_draft::{AutosaveRequest, DraftFacts, DraftRepository};
 use crate::application::studio_section::{ApplyResult, ContentChange, RevisionText, SectionFacts, SectionRepository};
+use crate::book::{PP_QUOTA, PP_RETRY, SUMMARY_OWED_SQL};
 use crate::domain::text::text_counts;
 
 pub struct SqlxSectionRepository {
@@ -51,18 +52,20 @@ async fn move_draft_to_history(tx: &mut sqlx::PgConnection, node_id: i64) -> any
 }
 
 /// 뒤 회차를 목차 순서로 잠근 다음 표시한다 — 두 절을 함께 확정해도 서로를 기다리며 멈추지 않는다.
+/// 요약만 빚진 절도 표시한다: 옛 앞 절 위에 쓴 글이라 요약만 하고 "완료"가 되면 안 된다 (D-327). 지금 요약하는
+/// 중이어도 바꾼다 — 워커의 저장은 상태가 달라져 물러나고, 도는 잡이 있는 동안 편집은 그대로 막힌다.
 async fn mark_stale_after(
     db: impl sqlx::PgExecutor<'_>,
     project_id: i64,
     order_index: i64,
 ) -> anyhow::Result<()> {
-    sqlx::query(
+    sqlx::query(&format!(
         "WITH later AS MATERIALIZED (
-             SELECT id FROM book_nodes
-              WHERE project_id=$1 AND kind='section' AND order_index > $2 AND status = ANY($3)
-              ORDER BY order_index, id FOR NO KEY UPDATE)
+             SELECT n.id FROM book_nodes n
+              WHERE n.project_id=$1 AND n.kind='section' AND n.order_index > $2 AND (n.status = ANY($3) OR {SUMMARY_OWED_SQL})
+              ORDER BY n.order_index, n.id FOR NO KEY UPDATE)
          UPDATE book_nodes n SET status='stale' FROM later WHERE n.id = later.id",
-    )
+    ))
     .bind(project_id)
     .bind(order_index)
     .bind(crate::book::COMPLETE_STATUSES)
@@ -270,9 +273,10 @@ impl SectionRepository for SqlxSectionRepository {
         order_index: i64,
     ) -> anyhow::Result<()> {
         sqlx::query(
+            // 요약만 빚졌던 절은 다시 빚진 절로 — 요약 없이 완료가 되면 안 된다 (D-327).
             // 지금 본문이 퇴고본이면 퇴고 완료로 — 초고로 돌리면 "전체 퇴고"가 다시 돈을 들인다.
             "UPDATE book_nodes n
-                SET status = CASE WHEN (
+                SET status = CASE WHEN n.review_reason = ANY($3) THEN 'needs_review' WHEN (
                         SELECT r.source FROM book_node_revisions r
                          WHERE r.node_id = n.id AND r.content = n.content AND r.reason NOT IN ('st.rev.late','st.rev.conflict','st.rev.draft')
                          ORDER BY r.id DESC LIMIT 1) = 'ai_review'
@@ -283,6 +287,7 @@ impl SectionRepository for SqlxSectionRepository {
         )
         .bind(project_id)
         .bind(order_index)
+        .bind([PP_QUOTA, PP_RETRY])
         .execute(&self.pool)
         .await?;
         Ok(())
