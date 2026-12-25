@@ -17,9 +17,12 @@ mod worker;
 pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
-pub use outline_gen::{extract_json, generate_outline, OutlineGenParams};
+pub use outline_gen::{
+    extract_json, generate_outline, manuscript_stamps, OutlineGenParams, OutlineOutcome, SectionStamp,
+    OUTLINE_MANUSCRIPT_CHANGED,
+};
 pub use outline_ops::{
-    first_changed_pos, first_changed_section_pos, group_outline, is_complete_status,
+    first_changed_pos, first_changed_section_pos, group_outline, hidden_after_edit, is_complete_status,
     is_publishable_status, plan_move, readable_for_viewer, reset_plan, GroupedChapter,
     GroupedVolume, NodeKind, OutlineItem, ReaderSection, ResetPlan, COMPLETE_STATUSES,
 };
@@ -113,7 +116,8 @@ fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
 /// - 되돌리기·비우기·초기화가 남긴 버전은 늘 'human' 이지만 글쓴이가 아니라 조작의 기록이라,
 ///   원래 버전이 있으면 그쪽을 따른다. '되돌리기'는 i18n 키를 쓰기 전(D-105 이전)의 표기다.
 /// - 줄바꿈 표기(CRLF·LF)만 다르면 같은 글이다 — 저장할 때 맞추기 전의 버전에는 CRLF 가 남아 있다.
-/// - 바탕글 = 퇴고본 바로 앞 버전. 늦게 도착한 결과(`st.rev.late`)는 본문이 아니었으므로 뺀다.
+/// - 바탕글 = 퇴고본 바로 앞 버전. 늦게 도착한 결과(`st.rev.late`)와 충돌로 거절된 글(`st.rev.conflict`)은
+///   본문이 아니었으므로 뺀다.
 pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
     WITH RECURSIVE origin AS (
         (SELECT r.id, r.source FROM book_node_revisions r
@@ -124,7 +128,7 @@ pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
         SELECT found.id, found.source FROM origin o
          CROSS JOIN LATERAL (
             SELECT b.id, b.content FROM book_node_revisions b
-             WHERE b.node_id = n.id AND b.id < o.id AND b.reason <> 'st.rev.late'
+             WHERE b.node_id = n.id AND b.id < o.id AND b.reason NOT IN ('st.rev.late','st.rev.conflict')
              ORDER BY b.id DESC LIMIT 1) base
          CROSS JOIN LATERAL (
             SELECT r.id, r.source FROM book_node_revisions r

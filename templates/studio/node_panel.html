@@ -29,8 +29,9 @@
   {% endif %}
   <p class="desc" style="font-size:12px;margin:0 0 6px">brief: {{ node.brief }}</p>
 
-  <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" class="studio-form np-form">
+  <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" data-hidden-after-edit="{{ hidden_after_edit }}" class="studio-form np-form">
     {% include "partials/csrf.html" %}
+    <input type="hidden" name="base_version" value="{{ node.content_version }}">
     <textarea name="content" style="width:100%;min-height:300px;line-height:1.7">{{ node.content }}</textarea>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
       <button type="submit" class="btn btn-sm btn-primary">{{ t(key="st.save_edit", lang=lang) }}</button>

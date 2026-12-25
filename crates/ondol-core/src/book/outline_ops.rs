@@ -223,9 +223,51 @@ pub fn readable_for_viewer(
     }
 }
 
+/// 절 `edited` 를 고쳐 확정하면 독자 화면에서 내려가는 **뒤** 절의 수 (D-315).
+///
+/// 확정은 뒤의 완성된 절을 stale 로 만들고, 독자에게는 이어지는 완성 구간만 보인다.
+pub fn hidden_after_edit(mut sections: Vec<ReaderSection>, edited: i64, published_upto: Option<i64>) -> usize {
+    let Some(at) = sections.iter().position(|s| s.id == edited) else { return 0 };
+    let later: Vec<i64> = sections[at + 1..].iter().map(|s| s.id).collect();
+    let mut visible = readable_for_viewer(&sections, false, published_upto);
+    visible.retain(|id| later.contains(id));
+    for s in &mut sections[at + 1..] {
+        if is_complete_status(&s.status) {
+            s.status = "stale".into();
+        }
+    }
+    let kept = readable_for_viewer(&sections, false, published_upto);
+    visible.iter().filter(|id| !kept.contains(id)).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_after_edit_counts_only_later_sections_readers_see_now() {
+        let book = |statuses: &[&str]| {
+            statuses.iter().zip(1..).map(|(s, id)| ReaderSection { id, has_body: true, status: s.to_string() }).collect::<Vec<_>>()
+        };
+        let all = ["drafted", "reviewed", "approved", "drafted"];
+        for (statuses, edited, upto, expected) in [
+            (&all[..], 1, None, 3),
+            (&all[..], 3, None, 1),
+            (&all[..], 4, None, 0),
+            // 공개 범위 밖의 절은 이미 안 보인다.
+            (&all[..], 1, Some(2), 1),
+            (&all[..], 2, Some(2), 0),
+            (&all[..], 1, Some(0), 0),
+            // 퇴고 중인 절은 stale 이 되지 않는다 — 바로 뒤면 남고, 그 뒤부터 내려간다.
+            (&["drafted", "reviewing", "drafted"][..], 1, None, 1),
+            // 앞이 끊겨 뒤가 이미 안 보인다.
+            (&["drafted", "stale", "drafted"][..], 1, None, 0),
+            (&["stale", "drafted"][..], 1, None, 0),
+            (&all[..], 99, None, 0),
+        ] {
+            assert_eq!(hidden_after_edit(book(statuses), edited, upto), expected, "{statuses:?} {edited} {upto:?}");
+        }
+    }
 
     fn pt(id: i64) -> OutlineItem {
         OutlineItem { id, kind: NodeKind::Part, parent_id: None }

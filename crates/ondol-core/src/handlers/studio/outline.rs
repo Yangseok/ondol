@@ -9,6 +9,11 @@ use crate::error::Result;
 use crate::AppState;
 use super::*;
 
+/// 목차를 다시 만들면 사라질 원고가 있는 절의 수 — 확정하지 않은 초안도 센다.
+fn written_count(stamps: &[crate::book::SectionStamp]) -> usize {
+    stamps.iter().filter(|s| s.written).count()
+}
+
 // ── /studio/{id}/outline — 목차 ───────────────────────────────────
 #[derive(Serialize, sqlx::FromRow, Clone)]
 struct NodeRow {
@@ -81,6 +86,9 @@ pub async fn outline(
     .await?;
     let gen_state = gen_job.as_ref().map(|(s, _)| s.clone()).unwrap_or_else(|| "none".into());
     let gen_error = match &gen_job {
+        Some((s, e)) if s == "failed" && e == crate::book::OUTLINE_MANUSCRIPT_CHANGED => {
+            Some(crate::i18n::translate(&ui, e))
+        }
         Some((s, e)) if s == "failed" => {
             Some(crate::i18n::translate(&ui, "st.banner.gen_job_failed").replace("{err}", e))
         }
@@ -143,13 +151,7 @@ pub async fn outline(
     ctx.insert("err_kind", &q.err);
     ctx.insert("gen_state", &gen_state);
     // 목차 재생성이 지울 집필 분량 — 0보다 크면 확인 체크박스를 노출한다 (D-138)
-    let (written_sections,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM book_nodes
-         WHERE project_id=$1 AND kind='section' AND COALESCE(char_count,0) > 0",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await?;
+    let written_sections = written_count(&crate::book::manuscript_stamps(&state.pool, id).await?);
     ctx.insert("written_sections", &written_sections);
     if written_sections > 0 {
         // 보간은 Rust 에서 — Tera `replace` 는 문자열 인자만 받는다 (D-093 보간 규약)
@@ -308,7 +310,7 @@ pub struct OutlineGenForm {
 }
 
 /// HTML 체크박스("on"/미전송)를 bool 로. 폼은 체크 안 하면 필드 자체를 보내지 않는다.
-fn checkbox_on<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+pub(super) fn checkbox_on<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
     use serde::Deserialize;
     let v = Option::<String>::deserialize(d)?;
     Ok(matches!(v.as_deref(), Some("on" | "1" | "true")))
@@ -330,13 +332,8 @@ pub async fn outline_generate(
     // 집필된 본문 보호 (D-138) — 목차 재생성은 기존 노드를 전부 지운다(리비전도 CASCADE 로 함께).
     // 이미 쓴 원고가 있으면 명시적 확인(`confirm=1`) 없이는 진행하지 않는다.
     // 200절짜리 책이 클릭 한 번에 복구 불가로 사라지던 경로다.
-    let (written,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM book_nodes
-         WHERE project_id=$1 AND kind='section' AND COALESCE(char_count,0) > 0",
-    )
-    .bind(id)
-    .fetch_one(&state.pool)
-    .await?;
+    let manuscript = crate::book::manuscript_stamps(&state.pool, id).await?;
+    let written = written_count(&manuscript);
     if written > 0 && !form.confirm {
         tracing::warn!(project = id, written, "목차 재생성 보류 — 집필된 절이 있어 확인 필요");
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=has_content&n={written}")));
@@ -360,6 +357,7 @@ pub async fn outline_generate(
             chapters: form.chapters,
             sections_per: form.sections_per,
             chars_per: form.chars_per,
+            manuscript: Some(manuscript),
         };
         let directive = serde_json::to_string(&params).unwrap_or_default();
         let mut tx = state.pool.begin().await?;

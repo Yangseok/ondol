@@ -5,7 +5,9 @@
 
 use sqlx::PgPool;
 
-use crate::application::studio_section::{ContentChange, SectionFacts, SectionRepository};
+use crate::application::studio_draft::{AutosaveRequest, DraftFacts, DraftRepository};
+use crate::application::studio_section::{ApplyResult, ContentChange, SectionFacts, SectionRepository};
+use crate::domain::text::text_counts;
 
 pub struct SqlxSectionRepository {
     pool: PgPool,
@@ -15,6 +17,30 @@ impl SqlxSectionRepository {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+}
+
+/// 절마다 남기는 충돌 버전 수.
+const MAX_CONFLICT_REVISIONS: i64 = 50;
+
+/// 뒤 회차를 목차 순서로 잠근 다음 표시한다 — 두 절을 함께 확정해도 서로를 기다리며 멈추지 않는다.
+async fn mark_stale_after(
+    db: impl sqlx::PgExecutor<'_>,
+    project_id: i64,
+    order_index: i64,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "WITH later AS MATERIALIZED (
+             SELECT id FROM book_nodes
+              WHERE project_id=$1 AND kind='section' AND order_index > $2 AND status = ANY($3)
+              ORDER BY order_index, id FOR NO KEY UPDATE)
+         UPDATE book_nodes n SET status='stale' FROM later WHERE n.id = later.id",
+    )
+    .bind(project_id)
+    .bind(order_index)
+    .bind(crate::book::COMPLETE_STATUSES)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 impl SectionRepository for SqlxSectionRepository {
@@ -61,15 +87,20 @@ impl SectionRepository for SqlxSectionRepository {
         project_id: i64,
         node_id: i64,
     ) -> anyhow::Result<Option<SectionFacts>> {
-        let row: Option<(i64, String, String)> = sqlx::query_as(
-            "SELECT order_index, content, summary FROM book_nodes
-              WHERE id=$1 AND project_id=$2",
+        let row: Option<(i64, String, String, i64)> = sqlx::query_as(
+            "SELECT order_index, content, summary, content_version FROM book_nodes
+              WHERE id=$1 AND project_id=$2 AND kind='section'",
         )
         .bind(node_id)
         .bind(project_id)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(order_index, content, summary)| SectionFacts { order_index, content, summary }))
+        Ok(row.map(|(order_index, content, summary, content_version)| SectionFacts {
+            order_index,
+            content,
+            summary,
+            content_version,
+        }))
     }
 
     async fn revision(
@@ -86,8 +117,41 @@ impl SectionRepository for SqlxSectionRepository {
         .await?)
     }
 
-    async fn apply_change(&self, c: &ContentChange<'_>) -> anyhow::Result<()> {
+    async fn apply_change(&self, c: &ContentChange<'_>) -> anyhow::Result<ApplyResult> {
         let mut tx = self.pool.begin().await?;
+        let version: Option<i64> = sqlx::query_scalar(
+            // 사람이 손댔으면 검토 필요 사유는 해소된 것으로 본다(`review_reason` 비움).
+            "UPDATE book_nodes
+                SET content=$3, summary=$4, char_count=$5, status=$6,
+                    review_reason='', updated_at=now()
+              WHERE id=$2 AND project_id=$1 AND kind='section' AND content_version=$7
+                AND status NOT IN ('generating','reviewing')
+                AND NOT EXISTS (SELECT 1 FROM book_jobs WHERE node_id=$2 AND status='running')
+              RETURNING content_version",
+        )
+        .bind(c.project_id)
+        .bind(c.node_id)
+        .bind(c.content)
+        .bind(c.summary)
+        .bind(text_counts(c.content).with_spaces)
+        .bind(c.status)
+        .bind(c.expected_version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(version) = version else {
+            let current: Option<i64> = sqlx::query_scalar(
+                "SELECT content_version FROM book_nodes WHERE id=$2 AND project_id=$1 AND kind='section'",
+            )
+            .bind(c.project_id)
+            .bind(c.node_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            return Ok(match current {
+                None => ApplyResult::Gone,
+                Some(v) if v != c.expected_version => ApplyResult::VersionMismatch { current_version: v },
+                Some(_) => ApplyResult::Busy,
+            });
+        };
         sqlx::query(
             "INSERT INTO book_node_revisions (node_id, content, summary, source, reason)
              VALUES ($1, $2, $3, 'human', $4)",
@@ -98,21 +162,20 @@ impl SectionRepository for SqlxSectionRepository {
         .bind(c.reason)
         .execute(&mut *tx)
         .await?;
+        // 화면이 번호를 받기 전에 저장된 초안도 확정한 글과 같으면 남길 이유가 없다.
         sqlx::query(
-            // 사람이 손댔으면 검토 필요 사유는 해소된 것으로 본다(`review_reason` 비움).
-            "UPDATE book_nodes
-                SET content=$3, summary=$4, char_count=$5, status=$6,
-                    review_reason='', updated_at=now()
-              WHERE id=$2 AND project_id=$1",
+            "DELETE FROM book_node_drafts
+              WHERE node_id=$1 AND (draft_version=$2 OR btrim(content, $4) = btrim($3, $4))",
         )
-        .bind(c.project_id)
         .bind(c.node_id)
+        .bind(c.draft_version)
         .bind(c.content)
-        .bind(c.summary)
-        .bind(c.content.chars().count() as i64)
-        .bind(c.status)
+        .bind(" \t\n\u{a0}\u{3000}")
         .execute(&mut *tx)
         .await?;
+        if let Some(order_index) = c.stale_after {
+            mark_stale_after(&mut *tx, c.project_id, order_index).await?;
+        }
         tx.commit().await?;
 
         if c.drop_embeddings {
@@ -126,7 +189,41 @@ impl SectionRepository for SqlxSectionRepository {
                 tracing::warn!("[book] 본문 비우기 임베딩 정리 실패(node {}): {e}", c.node_id);
             }
         }
+        Ok(ApplyResult::Applied { version })
+    }
+
+    async fn archive_conflict(&self, node_id: i64, content: &str) -> anyhow::Result<()> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO book_node_revisions (node_id, content, source, reason)
+             SELECT $1, $2, 'human', 'st.rev.conflict' WHERE NOT EXISTS
+             (SELECT 1 FROM book_node_revisions WHERE node_id=$1 AND content=$2)",
+        )
+        .bind(node_id)
+        .bind(content)
+        .execute(&mut *tx)
+        .await?;
+        // 멈추지 않는 탭이 저장할 때마다 전문을 한 벌씩 쌓지 못하게 오래된 충돌부터 지운다.
+        sqlx::query(
+            "DELETE FROM book_node_revisions WHERE id IN
+             (SELECT id FROM book_node_revisions WHERE node_id=$1 AND reason='st.rev.conflict'
+               ORDER BY id DESC OFFSET $2)",
+        )
+        .bind(node_id)
+        .bind(MAX_CONFLICT_REVISIONS)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    async fn discard_draft(&self, node_id: i64, draft_version: i64) -> anyhow::Result<bool> {
+        let deleted = sqlx::query("DELETE FROM book_node_drafts WHERE node_id=$1 AND draft_version=$2")
+            .bind(node_id)
+            .bind(draft_version)
+            .execute(&self.pool)
+            .await?;
+        Ok(deleted.rows_affected() > 0)
     }
 
     async fn mark_downstream_stale(
@@ -134,17 +231,7 @@ impl SectionRepository for SqlxSectionRepository {
         project_id: i64,
         order_index: i64,
     ) -> anyhow::Result<()> {
-        sqlx::query(
-            "UPDATE book_nodes SET status='stale'
-              WHERE project_id=$1 AND kind='section' AND order_index > $2
-                AND status = ANY($3)",
-        )
-        .bind(project_id)
-        .bind(order_index)
-        .bind(crate::book::COMPLETE_STATUSES)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
+        mark_stale_after(&self.pool, project_id, order_index).await
     }
 
     async fn clear_downstream_stale(
@@ -157,10 +244,12 @@ impl SectionRepository for SqlxSectionRepository {
             "UPDATE book_nodes n
                 SET status = CASE WHEN (
                         SELECT r.source FROM book_node_revisions r
-                         WHERE r.node_id = n.id AND r.content = n.content AND r.reason <> 'st.rev.late'
+                         WHERE r.node_id = n.id AND r.content = n.content AND r.reason NOT IN ('st.rev.late','st.rev.conflict')
                          ORDER BY r.id DESC LIMIT 1) = 'ai_review'
                     THEN 'reviewed' ELSE 'drafted' END
-              WHERE n.project_id=$1 AND n.kind='section' AND n.order_index > $2 AND n.status='stale'",
+              WHERE n.id IN (SELECT id FROM book_nodes
+                              WHERE project_id=$1 AND kind='section' AND order_index > $2 AND status='stale'
+                              ORDER BY order_index, id FOR NO KEY UPDATE)",
         )
         .bind(project_id)
         .bind(order_index)
@@ -190,9 +279,10 @@ impl SectionRepository for SqlxSectionRepository {
     async fn enqueue_section_job(&self, project_id: i64, node_id: i64) -> anyhow::Result<bool> {
         // 잡 → 절 순서로 잠근다 — 워커의 선점과 순서가 다르면 서로 기다린다.
         let mut tx = self.pool.begin().await?;
-        // 새로 쓰라는 지시가 대기 중인 퇴고를 대신한다 — 남겨 두면 아래 중복 방지에 걸려
-        // 집필 지시가 조용히 사라진다.
-        sqlx::query("DELETE FROM book_jobs WHERE node_id=$1 AND kind='review' AND status='pending'")
+        // 새로 쓰라는 지시가 대기 중인 잡(퇴고·집필)을 대신한다 — 퇴고를 남기면 아래 중복 방지에 걸려
+        // 집필 지시가 사라지고, 집필을 남기면 워커가 막 건너뛰려던 잡을 대기 중으로 잘못 본다.
+        // 지우면서 잡 행을 잠그므로 워커의 선점과 순서가 정해진다.
+        sqlx::query("DELETE FROM book_jobs WHERE node_id=$1 AND status='pending'")
             .bind(node_id)
             .execute(&mut *tx)
             .await?;
@@ -231,5 +321,52 @@ impl SectionRepository for SqlxSectionRepository {
             .await?;
         tx.commit().await?;
         Ok(true)
+    }
+}
+
+impl DraftRepository for SqlxSectionRepository {
+    async fn draft_facts(&self, project_id: i64, node_id: i64) -> anyhow::Result<Option<DraftFacts>> {
+        Ok(sqlx::query_as(
+            "SELECT n.content_version, COALESCE(d.draft_version, 0) AS draft_version
+               FROM book_nodes n LEFT JOIN book_node_drafts d ON d.node_id = n.id
+              WHERE n.id=$1 AND n.project_id=$2 AND n.kind='section'",
+        )
+        .bind(node_id)
+        .bind(project_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    async fn draft_content(&self, node_id: i64, draft_version: i64) -> anyhow::Result<Option<String>> {
+        Ok(sqlx::query_scalar("SELECT content FROM book_node_drafts WHERE node_id=$1 AND draft_version=$2")
+            .bind(node_id)
+            .bind(draft_version)
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
+    async fn save_draft(
+        &self,
+        node_id: i64,
+        user_id: i64,
+        r: &AutosaveRequest<'_>,
+    ) -> anyhow::Result<Option<i64>> {
+        let sql = if r.draft_version == 0 {
+            // 확정이 커밋되기를 기다린다 — 잠그지 않으면 옛 판을 읽고 확정 뒤에 낡은 초안을 만든다.
+            "INSERT INTO book_node_drafts (node_id, content, base_version, updated_by)
+             SELECT id, $2, $3, $4 FROM book_nodes WHERE id=$1 AND content_version=$3 FOR SHARE
+             ON CONFLICT (node_id) DO NOTHING RETURNING draft_version"
+        } else {
+            "UPDATE book_node_drafts
+                SET content=$2, base_version=$3, updated_by=$4, updated_at=now(), draft_version=DEFAULT
+              WHERE node_id=$1 AND draft_version=$5
+                AND EXISTS (SELECT 1 FROM book_nodes WHERE id=$1 AND content_version=$3)
+              RETURNING draft_version"
+        };
+        let mut query = sqlx::query_scalar(sql).bind(node_id).bind(r.content).bind(r.base_version).bind(user_id);
+        if r.draft_version != 0 {
+            query = query.bind(r.draft_version);
+        }
+        Ok(query.fetch_optional(&self.pool).await?)
     }
 }

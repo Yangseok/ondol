@@ -8,13 +8,15 @@
 //! 목차 구조 편집은 [`super::outline_edit`], 집필 제어는 [`super::write`] 로 갈랐다.
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 
 use super::*;
-use crate::application::studio_section::SectionOutcome;
+use crate::application::studio_draft::{AutosaveRequest, DraftOutcome};
+use crate::application::studio_section::{EditOrigin, EditRequest, SectionOutcome};
 use crate::error::Result;
 use crate::handlers::{page_context, render};
 use crate::AppState;
@@ -32,6 +34,8 @@ struct NodeView {
     order_index: i64,
     /// needs_review 사유 (D-105) — key␟params 원문. 표시는 humanize를 거친 별도 컨텍스트로.
     review_reason: String,
+    /// 본문의 판 — 편집 폼이 되돌려 보내 "그 사이 바뀌었는가"를 판정한다 (D-313).
+    content_version: i64,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -46,7 +50,7 @@ struct RevRow {
 }
 
 const NODE_COLUMNS: &str = "id, title, brief, content, summary, status, char_count,
-                            target_chars, order_index, review_reason";
+                            target_chars, order_index, review_reason, content_version";
 
 async fn load_node(state: &AppState, id: i64, nid: i64) -> Result<Option<NodeView>> {
     Ok(sqlx::query_as::<_, NodeView>(&format!(
@@ -56,6 +60,24 @@ async fn load_node(state: &AppState, id: i64, nid: i64) -> Result<Option<NodeVie
     .bind(id)
     .fetch_optional(&state.pool)
     .await?)
+}
+
+/// 이 절을 고쳐 확정하면 독자 화면에서 내려가는 뒤 절의 수 (D-315). 공개 중인 책이 아니면 0.
+async fn hidden_after_edit(state: &AppState, project: &ProjectFull, nid: i64) -> Result<usize> {
+    if project.status != "published" {
+        return Ok(0);
+    }
+    let sections = sqlx::query_as::<_, (i64, bool, String)>(
+        "SELECT id, content <> '', status FROM book_nodes
+          WHERE project_id=$1 AND kind='section' ORDER BY order_index, id",
+    )
+    .bind(project.id)
+    .fetch_all(&state.pool)
+    .await?
+    .into_iter()
+    .map(|(id, has_body, status)| crate::book::ReaderSection { id, has_body, status })
+    .collect();
+    Ok(crate::book::hidden_after_edit(sections, nid, project.published_upto))
 }
 
 async fn load_revisions(state: &AppState, ui: &str, nid: i64) -> Result<Vec<RevRow>> {
@@ -83,7 +105,7 @@ fn humanized_reason(ui: &str, status: &str, raw: &str) -> Option<String> {
 
 #[derive(Deserialize, Default)]
 pub struct NodeViewQuery {
-    /// 직전 동작의 실패 사유 (D-156) — 현재는 `busy` 하나.
+    /// 직전 동작의 실패 사유 (D-156) — `busy` | `conflict` | `empty`.
     #[serde(default)]
     pub err: Option<String>,
 }
@@ -101,14 +123,22 @@ pub async fn node_view(
     let ui = crate::handlers::ui_lang(&state, &session).await;
     let revs = load_revisions(&state, &ui, nid).await?;
     let reason_h = humanized_reason(&ui, &node.status, &node.review_reason);
+    let hidden = hidden_after_edit(&state, &project, nid).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("node", &node);
+    ctx.insert("hidden_after_edit", &hidden);
     ctx.insert("revs", &revs);
     ctx.insert("review_reason_h", &reason_h);
     // 진행 중이라 거부된 동작을 알린다 (D-156) — 조용히 무시하면 "저장했는데 안 됐다"가 된다.
-    if q.err.as_deref() == Some("busy") {
-        ctx.insert("err_msg", &crate::i18n::translate(&ui, "st.banner.node_busy"));
+    let err_key = match q.err.as_deref() {
+        Some("busy") => Some("st.banner.node_busy"),
+        Some("conflict") => Some("st.banner.node_conflict"),
+        Some("empty") => Some("st.banner.node_empty"),
+        _ => None,
+    };
+    if let Some(key) = err_key {
+        ctx.insert("err_msg", &crate::i18n::translate(&ui, key));
     }
     ctx.insert("studio_screen", "node");
     Ok(render(&state, "studio/node.html", &ctx)?.into_response())
@@ -153,38 +183,153 @@ pub async fn node_panel(
     .filter(|(st, _)| st == "failed")
     .and_then(|(_, err)| err);
     // csrf_token이 필요해 page_context를 재사용(나머지 컨텍스트는 fragment에서 미사용).
+    let hidden = hidden_after_edit(&state, &project, nid).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("node", &node);
+    ctx.insert("hidden_after_edit", &hidden);
     ctx.insert("revs", &revs);
     ctx.insert("review_error", &review_error);
     ctx.insert("review_reason_h", &reason_h);
     Ok(render(&state, "studio/node_panel.html", &ctx)?.into_response())
 }
 
-/// 절 화면으로 — 진행 중이라 거부됐으면 `?err=busy` 를 달아 사람이 이유를 안다.
+/// 절 화면으로 — 거부됐으면 `?err=` 를 달아 사람이 이유를 안다.
 fn back_to_node(outcome: SectionOutcome, id: i64, nid: i64) -> Redirect {
-    match outcome {
-        SectionOutcome::Busy => Redirect::to(&format!("/studio/{id}/node/{nid}?err=busy")),
-        _ => Redirect::to(&format!("/studio/{id}/node/{nid}")),
-    }
+    let query = match outcome {
+        SectionOutcome::Busy => "?err=busy",
+        SectionOutcome::Conflict { .. } => "?err=conflict",
+        SectionOutcome::EmptyRejected => "?err=empty",
+        SectionOutcome::Done
+        | SectionOutcome::Skipped
+        | SectionOutcome::Saved { .. }
+        | SectionOutcome::Unchanged { .. } => "",
+    };
+    Redirect::to(&format!("/studio/{id}/node/{nid}{query}"))
+}
+
+fn json(status: StatusCode, body: serde_json::Value) -> Response {
+    (status, axum::Json(body)).into_response()
+}
+
+/// JSON 으로 답하는 요청의 인가 실패 — 리다이렉트를 주면 화면의 `r.json()` 이 깨진다 (D-231).
+fn json_auth() -> Response {
+    json(StatusCode::FORBIDDEN, serde_json::json!({ "error": "auth" }))
 }
 
 #[derive(Deserialize)]
 pub struct NodeContent {
     #[serde(default)]
     pub content: String,
+    /// 편집을 시작한 본문의 판. 안 보내면 방금 읽은 판을 쓴다(옛 폼).
+    #[serde(default)]
+    pub base_version: Option<i64>,
+    /// 이 확정에 쓰인 초안의 판 — 저장되면 그 초안을 지운다.
+    #[serde(default)]
+    pub draft_version: Option<i64>,
+    /// `ai` = 작가가 AI 제안을 골라 넣은 글.
+    #[serde(default)]
+    pub origin: String,
+    /// 켜면 뒤 회차를 stale 로 만들지 않는다 (D-315).
+    #[serde(default, deserialize_with = "super::outline::checkbox_on")]
+    pub no_downstream_impact: bool,
 }
 
-/// POST .../edit — 사람이 본문 직접 수정. 버전 보관 + 하류 stale.
+/// POST .../edit — 사람이 본문 직접 수정(확정 저장). 버전 보관 + 하류 stale.
+/// fetch 제출이면 JSON, 아니면 절 화면으로 리다이렉트.
 pub async fn node_edit(
     State(state): State<AppState>,
     Path((id, nid)): Path<(i64, i64)>,
-    StudioProject { .. }: StudioProject,
+    project: std::result::Result<StudioProject, Response>,
+    headers: axum::http::HeaderMap,
     Form(form): Form<NodeContent>,
-) -> Result<Redirect> {
-    let outcome = state.sections().edit(id, nid, &form.content).await?;
-    Ok(back_to_node(outcome, id, nid))
+) -> Result<Response> {
+    let fetch = is_fetch(&headers);
+    if let Err(denied) = project {
+        return Ok(if fetch { json_auth() } else { denied });
+    }
+    if form.base_version.is_none() {
+        tracing::warn!(project = id, node = nid, "본문의 판 없이 저장 — 다른 탭의 글을 덮을 수 있다. 편집 폼에 base_version 을 넣어야 한다");
+    }
+    let req = EditRequest {
+        content: &form.content,
+        base_version: form.base_version,
+        draft_version: form.draft_version,
+        origin: if form.origin == "ai" { EditOrigin::AiApplied } else { EditOrigin::Human },
+        keep_downstream: form.no_downstream_impact,
+    };
+    let outcome = state.sections().edit(id, nid, &req).await?;
+    if !fetch {
+        return Ok(back_to_node(outcome, id, nid).into_response());
+    }
+    use serde_json::json as j;
+    Ok(match outcome {
+        SectionOutcome::Saved { version } => json(StatusCode::OK, j!({ "ok": true, "unchanged": false, "content_version": version })),
+        SectionOutcome::Unchanged { version } => json(StatusCode::OK, j!({ "ok": true, "unchanged": true, "content_version": version })),
+        SectionOutcome::Conflict { current_version } => json(StatusCode::CONFLICT, j!({ "error": "conflict", "current_version": current_version })),
+        SectionOutcome::Busy => json(StatusCode::CONFLICT, j!({ "error": "busy" })),
+        SectionOutcome::EmptyRejected => json(StatusCode::UNPROCESSABLE_ENTITY, j!({ "error": "empty" })),
+        SectionOutcome::Done | SectionOutcome::Skipped => json(StatusCode::NOT_FOUND, j!({ "error": "not_found" })),
+    })
+}
+
+#[derive(Deserialize)]
+pub struct DraftForm {
+    #[serde(default)]
+    pub content: String,
+    pub base_version: i64,
+    /// 마지막으로 본 초안의 판. 0 = 초안 없음.
+    #[serde(default)]
+    pub draft_version: i64,
+}
+
+fn draft_response(outcome: DraftOutcome) -> Response {
+    use serde_json::json as j;
+    match outcome {
+        DraftOutcome::Saved { draft_version } => json(StatusCode::OK, j!({ "ok": true, "draft_version": draft_version })),
+        DraftOutcome::Conflict { current_version, current_draft_version } => json(
+            StatusCode::CONFLICT,
+            j!({ "error": "conflict", "current_version": current_version, "current_draft_version": current_draft_version }),
+        ),
+        DraftOutcome::EmptyRejected => json(StatusCode::UNPROCESSABLE_ENTITY, j!({ "error": "empty" })),
+        DraftOutcome::Skipped => json(StatusCode::NOT_FOUND, j!({ "error": "not_found" })),
+    }
+}
+
+/// POST .../draft — 자동 저장. 본문·버전·하류·잡은 바꾸지 않는다 (D-314). 언제나 JSON.
+pub async fn node_draft(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<DraftForm>,
+) -> Result<Response> {
+    let Some((user, _)) = guard_project(&state, &session, id).await? else {
+        return Ok(json_auth());
+    };
+    let req = AutosaveRequest {
+        content: &form.content,
+        base_version: form.base_version,
+        draft_version: form.draft_version,
+    };
+    Ok(draft_response(state.drafts().autosave(id, nid, user.id, &req).await?))
+}
+
+#[derive(Deserialize)]
+pub struct DraftDiscardForm {
+    pub draft_version: i64,
+}
+
+/// POST .../draft/discard — 내가 본 그 초안을 버린다. 그 뒤에 저장된 초안이 있으면 409.
+pub async fn node_draft_discard(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid)): Path<(i64, i64)>,
+    Form(form): Form<DraftDiscardForm>,
+) -> Result<Response> {
+    if guard_project(&state, &session, id).await?.is_none() {
+        return Ok(json_auth());
+    }
+    Ok(draft_response(state.drafts().discard(id, nid, form.draft_version).await?))
 }
 
 #[derive(Deserialize)]
@@ -224,7 +369,12 @@ pub async fn node_clear(
     let outcome = state.sections().clear(id, nid).await?;
     Ok(match outcome {
         SectionOutcome::Busy => Redirect::to(&format!("/studio/{id}/outline?err=busy")),
-        _ => Redirect::to(&format!("/studio/{id}/outline")),
+        SectionOutcome::Done
+        | SectionOutcome::Skipped
+        | SectionOutcome::Saved { .. }
+        | SectionOutcome::Unchanged { .. }
+        | SectionOutcome::Conflict { .. }
+        | SectionOutcome::EmptyRejected => Redirect::to(&format!("/studio/{id}/outline")),
     })
 }
 

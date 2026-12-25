@@ -9,6 +9,9 @@
 //! 3. **하류(이후 절)는 stale 이 된다** — 앞이 바뀌면 뒤는 바뀐 맥락 위에 쓰인 글이다.
 //!    단 되돌리기만 반대다: 복원이므로 앞선 변경이 만든 stale 을 **해제**한다.
 //!
+//! 여기에 더해 본문은 **읽은 판 그대로일 때만** 바뀐다 (D-313) — 판이 어긋난 사람 글은 버리지 않고
+//! 버전 이력에 남긴다.
+//!
 //! 다섯 경로에 흩어져 있을 때는 세 규칙이 각자 조금씩 다르게 구현돼 있었고,
 //! 되돌리기에는 ①이 아예 없었다(D-263에서 발견 — [`SectionService::revert`] 참고).
 
@@ -22,6 +25,8 @@ pub struct SectionFacts {
     pub order_index: i64,
     pub content: String,
     pub summary: String,
+    /// 본문의 판 — 본문이 바뀔 때마다 오른다 (D-313).
+    pub content_version: i64,
 }
 
 /// 본문을 바꾸는 한 번의 조작 — 리포지토리가 **한 트랜잭션**으로 반영한다.
@@ -43,6 +48,45 @@ pub struct ContentChange<'a> {
     pub reason: &'a str,
     /// 본문을 지웠으므로 임베딩도 함께 정리해야 하는가 (RAG 가 지워진 본문을 참조하지 않게).
     pub drop_embeddings: bool,
+    /// 본문이 이 판일 때만 쓴다 (D-313).
+    pub expected_version: i64,
+    /// 이 확정에 쓰인 초안 — 함께 지운다. 그 뒤에 저장된 초안은 확정한 글과 같을 때만 지운다.
+    pub draft_version: Option<i64>,
+    /// 이 순서보다 뒤에 있는 완료 절을 같은 트랜잭션에서 `stale` 로 표시한다.
+    pub stale_after: Option<i64>,
+}
+
+/// [`SectionRepository::apply_change`] 의 결과.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyResult {
+    Applied { version: i64 },
+    /// 읽은 뒤 본문이 바뀌었다 — 아무것도 쓰지 않았다.
+    VersionMismatch { current_version: i64 },
+    /// 워커가 그 사이 이 절을 집었다.
+    Busy,
+    /// 절이 없어졌다.
+    Gone,
+}
+
+/// 사람의 확정 저장 한 번.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EditRequest<'a> {
+    pub content: &'a str,
+    /// 편집을 시작한 본문의 판. `None` 은 판을 보내지 않는 옛 폼 — 방금 읽은 판을 쓴다.
+    pub base_version: Option<i64>,
+    pub draft_version: Option<i64>,
+    pub origin: EditOrigin,
+    /// 작가가 "뒤 회차에 영향 없음"을 골랐다 — 하류를 stale 로 만들지 않는다 (D-315).
+    pub keep_downstream: bool,
+}
+
+/// 확정한 글이 어디서 왔는가 — 버전 이력의 사유로 남는다.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditOrigin {
+    #[default]
+    Human,
+    /// 작가가 AI 제안을 골라 넣었다.
+    AiApplied,
 }
 
 /// 절 하나에 손댄 결과.
@@ -54,6 +98,14 @@ pub enum SectionOutcome {
     Busy,
     /// 그런 절이 없거나 할 일이 없었다(이미 비어 있는 절을 비우기 등).
     Skipped,
+    /// 사람 글을 확정했다. 다음 저장은 이 판을 바탕으로 한다.
+    Saved { version: i64 },
+    /// 본문과 같은 글이라 아무것도 바꾸지 않았다.
+    Unchanged { version: i64 },
+    /// 편집하는 사이 본문이 바뀌었다 — 본문은 그대로 두고 보낸 글은 버전 이력에 남겼다.
+    Conflict { current_version: i64 },
+    /// 내용이 있는 절에 빈 글을 저장하려 했다 — 비우기는 [`SectionService::clear`] 만 한다.
+    EmptyRejected,
 }
 
 /// 절 영속 포트.
@@ -85,7 +137,21 @@ pub trait SectionRepository: Send + Sync {
     fn apply_change(
         &self,
         change: &ContentChange<'_>,
+    ) -> impl Future<Output = anyhow::Result<ApplyResult>> + Send;
+
+    /// 거절된 글을 버전 이력에만 남긴다. 같은 글이 이미 이력에 있으면 남기지 않는다.
+    fn archive_conflict(
+        &self,
+        node_id: i64,
+        content: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// 그 초안을 지운다 — 그 뒤에 저장된 초안이 있으면 지우지 않고 `false`.
+    fn discard_draft(
+        &self,
+        node_id: i64,
+        draft_version: i64,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send;
 
     /// `order_index` 뒤의 완료 절을 stale 로 — 앞이 바뀌면 뒤는 바뀐 맥락 위의 글이다.
     fn mark_downstream_stale(
@@ -140,41 +206,83 @@ impl<R: SectionRepository> SectionService<R> {
         self.repo.mark_downstream_stale(project_id, order_index).await
     }
 
-    /// 사람이 본문을 직접 고쳤다 — 리비전 보관 + 하류 stale.
+    /// 사람이 본문을 직접 고쳤다(확정 저장) — 리비전 보관 + 하류 stale.
+    ///
+    /// 편집을 시작한 판이 지금 판이 아니면 저장하지 않고 보낸 글을 이력에 남긴다 (D-313).
     ///
     /// 검토 필요 사유는 사람이 봤으므로 해소된 것으로 본다(어댑터가 `review_reason` 을 비운다).
     pub async fn edit(
         &self,
         project_id: i64,
         node_id: i64,
-        content: &str,
+        req: &EditRequest<'_>,
     ) -> anyhow::Result<SectionOutcome> {
-        if self.repo.node_busy(project_id, node_id).await? {
-            return Ok(SectionOutcome::Busy);
-        }
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
-        let content = normalize_newlines(content);
+        let content = normalize_newlines(req.content);
         let content = content.trim();
-        // 본문이 바뀌면 요약은 옛 내용이다 — 비운다. 저장할 때 AI 를 부르지 않으며, 문맥에는
-        // 본문 발췌가 대신 들어간다(`book::summary_or_excerpt`, D-310). 옛 요약은 앞 버전에 남아 있다.
-        let summary = if content == normalize_newlines(&facts.content).trim() { facts.summary.as_str() } else { "" };
-        self.repo
+        let current = normalize_newlines(&facts.content);
+        let current = current.trim();
+        if content.is_empty() && !current.is_empty() {
+            return Ok(SectionOutcome::EmptyRejected);
+        }
+        let same = content == current;
+        let base = req.base_version.unwrap_or(facts.content_version);
+        // 충돌을 진행 중보다 먼저 본다 — 낡은 판의 글은 지금 저장하지 못해도 이력에 남아야 한다.
+        if !same && base != facts.content_version {
+            self.repo.archive_conflict(node_id, content).await?;
+            return Ok(SectionOutcome::Conflict { current_version: facts.content_version });
+        }
+        if self.repo.node_busy(project_id, node_id).await? {
+            return Ok(SectionOutcome::Busy);
+        }
+        if same {
+            if let Some(draft) = req.draft_version {
+                self.repo.discard_draft(node_id, draft).await?;
+            }
+            return Ok(SectionOutcome::Unchanged { version: facts.content_version });
+        }
+        let applied = self
+            .repo
             .apply_change(&ContentChange {
                 project_id,
                 node_id,
                 content,
-                summary,
+                // 본문이 바뀌면 요약은 옛 내용이다 — 비운다. 저장할 때 AI 를 부르지 않으며, 문맥에는
+                // 본문 발췌가 대신 들어간다(`book::summary_or_excerpt`, D-310). 옛 요약은 앞 버전에 남아 있다.
+                summary: "",
                 archive_content: content,
-                archive_summary: summary,
+                archive_summary: "",
                 status: "drafted",
-                reason: "st.rev.edited",
+                reason: match req.origin {
+                    EditOrigin::Human => "st.rev.edited",
+                    EditOrigin::AiApplied => "st.rev.ai_applied",
+                },
                 drop_embeddings: false,
+                expected_version: base,
+                draft_version: req.draft_version,
+                stale_after: (!req.keep_downstream).then_some(facts.order_index),
             })
             .await?;
-        self.repo.mark_downstream_stale(project_id, facts.order_index).await?;
-        Ok(SectionOutcome::Done)
+        match applied {
+            ApplyResult::Applied { version } => Ok(SectionOutcome::Saved { version }),
+            ApplyResult::VersionMismatch { current_version } => {
+                // 두 번 누른 저장이면 먼저 저장된 것이 바로 이 글이다 — 충돌이 아니다.
+                if let Some(now) = self.repo.section(project_id, node_id).await? {
+                    if normalize_newlines(&now.content).trim() == content {
+                        if let Some(draft) = req.draft_version {
+                            self.repo.discard_draft(node_id, draft).await?;
+                        }
+                        return Ok(SectionOutcome::Unchanged { version: now.content_version });
+                    }
+                }
+                self.repo.archive_conflict(node_id, content).await?;
+                Ok(SectionOutcome::Conflict { current_version })
+            }
+            ApplyResult::Busy => Ok(SectionOutcome::Busy),
+            ApplyResult::Gone => Ok(SectionOutcome::Skipped),
+        }
     }
 
     /// 이 절만 (다시) 집필 — 잡 적재. 본문은 워커가 채우므로 리비전은 남기지 않는다.
@@ -210,7 +318,8 @@ impl<R: SectionRepository> SectionService<R> {
             // 이미 비어 있다 — 빈 리비전을 쌓지 않는다.
             return Ok(SectionOutcome::Skipped);
         }
-        self.repo
+        let applied = self
+            .repo
             .apply_change(&ContentChange {
                 project_id,
                 node_id,
@@ -223,9 +332,14 @@ impl<R: SectionRepository> SectionService<R> {
                 reason: "st.rev.cleared",
                 // 임베딩이 남으면 RAG 가 지워진 본문을 계속 참조한다 (D-106).
                 drop_embeddings: true,
+                expected_version: facts.content_version,
+                draft_version: None,
+                stale_after: Some(facts.order_index),
             })
             .await?;
-        self.repo.mark_downstream_stale(project_id, facts.order_index).await?;
+        if let Some(refused) = refusal(applied) {
+            return Ok(refused);
+        }
         Ok(SectionOutcome::Done)
     }
 
@@ -252,7 +366,8 @@ impl<R: SectionRepository> SectionService<R> {
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
-        self.repo
+        let applied = self
+            .repo
             .apply_change(&ContentChange {
                 project_id,
                 node_id,
@@ -263,8 +378,14 @@ impl<R: SectionRepository> SectionService<R> {
                 status: "drafted",
                 reason: "st.rev.reverted",
                 drop_embeddings: false,
+                expected_version: facts.content_version,
+                draft_version: None,
+                stale_after: None,
             })
             .await?;
+        if let Some(refused) = refusal(applied) {
+            return Ok(refused);
+        }
         self.repo.clear_downstream_stale(project_id, facts.order_index).await?;
         Ok(SectionOutcome::Done)
     }
@@ -283,6 +404,16 @@ impl<R: SectionRepository> SectionService<R> {
     }
 }
 
+/// 비우기·되돌리기가 반영되지 않았으면 그 이유. 읽고 쓰는 사이에 바뀐 것이라 잃을 글이 없다 —
+/// 진행 중과 같이 "잠시 뒤 다시"로 답한다.
+fn refusal(applied: ApplyResult) -> Option<SectionOutcome> {
+    match applied {
+        ApplyResult::Applied { .. } => None,
+        ApplyResult::VersionMismatch { .. } | ApplyResult::Busy => Some(SectionOutcome::Busy),
+        ApplyResult::Gone => Some(SectionOutcome::Skipped),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +426,12 @@ mod tests {
         unstaled: Vec<i64>,
         statuses: Vec<String>,
         jobs: Vec<i64>,
+        conflicts: Vec<String>,
+        discarded: Vec<i64>,
+    }
+
+    fn req(content: &str) -> EditRequest<'_> {
+        EditRequest { content, ..Default::default() }
     }
 
     struct FakeRepo {
@@ -303,6 +440,8 @@ mod tests {
         section: Option<SectionFacts>,
         revision: Option<(String, String)>,
         rec: Mutex<Recorded>,
+        /// 읽은 뒤 저장하기 전에 다른 손이 끼어들었을 때의 결과.
+        raced: Option<ApplyResult>,
     }
 
     impl FakeRepo {
@@ -314,9 +453,11 @@ mod tests {
                     order_index: 7,
                     content: content.into(),
                     summary: "요약".into(),
+                    content_version: 5,
                 }),
                 revision: Some(("옛 본문".into(), "옛 요약".into())),
                 rec: Mutex::new(Recorded::default()),
+                raced: None,
             }
         }
         fn busy(mut self) -> Self {
@@ -343,14 +484,30 @@ mod tests {
         async fn revision(&self, _n: i64, _r: i64) -> anyhow::Result<Option<(String, String)>> {
             Ok(self.revision.clone())
         }
-        async fn apply_change(&self, c: &ContentChange<'_>) -> anyhow::Result<()> {
+        async fn apply_change(&self, c: &ContentChange<'_>) -> anyhow::Result<ApplyResult> {
+            if let Some(r) = self.raced {
+                return Ok(r);
+            }
+            let current = self.section.as_ref().unwrap().content_version;
+            if c.expected_version != current {
+                return Ok(ApplyResult::VersionMismatch { current_version: current });
+            }
+            self.rec.lock().unwrap().staled.extend(c.stale_after);
             self.rec.lock().unwrap().changes.push((
                 c.status.into(),
                 c.reason.into(),
                 c.drop_embeddings,
                 c.archive_content.into(),
             ));
+            Ok(ApplyResult::Applied { version: current + 1 })
+        }
+        async fn archive_conflict(&self, _n: i64, content: &str) -> anyhow::Result<()> {
+            self.rec.lock().unwrap().conflicts.push(content.into());
             Ok(())
+        }
+        async fn discard_draft(&self, _n: i64, draft_version: i64) -> anyhow::Result<bool> {
+            self.rec.lock().unwrap().discarded.push(draft_version);
+            Ok(true)
         }
         async fn mark_downstream_stale(&self, _p: i64, oi: i64) -> anyhow::Result<()> {
             self.rec.lock().unwrap().staled.push(oi);
@@ -376,7 +533,7 @@ mod tests {
     async fn editing_a_section_the_worker_is_writing_is_refused() {
         // 그대로 저장하면 LLM 응답이 도착하는 순간 사람의 수정이 덮인다 (D-156).
         let svc = SectionService::new(FakeRepo::new("본문").busy());
-        assert_eq!(svc.edit(1, 2, "새 본문").await.unwrap(), SectionOutcome::Busy);
+        assert_eq!(svc.edit(1, 2, &req("새 본문")).await.unwrap(), SectionOutcome::Busy);
         assert!(svc.repo.rec.lock().unwrap().changes.is_empty());
     }
 
@@ -392,11 +549,112 @@ mod tests {
     #[tokio::test]
     async fn editing_records_a_revision_and_stales_the_downstream() {
         let svc = SectionService::new(FakeRepo::new("본문"));
-        assert_eq!(svc.edit(1, 2, "  새 본문  ").await.unwrap(), SectionOutcome::Done);
+        assert_eq!(svc.edit(1, 2, &req("  새 본문  ")).await.unwrap(), SectionOutcome::Saved { version: 6 });
         let rec = svc.repo.rec.lock().unwrap();
         assert_eq!(rec.changes[0], ("drafted".into(), "st.rev.edited".into(), false, "새 본문".into()));
         assert_eq!(rec.staled, vec![7], "이후 절은 바뀐 맥락 위의 글이 된다");
         assert!(rec.unstaled.is_empty());
+    }
+
+    #[tokio::test]
+    async fn edit_with_old_version_conflicts_and_keeps_both_texts() {
+        for base in [4, 6, 0] {
+            let svc = SectionService::new(FakeRepo::new("다른 탭이 저장한 글"));
+            let out = svc.edit(1, 2, &EditRequest { base_version: Some(base), ..req("내가 쓴 글") }).await.unwrap();
+            assert_eq!(out, SectionOutcome::Conflict { current_version: 5 });
+            let rec = svc.repo.rec.lock().unwrap();
+            assert!(rec.changes.is_empty() && rec.staled.is_empty(), "본문과 하류는 그대로");
+            assert_eq!(rec.conflicts, vec!["내가 쓴 글"], "거절된 글은 이력에 남는다");
+        }
+    }
+
+    #[tokio::test]
+    async fn edit_overtaken_between_read_and_write_also_keeps_the_text() {
+        let mut repo = FakeRepo::new("본문");
+        repo.raced = Some(ApplyResult::VersionMismatch { current_version: 9 });
+        let svc = SectionService::new(repo);
+        // 판을 보내지 않는 옛 폼도 같다.
+        assert_eq!(svc.edit(1, 2, &req("내 글")).await.unwrap(), SectionOutcome::Conflict { current_version: 9 });
+        {
+            let rec = svc.repo.rec.lock().unwrap();
+            assert_eq!(rec.conflicts, vec!["내 글"]);
+            assert!(rec.staled.is_empty());
+        }
+        for (raced, expected) in [(ApplyResult::Busy, SectionOutcome::Busy), (ApplyResult::Gone, SectionOutcome::Skipped)] {
+            let mut repo = FakeRepo::new("본문");
+            repo.raced = Some(raced);
+            let svc = SectionService::new(repo);
+            assert_eq!(svc.edit(1, 2, &req("내 글")).await.unwrap(), expected);
+            assert!(svc.repo.rec.lock().unwrap().staled.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn clear_and_revert_overtaken_by_another_write_change_nothing() {
+        let mut repo = FakeRepo::new("본문");
+        repo.raced = Some(ApplyResult::VersionMismatch { current_version: 9 });
+        let svc = SectionService::new(repo);
+        assert_eq!(svc.clear(1, 2).await.unwrap(), SectionOutcome::Busy);
+        assert_eq!(svc.revert(1, 2, 9).await.unwrap(), SectionOutcome::Busy);
+        let rec = svc.repo.rec.lock().unwrap();
+        assert!(rec.staled.is_empty() && rec.unstaled.is_empty());
+    }
+
+    #[tokio::test]
+    async fn edit_with_same_content_is_unchanged_without_revision_or_stale() {
+        // 낡은 판이어도 글이 같으면 충돌이 아니다 — 잃을 글이 없다.
+        for base in [None, Some(5), Some(1)] {
+            let svc = SectionService::new(FakeRepo::new("본문"));
+            let edit = EditRequest { base_version: base, draft_version: Some(3), ..req(" 본문\n") };
+            assert_eq!(svc.edit(1, 2, &edit).await.unwrap(), SectionOutcome::Unchanged { version: 5 });
+            let rec = svc.repo.rec.lock().unwrap();
+            assert!(rec.changes.is_empty() && rec.staled.is_empty() && rec.conflicts.is_empty());
+            assert_eq!(rec.discarded, vec![3], "확정할 것이 없는 초안은 남길 이유가 없다");
+        }
+    }
+
+    #[tokio::test]
+    async fn blank_edit_on_written_section_is_rejected() {
+        for blank in ["", " ", "\r\n\t \u{3000}"] {
+            for base in [None, Some(5), Some(1)] {
+                let svc = SectionService::new(FakeRepo::new("본문"));
+                let out = svc.edit(1, 2, &EditRequest { base_version: base, ..req(blank) }).await.unwrap();
+                assert_eq!(out, SectionOutcome::EmptyRejected, "{blank:?}");
+                let rec = svc.repo.rec.lock().unwrap();
+                assert!(rec.changes.is_empty() && rec.staled.is_empty() && rec.conflicts.is_empty());
+            }
+        }
+        // 한 글자는 글이다.
+        let svc = SectionService::new(FakeRepo::new("본문"));
+        assert_eq!(svc.edit(1, 2, &req("글")).await.unwrap(), SectionOutcome::Saved { version: 6 });
+    }
+
+    #[tokio::test]
+    async fn blank_edit_on_empty_section_is_unchanged() {
+        let svc = SectionService::new(FakeRepo::new(""));
+        assert_eq!(svc.edit(1, 2, &req(" \n")).await.unwrap(), SectionOutcome::Unchanged { version: 5 });
+        assert!(svc.repo.rec.lock().unwrap().changes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn crlf_is_normalized_before_compare() {
+        for (stored, sent) in [("가\n\n나", "가\r\n\r\n나"), ("가\r\n나", "가\n나"), ("가\r나", "가\r\n나")] {
+            let svc = SectionService::new(FakeRepo::new(stored));
+            assert_eq!(svc.edit(1, 2, &req(sent)).await.unwrap(), SectionOutcome::Unchanged { version: 5 });
+        }
+        let svc = SectionService::new(FakeRepo::new("가"));
+        svc.edit(1, 2, &req("가\r\n나")).await.unwrap();
+        assert_eq!(svc.repo.rec.lock().unwrap().changes[0].3, "가\n나");
+    }
+
+    #[tokio::test]
+    async fn edit_can_leave_the_downstream_alone() {
+        let svc = SectionService::new(FakeRepo::new("본문"));
+        let edit = EditRequest { keep_downstream: true, origin: EditOrigin::AiApplied, ..req("오탈자만 고친 본문") };
+        assert_eq!(svc.edit(1, 2, &edit).await.unwrap(), SectionOutcome::Saved { version: 6 });
+        let rec = svc.repo.rec.lock().unwrap();
+        assert_eq!(rec.changes[0].1, "st.rev.ai_applied");
+        assert!(rec.staled.is_empty(), "뒤 회차에 영향 없음을 골랐다");
     }
 
     #[tokio::test]
@@ -476,7 +734,7 @@ mod tests {
     #[tokio::test]
     async fn every_path_is_a_no_op_when_the_section_is_gone() {
         for outcome in [
-            SectionService::new(FakeRepo::new("x").missing()).edit(1, 2, "y").await.unwrap(),
+            SectionService::new(FakeRepo::new("x").missing()).edit(1, 2, &req("y")).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).regenerate(1, 2).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).clear(1, 2).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).revert(1, 2, 9).await.unwrap(),

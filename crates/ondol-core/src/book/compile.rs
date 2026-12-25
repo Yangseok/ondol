@@ -2,6 +2,8 @@
 //!
 //! DB 조회(async)와 순수 렌더(render_*)를 분리 — 렌더 규칙은 DB 없이 단위 테스트한다 (D-103).
 
+use crate::domain::text::normalize_newlines;
+
 /// DB에서 읽은 노드 한 행: (kind, title, content|summary).
 type Node = (String, String, String);
 
@@ -12,7 +14,8 @@ fn esc(s: &str) -> String {
 /// 본문 → 안전한 문단 HTML(escape + 빈 줄=문단, 줄바꿈=<br>). 장 렌더·리더(D-108) 공용.
 pub fn content_html(content: &str) -> String {
     let mut html = String::new();
-    for para in content.split("\n\n") {
+    // 저장할 때 LF 로 맞추기 전의 본문에는 CRLF 가 남아 있다.
+    for para in normalize_newlines(content).split("\n\n") {
         let p = para.trim();
         if !p.is_empty() {
             html.push_str(&format!("<p>{}</p>\n", esc(p).replace('\n', "<br>")));
@@ -209,6 +212,14 @@ mod tests {
         assert!(md.contains("### 씬1\n\n본문입니다.\n"));
         // 로그라인이 비면 인용 블록 자체가 없다
         assert!(!render_markdown("t", "  ", &[]).contains('>'));
+    }
+
+    #[test]
+    fn content_html_splits_paragraphs_whatever_the_newline_style() {
+        let lf = content_html("가\n나\n\n다");
+        assert_eq!(lf, "<p>가<br>나</p>\n<p>다</p>\n");
+        assert_eq!(content_html("가\r\n나\r\n\r\n다"), lf);
+        assert_eq!(content_html("가\r나\r\r다"), lf);
     }
 
     #[test]

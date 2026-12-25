@@ -114,7 +114,9 @@ book_threads          id, project_id, label, planted_node, resolved_node,
 book_nodes            id, project_id, parent_id, order_index, depth,
                       kind(part|chapter|section), title, brief,
                       status(pending|generating|drafted|reviewed|approved|stale|needs_review|failed),
-                      content, summary, char_count, target_chars, updated_at
+                      content, summary, char_count, target_chars, updated_at,
+                      content_version   -- 본문이 바뀔 때마다 트리거가 올린다(D-313)
+book_node_drafts      node_id, content, base_version, draft_version, updated_by, updated_at   -- 자동 저장(D-314)
 book_node_revisions   id, node_id, content, summary, source(ai|human),
                       reason, created_at                                                      -- 버전 보관(§C)
 
@@ -190,7 +192,25 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
      - **(기본) 본문 유지 + stale 배지** — 영향 범위만 보여주고 사람이 판단.
      - **요약만 갱신** — 하류 본문은 두고 요약/캐논만 다시 계산(가벼움).
      - **하류 재생성** — N+1부터 다시 씀(명시적 버튼, 기존 수정 날아갈 수 있어 경고+버전 보관 전제).
+     - **뒤 회차에 영향 없음** — 저장할 때 고르면 하류를 stale 로 만들지 않는다(D-315). 오탈자처럼 내용이 그대로일 때.
   4. 원칙: **자동 전체 재생성은 하지 않는다**(사람 수정 보호·비용). stale은 발행 전 확인 항목으로 노출.
+
+### 자동 저장과 확정 저장 (D-313 ~ D-315)
+
+| | 자동 저장 | 확정 저장 |
+|---|---|---|
+| 경로 | `POST /studio/{id}/node/{nid}/draft` | `POST /studio/{id}/node/{nid}/edit` |
+| 쓰는 곳 | `book_node_drafts` | `book_nodes.content` + 버전 |
+| 뒤 회차 | 그대로 | stale (`no_downstream_impact` 면 그대로) |
+| 워커가 쓰는 중 | 받는다 | 거절(`busy`) |
+| 내가 본 판이 아니면 | 거절(`conflict`), 보낸 글은 버전 기록에 | 같음 |
+| 이미 저장된 글과 같으면 | 저장됨(지금 초안의 판, 확정됐으면 0) | `unchanged` |
+| 빈 글 | 거절(`empty`) | 본문이 있으면 거절(`empty`) |
+
+입력은 모두 폼(`application/x-www-form-urlencoded` + `csrf_token`)이다. 화면은 `Accept: application/json` 을 함께 보내야 한다 —
+없으면 4xx 본문이 HTML 에러 화면으로 바뀐다. 확정 저장은 `X-Requested-With: fetch` 일 때만 JSON 으로 답한다.
+
+목차를 만드는 중에도 둘 다 받는다. 그사이 저장된 글이 있으면 목차를 바꾸지 않는다(D-316).
 
 ## D. 발행(export) — 마크다운·PDF·게시판·위키
 

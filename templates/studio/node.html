@@ -31,8 +31,9 @@
   <div style="flex:2">
     <div class="card">
       <h3 style="margin:0 0 8px">{{ t(key="st.body_heading", lang=lang) }} <span class="desc" style="font-size:12px">{{ t(key="st.editable", lang=lang) }}</span></h3>
-      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" class="studio-form">
+      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" data-hidden-after-edit="{{ hidden_after_edit }}" class="studio-form">
         {% include "partials/csrf.html" %}
+        <input type="hidden" name="base_version" value="{{ node.content_version }}">
         <textarea name="content" style="min-height:360px;line-height:1.7">{{ node.content }}</textarea>
         <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
           <button type="submit" class="btn btn-primary">{{ t(key="st.save_edit", lang=lang) }}</button>

@@ -216,6 +216,18 @@ impl AppState {
         )
     }
 
+    /// 스튜디오 초안(자동 저장) 유스케이스 조립 (D-314).
+    #[cfg(feature = "studio")]
+    pub fn drafts(
+        &self,
+    ) -> application::studio_draft::DraftService<
+        infrastructure::studio_repository::SqlxSectionRepository,
+    > {
+        application::studio_draft::DraftService::new(
+            infrastructure::studio_repository::SqlxSectionRepository::new(self.pool.clone()),
+        )
+    }
+
     /// SNS 마케팅 발행 유스케이스 조립 (D-263) — `state.social().create(..)` 처럼 부른다.
     pub fn social(
         &self,

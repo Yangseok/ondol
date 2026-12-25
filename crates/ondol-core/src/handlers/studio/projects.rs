@@ -185,7 +185,7 @@ pub async fn dashboard(
     .fetch_one(&state.pool)
     .await?;
     // 완료 보존 초기화(D-106) 카드 — 계획 수치와 confirm 문구를 서버에서 조립(표시 언어 반영).
-    let plan = reset_plan_for(&state, id).await?;
+    let (plan, _) = reset_plan_for(&state, id).await?;
     let reset_confirm = if plan.reset.is_empty() {
         None
     } else {
@@ -214,21 +214,23 @@ pub async fn dashboard(
 }
 
 /// 서사 순서 절 목록에서 "완료 보존 초기화" 계획을 계산(완료 = 완료 상태 + 본문 있음).
-async fn reset_plan_for(state: &AppState, project_id: i64) -> Result<crate::book::ResetPlan> {
-    let rows: Vec<(i64, String, bool)> = sqlx::query_as(
-        "SELECT id, status, content <> '' FROM book_nodes
+/// 비울 절마다 계획을 세울 때 본 본문의 판을 함께 준다(`plan.reset` 과 같은 순서).
+async fn reset_plan_for(state: &AppState, project_id: i64) -> Result<(crate::book::ResetPlan, Vec<i64>)> {
+    let rows: Vec<(i64, String, bool, i64)> = sqlx::query_as(
+        "SELECT id, status, content <> '', content_version FROM book_nodes
          WHERE project_id=$1 AND kind='section' ORDER BY order_index",
     )
     .bind(project_id)
     .fetch_all(&state.pool)
     .await?;
     let sections: Vec<(i64, bool)> = rows
-        .into_iter()
-        .map(|(nid, st, has_body)| {
-            (nid, has_body && crate::book::is_complete_status(&st))
-        })
+        .iter()
+        .map(|(nid, st, has_body, _)| (*nid, *has_body && crate::book::is_complete_status(st)))
         .collect();
-    Ok(crate::book::reset_plan(&sections))
+    let plan = crate::book::reset_plan(&sections);
+    // 보존하는 것은 앞쪽 접두사라 나머지가 곧 비울 절이다.
+    let versions = rows[plan.keep.len()..].iter().map(|r| r.3).collect();
+    Ok((plan, versions))
 }
 
 /// POST /studio/{id}/reset — 완료 보존 초기화(D-106).
@@ -245,7 +247,7 @@ pub async fn project_reset(
     if project_busy(&state, id).await? {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
-    let plan = reset_plan_for(&state, id).await?;
+    let (plan, versions) = reset_plan_for(&state, id).await?;
     if plan.reset.is_empty() {
         return Ok(Redirect::to(&format!("/studio/{id}")));
     }
@@ -287,14 +289,25 @@ pub async fn project_reset(
         .bind(id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query(
-        "UPDATE book_nodes SET content='', summary='', char_count=0,
+    // 확정이 뒤 회차를 잠그는 순서와 같게 — 순서가 다르면 서로를 기다리며 멈춘다.
+    sqlx::query("SELECT id FROM book_nodes WHERE id = ANY($1) ORDER BY order_index, id FOR NO KEY UPDATE")
+        .bind(&plan.reset)
+        .execute(&mut *tx)
+        .await?;
+    let emptied = sqlx::query(
+        "UPDATE book_nodes n SET content='', summary='', char_count=0,
                 status='pending', review_reason='', updated_at=now()
-         WHERE id = ANY($1)",
+           FROM unnest($1::bigint[], $2::bigint[]) AS v(id, content_version)
+          WHERE n.id = v.id AND n.content_version = v.content_version",
     )
     .bind(&plan.reset)
+    .bind(&versions)
     .execute(&mut *tx)
     .await?;
+    if emptied.rows_affected() as usize != plan.reset.len() {
+        // 계획을 세운 뒤 누가 저장했다 — 커밋하지 않으므로 지운 이력도 되돌아간다 (D-313).
+        return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
+    }
     sqlx::query("UPDATE book_projects SET status=$2, paused=false WHERE id=$1")
         .bind(id)
         .bind(if plan.keep.is_empty() { "outlined" } else { "writing" })

@@ -24,6 +24,57 @@ pub struct OutlineGenParams {
     /// 절당 목표 글자수(기본 2000)
     #[serde(default)]
     pub chars_per: Option<i64>,
+    /// 잡을 넣을 때 글이 있던 절들 — 교체 직전에 다시 견준다 (D-316). 이 기록이 없는 잡(배포 전에
+    /// 넣은 것)은 견주지 않는다.
+    #[serde(default)]
+    pub manuscript: Option<Vec<SectionStamp>>,
+}
+
+/// 글이 있는 절의 판 — 본문, 초안, 버전 이력 중 하나라도 새로 저장되면 달라진다.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+pub struct SectionStamp {
+    pub id: i64,
+    content_version: i64,
+    /// 0 = 초안 없음.
+    draft_version: i64,
+    /// 충돌로 거절된 글은 버전 이력에만 있다. 0 = 이력 없음.
+    revision_id: i64,
+    /// 지금 읽을 글(본문이나 초안)이 있다 — 지울지 물을 때 세는 절이다.
+    pub written: bool,
+}
+
+/// 목차를 바꾸면 사라질 글이 있는 절들.
+pub async fn manuscript_stamps(db: impl sqlx::PgExecutor<'_>, project_id: i64) -> sqlx::Result<Vec<SectionStamp>> {
+    sqlx::query_as(
+        "SELECT * FROM (
+             SELECT n.id, n.content_version, COALESCE(d.draft_version, 0) AS draft_version,
+                    COALESCE((SELECT MAX(r.id) FROM book_node_revisions r WHERE r.node_id = n.id), 0) AS revision_id,
+                    (n.char_count > 0 OR n.content <> '' OR d.node_id IS NOT NULL) AS written
+               FROM book_nodes n LEFT JOIN book_node_drafts d ON d.node_id = n.id
+              WHERE n.project_id=$1 AND n.kind='section') s
+          WHERE written OR revision_id > 0 ORDER BY id",
+    )
+    .bind(project_id)
+    .fetch_all(db)
+    .await
+}
+
+/// 잡을 넣은 뒤 저장된 글이 있는가. 사라진 절은 사용자가 지운 것이라 세지 않는다.
+fn saved_since(params: &OutlineGenParams, now: &[SectionStamp]) -> bool {
+    params.manuscript.as_ref().is_some_and(|before| now.iter().any(|s| !before.contains(s)))
+}
+
+/// [`OutlineOutcome::ManuscriptChanged`] 로 닫은 잡의 `last_error` — 문구 키다.
+pub const OUTLINE_MANUSCRIPT_CHANGED: &str = "st.banner.gen_manuscript_changed";
+
+/// 목차 잡의 결과.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OutlineOutcome {
+    Replaced,
+    /// 응답을 기다리는 사이 "종료"로 잡이 사라졌다.
+    Stopped,
+    /// 잡을 넣은 뒤 저장된 글이 있어 바꾸지 않았다. 다시 해도 같으므로 재시도하지 않는다.
+    ManuscriptChanged,
 }
 
 /// LLM 응답에서 코드펜스(```json …```)를 벗겨 순수 JSON만 남긴다. (outline·bible 공용)
@@ -138,14 +189,19 @@ pub(crate) fn part_boundaries(chapter_count: usize, parts: i64) -> Vec<usize> {
 /// 기획으로 목차 트리를 AI 생성해 **기존 목차를 교체**한다(성공 시에만 교체).
 /// 워커(kind='outline' 잡)에서 호출 — 실패는 anyhow 오류로 올려 잡 재시도/failed 처리에 맡긴다.
 ///
-/// 응답을 기다리는 사이 "종료"로 잡이 사라졌으면 아무것도 바꾸지 않고 `false` 를 준다 (D-309) —
-/// 교체는 원고와 버전 이력을 함께 지우므로 늦은 결과를 받아들이면 되돌릴 길이 없다.
+/// 응답을 기다리는 사이 "종료"로 잡이 사라졌으면 아무것도 바꾸지 않는다 (D-309) —
+/// 교체는 원고와 버전 이력을 함께 지우므로 늦은 결과를 받아들이면 되돌릴 길이 없다. 잡을 넣은 뒤
+/// 저장된 글이 있어도 바꾸지 않는다 (D-316).
 pub async fn generate_outline(
     state: &AppState,
     job_id: i64,
     project_id: i64,
     params: &OutlineGenParams,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<OutlineOutcome> {
+    // 이미 바꿀 수 없으면 모델을 부르지 않는다.
+    if saved_since(params, &manuscript_stamps(&state.pool, project_id).await?) {
+        return Ok(OutlineOutcome::ManuscriptChanged);
+    }
     let Some((title, pkind, genre, logline, tone, synopsis, target_chars, writing_lang)) =
         sqlx::query_as::<_, (String, String, String, String, String, String, i64, String)>(
             "SELECT title, kind, genre, logline, tone, synopsis, target_chars, writing_lang
@@ -266,7 +322,22 @@ pub async fn generate_outline(
             .fetch_optional(&mut *tx)
             .await?;
     if ours.is_none() {
-        return Ok(false);
+        return Ok(OutlineOutcome::Stopped);
+    }
+    // 저장 중인 글이 커밋되기를 기다렸다가 다시 읽는다. 여기부터 커밋까지는 새로 저장할 수 없다.
+    sqlx::query("SELECT id FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id FOR UPDATE")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "SELECT node_id FROM book_node_drafts
+          WHERE node_id IN (SELECT id FROM book_nodes WHERE project_id=$1) ORDER BY node_id FOR UPDATE",
+    )
+    .bind(project_id)
+    .execute(&mut *tx)
+    .await?;
+    if saved_since(params, &manuscript_stamps(&mut *tx, project_id).await?) {
+        return Ok(OutlineOutcome::ManuscriptChanged);
     }
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1")
         .bind(project_id)
@@ -324,7 +395,7 @@ pub async fn generate_outline(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(true)
+    Ok(OutlineOutcome::Replaced)
 }
 
 #[cfg(test)]
@@ -393,7 +464,7 @@ mod tests {
     #[test]
     fn gen_params_roundtrip_via_directive() {
         // 핸들러가 directive에 JSON으로 넣고 워커가 복원 — 필드 누락/빈 JSON도 안전해야 한다.
-        let p = OutlineGenParams { parts: Some(2), chapters: Some(10), sections_per: None, chars_per: Some(1500) };
+        let p = OutlineGenParams { parts: Some(2), chapters: Some(10), sections_per: None, chars_per: Some(1500), manuscript: None };
         let s = serde_json::to_string(&p).unwrap();
         let back: OutlineGenParams = serde_json::from_str(&s).unwrap();
         assert_eq!((back.parts, back.chapters, back.sections_per, back.chars_per), (Some(2), Some(10), None, Some(1500)));

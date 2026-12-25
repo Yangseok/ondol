@@ -131,7 +131,7 @@ async fn build_typst(pool: &sqlx::PgPool, project_id: i64) -> Result<(String, St
             s.push_str(&format!("#pagebreak(weak: true)\n#heading(level: 1)[{}]\n", typst_text(t.trim())));
         } else {
             s.push_str(&format!("#heading(level: 2)[{}]\n", typst_text(t.trim())));
-            for para in content.split("\n\n") {
+            for para in crate::domain::text::normalize_newlines(content).split("\n\n") {
                 let p = para.trim();
                 if !p.is_empty() {
                     s.push_str(&format!("{}\n\n", typst_text(p)));

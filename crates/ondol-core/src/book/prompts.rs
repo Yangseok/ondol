@@ -629,7 +629,7 @@ pub(super) fn parse_review(raw: &str) -> (String, String) {
 }
 
 /// 퇴고 응답에서 줄 하나의 정체.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReviewLine {
     Text,
     /// 장면 전환이거나 모델이 여러 안을 나눈 자리.
@@ -646,7 +646,7 @@ fn review_line(t: &str) -> ReviewLine {
     if is_divider(t) {
         return ReviewLine::Divider;
     }
-    let bare = t.trim_start_matches(['#', '*', '_', '[', '【', '(', '（', ' ']).to_lowercase();
+    let bare = bare_line(t);
     if let Some(first) = version_label(&bare) {
         return ReviewLine::Draft { first };
     }
@@ -658,10 +658,46 @@ fn review_line(t: &str) -> ReviewLine {
         bare.strip_prefix(*label)
             .is_some_and(|rest| rest.trim().is_empty() || rest.trim_start().starts_with([':', '：', '*', '_', ']', '】', ')', '）']))
     };
-    if t.contains("[핵심 변화]") || NOTE_LABELS.iter().any(is_note) {
+    if t.contains("[핵심 변화]") || NOTE_LABELS.iter().any(is_note) || describes_changes(&bare) {
         return ReviewLine::Note;
     }
     if t.starts_with('#') { ReviewLine::Heading } else { ReviewLine::Text }
+}
+
+/// 앞의 장식을 뗀 소문자 줄.
+fn bare_line(t: &str) -> String {
+    t.trim_start_matches(['#', '*', '_', '[', '【', '(', '（', ' ']).to_lowercase()
+}
+
+/// "변경된 점: …", "핵심 변화 요약: …" 처럼 고친 점을 말하는 짧은 이름표인가.
+/// 콜론 앞이 메모를 뜻하는 명사로 끝날 때만 — "변경된 일정은 다음과 같다: …"는 글이다.
+fn describes_changes(bare: &str) -> bool {
+    let Some((label, _)) = bare.split_once([':', '：']) else { return false };
+    let label = label.trim_end_matches(['*', '_', ' ']);
+    let stem = label.strip_prefix("주요 ").unwrap_or(label);
+    label.chars().count() <= 15
+        && ["변경", "수정", "개선", "핵심 변화"].iter().any(|p| stem.starts_with(p))
+        && ["점", "부분", "사항", "내용", "요약", "포인트", "메모", "이유"].iter().any(|n| label.ends_with(n))
+}
+
+/// 이름표의 이름 — 뒤의 내용이 달라도 같은 이름표인지 견준다. 번호가 붙은 안은 "버전 1" 까지,
+/// 그 밖에는 콜론 앞까지다. 제목은 모두 한 종류로 본다.
+fn label_name(kind: ReviewLine, t: &str) -> String {
+    let bare = bare_line(t);
+    match (kind, numbered_version(&bare)) {
+        (ReviewLine::Heading, _) => String::new(),
+        (_, Some((word, number))) => format!("{word} {number}"),
+        _ => bare.split([':', '：']).next().unwrap_or_default().trim_end_matches(['*', '_', ']', '】', ')', '）', ' ']).to_string(),
+    }
+}
+
+/// "버전 1 …" 의 (낱말, 번호). 뒤에 무엇이 오든 본다 — [`version_label`] 보다 느슨하다.
+fn numbered_version(bare: &str) -> Option<(&'static str, String)> {
+    let (word, rest) = ["버전", "수정안", "수정본", "version", "バージョン", "修正案"]
+        .iter()
+        .find_map(|p| Some((*p, bare.strip_prefix(p)?.trim_start())))?;
+    let number: String = rest.chars().take_while(|c| c.is_alphanumeric()).collect();
+    (matches!(number.len(), 1..=2) && number.chars().all(|c| c.is_ascii_digit())).then_some((word, number))
 }
 
 const NOTE_LABELS: &[&str] = &[
@@ -723,8 +759,10 @@ fn announces_text(t: &str, before_divider: bool) -> bool {
 /// 본문인지 알 수 없을 때. 글을 하나도 못 찾으면 빈 문자열이다.
 ///
 /// `lang` 은 책의 집필 언어(D-094) — 그 언어의 글자가 든 토막만 글로 본다. 한국어 책에서
-/// 모델이 영어로 쏟아낸 사고 과정이 본문이 되는 것을 이 조건이 막는다. `original` 에 그대로 있는
-/// 줄은 이름표처럼 보여도 원고다.
+/// 모델이 영어로 쏟아낸 사고 과정이 본문이 되는 것을 이 조건이 막는다.
+///
+/// `original` 에 이름표처럼 보이는 줄이 있으면 그 이름표는 원고다. 퇴고는 줄을 다듬는 일이라 글자가
+/// 아니라 이름과 개수로 견주고, 원고에 있던 것보다 많거나 이름이 다르면 거부한다.
 pub(super) fn sanitize_review_body(s: &str, lang: &str, original: &str, max_chars: usize) -> Result<String, String> {
     let is_prose_char: fn(char) -> bool = match lang {
         "en" => |c| c.is_ascii_alphabetic(),
@@ -743,10 +781,56 @@ pub(super) fn sanitize_review_body(s: &str, lang: &str, original: &str, max_char
     }
     // 2) 이름표마다 새 안으로 나눈다. 메모는 다음 구분선이나 안까지, 없으면 끝까지 버린다.
     let written: std::collections::HashSet<&str> = original.lines().map(str::trim).collect();
-    let lines: Vec<&str> = body.lines().collect();
+    let mut lines: Vec<&str> = body.lines().collect();
+    // 원고의 제목은 모두 그대로 있고 맨 앞에 제목 한 줄이 더 붙었으면 그 줄은 모델의 것이다.
+    let headings = |lines: &[&str]| -> Vec<String> {
+        lines.iter().map(|l| l.trim()).filter(|l| matches!(review_line(l), ReviewLine::Heading)).map(String::from).collect()
+    };
+    if let Some(top) = lines.iter().position(|l| !l.trim().is_empty()) {
+        let theirs = headings(&original.lines().collect::<Vec<_>>());
+        if !theirs.is_empty() && !written.contains(lines[top].trim())
+            && headings(&lines[..=top]).len() == 1 && headings(&lines[top + 1..]) == theirs
+        {
+            lines.drain(..=top);
+        }
+    }
+    let labels = |lines: &[&str]| -> Vec<(ReviewLine, String)> {
+        lines
+            .iter()
+            .map(|l| (review_line(l.trim()), l.trim()))
+            .filter(|(k, _)| !matches!(k, ReviewLine::Text | ReviewLine::Divider))
+            .map(|(k, l)| (k, label_name(k, l)))
+            .collect()
+    };
+    let same_kind = |a: ReviewLine, b: ReviewLine| std::mem::discriminant(&a) == std::mem::discriminant(&b);
+    let theirs = labels(&original.lines().collect::<Vec<_>>());
+    let ours = labels(&lines);
+    let in_manuscript = |k: ReviewLine| theirs.iter().any(|(t, _)| same_kind(*t, k));
+    for (k, name) in &ours {
+        let count = |all: &[(ReviewLine, String)]| all.iter().filter(|(t, n)| same_kind(*t, *k) && n == name).count();
+        if in_manuscript(*k) && count(&ours) > count(&theirs) {
+            // 제목은 이름이 없다 — 원문에 없던 줄을 보인다.
+            let same = |l: &&str| same_kind(review_line(l), *k);
+            let line = lines.iter().map(|l| l.trim()).filter(same).max_by_key(|l| !written.contains(l));
+            let shown = if name.is_empty() { line.unwrap_or_default() } else { name.as_str() };
+            return Err(format!("퇴고 결과의 이름표가 원고의 것인지 모델의 것인지 가려낼 수 없음({shown})"));
+        }
+    }
+    // "버전 1 담백한 톤" / "버전 2 서정적인 톤" — 글일 수도 있어 자르지 않고 거부한다.
+    let versions = |lines: &[&str]| -> Vec<(&'static str, String)> {
+        lines.iter().map(|l| l.trim()).filter(|l| review_line(l) == ReviewLine::Text).filter_map(|l| numbered_version(&bare_line(l))).collect()
+    };
+    let (known, found) = (versions(&original.lines().collect::<Vec<_>>()), versions(&lines));
+    let numbers: Vec<_> = lines.iter().filter_map(|l| numbered_version(&bare_line(l.trim()))).collect();
+    for v in &found {
+        let count = |all: &[(&str, String)]| all.iter().filter(|x| *x == v).count();
+        if count(&found) > count(&known) && numbers.iter().any(|(word, n)| *word == v.0 && *n != v.1) {
+            return Err(format!("퇴고 결과에 여러 안이 섞인 것으로 보임({} {})", v.0, v.1));
+        }
+    }
     let kind = |l: &str| match review_line(l.trim()) {
         ReviewLine::Divider => ReviewLine::Divider,
-        _ if written.contains(l.trim()) => ReviewLine::Text,
+        k if in_manuscript(k) => ReviewLine::Text,
         k => k,
     };
     let has_text = |draft: &[&str]| draft.iter().any(|l| !l.trim().is_empty() && !is_divider(l.trim()));
@@ -1319,6 +1403,64 @@ mod tests {
         let chat = format!("두 가지 방향으로 다듬어 보았으니 마음에 드는 쪽을 골라 주세요.\n\n버전 1\n{a}\n\n버전 2\n{b}");
         assert_eq!(clean(&chat, "ko", ""), a);
         assert_eq!(clean(&format!("첫 번째 버전:\n{a}\n두 번째 버전:\n{b}"), "ko", ""), a);
+    }
+
+    #[test]
+    fn sanitize_review_never_cuts_a_reworded_label_line_of_the_manuscript() {
+        let (a, b) = ("그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.", "문을 열자 어두운 골목이었다. 그는 비를 맞으며 걸어 나갔다.");
+        for (line, reworded) in [
+            ("개선점: 배포 시간을 줄인다.", "개선점: 배포 시간을 단축한다."),
+            ("수정 사항: 주소를 바꾼다.", "수정 사항: 주소를 교체한다."),
+            ("수정안 1: 예산을 늘린다.", "수정안 1: 예산을 증액한다."),
+            ("버전 1: 처음 공개했다.", "버전 1: 처음으로 공개했다."),
+            ("버전 1 처음 공개했다.\n버전 2 다시 공개했다.", "버전 1 처음으로 공개했다.\n버전 2 또 공개했다."),
+            ("변경된 점: 반복을 줄였다.", "변경된 점: 반복을 덜었다."),
+            ("변경 사항: 없음", "**변경 사항:** 아무것도 없음"),
+            ("제목: 봄", "제목: 봄날"),
+            ("# 둘째 날", "# 이튿날"),
+        ] {
+            for shape in [|a: &str, l: &str, b: &str| format!("{a}\n{l}\n{b}"), |a: &str, l: &str, b: &str| format!("{l}\n{a}\n***\n{b}")] {
+                let (original, revised) = (shape(a, line, b), shape(a, reworded, b));
+                assert_eq!(clean(&revised, "ko", &original), revised, "{line}");
+                // 원고에 있던 것보다 많으면 메모나 다른 안이 섞인 것이다 — 가려낼 수 없으니 거부한다.
+                let more = format!("{revised}\n{reworded}");
+                assert!(sanitize_review_body(&more, "ko", &original, 10_000).is_err(), "{line}");
+            }
+        }
+        // 이름표가 다른 이름표로 바뀌어도 자르지 않는다.
+        let original = format!("{a}\n수정 사항: 주소를 바꾼다.\n{b}");
+        assert!(sanitize_review_body(&format!("{a}\n변경 사항: 주소를 바꾼다.\n{b}"), "ko", &original, 10_000).is_err());
+    }
+
+    #[test]
+    fn sanitize_review_drops_one_added_title_before_a_manuscript_with_headings() {
+        let (a, b) = ("그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.", "문을 열자 어두운 골목이었다. 그는 비를 맞으며 걸어 나갔다.");
+        let original = format!("# 첫째 날\n{a}\n# 둘째 날\n{b}");
+        assert_eq!(clean(&format!("\n# 퇴고한 원고\n\n{original}"), "ko", &original), original);
+        for (case, text) in [
+            ("원고 제목을 고치고 끝에 제목을 더했다", format!("# 첫날\n{a}\n# 둘째 날\n{b}\n# 새 제목")),
+            ("원고 제목과 덧붙인 제목이 모두 원문과 다르다", format!("# 퇴고한 원고\n# 첫날\n{a}\n# 둘째 날\n{b}")),
+            ("덧붙인 제목이 둘이다", format!("# 퇴고한 원고\n# 최종\n{original}")),
+        ] {
+            let why = sanitize_review_body(&text, "ko", &original, 10_000).expect_err(case);
+            assert!(!why.contains("()"), "이유가 비었다: {why}");
+        }
+    }
+
+    #[test]
+    fn sanitize_review_strips_or_refuses_labels_with_descriptions() {
+        let (a, b) = ("그는 문을 열고 어두운 골목으로 걸어 나갔다. 비가 내렸다.", "문을 열자 어두운 골목이었다. 그는 비를 맞으며 걸어 나갔다.");
+        for note in ["변경된 점: 반복을 줄이고 문장을 다듬었습니다.", "변경 요약: 반복을 줄였습니다.", "핵심 변화 요약: 반복을 줄였습니다.", "**주요 수정 사항:** 반복을 줄였습니다."] {
+            assert_eq!(clean(&format!("{a}\n\n{note}"), "ko", a), a, "{note}");
+        }
+        for (one, two) in [("버전 1. 담백한 톤", "버전 2. 서정적인 톤"), ("버전 1 담백한 톤", "버전 2 서정적인 톤"), ("**버전 1: 담백한 톤**", "**버전 2 서정적인 톤**")] {
+            let both = format!("{one}\n{a}\n\n{two}\n{b}");
+            assert!(sanitize_review_body(&both, "ko", a, 10_000).is_err(), "{one}");
+        }
+        for prose in ["변경된 일정은 다음과 같다: 월요일에 떠난다.", "수정한 원고를 읽고 그가 말했다: 좋군요.", "버전 1 배포는 실패했다."] {
+            let text = format!("{a}\n{prose}\n{b}");
+            assert_eq!(clean(&text, "ko", a), text);
+        }
     }
 
     #[test]

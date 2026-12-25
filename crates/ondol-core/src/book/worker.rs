@@ -110,8 +110,17 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
     if let Some((job_id, project_id, attempts, directive)) = ojob {
         let params: OutlineGenParams = serde_json::from_str(&directive).unwrap_or_default();
         match generate_outline(state, job_id, project_id, &params).await {
-            Ok(replaced) => {
-                if !replaced {
+            Ok(OutlineOutcome::ManuscriptChanged) => {
+                tracing::warn!("[studio] 목차를 만드는 사이 저장된 글이 있어 바꾸지 않음(project {project_id})");
+                // 문구 키를 남긴다 — 화면이 표시 언어로 바꾼다 (D-105).
+                sqlx::query("UPDATE book_jobs SET status='failed', last_error=$2 WHERE id=$1")
+                    .bind(job_id)
+                    .bind(OUTLINE_MANUSCRIPT_CHANGED)
+                    .execute(&state.pool)
+                    .await?;
+            }
+            Ok(outcome) => {
+                if outcome == OutlineOutcome::Stopped {
                     tracing::info!("[studio] 종료 뒤 도착한 목차(project {project_id}) — 버린다");
                 }
                 sqlx::query("UPDATE book_jobs SET status='done' WHERE id=$1")
@@ -176,6 +185,14 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                     .bind(job_id)
                     .execute(&state.pool)
                     .await?;
+                if outcome == StoreOutcome::Superseded {
+                    // 본문만 바뀌고 상태는 작업 중인 채면 아무도 풀어 주지 않는다.
+                    sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1 AND status=$2")
+                        .bind(node_id)
+                        .bind(working_status(is_review))
+                        .execute(&state.pool)
+                        .await?;
+                }
                 emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
                 if outcome == StoreOutcome::Superseded {
                     tracing::info!("[studio] 늦은 결과(node {node_id}) — 버전 이력에만 남겼다");
@@ -355,12 +372,13 @@ struct AiResult<'a> {
     reason: &'a str,
 }
 
-/// AI 결과를 저장한다 — **잡이 아직 running 이고 절이 그 잡의 작업 상태일 때만** 본문이 된다
-/// (D-309). 아니면 버전만 남긴다. `Superseded` 면 호출부는 후처리(캐논·복선·임베딩)를 하지 않는다.
+/// AI 결과를 저장한다 — **잡이 아직 running 이고, 절이 그 잡의 작업 상태이고, 시작할 때 읽은 판
+/// 그대로일 때만** 본문이 된다 (D-309, D-313). 아니면 버전만 남긴다. `Superseded` 면 호출부는 후처리(캐논·복선·임베딩)를 하지 않는다.
 async fn store_ai_result(
     pool: &sqlx::PgPool,
     job_id: i64,
     node_id: i64,
+    base_version: i64,
     expect_status: &str,
     r: &AiResult<'_>,
 ) -> Result<StoreOutcome, sqlx::Error> {
@@ -369,7 +387,8 @@ async fn store_ai_result(
         "UPDATE book_nodes n
             SET content=$4, summary=$5, char_count=$6, status=$7, review_reason=$8, updated_at=now()
            FROM book_jobs j
-          WHERE n.id=$1 AND j.id=$2 AND j.node_id=n.id AND j.status='running' AND n.status=$3",
+          WHERE n.id=$1 AND j.id=$2 AND j.node_id=n.id AND j.status='running' AND n.status=$3
+            AND n.content_version=$9",
     )
     .bind(node_id)
     .bind(job_id)
@@ -379,6 +398,7 @@ async fn store_ai_result(
     .bind(r.content.chars().count() as i64)
     .bind(r.status)
     .bind(r.review_reason)
+    .bind(base_version)
     .execute(&mut *tx)
     .await?
     .rows_affected()
@@ -444,13 +464,13 @@ async fn process_one(
     project_id: i64,
     node_id: i64,
 ) -> anyhow::Result<StoreOutcome> {
-    let node: (String, String, i64, i64) = sqlx::query_as(
-        "SELECT title, brief, target_chars, order_index FROM book_nodes WHERE id=$1",
+    let node: (String, String, i64, i64, i64) = sqlx::query_as(
+        "SELECT title, brief, target_chars, order_index, content_version FROM book_nodes WHERE id=$1",
     )
     .bind(node_id)
     .fetch_one(&state.pool)
     .await?;
-    let (title, brief, target_chars, order_index) = node;
+    let (title, brief, target_chars, order_index, base_version) = node;
     let project: (String, String, String, String, String, String) = sqlx::query_as(
         "SELECT kind, tone, pov, synopsis, title, writing_lang FROM book_projects WHERE id=$1",
     )
@@ -657,6 +677,7 @@ async fn process_one(
         &state.pool,
         job_id,
         node_id,
+        base_version,
         working_status(false),
         &AiResult {
             content: &content,
@@ -760,9 +781,9 @@ async fn process_review(
     // 지시문 출처 — 'model'이면 프롬프트에서 최우선 지시로 승격하지 않는다 (D-158).
     directive_origin: &str,
 ) -> anyhow::Result<StoreOutcome> {
-    let (title, content, summary, order_index, target_chars): (String, String, String, i64, i64) =
+    let (title, content, summary, order_index, target_chars, base_version): (String, String, String, i64, i64, i64) =
         sqlx::query_as(
-            "SELECT title, content, summary, order_index, target_chars FROM book_nodes WHERE id=$1",
+            "SELECT title, content, summary, order_index, target_chars, content_version FROM book_nodes WHERE id=$1",
         )
         .bind(node_id)
         .fetch_one(&state.pool)
@@ -911,6 +932,7 @@ async fn process_review(
         &state.pool,
         job_id,
         node_id,
+        base_version,
         working_status(true),
         &AiResult {
             content: revised,

@@ -24,7 +24,7 @@ pub struct WriteStartForm {
 
 /// fetch 제출(`X-Requested-With: fetch`)이면 JSON만 반환 → 프런트가 페이지 이동 없이
 /// 토스트로 알리고 그 자리에서 진행(WebSocket)을 본다(스크롤 상단 점프 방지).
-fn is_fetch(headers: &axum::http::HeaderMap) -> bool {
+pub(super) fn is_fetch(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get("x-requested-with")
         .and_then(|v| v.to_str().ok())

@@ -168,25 +168,43 @@
       modal.classList.add('open');
     }catch(e){ alert('{{ t(key=`st.js.load_fail`, lang=lang) }}'); }
   }
+  var EDIT_ERRORS = {
+    busy: '{{ t(key=`st.banner.node_busy`, lang=lang) }}',
+    conflict: '{{ t(key=`st.banner.node_conflict`, lang=lang) }}',
+    empty: '{{ t(key=`st.banner.node_empty`, lang=lang) }}'
+  };
   function bindForms(){
     content.querySelectorAll('form').forEach(function(f){
       f.addEventListener('submit', async function(ev){
         ev.preventDefault();
+        if(f.dataset.sending) return; // 응답을 기다리는 중에 또 누른 것
         var btn = ev.submitter;
         var action = (btn && btn.getAttribute('formaction')) || f.action;
         var conf = (btn && btn.getAttribute('data-confirm')) || f.getAttribute('data-confirm');
         if(conf && !confirm(conf)) return;
         // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
         var body = new URLSearchParams(new FormData(f));
+        var isEdit = /\/edit$/.test(action);
+        var headers = {'Content-Type':'application/x-www-form-urlencoded'};
+        // 저장은 거절될 수 있어 결과를 JSON 으로 받는다. Accept 가 없으면 4xx 본문이 HTML 에러 화면으로 바뀐다.
+        if(isEdit){ headers['X-Requested-With'] = 'fetch'; headers['Accept'] = 'application/json'; }
+        f.dataset.sending = '1';
         try{
-          await fetch(action, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, redirect:'manual'});
+          var res = await fetch(action, {method:'POST', headers:headers, body:body, redirect:'manual'});
+          if(isEdit && !res.ok){
+            var why = (await res.json().catch(function(){ return {}; })).error;
+            nodeToast(EDIT_ERRORS[why] || '{{ t(key=`st.js.request_fail`, lang=lang) }}', true);
+            // 충돌이면 보낸 글이 버전 이력에 있다 — 새로 그려 두 글을 보인다. 그 밖에는 쓰던 글을 화면에 둔다.
+            if(why !== 'conflict') return;
+          }
           dirty = true;
           // 백그라운드 잡(퇴고·재생성)은 즉시 변화가 안 보이므로 진행 중임을 알린다.
           if(action.indexOf('/review')>=0) nodeToast('{{ t(key=`st.js.review_started`, lang=lang) }}');
           else if(action.indexOf('/regenerate')>=0) nodeToast('{{ t(key=`st.js.regen_started`, lang=lang) }}');
           else if(action.indexOf('/revert')>=0) nodeToast('{{ t(key=`st.js.reverted`, lang=lang) }}');
           else if(action.indexOf('/approve')>=0) nodeToast('{{ t(key=`st.js.approved`, lang=lang) }}');
-        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); }
+        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); if(isEdit) return; }
+        finally{ delete f.dataset.sending; }
         await refresh();
       });
     });

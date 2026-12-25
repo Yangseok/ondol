@@ -9,18 +9,23 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호 (D-308 ~ D-312)
+## 미출시 — 집필 스튜디오 원고 보호 (D-308 ~ D-316)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
 - **동작 변경**: "이어가기"는 사람이 쓴 글(AI 가 퇴고한 사람 글 포함)을 다시 쓰지 않는다. 콕 집은 재생성은 그대로다. 퇴고한 절도 앞 절이 바뀌면 `stale` 이 된다.
 - **동작 변경**: "종료" 뒤 도착한 AI 결과는 본문이 되지 않고 버전 이력에만 남는다. 늦은 목차는 버린다.
+- **동작 변경**: 목차를 만드는 사이 글이나 초안을 저장하면 목차를 바꾸지 않고 이유를 보인다. 예전에는 그 글이 버전 이력까지 함께 지워졌다.
 - **동작 변경**: AI 퇴고 결과에 장면 구분선이 원문보다 많거나 분량이 두 배를 넘으면 자르지 않고 거부하며, 절 화면에 이유를 보인다. 여러 안·수정 메모·머리말은 본문에서 걷어낸다.
 - **동작 변경**: 절 본문은 줄바꿈을 LF 로 맞춰 저장한다. 여러 줄 글을 고치지 않고 저장해도 AI 글·요약이 유지된다.
 - **동작 변경**: 본문을 고치면 그 절의 요약이 비고, 다음 집필 문맥과 게시판 요약본에는 본문 발췌가 들어간다.
 - **동작 변경**: 게시판·연재로 초안을 보내도 책이 공개되지 않고, 공개 중인 책은 "이어가기"를 눌러도 공개로 남는다.
 - **Added**: 마이그레이션 `0057_studio_outdated_summaries`(기동 시 자동 적용, studio) — 예전에 사람이 고친 절에 남은 옛 요약을 한 번 비운다. 원문은 버전 이력에 남아 있고, 확실하지 않은 행은 건드리지 않는다.
-- **BREAKING**: `book::generate_outline` 이 잡 번호를 받고 교체 여부(`bool`)를 돌려준다. 워커 밖에서 직접 부르던 코드만 해당한다.
+- **동작 변경**: 두 탭에서 같은 절을 고치면 늦게 저장한 쪽이 거절되고, 거절된 글은 버전 기록에 남는다. 내용이 있는 절에 빈 글을 저장하지 않으며, 고치지 않은 글을 저장하면 버전도 뒤 절 `stale` 도 생기지 않는다(`stale` 을 풀려면 승인).
+- **Added**: 절 초안 자동 저장 API(`POST …/node/{nid}/draft`, `…/draft/discard`), 저장할 때 "뒤 회차에 영향 없음"(`no_downstream_impact`). 화면은 다음 항목에서 붙는다. `…/edit` 는 `X-Requested-With: fetch` 면 JSON 으로 답한다.
+- **Added**: 마이그레이션 `0058_studio_drafts`(기동 시 자동 적용, studio) — `book_nodes.content_version` 과 그 값을 올리는 트리거, `book_node_drafts` 표. DB 계정에 트리거를 만들 권한이 필요하다(테이블 소유자면 된다).
+- 템플릿 오버레이로 `studio/node.html`·`node_panel.html` 을 바꾼 파생 사이트는 편집 폼에 숨은 칸 `base_version`(`node.content_version`)을 넣어야 충돌을 알아챈다. 없어도 종전처럼 저장되고 서버 로그에 경고가 남는다.
+- **BREAKING**: `SectionService::edit` 가 `EditRequest` 를 받고 `Saved`·`Unchanged`·`Conflict`·`EmptyRejected` 를 돌려준다. `book::generate_outline` 이 잡 번호를 받고 `OutlineOutcome` 을 돌려준다. `OutlineGenParams` 에 `manuscript` 가 생겼다. 워커 밖에서 직접 부르던 코드만 해당한다.
 - **Added**: `book::{COMPLETE_STATUSES, is_complete_status}`.
 - **템플릿 컨텍스트 추가**: 절 화면·패널의 `revs[].current`. `studio/node.html`·`studio/node_panel.html` 을 덮어쓴 테마는 `loop.first` 대신 이 값으로 "현재"를 표시할 것.
 
