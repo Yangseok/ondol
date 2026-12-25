@@ -22,6 +22,9 @@ pub mod comment;
 /// 회원 디바이스 (D-172) — 기기 등록 검증·상한·last_seen 스로틀
 pub mod device;
 pub mod geo;
+/// 가져온 원고를 회차로 나누는 규칙 (D-328).
+#[cfg(feature = "studio")]
+pub mod manuscript;
 pub mod member;
 /// OAuth2 사용자 위임·OIDC 로그인 (D-304) — 신원 스코프·앱별 로그인 허용 그룹·userinfo 클레임
 pub mod oauth;

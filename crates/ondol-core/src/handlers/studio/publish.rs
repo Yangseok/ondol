@@ -273,7 +273,7 @@ pub struct ReaderForm {
     /// 체크되면 리더 공개(status='published'), 없으면 비공개로 되돌린다.
     #[serde(default)]
     pub public: Option<String>,
-    /// 공개할 절 수(연재분). 비우면 제한 없음(완성 구간 전체).
+    /// 공개할 절 수(연재분). 비우면 제한 없음(완성 구간 전체), 0 이면 표지와 목차만.
     #[serde(default)]
     pub upto: String,
 }
@@ -289,9 +289,9 @@ pub async fn publish_reader(
 ) -> Result<Redirect> {
     let id = project.id;
     let public = form.public.is_some();
-    // 빈 값·0 이하·숫자 아님 = 제한 없음(NULL). 사용자가 실수로 0을 넣어 "표지만 공개"가
-    // 되는 것보다, 명시적으로 비운 것과 같게 다루는 편이 덜 놀랍다.
-    let upto: Option<i64> = form.upto.trim().parse::<i64>().ok().filter(|n| *n > 0);
+    // 빈 값·음수·숫자 아님 = 제한 없음(NULL). 0 은 0 이다 — 화면이 "공개한 회차 없음(0)"이라고 말하므로
+    // 그대로 저장했을 때 전체 공개로 바뀌면 안 된다 (D-328).
+    let upto: Option<i64> = form.upto.trim().parse::<i64>().ok().filter(|n| *n >= 0);
     // 공개를 끌 때는 발행 상태만 되돌린다 — 원고(status='drafted')는 그대로 둔다.
     let new_status = if public { "published" } else { "drafted" };
     sqlx::query("UPDATE book_projects SET status=$2, published_upto=$3 WHERE id=$1")

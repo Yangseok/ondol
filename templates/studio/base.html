@@ -85,6 +85,7 @@
       <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 {{ t(key="st.outline", lang=lang) }}</a>
       <div class="ph">{{ t(key="st.phase_publish", lang=lang) }}</div>
       <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 {{ t(key="st.report", lang=lang) }}</a>
+      <a href="/studio/{{ project.id }}/import" class="{% if studio_screen == 'transfer' %}active{% endif %}">📁 {{ t(key="st.io.nav", lang=lang) }}</a>
       <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 {{ t(key="st.publish", lang=lang) }}</a>
       <div class="ph">{{ t(key="adm.cat_settings", lang=lang) }}</div>
       <a href="/admin/ai" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ {{ t(key="st.model_ctx", lang=lang) }}</a>

@@ -1,0 +1,55 @@
+{# 원고 가져오기 · 내보내기 (D-328). 가져오기는 미리 본 뒤 사람이 눌러야 들어간다.
+   나누는 일은 서버가 한다 — /static/studio-transfer.js 는 파일을 보내고 답을 글자로 그릴 뿐이다. #}
+{% extends "studio/base.html" %}
+{% block title %}{{ project.title }} — {{ t(key="st.io.nav", lang=lang) }}{% endblock title %}
+{% block studio %}
+<link rel="stylesheet" href="/static/studio-transfer.css?v={{ asset_version }}">
+<div class="tr-tabs" role="tablist" aria-label="{{ t(key="st.io.nav", lang=lang) }}">
+  <button type="button" role="tab" id="tr-t-in" aria-controls="tr-p-in" aria-selected="true" tabindex="0">{{ t(key="st.io.tab_in", lang=lang) }}</button>
+  <button type="button" role="tab" id="tr-t-out" aria-controls="tr-p-out" aria-selected="false" tabindex="-1" data-hash="#export">{{ t(key="st.io.tab_out", lang=lang) }}</button>
+</div>
+<section id="tr-p-in" role="tabpanel" aria-labelledby="tr-t-in" class="tr-wrap" data-url="/studio/{{ project.id }}/import" data-csrf="{{ csrf_token }}" data-mb="{{ file_mb }}">
+  <div class="tr-head"><h1>{{ t(key="st.io.in_title", lang=lang) }}</h1><p>{{ t(key="st.io.in_desc", lang=lang) }}</p></div>
+  <div id="tr-msg">{% if busy %}<div class="tr-note bad" role="alert"><p><b>{{ t(key="st.io.e.busy_title", lang=lang) }}</b> {% if busy_no %}{{ t(key="st.io.e.busy_at", lang=lang) | replace(from="{n}", to=busy_no ~ "") }}{% else %}{{ t(key="st.io.e.busy", lang=lang) }}{% endif %}</p></div>{% endif %}</div>
+  <noscript><p class="tr-note">{{ t(key="st.io.noscript", lang=lang) }}</p></noscript>
+  <div class="tr-drop" id="tr-drop"{% if busy %} data-off{% endif %}>
+    <input type="file" id="tr-file" accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="{{ t(key="st.io.pick_label", lang=lang) }}" aria-describedby="tr-limit"{% if busy %} disabled{% endif %}>
+    <span class="btn btn-primary" aria-hidden="true">{{ t(key="st.io.pick", lang=lang) }}</span>
+    <p>{{ t(key="st.io.drop", lang=lang) }}</p>
+    <p class="tr-sub" id="tr-limit">{{ t(key="st.io.limit", lang=lang) | replace(from="{mb}", to=file_mb ~ "") }}</p>
+  </div>
+  <div id="tr-view" hidden>
+    <div class="tr-file"><b id="tr-name"></b><span class="tr-sub" id="tr-info"></span><button type="button" class="tr-link" id="tr-re">{{ t(key="st.io.repick", lang=lang) }}</button></div>
+    <div class="tr-rule"><span id="tr-rl">{{ t(key="st.io.rule", lang=lang) }}</span>
+      <div class="tr-pills" role="radiogroup" aria-labelledby="tr-rl">
+        {% for r in ["auto", "episode", "chapter", "markdown", "none"] %}<label><input type="radio" name="tr-rule" value="{{ r }}"{% if loop.first %} checked{% endif %}><span>{{ t(key="st.io.r." ~ r, lang=lang) }}</span></label>
+        {% endfor %}
+      </div></div>
+    <div id="tr-public"></div>
+    <div id="tr-left"></div>
+    <h2 class="tr-h" id="tr-count" tabindex="-1"></h2>
+    <ol class="tr-pv" id="tr-list"></ol>
+    <div class="tr-act"><button type="button" class="btn btn-primary" id="tr-ok"></button><span class="tr-sub" id="tr-where"></span></div>
+  </div>
+  <div class="tr-none" id="tr-done" hidden><h2 tabindex="-1" id="tr-done-h"></h2><p id="tr-done-p"></p><p id="tr-done-n"></p><p id="tr-done-s"></p><a class="btn btn-primary" href="/studio/{{ project.id }}/outline">{{ t(key="st.io.to_outline", lang=lang) }}</a> <a class="btn" id="tr-done-pub" href="/studio/{{ project.id }}/publish" hidden>{{ t(key="st.io.to_publish", lang=lang) }}</a></div>
+</section>
+<section id="tr-p-out" role="tabpanel" aria-labelledby="tr-t-out" class="tr-wrap" data-url="/studio/{{ project.id }}/export/" hidden>
+  <div class="tr-head"><h1>{{ t(key="st.io.out_title", lang=lang) }}</h1><p>{{ t(key="st.io.out_desc", lang=lang) }}</p></div>
+  {% if drafts %}{% set first = drafts | first %}{% set count = drafts | length %}{% set more = count - 5 %}
+  {% set_global list = "" %}{% for d in drafts | slice(end=5) %}{% set one = t(key="st.w.episode", lang=lang) | replace(from="{n}", to=d.1 ~ "") %}{% if loop.first %}{% set_global list = one %}{% else %}{% set_global list = list ~ ", " ~ one %}{% endif %}{% endfor %}
+  <div class="tr-note warn" id="tr-drafts"><p><b>{{ t(key="st.io.drafts", lang=lang) | replace(from="{n}", to=count ~ "") }}</b> {{ t(key="st.io.drafts_note", lang=lang) | replace(from="{list}", to=list) }}{% if more > 0 %} {{ t(key="st.io.drafts_more", lang=lang) | replace(from="{n}", to=more ~ "") }}{% endif %}</p>
+    <a class="tr-link" href="/studio/{{ project.id }}/node/{{ first.0 }}">{{ t(key="st.io.drafts_open", lang=lang) | replace(from="{n}", to=first.1 ~ "") }}</a></div>
+  {% endif %}
+  <div id="tr-out-msg"></div>
+  <fieldset class="tr-fm" id="tr-fm"><legend class="tr-sr">{{ t(key="st.io.format", lang=lang) }}</legend>
+    {% for f in ["epub", "docx", "pdf", "txt", "markdown"] %}{% set name = t(key="st.io.f." ~ f, lang=lang) %}
+    <label><input type="radio" name="tr-fm" value="{{ f }}" data-label="{{ t(key="st.io.dl", lang=lang) | replace(from="{f}", to=name) }}" data-name="{{ name }}"{% if loop.first %} checked{% endif %}><b>{{ name }}</b><span class="tr-sub">{{ t(key="st.io.f." ~ f ~ "_for", lang=lang) }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <button type="button" class="btn btn-primary" id="tr-dl">{{ t(key="st.io.dl", lang=lang) | replace(from="{f}", to=t(key="st.io.f.epub", lang=lang)) }}</button>
+  <noscript><p class="tr-note">{% for f in ["epub", "docx", "pdf", "txt", "markdown"] %}<a href="/studio/{{ project.id }}/export/{{ f }}">{{ t(key="st.io.f." ~ f, lang=lang) }}</a> {% endfor %}</p></noscript>
+</section>
+<div id="tr-live" class="tr-sr" role="status" aria-live="polite"></div>
+<div id="tr-text" hidden>{% for k in ["info", "count", "count_note", "left_out", "chapter_row", "no_body", "chars", "public_title", "public_part", "public_names", "public_file", "public_note", "public_zero", "go", "going", "reading", "after", "first", "done", "done_range", "done_one", "done_public", "done_zero", "done_names", "no_summary", "again", "making", "got", "e.size_title", "e.size", "e.empty_title", "e.empty", "e.decode_title", "e.decode", "e.ext_title", "e.ext", "e.many_title", "e.many", "e.long_title", "e.long", "e.changed_title", "e.changed", "e.changed_pick", "e.busy_title", "e.busy_at", "e.busy", "e.auth_title", "e.auth", "e.net_title", "e.net", "e.lost_title", "e.lost", "e.export_title", "e.export"] %}<i data-k="{{ k }}">{{ t(key="st.io." ~ k, lang=lang) }}</i>{% endfor %}</div>
+<script defer src="/static/studio-transfer.js?v={{ asset_version }}"></script>
+{% endblock studio %}

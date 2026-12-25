@@ -49,6 +49,8 @@ tera = "1"
 arc-swap = "1"
 # 테마/스킨 패키지 zip 설치/내보내기 (D-066 P2)
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# 가져온 원고 파일의 글자 읽기 — UTF-8 이 아닌 한국어 텍스트(CP949)와 UTF-16 (D-328). multer 가 이미 끌어온다.
+encoding_rs = "0.8"
 tower-sessions = "0.14"
 tower-sessions-sqlx-store = { version = "0.15", features = ["postgres"] }
 form_urlencoded = "1"
@@ -110,3 +112,5 @@ serial_test = "3"
 serde_urlencoded = "0.7"
 # 업로드 이미지 정규화 통합 테스트용 — 유효한 큰 이미지 생성/검증 (D-099)
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# 만든 EPUB·DOCX 안의 XML 이 올바른지 읽어 보는 용도 (D-328). object_store 가 이미 끌어온다.
+quick-xml = "0.37"

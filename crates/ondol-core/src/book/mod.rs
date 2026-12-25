@@ -14,7 +14,11 @@ mod bible;
 mod compile;
 mod context;
 mod estimate;
+mod export;
+mod export_docx;
+mod export_epub;
 mod extract;
+mod import;
 mod outline_gen;
 mod outline_ops;
 mod prompts;
@@ -39,6 +43,10 @@ pub use context::{Omitted, WritingContext};
 pub use compile::{
     compile_board_html, compile_chapter_markdown, compile_chapters, compile_markdown, content_html,
 };
+pub use export::{load_export_book, render_txt, ExportBook, ExportNode};
+pub use export_docx::render_docx;
+pub use export_epub::render_epub;
+pub use import::{decode_text, import_base, import_sections, lock_for_import, DecodeError, ImportBase, Imported};
 pub use outline_gen::{
     extract_json, generate_outline, manuscript_stamps, OutlineGenParams, OutlineOutcome, SectionStamp,
     OUTLINE_MANUSCRIPT_CHANGED,

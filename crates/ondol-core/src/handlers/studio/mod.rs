@@ -209,6 +209,8 @@ mod proposals;
 mod report;
 /// 작품 바이블의 관계·사건·복선 탭 — 회차에 따라 달라지는 설정 (D-326).
 mod storyline;
+/// 원고 가져오기와 파일 내보내기 (D-328).
+mod transfer;
 pub use projects::*;
 pub use outline::*;
 pub use bible::*;
@@ -221,6 +223,7 @@ pub use media::*;
 pub use proposals::*;
 pub use report::*;
 pub use storyline::{event_add, event_move, event_update, relation_add, relation_update, thread_due};
+pub use transfer::{export_docx, export_epub, export_txt, import_apply, import_page, import_preview};
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
@@ -306,7 +309,12 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/publish/reader", post(publish_reader))
         .route("/studio/{id}/export/pdf", get(export_pdf))
         .route("/studio/{id}/export/markdown", get(export_markdown))
-        .route("/studio/{id}/export/print", get(export_print));
+        .route("/studio/{id}/export/print", get(export_print))
+        .route("/studio/{id}/export/txt", get(export_txt))
+        .route("/studio/{id}/export/epub", get(export_epub))
+        .route("/studio/{id}/export/docx", get(export_docx))
+        .route("/studio/{id}/import", get(import_page).post(import_apply))
+        .route("/studio/{id}/import/preview", post(import_preview));
 
     // 위키 발행은 위키 기능에 딸린 경로다 (D-163).
     #[cfg(feature = "wiki")]

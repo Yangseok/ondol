@@ -43,7 +43,7 @@
 
 - 자체 도메인(`book_*` 테이블), 자체 라우트(`/studio/**`), 자체 권한(`Capability::Studio`).
 - 게시판/카테고리/글에 **매핑하지 않는다.** 책 구조(부/장/절)는 책 자신의 것.
-- **발행(export)은 어댑터**: 마크다운 · PDF · 게시판 · 위키(§8). 안 해도 스튜디오 안에서 완결.
+- **발행(export)은 어댑터**: 마크다운 · PDF · TXT · EPUB · DOCX(D-328) · 게시판 · 위키(§8). 안 해도 스튜디오 안에서 완결.
 - **작품 종류**: 1차부터 **픽션·논픽션 동시**(`project.kind`로 기획 항목 분기).
 - 코드 경계: 1차는 `ondol-core` 내 독립 모듈(`book/` + `handlers/studio.rs`), 게시판 결합 금지. 향후 크레이트 분리 가능.
 
@@ -171,6 +171,22 @@
 | `POST /studio/{id}/report/run` | 303 — 끝나면 `/report/{번호}`, 아니면 `/report?err=fail`·`quota`·`ai`·`busy`(이미 도는 중)·`hidden`(기다리는 동안 숨겨 버림) |
 | `GET /studio/{id}/report/{번호}` | 결과 화면. 이 책의 것이 아니면 점검 화면으로 |
 | `POST /studio/{id}/report/{번호}/delete` | 303 `/report`. 이 책의 것만 지운다 |
+
+### 원고 가져오기 · 내보내기 (D-328)
+
+화면은 `/studio/{id}/import` 하나고 탭이 둘이다(내보내기는 `#export`). 모델을 부르지 않는다.
+
+- 가져오기: TXT·마크다운(UTF-8·UTF-16·CP949, 5MB·회차 1,000개·회차당 10만 자까지)을 회차로 나눠 보여 주고, 누르면 목차 맨 끝에 붙인다. 원고의 장 제목("제2장"·`#`)은 장이 되고, 없으면 파일 이름이 장 제목이다. 있던 회차는 바꾸지 않는다. 가져온 글은 사람 글(`drafted`, 버전 사유 `st.rev.imported`)이라 "이어가기"가 덮지 않는다. 글이 없는 회차만 `pending` 이다.
+- 전체 공개 중이면 공개 범위를 지금 있는 회차 수로 정해, 가져온 글이 저절로 공개되지 않는다. 회차·장 **제목**은 공개 중인 책이면 바로 독자 목차에 보이므로 누르기 전에 알린다. 범위 0 은 발행 화면에 "공개한 회차 없음(0)"으로 보이고 저장해도 0 이다(빈칸은 전체 공개).
+- 내보내기: 확정한 본문만 담는다. 고치던 초안이 있는 회차는 화면이 알린다. 바이블은 담지 않는다.
+
+| 길 | 답 |
+|---|---|
+| `POST /studio/{id}/import/preview` (multipart `rule`=`auto`\|`episode`\|`chapter`\|`markdown`\|`none`, `file`) | `sha256`, `encoding`, `total`, `base`(지금 회차 수), `sections[]`(`title`·`chars`·`head`), `chapters[]`(`title`·`count` — `sections` 를 앞에서부터 나눈 수), `file_chapter`(파일 이름으로 만든 장 제목 또는 null), `left_out[]`(넣지 않는 작품 제목·소개), `public`(공개 중인가), `public_upto`(공개 범위를 바꿀 때만, 아니면 null). 아무것도 저장하지 않는다 |
+| `POST /studio/{id}/import` (위 칸 + `sha256`=미리 본 값) | `count`, `first`·`last`(회차 번호), `no_summary`, `public`, `public_upto` |
+| `GET /studio/{id}/export/{txt,epub,docx}` | 파일(`attachment`, `private, no-store`) |
+
+가져오기의 거절은 `{"error":…}`: 400 `request`, 403 `auth`, 409 `changed`(미리 본 파일과 다름)·`busy`(`no`=쓰는 중인 회차 또는 null), 413 `size`, 422 `empty`·`decode`(`sample`)·`many`(`count`)·`long`(`title`). multipart 라 CSRF 토큰은 주소의 `?csrf_token=` 으로 보낸다(D-067).
 
 ### 설정 제안 카드 (D-325)
 
@@ -393,6 +409,7 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 ## D. 발행(export) — 마크다운·PDF·게시판·위키
 
 - **마크다운**: 전문 1개 `.md`(보존성).
+- **TXT·EPUB·DOCX**(D-328): 서버가 바로 만든다. EPUB 은 `epubcheck` 로 검사한다. 화면은 "가져오기 · 내보내기".
 - **PDF**: 1차 = **인쇄 최적화 HTML**(브라우저 "PDF로 저장", 의존성 0·한글 완벽). 서버 PDF 파일이 필요한 경우(게시판 첨부) **Typst CLI**(단일 바이너리·한글, 경로 `.env`) 어댑터, 미설치 시 md+인쇄HTML 폴백. *(md→Typst 마크업 변환 + 한글 폰트 임베딩 필요 — 그래서 1차는 인쇄HTML 우선, 서버 PDF는 2차.)*
 - **게시판**: **요약본 본문 + 전문 첨부**. 책 1권 = 게시글 1개(본문 = 표지+목차+시놉시스+장별 요약, 첨부 = PDF+md, D-069 첨부 재사용). 게시글 `TEXT`에 전문이 DB상 들어가도 한 페이지 렌더가 UX 불리하기 때문. 장별 연재는 2차.
 - **위키**: 장/절을 문서 트리로(2차).
@@ -446,6 +463,8 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 /studio/{id}/node/{n}       섹션 검토·재생성·퇴고·버전 (모달 panel)
 /studio/{id}/report         일관성 점검 — 실행 전 예상 + 지난 리포트, 결과는 /report/{번호} (D-327)
 /studio/{id}/estimate       집필·재개·퇴고·비평·점검의 실행 전 예상(JSON, D-327)
+/studio/{id}/import         원고 가져오기 · 내보내기 화면, POST 로 확정 (…/import/preview 는 미리보기, D-328)
+/studio/{id}/export/{형식}  내려받기 — markdown · pdf · print · txt · epub · docx (txt·epub·docx 는 D-328)
 /studio/{id}/settings       모델·컨텍스트(§7,B — 컨텍스트 크기로 예산 자동분배)
 /studio/{id}/publish        발행(md/pdf/board/serial/wiki)
 ```

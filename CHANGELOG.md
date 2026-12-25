@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-327)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-328)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -80,6 +80,12 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**(D-327): 관리자 AI 프리셋 폼에 `price_in`·`price_out`·`price_currency` 가 생겼다. 이 칸이 없는 옛 폼으로 저장하면 적어 둔 단가를 그대로 둔다.
 - **Added**(D-327): `domain::ai_cost`(`ModelPrice`, `CallPlan`, `CostRange`, `estimate_cost`, `add_cost`, `parse_price`, `price_text`), `ai::preset_price`.
 - **Removed**(D-327): 번역 키 `st.report_title`·`st.report_desc`·`st.run_report`·`st.report_hint`·`st.report_result`·`st.analyzing`·`st.banner.report_no_model`·`st.banner.report_fail`.
+- **Added**(D-328): 원고 가져오기(TXT·마크다운)와 TXT·EPUB·DOCX 내보내기. 길 `GET·POST /studio/{id}/import`, `POST /studio/{id}/import/preview`, `GET /studio/{id}/export/{txt,epub,docx}`. 가져온 회차는 목차 맨 끝에 붙고 사람 글로 보호된다. 마이그레이션은 없다.
+- **동작 변경**(D-328): 전체 공개 중인 책에 원고를 가져오면 공개 범위(`published_upto`)를 그때 있던 회차 수로 정한다. 가져온 회차는 작가가 범위를 늘려야 공개된다. 제목은 공개 중인 책이면 바로 독자 목차에 보인다.
+- **동작 변경**(D-328): 발행 화면의 공개 절 수 0 은 "공개한 회차 없음"이다. 예전에는 0 을 저장하면 전체 공개가 됐다. 빈칸은 그대로 전체 공개다. `studio/publish.html` 을 덮어쓴 테마는 `upto` 칸의 `min` 을 0 으로 하고 값이 0 일 때도 그대로 보일 것 — 빈칸으로 보이면 저장할 때 전체 공개가 된다.
+- 템플릿 `studio/transfer.html` 이 새 파일 `/static/studio-transfer.{css,js}` 를 쓴다(D-328) — `STATIC_DIR` 를 따로 두는 사이트는 두 파일을 복사할 것. `studio/base.html`·`node.html`·`proposals.html` 을 덮어쓴 테마는 메뉴에 `/studio/{id}/import` 링크를 넣어야 화면에 들어갈 수 있다.
+- **Added**(D-328): `domain::manuscript`(`SplitRule`, `split_manuscript`, `SplitManuscript`), `book::{decode_text, import_base, lock_for_import, import_sections, load_export_book, render_txt, render_epub, render_docx}`.
+- **테스트 환경**(D-328): `cargo test` 와 스튜디오 E2E 에 `epubcheck` 가 필요하다(macOS `brew install epubcheck`, CI·리눅스 `scripts/install-epubcheck.sh`). 서버를 돌리는 데는 필요 없다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

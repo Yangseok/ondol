@@ -44,6 +44,9 @@ jobs:
       # 린트 게이트 (D-089): 경고 = 실패. 죽은 단언·관용구·논리 버그를 PR마다 기계가 잡는다.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # 만든 EPUB 을 진짜 검사기로 본다 (D-328) — 없으면 그 테스트가 실패한다.
+      - name: Install epubcheck
+        run: sudo scripts/install-epubcheck.sh
       - name: Test
         run: cargo test --workspace --locked
 
@@ -97,6 +100,9 @@ jobs:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-llvm-cov
+      # 만든 EPUB 을 진짜 검사기로 본다 (D-328) — 없으면 그 테스트가 실패한다.
+      - name: Install epubcheck
+        run: sudo scripts/install-epubcheck.sh
       - name: Coverage gate
         run: cargo llvm-cov -p ondol-core --locked --fail-under-lines 70
 
@@ -138,6 +144,9 @@ jobs:
       - name: Install e2e deps
         working-directory: e2e
         run: npm ci && npx playwright install --with-deps chromium
+      # 만든 EPUB 을 진짜 검사기로 본다 (D-328) — 없으면 그 테스트가 실패한다.
+      - name: Install epubcheck
+        run: sudo scripts/install-epubcheck.sh
       - name: Playwright test
         working-directory: e2e
         run: npx playwright test

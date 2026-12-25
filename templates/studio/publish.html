@@ -37,7 +37,8 @@
     <label class="f"><input type="checkbox" name="public" value="1"{% if project.status == "published" %} checked{% endif %}>
       {{ t(key="st.reader_public", lang=lang) }}</label>
     <label class="f">{{ t(key="st.reader_upto", lang=lang) }}</label>
-    <input type="number" name="upto" min="1" value="{% if project.published_upto %}{{ project.published_upto }}{% endif %}">
+    <input type="number" name="upto" min="0" value="{% if project.published_upto is number %}{{ project.published_upto }}{% endif %}">
+    {% if project.published_upto is number and project.published_upto == 0 %}<p class="desc" id="pub-none" style="margin-top:4px"><b>{{ t(key="st.reader_none", lang=lang) }}</b></p>{% endif %}
     <p class="desc" style="font-size:11px;margin-top:4px">{{ t(key="st.reader_upto_hint", lang=lang) }}</p>
     <div style="margin-top:12px"><button type="submit" class="btn btn-primary">{{ t(key="st.reader_save", lang=lang) }}</button></div>
   </form>

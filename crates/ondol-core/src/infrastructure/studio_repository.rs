@@ -20,6 +20,21 @@ impl SqlxSectionRepository {
     }
 }
 
+/// 이 책에서 AI 가 쓰는 중이거나 쓸 차례를 기다리는가. 일시정지·종료한 책은 아니다 — 워커가 잡을 집지 않는다.
+/// 트랜잭션 안에서 다시 볼 수 있게 커넥션을 받는다.
+pub(crate) async fn project_busy(conn: &mut sqlx::PgConnection, project_id: i64) -> Result<bool, sqlx::Error> {
+    let busy: Option<bool> = sqlx::query_scalar(
+        "SELECT NOT p.paused
+                AND (EXISTS (SELECT 1 FROM book_jobs WHERE project_id=$1 AND status IN ('pending','running'))
+                     OR EXISTS (SELECT 1 FROM book_nodes WHERE project_id=$1 AND status IN ('generating','reviewing')))
+           FROM book_projects p WHERE p.id=$1",
+    )
+    .bind(project_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(busy.unwrap_or(false))
+}
+
 /// 절마다 남기는 충돌 버전 수.
 const MAX_CONFLICT_REVISIONS: i64 = 50;
 /// 두 글이 같은지 볼 때 떼어 내는 앞뒤 공백 — `str::trim` 이 떼는 것 가운데 원고에 나올 만한 것.
@@ -93,24 +108,7 @@ impl SectionRepository for SqlxSectionRepository {
     /// 일시정지/종료된 프로젝트는 워커가 잡을 집지 않으므로(진행 중 아님) 조작을 허용한다
     /// — 종료 후에도 잔여 상태 때문에 영영 못 지우던 교착을 푼다.
     async fn project_busy(&self, project_id: i64) -> anyhow::Result<bool> {
-        let paused: bool = sqlx::query_scalar("SELECT paused FROM book_projects WHERE id=$1")
-            .bind(project_id)
-            .fetch_optional(&self.pool)
-            .await?
-            .unwrap_or(false);
-        if paused {
-            return Ok(false);
-        }
-        let (n,): (i64,) = sqlx::query_as(
-            "SELECT (SELECT COUNT(*) FROM book_jobs
-                      WHERE project_id=$1 AND status IN ('pending','running'))
-                  + (SELECT COUNT(*) FROM book_nodes
-                      WHERE project_id=$1 AND status IN ('generating','reviewing'))",
-        )
-        .bind(project_id)
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(n > 0)
+        Ok(project_busy(&mut *self.pool.acquire().await?, project_id).await?)
     }
 
     async fn section(

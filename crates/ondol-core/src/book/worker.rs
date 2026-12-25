@@ -216,7 +216,9 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
                 }
                 emit_node(state, project_id, node_id).await; // → "완료 N자"/"퇴고됨"/"검토 필요"
                 if outcome == StoreOutcome::Superseded {
-                    tracing::info!("[studio] 늦은 결과(node {node_id}) — 버전 이력에만 남겼다");
+                    // 요약은 버전이 아니라서 남길 곳이 없다 — 본문이 바뀌었으니 다음 요약이 새로 읽는다.
+                    let kept = if summary_only && !is_review { "늦은 요약은 버렸다" } else { "늦은 글은 버전 이력에만 남겼다" };
+                    tracing::info!("[studio] 저장하지 않은 결과(node {node_id}) — {kept}");
                 } else if !is_review {
                     // 품질 게이트·연속성 모순으로 needs_review가 됐으면 정지 정책 적용(D-105).
                     pause_if_needs_review(state, project_id, node_id).await?;
@@ -372,7 +374,7 @@ async fn claim(
 enum StoreOutcome {
     /// 본문이 됐다.
     Stored,
-    /// 잡이 종료됐거나 절이 다른 손으로 넘어갔다 — 버전 이력에만 남겼다.
+    /// 잡이 종료됐거나 절이 다른 손으로 넘어갔다 — 글은 버전 이력에만 남기고, 요약은 버렸다.
     Superseded,
 }
 

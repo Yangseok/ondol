@@ -178,7 +178,8 @@ impl TestApp {
             pay_mock: std::env::var("PAY_MOCK").is_ok_and(|v| v == "1"),
             database_url,
             bind_addr: "127.0.0.1:0".to_string(),
-            max_upload_mb: 20,
+            // 상한이 작은 서버를 흉내 낼 때만 spawn 전에 켠다 (D-328).
+            max_upload_mb: std::env::var("TEST_MAX_UPLOAD_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(20),
             upload_dir,
             // 통합 테스트는 로컬 디스크로 돈다 — 원격 저장소 계약은 storage.rs 단위 테스트가 본다.
             storage_backend: "local".to_string(),

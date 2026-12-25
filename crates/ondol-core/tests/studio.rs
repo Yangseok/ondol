@@ -1199,9 +1199,14 @@ async fn another_writer_cannot_reach_any_project_scoped_endpoint() {
         format!("/studio/{pid}/estimate?action=write"),
         format!("/studio/{pid}/publish"),
         format!("/studio/{pid}/export/markdown"),
+        format!("/studio/{pid}/import"),
+        format!("/studio/{pid}/export/txt"),
+        format!("/studio/{pid}/export/epub"),
+        format!("/studio/{pid}/export/docx"),
     ] {
         let res = app.cget(&b.client, &path).await;
-        assert_ne!(res.status(), 200, "{path} — 남의 프로젝트가 열렸다");
+        // 없는 주소(404)를 "막혔다"로 세지 않는다.
+        assert!([303, 403].contains(&res.status().as_u16()), "{path} — {} 남의 프로젝트가 열렸다", res.status());
     }
     // 패널 조각은 응답 모양이 달라(403 + 문구) 별도로 본다.
     let panel = app.cget(&b.client, &format!("/studio/{pid}/node/1/panel")).await;
@@ -1256,6 +1261,10 @@ async fn another_writer_cannot_reach_any_project_scoped_endpoint() {
         assert_eq!((code, body["error"].as_str()), (403, Some("auth")), "{action}");
     }
     assert_eq!(estimate(&app, &b, pid, "action=report").await, (403, serde_json::json!({"error": "auth"})));
+    for path in ["import/preview", "import"] {
+        let got = upload(&app, &b, pid, path, ("b.txt", "B의 원고".into()), &[("rule", "none"), ("sha256", "")]).await;
+        assert_eq!(got, (403, serde_json::json!({"error": "auth"})), "{path}");
+    }
     // 남의 책으로 점검을 돌리지 못한다 — 남의 원고로 모델을 부르는 길이 된다.
     app.post_form(&b.client, &format!("/studio/{pid}/report/run"), "/studio/new", &[]).await;
     app.post_form(&b.client, &format!("/studio/{pid}/report/{rid}/delete"), "/studio/new", &[]).await;
@@ -8609,4 +8618,447 @@ async fn admin_price_is_saved_exactly_or_refused() {
     save(path.clone(), vec![("price_in", ""), ("price_out", ""), ("price_currency", "KRW")]).await;
     assert_eq!(row().await.unwrap(), (id, None, None, "KRW".into()), "빈칸은 모름이다");
     ondol_core::sqlx::query("DELETE FROM ai_presets WHERE id=$1").bind(id).execute(&app.pool).await.unwrap();
+}
+
+// ── D-328: 원고 가져오기 · TXT·EPUB·DOCX 내보내기 ─────────────────────────────
+
+/// 파일을 담아 보낸다 — `path` 는 `import/preview` 또는 `import`.
+async fn upload(app: &TestApp, u: &common::User, pid: i64, path: &str, file: (&str, Vec<u8>), fields: &[(&str, &str)]) -> (u16, serde_json::Value) {
+    let token = app.csrf(&u.client, "/studio/new").await;
+    let mut form = reqwest::multipart::Form::new();
+    for (k, v) in fields {
+        form = form.text(k.to_string(), v.to_string());
+    }
+    let form = form.part("file", reqwest::multipart::Part::bytes(file.1).file_name(file.0.to_string()));
+    let res = u.client.post(app.url(&format!("/studio/{pid}/{path}?csrf_token={token}"))).header("X-Requested-With", "fetch").header("Accept", "application/json").multipart(form).send().await.unwrap();
+    let code = res.status().as_u16();
+    (code, res.json().await.unwrap_or_else(|e| panic!("{path}: JSON 이 아니다({code}): {e}")))
+}
+
+/// 미리 본 뒤 그대로 가져온다.
+async fn import(app: &TestApp, u: &common::User, pid: i64, name: &str, bytes: &[u8], rule: &str) -> serde_json::Value {
+    let (code, seen) = upload(app, u, pid, "import/preview", (name, bytes.to_vec()), &[("rule", rule)]).await;
+    assert_eq!(code, 200, "{seen}");
+    let (code, done) = upload(app, u, pid, "import", (name, bytes.to_vec()), &[("rule", rule), ("sha256", seen["sha256"].as_str().unwrap())]).await;
+    assert_eq!(code, 200, "{done}");
+    done
+}
+
+/// (종류, 제목, 본문, 상태, 글자 수) — 목차 순서.
+async fn nodes_of(app: &TestApp, pid: i64) -> Vec<(String, String, String, String, i64)> {
+    ondol_core::sqlx::query_as("SELECT kind, title, content, status, char_count FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id")
+        .bind(pid).fetch_all(&app.pool).await.unwrap()
+}
+
+const EPISODES: &str = "작가의 말\r\n\r\n제1화 막차\r\n\r\n비가 왔다.\r\n둘째 줄\r\n\r\n제2화 분실물\r\n\r\n우산이 없다.\r\n\r\n제3화 빈 회차\r\n";
+
+/// 미리보기는 아무것도 바꾸지 않고, 확정하면 맨 끝에 새 장으로 붙는다. 있던 회차는 그대로다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_appends_a_chapter_and_leaves_existing_sections_alone() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "가져오기QA").await;
+    ai_section(&app, pid, 3, "있던 글", "요약", "drafted").await;
+    ai_section(&app, pid, 7, "있던 글 2", "요약", "approved").await;
+    let stamp = "SELECT id, content, status, content_version, updated_at::text FROM book_nodes WHERE project_id=$1 AND order_index<8 ORDER BY id";
+    let before: Vec<(i64, String, String, i64, String)> = ondol_core::sqlx::query_as(stamp).bind(pid).fetch_all(&app.pool).await.unwrap();
+
+    let (code, seen) = upload(&app, &admin, pid, "import/preview", ("외전 모음.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    assert_eq!(code, 200, "{seen}");
+    assert_eq!((seen["encoding"].as_str(), seen["base"].as_i64(), seen["total"].as_i64()), (Some("UTF-8"), Some(2), Some(4)));
+    assert_eq!(seen["public_upto"], serde_json::Value::Null, "공개한 책이 아니다");
+    let list: Vec<_> = seen["sections"].as_array().unwrap().iter()
+        .map(|s| (s["title"].as_str().unwrap(), s["chars"].as_i64().unwrap(), s["head"].as_str().unwrap())).collect();
+    assert_eq!(list, [("첫 제목 앞의 글", 5, "작가의 말"), ("제1화 막차", 11, "비가 왔다."), ("제2화 분실물", 7, "우산이 없다."), ("제3화 빈 회차", 0, "")]);
+    assert_eq!(nodes_of(&app, pid).await.len(), 2, "미리보기는 쓰지 않는다");
+
+    let done = import(&app, &admin, pid, "외전 모음.txt", EPISODES.as_bytes(), "auto").await;
+    assert_eq!(done, serde_json::json!({"count": 4, "first": 3, "last": 6, "no_summary": 3, "public": false, "public_upto": null}));
+    let row = |k: &str, t: &str, c: &str, s: &str| (k.to_string(), t.to_string(), c.to_string(), s.to_string(), c.chars().count() as i64);
+    assert_eq!(nodes_of(&app, pid).await[2..], [
+        ("chapter".into(), "외전 모음".into(), String::new(), "pending".into(), 0),
+        row("section", "첫 제목 앞의 글", "작가의 말", "drafted"),
+        row("section", "제1화 막차", "비가 왔다.\n둘째 줄", "drafted"),
+        row("section", "제2화 분실물", "우산이 없다.", "drafted"),
+        // 글이 없는 회차는 "쓴 글"이 아니라 빈 자리다.
+        row("section", "제3화 빈 회차", "", "pending"),
+    ]);
+    let after: Vec<(i64, String, String, i64, String)> = ondol_core::sqlx::query_as(stamp).bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(before, after);
+
+    // 같은 파일을 또 가져오면 또 붙는다 — 있던 것을 바꾸지 않는다.
+    assert_eq!(import(&app, &admin, pid, "외전 모음.txt", EPISODES.as_bytes(), "none").await["first"], 7);
+    let nodes = nodes_of(&app, pid).await;
+    assert_eq!((nodes[7].0.as_str(), nodes[8].1.as_str(), nodes.len()), ("chapter", "외전 모음", 9));
+}
+
+/// 가져온 글은 사람 글이다 — 버전 이력에 남고, "이어가기"가 덮지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn imported_text_is_protected_as_human_text() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "가져온글보호QA").await;
+    let first = ai_section(&app, pid, 0, "앞 절", "요약", "drafted").await;
+    import(&app, &admin, pid, "a.txt", EPISODES.as_bytes(), "auto").await;
+    let ids: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='section' AND id<>$2 ORDER BY order_index")
+        .bind(pid).bind(first).fetch_all(&app.pool).await.unwrap();
+    for id in &ids[..3] {
+        let (_, content, source, reason) = latest_revision(&app, *id).await;
+        assert_eq!((content, source.as_str(), reason.as_str()), (node_row(&app, *id).await.0, "human", "st.rev.imported"));
+    }
+    // 앞 절을 고치면 뒤는 stale 이 되지만 사람 글은 집필 대상이 아니다. 빈 회차만 쓴다.
+    node_post(&app, &admin, pid, first, "edit", &[("content", "고친 앞 절")]).await;
+    assert_eq!(node_row(&app, ids[0]).await.2, "stale");
+    app.post_form(&admin.client, &format!("/studio/{pid}/write/start"), &format!("/studio/{pid}/outline"), &[]).await;
+    let queued: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT node_id FROM book_jobs WHERE project_id=$1 ORDER BY node_id").bind(pid).fetch_all(&app.pool).await.unwrap();
+    pause(&app, pid).await;
+    assert_eq!(queued, [ids[3]]);
+}
+
+/// 미리 본 파일이 아니면 넣지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn confirm_with_different_file_hash_is_refused() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "해시QA").await;
+    let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    let hash = seen["sha256"].as_str().unwrap().to_string();
+    assert_eq!(hash.len(), 64);
+    for (bytes, sha) in [(format!("{EPISODES}."), hash.as_str()), (EPISODES.into(), ""), (EPISODES.into(), &hash[..63])] {
+        let (code, body) = upload(&app, &admin, pid, "import", ("a.txt", bytes.into()), &[("rule", "auto"), ("sha256", sha)]).await;
+        assert_eq!((code, body["error"].as_str()), (409, Some("changed")), "{sha:?}");
+    }
+    let (code, body) = upload(&app, &admin, pid, "import", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    assert_eq!((code, body["error"].as_str()), (409, Some("changed")), "지문이 없다");
+    assert!(nodes_of(&app, pid).await.is_empty());
+}
+
+/// 하나라도 넣지 못하면 장도 앞 회차도 남지 않고, 공개 범위도 그대로다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_failure_rolls_back_everything() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "되돌림QA").await;
+    ondol_core::sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let part = |body: &str| ondol_core::domain::manuscript::ImportSection { title: "회차".into(), body: body.into() };
+    let mut tx = app.pool.begin().await.unwrap();
+    // PostgreSQL 은 NUL 이 든 글을 받지 않는다.
+    let failed = ondol_core::book::import_sections(&mut tx, pid, &[ondol_core::domain::manuscript::ImportChapter { title: "장".into(), sections: vec![part("멀쩡한 글"), part("깨진\0글")] }]).await;
+    assert!(failed.is_err());
+    drop(tx);
+    assert!(nodes_of(&app, pid).await.is_empty());
+    let upto: Option<i64> = ondol_core::sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(upto, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_is_refused_while_busy() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "집필중QA").await;
+    ai_section(&app, pid, 0, "앞 절", "요약", "drafted").await;
+    let busy = ai_section(&app, pid, 1, "", "", "generating").await;
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    let confirm = [("rule", "auto"), ("sha256", seen["sha256"].as_str().unwrap())];
+    let (code, body) = upload(&app, &admin, pid, "import", ("a.txt", EPISODES.into()), &confirm).await;
+    assert_eq!((code, body), (409, serde_json::json!({"error": "busy", "no": 2})));
+    let page = app.cget_text(&admin.client, &format!("/studio/{pid}/import")).await;
+    assert!(page.contains("AI가 2화를 쓰고 있습니다") && page.contains("id=\"tr-file\"") && page.contains("disabled"), "화면이 막힌 까닭을 말한다");
+    assert_eq!(nodes_of(&app, pid).await.len(), 2);
+
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='drafted' WHERE id=$1").bind(busy).execute(&app.pool).await.unwrap();
+    assert_eq!(upload(&app, &admin, pid, "import", ("a.txt", EPISODES.into()), &confirm).await.0, 200);
+}
+
+/// 전체 공개 중인 책에 가져와도 새 회차는 독자에게 보이지 않는다. 있던 회차의 공개는 그대로다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_into_public_unlimited_book_does_not_expose_new_sections() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // (정해 둔 범위, 공개 상태, 있던 회차 수, 가져온 뒤 범위)
+    for (upto, status, existing, expected) in [
+        (None, "published", 2, Some(2)),
+        (None, "published", 0, Some(0)),
+        // 있는 것보다 넓게 정해 둔 범위도 새 회차를 연다.
+        (Some(50), "published", 2, Some(2)),
+        (Some(1), "published", 2, Some(1)),
+        (None, "drafted", 2, None),
+    ] {
+        let pid = new_book(&app, &admin, "공개QA").await;
+        for i in 0..existing {
+            ai_section(&app, pid, i, "공개한 글", "요약", "approved").await;
+        }
+        ondol_core::sqlx::query("UPDATE book_projects SET status=$2, published_upto=$3 WHERE id=$1").bind(pid).bind(status).bind(upto).execute(&app.pool).await.unwrap();
+        let case = format!("{upto:?} {status} {existing}");
+        let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+        let changed = if upto == expected { serde_json::Value::Null } else { serde_json::json!(expected) };
+        assert_eq!(seen["public_upto"], changed, "{case} — 누르기 전에 알린다");
+        // 회차·장 제목은 공개 범위와 관계없이 독자 목차에 나온다 — 범위를 바꾸지 않을 때도 알린다.
+        assert_eq!(seen["public"], status == "published", "{case} — 제목이 보인다는 것을 누르기 전에 알린다");
+        assert_eq!(seen["file_chapter"], "a", "{case} — 파일 이름이 장 제목이 된다");
+        let done = import(&app, &admin, pid, "a.txt", EPISODES.as_bytes(), "auto").await;
+        assert_eq!((&done["public_upto"], &done["public"]), (&changed, &serde_json::json!(status == "published")), "{case}");
+        let now: Option<i64> = ondol_core::sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+        assert_eq!(now, expected, "{case}");
+        if status == "published" {
+            let ids: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index").bind(pid).fetch_all(&app.pool).await.unwrap();
+            for (i, id) in (0..).zip(ids) {
+                let code = app.get(&format!("/books/{pid}/{id}")).await.status().as_u16();
+                assert_eq!(code, if Some(i) < expected { 200 } else { 404 }, "{case} — {}번째 회차", i + 1);
+            }
+        }
+    }
+}
+
+/// 받지 않는 파일 — 까닭을 말하고 아무것도 쓰지 않는다. 형식은 이름이 아니라 내용으로 가린다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn files_that_cannot_be_imported_say_why() {
+    const MAX: usize = 5 * 1024 * 1024;
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "형식QA").await;
+    let zip = b"PK\x03\x04\x14\0\0\0\x08\0".to_vec();
+    let many = |n: usize| (1..=n).map(|i| format!("제{i}화\n글\n")).collect::<String>().into_bytes();
+    let long = |n: usize| format!("제1화\n글\n제2화 긴 것\n{}", "가".repeat(n)).into_bytes();
+    for (what, bytes, code, error) in [
+        ("빈 파일", vec![], 422, "empty"),
+        ("공백뿐", " \r\n\u{3000}\r\n".into(), 422, "empty"),
+        ("BOM 뿐", b"\xEF\xBB\xBF".to_vec(), 422, "empty"),
+        ("이름만 .txt 인 압축 파일", zip, 422, "decode"),
+        ("한 바이트 큰 파일", vec![b'a'; MAX + 1], 413, "size"),
+        ("훨씬 큰 파일", vec![b'a'; MAX * 3], 413, "size"),
+        ("너무 많은 회차", many(1_001), 422, "many"),
+        ("너무 긴 회차", long(100_001), 422, "long"),
+    ] {
+        for path in ["import/preview", "import"] {
+            let (got, body) = upload(&app, &admin, pid, path, ("a.txt", bytes.clone()), &[("rule", "auto"), ("sha256", "x")]).await;
+            assert_eq!((got, body["error"].as_str()), (code, Some(error)), "{what} {path}");
+            if error == "long" {
+                assert_eq!(body["title"], "제2화 긴 것");
+            }
+        }
+    }
+    let (code, body) = upload(&app, &admin, pid, "import/preview", ("a.txt", b"abc \xff\xff<b>".to_vec()), &[("rule", "auto")]).await;
+    assert_eq!((code, body["error"].as_str()), (422, Some("decode")));
+    assert!(body["sample"].as_str().unwrap().starts_with("abc "), "{body}");
+    assert_eq!(upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "../")]).await.0, 400);
+    assert!(nodes_of(&app, pid).await.is_empty());
+
+    // 경계 바로 안쪽은 받는다. 회차 1,000개도 한 번에 들어간다.
+    assert_eq!(upload(&app, &admin, pid, "import/preview", ("a.txt", long(100_000)), &[("rule", "auto")]).await.0, 200);
+    assert_eq!(import(&app, &admin, pid, "a.txt", &many(1_000), "auto").await["last"], 1_000);
+    // 5MB 한 회차는 길이에서 걸린다 — 파일 크기는 통과했다.
+    assert_eq!(upload(&app, &admin, pid, "import/preview", ("a.txt", vec![b'a'; MAX]), &[("rule", "auto")]).await.1["error"], "long");
+}
+
+/// 파일 이름은 장 제목으로만 쓰고 경로로 쓰지 않는다. CP949·UTF-16 도 같은 글로 들어간다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_reads_other_encodings_and_only_the_name_of_the_file() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "인코딩QA").await;
+    // "제1화 똠\n펲" · "제1화 똠\r\n펲" — 뒤는 CP949.
+    let cp949 = b"\xc1\xa61\xc8\xad \x8c\x63\r\n\xbc\x0a".to_vec();
+    assert_eq!(upload(&app, &admin, pid, "import/preview", ("a.txt", cp949), &[("rule", "none")]).await.0, 422, "반쪽 글자");
+    let korean = b"\xc1\xa61\xc8\xad \x8c\x63\r\n\xb1\xdb".to_vec();
+    let utf16: Vec<u8> = std::iter::once(0xFEFFu16).chain("제1화 똠\r\n글".encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    for (name, bytes, encoding, title) in [
+        ("../../외전.최종.txt", korean, "CP949", "외전.최종"),
+        ("C:\\원고\\b.md", utf16, "UTF-16", "b"),
+        (".txt", "제1화 똠\n글".into(), "UTF-8", "가져온 원고"),
+    ] {
+        let (_, seen) = upload(&app, &admin, pid, "import/preview", (name, bytes.clone()), &[("rule", "none")]).await;
+        assert_eq!((seen["encoding"].as_str(), seen["sections"][0]["title"].as_str()), (Some(encoding), Some(title)));
+        import(&app, &admin, pid, name, &bytes, "none").await;
+        let nodes = nodes_of(&app, pid).await;
+        let last = &nodes[nodes.len() - 2..];
+        assert_eq!((last[0].1.as_str(), last[1].1.as_str(), last[1].2.as_str()), (title, title, "제1화 똠\n글"), "{name}");
+    }
+}
+
+/// 내보낸 파일의 이름·형식, 다시 가져왔을 때 같은 글, 확정하지 않은 초안이 빠진 것.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn exports_download_and_come_back_the_same() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "역/창고: \"밤\" & <비>").await;
+    import(&app, &admin, pid, "외전.txt", EPISODES.as_bytes(), "auto").await;
+    let sections: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index").bind(pid).fetch_all(&app.pool).await.unwrap();
+    let page = app.cget_text(&admin.client, &format!("/studio/{pid}/import")).await;
+    assert!(!page.contains("tr-drafts"), "모두 확정했다");
+    autosave(&app, &admin, pid, sections[1], "아직 확정하지 않은 글", content_version(&app, sections[1]).await, 0).await;
+    let page = app.cget_text(&admin.client, &format!("/studio/{pid}/import")).await;
+    assert!(page.contains("확정하지 않은 회차가 1개 있습니다") && page.contains(&format!("/studio/{pid}/node/{}", sections[1])));
+
+    let mut text = String::new();
+    for (path, mime, ext) in [
+        ("txt", "text/plain; charset=utf-8", "txt"),
+        ("epub", "application/epub+zip", "epub"),
+        ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+    ] {
+        let res = app.cget(&admin.client, &format!("/studio/{pid}/export/{path}")).await;
+        assert_eq!(res.status(), 200, "{path}");
+        let header = |n: &str| res.headers()[n].to_str().unwrap().to_string();
+        assert_eq!(header("content-type"), mime);
+        assert_eq!(header("cache-control"), "private, no-store");
+        // 경로로 읽히는 글자와 따옴표는 이름에서 뺀다.
+        let name = format!("%EC%97%AD%5F%EC%B0%BD%EA%B3%A0%5F%20%5F%EB%B0%A4%5F%20%26%20%5F%EB%B9%84%5F%2E{ext}");
+        assert_eq!(header("content-disposition"), format!("attachment; filename=\"book.{ext}\"; filename*=UTF-8''{name}"));
+        let bytes = res.bytes().await.unwrap();
+        if path == "txt" {
+            text = String::from_utf8(bytes.to_vec()).unwrap();
+        } else {
+            assert_eq!(&bytes[..4], b"PK\x03\x04", "{path}");
+        }
+    }
+    assert!(!text.contains("아직 확정하지 않은 글"));
+    let other = new_book(&app, &admin, "돌아온 책").await;
+    import(&app, &admin, other, "b.txt", text.as_bytes(), "episode").await;
+    let (a, b) = (nodes_of(&app, pid).await, nodes_of(&app, other).await);
+    assert_eq!(a[2..], b[2..], "회차가 그대로 돌아온다");
+}
+
+/// 목차만 — (종류, 제목, 본문).
+async fn outline_of(app: &TestApp, pid: i64) -> Vec<(String, String, String)> {
+    nodes_of(app, pid).await.into_iter().map(|n| (n.0, n.1, n.2)).collect()
+}
+
+/// 내보낸 TXT·마크다운을 다시 가져오면 장과 회차가 그대로다. 책·장 제목이 빈 회차가 되지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn txt_and_markdown_come_back_with_the_same_chapters() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let one: &[(&str, &str, &str)] = &[("chapter", "첫 장", ""), ("section", "제1화 막차", "비가 왔다.\n\n둘째 문단"), ("section", "제2화 빈 회차", ""), ("section", "제3화 끝", "글")];
+    let many: &[(&str, &str, &str)] = &[
+        ("chapter", "제1장 여름", ""), ("section", "제1화 막차", "글 하나\n\n\n장면이 바뀐다"), ("section", "제2화 빈 회차", ""),
+        ("chapter", "겨울 이야기", ""), ("section", "제3화 눈", "글 셋"),
+        ("chapter", "제3장 빈 장", ""),
+        ("chapter", "봄", ""), ("section", "제4화 하나뿐", "글 넷"), ("section", "제5화 마지막 빈 회차", ""),
+    ];
+    for (case, nodes) in [("장 하나", one), ("장 여럿", many)] {
+        let pid = new_book(&app, &admin, &format!("왕복 {case}")).await;
+        ondol_core::sqlx::query("UPDATE book_projects SET logline='비 오는 역의 이야기' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+        for (i, (kind, title, content)) in (0i64..).zip(nodes) {
+            ondol_core::sqlx::query("INSERT INTO book_nodes (project_id, order_index, depth, kind, title, content) VALUES ($1,$2,0,$3,$4,$5)")
+                .bind(pid).bind(i).bind(kind).bind(title).bind(content).execute(&app.pool).await.unwrap();
+        }
+        for format in ["txt", "markdown"] {
+            let file = app.cget_text(&admin.client, &format!("/studio/{pid}/export/{format}")).await;
+            let other = new_book(&app, &admin, "돌아온 책").await;
+            import(&app, &admin, other, "받은 파일.txt", file.as_bytes(), "auto").await;
+            assert_eq!(outline_of(&app, other).await, outline_of(&app, pid).await, "{case} {format}");
+            // 회차가 어느 장에 속하는지도 같다.
+            let parents: Vec<(String, Option<String>)> = ondol_core::sqlx::query_as(
+                "SELECT s.title, c.title FROM book_nodes s LEFT JOIN book_nodes c ON c.id=s.parent_id WHERE s.project_id=$1 AND s.kind='section' ORDER BY s.order_index",
+            ).bind(other).fetch_all(&app.pool).await.unwrap();
+            let mut chapter = "";
+            let expected: Vec<_> = nodes.iter().filter_map(|(k, t, _)| if *k == "chapter" { chapter = t; None } else { Some((t.to_string(), Some(chapter.to_string()))) }).collect();
+            assert_eq!(parents, expected, "{case} {format}");
+        }
+    }
+    // 넣지 않은 줄은 미리보기가 말한다.
+    let pid = new_book(&app, &admin, "빠진 줄QA").await;
+    let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.md", "# 책 이름\n\n> 한 줄 소개\n\n## 첫 장\n\n### 막차\n\n글\n\n### 장부\n\n글".into()), &[("rule", "auto")]).await;
+    assert_eq!(seen["left_out"], serde_json::json!(["책 이름", "> 한 줄 소개"]), "{seen}");
+    assert_eq!(seen["chapters"], serde_json::json!([{"title": "첫 장", "count": 2}]));
+    assert_eq!(seen["file_chapter"], serde_json::Value::Null, "파일 이름을 쓰지 않는다");
+}
+
+/// 가져오는 사이 다른 탭이 책을 전체 공개로 바꿔도 새 회차는 열리지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_waits_for_a_visibility_change_in_flight() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "공개경합QA").await;
+    ai_section(&app, pid, 0, "공개한 글", "요약", "approved").await;
+    let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    let confirm = [("rule", "auto"), ("sha256", seen["sha256"].as_str().unwrap())];
+    let mut other = app.pool.begin().await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_projects SET status='published', published_upto=NULL WHERE id=$1").bind(pid).execute(&mut *other).await.unwrap();
+    let (done, ()) = tokio::join!(upload(&app, &admin, pid, "import", ("a.txt", EPISODES.into()), &confirm), async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        other.commit().await.unwrap();
+    });
+    assert_eq!((done.0, &done.1["public_upto"], &done.1["public"]), (200, &serde_json::json!(1), &serde_json::json!(true)), "{}", done.1);
+    let upto: Option<i64> = ondol_core::sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(upto, Some(1));
+}
+
+/// 가져오는 사이 다른 탭이 집필을 시작하면 넣지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_waits_for_a_job_being_queued() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "집필경합QA").await;
+    let node = ai_section(&app, pid, 0, "", "", "pending").await;
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let (_, seen) = upload(&app, &admin, pid, "import/preview", ("a.txt", EPISODES.into()), &[("rule", "auto")]).await;
+    let confirm = [("rule", "auto"), ("sha256", seen["sha256"].as_str().unwrap())];
+    let mut other = app.pool.begin().await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id, node_id, kind, status) VALUES ($1,$2,'section','running')").bind(pid).bind(node).execute(&mut *other).await.unwrap();
+    let (done, ()) = tokio::join!(upload(&app, &admin, pid, "import", ("a.txt", EPISODES.into()), &confirm), async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        other.commit().await.unwrap();
+    });
+    assert_eq!(done, (409, serde_json::json!({"error": "busy", "no": 1})));
+    assert_eq!(nodes_of(&app, pid).await.len(), 1);
+}
+
+/// 공개 범위 0 은 "공개한 회차 없음"으로 보이고, 그대로 저장해도 0 이다. 빈칸은 전처럼 제한 없음이다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn public_range_zero_is_shown_and_kept() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "범위0QA").await;
+    let page = format!("/studio/{pid}/publish");
+    let html = app.cget_text(&admin.client, &page).await;
+    assert!(html.contains("name=\"upto\" min=\"0\" value=\"\"") && !html.contains("공개한 회차 없음(0)"), "정하지 않았으면 빈칸이다");
+    ondol_core::sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    import(&app, &admin, pid, "a.txt", EPISODES.as_bytes(), "auto").await;
+    let html = app.cget_text(&admin.client, &page).await;
+    assert!(html.contains("name=\"upto\" min=\"0\" value=\"0\"") && html.contains("공개한 회차 없음(0)"));
+    for (sent, kept) in [("0", Some(0)), ("2", Some(2)), ("", None), ("-1", None), ("x", None)] {
+        app.post_form(&admin.client, &format!("{page}/reader"), &page, &[("public", "1"), ("upto", sent)]).await;
+        let row: (String, Option<i64>) = ondol_core::sqlx::query_as("SELECT status, published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap();
+        assert_eq!(row, ("published".into(), kept), "{sent:?}");
+    }
+}
+
+/// 서버의 업로드 상한이 5MB 보다 작으면 화면이 그 값을 말한다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn import_screen_states_the_smaller_upload_limit() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "상한QA").await;
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/import")).await;
+    assert!(html.contains("data-mb=\"5\"") && html.contains("TXT, 마크다운 · 5MB까지"), "기본 상한 20MB 에서는 5MB 다");
+
+    std::env::set_var("TEST_MAX_UPLOAD_MB", "2");
+    let small = TestApp::spawn().await;
+    std::env::remove_var("TEST_MAX_UPLOAD_MB");
+    let small = small.unwrap();
+    let admin = small.register_admin().await;
+    let pid = new_book(&small, &admin, "작은 상한QA").await;
+    let html = small.cget_text(&admin.client, &format!("/studio/{pid}/import")).await;
+    assert!(html.contains("data-mb=\"2\"") && html.contains("TXT, 마크다운 · 2MB까지"));
+    // 업로드 가드가 먼저 답한다(JSON 이 아니다) — 화면은 상태 번호로 까닭을 안다.
+    let token = small.csrf(&admin.client, "/studio/new").await;
+    let form = reqwest::multipart::Form::new().text("rule", "auto").part("file", reqwest::multipart::Part::bytes(vec![b'a'; 3 << 20]).file_name("a.txt"));
+    let res = admin.client.post(small.url(&format!("/studio/{pid}/import/preview?csrf_token={token}"))).multipart(form).send().await.unwrap();
+    assert_eq!(res.status(), 413);
 }
