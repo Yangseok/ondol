@@ -3897,6 +3897,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "ondol-core",
+ "reqwest",
  "tokio",
 ]
 

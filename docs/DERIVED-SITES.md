@@ -212,10 +212,10 @@ impl SiteHooks for MySite {
         // 책 번호의 이름은 {id} 여야 한다 — StudioProject 가 이 이름을 읽는다
         Router::new()
             .route("/desk/{id}", get(desk))
-            .route("/desk/{id}/section/{nid}/stage", post(stage))
+            .route("/desk/{id}/section/{nid}/stage", post(stage)) // nid 가 이 책의 것인지 다시 확인한다
     }
 
-    // 1분마다, 여러 인스턴스 중 하나만. 짧은 DB 작업만 넣는다
+    // 1분 주기. 동시에 둘이 돌지 않지만 인스턴스가 여럿이면 1분에 여러 번 돌 수 있다. 짧은 DB 작업만
     async fn minutely(&self, state: &AppState) -> anyhow::Result<()> {
         daily::recount(&state.pool).await
     }
@@ -232,8 +232,8 @@ async fn stage(
 ```
 
 - **소유 확인**: `StudioProject` 를 받는 핸들러만 만든다. 권한이 없으면 `/`, 남의 책·없는 책·`{id}` 가 없는 주소는 `/studio` 로 간다(303). `fetch` 로 부르는 길도 303 을 받으므로 화면 쪽에서 `res.redirected` 를 본다. `ProjectFull` 은 추출기가 준 것을 읽기만 한다.
-- **CSRF**: 사이트의 POST 도 코어의 미들웨어를 지난다. 폼에 `partials/csrf.html` 을 넣는다.
-- **`minutely`**: 실패하거나 패닉해도 다음 분에 다시 불린다. 도는 동안 풀의 커넥션 하나를 잡고, 끝나지 않으면 다음 분도 시작하지 않는다 — 모델 호출이나 외부 전송은 넣지 않는다. 중간에 죽으면 처음부터 다시 돌므로 두 번 돌아도 결과가 같아야 하고, 한 번만 일어나야 하는 일은 상태 변경과 완료 기록을 한 트랜잭션에 넣는다. 최대 1분 남짓 늦을 수 있다.
+- **CSRF**: 쓰기는 **POST 로만** 받고 `/api/` 아래에 두지 않는다 — 코어의 미들웨어는 POST 만 검사하고 `/api/` 는 지나친다(토큰으로 인증하는 자리라서). 본문은 JSON 이 아니라 폼(`application/x-www-form-urlencoded`)으로 보내고, 폼에 `partials/csrf.html` 을 넣거나 `fetch` 본문에 `csrf_token` 을 더한다.
+- **`minutely`**: 실패하거나 패닉해도 다음 분에 다시 불린다. 40초 안에 끝나지 않으면 거기서 버려지고 오류가 기록된다(커밋하지 않은 것은 롤백된다). 도는 동안 풀의 커넥션 하나를 잡는다 — 모델 호출이나 외부 전송은 넣지 않는다. 인스턴스마다 분의 시작이 달라 1분에 여러 번 돌 수 있고 중간에 죽으면 처음부터 다시 돌므로, 두 번 돌아도 결과가 같아야 하고, 한 번만 일어나야 하는 일은 상태 변경과 완료 기록을 한 트랜잭션에 넣는다. 최대 1분 남짓 늦을 수 있다.
 - **메뉴**: `SITE_TEMPLATE_DIR` 에 `studio/site_nav.html` 을 두면 작품 메뉴의 "내 책 목록" 바로 뒤에 나온다(대시보드 쪽 화면·집필 화면·설정 제안 화면). `project.id` 를 쓸 수 있고, `studio/base.html` 을 쓰는 화면에는 `studio_screen` 도 있다. 자기 화면은 `studio/base.html` 을 상속하고 컨텍스트에 `project` 를 넣는다.
 - **모델 호출**: `ondol_core::ai::resolve_writer_metered` 로 한다 — 부른 사람의 하루 한도를 센다. 책의 설정 자료(캐논·인물·세계관·복선·비트·관계·사건) 표는 직접 읽지 않는다. "AI에 보내지 않기"는 코어의 `PromptBible` 만 지킨다. `tests/studio.rs` 의 소스 검사가 표는 이 저장소의 `sites/` 전체에서, 모델 호출은 `sites/studio` 에서 본다.
 - **원고와 공개 범위**: 원고(`book_nodes.content`·초안·버전)는 사이트가 직접 고치지 않는다 — 판 번호와 사람 글 보호를 지나치게 된다.

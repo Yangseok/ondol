@@ -58,8 +58,9 @@ test_all() {
 guard_tests
 case "$level" in
   quick)
-    cargo clippy -p ondol-core --all-targets --locked -- -D warnings
-    cargo test -p ondol-core --locked --lib --test studio --test books --test i18n
+    cargo clippy -p ondol-core -p studio --all-targets --locked -- -D warnings
+    cargo test -p ondol-core --locked --lib --test studio --test books --test i18n --test public_contract
+    cargo test -p studio --locked
     ;;
   full | stage)
     cargo clippy --workspace --all-targets --locked -- -D warnings

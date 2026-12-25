@@ -611,7 +611,7 @@ async fn minutely_runs_once_when_two_instances_tick() {
     tokio::time::timeout(wait, first.started.notified()).await.expect("사이트의 분 단위 훅이 불리지 않았다");
 
     run_site_minutely(&other.state, second.as_ref()).await.unwrap();
-    assert_eq!((first.ran(), second.ran()), (1, 0), "두 인스턴스가 같은 분에 함께 돌았다");
+    assert_eq!((first.ran(), second.ran()), (1, 0), "두 인스턴스가 동시에 돌았다");
 
     first.release.notify_one();
     tokio::time::timeout(wait, running).await.expect("첫 훅이 끝나지 않았다").unwrap().unwrap();
@@ -646,6 +646,24 @@ async fn minutely_runs_again_after_failure_and_panic() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     assert_eq!(next.ran(), 1, "패닉한 훅의 잠금이 남아 다음 분에 돌지 않았다");
+}
+
+/// 훅이 끝나지 않고 멈춰도 제한 시간이 지나면 오류로 끝나고, 잠금이 풀려 다른 인스턴스가 돈다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn minutely_gives_up_on_a_hung_hook() {
+    use ondol_core::maintenance::{run_site_minutely, run_site_minutely_within};
+    let _serialize = common::lock_worker_queue().await;
+    let (Some(app), Some(other)) = (TestApp::spawn().await, TestApp::spawn().await) else { return };
+    let (hung, next) = (MinuteSite::new(Act::Hold), MinuteSite::new(Act::Finish));
+
+    let limit = std::time::Duration::from_millis(200);
+    let run = run_site_minutely_within(&app.state, hung.as_ref(), limit);
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), run).await.expect("멈춘 훅을 끝내지 않았다");
+    let err = done.expect_err("시간을 넘긴 것을 알리지 않았다");
+    assert!(err.to_string().contains("끝나지 않아"), "{err}");
+
+    run_site_minutely(&other.state, next.as_ref()).await.unwrap();
+    assert_eq!((hung.ran(), next.ran()), (1, 1), "멈춘 훅의 잠금이 남아 다른 인스턴스가 돌지 못했다");
 }
 
 /// `run()` 이 1분마다 부른다 — 함수만 있고 등록이 빠지면 사이트의 훅은 조용히 돌지 않는다.

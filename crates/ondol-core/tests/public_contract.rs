@@ -285,13 +285,15 @@ fn studio_opens_only_the_project_guard() {
     let code: Vec<&str> = window.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
     assert_eq!(code, ["pub use crate::handlers::studio::{ProjectFull, StudioProject};"]);
     assert!(read("src/handlers/mod.rs").contains("\npub(crate) mod studio;"), "핸들러 모듈은 크레이트 안에만 둔다");
-    assert!(read("src/handlers/studio/mod.rs").contains("\nfn can_access("), "소유 판정은 모듈 밖으로 내보내지 않는다");
+    let guard = read("src/handlers/studio/mod.rs");
+    assert!(guard.contains("\nfn can_access("), "소유 판정은 모듈 밖으로 내보내지 않는다");
+    assert!(guard.contains("#[non_exhaustive]\npub struct StudioProject {"), "사이트가 추출기를 지어내지 못하고, 칸이 늘어도 깨지지 않는다");
 }
 
 /// 의존은 사이트 → 코어 한쪽뿐이다. 스튜디오 사이트 전용 기능의 주소와 표는 코어에 나오지 않는다 (D-329).
 #[test]
 fn core_does_not_know_the_studio_site() {
-    const SITE_ONLY: [&str; 6] = ["/desk/", "studio_section_stage", "studio_goals", "studio_daily_log", "studio_releases", "studio_reader_reviews"];
+    const SITE_ONLY: [&str; 6] = ["/desk", "studio_section_stage", "studio_goals", "studio_daily_log", "studio_releases", "studio_reader_reviews"];
     fn walk(dir: &std::path::Path, seen: &mut usize) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -308,7 +310,7 @@ fn core_does_not_know_the_studio_site() {
     assert!(!read("Cargo.toml").contains("sites/"), "코어가 사이트 크레이트에 기댄다");
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut seen = 0;
-    for dir in ["src", "migrations", "../../templates", "i18n"] {
+    for dir in ["src", "migrations", "../../templates", "../../static", "i18n"] {
         walk(&root.join(dir), &mut seen);
     }
     assert!(seen > 200, "코어 소스를 찾지 못했다({seen})");

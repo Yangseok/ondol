@@ -1,0 +1,2 @@
+{% macro n(v) %}{{ v | num | replace(from="-", to="−") }}{% endmacro n %}
+{% macro day(d, lang) %}{% set names = t(key="dk.weekdays", lang=lang) | split(pat=",") %}{{ t(key="dk.day", lang=lang) | replace(from="{m}", to=d.month ~ "") | replace(from="{d}", to=d.dom ~ "") | replace(from="{w}", to=names | nth(n=d.weekday)) }}{% endmacro day %}

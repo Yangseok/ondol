@@ -5,7 +5,22 @@ edition = "2021"
 license = "MIT"
 description = "Ondol 파생 포트폴리오 — AI 집필·출판(리더/서재) 스타터 (D-111/D-112)"
 
+# 통합 테스트가 사이트를 불러 쓰도록 바이너리와 나눈다 (D-330).
+[lib]
+name = "studio_site"
+
+# 코어의 기능 이름을 그대로 넘긴다 — 함께 쓰는 테스트 하네스(`crates/ondol-core/tests/common`)가 이 이름으로 가른다.
+[features]
+default = ["shop", "studio", "reserve", "chat"]
+shop = ["ondol-core/shop"]
+studio = ["ondol-core/studio"]
+reserve = ["ondol-core/reserve"]
+chat = ["ondol-core/chat"]
+
 [dependencies]
 ondol-core = { path = "../../crates/ondol-core" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 anyhow = "1"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "multipart", "rustls-tls"] }

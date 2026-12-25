@@ -9,6 +9,8 @@ use crate::AppState;
 const LOCK_MAINTENANCE: i64 = 727_002;
 /// 사이트의 분 단위 작업 (D-329). 배정 목록은 `book/worker.rs`.
 const LOCK_SITE_MINUTELY: i64 = 727_009;
+/// 사이트의 분 단위 훅에 주는 시간 — 다음 분이 오기 전에 끝을 낸다 (D-330).
+const SITE_MINUTELY_LIMIT: std::time::Duration = std::time::Duration::from_secs(40);
 
 /// 다중 인스턴스 안전 진입점: pg_try_advisory_lock을 잡은 인스턴스만 run()을 수행한다.
 /// advisory lock은 커넥션(세션) 단위이므로 잠금/해제를 같은 커넥션에서 수행해야 한다.
@@ -33,20 +35,33 @@ pub async fn run_locked<S: crate::SiteHooks>(state: &AppState, site: &S) -> anyh
     result
 }
 
-/// 사이트의 분 단위 훅을 한 인스턴스에서만 부른다 (D-329).
+/// 사이트의 분 단위 훅을 부른다 (D-329). 동시에 둘이 돌지는 않지만, 인스턴스마다 분의 시작이 달라
+/// 1분에 여러 번 돌 수 있다 — 훅은 여러 번 돌아도 결과가 같아야 한다.
 ///
 /// 잠금은 트랜잭션에 건다. [`run_locked`] 처럼 세션에 걸면 훅이 패닉할 때 풀지 못한 채 커넥션이 풀로 돌아가,
 /// 다른 인스턴스가 그 커넥션이 닫힐 때까지 훅을 부르지 못한다. 트랜잭션 잠금은 롤백되면 풀린다.
 pub async fn run_site_minutely<S: crate::SiteHooks>(state: &AppState, site: &S) -> anyhow::Result<()> {
+    run_site_minutely_within(state, site, SITE_MINUTELY_LIMIT).await
+}
+
+/// [`run_site_minutely`] 와 같되 시간 제한을 받는다. 멈춘 훅은 거기서 버려지고 잠금이 풀린다 (D-330).
+/// 훅이 커밋하지 않은 트랜잭션은 롤백된다.
+pub async fn run_site_minutely_within<S: crate::SiteHooks>(
+    state: &AppState,
+    site: &S,
+    limit: std::time::Duration,
+) -> anyhow::Result<()> {
     let mut lock = state.pool.begin().await?;
     let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
         .bind(LOCK_SITE_MINUTELY)
         .fetch_one(&mut *lock)
         .await?;
     if !got {
-        return Ok(()); // 다른 인스턴스가 실행 중 — 이번 분은 건너뜀
+        return Ok(()); // 다른 인스턴스가 실행 중 — 이번에는 건너뜀
     }
-    let result = site.minutely(state).await;
+    let result = tokio::time::timeout(limit, site.minutely(state))
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("사이트의 분 단위 작업이 {}초 안에 끝나지 않아 멈췄다", limit.as_secs_f32())));
     // 이 트랜잭션은 잠금만 쥔다 — 훅의 쓰기는 훅이 스스로 커밋한다.
     let _ = lock.rollback().await;
     result

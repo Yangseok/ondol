@@ -1,0 +1,64 @@
+{# 작업대 · 회차 탭 (D-330) — 오늘 쓴 글, 회차마다의 내 표시, 지난 이레 기록. #}
+{% extends "desk/base.html" %}
+{% import "desk/macros.html" as m %}
+{% block title %}{{ project.title }} — {{ t(key="dk.desk", lang=lang) }}{% endblock title %}
+{% block desk_action %}{% if next %}<a class="btn btn-primary dk-go" href="/studio/{{ project.id }}/node/{{ next.id }}">{{ t(key="dk.continue", lang=lang) | replace(from="{n}", to=next.no ~ "") }}</a>{% endif %}{% endblock desk_action %}
+{% block desk %}
+<section id="dk-day" class="dk-day">
+  <div class="dk-head">
+    <h1>{% if today.human < 0 %}{% set down = 0 - today.human %}{{ t(key="dk.today_down", lang=lang) | replace(from="{n}", to=m::n(v=down)) }}{% else %}{{ t(key="dk.today", lang=lang) | replace(from="{n}", to=m::n(v=today.human)) }}{% endif %}</h1>
+    {% if goal %}<a class="dk-link" id="dk-goal-open" href="?goal=edit">{{ t(key="dk.goal_change", lang=lang) | replace(from="{n}", to=m::n(v=goal)) }}</a>{% endif %}
+  </div>
+  {% if goal %}
+  {% set shown = percent %}{% if shown > 100 %}{% set shown = 100 %}{% endif %}
+  <div class="dk-bar" role="progressbar" aria-label="{{ t(key="dk.goal", lang=lang) }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ shown }}" aria-valuetext="{{ t(key="dk.goal_text", lang=lang) | replace(from="{n}", to=m::n(v=today.human)) | replace(from="{p}", to=percent ~ "") }}"><i style="width:{{ shown }}%"></i></div>
+  <p class="dk-sub">{% if goal_left > 0 %}{{ t(key="dk.goal_left", lang=lang) | replace(from="{n}", to=m::n(v=goal_left)) }}{% else %}{{ t(key="dk.goal_done", lang=lang) }}{% endif %}{% if today.ai != 0 %} {{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}{% endif %}</p>
+  {% else %}
+  <p class="dk-sub">{{ t(key="dk.goal_none", lang=lang) }} <a class="dk-link" id="dk-goal-open" href="?goal=edit">{{ t(key="dk.goal_set", lang=lang) }}</a></p>
+  {% if today.ai != 0 %}<p class="dk-sub">{{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}</p>{% endif %}
+  {% endif %}
+  <p class="dk-sub">{{ t(key="dk.basis", lang=lang) }}</p>
+</section>
+
+<h2 class="dk-h">{{ t(key="dk.tab_work", lang=lang) }} <small>{{ t(key="dk.stage_note", lang=lang) }}</small></h2>
+{% if episodes %}
+<div class="dk-cols" aria-hidden="true"><span></span><span>{{ t(key="dk.col_title", lang=lang) }}</span><span class="c">{{ t(key="dk.col_chars", lang=lang) }}</span><span>{{ t(key="dk.col_stage", lang=lang) }}</span><span>{{ t(key="dk.col_public", lang=lang) }}</span></div>
+<ul class="dk-eps">
+  {% for e in episodes %}
+  <li class="dk-ep{% if e.next %} cur{% endif %}">
+    <span class="n">{{ e.no }}</span>
+    <span class="t"><a class="ttl" href="/studio/{{ project.id }}/node/{{ e.id }}">{{ e.title }}</a>{% if e.status in ["stale", "needs_review", "generating", "reviewing"] %} <span class="dk-st" data-s="{{ e.status }}">{{ t(key="st.w.s." ~ e.status, lang=lang) }}</span>{% endif %}</span>
+    <span class="c">{% if e.chars > 0 %}{{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=e.chars)) }}{% else %}{{ t(key="dk.no_text", lang=lang) }}{% endif %}</span>
+    <form class="s" method="post" action="/desk/{{ project.id }}/section/{{ e.id }}/stage">
+      {% include "partials/csrf.html" %}
+      <select name="stage" autocomplete="off" aria-label="{{ t(key="dk.stage_label", lang=lang) | replace(from="{n}", to=e.no ~ "") }}" data-no="{{ e.no }}">{% for s in stages %}<option value="{{ s }}"{% if s == e.stage %} selected{% endif %}>{{ t(key="dk.stage." ~ s, lang=lang) }}</option>{% endfor %}</select>
+      <noscript><button class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button></noscript>
+    </form>
+    <span class="p{% if not e.public %} off{% endif %}">{% if e.public %}{{ t(key="dk.public", lang=lang) }}{% else %}{{ t(key="dk.private", lang=lang) }}{% endif %}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="dk-none"><p><b>{{ t(key="dk.empty", lang=lang) }}</b></p><p>{{ t(key="dk.empty_note", lang=lang) }}</p><a class="btn" href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a></div>
+{% endif %}
+
+<details class="dk-week"><summary>{{ t(key="dk.week", lang=lang) }} <small>{{ t(key="dk.week_note", lang=lang) }}</small></summary>
+  <p class="dk-key"><span><i></i>{{ t(key="dk.by_hand", lang=lang) }}</span><span><i class="a"></i>{{ t(key="dk.by_ai", lang=lang) }}</span></p>
+  <table class="dk-log"><thead><tr><th scope="col">{{ t(key="dk.date", lang=lang) }}</th><th class="g" aria-hidden="true"></th><th scope="col" class="r">{{ t(key="dk.hand", lang=lang) }}</th><th scope="col" class="r">AI</th></tr></thead>
+    <tbody>{% for d in week %}<tr><td>{{ m::day(d=d, lang=lang) }}</td><td class="g" aria-hidden="true"><i class="b{% if d.human <= 0 %} z{% endif %}" style="width:{{ d.bar_human }}%"></i>{% if d.ai > 0 %}<i class="b a" style="width:{{ d.bar_ai }}%"></i>{% endif %}</td><td class="r">{{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</td><td class="r">{{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}</td></tr>{% endfor %}</tbody></table>
+  <p class="dk-sub">{{ t(key="dk.week_help", lang=lang) }}</p>
+</details>
+
+<dialog class="dk-side" id="dk-goal" aria-labelledby="dk-goal-h"{% if editing_goal %} open{% endif %}>
+  <header><h2 id="dk-goal-h">{{ t(key="dk.goal", lang=lang) }}</h2><form method="dialog"><button class="dk-x" aria-label="{{ t(key="common.close", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  <form method="post" action="/desk/{{ project.id }}/goal" id="dk-goal-form" data-done="{{ t(key="dk.goal_saved", lang=lang) }}" data-max="{{ goal_max }}">
+    {% include "partials/csrf.html" %}
+    <label for="dk-goal-n">{{ t(key="dk.goal_label", lang=lang) }}</label>
+    <input type="number" id="dk-goal-n" name="chars" inputmode="numeric" autocomplete="off" min="1" max="{{ goal_max }}" step="any" value="{{ goal_value }}" required aria-describedby="dk-goal-help dk-goal-err">
+    <p class="dk-sub" id="dk-goal-help">{{ t(key="dk.goal_help", lang=lang) }}</p>
+    <p class="dk-err" id="dk-goal-err" role="alert" data-range="{{ t(key="dk.goal_range", lang=lang) | replace(from="{n}", to=m::n(v=goal_max)) }}"></p>
+    <button class="btn btn-primary">{{ t(key="common.save", lang=lang) }}</button>
+  </form>
+</dialog>
+<div id="dk-text" hidden data-stage="{{ t(key="dk.stage_saved", lang=lang) }}"></div>
+{% endblock desk %}

@@ -1,0 +1,2 @@
+{# 작품 메뉴의 "작업대" (D-330). 집필 화면과 설정 제안 화면의 메뉴는 그림 없이 글자만 쓴다. #}
+<a href="/desk/{{ project.id }}"{% if studio_screen is defined and studio_screen == "desk" %} class="active" aria-current="page"{% endif %}>{% if studio_screen is defined and studio_screen not in ["node", "proposals"] %}🗓 {% endif %}{{ t(key="dk.desk", lang=lang) }}</a>

@@ -114,6 +114,7 @@ async fn project_for(
 /// 경로의 `{id}`를 읽는다 — 스튜디오의 프로젝트 스코프 라우트는 전부 이 이름을 쓴다.
 /// 핸들러가 `Path<(i64, i64)>` 등으로 다시 꺼내 쓰는 것과 공존한다(경로 파라미터는
 /// 소비되지 않는다).
+#[non_exhaustive]
 pub struct StudioProject {
     pub user: CurrentUser,
     pub project: ProjectFull,

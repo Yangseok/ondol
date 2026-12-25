@@ -4,6 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:3000';
+/**
+ * 어느 사이트를 띄우나 (D-330). 스튜디오 스펙을 골라 돌리면(`npx playwright test studio`) `sites/studio`,
+ * 그 밖에는 `sites/main` 이다. 작업대(studio-desk)는 `sites/studio` 에만 있어 다른 때는 목록에서 뺀다.
+ * 고른 값은 환경에 적어 둔다 — 작업 프로세스는 명령줄을 물려받지 않는다.
+ */
+const STUDIO = (process.env.E2E_SITE ??= process.argv.slice(2).some((a) => /\bstudio/.test(a)) ? 'studio' : 'main') === 'studio';
 
 /**
  * Ondol E2E 설정.
@@ -14,6 +20,7 @@ const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:3000';
  */
 export default defineConfig({
   testDir: './tests',
+  testIgnore: STUDIO ? [] : ['**/studio-desk.spec.ts'],
   globalSetup: './global-setup.ts',
   fullyParallel: false,        // 공유 dev DB라 액션 테스트는 순차 실행이 안전
   workers: 1,
@@ -33,7 +40,7 @@ export default defineConfig({
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    command: 'cargo run',
+    command: STUDIO ? 'cargo run -p studio' : 'cargo run',
     cwd: path.resolve(__dirname, '..'),
     url: BASE_URL,
     reuseExistingServer: true,
@@ -45,6 +52,12 @@ export default defineConfig({
     // dotenvy는 기존 env를 덮지 않으므로 이 값이 .env의 실제 SMTP보다 우선 → E2E가 실 메일 발송 안 함.
     env: {
       ...process.env,
+      // 스튜디오 사이트는 처음 뜰 때 데모 책과 테마를 심는다 — DB 를 따로 주지 않았으면 개발 DB 가 아니라 자기 DB 를 쓴다.
+      ...(STUDIO && {
+        DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://ondol:ondol@localhost:5432/ondol_studio',
+        SITE_TEMPLATE_DIR: 'sites/studio/templates',
+        SITE_I18N_DIR: 'sites/studio/i18n',
+      }),
       // 이 스위트는 한국어 문구를 단언하므로 서버 기본 언어를 ko로 고정한다 (D-095는 기본 en).
       // dev 머신은 .env DEFAULT_LANG=ko라 티가 안 났지만 CI 신선 환경은 미설정 → en이 됐었다.
       DEFAULT_LANG: process.env.DEFAULT_LANG ?? 'ko',

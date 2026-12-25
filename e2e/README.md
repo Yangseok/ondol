@@ -163,3 +163,7 @@ jobs 지원 플로우(가입→지원→중복 차단), reserve 3형태(숙박 �
   관리자+회원 혼합 테스트는 `helpers.adminContext()`로 관리자를 그 테스트 안에서 새로 로그인시켜
   자체완결적으로 만든다.
 - **storageState 재사용**: 관리자 단독 테스트는 global-setup에서 1회 로그인한 storageState를 재사용한다.
+
+## 스튜디오
+
+`npx playwright test studio` 처럼 스튜디오 스펙을 골라 돌리면 `sites/studio` 를 띄운다(D-330). 작업대(`studio-desk`)는 그 사이트에만 있어 전체 실행에서는 빠지고, CI 가 따로 돌린다. `E2E_SITE=main|studio` 로 직접 고를 수도 있다.

@@ -1,0 +1,23 @@
+{# 작업대 · 일정표 탭 (D-330) — 날마다의 기록과 지금의 공개 범위. 넓으면 달력, 좁으면 목록이다. #}
+{% extends "desk/base.html" %}
+{% import "desk/macros.html" as m %}
+{% block title %}{{ project.title }} — {{ t(key="dk.calendar", lang=lang) }}{% endblock title %}
+{% block desk %}
+{% set name = t(key="dk.month", lang=lang) | replace(from="{y}", to=year ~ "") | replace(from="{m}", to=month ~ "") %}
+{% if zone == "Asia/Seoul" %}{% set where = t(key="dk.seoul", lang=lang) %}{% else %}{% set where = zone %}{% endif %}
+<div class="dk-head"><h1>{{ t(key="dk.calendar", lang=lang) }}</h1></div>
+<p class="dk-sub">{% if public_upto > 0 %}{{ t(key="dk.readers", lang=lang) | replace(from="{n}", to=public_upto ~ "") }}{% else %}{{ t(key="dk.readers_none", lang=lang) }}{% endif %} {{ t(key="dk.calendar_note", lang=lang) | replace(from="{tz}", to=where) }}</p>
+<div class="dk-mon">
+  <a href="?month={{ prev_month }}" aria-label="{{ t(key="dk.prev", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+  <h2>{{ name }}</h2>
+  <a href="?month={{ next_month }}" aria-label="{{ t(key="dk.next", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
+</div>
+<p class="dk-key"><span><i></i>{{ t(key="dk.by_hand", lang=lang) }}</span><span><i class="a"></i>{{ t(key="dk.by_ai", lang=lang) }}</span></p>
+<table class="dk-cal"><caption class="dk-sr">{{ t(key="dk.month_caption", lang=lang) | replace(from="{month}", to=name) }}</caption>
+  <thead><tr>{% for w in t(key="dk.weekdays", lang=lang) | split(pat=",") %}<th scope="col">{{ w }}</th>{% endfor %}</tr></thead>
+  <tbody><tr>{% for x in lead %}<td></td>{% endfor %}{% for d in days %}{% if d.weekday == 0 and not loop.first %}</tr><tr>{% endif %}<td data-day="{{ d.date }}"{% if d.today %} class="tdy" aria-current="date"{% elif d.past %} class="past"{% endif %}><span class="d">{{ d.dom }}</span>{% if d.human is number %}<span class="it"><span class="dk-sr">{{ t(key="dk.hand", lang=lang) }} </span>{{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</span>{% if d.ai != 0 %}<span class="it a">AI {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}</span>{% endif %}{% endif %}</td>{% endfor %}{% for x in trail %}<td></td>{% endfor %}</tr></tbody>
+</table>
+{% if not blank %}<ul class="dk-ag">{% for d in days %}{% if d.human is number %}
+  <li><span>{{ m::day(d=d, lang=lang) }}</span><b>{{ t(key="dk.hand", lang=lang) }} {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</b><span class="a">{% if d.ai != 0 %}AI {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}{% endif %}</span></li>{% endif %}{% endfor %}
+</ul>{% else %}<p class="dk-none">{{ t(key="dk.month_empty", lang=lang) }}</p>{% endif %}
+{% endblock desk %}
