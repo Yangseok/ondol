@@ -3,16 +3,24 @@
 //! 트랙 A: 기존 /books 리더를 `themes/studio`로 리스타일(몰입형).
 //! 트랙 B: 코어 신규 공개 읽기 API(/api/v1/books/*, D-112)로 서가·본문 렌더.
 
-mod desk;
 pub mod daily;
+mod desk;
+mod reader;
+pub mod release;
+mod schedule;
+
+use std::path::Path;
 
 use ondol_core::axum::Router;
 use ondol_core::demo;
 use ondol_core::sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
-use ondol_core::{anyhow, chrono, AppState, SiteHooks};
+use ondol_core::{anyhow, chrono, tokio, AppState, SiteHooks};
 
 const DEMO_CLIENT_ID: &str = "studio-headless";
 const DEMO_CLIENT_SECRET: &str = "studio-headless-demo-secret";
+
+/// 분 단위 훅에서 일 하나가 쓸 수 있는 시간. 훅 전체의 시간보다 짧아야 멈춘 쪽의 이름을 알린다.
+const JOB_LIMIT: std::time::Duration = std::time::Duration::from_secs(25);
 
 pub struct StudioSite;
 
@@ -22,15 +30,33 @@ impl SiteHooks for StudioSite {
     }
 
     fn routes(&self) -> Router<AppState> {
-        desk::routes()
+        desk::routes().merge(schedule::routes()).merge(reader::routes())
     }
 
-    /// 방금 확정한 글을 하루 기록에 더한다 (D-330).
+    /// 때가 된 예약을 공개하고(D-331) 아직 세지 않은 글을 하루 기록에 더한다(D-330).
+    /// 둘은 따로 돈다 — 한쪽이 실패하거나 멈춰도 다른 쪽은 끝까지 하고, 오류는 모두 알린다.
     async fn minutely(&self, state: &AppState) -> anyhow::Result<()> {
-        daily::recount_recent(&state.pool, state.config.timezone(), chrono::Utc::now()).await
+        let (releases, log) = tokio::join!(
+            tokio::time::timeout(JOB_LIMIT, release::run_due(&state.pool)),
+            tokio::time::timeout(JOB_LIMIT, daily::catch_up(&state.pool, state.config.timezone(), chrono::Utc::now())),
+        );
+        let failed: Vec<String> = [("예약 공개", releases), ("하루 기록", log)]
+            .into_iter()
+            .filter_map(|(job, done)| match done {
+                Ok(Ok(())) => None,
+                Ok(Err(e)) => Some(format!("{job}: {e:#}")),
+                Err(_) => Some(format!("{job}: {}초 안에 끝나지 않았다", JOB_LIMIT.as_secs())),
+            })
+            .collect();
+        anyhow::ensure!(failed.is_empty(), "{}", failed.join(" / "));
+        Ok(())
     }
 
     async fn init_db(&self, db: &DatabaseConnection) -> anyhow::Result<()> {
+        let missing = missing_overlays(|key| std::env::var(key).ok());
+        if !missing.is_empty() {
+            tracing::warn!("작업대(/desk)의 화면이나 문구를 찾지 못했습니다. 다음 설정을 확인하세요: {} (sites/studio/docs/SITE.md)", missing.join(", "));
+        }
         create_tables(db).await?;
         seed_book(db).await?;
         // 헤드리스 프런트용 고정 OAuth 클라이언트 (D-142) — 시크릿은 `HEADLESS_DEMO_SECRET` 로 재정의.
@@ -46,8 +72,17 @@ impl SiteHooks for StudioSite {
     }
 }
 
-/// 작업대의 표 (D-330) — 코어의 표에 매달리기만 하고 코어의 표는 바꾸지 않는다.
-/// 되돌리려면 `DROP TABLE studio_section_stage, studio_goals, studio_daily_log`.
+/// 작업대가 쓰는 화면과 문구 가운데 이 설정으로는 찾지 못하는 것. 없으면 `/desk` 가 500 이고 메뉴에도 나오지 않는다.
+pub fn missing_overlays(var: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    [("SITE_TEMPLATE_DIR", "desk/index.html"), ("SITE_I18N_DIR", "ko.json")]
+        .into_iter()
+        .filter(|(key, file)| !var(key).is_some_and(|dir| Path::new(&dir).join(file).is_file()))
+        .map(|(key, _)| key)
+        .collect()
+}
+
+/// 작업대의 표 (D-330, D-331) — 코어의 표에 매달리기만 하고 코어의 표는 바꾸지 않는다.
+/// 되돌리려면 `DROP TABLE studio_section_stage, studio_goals, studio_daily_log, studio_daily_cursor, studio_releases, studio_reader_reviews`.
 pub async fn create_tables(db: &DatabaseConnection) -> anyhow::Result<()> {
     db.execute_unprepared(
         "CREATE TABLE IF NOT EXISTS studio_section_stage (
@@ -62,7 +97,34 @@ pub async fn create_tables(db: &DatabaseConnection) -> anyhow::Result<()> {
              day DATE NOT NULL,
              human_chars BIGINT NOT NULL DEFAULT 0,
              ai_applied_chars BIGINT NOT NULL DEFAULT 0,
-             PRIMARY KEY (project_id, day));",
+             PRIMARY KEY (project_id, day));
+         -- 어디까지 세었는가. 줄은 하나뿐이다.
+         CREATE TABLE IF NOT EXISTS studio_daily_cursor (
+             single BOOLEAN PRIMARY KEY DEFAULT true CHECK (single),
+             counted_to TIMESTAMPTZ NOT NULL);
+         -- 예약 공개. 회차마다 대기 중인 예약은 하나다.
+         CREATE TABLE IF NOT EXISTS studio_releases (
+             id BIGSERIAL PRIMARY KEY,
+             project_id BIGINT NOT NULL REFERENCES book_projects(id) ON DELETE CASCADE,
+             node_id BIGINT NOT NULL REFERENCES book_nodes(id) ON DELETE CASCADE,
+             publish_at TIMESTAMPTZ NOT NULL,
+             status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','blocked','canceled')),
+             reason TEXT NOT NULL DEFAULT '',
+             done_at TIMESTAMPTZ,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+         CREATE UNIQUE INDEX IF NOT EXISTS uq_studio_releases_pending ON studio_releases(node_id) WHERE status = 'pending';
+         CREATE INDEX IF NOT EXISTS idx_studio_releases_due ON studio_releases(publish_at) WHERE status = 'pending';
+         CREATE INDEX IF NOT EXISTS idx_studio_releases_project ON studio_releases(project_id);
+         CREATE INDEX IF NOT EXISTS idx_studio_releases_node ON studio_releases(node_id);
+         -- 가상 독자의 평. 모델이 쓴 글이라 보이기만 한다.
+         CREATE TABLE IF NOT EXISTS studio_reader_reviews (
+             id BIGSERIAL PRIMARY KEY,
+             node_id BIGINT NOT NULL REFERENCES book_nodes(id) ON DELETE CASCADE,
+             persona TEXT NOT NULL,
+             body TEXT NOT NULL,
+             content_version BIGINT NOT NULL,
+             created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+         CREATE INDEX IF NOT EXISTS idx_studio_reader_reviews_node ON studio_reader_reviews(node_id, id);",
     )
     .await?;
     Ok(())

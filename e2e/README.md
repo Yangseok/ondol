@@ -166,4 +166,4 @@ jobs 지원 플로우(가입→지원→중복 차단), reserve 3형태(숙박 �
 
 ## 스튜디오
 
-`npx playwright test studio` 처럼 스튜디오 스펙을 골라 돌리면 `sites/studio` 를 띄운다(D-330). 작업대(`studio-desk`)는 그 사이트에만 있어 전체 실행에서는 빠지고, CI 가 따로 돌린다. `E2E_SITE=main|studio` 로 직접 고를 수도 있다.
+`npx playwright test studio` 처럼 스튜디오 스펙을 골라 돌리면 `sites/studio` 를 띄운다(D-330). 작업대(`studio-desk`)는 그 사이트에만 있어 전체 실행에서는 빠지고, CI 가 따로 돌린다. `DATABASE_URL` 을 주지 않으면 `ondol_studio_e2e` 를 쓴다 — 없으면 먼저 만든다(`docker exec ondol-pg createdb -U ondol ondol_studio_e2e`). 예약 공개는 서버의 1분 작업을 그대로 기다리므로 그 테스트 하나가 1~3분 걸린다. `E2E_SITE=main|studio` 로 직접 고를 수도 있다.

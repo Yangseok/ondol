@@ -12,10 +12,10 @@
   {% if goal %}
   {% set shown = percent %}{% if shown > 100 %}{% set shown = 100 %}{% endif %}
   <div class="dk-bar" role="progressbar" aria-label="{{ t(key="dk.goal", lang=lang) }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ shown }}" aria-valuetext="{{ t(key="dk.goal_text", lang=lang) | replace(from="{n}", to=m::n(v=today.human)) | replace(from="{p}", to=percent ~ "") }}"><i style="width:{{ shown }}%"></i></div>
-  <p class="dk-sub">{% if goal_left > 0 %}{{ t(key="dk.goal_left", lang=lang) | replace(from="{n}", to=m::n(v=goal_left)) }}{% else %}{{ t(key="dk.goal_done", lang=lang) }}{% endif %}{% if today.ai != 0 %} {{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}{% endif %}</p>
+  <p class="dk-sub">{% if goal_left > 0 %}{{ t(key="dk.goal_left", lang=lang) | replace(from="{n}", to=m::n(v=goal_left)) }}{% else %}{{ t(key="dk.goal_done", lang=lang) }}{% endif %}{% if today.ai != 0 %} {% if today.ai < 0 %}{% set less = 0 - today.ai %}{{ t(key="dk.ai_apart_down", lang=lang) | replace(from="{n}", to=m::n(v=less)) }}{% else %}{{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}{% endif %}{% endif %}</p>
   {% else %}
   <p class="dk-sub">{{ t(key="dk.goal_none", lang=lang) }} <a class="dk-link" id="dk-goal-open" href="?goal=edit">{{ t(key="dk.goal_set", lang=lang) }}</a></p>
-  {% if today.ai != 0 %}<p class="dk-sub">{{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}</p>{% endif %}
+  {% if today.ai != 0 %}<p class="dk-sub">{% if today.ai < 0 %}{% set less = 0 - today.ai %}{{ t(key="dk.ai_apart_down", lang=lang) | replace(from="{n}", to=m::n(v=less)) }}{% else %}{{ t(key="dk.ai_apart", lang=lang) | replace(from="{n}", to=m::n(v=today.ai)) }}{% endif %}</p>{% endif %}
   {% endif %}
   <p class="dk-sub">{{ t(key="dk.basis", lang=lang) }}</p>
 </section>
@@ -34,7 +34,7 @@
       <select name="stage" autocomplete="off" aria-label="{{ t(key="dk.stage_label", lang=lang) | replace(from="{n}", to=e.no ~ "") }}" data-no="{{ e.no }}">{% for s in stages %}<option value="{{ s }}"{% if s == e.stage %} selected{% endif %}>{{ t(key="dk.stage." ~ s, lang=lang) }}</option>{% endfor %}</select>
       <noscript><button class="btn btn-sm">{{ t(key="common.save", lang=lang) }}</button></noscript>
     </form>
-    <span class="p{% if not e.public %} off{% endif %}">{% if e.public %}{{ t(key="dk.public", lang=lang) }}{% else %}{{ t(key="dk.private", lang=lang) }}{% endif %}</span>
+    <span class="p{% if e.public == "private" %} off{% elif e.public == "blocked" %} bad{% endif %}">{% if e.public == "public" %}{{ t(key="dk.public", lang=lang) }}{% elif e.public == "private" %}{{ t(key="dk.private", lang=lang) }}{% elif e.public == "blocked" %}{{ t(key="dk.public_blocked", lang=lang) }}{% else %}{{ e.public }}{% endif %}</span>
   </li>
   {% endfor %}
 </ul>
@@ -51,7 +51,7 @@
 
 <dialog class="dk-side" id="dk-goal" aria-labelledby="dk-goal-h"{% if editing_goal %} open{% endif %}>
   <header><h2 id="dk-goal-h">{{ t(key="dk.goal", lang=lang) }}</h2><form method="dialog"><button class="dk-x" aria-label="{{ t(key="common.close", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
-  <form method="post" action="/desk/{{ project.id }}/goal" id="dk-goal-form" data-done="{{ t(key="dk.goal_saved", lang=lang) }}" data-max="{{ goal_max }}">
+  <form method="post" action="/desk/{{ project.id }}/goal" class="dk-f" id="dk-goal-form" data-done="{{ t(key="dk.goal_saved", lang=lang) }}" data-max="{{ goal_max }}">
     {% include "partials/csrf.html" %}
     <label for="dk-goal-n">{{ t(key="dk.goal_label", lang=lang) }}</label>
     <input type="number" id="dk-goal-n" name="chars" inputmode="numeric" autocomplete="off" min="1" max="{{ goal_max }}" step="any" value="{{ goal_value }}" required aria-describedby="dk-goal-help dk-goal-err">

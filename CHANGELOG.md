@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-330)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-331)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -91,6 +91,11 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **Added**(D-329): 템플릿 자리 `studio/site_nav.html` — 작품 메뉴에 사이트 항목을 넣는다. 코어에서는 비어 있다. `studio/base.html`·`node.html`·`proposals.html` 을 덮어쓴 테마는 "내 책 목록" 뒤에 `{% include "studio/site_nav.html" %}` 를 넣어야 나온다.
 - **Added**(D-330): `sites/studio` 에 작업대(`/desk/{id}`) — 회차 상태, 하루 목표와 기록, 일정표. 표 셋은 그 사이트의 `init_db` 가 만들고 코어 스키마는 그대로다. 화면을 보려면 `SITE_TEMPLATE_DIR`·`SITE_I18N_DIR` 를 `sites/studio` 의 폴더로 둘 것(`sites/studio/.env.studio.example`).
 - **Added**(D-330): `maintenance::run_site_minutely_within`(시간 제한을 받는 시험용 입구). `StudioProject` 는 `#[non_exhaustive]` 다 — 밖에서 분해할 때 `..` 를 붙인다.
+- **보안**(D-331): 공개 범위를 정해 연재하는 책에서 공개한 절을 지우거나 비공개 절을 앞으로 옮기면, 공개한 적 없는 절이 독자 화면과 공개 API 에 열리던 문제를 막았다. 목차를 고칠 때마다 범위를 다시 센다. 이미 열린 절은 되돌리지 않으므로 연재 중인 책은 발행 화면에서 회차 수를 확인할 것.
+- **동작 변경**(D-331): 목차를 새로 만들거나 비우면 정해 둔 공개 범위가 0 이 된다. 제한 없이 공개하는 책은 그대로다.
+- **동작 변경**(D-331): `SiteHooks::minutely` 가 받는 `state` 의 `pool`·`db` 는 훅 전용 풀(커넥션 셋)이다. 문장은 30초, 잠금 기다림은 10초에서 끊긴다.
+- **Added**(D-331): `book::boundary_after`, 템플릿 자리 `studio/site_publish.html`(발행 화면). `studio/publish.html` 을 덮어쓴 테마는 리더 공개 폼 뒤에 `{% include "studio/site_publish.html" %}` 를 넣어야 나온다.
+- **Added**(D-331): `sites/studio` 에 예약 공개와 가상 독자. 표 셋은 그 사이트의 `init_db` 가 만든다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

@@ -1,4 +1,4 @@
-{# 작업대의 틀 (D-330) — 스튜디오 화면에 탭 둘을 얹는다. 탭은 저마다 주소가 있는 링크다. #}
+{# 작업대의 틀 (D-330) — 스튜디오 화면에 탭 셋을 얹는다. 탭은 저마다 주소가 있는 링크다. #}
 {% extends "studio/base.html" %}
 {% block studio %}
 <link rel="stylesheet" href="/desk/desk.css?v={{ asset_version }}">
@@ -7,6 +7,7 @@
     <nav class="dk-tabs" aria-label="{{ t(key="dk.desk", lang=lang) }}">
       <a href="/desk/{{ project.id }}"{% if desk_tab == "work" %} aria-current="page"{% endif %}>{{ t(key="dk.tab_work", lang=lang) }}</a>
       <a href="/desk/{{ project.id }}/calendar"{% if desk_tab == "calendar" %} aria-current="page"{% endif %}>{{ t(key="dk.tab_calendar", lang=lang) }}</a>
+      <a href="/desk/{{ project.id }}/reader"{% if desk_tab == "reader" %} aria-current="page"{% endif %}>{{ t(key="dk.tab_reader", lang=lang) }}</a>
     </nav>
     {% block desk_action %}{% endblock desk_action %}
   </div>

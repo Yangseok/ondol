@@ -83,6 +83,10 @@ up() {
   echo "▸ 백엔드 10 기동 (3001~3010)"
   for id in "${IDS[@]}"; do
     local_port="$(BE_PORT "$id")"
+    # 자기 화면과 문구를 가진 사이트(studio 의 작업대)는 폴더를 알려야 뜬다 (D-330).
+    overlay=()
+    [[ -d "$ROOT/sites/$id/templates" ]] && overlay+=("SITE_TEMPLATE_DIR=$ROOT/sites/$id/templates")
+    [[ -d "$ROOT/sites/$id/i18n" ]] && overlay+=("SITE_I18N_DIR=$ROOT/sites/$id/i18n")
     env -u DATABASE_URL -u BIND_ADDR \
       DATABASE_URL="postgres://ondol:ondol@localhost:5432/ondol_${id}_e2e" \
       BIND_ADDR="127.0.0.1:${local_port}" \
@@ -91,6 +95,7 @@ up() {
       ADMIN_INITIAL_PASSWORD="$ADMIN_PW" \
       UPLOAD_DIR="uploads/e2e-${id}" \
       SMTP_HOST=127.0.0.1 SMTP_PORT=2525 SMTP_USER=e2e SMTP_PASS=e2e SMTP_FROM=e2e@example.test \
+      ${overlay[@]+"${overlay[@]}"} \
       "$ROOT/target/debug/$id" >"$RUN/$id-be.log" 2>&1 &
     echo $! > "$RUN/$id-be.pid"
   done

@@ -5,6 +5,8 @@
 //! (`state.sections().stale_after`). 워커가 `order_index` 기준으로 컨텍스트를 조립하므로
 //! 진행 중에는 전부 거부한다.
 //!
+//! 공개 범위(`published_upto`)는 앞에서부터 센 절의 개수라, 자리를 바꾸면 같은 트랜잭션에서 다시 센다 (D-331).
+//!
 //! 순서 계산 자체는 순수 함수(`book::plan_move`·`first_changed_*`)가 갖고,
 //! 여기서는 그 결과를 반영만 한다.
 
@@ -61,6 +63,31 @@ pub(super) async fn lock_nodes(tx: &mut sqlx::PgConnection, project_id: i64) -> 
         .bind(project_id)
         .execute(tx)
         .await?;
+    Ok(())
+}
+
+/// 절의 순서 — 공개 범위는 이 순서로 센다.
+async fn section_order(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<Vec<i64>> {
+    Ok(sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index, id")
+        .bind(project_id)
+        .fetch_all(tx)
+        .await?)
+}
+
+/// 목차를 바꾼 트랜잭션의 끝에서 공개 범위를 다시 맞춘다 (D-331) — 비공개이던 절이 앞당겨져 열리지 않게.
+/// `before` 는 [`lock_nodes`] 다음에 읽은 순서다. 책 행은 절 다음에 잠근다.
+async fn keep_boundary(tx: &mut sqlx::PgConnection, project_id: i64, before: &[i64]) -> Result<()> {
+    let upto: Option<i64> = sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(project_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
+    let Some(upto) = upto else { return Ok(()) }; // 제한 없이 공개한 책
+    let after = section_order(&mut *tx, project_id).await?;
+    let kept = crate::book::boundary_after(before, &after, upto);
+    if kept != upto {
+        sqlx::query("UPDATE book_projects SET published_upto=$2 WHERE id=$1").bind(project_id).bind(kept).execute(tx).await?;
+    }
     Ok(())
 }
 
@@ -194,7 +221,8 @@ async fn insert_section(
     ui: &str,
     title: &str,
 ) -> Result<()> {
-    shift_from(tx, project_id, pos).await?;
+    shift_from(&mut *tx, project_id, pos).await?;
+    let before = section_order(&mut *tx, project_id).await?;
     sqlx::query(
         "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title,
                                  target_chars, status)
@@ -204,9 +232,9 @@ async fn insert_section(
     .bind(parent_id)
     .bind(pos)
     .bind(title_or_default(ui, title, "st.new_section"))
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    keep_boundary(tx, project_id, &before).await
 }
 
 /// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).
@@ -254,11 +282,13 @@ pub async fn node_delete(
     .fetch_all(&mut *tx)
     .await?;
     enqueue_media_files(&mut *tx, id, Some(&subtree), false).await?;
+    let before = section_order(&mut tx, id).await?;
     sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
         .bind(id)
         .bind(nid)
         .execute(&mut *tx)
         .await?;
+    keep_boundary(&mut tx, id, &before).await?;
     tx.commit().await?;
     if !is_part {
         if let Some(oi) = max_oi {
@@ -310,6 +340,7 @@ pub async fn node_move(
         return Ok(Redirect::to(&format!("/studio/{id}/outline")));
     };
     if crate::book::first_changed_pos(&items, &new_ids).is_some() {
+        let before = section_order(&mut tx, id).await?;
         for (pos, node_id) in new_ids.iter().enumerate() {
             sqlx::query("UPDATE book_nodes SET order_index=$3 WHERE id=$2 AND project_id=$1")
                 .bind(id)
@@ -318,6 +349,7 @@ pub async fn node_move(
                 .execute(&mut *tx)
                 .await?;
         }
+        keep_boundary(&mut tx, id, &before).await?;
         tx.commit().await?;
         // 파급(stale)은 **절의 상대 순서**가 바뀐 경우에만 — 권 구분자만 움직인
         // 이동은 이야기 흐름이 그대로라 제외한다(D-108).

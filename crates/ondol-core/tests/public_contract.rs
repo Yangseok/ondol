@@ -293,7 +293,7 @@ fn studio_opens_only_the_project_guard() {
 /// 의존은 사이트 → 코어 한쪽뿐이다. 스튜디오 사이트 전용 기능의 주소와 표는 코어에 나오지 않는다 (D-329).
 #[test]
 fn core_does_not_know_the_studio_site() {
-    const SITE_ONLY: [&str; 6] = ["/desk", "studio_section_stage", "studio_goals", "studio_daily_log", "studio_releases", "studio_reader_reviews"];
+    const SITE_ONLY: [&str; 7] = ["/desk", "studio_section_stage", "studio_goals", "studio_daily_log", "studio_daily_cursor", "studio_releases", "studio_reader_reviews"];
     fn walk(dir: &std::path::Path, seen: &mut usize) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

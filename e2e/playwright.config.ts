@@ -52,9 +52,10 @@ export default defineConfig({
     // dotenvy는 기존 env를 덮지 않으므로 이 값이 .env의 실제 SMTP보다 우선 → E2E가 실 메일 발송 안 함.
     env: {
       ...process.env,
-      // 스튜디오 사이트는 처음 뜰 때 데모 책과 테마를 심는다 — DB 를 따로 주지 않았으면 개발 DB 가 아니라 자기 DB 를 쓴다.
+      // 스튜디오 사이트는 처음 뜰 때 데모 책과 테마를 심는다 — DB 를 따로 주지 않았으면 개발 DB(ondol, 데모의 ondol_studio)가 아니라 시험 DB 를 쓴다.
+      // 없으면 먼저 만든다: docker exec ondol-pg createdb -U ondol ondol_studio_e2e
       ...(STUDIO && {
-        DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://ondol:ondol@localhost:5432/ondol_studio',
+        DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://ondol:ondol@localhost:5432/ondol_studio_e2e',
         SITE_TEMPLATE_DIR: 'sites/studio/templates',
         SITE_I18N_DIR: 'sites/studio/i18n',
       }),

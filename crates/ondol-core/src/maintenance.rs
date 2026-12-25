@@ -45,26 +45,58 @@ pub async fn run_site_minutely<S: crate::SiteHooks>(state: &AppState, site: &S) 
 }
 
 /// [`run_site_minutely`] 와 같되 시간 제한을 받는다. 멈춘 훅은 거기서 버려지고 잠금이 풀린다 (D-330).
-/// 훅이 커밋하지 않은 트랜잭션은 롤백된다.
+/// 훅이 커밋하지 않은 트랜잭션은 롤백된다. 제한은 잠금을 얻고 돌려주는 데까지 모두 건다.
 pub async fn run_site_minutely_within<S: crate::SiteHooks>(
     state: &AppState,
     site: &S,
     limit: std::time::Duration,
 ) -> anyhow::Result<()> {
-    let mut lock = state.pool.begin().await?;
-    let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(LOCK_SITE_MINUTELY)
-        .fetch_one(&mut *lock)
-        .await?;
-    if !got {
-        return Ok(()); // 다른 인스턴스가 실행 중 — 이번에는 건너뜀
-    }
-    let result = tokio::time::timeout(limit, site.minutely(state))
+    let run = async {
+        let mut lock = state.pool.begin().await?;
+        let got: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
+            .bind(LOCK_SITE_MINUTELY)
+            .fetch_one(&mut *lock)
+            .await?;
+        if !got {
+            return Ok(()); // 다른 인스턴스가 실행 중 — 이번에는 건너뜀
+        }
+        let own = hook_state(state, limit);
+        let result = site.minutely(&own).await;
+        // 이 트랜잭션은 잠금만 쥔다 — 훅의 쓰기는 훅이 스스로 커밋한다.
+        let _ = lock.rollback().await;
+        own.pool.close().await;
+        result
+    };
+    tokio::time::timeout(limit, run)
         .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("사이트의 분 단위 작업이 {}초 안에 끝나지 않아 멈췄다", limit.as_secs_f32())));
-    // 이 트랜잭션은 잠금만 쥔다 — 훅의 쓰기는 훅이 스스로 커밋한다.
-    let _ = lock.rollback().await;
-    result
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("사이트의 분 단위 작업이 {}초 안에 끝나지 않아 멈췄다", limit.as_secs_f32())))
+}
+
+/// 훅에 줄 상태 — DB 커넥션만 따로 쓴다 (D-331).
+///
+/// 훅을 버려도 그 SQL 은 서버에서 계속 돌고, 커넥션은 답이 올 때까지 풀로 돌아오지 않는다. 앱의 풀을 주면 막힘이
+/// 이어지는 동안 1분에 하나씩 빠져 사이트 전체가 멈춘다. 그래서 작은 풀을 새로 만들고, 거기서 보낸 SQL 은 훅의
+/// 제한보다 먼저 **서버가** 끊게 한다. 훅이 SQL 을 보내지 않으면 커넥션도 만들지 않는다.
+fn hook_state(state: &AppState, limit: std::time::Duration) -> AppState {
+    let (statement, lock) = ((limit * 3 / 4).as_millis().max(1), (limit / 4).as_millis().max(1));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(3)
+        .acquire_timeout(limit)
+        .after_connect(move |conn, _| {
+            Box::pin(async move {
+                sqlx::query(
+                    "SELECT set_config('statement_timeout', $1, false), set_config('lock_timeout', $2, false),
+                            set_config('idle_in_transaction_session_timeout', $1, false)",
+                )
+                .bind(statement.to_string())
+                .bind(lock.to_string())
+                .execute(conn)
+                .await
+                .map(|_| ())
+            })
+        })
+        .connect_lazy_with(state.pool.connect_options().as_ref().clone());
+    AppState { db: sea_orm::SqlxPostgresConnector::from_sqlx_postgres_pool(pool.clone()), pool, ..state.clone() }
 }
 
 async fn setting_i64(state: &AppState, key: &str, default: i64) -> i64 {

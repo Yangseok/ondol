@@ -1,0 +1,41 @@
+{# 작업대 · 가상 독자 탭 (D-331) — 회차 하나를 읽힌 평. 평은 모델이 쓴 글이라 글자로만 보인다. #}
+{% extends "desk/base.html" %}
+{% block title %}{{ project.title }} — {{ t(key="dk.tab_reader", lang=lang) }}{% endblock title %}
+{% block desk %}
+<div class="dk-read">
+<div class="dk-head"><h1>{{ t(key="dk.tab_reader", lang=lang) }}</h1></div>
+<p class="dk-sub">{{ t(key="dk.rd.note", lang=lang) }}</p>
+{% if options %}
+<form class="dk-pick" method="get" id="dk-rd-pick">
+  <label for="dk-rd-node">{{ t(key="dk.rd.episode", lang=lang) }}</label>
+  <select id="dk-rd-node" name="node" autocomplete="off">{% for o in options %}<option value="{{ o.id }}"{% if o.id == chosen %} selected{% endif %}>{{ t(key="dk.rel.option", lang=lang) | replace(from="{n}", to=o.no ~ "") | replace(from="{title}", to=o.title) }}</option>{% endfor %}</select>
+  <noscript><button class="btn">{{ t(key="dk.rd.pick", lang=lang) }}</button></noscript>
+</form>
+<form method="post" action="/desk/{{ project.id }}/section/{{ chosen }}/reader-review" id="dk-rd-form" data-est="reader" data-est-node="{{ chosen }}">
+  {% include "partials/csrf.html" %}
+  <fieldset class="dk-pills"><legend>{{ t(key="dk.rd.who", lang=lang) }}</legend>{% for p in personas %}<label><input type="radio" name="persona" value="{{ p }}" autocomplete="off"{% if loop.first %} checked{% endif %}><span>{{ t(key="dk.rd." ~ p, lang=lang) }}</span></label>{% endfor %}</fieldset>
+  <button class="btn btn-primary" id="dk-rd-go"{% if trouble == "no_model" %} disabled{% endif %}>{{ t(key="dk.rd.go", lang=lang) }}</button>
+</form>
+<p class="dk-sub" id="dk-rd-est">{% if tokens %}{{ t(key="dk.rd.estimate", lang=lang) | replace(from="{a}", to=tokens.low | num) | replace(from="{b}", to=tokens.high | num) }}{% endif %}</p>
+<div id="dk-rd-msg" role="status">{% if trouble == "fail" %}<div class="dk-note bad"><p><b>{{ t(key="dk.rd.fail_title", lang=lang) }}</b> {{ t(key="dk.rd.fail", lang=lang) }}</p></div>{% elif trouble %}<div class="dk-note bad"><p>{{ t(key="dk.rd." ~ trouble, lang=lang) }}</p></div>{% endif %}</div>
+<div hidden id="dk-rd-text" data-busy="{{ t(key="dk.rd.busy", lang=lang) }}" data-title="{{ t(key="dk.rd.fail_title", lang=lang) }}" data-fail="{{ t(key="dk.rd.fail", lang=lang) }}" data-quota="{{ t(key="dk.rd.quota", lang=lang) }}" data-no_model="{{ t(key="dk.rd.no_model", lang=lang) }}" data-lost="{{ t(key="dk.rd.lost", lang=lang) }}"></div>
+<link rel="stylesheet" href="/static/studio-report.css?v={{ asset_version }}">
+<dialog id="est-dlg" class="rp-dlg" aria-labelledby="est-title" data-url="/desk/{{ project.id }}/reader/estimate">
+  <h2 id="est-title"></h2>
+  <p id="est-lead" class="rp-lead" hidden></p>
+  <div id="est-box" class="rp-body" aria-live="polite"></div>
+  <div class="rp-go"><button type="button" class="btn btn-primary" id="est-yes"></button><button type="button" class="btn" id="est-no">{{ t(key="st.rp.cancel", lang=lang) }}</button></div>
+  <div hidden>{% for k in ["wait_title", "wait", "fail", "no_model"] %}<i data-k="{{ k }}">{{ t(key="st.rp." ~ k, lang=lang) }}</i>{% endfor %}<i data-k="go_reader">{{ t(key="dk.rd.go", lang=lang) }}</i></div>
+</dialog>
+<script defer src="/static/studio-estimate.js?v={{ asset_version }}"></script>
+{% else %}
+<div class="dk-none"><p>{{ t(key="dk.rd.no_text", lang=lang) }}</p></div>
+{% endif %}
+<div id="dk-rvs">{% for r in reviews %}
+  <article class="dk-rv"><p class="m"><span>{{ t(key="dk.rd.meta", lang=lang) | replace(from="{n}", to=r.no ~ "") | replace(from="{who}", to=t(key="dk.rd." ~ r.who, lang=lang)) }} · {{ r.when }}</span>{% if r.old %} <span class="dk-st" data-s="stale">{{ t(key="dk.rd.old", lang=lang) }}</span>{% endif %}</p>
+    <h2 tabindex="-1"{% if not r.title %} class="dk-sr"{% endif %}>{% if r.title %}{{ r.title }}{% else %}{{ t(key="dk.rd.untitled", lang=lang) }}{% endif %}</h2>{% for p in r.paragraphs %}
+    <p class="x">{{ p }}</p>{% endfor %}</article>{% endfor %}
+  {% if options and not reviews %}<p class="dk-sub">{{ t(key="dk.rd.empty", lang=lang) }}</p>{% endif %}
+</div>
+</div>
+{% endblock desk %}

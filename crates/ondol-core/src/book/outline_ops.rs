@@ -223,6 +223,28 @@ pub fn readable_for_viewer(
     }
 }
 
+/// 목차를 고친 뒤의 공개 절 수 (D-331). `before`·`after` 는 고치기 전과 뒤의 절 순서, `upto` 는 지금의 공개 절 수다.
+///
+/// 공개 범위는 앞에서부터 센 개수라, 목차가 바뀌면 같은 수가 다른 절을 가리킨다. 전에 비공개이던 절은 새 범위에
+/// 절대 들어오지 않는다: 그런 절을 만나면 멈추고, 거기까지 남아 있는 마지막 공개 절에서 끊는다. 공개 절
+/// 사이에 끼운 새 절은 세고, 마지막 공개 절 뒤에 더한 새 절은 세지 않는다(정하지 않은 공개다).
+/// 절 수보다 넓게 정한 범위의 남는 몫은 작가가 앞으로 쓸 절에 준 것이라 그대로 둔다.
+pub fn boundary_after(before: &[i64], after: &[i64], upto: i64) -> i64 {
+    let upto = upto.max(0);
+    let shown = (upto as usize).min(before.len());
+    let was_public: std::collections::HashMap<i64, bool> =
+        before.iter().enumerate().map(|(i, id)| (*id, i < shown)).collect();
+    let mut last = 0;
+    for (id, no) in after.iter().zip(1..) {
+        match was_public.get(id) {
+            Some(false) => break,
+            Some(true) => last = no,
+            None => {}
+        }
+    }
+    last + upto - shown as i64
+}
+
 /// 절 `edited` 를 고쳐 확정하면 독자 화면에서 내려가는 **뒤** 절의 수 (D-315).
 ///
 /// 확정은 뒤의 완성된 절을 stale 로 만들고, 독자에게는 이어지는 완성 구간만 보인다.
@@ -479,5 +501,93 @@ mod tests {
         let items3 = [ch(10), sec(11, 10), ch(20), sec(21, 20)];
         let moved3 = plan_move(&items3, 20, true).unwrap();
         assert_eq!(first_changed_section_pos(&items3, &moved3), Some(1));
+    }
+
+    #[test]
+    fn boundary_after_follows_the_public_sections() {
+        for (before, after, upto, expected, why) in [
+            (&[1, 2, 3, 4][..], &[1, 2, 3, 4][..], 2, 2, "그대로"),
+            (&[1, 2, 3, 4], &[1, 3, 4], 2, 1, "공개 절 삭제"),
+            (&[1, 2, 3, 4], &[1, 2, 4], 2, 2, "비공개 절 삭제"),
+            (&[1, 2, 3, 4], &[1, 3, 2, 4], 2, 1, "경계를 넘는 이동"),
+            (&[1, 2, 3, 4], &[2, 1, 3, 4], 2, 2, "경계 안의 이동"),
+            (&[1, 2, 3, 4], &[3, 4, 1, 2], 2, 0, "비공개 장이 맨 앞으로"),
+            (&[1, 2, 3], &[1, 9, 2, 3], 2, 3, "경계 안 삽입"),
+            (&[1, 2, 3], &[9, 1, 2, 3], 2, 3, "맨 앞 삽입"),
+            (&[1, 2, 3], &[1, 2, 9, 3], 2, 2, "경계 바로 뒤 삽입"),
+            (&[1, 2], &[1, 2, 9], 2, 2, "전부 공개한 책의 끝에 더하기"),
+            (&[1, 2, 3], &[9, 1, 2, 3], 0, 0, "공개한 것이 없는 책"),
+            (&[1, 2], &[], 2, 0, "모두 삭제"),
+            (&[], &[9], 0, 0, "빈 책"),
+            // 있는 것보다 넓게 정한 범위: 앞으로 쓸 회차 몫은 작가가 정한 만큼 그대로다.
+            (&[1, 2], &[1, 2, 9], 5, 5, "넓은 범위에 더하기"),
+            (&[1, 2], &[2], 5, 4, "넓은 범위에서 삭제"),
+            (&[], &[9], 3, 3, "빈 책의 넓은 범위"),
+        ] {
+            assert_eq!(boundary_after(before, after, upto), expected, "{why}: {before:?} → {after:?}, {upto}");
+        }
+    }
+
+    /// 작은 책의 모든 경우와 큰 책의 무작위 목차 — 비공개이던 절은 새 경계 안에 들어오지 않는다.
+    #[test]
+    fn boundary_after_never_opens_a_private_section() {
+        fn check(before: &[i64], after: &[i64], upto: i64) {
+            let case = || format!("{before:?} → {after:?}, {upto}");
+            let new = boundary_after(before, after, upto);
+            assert!(new >= 0, "{}", case());
+            let private = &before[(upto as usize).min(before.len())..];
+            let inside = &after[..(new as usize).min(after.len())];
+            assert!(!inside.iter().any(|id| private.contains(id)), "비공개이던 절이 열렸다: {}", case());
+            // 지나치게 닫지도 않는다: 첫 비공개 절보다 앞에 남은 공개 절은 모두 공개다.
+            let first_private = after.iter().position(|id| private.contains(id)).unwrap_or(after.len());
+            let kept = after[..first_private].iter().rposition(|id| before.contains(id));
+            assert!(kept.is_none_or(|at| at < new as usize), "공개 절이 닫혔다: {}", case());
+            // 범위가 있는 절을 넘지 않으면 끝에 더한 새 절은 비공개다.
+            if upto <= before.len() as i64 {
+                assert_eq!(new, kept.map_or(0, |at| at as i64 + 1), "{}", case());
+            }
+            assert_eq!(boundary_after(after, after, new), new, "다시 셈해도 같다: {}", case());
+        }
+        // 1·2·3 으로 된 책을 새 절 8·9 와 섞은 모든 순서.
+        fn orders(rest: &[i64], head: &mut Vec<i64>, out: &mut Vec<Vec<i64>>) {
+            out.push(head.clone());
+            for (i, id) in rest.iter().enumerate() {
+                let mut left = rest.to_vec();
+                left.remove(i);
+                head.push(*id);
+                orders(&left, head, out);
+                head.pop();
+            }
+        }
+        let mut all = Vec::new();
+        orders(&[1, 2, 3, 8, 9], &mut Vec::new(), &mut all);
+        assert_eq!(all.len(), 326);
+        for after in &all {
+            for upto in 0..=5 {
+                check(&[1, 2, 3], after, upto);
+            }
+        }
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        for _ in 0..20_000 {
+            let before: Vec<i64> = (0..next(30) as i64).collect();
+            let mut after = before.clone();
+            for new_id in 100..100 + next(6) as i64 {
+                match next(3) {
+                    0 if !after.is_empty() => drop(after.remove(next(after.len()))),
+                    1 if !after.is_empty() => {
+                        let (a, b) = (next(after.len()), next(after.len()));
+                        after.swap(a, b);
+                    }
+                    _ => after.insert(next(after.len() + 1), new_id),
+                }
+            }
+            check(&before, &after, next(before.len() + 4) as i64);
+        }
     }
 }

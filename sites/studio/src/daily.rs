@@ -13,7 +13,7 @@ use ondol_core::chrono_tz::Tz;
 use ondol_core::sqlx::{self, PgPool};
 use ondol_core::anyhow;
 
-/// 분 단위 훅이 되돌아보는 시간. 한두 번 걸러도 놓치지 않는다.
+/// 센 곳에서 되돌아보는 시간. 버전의 시각은 트랜잭션이 시작한 때라 조금 늦게 보일 수 있다.
 const LOOK_BACK_MIN: i64 = 3;
 
 /// 하루의 기록.
@@ -78,15 +78,37 @@ pub async fn recount(pool: &PgPool, tz: Tz, project_id: i64, day: NaiveDate) -> 
     Ok(())
 }
 
-/// 방금 버전이 생긴 책의 그날만 다시 센다 — 1분마다 부른다.
+/// 아직 세지 않은 글을 센다 — 1분마다 부른다. 어디까지 세었는지를 적어 두므로 서버가 멈춘 동안의 글도 빠지지 않는다.
+/// 처음에는 어제부터 센다. 오래 멈췄으면 하루치씩 나아가며 적는다 — 중간에 끊겨도 거기서 잇는다.
+pub async fn catch_up(pool: &PgPool, tz: Tz, now: DateTime<Utc>) -> anyhow::Result<()> {
+    let counted: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT counted_to FROM studio_daily_cursor").fetch_optional(pool).await?;
+    let mut at = counted.unwrap_or_else(|| bounds(tz, day_of(tz, now) - Duration::days(1)).0).min(now);
+    loop {
+        let to = (at + Duration::days(1)).min(now);
+        recount_between(pool, tz, at - Duration::minutes(LOOK_BACK_MIN), to).await?;
+        sqlx::query(
+            "INSERT INTO studio_daily_cursor (counted_to) VALUES ($1)
+             ON CONFLICT (single) DO UPDATE SET counted_to = GREATEST(studio_daily_cursor.counted_to, EXCLUDED.counted_to)",
+        )
+        .bind(to)
+        .execute(pool)
+        .await?;
+        if to >= now {
+            return Ok(());
+        }
+        at = to;
+    }
+}
+
+/// 그사이(`from` 제외, `to` 포함) 버전이 생긴 책의 그날들만 다시 센다.
 /// 자정 직후에는 전날에 생긴 버전도 걸리므로 전날이 한 번 더 맞춰지고, 그 뒤로는 바뀌지 않는다.
-pub async fn recount_recent(pool: &PgPool, tz: Tz, now: DateTime<Utc>) -> anyhow::Result<()> {
+pub async fn recount_between(pool: &PgPool, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>) -> anyhow::Result<()> {
     let recent: Vec<(i64, DateTime<Utc>)> = sqlx::query_as(
         "SELECT n.project_id, r.created_at FROM book_node_revisions r JOIN book_nodes n ON n.id = r.node_id
           WHERE r.created_at > $1 AND r.created_at <= $2 AND r.reason IN ('st.rev.edited', 'st.rev.ai_applied')",
     )
-    .bind(now - Duration::minutes(LOOK_BACK_MIN))
-    .bind(now)
+    .bind(from)
+    .bind(to)
     .fetch_all(pool)
     .await?;
     let days: BTreeSet<(i64, NaiveDate)> = recent.into_iter().map(|(project, at)| (project, day_of(tz, at))).collect();

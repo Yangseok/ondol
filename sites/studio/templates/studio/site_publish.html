@@ -1,0 +1,4 @@
+{# 발행 화면에서 공개 범위를 바꾸면 걸어 둔 예약과 부딪칠 수 있다 — 저장하기 전에 묻는다 (D-331). #}
+<div id="dk-pub" hidden data-url="/desk/{{ project.id }}/release/affected" data-unknown="{{ t(key="dk.pub.unknown", lang=lang) }}"></div>
+<noscript><p class="desc">{{ t(key="dk.pub.noscript", lang=lang) }} <a href="/desk/{{ project.id }}/calendar">{{ t(key="dk.calendar", lang=lang) }}</a></p></noscript>
+<script defer src="/desk/publish.js?v={{ asset_version }}"></script>

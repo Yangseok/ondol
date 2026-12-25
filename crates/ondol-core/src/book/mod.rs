@@ -52,7 +52,7 @@ pub use outline_gen::{
     OUTLINE_MANUSCRIPT_CHANGED,
 };
 pub use outline_ops::{
-    first_changed_pos, first_changed_section_pos, group_outline, hidden_after_edit, is_complete_status,
+    boundary_after, first_changed_pos, first_changed_section_pos, group_outline, hidden_after_edit, is_complete_status,
     is_publishable_status, plan_move, readable_for_viewer, reset_plan, GroupedChapter,
     GroupedVolume, NodeKind, OutlineItem, ReaderSection, ResetPlan, COMPLETE_STATUSES,
 };

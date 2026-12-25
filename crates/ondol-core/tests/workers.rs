@@ -571,7 +571,12 @@ enum Act {
     Hold,
     Fail,
     Panic,
+    /// 다른 트랜잭션이 쥔 잠금을 기다리는 SQL.
+    Blocked,
 }
+
+/// [`Act::Blocked`] 가 기다리는 잠금. 이 시험에서만 쓴다.
+const BLOCKED_BY: i64 = 990_329;
 
 impl MinuteSite {
     fn new(act: Act) -> std::sync::Arc<Self> {
@@ -583,7 +588,7 @@ impl MinuteSite {
 }
 
 impl ondol_core::SiteHooks for MinuteSite {
-    async fn minutely(&self, _state: &ondol_core::AppState) -> ondol_core::anyhow::Result<()> {
+    async fn minutely(&self, state: &ondol_core::AppState) -> ondol_core::anyhow::Result<()> {
         self.ran.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.started.notify_one();
         match self.act {
@@ -591,6 +596,9 @@ impl ondol_core::SiteHooks for MinuteSite {
             Act::Hold => self.release.notified().await,
             Act::Fail => ondol_core::anyhow::bail!("사이트 작업 실패"),
             Act::Panic => panic!("사이트 작업 안에서 터짐"),
+            Act::Blocked => {
+                ondol_core::sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(BLOCKED_BY).execute(&state.pool).await?;
+            }
         }
         Ok(())
     }
@@ -664,6 +672,44 @@ async fn minutely_gives_up_on_a_hung_hook() {
 
     run_site_minutely(&other.state, next.as_ref()).await.unwrap();
     assert_eq!((hung.ran(), next.ran()), (1, 1), "멈춘 훅의 잠금이 남아 다른 인스턴스가 돌지 못했다");
+}
+
+/// 훅의 SQL 이 남의 잠금에 막혀도 서버 쪽에서 끊긴다 — 막힘이 이어져도 앱의 풀에서 커넥션이 빠져나가지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocked_hook_sql_never_drains_the_app_pool() {
+    use ondol_core::maintenance::run_site_minutely_within;
+    use std::time::Duration;
+    let _serialize = common::lock_worker_queue().await;
+    let (Some(app), Some(other)) = (TestApp::spawn().await, TestApp::spawn().await) else { return };
+    let mut holder = other.pool.begin().await.unwrap();
+    ondol_core::sqlx::query("SELECT pg_advisory_xact_lock($1)").bind(BLOCKED_BY).execute(&mut *holder).await.unwrap();
+
+    // 시험의 풀은 다섯 자리다. 한 번에 하나씩 빠지면 여섯 번째에는 남는 것이 없다.
+    for n in 1..=6 {
+        let run = run_site_minutely_within(&app.state, MinuteSite::new(Act::Blocked).as_ref(), Duration::from_millis(800)).await;
+        assert!(run.is_err(), "{n}번째: 막힌 SQL 을 알리지 않았다");
+    }
+    tokio::time::timeout(Duration::from_secs(5), ondol_core::sqlx::query("SELECT 1").execute(&app.pool))
+        .await
+        .expect("앱의 풀이 말랐다")
+        .unwrap();
+    // 막힌 SQL 이 서버에도 남지 않는다.
+    let mut waiting = 1_i64;
+    for _ in 0..30 {
+        waiting = ondol_core::sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid = $1::bigint::oid",
+        )
+        .bind(BLOCKED_BY)
+        .fetch_one(&other.pool)
+        .await
+        .unwrap();
+        if waiting == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(waiting, 0, "버린 훅의 SQL 이 서버에서 계속 기다린다");
+    holder.rollback().await.unwrap();
 }
 
 /// `run()` 이 1분마다 부른다 — 함수만 있고 등록이 빠지면 사이트의 훅은 조용히 돌지 않는다.

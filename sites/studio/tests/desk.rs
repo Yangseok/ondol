@@ -1,83 +1,16 @@
 //! 작업대 — 회차 상태, 하루 목표와 기록, 일정표 (D-330).
-//!
-//! 코어의 테스트 하네스를 그대로 쓴다. 표는 [`studio_site::create_tables`] 로만 만든다 —
-//! `init_db` 전체를 부르면 함께 쓰는 시험 DB 에 데모 책과 테마가 남는다.
 
-#[path = "../../../crates/ondol-core/tests/common/mod.rs"]
-mod common;
+mod site;
 
-use common::{TestApp, User};
-use ondol_core::chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use ondol_core::chrono_tz::{self, Tz};
+use ondol_core::chrono::{DateTime, Utc};
+use ondol_core::chrono_tz;
 use ondol_core::sqlx::{self, PgPool};
 use ondol_core::{serde_json, tokio, SiteHooks};
+use site::common::{self, TestApp};
+use site::{book, day, desk, kst, revision, section, writer, KST, ROOT};
 use studio_site::daily::{self, DayLog};
 use studio_site::StudioSite;
 
-const KST: Tz = chrono_tz::Asia::Seoul;
-const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-
-/// 사이트의 라우트·화면·문구·표를 얹은 서버.
-async fn desk() -> Option<TestApp> {
-    static TABLES: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-    let app = TestApp::spawn_with(StudioSite.routes()).await?;
-    TABLES.get_or_init(|| async { studio_site::create_tables(&app.state.db).await.unwrap() }).await;
-    ondol_core::i18n::load_site_overlay(&format!("{ROOT}/i18n"));
-    let mut config = app.state.config.clone();
-    config.site_template_dir = Some(format!("{ROOT}/templates"));
-    app.state.tera.store(std::sync::Arc::new(ondol_core::build_tera(&config, None).unwrap()));
-    Some(app)
-}
-
-async fn writer(app: &TestApp) -> User {
-    let u = app.register().await;
-    app.grant_caps(&u.username, &["studio"]).await;
-    u
-}
-
-async fn book(app: &TestApp, owner: &User, status: &str, upto: Option<i64>) -> i64 {
-    sqlx::query_scalar("INSERT INTO book_projects (title, kind, status, published_upto, created_by) VALUES ('작업대QA', 'fiction', $1, $2, $3) RETURNING id")
-        .bind(status)
-        .bind(upto)
-        .bind(app.user_id(&owner.username).await)
-        .fetch_one(&app.pool)
-        .await
-        .unwrap()
-}
-
-async fn section(pool: &PgPool, pid: i64, order: i64, content: &str, status: &str) -> i64 {
-    sqlx::query_scalar(
-        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title, content, char_count, status)
-         VALUES ($1, $2, 1, 'section', '회차 ' || $2, $3, char_length($3), $4) RETURNING id",
-    )
-    .bind(pid)
-    .bind(order)
-    .bind(content)
-    .bind(status)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-async fn revision(pool: &PgPool, node: i64, at: DateTime<Utc>, source: &str, reason: &str, content: &str) {
-    sqlx::query("INSERT INTO book_node_revisions (node_id, content, source, reason, created_at) VALUES ($1, $2, $3, $4, $5)")
-        .bind(node)
-        .bind(content)
-        .bind(source)
-        .bind(reason)
-        .bind(at)
-        .execute(pool)
-        .await
-        .unwrap();
-}
-
-/// 서울의 벽시계 시각.
-fn kst(y: i32, m: u32, d: u32, h: u32, min: u32, s: u32) -> DateTime<Utc> {
-    KST.with_ymd_and_hms(y, m, d, h, min, s).unwrap().with_timezone(&Utc)
-}
-fn day(y: i32, m: u32, d: u32) -> NaiveDate {
-    NaiveDate::from_ymd_opt(y, m, d).unwrap()
-}
 async fn logged(pool: &PgPool, pid: i64) -> Vec<(String, i64, i64)> {
     daily::between(pool, pid, day(1990, 1, 1), day(2090, 1, 1)).await.unwrap().into_iter().map(|DayLog { day, human, ai }| (day.to_string(), human, ai)).collect()
 }
@@ -191,27 +124,63 @@ async fn closed_day_is_not_recomputed() {
     let node = section(&app.pool, pid, 1, "", "pending").await;
     revision(&app.pool, node, kst(2002, 5, 31, 23, 59, 30), "human", "st.rev.edited", "가나다라").await;
 
+    let recount_recent = |now: DateTime<Utc>| daily::recount_between(&app.pool, KST, now - ondol_core::chrono::Duration::minutes(3), now);
     // 자정이 지난 뒤 처음 도는 때에도 전날의 마지막 글을 놓치지 않는다. 다시 돌아도 같다.
     for _ in 0..2 {
-        daily::recount_recent(&app.pool, KST, kst(2002, 6, 1, 0, 0, 40)).await.unwrap();
+        recount_recent(kst(2002, 6, 1, 0, 0, 40)).await.unwrap();
         assert_eq!(logged(&app.pool, pid).await, [row("2002-05-31", 4, 0)]);
     }
     // 두 인스턴스가 함께 돌아도 같다.
     let now = kst(2002, 6, 1, 0, 1, 0);
-    let (a, b) = tokio::join!(daily::recount_recent(&app.pool, KST, now), daily::recount_recent(&app.pool, KST, now));
+    let (a, b) = tokio::join!(recount_recent(now), recount_recent(now));
     a.and(b).unwrap();
     assert_eq!(logged(&app.pool, pid).await, [row("2002-05-31", 4, 0)]);
 
     // 초기화가 버전을 지워도 지난 날은 남는다. 오늘 것만 다시 센다.
     sqlx::query("DELETE FROM book_node_revisions WHERE node_id=$1").bind(node).execute(&app.pool).await.unwrap();
     revision(&app.pool, node, kst(2002, 6, 1, 9, 0, 0), "human", "st.rev.edited", "가").await;
-    daily::recount_recent(&app.pool, KST, kst(2002, 6, 1, 9, 0, 30)).await.unwrap();
+    recount_recent(kst(2002, 6, 1, 9, 0, 30)).await.unwrap();
     assert_eq!(logged(&app.pool, pid).await, [row("2002-05-31", 4, 0), row("2002-06-01", 1, 0)]);
 
     // 오늘의 버전이 사라졌으면 오늘은 0 으로 고친다.
     sqlx::query("DELETE FROM book_node_revisions WHERE node_id=$1").bind(node).execute(&app.pool).await.unwrap();
     daily::recount(&app.pool, KST, pid, day(2002, 6, 1)).await.unwrap();
     assert_eq!(logged(&app.pool, pid).await, [row("2002-05-31", 4, 0), row("2002-06-01", 0, 0)]);
+}
+
+/// 서버가 멈춘 동안 확정된 글도 다시 뜨면 센다. 그 앞의 지난 날은 다시 세지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writing_during_downtime_is_counted_when_the_hook_returns() {
+    let Some(app) = desk().await else { return };
+    let _one = site::hook_turn(&app.pool).await;
+    let owner = writer(&app).await;
+    let pid = book(&app, &owner, "writing", None).await;
+    let node = section(&app.pool, pid, 1, "", "pending").await;
+    let ago = |hours: i64| Utc::now() - ondol_core::chrono::Duration::hours(hours);
+    let on = |at| daily::day_of(KST, at).to_string();
+    let counted_to = || async { sqlx::query_scalar::<_, DateTime<Utc>>("SELECT counted_to FROM studio_daily_cursor").fetch_one(&app.pool).await.unwrap() };
+
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert!((Utc::now() - counted_to().await).num_seconds() < 60, "센 곳까지를 적지 않았다");
+    // 80 시간 전에 멈췄다: 50 시간 전의 글은 멈춘 동안, 100 시간 전의 글은 그 전의 것이다.
+    sqlx::query("UPDATE studio_daily_cursor SET counted_to=$1").bind(ago(80)).execute(&app.pool).await.unwrap();
+    revision(&app.pool, node, ago(100), "human", "st.rev.edited", "가").await;
+    revision(&app.pool, node, ago(50), "human", "st.rev.edited", "가나다라").await;
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!(logged(&app.pool, pid).await, [row(&on(ago(50)), 3, 0)]);
+
+    // 따라잡은 뒤에는 지난 날을 다시 보지 않는다 — 버전이 지워져도 기록은 남는다.
+    sqlx::query("DELETE FROM book_node_revisions WHERE node_id=$1").bind(node).execute(&app.pool).await.unwrap();
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!(logged(&app.pool, pid).await, [row(&on(ago(50)), 3, 0)]);
+
+    // 처음 까는 서버는 어제부터 센다.
+    let new = book(&app, &owner, "writing", None).await;
+    let node = section(&app.pool, new, 1, "", "pending").await;
+    revision(&app.pool, node, ago(24), "human", "st.rev.edited", "가나").await;
+    sqlx::query("DELETE FROM studio_daily_cursor").execute(&app.pool).await.unwrap();
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!(logged(&app.pool, new).await, [row(&on(ago(24)), 2, 0)]);
 }
 
 /// 코어가 실제로 남기는 버전으로 센다 — 사유 이름이 코어에서 바뀌면 여기서 드러난다.
@@ -232,8 +201,9 @@ async fn real_edits_reach_the_page() {
     // 훅을 기다리지 않아도 화면을 열면 지금까지의 글이 보인다.
     let html = app.cget_text(&owner.client, &page).await;
     assert!(html.contains("오늘 5자 썼습니다"), "직접 쓴 글");
-    assert!(html.contains("AI가 쓴 글을 넣은 2자"), "AI 글은 따로");
+    assert!(html.contains("AI 글을 넣어 늘어난 2자"), "AI 글은 따로");
     // 사이트의 훅도 같은 값을 적는다.
+    let _one = site::hook_turn(&app.pool).await;
     sqlx::query("DELETE FROM studio_daily_log WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
     StudioSite.minutely(&app.state).await.unwrap();
     let today = daily::day_of(KST, Utc::now()).to_string();
@@ -419,7 +389,7 @@ async fn goal_is_saved_per_writer_and_counts_human_text() {
     revision(&app.pool, node, now, "human", "st.rev.ai_applied", &"가".repeat(2999)).await;
     let html = app.cget_text(&owner.client, &page).await;
     assert!(html.contains("aria-valuenow=\"99\"") && html.contains("aria-valuetext=\"1,999자, 목표의 99%\""), "채우지 않았는데 100% 로 보인다");
-    assert!(html.contains("목표까지 1자 남았습니다") && html.contains("넣은 1,000자"), "AI 글이 목표에 섞였다");
+    assert!(html.contains("목표까지 1자 남았습니다") && html.contains("AI 글을 넣어 늘어난 1,000자"), "AI 글이 목표에 섞였다");
     revision(&app.pool, node, now, "human", "st.rev.edited", &"가".repeat(3000)).await;
     let html = app.cget_text(&owner.client, &page).await;
     assert!(html.contains("aria-valuenow=\"100\"") && html.contains("오늘 목표를 채웠습니다"));
@@ -427,6 +397,11 @@ async fn goal_is_saved_per_writer_and_counts_human_text() {
     revision(&app.pool, node, now, "human", "st.rev.edited", "가").await;
     let html = app.cget_text(&owner.client, &page).await;
     assert!(html.contains("오늘 999자 줄었습니다") && html.contains("aria-valuenow=\"0\"") && html.contains("목표까지 2,999자"), "음수");
+    // AI 가 준 짧은 글로 바꿔 줄었으면 "늘어난 −4자"가 아니라 줄었다고 말한다.
+    revision(&app.pool, node, now, "human", "st.rev.edited", &"가".repeat(2000)).await;
+    revision(&app.pool, node, now, "human", "st.rev.ai_applied", "가").await;
+    let html = app.cget_text(&owner.client, &page).await;
+    assert!(html.contains("AI 글을 넣어 줄어든 999자") && !html.contains("늘어난 −"), "AI 글로 줄인 날");
 }
 
 /// 화면이 부르는 저장은 이동 대신 JSON 으로 답한다.
@@ -537,6 +512,17 @@ async fn init_db_is_idempotent() {
     assert_eq!((stored(&app.pool, node).await, logged(&app.pool, pid).await.len()), (None, 0));
 }
 
+/// 화면과 문구의 폴더를 주지 않았으면 기동할 때 무엇이 빠졌는지 말한다.
+#[test]
+fn missing_overlay_settings_are_named() {
+    let of = |templates: Option<String>, words: Option<String>| studio_site::missing_overlays(|k| match k { "SITE_TEMPLATE_DIR" => templates.clone(), "SITE_I18N_DIR" => words.clone(), _ => None });
+    let good = |d: &str| Some(format!("{ROOT}/{d}"));
+    assert_eq!(of(good("templates"), good("i18n")), [""; 0]);
+    assert_eq!(of(None, good("i18n")), ["SITE_TEMPLATE_DIR"]);
+    assert_eq!(of(good("templates"), None), ["SITE_I18N_DIR"]);
+    assert_eq!(of(Some(String::new()), good("없는폴더")), ["SITE_TEMPLATE_DIR", "SITE_I18N_DIR"]);
+}
+
 /// 다른 사이트에는 작업대가 없다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_sites_have_no_desk() {
@@ -571,11 +557,13 @@ fn wording_exists_in_three_languages() {
             used.insert(format!("dk.{}", part.split('"').next().unwrap()));
         }
     };
-    for f in ["templates/desk/base.html", "templates/desk/index.html", "templates/desk/calendar.html", "templates/studio/site_nav.html", "src/desk.rs"] {
-        scan(std::fs::read_to_string(format!("{ROOT}/{f}")).unwrap());
+    for dir in ["templates/desk", "templates/studio", "src"] {
+        for file in std::fs::read_dir(format!("{ROOT}/{dir}")).unwrap() {
+            scan(std::fs::read_to_string(file.unwrap().path()).unwrap());
+        }
     }
     for k in used.iter().filter(|k| !k.ends_with('.')) {
         assert!(ko.contains_key(k), "{k} 문구가 없다");
     }
-    assert!(used.len() > 20);
+    assert!(used.len() > 90);
 }

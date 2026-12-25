@@ -1,4 +1,4 @@
-//! 작업대 — 회차 상태, 하루 목표와 기록, 일정표 (D-330).
+//! 작업대의 회차 탭 — 회차 상태, 하루 목표와 기록 (D-330). 일정표는 [`crate::schedule`], 가상 독자는 [`crate::reader`].
 //!
 //! 책은 [`StudioProject`] 로만 얻는다(스튜디오 권한 + 본인 또는 관리자의 책). 추출기는 책까지만 보므로
 //! 회차 번호는 쓸 때마다 `project_id` 로 다시 확인한다.
@@ -11,7 +11,7 @@ use ondol_core::axum::response::{IntoResponse, Redirect, Response};
 use ondol_core::axum::routing::{get, post};
 use ondol_core::axum::{Form, Json, Router};
 use ondol_core::book::{readable_for_viewer, ReaderSection};
-use ondol_core::chrono::{Datelike, Duration, Months, NaiveDate, Utc};
+use ondol_core::chrono::{Datelike, Duration, NaiveDate, Utc};
 use ondol_core::error::{AppError, Result};
 use ondol_core::handlers::{page_context, render};
 use ondol_core::serde_json::{json, Value};
@@ -20,6 +20,7 @@ use ondol_core::tower_sessions::Session;
 use ondol_core::{sqlx, AppState};
 
 use crate::daily::{self, DayLog};
+use crate::schedule::public_states;
 
 /// 작가가 고르는 회차 상태. 코어의 절 상태(`book_nodes.status`)와 별개의 표시라 집필과 공개에 쓰이지 않는다.
 const STAGES: [&str; 4] = ["idea", "draft", "revise", "done"];
@@ -31,8 +32,8 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/desk/desk.css", get(|| asset("text/css; charset=utf-8", include_str!("../static/desk.css"))))
         .route("/desk/desk.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../static/desk.js"))))
+        .route("/desk/publish.js", get(|| asset("text/javascript; charset=utf-8", include_str!("../static/publish.js"))))
         .route("/desk/{id}", get(index))
-        .route("/desk/{id}/calendar", get(calendar))
         .route("/desk/{id}/goal", post(save_goal))
         .route("/desk/{id}/section/{nid}/stage", post(save_stage))
 }
@@ -42,9 +43,14 @@ async fn asset(kind: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400")], body).into_response()
 }
 
+/// 화면의 스크립트가 불렀는가 — 이동 대신 JSON 으로 답한다.
+pub(crate) fn is_fetch(headers: &HeaderMap) -> bool {
+    headers.get("x-requested-with").is_some_and(|v| v == "fetch")
+}
+
 /// `fetch` 로 부른 저장에는 JSON, 폼으로 부른 저장에는 돌아갈 화면.
 fn saved(headers: &HeaderMap, project_id: i64) -> Response {
-    if headers.get("x-requested-with").is_some_and(|v| v == "fetch") {
+    if is_fetch(headers) {
         Json(json!({ "ok": true })).into_response()
     } else {
         Redirect::to(&format!("/desk/{project_id}")).into_response()
@@ -104,14 +110,14 @@ async fn save_goal(
 }
 
 /// 회차 한 줄.
-type SectionRow = (i64, String, bool, i64, String, Option<String>);
+pub(crate) type SectionRow = (i64, String, bool, i64, String, Option<String>);
 
 /// 책의 회차, 이야기 순서대로.
-async fn sections(state: &AppState, project_id: i64) -> Result<Vec<SectionRow>> {
+pub(crate) async fn sections(state: &AppState, project_id: i64) -> Result<Vec<SectionRow>> {
     Ok(sqlx::query_as(
         "SELECT n.id, n.title, n.content <> '', n.char_count, n.status, s.stage
            FROM book_nodes n LEFT JOIN studio_section_stage s ON s.node_id = n.id
-          WHERE n.project_id = $1 AND n.kind = 'section' ORDER BY n.order_index",
+          WHERE n.project_id = $1 AND n.kind = 'section' ORDER BY n.order_index, n.id",
     )
     .bind(project_id)
     .fetch_all(&state.pool)
@@ -119,7 +125,7 @@ async fn sections(state: &AppState, project_id: i64) -> Result<Vec<SectionRow>> 
 }
 
 /// 지금 독자가 읽을 수 있는 회차 — 독자 화면과 같은 판정을 쓴다.
-fn public_ids(project: &ProjectFull, rows: &[SectionRow]) -> HashSet<i64> {
+pub(crate) fn public_ids(project: &ProjectFull, rows: &[SectionRow]) -> HashSet<i64> {
     if project.status != "published" {
         return HashSet::new();
     }
@@ -173,7 +179,7 @@ async fn index(
         .await?;
 
     let rows = sections(&state, project.id).await?;
-    let public = public_ids(&project, &rows);
+    let public = public_states(&state, &project, &rows).await?;
     let next = next_to_write(&state, project.id, &rows).await?;
     let mut episodes: Vec<Value> = rows
         .iter()
@@ -182,7 +188,7 @@ async fn index(
             // 고른 적 없는 회차: 글이 있으면 초고, 없으면 구상으로 보인다. 저장하지는 않는다.
             let stage = stage.as_deref().unwrap_or(if *has_body { "draft" } else { "idea" });
             json!({ "id": id, "no": i + 1, "title": title, "chars": chars, "status": status, "stage": stage,
-                    "public": public.contains(id), "next": next == Some(i) })
+                    "public": public[i], "next": next == Some(i) })
         })
         .collect();
     episodes.reverse();
@@ -204,57 +210,7 @@ async fn index(
     page(&state, project, ctx, "desk/index.html")
 }
 
-/// "2026-12" → 그달 1일.
-fn month_of(text: &str) -> Option<NaiveDate> {
-    let (year, month) = text.split_once('-')?;
-    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
-    if !digits(year, 4) || !digits(month, 2) {
-        return None;
-    }
-    // 앞뒤 달의 주소도 네 자리 해로 남는 범위.
-    NaiveDate::from_ymd_opt(year.parse().ok().filter(|y| (1000..9999).contains(y))?, month.parse().ok()?, 1)
-}
-
-/// GET /desk/{id}/calendar?month=2026-12
-async fn calendar(
-    State(state): State<AppState>,
-    session: Session,
-    StudioProject { user, project, .. }: StudioProject,
-    Query(query): Query<HashMap<String, String>>,
-) -> Result<Response> {
-    let tz = state.config.timezone();
-    let today = daily::day_of(tz, Utc::now());
-    daily::recount(&state.pool, tz, project.id, today).await?;
-    let first = query.get("month").and_then(|m| month_of(m)).unwrap_or(today - Duration::days(i64::from(today.day0())));
-    let next = first + Months::new(1);
-    let written = daily::between(&state.pool, project.id, first, next - Duration::days(1)).await?;
-    let days: Vec<Value> = first
-        .iter_days()
-        .take_while(|d| *d < next)
-        .map(|day| {
-            let log = written.iter().find(|w| w.day == day && (w.human, w.ai) != (0, 0));
-            json!({ "date": day, "dom": day.day(), "weekday": day.weekday().num_days_from_sunday(), "month": day.month(),
-                    "today": day == today, "past": day < today, "human": log.map(|l| l.human), "ai": log.map(|l| l.ai) })
-        })
-        .collect();
-    let rows = sections(&state, project.id).await?;
-
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("days", &days);
-    ctx.insert("blank", &(!days.iter().any(|d| !d["human"].is_null())));
-    ctx.insert("lead", &(0..first.weekday().num_days_from_sunday()).collect::<Vec<_>>());
-    ctx.insert("trail", &(next.weekday().num_days_from_sunday()..7).filter(|_| next.weekday().num_days_from_sunday() > 0).collect::<Vec<_>>());
-    ctx.insert("year", &first.year());
-    ctx.insert("month", &first.month());
-    ctx.insert("prev_month", &(first - Months::new(1)).format("%Y-%m").to_string());
-    ctx.insert("next_month", &next.format("%Y-%m").to_string());
-    // 공개는 앞에서부터 이어지므로 개수가 곧 마지막 번호다.
-    ctx.insert("public_upto", &public_ids(&project, &rows).len());
-    ctx.insert("desk_tab", "calendar");
-    page(&state, project, ctx, "desk/calendar.html")
-}
-
-fn page(state: &AppState, project: ProjectFull, mut ctx: ondol_core::tera::Context, name: &str) -> Result<Response> {
+pub(crate) fn page(state: &AppState, project: ProjectFull, mut ctx: ondol_core::tera::Context, name: &str) -> Result<Response> {
     ctx.insert("project", &project);
     ctx.insert("studio_screen", "desk");
     ctx.insert("zone", state.config.timezone().name());

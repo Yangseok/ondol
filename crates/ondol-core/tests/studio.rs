@@ -5903,7 +5903,7 @@ fn bible_tables_are_named_only_where_listed() {
 /// 호출이 늘면 `model_calls_are_all_covered_by_the_marker_test` 가 걸리고, 여기에 길 이름을 적으면
 /// `hidden_marker_never_reaches_any_model_request` 가 그 길을 실제로 돌렸는지 본다.
 const NOT_FROM_BIBLE: &str = "설정 자료를 쓰지 않음";
-const MODEL_CALLS: [(&str, usize, &[&str]); 8] = [
+const MODEL_CALLS: [(&str, usize, &[&str]); 9] = [
     // 질의 임베딩 — 요지·제목만 보낸다(집필·고른 문장 길에서 함께 불린다).
     ("crates/ondol-core/src/book/context.rs", 1, &["집필·후처리", "고른 문장 polish"]),
     ("crates/ondol-core/src/book/outline_gen.rs", 1, &["목차"]),
@@ -5917,6 +5917,8 @@ const MODEL_CALLS: [(&str, usize, &[&str]); 8] = [
     ("crates/ondol-core/src/handlers/studio/proposals.rs", 1, &["설정 뽑기"]),
     // 일관성 점검 (D-327). 실행 전 예상은 모델도 임베딩도 부르지 않는다.
     ("crates/ondol-core/src/handlers/studio/report.rs", 1, &["리포트"]),
+    // 가상 독자 (D-331) — 회차 본문과 앞 회차 요약만 보낸다. 표식이 없는 것은 사이트의 `reader_review_uses_no_bible_data` 가 본다.
+    ("sites/studio/src/reader.rs", 1, &[NOT_FROM_BIBLE]),
 ];
 
 #[test]
@@ -9124,20 +9126,23 @@ async fn extension_routes_keep_ownership_and_csrf() {
     assert_eq!(genre().await, "확장이 씀");
 }
 
-/// 작품 메뉴에는 사이트가 항목을 넣을 자리가 있다. 채우지 않으면 아무것도 보이지 않는다.
+/// 작품 메뉴와 발행 화면에는 사이트가 채울 자리가 있다. 채우지 않으면 아무것도 보이지 않는다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
-async fn site_nav_slot_is_empty_until_a_site_fills_it() {
+async fn site_slots_are_empty_until_a_site_fills_them() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let pid = new_book(&app, &admin, "메뉴QA").await;
     let nid = ai_section(&app, pid, 1, "본문", "", "drafted").await;
-    let slot = app.state.tera.load().render("studio/site_nav.html", &ondol_core::tera::Context::new()).expect("메뉴의 사이트 자리가 없다");
-    assert_eq!(slot.trim(), "", "채우지 않은 자리에 무언가 보인다");
+    for name in ["studio/site_nav.html", "studio/site_publish.html"] {
+        let slot = app.state.tera.load().render(name, &ondol_core::tera::Context::new()).expect("사이트가 채울 자리가 없다");
+        assert_eq!(slot.trim(), "", "{name}: 채우지 않은 자리에 무언가 보인다");
+    }
 
     let dir = std::env::temp_dir().join(format!("ondol-sitenav-{}", uniq()));
     std::fs::create_dir_all(dir.join("studio")).unwrap();
     std::fs::write(dir.join("studio/site_nav.html"), "<a href=\"/ext/{{ project.id }}\">사이트 메뉴</a>").unwrap();
+    std::fs::write(dir.join("studio/site_publish.html"), "<p>발행 안내 {{ project.id }}</p>").unwrap();
     let mut cfg = app.state.config.clone();
     cfg.site_template_dir = Some(dir.to_string_lossy().into_owned());
     app.state.tera.store(std::sync::Arc::new(ondol_core::build_tera(&cfg, None).unwrap()));
@@ -9148,4 +9153,133 @@ async fn site_nav_slot_is_empty_until_a_site_fills_it() {
         assert_eq!(app.cget_text(&admin.client, &path).await.matches(&link).count(), 1, "{path}");
     }
     assert!(!app.cget_text(&admin.client, "/studio").await.contains("사이트 메뉴"), "책을 고르기 전 화면에는 없다");
+    let publish = app.cget_text(&admin.client, &format!("/studio/{pid}/publish")).await;
+    let reader = publish.split("/publish/reader\"").nth(1).unwrap().split("/publish/board\"").next().unwrap();
+    assert!(reader.contains(&format!("<p>발행 안내 {pid}</p>")), "리더 공개 칸에 없다");
+}
+
+// ── N3: 목차를 고쳐도 비공개 회차가 열리지 않는다 (D-331) ─────────────────────
+
+/// 장 하나에 완성된 회차 `n` 개를 담은 공개 중인 책 — (책, 장, 회차들).
+async fn serial_book(app: &TestApp, u: &common::User, n: i64, upto: Option<i64>) -> (i64, i64, Vec<i64>) {
+    let pid = new_book(app, u, "공개경계QA").await;
+    ondol_core::sqlx::query("UPDATE book_projects SET status='published', published_upto=$2 WHERE id=$1").bind(pid).bind(upto).execute(&app.pool).await.unwrap();
+    let chapter: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, order_index, depth, kind, title) VALUES ($1,0,0,'chapter','장') RETURNING id",
+    ).bind(pid).fetch_one(&app.pool).await.unwrap();
+    let sections = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title, content, status)
+         SELECT $1, $2, i, 1, 'section', i || '화', i || '화 본문', 'approved' FROM generate_series(1, $3) i ORDER BY i RETURNING id",
+    ).bind(pid).bind(chapter).bind(n).fetch_all(&app.pool).await.unwrap();
+    (pid, chapter, sections)
+}
+
+async fn boundary(app: &TestApp, pid: i64) -> Option<i64> {
+    ondol_core::sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap()
+}
+
+/// 손님이 읽을 수 있는 회차. 목차 편집이 남긴 stale 을 걷고 묻는다 — 상태가 우연히 가려 준 것을 통과로 치지 않는다.
+async fn open_to_guests(app: &TestApp, pid: i64) -> Vec<i64> {
+    ondol_core::sqlx::query("UPDATE book_nodes SET status='approved', content='본문' WHERE project_id=$1 AND kind='section'").bind(pid).execute(&app.pool).await.unwrap();
+    let ids: Vec<i64> = ondol_core::sqlx::query_scalar("SELECT id FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index").bind(pid).fetch_all(&app.pool).await.unwrap();
+    let mut open = Vec::new();
+    for id in ids {
+        if app.get(&format!("/books/{pid}/{id}")).await.status() == 200 {
+            open.push(id);
+        }
+    }
+    open
+}
+
+async fn outline_post(app: &TestApp, u: &common::User, pid: i64, path: &str, fields: &[(&str, &str)]) {
+    let res = app.post_form(&u.client, &format!("/studio/{pid}/outline/{path}"), &format!("/studio/{pid}/outline"), fields).await;
+    let to = res.headers().get("location").map(|v| v.to_str().unwrap().to_string()).unwrap_or_default();
+    assert!(res.status() == 303 && !to.contains("err="), "{path}: {} {to}", res.status());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn deleting_a_public_section_keeps_the_next_one_private() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (pid, _, s) = serial_book(&app, &admin, 5, Some(3)).await;
+    outline_post(&app, &admin, pid, &format!("node/{}/delete", s[1]), &[]).await;
+    assert_eq!(boundary(&app, pid).await, Some(2));
+    assert_eq!(open_to_guests(&app, pid).await, [s[0], s[2]], "예약도 발행도 하지 않은 4화가 열렸다");
+    // 장을 지우면 딸린 회차가 함께 사라진다.
+    let (pid, chapter, _) = serial_book(&app, &admin, 3, Some(2)).await;
+    let other = ai_section(&app, pid, 9, "장 밖의 비공개 회차", "요약", "approved").await;
+    outline_post(&app, &admin, pid, &format!("node/{chapter}/delete"), &[]).await;
+    assert_eq!((boundary(&app, pid).await, open_to_guests(&app, pid).await), (Some(0), vec![]), "{other} 이 열렸다");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn deleting_a_private_section_keeps_the_boundary() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (pid, _, s) = serial_book(&app, &admin, 5, Some(3)).await;
+    outline_post(&app, &admin, pid, &format!("node/{}/delete", s[3]), &[]).await;
+    assert_eq!(boundary(&app, pid).await, Some(3));
+    assert_eq!(open_to_guests(&app, pid).await, s[..3]);
+    // 제한 없이 공개한 책은 제한 없는 채로 둔다.
+    let (pid, _, s) = serial_book(&app, &admin, 3, None).await;
+    outline_post(&app, &admin, pid, &format!("node/{}/delete", s[0]), &[]).await;
+    assert_eq!(boundary(&app, pid).await, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn moving_across_the_boundary_never_opens_the_private_one() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    for (moved, dir) in [(2, "down"), (3, "up")] {
+        let (pid, _, s) = serial_book(&app, &admin, 5, Some(3)).await;
+        outline_post(&app, &admin, pid, &format!("node/{}/move", s[moved]), &[("dir", dir)]).await;
+        assert_eq!(boundary(&app, pid).await, Some(2), "{dir}");
+        assert_eq!(open_to_guests(&app, pid).await, s[..2], "{dir}: 비공개이던 4화가 3화 자리로 와서 열렸다");
+    }
+    // 공개된 것끼리 자리를 바꾸면 그대로다.
+    let (pid, _, s) = serial_book(&app, &admin, 5, Some(3)).await;
+    outline_post(&app, &admin, pid, &format!("node/{}/move", s[0]), &[("dir", "down")]).await;
+    assert_eq!((boundary(&app, pid).await, open_to_guests(&app, pid).await), (Some(3), vec![s[1], s[0], s[2]]));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn inserting_counts_only_between_public_sections() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 공개된 회차 사이에 끼우면 뒤의 공개 회차가 밀려나지 않는다.
+    let (pid, _, s) = serial_book(&app, &admin, 5, Some(3)).await;
+    outline_post(&app, &admin, pid, "add", &[("kind", "section"), ("after", &s[0].to_string())]).await;
+    assert_eq!(boundary(&app, pid).await, Some(4));
+    let open = open_to_guests(&app, pid).await;
+    assert!(open.len() == 4 && open[0] == s[0] && open[2..] == s[1..3], "{open:?}");
+    // 마지막 공개 회차 바로 뒤나 맨 끝에 더한 회차는 비공개로 시작한다.
+    for (n, upto) in [(5, 3), (3, 3)] {
+        let (pid, _, s) = serial_book(&app, &admin, n, Some(upto)).await;
+        outline_post(&app, &admin, pid, "add", &[("kind", "section"), ("after", &s[2].to_string())]).await;
+        assert_eq!((boundary(&app, pid).await, open_to_guests(&app, pid).await), (Some(3), s[..3].to_vec()), "{n}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_new_outline_starts_with_nothing_public() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let (pid, _, _) = serial_book(&app, &admin, 3, Some(2)).await;
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id, kind, directive) VALUES ($1,'outline','{}')").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    let titles: Vec<String> = ondol_core::sqlx::query_scalar("SELECT title FROM book_nodes WHERE project_id=$1 AND kind='section'").bind(pid).fetch_all(&app.pool).await.unwrap();
+    assert_eq!(titles, ["새 절"], "목차를 다시 만들지 못했다");
+    assert_eq!((boundary(&app, pid).await, open_to_guests(&app, pid).await), (Some(0), vec![]), "다시 만든 목차의 새 회차가 열렸다");
+    llm.finish(&app, pid).await;
+    // 목차를 통째로 지운 뒤 다시 공개해도 옛 범위가 살아나지 않는다.
+    let (pid, _, _) = serial_book(&app, &admin, 3, Some(2)).await;
+    outline_post(&app, &admin, pid, "clear", &[]).await;
+    assert_eq!(boundary(&app, pid).await, Some(0));
 }

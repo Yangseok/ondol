@@ -469,7 +469,8 @@ pub async fn outline_clear(
     // 노드에 붙은 표지·BGM 파일 정리(책 레벨 표지·테마는 보존, D-108 ③).
     enqueue_media_files(&mut *tx, id, None, false).await?;
     sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
+    // 공개 범위가 정해져 있었으면 0 으로 — 새로 쓴 절이 옛 범위로 열리지 않게 (D-331). 제한 없음은 그대로 둔다.
+    sqlx::query("UPDATE book_projects SET status='planning', paused=false, published_upto=CASE WHEN published_upto IS NOT NULL THEN 0 END WHERE id=$1")
         .bind(id)
         .execute(&mut *tx)
         .await?;

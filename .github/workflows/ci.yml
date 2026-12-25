@@ -154,9 +154,9 @@ jobs:
       - name: Playwright test (sites/studio)
         working-directory: e2e
         env:
-          DATABASE_URL: postgres://ondol:ondol@localhost:5432/ondol_studio
+          DATABASE_URL: postgres://ondol:ondol@localhost:5432/ondol_studio_e2e
         run: |
-          PGPASSWORD=ondol psql -h localhost -U ondol -d ondol -c 'CREATE DATABASE ondol_studio'
+          PGPASSWORD=ondol psql -h localhost -U ondol -d ondol -c 'CREATE DATABASE ondol_studio_e2e'
           npx playwright test studio-desk
       - uses: actions/upload-artifact@v4
         if: failure()

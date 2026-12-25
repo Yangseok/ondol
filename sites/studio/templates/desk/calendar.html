@@ -1,13 +1,16 @@
-{# 작업대 · 일정표 탭 (D-330) — 날마다의 기록과 지금의 공개 범위. 넓으면 달력, 좁으면 목록이다. #}
+{# 작업대 · 일정표 탭 (D-330, D-331) — 날마다의 기록, 예약 공개, 지금의 공개 범위. 넓으면 달력, 좁으면 목록이다.
+   예약 패널은 `?reserve=1` 로 연 이 화면에 들어 있다. 스크립트는 그것을 가져와 옆에 띄운다. #}
 {% extends "desk/base.html" %}
 {% import "desk/macros.html" as m %}
 {% block title %}{{ project.title }} — {{ t(key="dk.calendar", lang=lang) }}{% endblock title %}
 {% block desk %}
 {% set name = t(key="dk.month", lang=lang) | replace(from="{y}", to=year ~ "") | replace(from="{m}", to=month ~ "") %}
 {% if zone == "Asia/Seoul" %}{% set where = t(key="dk.seoul", lang=lang) %}{% else %}{% set where = zone %}{% endif %}
-<div class="dk-head"><h1>{{ t(key="dk.calendar", lang=lang) }}</h1></div>
+<div class="dk-head"><h1>{{ t(key="dk.calendar", lang=lang) }}</h1><a class="btn btn-primary dk-go" id="dk-rel-open" data-rel href="?reserve=1&amp;month={{ this_month }}">{{ t(key="dk.rel.open", lang=lang) }}</a></div>
+<div id="dk-cal-body">
 <p class="dk-sub">{% if public_upto > 0 %}{{ t(key="dk.readers", lang=lang) | replace(from="{n}", to=public_upto ~ "") }}{% else %}{{ t(key="dk.readers_none", lang=lang) }}{% endif %} {{ t(key="dk.calendar_note", lang=lang) | replace(from="{tz}", to=where) }}</p>
-<div class="dk-mon">
+{% for b in blocked %}<div class="dk-note bad"><p><b>{{ b.head }}</b> {{ b.then }} {{ b.now }} {{ t(key="dk.rel.not_by_itself", lang=lang) }}</p><a class="btn btn-sm" data-rel href="?reserve=1&amp;node={{ b.node }}&amp;month={{ this_month }}" aria-label="{{ b.head }} {{ t(key="dk.rel.again", lang=lang) }}">{{ t(key="dk.rel.again", lang=lang) }}</a></div>
+{% endfor %}<div class="dk-mon">
   <a href="?month={{ prev_month }}" aria-label="{{ t(key="dk.prev", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
   <h2>{{ name }}</h2>
   <a href="?month={{ next_month }}" aria-label="{{ t(key="dk.next", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a>
@@ -15,9 +18,35 @@
 <p class="dk-key"><span><i></i>{{ t(key="dk.by_hand", lang=lang) }}</span><span><i class="a"></i>{{ t(key="dk.by_ai", lang=lang) }}</span></p>
 <table class="dk-cal"><caption class="dk-sr">{{ t(key="dk.month_caption", lang=lang) | replace(from="{month}", to=name) }}</caption>
   <thead><tr>{% for w in t(key="dk.weekdays", lang=lang) | split(pat=",") %}<th scope="col">{{ w }}</th>{% endfor %}</tr></thead>
-  <tbody><tr>{% for x in lead %}<td></td>{% endfor %}{% for d in days %}{% if d.weekday == 0 and not loop.first %}</tr><tr>{% endif %}<td data-day="{{ d.date }}"{% if d.today %} class="tdy" aria-current="date"{% elif d.past %} class="past"{% endif %}><span class="d">{{ d.dom }}</span>{% if d.human is number %}<span class="it"><span class="dk-sr">{{ t(key="dk.hand", lang=lang) }} </span>{{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</span>{% if d.ai != 0 %}<span class="it a">AI {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}</span>{% endif %}{% endif %}</td>{% endfor %}{% for x in trail %}<td></td>{% endfor %}</tr></tbody>
+  <tbody><tr>{% for x in lead %}<td></td>{% endfor %}{% for d in days %}{% if d.weekday == 0 and not loop.first %}</tr><tr>{% endif %}<td data-day="{{ d.date }}"{% if d.today %} class="tdy" aria-current="date"{% elif d.past %} class="past"{% endif %}>{% if d.at %}<a class="d" data-rel href="?reserve=1&amp;at={{ d.at }}" aria-label="{{ t(key="dk.rel.on_day", lang=lang) | replace(from="{day}", to=d.label) }}">{{ d.dom }}</a>{% else %}<span class="d">{{ d.dom }}</span>{% endif %}{% for i in d.items %}{% if i.kind == "done" %}<span class="it o">{{ i.text }}</span>{% else %}<a class="it {% if i.kind == "blocked" %}b{% else %}w{% endif %}" data-rel href="?reserve=1&amp;node={{ i.node }}&amp;month={{ this_month }}">{{ i.text }}</a>{% endif %}{% endfor %}{% if d.human is number %}<span class="it h">{{ t(key="dk.hand", lang=lang) }} {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</span>{% if d.ai != 0 %}<span class="it a">AI {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}</span>{% endif %}{% endif %}</td>{% endfor %}{% for x in trail %}<td></td>{% endfor %}</tr></tbody>
 </table>
-{% if not blank %}<ul class="dk-ag">{% for d in days %}{% if d.human is number %}
+{% if not blank %}<ul class="dk-ag">{% for d in days %}{% for i in d.items %}
+  <li><span>{{ m::day(d=d, lang=lang) }}</span><b class="{% if i.kind == "blocked" %}bad{% endif %}">{{ i.text }}</b>{% if i.kind != "done" %}<a class="btn btn-sm" data-rel href="?reserve=1&amp;node={{ i.node }}&amp;month={{ this_month }}" aria-label="{{ i.text }} {% if i.kind == "blocked" %}{{ t(key="dk.rel.again", lang=lang) }}{% else %}{{ t(key="dk.rel.view", lang=lang) }}{% endif %}">{% if i.kind == "blocked" %}{{ t(key="dk.rel.again", lang=lang) }}{% else %}{{ t(key="dk.rel.view", lang=lang) }}{% endif %}</a>{% endif %}</li>{% endfor %}{% if d.human is number %}
   <li><span>{{ m::day(d=d, lang=lang) }}</span><b>{{ t(key="dk.hand", lang=lang) }} {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.human)) }}</b><span class="a">{% if d.ai != 0 %}AI {{ t(key="dk.chars", lang=lang) | replace(from="{n}", to=m::n(v=d.ai)) }}{% endif %}</span></li>{% endif %}{% endfor %}
 </ul>{% else %}<p class="dk-none">{{ t(key="dk.month_empty", lang=lang) }}</p>{% endif %}
+</div>
+<div id="dk-rel-box">{% if reserving %}
+<dialog class="dk-side" id="dk-rel" aria-labelledby="dk-rel-h" open>
+  <header><h2 id="dk-rel-h">{% if panel and panel.old %}{{ t(key="dk.rel.title", lang=lang) | replace(from="{n}", to=panel.no ~ "") }}{% else %}{{ t(key="dk.rel.open", lang=lang) }}{% endif %}</h2><form method="dialog"><button class="dk-x" aria-label="{{ t(key="common.close", lang=lang) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></form></header>
+  {% if panel %}
+  <form class="dk-f" method="post" action="/desk/{{ project.id }}/release" id="dk-rel-form">
+    {% include "partials/csrf.html" %}
+    <label for="dk-rel-node">{{ t(key="dk.rel.episode", lang=lang) }}</label>
+    <select id="dk-rel-node" name="node" autocomplete="off">{% for o in panel.options %}<option value="{{ o.id }}"{% if o.id == panel.node %} selected{% endif %}>{{ t(key="dk.rel.option", lang=lang) | replace(from="{n}", to=o.no ~ "") | replace(from="{title}", to=o.title) }}</option>{% endfor %}</select>
+    <label for="dk-rel-at">{{ t(key="dk.rel.at", lang=lang) | replace(from="{tz}", to=where) }}</label>
+    <input type="datetime-local" id="dk-rel-at" name="publish_at" autocomplete="off" value="{{ panel.at }}" required aria-describedby="dk-rel-note">
+    <div id="dk-rel-note" aria-live="polite">
+      {% if panel.error %}<p class="dk-err">{{ panel.error }}</p>{% if panel.unlimited %}<p><a class="dk-link" href="/studio/{{ project.id }}/publish">{{ t(key="dk.rel.unlimited_go", lang=lang) }}</a></p>{% endif %}{% else %}
+      {% if panel.together %}<div class="dk-with"><b>{{ panel.together }}</b><br>{{ t(key="dk.rel.together_note", lang=lang) }}</div>{% endif %}
+      {% if panel.opens_book %}<div class="dk-with">{{ t(key="dk.rel.opens_book", lang=lang) }}</div>{% endif %}
+      {% if panel.not_ready %}<div class="dk-with warn"><b>{{ t(key="dk.rel.will_block", lang=lang) }}</b><br>{% for l in panel.not_ready %}{{ l }}<br>{% endfor %}{{ t(key="dk.rel.will_block_note", lang=lang) }}</div>{% endif %}
+      {% endif %}
+    </div>
+    <noscript><p class="dk-sub">{{ t(key="dk.rel.together_note", lang=lang) }}</p></noscript>
+    <button class="btn btn-primary" id="dk-rel-save">{% if panel.old %}{{ t(key="dk.rel.change", lang=lang) }}{% else %}{{ t(key="dk.rel.save", lang=lang) }}{% endif %}</button>
+    <p class="dk-sub">{{ t(key="dk.rel.late", lang=lang) }}</p>
+  </form>
+  <div id="dk-rel-old">{% if panel.old %}<form class="dk-f dk-f2" method="post" action="/desk/{{ project.id }}/release/{{ panel.old }}/cancel" id="dk-rel-cancel">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="dk.rel.cancel", lang=lang) }}</button></form>{% endif %}</div>
+  {% else %}<p class="dk-f">{{ t(key="dk.rel.none_left", lang=lang) }}</p>{% endif %}
+</dialog>{% endif %}</div>
 {% endblock desk %}

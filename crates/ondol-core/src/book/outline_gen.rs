@@ -385,6 +385,11 @@ pub async fn generate_outline(
             oi += 1;
         }
     }
+    // 정해 둔 공개 범위는 지운 절을 센 것이다 — 새 절은 하나도 공개하지 않은 채 시작한다 (D-331).
+    sqlx::query("UPDATE book_projects SET published_upto=0 WHERE id=$1 AND published_upto > 0")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE book_projects SET status='outlined' WHERE id=$1 AND status='planning'")
         .bind(project_id)
         .execute(&mut *tx)

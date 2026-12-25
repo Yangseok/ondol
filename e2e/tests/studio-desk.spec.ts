@@ -1,11 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { ADMIN_STATE } from '../fixtures';
 import { uniq } from '../helpers';
 
-// 작업대 — 회차 상태, 하루 목표와 기록, 일정표 (D-330). sites/studio 를 띄웠을 때만 돈다(playwright.config.ts).
+// 작업대 — 회차 상태, 하루 목표와 기록, 일정표 (D-330), 예약 공개와 가상 독자 (D-331). sites/studio 를 띄웠을 때만 돈다(playwright.config.ts).
 // STUDIO_SHOTS=폴더 를 주면 화면을 밝은·어두운, 1440·390 폭으로 남긴다. 지난 날의 기록은 화면으로 만들 수 없어,
 // STUDIO_SQL(표준 입력으로 SQL 을 받는 명령)도 주면 넣고 찍는다.
 
@@ -72,7 +74,7 @@ test.describe('작업대', () => {
       const bad: string[] = [];
       let seen = 0;
       for (const el of root.querySelectorAll<HTMLElement>('*')) {
-        const text = el instanceof HTMLInputElement ? el.value : [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join('');
+        const text = el instanceof HTMLInputElement ? (el.type === 'radio' ? '' : el.value) : [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent!.trim()).join('');
         if (!text || !el.checkVisibility() || el.closest('noscript, option, .dk-sr')) continue;
         const layers: number[][] = [];
         for (let n: Element | null = el; n; n = n.parentElement) {
@@ -224,7 +226,7 @@ test.describe('작업대', () => {
     await page.reload();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('오늘 12자 썼습니다');
     await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuetext', '12자, 목표의 60%');
-    await expect(page.locator('#dk-day')).toContainText('목표까지 8자 남았습니다. AI가 쓴 글을 넣은 30자는 따로 셉니다.');
+    await expect(page.locator('#dk-day')).toContainText('목표까지 8자 남았습니다. AI 글을 넣어 늘어난 30자는 따로 셉니다.');
     await fits(page);
     await shot(page, '목표-진행중');
     await write(page, b.pid, b.ids[1], '나'.repeat(8), 0);
@@ -345,5 +347,435 @@ test.describe('작업대', () => {
     await expect(page.locator('.dk')).toContainText('지금 독자는 3화까지 볼 수 있습니다.');
     await fits(page);
     await shot(page, '일정표-있는것');
+  });
+
+  // ── 예약 공개 (D-331) ──
+
+  /** 한국 시간으로 오늘부터 `days` 일 뒤의 `time` — 입력칸에 넣는 값. */
+  const later = (days: number, time = '20:00') => `${new Date(Date.now() + (days * 24 + 9) * 3_600_000).toISOString().slice(0, 10)}T${time}`;
+  const panel = (page: Page) => page.locator('#dk-rel');
+  const reserve = (page: Page, pid: string, node: string, publish_at: string) => post(page, `/desk/${pid}/release`, { node, publish_at });
+  const open = (page: Page, pid: string, upto: number) => post(page, `/studio/${pid}/publish/reader`, { public: 'on', upto: String(upto) });
+  /** 글이 있는 회차 다섯, 앞의 하나만 공개한 책. */
+  async function serial(page: Page, written = 5) {
+    const b = await book(page, ['야간 근무 첫날', '서지 않는 열차', '역무실 한 칸', '분실물 우산', '내일 잃어버릴 것']);
+    for (const id of b.ids.slice(0, written)) await write(page, b.pid, id, '밤의 승강장에 불이 하나 켜져 있었다.', 0);
+    await open(page, b.pid, 1);
+    return b;
+  }
+
+  test('예약을 걸고, 바꾸고, 취소한다', async ({ page }) => {
+    test.setTimeout(90_000);
+    const b = await serial(page);
+    await page.goto(`/desk/${b.pid}/calendar`);
+    await shot(page, '예약-없음');
+    const go = page.getByRole('link', { name: '예약 공개', exact: true });
+    await go.focus();
+    await page.keyboard.press('Enter');
+    const node = page.getByLabel('회차', { exact: true });
+    const at = page.getByLabel('공개할 때 (한국 시간)');
+    await expect(node).toBeFocused();
+    await expect(node.locator('option:checked')).toHaveText('2화 서지 않는 열차');
+    await expect(node.locator('option')).toHaveCount(4); // 공개한 1화는 없다
+    await expect(panel(page)).not.toContainText('함께 공개됩니다');
+    await fits(page);
+    await shot(page, '예약-걸기');
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toHaveCount(0);
+    await expect(go).toBeFocused();
+
+    // 회차를 바꾸면 함께 공개되는 회차를 말한다.
+    await go.click();
+    await at.fill(later(3));
+    await node.selectOption({ label: '4화 분실물 우산' });
+    await expect(panel(page)).toContainText('2~4화가 함께 공개됩니다.');
+    await expect(at).toHaveValue(later(3));
+    await fits(page);
+    await shot(page, '예약-함께공개');
+    await page.locator('#dk-rel-save').click();
+    await expect(panel(page)).toHaveCount(0);
+    await expect(toast(page)).toContainText('4화를');
+    await expect(toast(page)).toContainText('20:00에 공개합니다.');
+    await expect(go).toBeFocused();
+    await expect(page).toHaveURL(`/desk/${b.pid}/calendar?month=${later(3).slice(0, 7)}`);
+    const item = page.locator('.dk-cal').getByRole('link', { name: '20:00 2~4화 공개' });
+    await expect(item).toBeVisible();
+    await fits(page);
+    await shot(page, '예약-대기');
+
+    // 회차 목록에도 보인다. 독자에게는 아직 아니다.
+    await page.getByRole('link', { name: '회차', exact: true }).click();
+    const [, m, d] = later(3).slice(0, 10).split('-');
+    await expect(page.locator('.dk-ep .p')).toHaveText(['비공개', `${m}/${d} 20:00`, `${m}/${d} 20:00`, `${m}/${d} 20:00`, '공개 중']);
+    await fits(page);
+    await shot(page, '예약-회차목록');
+
+    await page.goto(`/desk/${b.pid}/calendar?month=${later(3).slice(0, 7)}`);
+    await item.click();
+    await expect(page.getByRole('dialog', { name: '4화 예약' })).toBeVisible();
+    await expect(at).toHaveValue(later(3));
+    await fits(page);
+    await shot(page, '예약-바꾸기');
+    await at.fill(later(3, '21:30'));
+    await page.getByRole('button', { name: '예약 바꾸기' }).click();
+    await expect(toast(page)).toContainText('21:30에 공개합니다.');
+    await expect(item).toHaveCount(0);
+    await page.locator('.dk-cal').getByRole('link', { name: '21:30 2~4화 공개' }).click();
+    await page.getByRole('button', { name: '예약 취소' }).click();
+    await expect(toast(page)).toHaveText('4화 예약을 취소했습니다.');
+    await expect(page.locator('.dk-cal .it.w')).toHaveCount(0);
+    await expect(go).toBeFocused(); // 누른 칸은 사라졌다
+    await fits(page);
+    await shot(page, '예약-취소');
+  });
+
+  test('걸 수 없는 예약은 까닭을 말하고 걸지 않는다', async ({ page, context }) => {
+    test.setTimeout(90_000);
+    const b = await serial(page, 3);
+    await reserve(page, b.pid, b.ids[2], later(4));
+    await page.goto(`/desk/${b.pid}/calendar`);
+    await page.getByRole('link', { name: '예약 공개', exact: true }).click();
+    const node = page.getByLabel('회차', { exact: true });
+    const at = page.getByLabel('공개할 때 (한국 시간)');
+    const save = page.locator('#dk-rel-save');
+    const why = panel(page).locator('.dk-err');
+
+    await node.selectOption({ label: '2화 서지 않는 열차' });
+    await at.fill(later(6));
+    await expect(why).toContainText('뒤의 3화가');
+    await expect(save).toBeDisabled();
+    await fits(page);
+    await shot(page, '거절-뒤회차순서');
+    await node.selectOption({ label: '4화 분실물 우산' });
+    await at.fill(later(2));
+    await expect(why).toContainText('앞의 3화가 더 늦은');
+    await expect(save).toBeDisabled();
+    await shot(page, '거절-앞회차순서');
+    await at.fill(later(-1));
+    await expect(why).toHaveText('이미 지난 때입니다. 지금보다 뒤로 정해 주세요.');
+    await expect(save).toBeDisabled();
+    await fits(page);
+    await shot(page, '거절-지난시각');
+    await at.fill('');
+    await expect(why).toHaveText('공개할 때를 정해 주세요.');
+
+    // 글이 없는 회차는 걸 수는 있으나 그대로면 막힌다고 말한다.
+    await at.fill(later(5));
+    await expect(panel(page)).toContainText('이대로면 예약이 막힙니다.');
+    await expect(panel(page)).toContainText('4화: 아직 글이 없음');
+    await expect(save).toBeEnabled();
+    await fits(page);
+    await shot(page, '예약-막힐상태');
+
+    // 확인한 뒤에 다른 창에서 순서가 바뀌었어도 서버가 거절한다. 패널은 닫히지 않는다.
+    await reserve(page, b.pid, b.ids[2], later(8));
+    await save.click();
+    await expect(why).toContainText('앞의 3화가 더 늦은');
+    await expect(at).toHaveValue(later(5));
+    // 연결이 끊기거나 로그인이 풀려도 저장된 척하지 않는다.
+    await at.fill(later(9));
+    await expect(save).toBeEnabled();
+    await page.route('**/release', (r) => r.abort());
+    await save.click();
+    await expect(why).toContainText('저장하지 못했습니다');
+    await page.unroute('**/release');
+    const cookies = await context.cookies();
+    await context.clearCookies();
+    await save.click();
+    await expect(why).toContainText('새로 고친 뒤');
+    await context.addCookies(cookies);
+    await page.reload();
+    await expect(page.locator('.dk')).not.toContainText('4화 공개');
+  });
+
+  test('공개할 회차 수를 정하지 않은 책은 발행 화면으로 안내한다', async ({ page }) => {
+    const b = await serial(page);
+    await post(page, `/studio/${b.pid}/publish/reader`, { public: 'on', upto: '' });
+    await write(page, b.pid, b.ids[0], '다시 고친 글이다.', 1); // 뒤 회차는 재검토가 되어 공개되지 않는다
+    await page.goto(`/desk/${b.pid}/calendar?reserve=1`);
+    await expect(panel(page)).toContainText('이 책은 완성한 회차를 모두 바로 공개하고 있습니다.');
+    await expect(page.locator('#dk-rel-save')).toBeDisabled();
+    await fits(page);
+    await shot(page, '거절-모두공개');
+    await page.getByRole('link', { name: '발행 화면으로 가기' }).click();
+    await expect(page).toHaveURL(`/studio/${b.pid}/publish`);
+  });
+
+  test('때가 되면 손님에게 보이고, 공개할 수 없으면 막히고 까닭을 말한다', async ({ page, browser, baseURL }) => {
+    test.setTimeout(240_000);
+    const b = await serial(page);
+    // 앞 회차를 고쳐 뒤가 모두 재검토가 된 책 — 같은 때에 걸어도 이쪽은 열리지 않아야 한다.
+    const stuck = await serial(page);
+    await write(page, stuck.pid, stuck.ids[0], '첫 회차를 고쳤다.', 1);
+    const ctx = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] }, locale: 'ko-KR' });
+    // 공개 API 는 손님에게도 앱의 토큰을 달라고 한다.
+    await page.goto('/developer/apps');
+    await page.fill('form[action="/developer/apps"] input[name="name"]', `E2E예약 ${uniq()}`);
+    await page.locator('form[action="/developer/apps"] input[name="scopes"][value="book:read"]').check();
+    await page.locator('form[action="/developer/apps"] button[type="submit"]').click();
+    const code = async (name: string) => (await page.locator(`tr:has-text("${name}") code`).first().textContent())!.trim();
+    const issued = await ctx.request.post('/api/oauth/token', { form: { grant_type: 'client_credentials', client_id: await code('client_id'), client_secret: await code('client_secret'), scope: 'book:read' } });
+    const headers = { authorization: `Bearer ${(await issued.json()).access_token}` };
+    const guest = { get: (url: string) => ctx.request.get(url, url.startsWith('/api/') ? { headers } : {}) };
+    const seen = async (n: number) => [
+      (await guest.get(`/books/${b.pid}/${b.ids[n]}`)).status(),
+      (await guest.get(`/api/v1/books/${b.pid}/nodes/${b.ids[n]}`)).status(),
+    ];
+    expect(await seen(0)).toEqual([200, 200]);
+    // 책의 차례와 첫 회차에 적힌 글 — 예약하기 전과 뒤가 같아야 한다.
+    const reader = await ctx.newPage();
+    const shown = async () => {
+      const texts = [await (await guest.get(`/api/v1/books/${b.pid}`)).text()];
+      for (const url of [`/books/${b.pid}/${b.ids[0]}`, `/books/${b.pid}`]) { // 차례에는 읽던 곳이 남으므로 나중에 본다
+        await reader.goto(url);
+        texts.push((await reader.locator('main').textContent())!);
+      }
+      return texts;
+    };
+    const before = await shown();
+    expect(before[2]).toContain('야간 근무 첫날');
+
+    // 서버의 1분 작업이 여는 것을 그대로 기다린다 — 분 단위 입력이라 가장 이른 때는 다음다음 분이다.
+    const soon = new Date(Date.now() + 9 * 3_600_000 + 70_000).toISOString().slice(0, 16);
+    for (const x of [b, stuck]) expect(await (await reserve(page, x.pid, x.ids[2], soon)).json()).toMatchObject({ ok: true });
+    for (const n of [1, 2, 3]) expect(await seen(n), `${n + 1}화`).toEqual([404, 404]);
+    expect(await shown(), '예약한 것이 드러난다').toEqual(before);
+    await expect.poll(() => seen(2), { timeout: 200_000, intervals: [3_000] }).toEqual([200, 200]);
+    expect(Date.now() + 9 * 3_600_000, '정한 때보다 먼저 열렸다').toBeGreaterThanOrEqual(Date.parse(`${soon}:00Z`));
+    expect(await seen(1)).toEqual([200, 200]);
+    expect(await seen(3)).toEqual([404, 404]);
+    await page.goto(`/desk/${b.pid}/calendar`);
+    await expect(page.locator('.dk')).toContainText('지금 독자는 3화까지 볼 수 있습니다.');
+    await expect(page.locator('.dk-cal .it.o')).toHaveText('3화 공개함');
+    await fits(page);
+    await shot(page, '예약-완료');
+
+    const note = page.locator('.dk-note.bad');
+    await expect(async () => {
+      await page.goto(`/desk/${stuck.pid}/calendar`);
+      await expect(note).toContainText('공개되지 않았습니다. 그때 앞의 2화가 ‘재검토’ 상태여서 공개할 수 없었습니다. 지금은 2화가 ‘재검토’ 상태입니다. 막힌 예약은 저절로 공개되지 않습니다.', { timeout: 1_000 });
+    }).toPass({ timeout: 70_000 });
+    for (const n of [1, 2]) expect((await guest.get(`/books/${stuck.pid}/${stuck.ids[n]}`)).status()).toBe(404);
+    await expect(page.locator('.dk-cal .it.b')).toContainText('3화 막힘');
+    await fits(page);
+    await shot(page, '예약-막힘');
+    for (const n of [1, 2]) await write(page, stuck.pid, stuck.ids[n], '맞추어 고쳤다.', 1);
+    await page.reload();
+    await expect(note).toContainText('지금은 정리되었습니다.');
+    await note.getByRole('link').click();
+    await expect(page.getByLabel('회차', { exact: true }).locator('option:checked')).toHaveText('3화 역무실 한 칸');
+    await page.locator('#dk-rel-save').click();
+    await expect(toast(page)).toContainText('3화를');
+    await expect(note).toHaveCount(0);
+    await ctx.close();
+  });
+
+  test('발행 화면에서 예약과 부딪치면 묻는다', async ({ page }) => {
+    const b = await serial(page);
+    await reserve(page, b.pid, b.ids[2], later(3));
+    const asked: string[] = [];
+    let yes = false;
+    page.on('dialog', async (d) => { asked.push(d.message()); await (yes ? d.accept() : d.dismiss()); });
+    const upto = page.locator('form[action$="/publish/reader"] [name=upto]');
+    const save = page.locator('form[action$="/publish/reader"] button');
+    const guestSees = async () => (await (await page.request.get(`/desk/${b.pid}/calendar`)).text()).match(/지금 독자는 (\d+)화까지/)?.[1];
+
+    await page.goto(`/studio/${b.pid}/publish`);
+    await upto.fill('4');
+    await save.click();
+    await expect.poll(() => asked.length).toBe(1);
+    expect(asked[0]).toMatch(/^예약해 둔 회차가 지금 바로 공개 범위에 들어갑니다: 3화\(.+ 20:00\)\. 계속할까요\?$/);
+    expect(await guestSees()).toBe('1');
+    // 비공개로 바꿔도 예약은 남는다고 말한다.
+    await page.locator('form[action$="/publish/reader"] [name=public]').uncheck();
+    await save.click();
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked[1]).toContain('예약은 남아 있어');
+    // 확인하지 못해도 조용히 넘어가지 않는다.
+    await page.reload();
+    await page.route('**/release/affected*', (r) => r.abort());
+    await upto.fill('4');
+    await save.click();
+    await expect.poll(() => asked.length).toBe(3);
+    expect(asked[2]).toContain('확인하지 못했습니다');
+    await page.unroute('**/release/affected*');
+    // 부딪치지 않으면 묻지 않는다.
+    await upto.fill('2');
+    await Promise.all([page.waitForEvent('load'), save.click()]);
+    expect(asked).toHaveLength(3);
+    expect(await guestSees()).toBe('2');
+    yes = true;
+    await upto.fill('4');
+    await Promise.all([page.waitForEvent('load'), save.click()]);
+    expect(asked).toHaveLength(4);
+    expect(await guestSees()).toBe('4');
+  });
+
+  test('자바스크립트가 없어도 예약을 걸고 취소한다', async ({ page, browser, baseURL }) => {
+    const b = await serial(page);
+    const ctx = await browser.newContext({ storageState: ADMIN_STATE, javaScriptEnabled: false, baseURL, locale: 'ko-KR' });
+    const plain = await ctx.newPage();
+    await plain.route((u) => !['127.0.0.1', 'localhost'].includes(u.hostname), (r) => r.abort());
+    await plain.goto(`/desk/${b.pid}/calendar`);
+    await plain.getByRole('link', { name: '예약 공개', exact: true }).click();
+    await plain.getByLabel('공개할 때 (한국 시간)').fill(later(-2));
+    await plain.getByRole('button', { name: '예약하기' }).click();
+    await expect(plain.locator('.dk-err')).toHaveText('이미 지난 때입니다. 지금보다 뒤로 정해 주세요.');
+    await expect(plain.getByLabel('공개할 때 (한국 시간)')).toHaveValue(later(-2));
+    await plain.getByLabel('공개할 때 (한국 시간)').fill(later(3));
+    await plain.getByRole('button', { name: '예약하기' }).click();
+    await plain.locator('.dk-cal').getByRole('link', { name: '20:00 2화 공개' }).click();
+    await plain.getByRole('button', { name: '예약 취소' }).click();
+    await expect(plain.locator('.dk-cal .it.w')).toHaveCount(0);
+    await ctx.close();
+  });
+
+  // ── 가상 독자 (D-331) ── 모델은 이 파일이 띄우는 가짜 서버가 흉내 낸다.
+  test.describe('가상 독자', () => {
+    test.describe.configure({ mode: 'serial' });
+    const ANSWER = '# 우산 하나로 끝까지 읽었습니다\n\n폐역 관리인이 왜 혼자 있는지는 몰랐지만, **접수일이 내일**이라는 꼬리표에서 붙잡혔습니다.\n\n<img src=x onerror="window.__xss=1"> 다음 화는 누를 것 같습니다.';
+    let llm: http.Server;
+    let status = 200;
+    let asked: string[] = [];
+    /** 답을 붙잡아 두는 문 — 열기 전까지 모델이 답하지 않는다. */
+    let gate: Promise<void> = Promise.resolve();
+    let preset = '';
+    const PURPOSES = ['studio_critic', 'studio'];
+    const dlg = (page: Page) => page.locator('#est-dlg');
+    const go = (page: Page) => page.locator('#dk-rd-go');
+
+    test.beforeAll(async ({ browser, baseURL }) => {
+      llm = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', async () => {
+          asked.push(body);
+          await gate;
+          res.statusCode = status;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ choices: [{ message: { content: ANSWER } }] }));
+        });
+      });
+      await new Promise<void>((done) => llm.listen(0, '127.0.0.1', done));
+      const ctx = await browser.newContext({ baseURL, storageState: ADMIN_STATE });
+      const page = await ctx.newPage();
+      const name = `e2e-독자-${uniq()}`;
+      await post(page, '/admin/ai/preset', {
+        name, provider: 'openai_compat', model: 'fake-model', base_url: `http://127.0.0.1:${(llm.address() as AddressInfo).port}/v1`,
+        context_window: '32000', limit_output: 'on', output_tokens: '4000', price_in: '3', price_out: '15', price_currency: 'USD',
+      });
+      preset = (await (await page.request.get('/admin/ai')).text()).split(`<b>${name}</b>`)[1].match(/action="\/admin\/ai\/preset\/(\d+)"/)![1];
+      await ctx.close();
+    });
+    test.afterAll(async ({ browser, baseURL }) => {
+      const ctx = await browser.newContext({ baseURL, storageState: ADMIN_STATE });
+      const page = await ctx.newPage();
+      for (const purpose of PURPOSES) await post(page, '/admin/ai/assign', { purpose, preset_id: '0' });
+      if (preset) await post(page, `/admin/ai/preset/${preset}/delete`, {});
+      await ctx.close();
+      llm.closeAllConnections();
+      await new Promise((done) => llm.close(done));
+    });
+    test.beforeEach(() => { status = 200; asked = []; gate = Promise.resolve(); });
+
+    test('모델이 없으면 그렇게 말하고 누를 수 없다', async ({ page }) => {
+      const b = await serial(page);
+      for (const purpose of PURPOSES) await post(page, '/admin/ai/assign', { purpose, preset_id: '0' });
+      await page.goto(`/desk/${b.pid}/reader`);
+      await expect(page.locator('#dk-rd-msg')).toContainText('AI 모델이 배정되지 않아');
+      await expect(go(page)).toBeDisabled();
+      await fits(page);
+      await shot(page, '가상독자-모델없음');
+      await post(page, '/admin/ai/assign', { purpose: 'studio_critic', preset_id: preset });
+    });
+
+    test('예상을 보고, 읽히고, 평을 받는다', async ({ page }) => {
+      test.setTimeout(90_000);
+      const b = await serial(page, 3);
+      await post(page, `/studio/${b.pid}/bible/character/add`, { name: '비밀인물' });
+      await page.goto(`/desk/${b.pid}`);
+      await page.getByRole('link', { name: '가상 독자' }).click();
+      const pick = page.getByLabel('읽을 회차');
+      await expect(pick.locator('option')).toHaveCount(3); // 글이 없는 회차는 없다
+      await expect(pick.locator('option:checked')).toHaveText('3화 역무실 한 칸');
+      await expect(page.locator('#dk-rd-est')).toContainText('호출 1회 · 읽기');
+      await expect(page.locator('#dk-rvs')).toHaveText('아직 받은 평이 없습니다.');
+      await fits(page);
+      await shot(page, '가상독자-빈것');
+      await pick.selectOption({ label: '2화 서지 않는 열차' });
+      await expect(page.locator('#dk-rd-est')).toContainText('호출 1회 · 읽기');
+
+      // 키보드로 독자를 고르고 연다. 취소하면 아무것도 보내지 않는다.
+      await page.getByRole('radio', { name: '처음 온 독자' }).focus();
+      await page.keyboard.press('ArrowRight');
+      await expect(page.getByRole('radio', { name: '매회 읽는 독자' })).toBeChecked();
+      await go(page).focus();
+      await page.keyboard.press('Enter');
+      await expect(dlg(page).getByRole('heading')).toHaveText('2화의 평을 받을까요?');
+      await expect(dlg(page)).toContainText('2화 본문, 앞 회차 요약 1개');
+      await expect(dlg(page)).toContainText('fake-model');
+      await shot(page, '가상독자-예상');
+      await page.keyboard.press('Escape');
+      await expect(dlg(page)).toBeHidden();
+      expect(asked).toHaveLength(0);
+
+      let release = () => {};
+      gate = new Promise((done) => { release = done; });
+      await go(page).click();
+      await dlg(page).getByRole('button', { name: '평 받기' }).click();
+      await expect(page.locator('#dk-rd-msg')).toHaveText('읽는 중입니다…');
+      await fits(page);
+      await shot(page, '가상독자-실행중');
+      await go(page).click({ force: true }); // 읽는 동안 또 눌러도 묻지도 보내지도 않는다
+      await expect(dlg(page)).toBeHidden();
+      release();
+      const review = page.locator('.dk-rv');
+      await expect(review).toHaveCount(1);
+      await expect(review.getByRole('heading')).toHaveText('우산 하나로 끝까지 읽었습니다');
+      await expect(review.getByRole('heading')).toBeFocused();
+      await expect(review).toContainText('2화 · 매회 읽는 독자');
+      await expect(review).toContainText('<img src=x'); // 글자로만 보인다
+      expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).not.toContain('비밀인물');
+      await expect(page.locator('#dk-rd-msg')).toBeEmpty();
+      await fits(page);
+      await shot(page, '가상독자-결과');
+
+      await write(page, b.pid, b.ids[1], '열차가 섰다.', 1);
+      await page.reload();
+      await expect(review).toContainText('이전 판 기준');
+      await fits(page);
+      await shot(page, '가상독자-이전판');
+    });
+
+    test('답을 받지 못하거나 한도를 다 쓰면 알리고 전의 평은 둔다', async ({ page }) => {
+      const b = await serial(page);
+      await page.goto(`/desk/${b.pid}/reader`);
+      const run = async () => { await go(page).click(); await dlg(page).getByRole('button', { name: '평 받기' }).click(); };
+      await run();
+      await expect(page.locator('.dk-rv')).toHaveCount(1);
+      status = 400;
+      await run();
+      await expect(page.locator('#dk-rd-msg')).toContainText('평을 받지 못했습니다. AI가 답하지 않았습니다. 전에 받은 평은 그대로 있습니다.');
+      await expect(page.locator('.dk-rv')).toHaveCount(1);
+      await expect(go(page)).not.toHaveAttribute('aria-disabled');
+      await fits(page);
+      await shot(page, '가상독자-실패');
+      await page.route('**/reader-review', (r) => r.fulfill({ status: 429, json: { ok: false, why: 'quota' } }));
+      await run();
+      await expect(page.locator('#dk-rd-msg')).toContainText('오늘 쓸 수 있는 AI 사용량을 다 썼습니다.');
+      await expect(page.locator('.dk-rv')).toHaveCount(1);
+      await fits(page);
+      await shot(page, '가상독자-한도');
+    });
+
+    test('글이 있는 회차가 없는 책', async ({ page }) => {
+      const b = await book(page);
+      await page.goto(`/desk/${b.pid}/reader`);
+      await expect(page.locator('.dk-none')).toContainText('읽을 글이 있는 회차가 없습니다.');
+      await fits(page);
+      await shot(page, '가상독자-글없음');
+    });
   });
 });
