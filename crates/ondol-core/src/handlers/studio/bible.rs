@@ -23,27 +23,42 @@ struct LoreRow { id: i64, kind: String, key: String, value: String }
 #[derive(Serialize, sqlx::FromRow)]
 struct BeatRow { id: i64, label: String, description: String }
 
+/// 작가가 보는 작품 바이블 — 승인 전 캐논까지 전부. 모델에 보내는 자료는 이것이 아니라
+/// [`crate::book::PromptBible`] 이다 (D-318).
+#[derive(Serialize)]
+pub(super) struct AuthorBible {
+    canon: Vec<CanonRow>,
+    characters: Vec<CharacterRow>,
+    lore: Vec<LoreRow>,
+    beats: Vec<BeatRow>,
+}
+
+pub(super) async fn load_author_bible(state: &AppState, id: i64) -> Result<AuthorBible> {
+    Ok(AuthorBible {
+        // 대기(모델 제안) 캐논을 먼저 보여준다 — 승인 전에는 프롬프트에 주입되지 않는다 (D-158).
+        canon: sqlx::query_as(
+            "SELECT id, statement, status, source FROM book_canon WHERE project_id=$1
+             ORDER BY (status = 'pending') DESC, id",
+        ).bind(id).fetch_all(&state.pool).await?,
+        characters: sqlx::query_as(
+            "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+        lore: sqlx::query_as(r#"SELECT id, kind, "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?,
+        beats: sqlx::query_as("SELECT id, label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?,
+    })
+}
+
 pub async fn bible_page(
     State(state): State<AppState>,
     session: Session,
     StudioProject { user, project }: StudioProject,
 ) -> Result<Response> {
-    let id = project.id;
-    // 대기(모델 제안) 캐논을 먼저 보여준다 — 승인 전에는 프롬프트에 주입되지 않는다 (D-158).
-    let canon = sqlx::query_as::<_, CanonRow>(
-        "SELECT id, statement, status, source FROM book_canon WHERE project_id=$1
-         ORDER BY (status = 'pending') DESC, id",
-    ).bind(id).fetch_all(&state.pool).await?;
-    let characters = sqlx::query_as::<_, CharacterRow>(
-        "SELECT id, name, role, appearance, personality, motivation, flaw, arc, voice, relationships FROM book_characters WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?;
-    let lore = sqlx::query_as::<_, LoreRow>(r#"SELECT id, kind, "key", value FROM book_lore WHERE project_id=$1 ORDER BY order_index, id"#).bind(id).fetch_all(&state.pool).await?;
-    let beats = sqlx::query_as::<_, BeatRow>("SELECT id, label, description FROM book_plot_beats WHERE project_id=$1 ORDER BY order_index, id").bind(id).fetch_all(&state.pool).await?;
+    let bible = load_author_bible(&state, project.id).await?;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
-    ctx.insert("canon", &canon);
-    ctx.insert("characters", &characters);
-    ctx.insert("lore", &lore);
-    ctx.insert("beats", &beats);
+    ctx.insert("canon", &bible.canon);
+    ctx.insert("characters", &bible.characters);
+    ctx.insert("lore", &bible.lore);
+    ctx.insert("beats", &bible.beats);
     ctx.insert("studio_screen", "bible");
     Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
 }

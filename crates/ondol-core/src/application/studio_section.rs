@@ -52,6 +52,8 @@ pub struct ContentChange<'a> {
     pub expected_version: i64,
     /// 이 확정에 쓰인 초안 — 함께 지운다. 그 뒤에 저장된 초안은 확정한 글과 같을 때만 지운다.
     pub draft_version: Option<i64>,
+    /// 확정하지 않은 초안을 버전 이력으로 옮긴 뒤 바꾼다(되돌리기).
+    pub keep_draft: bool,
     /// 이 순서보다 뒤에 있는 완료 절을 같은 트랜잭션에서 `stale` 로 표시한다.
     pub stale_after: Option<i64>,
 }
@@ -59,7 +61,11 @@ pub struct ContentChange<'a> {
 /// [`SectionRepository::apply_change`] 의 결과.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyResult {
-    Applied { version: i64 },
+    Applied {
+        version: i64,
+        /// 이력으로 옮긴 초안의 글이 있는 버전([`ContentChange::keep_draft`]). 초안이 없었으면 `None`.
+        kept_draft: Option<i64>,
+    },
     /// 읽은 뒤 본문이 바뀌었다 — 아무것도 쓰지 않았다.
     VersionMismatch { current_version: i64 },
     /// 워커가 그 사이 이 절을 집었다.
@@ -102,7 +108,9 @@ pub enum SectionOutcome {
     Saved { version: i64 },
     /// 본문과 같은 글이라 아무것도 바꾸지 않았다.
     Unchanged { version: i64 },
-    /// 편집하는 사이 본문이 바뀌었다 — 본문은 그대로 두고 보낸 글은 버전 이력에 남겼다.
+    /// 고른 버전으로 되돌렸다. `kept_draft` 는 확정하지 않은 초안을 남긴 버전이다.
+    Reverted { version: i64, kept_draft: Option<i64> },
+    /// 화면이 본 판이 아니다 — 본문은 그대로 두었고, 보낸 글이 있으면 버전 이력에 남겼다.
     Conflict { current_version: i64 },
     /// 내용이 있는 절에 빈 글을 저장하려 했다 — 비우기는 [`SectionService::clear`] 만 한다.
     EmptyRejected,
@@ -267,11 +275,12 @@ impl<R: SectionRepository> SectionService<R> {
                 drop_embeddings: false,
                 expected_version: base,
                 draft_version: req.draft_version,
+                keep_draft: false,
                 stale_after: (!req.keep_downstream).then_some(facts.order_index),
             })
             .await?;
         match applied {
-            ApplyResult::Applied { version } => Ok(SectionOutcome::Saved { version }),
+            ApplyResult::Applied { version, .. } => Ok(SectionOutcome::Saved { version }),
             ApplyResult::VersionMismatch { current_version } => {
                 // 두 번 누른 저장이면 먼저 저장된 것이 바로 이 글이다 — 충돌이 아니다.
                 if let Some(now) = self.repo.section(project_id, node_id).await? {
@@ -339,13 +348,16 @@ impl<R: SectionRepository> SectionService<R> {
                 drop_embeddings: true,
                 expected_version: facts.content_version,
                 draft_version: None,
+                keep_draft: false,
                 stale_after: Some(facts.order_index),
             })
             .await?;
-        if let Some(refused) = refusal(applied) {
-            return Ok(refused);
-        }
-        Ok(SectionOutcome::Done)
+        // 읽고 쓰는 사이에 바뀐 것이라 잃을 글이 없다 — 진행 중과 같이 "잠시 뒤 다시"로 답한다.
+        Ok(match applied {
+            ApplyResult::Applied { .. } => SectionOutcome::Done,
+            ApplyResult::VersionMismatch { .. } | ApplyResult::Busy => SectionOutcome::Busy,
+            ApplyResult::Gone => SectionOutcome::Skipped,
+        })
     }
 
     /// 지정 버전으로 되돌리기 — 새 버전으로 기록한다.
@@ -356,21 +368,28 @@ impl<R: SectionRepository> SectionService<R> {
     ///
     /// 파급은 편집과 **반대**다: 복원이므로 하류를 stale 로 만들지 않고, 앞선 변경으로
     /// 생긴 하류 stale 을 해제한다.
+    ///
+    /// `base_version` 은 화면이 본 본문의 판이다. 그사이 바뀌었으면 되돌리지 않는다 (D-320). `None` 은 판을
+    /// 보내지 않는 옛 폼 — 방금 읽은 판을 쓴다. 확정하지 않은 초안은 버전 이력으로 옮긴다.
     pub async fn revert(
         &self,
         project_id: i64,
         node_id: i64,
         revision_id: i64,
+        base_version: Option<i64>,
     ) -> anyhow::Result<SectionOutcome> {
-        if self.repo.node_busy(project_id, node_id).await? {
-            return Ok(SectionOutcome::Busy);
-        }
         let Some((content, summary)) = self.repo.revision(node_id, revision_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
+        if base_version.is_some_and(|base| base != facts.content_version) {
+            return Ok(SectionOutcome::Conflict { current_version: facts.content_version });
+        }
+        if self.repo.node_busy(project_id, node_id).await? {
+            return Ok(SectionOutcome::Busy);
+        }
         let applied = self
             .repo
             .apply_change(&ContentChange {
@@ -385,14 +404,21 @@ impl<R: SectionRepository> SectionService<R> {
                 drop_embeddings: false,
                 expected_version: facts.content_version,
                 draft_version: None,
+                keep_draft: true,
                 stale_after: None,
             })
             .await?;
-        if let Some(refused) = refusal(applied) {
-            return Ok(refused);
+        match applied {
+            ApplyResult::Applied { version, kept_draft } => {
+                self.repo.clear_downstream_stale(project_id, facts.order_index).await?;
+                Ok(SectionOutcome::Reverted { version, kept_draft })
+            }
+            ApplyResult::VersionMismatch { current_version } if base_version.is_some() => {
+                Ok(SectionOutcome::Conflict { current_version })
+            }
+            ApplyResult::VersionMismatch { .. } | ApplyResult::Busy => Ok(SectionOutcome::Busy),
+            ApplyResult::Gone => Ok(SectionOutcome::Skipped),
         }
-        self.repo.clear_downstream_stale(project_id, facts.order_index).await?;
-        Ok(SectionOutcome::Done)
     }
 
     /// 검토 완료 — 본문이 있는 절만 승인한다. 검토 필요 사유는 사람이 봤으므로 해소로 본다.
@@ -406,16 +432,6 @@ impl<R: SectionRepository> SectionService<R> {
         }
         self.repo.set_status(project_id, node_id, "approved").await?;
         Ok(SectionOutcome::Done)
-    }
-}
-
-/// 비우기·되돌리기가 반영되지 않았으면 그 이유. 읽고 쓰는 사이에 바뀐 것이라 잃을 글이 없다 —
-/// 진행 중과 같이 "잠시 뒤 다시"로 답한다.
-fn refusal(applied: ApplyResult) -> Option<SectionOutcome> {
-    match applied {
-        ApplyResult::Applied { .. } => None,
-        ApplyResult::VersionMismatch { .. } | ApplyResult::Busy => Some(SectionOutcome::Busy),
-        ApplyResult::Gone => Some(SectionOutcome::Skipped),
     }
 }
 
@@ -504,7 +520,7 @@ mod tests {
                 c.drop_embeddings,
                 c.archive_content.into(),
             ));
-            Ok(ApplyResult::Applied { version: current + 1 })
+            Ok(ApplyResult::Applied { version: current + 1, kept_draft: c.keep_draft.then_some(77) })
         }
         async fn archive_conflict(&self, _n: i64, content: &str) -> anyhow::Result<()> {
             self.rec.lock().unwrap().conflicts.push(content.into());
@@ -547,7 +563,7 @@ mod tests {
         // 회귀 방지 — 되돌리기는 이 보호가 없어서, 워커가 쓰는 중에 되돌리면 그대로
         // 덮였다. 편집과 같은 성격의 조작인데 한쪽에만 방어가 있었다 (D-263).
         let svc = SectionService::new(FakeRepo::new("본문").busy());
-        assert_eq!(svc.revert(1, 2, 9).await.unwrap(), SectionOutcome::Busy);
+        assert_eq!(svc.revert(1, 2, 9, None).await.unwrap(), SectionOutcome::Busy);
         assert!(svc.repo.rec.lock().unwrap().changes.is_empty());
     }
 
@@ -600,7 +616,9 @@ mod tests {
         repo.raced = Some(ApplyResult::VersionMismatch { current_version: 9 });
         let svc = SectionService::new(repo);
         assert_eq!(svc.clear(1, 2).await.unwrap(), SectionOutcome::Busy);
-        assert_eq!(svc.revert(1, 2, 9).await.unwrap(), SectionOutcome::Busy);
+        assert_eq!(svc.revert(1, 2, 9, None).await.unwrap(), SectionOutcome::Busy);
+        // 판을 보낸 화면에는 바뀐 판을 알려 준다.
+        assert_eq!(svc.revert(1, 2, 9, Some(5)).await.unwrap(), SectionOutcome::Conflict { current_version: 9 });
         let rec = svc.repo.rec.lock().unwrap();
         assert!(rec.staled.is_empty() && rec.unstaled.is_empty());
     }
@@ -666,7 +684,7 @@ mod tests {
     async fn reverting_clears_the_downstream_stale_instead_of_setting_it() {
         // 복원은 맥락을 **되돌리는** 것이라 파급 방향이 반대다.
         let svc = SectionService::new(FakeRepo::new("본문"));
-        assert_eq!(svc.revert(1, 2, 9).await.unwrap(), SectionOutcome::Done);
+        assert_eq!(svc.revert(1, 2, 9, Some(5)).await.unwrap(), SectionOutcome::Reverted { version: 6, kept_draft: Some(77) });
         let rec = svc.repo.rec.lock().unwrap();
         assert_eq!(rec.changes[0].1, "st.rev.reverted");
         assert_eq!(rec.unstaled, vec![7]);
@@ -674,11 +692,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reverting_a_version_the_screen_has_not_seen_is_refused() {
+        for busy in [false, true] {
+            for base in [0, 4, 6] {
+                let repo = FakeRepo::new("다른 탭이 저장한 글");
+                let svc = SectionService::new(if busy { repo.busy() } else { repo });
+                assert_eq!(svc.revert(1, 2, 9, Some(base)).await.unwrap(), SectionOutcome::Conflict { current_version: 5 });
+                let rec = svc.repo.rec.lock().unwrap();
+                assert!(rec.changes.is_empty() && rec.unstaled.is_empty());
+                assert!(rec.conflicts.is_empty(), "보낸 글이 없으니 남길 글도 없다");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn reverting_to_a_missing_revision_changes_nothing() {
         let mut repo = FakeRepo::new("본문");
         repo.revision = None;
         let svc = SectionService::new(repo);
-        assert_eq!(svc.revert(1, 2, 999).await.unwrap(), SectionOutcome::Skipped);
+        assert_eq!(svc.revert(1, 2, 999, None).await.unwrap(), SectionOutcome::Skipped);
         assert!(svc.repo.rec.lock().unwrap().changes.is_empty());
     }
 
@@ -742,7 +774,7 @@ mod tests {
             SectionService::new(FakeRepo::new("x").missing()).edit(1, 2, &req("y")).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).regenerate(1, 2).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).clear(1, 2).await.unwrap(),
-            SectionService::new(FakeRepo::new("x").missing()).revert(1, 2, 9).await.unwrap(),
+            SectionService::new(FakeRepo::new("x").missing()).revert(1, 2, 9, Some(5)).await.unwrap(),
             SectionService::new(FakeRepo::new("x").missing()).approve(1, 2).await.unwrap(),
         ] {
             assert_eq!(outcome, SectionOutcome::Skipped);

@@ -18,7 +18,10 @@ mod outline_ops;
 mod prompts;
 mod worker;
 
-pub use assist::{assist_schema, build_assist_prompt, parse_assist, validate_assist, AssistError, AssistInput, AssistMode};
+pub use assist::{
+    assist_schema, build_assist_prompt, output_fit, parse_assist, validate_assist, AssistError, AssistInput, AssistMode,
+    OutputFit,
+};
 pub use bible::PromptBible;
 pub(crate) use context::load_writing_context;
 pub use context::{Omitted, WritingContext};
@@ -124,8 +127,8 @@ fn canon_capped(canon: &[String], cap: usize) -> Vec<&str> {
 /// - 되돌리기·비우기·초기화가 남긴 버전은 늘 'human' 이지만 글쓴이가 아니라 조작의 기록이라,
 ///   원래 버전이 있으면 그쪽을 따른다. '되돌리기'는 i18n 키를 쓰기 전(D-105 이전)의 표기다.
 /// - 줄바꿈 표기(CRLF·LF)만 다르면 같은 글이다 — 저장할 때 맞추기 전의 버전에는 CRLF 가 남아 있다.
-/// - 바탕글 = 퇴고본 바로 앞 버전. 늦게 도착한 결과(`st.rev.late`)와 충돌로 거절된 글(`st.rev.conflict`)은
-///   본문이 아니었으므로 뺀다.
+/// - 바탕글 = 퇴고본 바로 앞 버전. 늦게 도착한 결과(`st.rev.late`)와 충돌로 거절된 글(`st.rev.conflict`),
+///   확정하지 않은 채 되돌린 초안(`st.rev.draft`)은 본문이 아니었으므로 뺀다.
 pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
     WITH RECURSIVE origin AS (
         (SELECT r.id, r.source FROM book_node_revisions r
@@ -136,7 +139,7 @@ pub(crate) const HUMAN_TEXT_SQL: &str = "(n.content <> '' AND COALESCE((
         SELECT found.id, found.source FROM origin o
          CROSS JOIN LATERAL (
             SELECT b.id, b.content FROM book_node_revisions b
-             WHERE b.node_id = n.id AND b.id < o.id AND b.reason NOT IN ('st.rev.late','st.rev.conflict')
+             WHERE b.node_id = n.id AND b.id < o.id AND b.reason NOT IN ('st.rev.late','st.rev.conflict','st.rev.draft')
              ORDER BY b.id DESC LIMIT 1) base
          CROSS JOIN LATERAL (
             SELECT r.id, r.source FROM book_node_revisions r

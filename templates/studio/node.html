@@ -69,7 +69,7 @@
         {% if not r.current %}
         <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" style="display:inline"
               onsubmit="return confirm('{{ t(key="st.confirm_revert", lang=lang) }}');">
-          {% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button>
+          {% include "partials/csrf.html" %}<input type="hidden" name="base_version" value="{{ node.content_version }}"><button class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button>
         </form>
         {% else %}<span class="desc" style="font-size:11px">{{ t(key="st.current", lang=lang) }}</span>{% endif %}
       </div>

@@ -270,6 +270,7 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/node/{nid}/approve", post(node_approve))
         .route("/studio/{id}/node/{nid}/revert/{rev}", post(node_revert))
         .route("/studio/{id}/node/{nid}/revision/{rev}", get(node_revision))
+        .route("/studio/{id}/node/{nid}/revision/{rev}/diff", get(node_revision_diff))
         // D-071: 모델 설정은 관리자 ▸ AI 모델 관리(/admin/ai)로 통합(스튜디오별 설정 폐지)
         .route("/studio/{id}/publish", get(publish))
         .route("/studio/{id}/publish/board", post(publish_board))

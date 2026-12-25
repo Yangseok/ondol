@@ -212,6 +212,25 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 
 목차를 만드는 중에도 둘 다 받는다. 그사이 저장된 글이 있으면 목차를 바꾸지 않는다(D-316).
 
+### 버전 비교와 되돌리기 (D-319, D-320)
+
+`GET /studio/{id}/node/{nid}/revision/{rev}/diff[?with=draft]` — 고른 버전(옛 글)과 지금 본문(새 글)을 문단으로 견준다.
+`with=draft` 면 저장된 초안이 있을 때 초안과 견준다.
+
+- 응답: `{"revision_id","content_version","draft_version","too_large":false,"changed","parts":[{"op":"same|del|add","text"}]}`.
+  조각 하나가 문단 하나이고 `text` 에 빈 줄은 없다. `draft_version` 이 0 이면 본문과 견준 것이다. `changed` 는 바뀐 문단 수.
+- 너무 크면 `parts`·`changed` 대신 `"too_large":true,"old","new"`.
+- 거절: 403 `auth`, 404 `not_found`.
+
+`POST /studio/{id}/node/{nid}/revert/{rev}` — 입력은 `base_version`. `X-Requested-With: fetch` 면 JSON, 아니면 절 화면으로 보낸다.
+
+- 성공: `{"ok":true,"content_version","content","draft_revision_id"}`. 확정하지 않은 초안은 지우고 버전으로 남기며, `draft_revision_id` 가 그 버전이다(초안이 없었으면 null).
+- 거절: 409 `conflict`(`current_version` 포함)·`busy`, 404 `not_found`, 403 `auth`, 400·422 `form`. 거절되면 본문도 초안도 그대로다.
+- 화면은 되돌리기 전에 자동 저장을 끝내야 한다. 서버가 모르는 글은 남길 수 없다.
+
+`GET /studio/{id}/outline/status` 는 절마다 `content_version` 도 준다. 내가 본 판보다 크면 다른 곳에서 본문이 바뀐 것이다.
+진행 알림(WebSocket)의 이벤트에는 판이 없다. 절이 끝났다는 알림을 받으면 이 조회로 확인한다.
+
 ### 고른 문장 AI 와 이어쓰기 (D-317)
 
 `POST /studio/{id}/node/{nid}/assist` 는 제안만 돌려준다. 원고·초안·버전은 바꾸지 않는다.
@@ -225,9 +244,11 @@ UI는 **모델 컨텍스트 크기**만 받고 자동 분배:
 | `base_version` | 본문의 판(필수) |
 | `estimate=1` | 모델을 부르지 않고 예상만 |
 
-- 예상: `{"estimate":{"in_low","in_high","out_high","calls":1},"omitted":{…}}` — 토큰 수. 금액은 없다. `out_high` 는 모델에 허용한 최대 출력이다.
+- 예상: `{"estimate":{"in_low","in_high","out_high","calls":1,"may_exceed_output"},"omitted":{…}}` — 토큰 수. 금액은 없다.
+  `out_high` 는 모델에 실제로 보내는 출력 상한이고, 보내지 않으면 null 이다. `may_exceed_output` 이 켜지면 결과가 끊길 수 있다(추정) — 문구는 `st.assist.warn.may_exceed_output`.
 - 실행: `{"text":"…","omitted":{"canon","summaries","stale_summaries"}}` — `omitted` 는 넣지 못한 자료의 수.
-- 거절: `{"error":…}` — 403 `auth`, 404 `not_found`, 422 `mode`·`empty`·`too_long`, 409 `conflict`(`current_version` 포함)·`busy`.
+  `text` 는 그 자리에 그대로 넣는다. 고른 글의 앞뒤 공백은 유지되고, 이어쓰기는 새 문단이면 줄바꿈으로 시작한다.
+- 거절: `{"error":…}` — 403 `auth`, 404 `not_found`, 422 `mode`·`empty`·`too_long`·`output_limit`(출력 상한을 넘을 것이 분명함, 예상에서도 같음), 400·422 `form`(칸이 빠졌거나 숫자가 아님), 409 `conflict`(`current_version` 포함)·`busy`.
   모델 쪽 사정은 200 으로 `ai`(모델 없음)·`quota`·`fail`·`parse`. 문구는 `st.assist.err.<코드>`.
 
 적용 순서: 편집기에 확정하지 않은 글이 있으면 먼저 `edit` 로 확정 → 받은 `content_version` 으로 `assist` →

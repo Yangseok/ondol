@@ -1,14 +1,16 @@
 //! 고른 문장 다듬기·늘리기·대사·문체와 이어쓰기 (D-317) — DB/HTTP 무의존 순수 함수.
 //! 결과는 제안일 뿐이다. 본문에 넣는 것은 작가가 누른 확정 저장(`origin=ai`)이다.
 
-use super::prompts::escape_directive;
+use super::prompts::neutralize_directive;
 use super::{canon_capped, extract_json, WritingContext};
+use crate::domain::ai_cost::{estimate_tokens, TokenRange};
+use crate::domain::text::normalize_newlines;
 
 /// 고른 글의 상한(글자).
 pub const SELECTION_MAX: usize = 6000;
 /// 고른 글 앞뒤로 함께 보내는 원고의 상한(글자, 각각).
 pub const AROUND_MAX: usize = 1200;
-/// 지시의 상한(글자) — [`escape_directive`] 가 자르는 길이와 같다.
+/// 지시의 상한(글자).
 pub const DIRECTIVE_MAX: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,10 +83,38 @@ pub fn validate_assist(i: &AssistInput<'_>) -> Result<(), AssistError> {
     Ok(())
 }
 
+/// 결과가 모델의 출력 상한 안에 들어가는가.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFit {
+    Fits,
+    /// 넘을 수도 있다 — 막지 않고 알리기만 한다.
+    MayExceed,
+    /// 가장 적게 잡아도 넘는다 — 부르면 결과가 중간에 끊겨 예산만 쓴다.
+    Exceeds,
+}
+
+/// 토큰 비율은 **추정**이다([`estimate_tokens`]). 그래서 결과가 고른 글만큼 길고 비율이 가장 낮아도 넘을
+/// 때만 `Exceeds` 다. 늘리기는 두 배까지 길어진다고 보되 확실하지 않으므로 `MayExceed` 에만 반영한다.
+/// 이어쓰기의 분량은 고른 글로 알 수 없어 판정하지 않는다.
+pub fn output_fit(mode: AssistMode, selection: &str, cap: Option<u32>) -> OutputFit {
+    let Some(cap) = cap.filter(|_| mode != AssistMode::Continue).map(i64::from) else {
+        return OutputFit::Fits;
+    };
+    let TokenRange { low, high } = estimate_tokens(selection);
+    let high = if mode == AssistMode::Expand { high * 2 } else { high };
+    if low > cap {
+        OutputFit::Exceeds
+    } else if high > cap {
+        OutputFit::MayExceed
+    } else {
+        OutputFit::Fits
+    }
+}
+
 /// (system, user). 원고는 고치지 않고 싣되, 어디에도 없는 길이의 울타리로 감싸 지시로 읽히지 않게 한다 —
-/// `escape_directive` 를 쓰면 「」 대사와 장면 구분선(---)이 바뀐 채 돌아온다.
+/// 지시처럼 이스케이프하면 「」 대사와 장면 구분선(---)이 바뀐 채 돌아온다.
 pub fn build_assist_prompt(i: &AssistInput<'_>, ctx: &WritingContext) -> (String, String) {
-    let directive = escape_directive(i.directive);
+    let directive = neutralize_directive(i.directive);
     let mut user = String::new();
     let mut list = |label: &str, items: &[String]| {
         let items: Vec<&str> = items.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
@@ -150,10 +180,22 @@ pub fn assist_schema() -> serde_json::Value {
 }
 
 /// 약속한 모양(`{"text": "…"}`)만 받는다 — 어긋난 답을 본문 후보로 내밀지 않는다.
-pub fn parse_assist(raw: &str) -> Option<String> {
+///
+/// 결과는 그 자리에 그대로 넣을 수 있는 글이다. 고른 글의 앞뒤 공백·줄바꿈은 모델이 무엇을 주든 원래대로
+/// 두고, 이어쓰기는 모델이 새 문단으로 시작하려고 넣은 앞쪽 줄바꿈을 남긴다.
+pub fn parse_assist(raw: &str, mode: AssistMode, selection: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(extract_json(raw)).ok()?;
-    let text = v.get("text")?.as_str()?.trim();
-    (!text.is_empty()).then(|| text.to_string())
+    let text = normalize_newlines(v.get("text")?.as_str()?);
+    let body = text.trim();
+    if body.is_empty() {
+        return None;
+    }
+    if mode == AssistMode::Continue {
+        return Some(text.trim_end().to_string());
+    }
+    let lead = &selection[..selection.len() - selection.trim_start().len()];
+    let trail = &selection[selection.trim_end().len()..];
+    Some(format!("{lead}{body}{trail}"))
 }
 
 #[cfg(test)]
@@ -235,7 +277,7 @@ mod tests {
                 for b in hostile {
                     let i = AssistInput { selection: a, before: b, after: a, directive: b, ..input(mode) };
                     let (sys, user) = build_assist_prompt(&i, &ctx);
-                    assert!(sys.contains(&escape_directive(b)));
+                    assert!(sys.contains(&neutralize_directive(b)));
                     // 울타리는 원고 어디에도 없는 길이라, 그 줄은 우리가 넣은 것뿐이다.
                     let fence = user.lines().filter(|l| l.len() >= 5 && l.chars().all(|c| c == '=')).max_by_key(|l| l.len()).unwrap();
                     assert!(!a.contains(fence) && !b.contains(fence));
@@ -275,15 +317,67 @@ mod tests {
         for (n, want) in [(DIRECTIVE_MAX, Ok(())), (DIRECTIVE_MAX + 1, Err(TooLong))] {
             assert_eq!(check(AssistMode::Polish, "글", "", "", &of(n)), want);
         }
-        assert_eq!(escape_directive(&of(DIRECTIVE_MAX)).chars().count(), DIRECTIVE_MAX, "허용한 지시는 잘리지 않는다");
+        // 허용한 지시는 이스케이프로 길어져도 잘리지 않는다.
+        let headed = "[가]\n".repeat(10);
+        let directive = format!("{headed}{}끝", of(DIRECTIVE_MAX - headed.chars().count() - 1));
+        assert_eq!(check(AssistMode::Polish, "글", "", "", &directive), Ok(()));
+        let (sys, _) = build_assist_prompt(&AssistInput { directive: &directive, ..input(AssistMode::Polish) }, &ctx());
+        assert!(sys.contains("가끝」"), "지시의 끝이 잘렸다");
     }
 
     #[test]
     fn only_the_asked_shape_is_accepted() {
+        let parse_assist = |raw: &str| parse_assist(raw, AssistMode::Polish, "고른 글");
         assert_eq!(parse_assist(r#"{"text":" 고친 글\n둘째 줄 "}"#).as_deref(), Some("고친 글\n둘째 줄"));
         assert_eq!(parse_assist("```json\n{\"text\":\"글\"}\n```").as_deref(), Some("글"));
         for raw in ["", "고친 글입니다.", r#"{"text":"  "}"#, r#"{"text":["글"]}"#, r#"{"revised":"글"}"#, r#"{"text":"끊긴"#] {
             assert_eq!(parse_assist(raw), None, "{raw}");
+        }
+    }
+
+    /// 무엇을 골라도 결과의 앞뒤 공백은 고른 글의 것이다.
+    #[test]
+    fn surrounding_whitespace_of_the_selection_is_kept() {
+        let spaces = ["", " ", "\n", "\n\n", "\u{3000}", " \n\t"];
+        for mode in [AssistMode::Polish, AssistMode::Expand, AssistMode::Dialogue, AssistMode::Tone] {
+            for lead in spaces {
+                for trail in spaces {
+                    for model in spaces {
+                        let raw = serde_json::json!({ "text": format!("{model}결과 글{model}") }).to_string();
+                        let selection = format!("{lead}고른 글{trail}");
+                        assert_eq!(parse_assist(&raw, mode, &selection), Some(format!("{lead}결과 글{trail}")), "{mode:?} {selection:?} {raw}");
+                    }
+                }
+            }
+        }
+        for lead in spaces {
+            let raw = serde_json::json!({ "text": format!("{lead}이어진 글\n") }).to_string();
+            assert_eq!(parse_assist(&raw, AssistMode::Continue, " 안 쓰는 글 "), Some(format!("{lead}이어진 글")));
+        }
+        assert_eq!(parse_assist(r#"{"text":"\r\n\r\n둘\r\n셋"}"#, AssistMode::Continue, "").as_deref(), Some("\n\n둘\n셋"));
+        assert_eq!(parse_assist(r#"{"text":"\n\n"}"#, AssistMode::Continue, ""), None);
+    }
+
+    #[test]
+    fn output_fit_refuses_only_the_certain_case() {
+        use OutputFit::*;
+        let of = |n: usize| "가".repeat(n);
+        for mode in MODES {
+            assert_eq!(output_fit(mode, &of(SELECTION_MAX), None), Fits, "상한을 보내지 않는 모델 {mode:?}");
+        }
+        // 한글 한 글자를 0.5~1.5 토큰으로 본다.
+        for (mode, n, want) in [
+            (AssistMode::Polish, 666, Fits),
+            (AssistMode::Polish, 667, MayExceed),
+            (AssistMode::Polish, 2000, MayExceed),
+            (AssistMode::Polish, 2001, Exceeds),
+            (AssistMode::Expand, 333, Fits),
+            (AssistMode::Expand, 334, MayExceed),
+            (AssistMode::Expand, 2000, MayExceed),
+            (AssistMode::Expand, 2001, Exceeds),
+            (AssistMode::Continue, 6000, Fits),
+        ] {
+            assert_eq!(output_fit(mode, &of(n), Some(1000)), want, "{mode:?} {n}");
         }
     }
 }

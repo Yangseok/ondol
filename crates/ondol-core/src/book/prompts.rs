@@ -23,6 +23,12 @@ pub fn lang_directive(lang: &str) -> &'static str {
 /// 내용을 검열하지는 않는다 — 경계만 지킨다.
 pub fn escape_directive(s: &str) -> String {
     const MAX: usize = 2000;
+    neutralize_directive(s).chars().take(MAX).collect()
+}
+
+/// [`escape_directive`] 에서 자르기를 뺀 것 — 길이를 이미 확인한 지시에 쓴다. 이스케이프로 늘어난
+/// 만큼 끝이 말없이 잘리지 않는다.
+pub(super) fn neutralize_directive(s: &str) -> String {
     s.trim()
         .replace(['「', '」', '『', '』'], "\"")
         .replace("---", "—")
@@ -31,9 +37,6 @@ pub fn escape_directive(s: &str) -> String {
         .map(|l| if l.trim_start().starts_with('[') { format!(" {l}") } else { l.to_string() })
         .collect::<Vec<_>>()
         .join("\n")
-        .chars()
-        .take(MAX)
-        .collect()
 }
 
 /// `system` 프롬프트 말미에 출력 언어 지시를 덧붙인다(생성 호출 직전에 적용).

@@ -444,6 +444,8 @@ feature `chat`. 기존 쪽지(`messages`, 고정 1:1)와 **별개 스키마**다
 게시판과 분리된 독립 도메인. `/studio/**`(권한 `Capability::Studio` — 관리자 자동 + RBAC '작가 그룹').
 - 도메인 테이블 `book_*`(projects/model_config/characters/lore/plot_beats/canon/threads/nodes/node_revisions/jobs/exports).
 - `application/studio_draft.rs`: 절 초안의 자동 저장 (D-314) — 본문과 다른 표(`book_node_drafts`)에 쓰고, 본문 판·초안 판이 어긋나면 충돌로 거절해 글을 버전 이력에 남긴다. 본문의 판(`book_nodes.content_version`)은 DB 트리거가 올린다 (D-313).
+- `domain/text_diff.rs`: 버전 비교의 문단 diff (D-319) — 순수 함수.
+- `handlers/studio/outline_edit.rs`: 목차 조작의 잠금 순서 — `edit_outline`(책마다 advisory lock) → 잡 → `lock_nodes`(절, 목차 순) → 초안 → 책 (D-321). 목차 행을 더하거나 옮기거나 지우는 핸들러는 이 순서를 따른다.
 - `application/studio_section.rs`: 절 하나의 생애주기 (D-263) — 편집·재생성·비우기·되돌리기·승인이 공유하는 불변식 셋(①워커가 쓰는 중이면 손대지 않는다 ②본문 변경 전 리비전 ③하류 완료 절은 stale, 단 되돌리기만 stale **해제**). 다섯 경로에 흩어져 있을 때 되돌리기에는 ①이 없었다. `project_busy` 판정 SQL 도 여기(어댑터) 한 곳이고, 화면 일곱 곳은 `state.sections()` 를 경유한다.
 - `handlers/studio/`: 프로젝트/기획/목차(AI 생성)/섹션 검토·버전/발행 (D-080 분해). 프로젝트 접근 인가는 **시그니처의 `StudioProject` 추출기**(D-231) — 세션→`Capability::Studio`→프로젝트→소유를 추출 단계에서 확인, 실패는 홈/`/studio`로. `can_access`·`load_project`는 모듈 밖으로 나가지 않아 우회 경로가 없다. fetch 응답 모양이 클라이언트 계약인 5개 엔드포인트만 `guard_project()`를 직접 부른다. 전용 워크스페이스 셸 `templates/studio/base.html`(공개 헤더 숨김·다크 사이드바·반응형, Ondol `--c-*` 토큰 재사용). 풀블리드는 `{% block main_class %}workspace{% endblock %}`(D-254)로 얻는다 — 컨테이너를 음수 마진으로 상쇄하지 않는다. 진입은 헤더/관리자 네비에서 **새 탭**.
 - `handlers/books.rs`: 책 리더 (D-108) — 서재(/books)·표지·절 읽기, 사이트 공통 레이아웃. 접근 범위는 `book::readable_for_viewer` 순수 함수 단일 분기점 — 작가·관리자는 본문 있는 절 전부, 공개 독자는 **완성 구간의 접두사 ∩ `published_upto` 연재 경계**(D-149). 헤드리스 `/api/v1/books/*` 도 같은 함수를 경유한다.

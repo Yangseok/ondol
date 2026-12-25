@@ -21,6 +21,34 @@ impl SqlxSectionRepository {
 
 /// 절마다 남기는 충돌 버전 수.
 const MAX_CONFLICT_REVISIONS: i64 = 50;
+/// 두 글이 같은지 볼 때 떼어 내는 앞뒤 공백 — `str::trim` 이 떼는 것 가운데 원고에 나올 만한 것.
+const BLANKS: &str = " \t\n\u{a0}\u{3000}";
+
+/// 확정하지 않은 초안을 지우고 그 글이 있는 버전의 번호를 돌려준다. 같은 글이 이미 이력에 있으면 새로
+/// 남기지 않는다. 지우면서 읽으므로 막 저장된 초안도 놓치지 않는다.
+async fn move_draft_to_history(tx: &mut sqlx::PgConnection, node_id: i64) -> anyhow::Result<Option<i64>> {
+    let draft: Option<String> = sqlx::query_scalar("DELETE FROM book_node_drafts WHERE node_id=$1 RETURNING content")
+        .bind(node_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some(draft) = draft else { return Ok(None) };
+    Ok(Some(
+        sqlx::query_scalar(
+            "WITH found AS (
+                 SELECT max(id) AS id FROM book_node_revisions
+                  WHERE node_id=$1 AND btrim(content, $3) = btrim($2, $3)),
+             added AS (
+                 INSERT INTO book_node_revisions (node_id, content, source, reason)
+                 SELECT $1, $2, 'human', 'st.rev.draft' FROM found WHERE id IS NULL RETURNING id)
+             SELECT COALESCE((SELECT id FROM found), (SELECT id FROM added))",
+        )
+        .bind(node_id)
+        .bind(draft)
+        .bind(BLANKS)
+        .fetch_one(tx)
+        .await?,
+    ))
+}
 
 /// 뒤 회차를 목차 순서로 잠근 다음 표시한다 — 두 절을 함께 확정해도 서로를 기다리며 멈추지 않는다.
 async fn mark_stale_after(
@@ -152,6 +180,7 @@ impl SectionRepository for SqlxSectionRepository {
                 Some(_) => ApplyResult::Busy,
             });
         };
+        let kept_draft = if c.keep_draft { move_draft_to_history(&mut tx, c.node_id).await? } else { None };
         sqlx::query(
             "INSERT INTO book_node_revisions (node_id, content, summary, source, reason)
              VALUES ($1, $2, $3, 'human', $4)",
@@ -170,7 +199,7 @@ impl SectionRepository for SqlxSectionRepository {
         .bind(c.node_id)
         .bind(c.draft_version)
         .bind(c.content)
-        .bind(" \t\n\u{a0}\u{3000}")
+        .bind(BLANKS)
         .execute(&mut *tx)
         .await?;
         if let Some(order_index) = c.stale_after {
@@ -189,7 +218,7 @@ impl SectionRepository for SqlxSectionRepository {
                 tracing::warn!("[book] 본문 비우기 임베딩 정리 실패(node {}): {e}", c.node_id);
             }
         }
-        Ok(ApplyResult::Applied { version })
+        Ok(ApplyResult::Applied { version, kept_draft })
     }
 
     async fn archive_conflict(&self, node_id: i64, content: &str) -> anyhow::Result<()> {
@@ -245,7 +274,7 @@ impl SectionRepository for SqlxSectionRepository {
             "UPDATE book_nodes n
                 SET status = CASE WHEN (
                         SELECT r.source FROM book_node_revisions r
-                         WHERE r.node_id = n.id AND r.content = n.content AND r.reason NOT IN ('st.rev.late','st.rev.conflict')
+                         WHERE r.node_id = n.id AND r.content = n.content AND r.reason NOT IN ('st.rev.late','st.rev.conflict','st.rev.draft')
                          ORDER BY r.id DESC LIMIT 1) = 'ai_review'
                     THEN 'reviewed' ELSE 'drafted' END
               WHERE n.id IN (SELECT id FROM book_nodes

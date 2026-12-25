@@ -7,6 +7,7 @@
 //!
 //! 목차 구조 편집은 [`super::outline_edit`], 집필 제어는 [`super::write`] 로 갈랐다.
 
+use axum::extract::rejection::FormRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -81,6 +82,22 @@ async fn hidden_after_edit(state: &AppState, project: &ProjectFull, nid: i64) ->
     Ok(crate::book::hidden_after_edit(sections, nid, project.published_upto))
 }
 
+/// 확정하지 않은 초안 (D-314) — `base_version` 이 본문의 판과 다르면 그사이 본문이 바뀐 것이다.
+#[derive(Serialize, sqlx::FromRow)]
+struct DraftView {
+    content: String,
+    base_version: i64,
+    draft_version: i64,
+    updated_at: chrono::DateTime<chrono::Utc>,
+}
+
+async fn load_draft(state: &AppState, nid: i64) -> Result<Option<DraftView>> {
+    Ok(sqlx::query_as("SELECT content, base_version, draft_version, updated_at FROM book_node_drafts WHERE node_id=$1")
+        .bind(nid)
+        .fetch_optional(&state.pool)
+        .await?)
+}
+
 async fn load_revisions(state: &AppState, ui: &str, nid: i64) -> Result<Vec<RevRow>> {
     let mut revs = sqlx::query_as::<_, RevRow>(
         "SELECT id, source, reason, char_length(content)::bigint AS chars, created_at,
@@ -106,7 +123,7 @@ fn humanized_reason(ui: &str, status: &str, raw: &str) -> Option<String> {
 
 #[derive(Deserialize, Default)]
 pub struct NodeViewQuery {
-    /// 직전 동작의 실패 사유 (D-156) — `busy` | `conflict` | `empty`.
+    /// 직전 동작의 실패 사유 (D-156) — `busy` | `conflict` | `revert_conflict` | `empty`.
     #[serde(default)]
     pub err: Option<String>,
 }
@@ -135,12 +152,17 @@ pub async fn node_view(
     let err_key = match q.err.as_deref() {
         Some("busy") => Some("st.banner.node_busy"),
         Some("conflict") => Some("st.banner.node_conflict"),
+        Some("revert_conflict") => Some("st.banner.revert_conflict"),
         Some("empty") => Some("st.banner.node_empty"),
         _ => None,
     };
     if let Some(key) = err_key {
         ctx.insert("err_msg", &crate::i18n::translate(&ui, key));
     }
+    // 한 화면 집필(S1-C) — 목차 목록·작가용 바이블·확정하지 않은 초안.
+    ctx.insert("volumes", &group_volumes(&load_outline(&state, &ui, id).await?));
+    ctx.insert("bible", &load_author_bible(&state, id).await?);
+    ctx.insert("draft", &load_draft(&state, nid).await?);
     ctx.insert("studio_screen", "node");
     Ok(render(&state, "studio/node.html", &ctx)?.into_response())
 }
@@ -204,6 +226,7 @@ fn back_to_node(outcome: SectionOutcome, id: i64, nid: i64) -> Redirect {
         SectionOutcome::Done
         | SectionOutcome::Skipped
         | SectionOutcome::Saved { .. }
+        | SectionOutcome::Reverted { .. }
         | SectionOutcome::Unchanged { .. } => "",
     };
     Redirect::to(&format!("/studio/{id}/node/{nid}{query}"))
@@ -216,6 +239,11 @@ fn json(status: StatusCode, body: serde_json::Value) -> Response {
 /// JSON 으로 답하는 요청의 인가 실패 — 리다이렉트를 주면 화면의 `r.json()` 이 깨진다 (D-231).
 fn json_auth() -> Response {
     json(StatusCode::FORBIDDEN, serde_json::json!({ "error": "auth" }))
+}
+
+/// 칸이 빠졌거나 숫자가 아닌 요청 — 추출기의 맨 글 대신 JSON 으로 답한다.
+fn json_bad_form(rejection: FormRejection) -> Response {
+    json(rejection.status(), serde_json::json!({ "error": "form" }))
 }
 
 #[derive(Deserialize)]
@@ -243,12 +271,16 @@ pub async fn node_edit(
     Path((id, nid)): Path<(i64, i64)>,
     project: std::result::Result<StudioProject, Response>,
     headers: axum::http::HeaderMap,
-    Form(form): Form<NodeContent>,
+    form: std::result::Result<Form<NodeContent>, FormRejection>,
 ) -> Result<Response> {
     let fetch = is_fetch(&headers);
     if let Err(denied) = project {
         return Ok(if fetch { json_auth() } else { denied });
     }
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(bad) => return Ok(if fetch { json_bad_form(bad) } else { bad.into_response() }),
+    };
     if form.base_version.is_none() {
         tracing::warn!(project = id, node = nid, "본문의 판 없이 저장 — 다른 탭의 글을 덮을 수 있다. 편집 폼에 base_version 을 넣어야 한다");
     }
@@ -270,7 +302,7 @@ pub async fn node_edit(
         SectionOutcome::Conflict { current_version } => json(StatusCode::CONFLICT, j!({ "error": "conflict", "current_version": current_version })),
         SectionOutcome::Busy => json(StatusCode::CONFLICT, j!({ "error": "busy" })),
         SectionOutcome::EmptyRejected => json(StatusCode::UNPROCESSABLE_ENTITY, j!({ "error": "empty" })),
-        SectionOutcome::Done | SectionOutcome::Skipped => json(StatusCode::NOT_FOUND, j!({ "error": "not_found" })),
+        SectionOutcome::Done | SectionOutcome::Reverted { .. } | SectionOutcome::Skipped => json(StatusCode::NOT_FOUND, j!({ "error": "not_found" })),
     })
 }
 
@@ -302,10 +334,14 @@ pub async fn node_draft(
     State(state): State<AppState>,
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
-    Form(form): Form<DraftForm>,
+    form: std::result::Result<Form<DraftForm>, FormRejection>,
 ) -> Result<Response> {
     let Some((user, _)) = guard_project(&state, &session, id).await? else {
         return Ok(json_auth());
+    };
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(bad) => return Ok(json_bad_form(bad)),
     };
     let req = AutosaveRequest {
         content: &form.content,
@@ -325,11 +361,15 @@ pub async fn node_draft_discard(
     State(state): State<AppState>,
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
-    Form(form): Form<DraftDiscardForm>,
+    form: std::result::Result<Form<DraftDiscardForm>, FormRejection>,
 ) -> Result<Response> {
     if guard_project(&state, &session, id).await?.is_none() {
         return Ok(json_auth());
     }
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(bad) => return Ok(json_bad_form(bad)),
+    };
     Ok(draft_response(state.drafts().discard(id, nid, form.draft_version).await?))
 }
 
@@ -373,6 +413,7 @@ pub async fn node_clear(
         SectionOutcome::Done
         | SectionOutcome::Skipped
         | SectionOutcome::Saved { .. }
+        | SectionOutcome::Reverted { .. }
         | SectionOutcome::Unchanged { .. }
         | SectionOutcome::Conflict { .. }
         | SectionOutcome::EmptyRejected => Redirect::to(&format!("/studio/{id}/outline")),
@@ -435,15 +476,102 @@ pub async fn node_revision(
     Ok(axum::http::StatusCode::NOT_FOUND.into_response())
 }
 
+#[derive(Deserialize, Default)]
+pub struct DiffQuery {
+    /// `draft` = 확정하지 않은 초안이 있으면 본문 대신 그것과 견준다.
+    #[serde(default)]
+    pub with: String,
+}
+
+/// GET .../revision/{rev}/diff — 고른 버전(옛 글)과 지금 글을 문단으로 견준다 (D-319). 언제나 JSON.
+/// 확정 저장과 같이 줄바꿈 표기와 앞뒤 공백의 차이는 보지 않는다.
+pub async fn node_revision_diff(
+    State(state): State<AppState>,
+    session: Session,
+    Path((id, nid, rev)): Path<(i64, i64, i64)>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+) -> Result<Response> {
+    use crate::domain::text_diff::{changed_paragraphs, diff_paragraphs, DiffResult};
+    if guard_project(&state, &session, id).await?.is_none() {
+        return Ok(json_auth());
+    }
+    let row: Option<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT r.content, COALESCE(d.content, n.content), n.content_version, COALESCE(d.draft_version, 0)
+           FROM book_node_revisions r JOIN book_nodes n ON n.id = r.node_id
+           LEFT JOIN book_node_drafts d ON d.node_id = n.id AND $4
+          WHERE r.id=$1 AND r.node_id=$2 AND n.project_id=$3",
+    )
+    .bind(rev)
+    .bind(nid)
+    .bind(id)
+    .bind(q.with == "draft")
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((old, new, content_version, draft_version)) = row else {
+        return Ok(json(StatusCode::NOT_FOUND, serde_json::json!({ "error": "not_found" })));
+    };
+    let (old, new) = (normalize_newlines(&old), normalize_newlines(&new));
+    let (old, new) = (old.trim(), new.trim());
+    let mut body = match diff_paragraphs(old, new) {
+        DiffResult::Parts(parts) => {
+            serde_json::json!({ "too_large": false, "changed": changed_paragraphs(&parts), "parts": parts })
+        }
+        DiffResult::TooLarge => serde_json::json!({ "too_large": true, "old": old, "new": new }),
+    };
+    body["revision_id"] = rev.into();
+    body["content_version"] = content_version.into();
+    body["draft_version"] = draft_version.into();
+    Ok(json(StatusCode::OK, body))
+}
+
+#[derive(Deserialize)]
+pub struct RevertForm {
+    /// 화면이 본 본문의 판. 안 보내면 방금 읽은 판을 쓴다(옛 폼).
+    #[serde(default)]
+    pub base_version: Option<i64>,
+}
+
 /// POST .../revert/{rev} — 지정 버전으로 되돌리기(새 버전으로 기록).
 /// 되돌리기는 '복원'이므로 하류를 stale로 만들지 않고, 직전 변경으로 생긴 하류 stale을 해제한다.
+/// 화면이 본 판이 아니면 되돌리지 않고, 확정하지 않은 초안은 버전으로 남긴다 (D-320).
+/// fetch 제출이면 JSON, 아니면 절 화면으로 리다이렉트.
 pub async fn node_revert(
     State(state): State<AppState>,
     Path((id, nid, rev)): Path<(i64, i64, i64)>,
-    StudioProject { .. }: StudioProject,
-) -> Result<Redirect> {
-    let outcome = state.sections().revert(id, nid, rev).await?;
-    Ok(back_to_node(outcome, id, nid))
+    project: std::result::Result<StudioProject, Response>,
+    headers: axum::http::HeaderMap,
+    form: std::result::Result<Form<RevertForm>, FormRejection>,
+) -> Result<Response> {
+    use serde_json::json as j;
+    let fetch = is_fetch(&headers);
+    if let Err(denied) = project {
+        return Ok(if fetch { json_auth() } else { denied });
+    }
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(bad) => return Ok(if fetch { json_bad_form(bad) } else { bad.into_response() }),
+    };
+    let outcome = state.sections().revert(id, nid, rev, form.base_version).await?;
+    if !fetch {
+        // 저장 충돌의 안내("보낸 글은 버전 기록에")는 보낸 글이 없는 되돌리기에 맞지 않는다.
+        if matches!(outcome, SectionOutcome::Conflict { .. }) {
+            return Ok(Redirect::to(&format!("/studio/{id}/node/{nid}?err=revert_conflict")).into_response());
+        }
+        return Ok(back_to_node(outcome, id, nid).into_response());
+    }
+    Ok(match outcome {
+        SectionOutcome::Reverted { version, kept_draft } => {
+            // 버전의 글은 바뀌지 않으므로 다시 읽어도 되돌린 그 글이다.
+            let content: String = sqlx::query_scalar("SELECT content FROM book_node_revisions WHERE id=$1")
+                .bind(rev)
+                .fetch_one(&state.pool)
+                .await?;
+            json(StatusCode::OK, j!({ "ok": true, "content_version": version, "content": content, "draft_revision_id": kept_draft }))
+        }
+        SectionOutcome::Conflict { current_version } => json(StatusCode::CONFLICT, j!({ "error": "conflict", "current_version": current_version })),
+        SectionOutcome::Busy => json(StatusCode::CONFLICT, j!({ "error": "busy" })),
+        _ => json(StatusCode::NOT_FOUND, j!({ "error": "not_found" })),
+    })
 }
 
 #[derive(Deserialize)]
@@ -472,13 +600,17 @@ pub async fn node_assist(
     State(state): State<AppState>,
     session: Session,
     Path((id, nid)): Path<(i64, i64)>,
-    Form(form): Form<AssistForm>,
+    form: std::result::Result<Form<AssistForm>, FormRejection>,
 ) -> Result<Response> {
-    use crate::book::{self, AssistError, AssistInput, AssistMode};
+    use crate::book::{self, AssistError, AssistInput, AssistMode, OutputFit};
     let error = |status, code: &str| Ok(json(status, serde_json::json!({ "error": code })));
 
     let Some((user, project)) = guard_project(&state, &session, id).await? else {
         return Ok(json_auth());
+    };
+    let form = match form {
+        Ok(Form(form)) => form,
+        Err(bad) => return Ok(json_bad_form(bad)),
     };
     let node: Option<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT title, brief, order_index, content_version FROM book_nodes WHERE id=$1 AND project_id=$2 AND kind='section'",
@@ -521,6 +653,10 @@ pub async fn node_assist(
     let Some(preset) = studio_preset_opt(&state, "writer").await else {
         return error(StatusCode::OK, "ai");
     };
+    let fit = book::output_fit(mode, &selection, preset.output_cap());
+    if fit == OutputFit::Exceeds {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "output_limit");
+    }
 
     // 임베딩 없이 찾는다 — 예상과 실제 호출이 같은 글을 보내야 예상이 맞는다.
     let query = format!("{brief} {}", if mode == AssistMode::Continue { &before } else { &selection });
@@ -533,14 +669,17 @@ pub async fn node_assist(
         return Ok(json(
             StatusCode::OK,
             serde_json::json!({
-                "estimate": { "in_low": sent.low, "in_high": sent.high, "out_high": preset.max_tokens(), "calls": 1 },
+                "estimate": {
+                    "in_low": sent.low, "in_high": sent.high, "out_high": preset.output_cap(), "calls": 1,
+                    "may_exceed_output": fit == OutputFit::MayExceed,
+                },
                 "omitted": ctx.omitted,
             }),
         ));
     }
     let writer = studio_writer(&state, &preset, user.id); // D-149: 사용자 일일 예산
     match writer.generate_json(&system, &prompt, preset.max_tokens(), book::assist_schema()).await {
-        Ok(raw) => match book::parse_assist(&raw) {
+        Ok(raw) => match book::parse_assist(&raw, mode, &selection) {
             Some(text) => Ok(json(StatusCode::OK, serde_json::json!({ "text": text, "omitted": ctx.omitted }))),
             None => error(StatusCode::OK, "parse"),
         },

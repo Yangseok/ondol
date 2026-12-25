@@ -54,7 +54,7 @@ pub(super) async fn media_map(
 /// `node_ids`=None이면 노드 소속 전체, `include_book`이면 책 레벨(node NULL)까지
 /// (프로젝트 삭제 시에만 — 목차 삭제는 책 표지·테마를 보존한다).
 pub(super) async fn enqueue_media_files(
-    pool: &sqlx::PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     project_id: i64,
     node_ids: Option<&[i64]>,
     include_book: bool,
@@ -68,7 +68,7 @@ pub(super) async fn enqueue_media_files(
             )
             .bind(project_id)
             .bind(ids)
-            .execute(pool)
+            .execute(db)
             .await?;
         }
         None => {
@@ -79,7 +79,7 @@ pub(super) async fn enqueue_media_files(
             )
             .bind(project_id)
             .bind(include_book)
-            .execute(pool)
+            .execute(db)
             .await?;
         }
     }

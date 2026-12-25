@@ -104,6 +104,11 @@ impl Preset {
     pub fn max_tokens(&self) -> u32 {
         if self.output_tokens > 0 { self.output_tokens as u32 } else { 4096 }
     }
+
+    /// 실제로 모델에 보내는 출력 상한. `None` = 보내지 않는다([`writer_from_preset`] 의 분기와 같다).
+    pub fn output_cap(&self) -> Option<u32> {
+        (self.limit_output || self.provider.trim().eq_ignore_ascii_case("anthropic")).then(|| self.max_tokens())
+    }
 }
 
 /// 프리셋 스펙으로 writer 생성. provider별 분기 + limit_output/num_ctx 반영.

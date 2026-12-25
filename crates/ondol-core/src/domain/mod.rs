@@ -46,6 +46,8 @@ pub mod social;
 pub mod social_rule;
 pub mod social_timing;
 pub mod text;
+#[cfg(feature = "studio")]
+pub mod text_diff;
 pub mod waf;
 #[cfg(feature = "wiki")]
 pub mod wiki;

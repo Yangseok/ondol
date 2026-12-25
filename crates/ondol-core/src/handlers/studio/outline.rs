@@ -16,7 +16,7 @@ fn written_count(stamps: &[crate::book::SectionStamp]) -> usize {
 
 // ── /studio/{id}/outline — 목차 ───────────────────────────────────
 #[derive(Serialize, sqlx::FromRow, Clone)]
-struct NodeRow {
+pub(super) struct NodeRow {
     id: i64,
     parent_id: Option<i64>,
     order_index: i64,
@@ -40,9 +40,49 @@ struct ChapterGroup {
 
 /// 권(구분자) + 소속 장 묶음 (D-108). 권 없는 목차는 무명 권 하나.
 #[derive(Serialize)]
-struct VolumeGroup {
+pub(super) struct VolumeGroup {
     part: Option<NodeRow>,
     groups: Vec<ChapterGroup>,
+}
+
+/// 목차의 모든 행 — 본문은 싣지 않는다. 검토 사유는 표시 언어로 바꿔 담는다.
+pub(super) async fn load_outline(state: &AppState, ui: &str, project_id: i64) -> Result<Vec<NodeRow>> {
+    let mut nodes = sqlx::query_as::<_, NodeRow>(
+        "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars, review_reason
+         FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+    )
+    .bind(project_id)
+    .fetch_all(&state.pool)
+    .await?;
+    // needs_review 사유를 표시 언어로(D-105). 다른 상태의 잔여 사유는 노출하지 않는다.
+    for n in &mut nodes {
+        if n.status == "needs_review" && !n.review_reason.is_empty() {
+            n.review_reason = crate::i18n::humanize(ui, &n.review_reason);
+        } else {
+            n.review_reason.clear();
+        }
+    }
+    Ok(nodes)
+}
+
+/// 권›장›절 3단 묶음(D-108) — 규칙은 순수 함수(`group_outline`), 여기선 행 매핑만.
+pub(super) fn group_volumes(nodes: &[NodeRow]) -> Vec<VolumeGroup> {
+    let kinds: Vec<crate::book::NodeKind> =
+        nodes.iter().map(|n| crate::book::NodeKind::from_db(&n.kind)).collect();
+    crate::book::group_outline(&kinds)
+        .into_iter()
+        .map(|v| VolumeGroup {
+            part: v.part.map(|i| nodes[i].clone()),
+            groups: v
+                .chapters
+                .into_iter()
+                .map(|c| ChapterGroup {
+                    chapter: c.chapter.map(|i| nodes[i].clone()),
+                    sections: c.sections.into_iter().map(|i| nodes[i].clone()).collect(),
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -94,38 +134,8 @@ pub async fn outline(
         }
         _ => None,
     };
-    let mut nodes = sqlx::query_as::<_, NodeRow>(
-        "SELECT id, parent_id, order_index, depth, kind, title, brief, status, char_count, target_chars, review_reason
-         FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
-    )
-    .bind(id)
-    .fetch_all(&state.pool)
-    .await?;
-    // needs_review 사유를 표시 언어로(D-105). 다른 상태의 잔여 사유는 노출하지 않는다.
-    for n in &mut nodes {
-        if n.status == "needs_review" && !n.review_reason.is_empty() {
-            n.review_reason = crate::i18n::humanize(&ui, &n.review_reason);
-        } else {
-            n.review_reason.clear();
-        }
-    }
-    // 권›장›절 3단 묶음(D-108) — 규칙은 순수 함수(group_outline), 여기선 행 매핑만.
-    let kinds: Vec<crate::book::NodeKind> =
-        nodes.iter().map(|n| crate::book::NodeKind::from_db(&n.kind)).collect();
-    let volumes: Vec<VolumeGroup> = crate::book::group_outline(&kinds)
-        .into_iter()
-        .map(|v| VolumeGroup {
-            part: v.part.map(|i| nodes[i].clone()),
-            groups: v
-                .chapters
-                .into_iter()
-                .map(|c| ChapterGroup {
-                    chapter: c.chapter.map(|i| nodes[i].clone()),
-                    sections: c.sections.into_iter().map(|i| nodes[i].clone()).collect(),
-                })
-                .collect(),
-        })
-        .collect();
+    let nodes = load_outline(&state, &ui, id).await?;
+    let volumes = group_volumes(&nodes);
     // 진행 스트립 초기값(D-106) — 이후 갱신은 WS/폴링이 담당.
     let strip_total = nodes.iter().filter(|n| n.kind == "section").count() as i64;
     let strip_done = nodes
@@ -171,6 +181,8 @@ struct NodeStatus {
     id: i64,
     status: String,
     char_count: i64,
+    /// 본문의 판 — 편집기가 "워커가 새 글을 넣었다"를 안다 (D-313).
+    content_version: i64,
     /// needs_review 사유(D-105, humanize 완료). WS 스냅샷 경로는 요청 언어를 모르므로 None
     /// — 프런트가 needs_review를 보면 폴링(요청 언어 적용)으로 사유를 채운다.
     review_reason: Option<String>,
@@ -191,33 +203,33 @@ pub async fn outline_status(
         return Ok(axum::Json(Vec::<NodeStatus>::new()).into_response());
     }
     let ui = crate::handlers::ui_lang(&state, &session).await;
-    let rows: Vec<(i64, String, i64, String)> = sqlx::query_as(
-        "SELECT id, status, char_count, review_reason FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    let rows: Vec<(i64, String, i64, i64, String)> = sqlx::query_as(
+        "SELECT id, status, char_count, content_version, review_reason FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
     )
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
     let rows: Vec<NodeStatus> = rows
         .into_iter()
-        .map(|(nid, status, char_count, reason)| {
+        .map(|(nid, status, char_count, content_version, reason)| {
             let review_reason = (status == "needs_review" && !reason.is_empty())
                 .then(|| crate::i18n::humanize(&ui, &reason));
-            NodeStatus { id: nid, status, char_count, review_reason }
+            NodeStatus { id: nid, status, char_count, content_version, review_reason }
         })
         .collect();
     Ok(axum::Json(rows).into_response())
 }
 
 async fn node_status_snapshot(state: &AppState, id: i64) -> Vec<NodeStatus> {
-    sqlx::query_as::<_, (i64, String, i64)>(
-        "SELECT id, status, char_count FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
+    sqlx::query_as::<_, (i64, String, i64, i64)>(
+        "SELECT id, status, char_count, content_version FROM book_nodes WHERE project_id=$1 AND kind='section' ORDER BY order_index",
     )
     .bind(id)
     .fetch_all(&state.pool)
     .await
     .unwrap_or_default()
     .into_iter()
-    .map(|(nid, status, char_count)| NodeStatus { id: nid, status, char_count, review_reason: None })
+    .map(|(nid, status, char_count, content_version)| NodeStatus { id: nid, status, char_count, content_version, review_reason: None })
     .collect()
 }
 
@@ -448,14 +460,19 @@ pub async fn outline_clear(
     if project_busy(&state, id).await? {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
-    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    let mut tx = state.pool.begin().await?;
+    edit_outline(&mut tx, id).await?;
+    // 잡 → 절 순서로 잠근다 — 워커의 선점과 순서가 다르면 서로 기다린다.
+    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(id).execute(&mut *tx).await?;
+    lock_nodes(&mut tx, id).await?;
     // 노드에 붙은 표지·BGM 파일 정리(책 레벨 표지·테마는 보존, D-108 ③).
-    enqueue_media_files(&state.pool, id, None, false).await?;
-    sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&state.pool).await?;
+    enqueue_media_files(&mut *tx, id, None, false).await?;
+    sqlx::query("DELETE FROM book_nodes WHERE project_id=$1").bind(id).execute(&mut *tx).await?;
     sqlx::query("UPDATE book_projects SET status='planning', paused=false WHERE id=$1")
         .bind(id)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 

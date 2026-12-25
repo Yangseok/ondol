@@ -36,9 +36,27 @@ pub struct NodeAddForm {
     pub title: String,
 }
 
-/// 여러 절의 자리를 바꾸기 전에 책 전체를 목차 순서로 잠근다 — 확정 저장도 이 순서로 잠그므로(고친 절 →
-/// 뒤 회차) 겹쳐도 서로를 기다리며 멈추지 않는다.
-async fn lock_outline(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<()> {
+/// 목차 조작을 책마다 한 줄로 세우는 advisory lock 네임스페이스.
+const OUTLINE_LOCK_NS: i32 = 4114;
+
+/// 이 책의 목차를 바꾸는 트랜잭션의 첫 문장 — 같은 책의 다른 목차 조작이 커밋되기를 기다린다 (D-321).
+///
+/// 자리 계산과 반영 사이에 다른 조작이 끼면 순서 번호가 겹치거나 앞의 이동이 사라진다. 절을 잠그는 것만으로는
+/// 모자란다 — 빈 책에는 잠글 행이 없고, 기다리는 사이 순서가 바뀌면 옛 순서로 잠근다.
+/// 다른 잠금(잡·절·초안·책)보다 먼저 잡는다. 책 행은 다른 트랜잭션이 절 다음에 잠그므로 여기 쓰지 못한다.
+pub(super) async fn edit_outline(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<()> {
+    // 번호가 i32 를 넘으면 아래쪽만 남는다 — 겹쳐도 다른 책을 잠깐 기다릴 뿐이다.
+    sqlx::query("SELECT pg_advisory_xact_lock($1, $2)")
+        .bind(OUTLINE_LOCK_NS)
+        .bind(project_id as i32)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// 여러 절을 바꾸거나 지우기 전에 책 전체를 목차 순서로 잠근다 — 확정 저장도 이 순서로 잠그므로(고친 절 →
+/// 뒤 회차) 겹쳐도 서로를 기다리며 멈추지 않는다. [`edit_outline`] 다음에 부른다.
+pub(super) async fn lock_nodes(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<()> {
     sqlx::query("SELECT id FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id FOR NO KEY UPDATE")
         .bind(project_id)
         .execute(tx)
@@ -47,28 +65,26 @@ async fn lock_outline(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<()
 }
 
 /// 새 노드가 들어갈 자리를 비운다 — `pos` 이후를 한 칸씩 민다.
-async fn shift_from(state: &AppState, project_id: i64, pos: i64) -> Result<()> {
-    let mut tx = state.pool.begin().await?;
-    lock_outline(&mut tx, project_id).await?;
+async fn shift_from(tx: &mut sqlx::PgConnection, project_id: i64, pos: i64) -> Result<()> {
+    lock_nodes(tx, project_id).await?;
     sqlx::query(
         "UPDATE book_nodes SET order_index = order_index + 1
           WHERE project_id=$1 AND order_index >= $2",
     )
     .bind(project_id)
     .bind(pos)
-    .execute(&mut *tx)
+    .execute(tx)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 
 /// 목차 맨 끝 자리.
-async fn tail_position(state: &AppState, project_id: i64) -> Result<i64> {
+async fn tail_position(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<i64> {
     Ok(sqlx::query_scalar::<_, i64>(
         "SELECT COALESCE(MAX(order_index), -1) + 1 FROM book_nodes WHERE project_id=$1",
     )
     .bind(project_id)
-    .fetch_one(&state.pool)
+    .fetch_one(tx)
     .await?)
 }
 
@@ -89,6 +105,8 @@ pub async fn node_add(
     let id = project.id;
     let ui = crate::handlers::ui_lang(&state, &session).await;
 
+    let mut tx = state.pool.begin().await?;
+    edit_outline(&mut tx, id).await?;
     if form.kind == "part" {
         // 권 = 선형 흐름에 꽂는 구분자(책갈피, D-108). 소속은 위치가 결정하므로
         // "이 장부터 새 권" = 그 장 바로 위에 삽입. before 없으면 맨 끝.
@@ -99,12 +117,12 @@ pub async fn node_add(
             )
             .bind(anchor)
             .bind(id)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?,
-            None => Some(tail_position(&state, id).await?),
+            None => Some(tail_position(&mut tx, id).await?),
         };
         if let Some(pos) = pos {
-            shift_from(&state, id, pos).await?;
+            shift_from(&mut tx, id, pos).await?;
             sqlx::query(
                 "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
                  VALUES ($1, NULL, $2, 0, 'part', $3)",
@@ -112,7 +130,7 @@ pub async fn node_add(
             .bind(id)
             .bind(pos)
             .bind(title_or_default(&ui, &form.title, "st.new_part"))
-            .execute(&state.pool)
+            .execute(&mut *tx)
             .await?;
         }
     } else if form.kind == "section" && form.after.is_some() {
@@ -123,10 +141,10 @@ pub async fn node_add(
         )
         .bind(form.after)
         .bind(id)
-        .fetch_optional(&state.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         if let Some((aoi, aparent)) = anchor {
-            insert_section(&state, id, aparent, aoi + 1, &ui, &form.title).await?;
+            insert_section(&mut tx, id, aparent, aoi + 1, &ui, &form.title).await?;
         }
     } else if form.kind == "section" {
         // 소속 장이 이 프로젝트의 chapter인지 확인
@@ -136,7 +154,7 @@ pub async fn node_add(
             )
             .bind(chap)
             .bind(id)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?;
             if chap_oi.is_some() {
                 // 그 장의 마지막 절 뒤 — 장 자체가 비었으면 장 바로 뒤.
@@ -146,14 +164,14 @@ pub async fn node_add(
                 )
                 .bind(id)
                 .bind(chap)
-                .fetch_one(&state.pool)
+                .fetch_one(&mut *tx)
                 .await?;
-                insert_section(&state, id, Some(chap), pos, &ui, &form.title).await?;
+                insert_section(&mut tx, id, Some(chap), pos, &ui, &form.title).await?;
             }
         }
     } else {
         // 새 장은 맨 끝
-        let pos = tail_position(&state, id).await?;
+        let pos = tail_position(&mut tx, id).await?;
         sqlx::query(
             "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title)
              VALUES ($1, NULL, $2, 0, 'chapter', $3)",
@@ -161,21 +179,22 @@ pub async fn node_add(
         .bind(id)
         .bind(pos)
         .bind(title_or_default(&ui, &form.title, "st.new_chapter"))
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
     Ok(Redirect::to(&format!("/studio/{id}/outline")))
 }
 
 async fn insert_section(
-    state: &AppState,
+    tx: &mut sqlx::PgConnection,
     project_id: i64,
     parent_id: Option<i64>,
     pos: i64,
     ui: &str,
     title: &str,
 ) -> Result<()> {
-    shift_from(state, project_id, pos).await?;
+    shift_from(tx, project_id, pos).await?;
     sqlx::query(
         "INSERT INTO book_nodes (project_id, parent_id, order_index, depth, kind, title,
                                  target_chars, status)
@@ -185,7 +204,7 @@ async fn insert_section(
     .bind(parent_id)
     .bind(pos)
     .bind(title_or_default(ui, title, "st.new_section"))
-    .execute(&state.pool)
+    .execute(tx)
     .await?;
     Ok(())
 }
@@ -202,12 +221,15 @@ pub async fn node_delete(
     if project_busy(&state, id).await? {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
+    let mut tx = state.pool.begin().await?;
+    edit_outline(&mut tx, id).await?;
+    lock_nodes(&mut tx, id).await?;
     // 권 구분자 삭제(D-108)는 내용 순서가 안 바뀌므로(책갈피만 뽑음) 파급 없음.
     let kind: Option<String> =
         sqlx::query_scalar("SELECT kind FROM book_nodes WHERE id=$2 AND project_id=$1")
             .bind(id)
             .bind(nid)
-            .fetch_optional(&state.pool)
+            .fetch_optional(&mut *tx)
             .await?;
     let is_part = kind.as_deref() == Some("part");
     // 삭제 전에 서브트리(장이면 하위 절 포함)의 마지막 order를 잡아 파급 기준으로.
@@ -216,7 +238,7 @@ pub async fn node_delete(
     )
     .bind(id)
     .bind(nid)
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
     // 서브트리에 붙은 표지·BGM 파일 정리(D-108 ③) — 행은 CASCADE로 사라지므로 먼저.
     let subtree: Vec<i64> = sqlx::query_scalar(
@@ -224,14 +246,15 @@ pub async fn node_delete(
     )
     .bind(id)
     .bind(nid)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await?;
-    enqueue_media_files(&state.pool, id, Some(&subtree), false).await?;
+    enqueue_media_files(&mut *tx, id, Some(&subtree), false).await?;
     sqlx::query("DELETE FROM book_nodes WHERE id=$2 AND project_id=$1")
         .bind(id)
         .bind(nid)
-        .execute(&state.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     if !is_part {
         if let Some(oi) = max_oi {
             state.sections().stale_after(id, oi).await?;
@@ -260,11 +283,15 @@ pub async fn node_move(
     if project_busy(&state, id).await? {
         return Ok(Redirect::to(&format!("/studio/{id}/outline?err=busy")));
     }
+    // 자리 계산은 잠근 뒤의 목차로 한다 — 먼저 읽으면 그사이 끝난 조작을 되돌린다.
+    let mut tx = state.pool.begin().await?;
+    edit_outline(&mut tx, id).await?;
+    lock_nodes(&mut tx, id).await?;
     let rows: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, kind, parent_id FROM book_nodes WHERE project_id=$1 ORDER BY order_index",
+        "SELECT id, kind, parent_id FROM book_nodes WHERE project_id=$1 ORDER BY order_index, id",
     )
     .bind(id)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await?;
     let items: Vec<crate::book::OutlineItem> = rows
         .into_iter()
@@ -278,8 +305,6 @@ pub async fn node_move(
         return Ok(Redirect::to(&format!("/studio/{id}/outline")));
     };
     if crate::book::first_changed_pos(&items, &new_ids).is_some() {
-        let mut tx = state.pool.begin().await?;
-        lock_outline(&mut tx, id).await?;
         for (pos, node_id) in new_ids.iter().enumerate() {
             sqlx::query("UPDATE book_nodes SET order_index=$3 WHERE id=$2 AND project_id=$1")
                 .bind(id)
