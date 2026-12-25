@@ -27,6 +27,8 @@ pub struct AutosaveRequest<'a> {
     pub base_version: i64,
     /// 마지막으로 본 초안의 판. 0 = 초안 없음.
     pub draft_version: i64,
+    /// 덮이는 초안을 버전 이력에 남긴다 — 충돌을 풀 때 다른 탭의 초안이 사라지지 않게.
+    pub keep_replaced: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +108,11 @@ impl<R: DraftRepository> DraftService<R> {
         match decide_autosave(&facts, &req) {
             AutosaveDecision::EmptyRejected => return Ok(DraftOutcome::EmptyRejected),
             AutosaveDecision::Save => {
+                if req.keep_replaced {
+                    if let Some(theirs) = self.repo.draft_content(node_id, req.draft_version).await? {
+                        self.repo.archive_conflict(node_id, &theirs).await?;
+                    }
+                }
                 if let Some(draft_version) = self.repo.save_draft(node_id, user_id, &req).await? {
                     return Ok(DraftOutcome::Saved { draft_version });
                 }
@@ -191,7 +198,7 @@ mod tests {
             (3, 7, "", 2, 6, EmptyRejected),
         ] {
             let facts = DraftFacts { content_version: cur, draft_version: cur_draft };
-            let req = AutosaveRequest { content, base_version: base, draft_version: draft };
+            let req = AutosaveRequest { content, base_version: base, draft_version: draft, keep_replaced: false };
             assert_eq!(decide_autosave(&facts, &req), expected, "{facts:?} {req:?}");
         }
     }

@@ -223,6 +223,11 @@ pub async fn node_delete(
     }
     let mut tx = state.pool.begin().await?;
     edit_outline(&mut tx, id).await?;
+    // 잡 → 절 순서로 잠근다 — "이어가기"가 잡을 갈아 끼우는 순서와 다르면 서로 기다린다 (D-321).
+    sqlx::query("SELECT id FROM book_jobs WHERE project_id=$1 ORDER BY id FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     lock_nodes(&mut tx, id).await?;
     // 권 구분자 삭제(D-108)는 내용 순서가 안 바뀌므로(책갈피만 뽑음) 파급 없음.
     let kind: Option<String> =

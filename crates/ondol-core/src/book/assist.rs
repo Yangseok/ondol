@@ -182,8 +182,9 @@ pub fn assist_schema() -> serde_json::Value {
 /// 약속한 모양(`{"text": "…"}`)만 받는다 — 어긋난 답을 본문 후보로 내밀지 않는다.
 ///
 /// 결과는 그 자리에 그대로 넣을 수 있는 글이다. 고른 글의 앞뒤 공백·줄바꿈은 모델이 무엇을 주든 원래대로
-/// 두고, 이어쓰기는 모델이 새 문단으로 시작하려고 넣은 앞쪽 줄바꿈을 남긴다.
-pub fn parse_assist(raw: &str, mode: AssistMode, selection: &str) -> Option<String> {
+/// 두고, 이어쓰기는 모델이 새 문단으로 시작하려고 넣은 앞쪽 줄바꿈을 남긴다 — 앞 글(`before`)이 이미
+/// 줄바꿈으로 끝났으면 빈 줄이 겹치지 않게 뗀다.
+pub fn parse_assist(raw: &str, mode: AssistMode, selection: &str, before: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(extract_json(raw)).ok()?;
     let text = normalize_newlines(v.get("text")?.as_str()?);
     let body = text.trim();
@@ -191,6 +192,7 @@ pub fn parse_assist(raw: &str, mode: AssistMode, selection: &str) -> Option<Stri
         return None;
     }
     if mode == AssistMode::Continue {
+        let text = if before.ends_with('\n') { text.trim_start_matches('\n') } else { &text };
         return Some(text.trim_end().to_string());
     }
     let lead = &selection[..selection.len() - selection.trim_start().len()];
@@ -327,7 +329,7 @@ mod tests {
 
     #[test]
     fn only_the_asked_shape_is_accepted() {
-        let parse_assist = |raw: &str| parse_assist(raw, AssistMode::Polish, "고른 글");
+        let parse_assist = |raw: &str| parse_assist(raw, AssistMode::Polish, "고른 글", "");
         assert_eq!(parse_assist(r#"{"text":" 고친 글\n둘째 줄 "}"#).as_deref(), Some("고친 글\n둘째 줄"));
         assert_eq!(parse_assist("```json\n{\"text\":\"글\"}\n```").as_deref(), Some("글"));
         for raw in ["", "고친 글입니다.", r#"{"text":"  "}"#, r#"{"text":["글"]}"#, r#"{"revised":"글"}"#, r#"{"text":"끊긴"#] {
@@ -345,17 +347,18 @@ mod tests {
                     for model in spaces {
                         let raw = serde_json::json!({ "text": format!("{model}결과 글{model}") }).to_string();
                         let selection = format!("{lead}고른 글{trail}");
-                        assert_eq!(parse_assist(&raw, mode, &selection), Some(format!("{lead}결과 글{trail}")), "{mode:?} {selection:?} {raw}");
+                        assert_eq!(parse_assist(&raw, mode, &selection, "앞 글\n"), Some(format!("{lead}결과 글{trail}")), "{mode:?} {selection:?} {raw}");
                     }
                 }
             }
         }
         for lead in spaces {
             let raw = serde_json::json!({ "text": format!("{lead}이어진 글\n") }).to_string();
-            assert_eq!(parse_assist(&raw, AssistMode::Continue, " 안 쓰는 글 "), Some(format!("{lead}이어진 글")));
+            assert_eq!(parse_assist(&raw, AssistMode::Continue, " 안 쓰는 글 ", "앞 글."), Some(format!("{lead}이어진 글")));
         }
-        assert_eq!(parse_assist(r#"{"text":"\r\n\r\n둘\r\n셋"}"#, AssistMode::Continue, "").as_deref(), Some("\n\n둘\n셋"));
-        assert_eq!(parse_assist(r#"{"text":"\n\n"}"#, AssistMode::Continue, ""), None);
+        assert_eq!(parse_assist(r#"{"text":"\r\n\r\n둘\r\n셋"}"#, AssistMode::Continue, "", "").as_deref(), Some("\n\n둘\n셋"));
+        assert_eq!(parse_assist(r#"{"text":"\r\n\r\n\u3000둘"}"#, AssistMode::Continue, "", "앞 글.\n").as_deref(), Some("\u{3000}둘"));
+        assert_eq!(parse_assist(r#"{"text":"\n\n"}"#, AssistMode::Continue, "", ""), None);
     }
 
     #[test]

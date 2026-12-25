@@ -252,6 +252,16 @@ pub async fn project_reset(
         return Ok(Redirect::to(&format!("/studio/{id}")));
     }
     let mut tx = state.pool.begin().await?;
+    // 잡 큐 전량 비움(집필·퇴고) — 재시작은 이어가기/전체 집필이 새로 적재.
+    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    // 확정이 뒤 회차를 잠그는 순서와 같게, 이력을 지우기 전에 — 순서가 다르면 서로를 기다리며 멈춘다.
+    sqlx::query("SELECT id FROM book_nodes WHERE id = ANY($1) ORDER BY order_index, id FOR NO KEY UPDATE")
+        .bind(&plan.reset)
+        .execute(&mut *tx)
+        .await?;
     // 리셋 절의 수정 이력 삭제 → 섬(중간 완료)만 현재 본문을 스냅숏 1건으로 보관.
     sqlx::query("DELETE FROM book_node_revisions WHERE node_id = ANY($1)")
         .bind(&plan.reset)
@@ -284,16 +294,6 @@ pub async fn project_reset(
     .bind(&plan.reset)
     .execute(&mut *tx)
     .await?;
-    // 잡 큐 전량 비움(집필·퇴고) — 재시작은 이어가기/전체 집필이 새로 적재.
-    sqlx::query("DELETE FROM book_jobs WHERE project_id=$1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    // 확정이 뒤 회차를 잠그는 순서와 같게 — 순서가 다르면 서로를 기다리며 멈춘다.
-    sqlx::query("SELECT id FROM book_nodes WHERE id = ANY($1) ORDER BY order_index, id FOR NO KEY UPDATE")
-        .bind(&plan.reset)
-        .execute(&mut *tx)
-        .await?;
     let emptied = sqlx::query(
         "UPDATE book_nodes n SET content='', summary='', char_count=0,
                 status='pending', review_reason='', updated_at=now()

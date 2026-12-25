@@ -1,81 +1,190 @@
-{% extends "studio/base.html" %}
-{% block title %}{{ node.title }} — {{ t(key="st.section_review", lang=lang) }}{% endblock title %}
-{% block studio %}
-<p class="desc"><a href="/studio/{{ project.id }}/outline">← {{ t(key="st.outline_title", lang=lang) }}</a></p>
-<h1>{{ node.title }}
-  {% if node.status == "approved" %}<span class="badge">{{ t(key="st.badge_approved", lang=lang) }}</span>
-  {% elif node.status == "drafted" %}<span class="badge">{{ t(key="st.badge_draft", lang=lang) }}</span>
-  {% elif node.status == "needs_review" %}<span class="badge">{{ t(key="st.badge_needs_review", lang=lang) }}</span>
-  {% elif node.status == "stale" %}<span class="badge">{{ t(key="st.badge_stale_long", lang=lang) }}</span>
-  {% elif node.status == "pending" %}<span class="badge">{{ t(key="st.badge_pending_regen", lang=lang) }}</span>
-  {% elif node.status == "generating" %}<span class="badge">{{ t(key="st.badge_generating2", lang=lang) }}</span>{% endif %}
-</h1>
-<p class="desc">{{ node.char_count }}{{ t(key="st.chars_unit", lang=lang) }}{{ t(key="st.node_meta_sep", lang=lang) }}{{ node.target_chars | num }}{{ t(key="st.chars_unit", lang=lang) }} · brief: {{ node.brief }}</p>
-
-{% if err_msg %}
-<div class="card" style="border-color:#fca5a5;background:#fff5f5">⏳ {{ err_msg }}</div>
-{% endif %}
-{% if node.status == "stale" %}
-<div class="card" style="border-color:#fca5a5;background:#fff5f5">
-  ⚠️ {{ t(key="st.stale_warn", lang=lang) }}
-</div>
-{% endif %}
-{% if node.status == "needs_review" %}
-<div class="card" style="border-color:#fca5a5;background:#fff5f5">
-  ⚠️ <b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}
-  {% if review_reason_h %}<br><span class="desc" style="font-size:12px">{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}</span>{% endif %}
-</div>
-{% endif %}
-
-<div class="studio-cols">
-  <div style="flex:2">
-    <div class="card">
-      <h3 style="margin:0 0 8px">{{ t(key="st.body_heading", lang=lang) }} <span class="desc" style="font-size:12px">{{ t(key="st.editable", lang=lang) }}</span></h3>
-      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" data-hidden-after-edit="{{ hidden_after_edit }}" class="studio-form">
-        {% include "partials/csrf.html" %}
-        <input type="hidden" name="base_version" value="{{ node.content_version }}">
-        <textarea name="content" style="min-height:360px;line-height:1.7">{{ node.content }}</textarea>
-        <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
-          <button type="submit" class="btn btn-primary">{{ t(key="st.save_edit", lang=lang) }}</button>
+{# 한 화면 집필 (D-322) — 왼쪽 회차 목록 · 가운데 원고 · 오른쪽 바이블/AI/버전.
+   스튜디오 셸(studio/base.html)의 사이드바 대신 화면 전체를 쓴다. 동작은 /static/studio-write.js.
+   스크립트가 없어도 아래 폼으로 읽고 확정·승인·되돌리기를 할 수 있다. #}
+{% extends "base.html" %}
+{% block title %}{{ node.title }} — {{ project.title }}{% endblock title %}
+{% block main_class %}workspace{% endblock main_class %}
+{% block header %}{% endblock header %}
+{% block aside %}{% endblock aside %}
+{% block footer %}{% endblock footer %}
+{% block head %}
+<link rel="stylesheet" href="/static/studio-write.css?v={{ asset_version }}">
+<script>document.documentElement.classList.add('sw-js')</script>
+<script defer src="/static/studio-write.js?v={{ asset_version }}"></script>
+{% endblock head %}
+{% block content %}
+{% set tzone = tz | default(value="Asia/Seoul") %}
+{% if project.kind == "fiction" %}{% set ep_label = t(key="st.w.episode", lang=lang) %}{% else %}{% set ep_label = t(key="st.w.section", lang=lang) %}{% endif %}
+{% set_global no = 0 %}{% set_global here = 0 %}
+<div class="sw" id="sw-app" data-url="/studio/{{ project.id }}/node/{{ node.id }}" data-status-url="/studio/{{ project.id }}/outline/status" data-node="{{ node.id }}" data-status="{{ node.status }}"
+     data-version="{{ node.content_version }}" data-target="{{ node.target_chars }}" data-saved="{% if draft %}{{ draft.updated_at }}{% else %}{{ node.updated_at }}{% endif %}"
+     {% if draft %}data-draft="{{ draft.draft_version }}" data-draft-base="{{ draft.base_version }}"{% endif %} data-tz="{{ tzone }}">
+<aside class="sw-left" id="sw-left" aria-label="{{ t(key="st.w.list", lang=lang) }}">
+  <header>
+    <details class="sw-menu">
+      <summary><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>{{ t(key="st.w.menu", lang=lang) }}</summary>
+      <nav aria-label="{{ t(key="st.w.menu", lang=lang) }}">
+        <a href="/studio">{{ t(key="st.my_books", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}">{{ t(key="st.dashboard", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/threads">{{ t(key="st.threads", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/report">{{ t(key="st.report", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/publish">{{ t(key="st.publish", lang=lang) }}</a>
+      </nav>
+    </details>
+    <h2>{{ project.title }}</h2>
+  </header>
+  <ul class="sw-eps" id="sw-eps">
+    {% for v in volumes %}
+    {% if v.part %}<li class="sw-grp">{{ v.part.title }}</li>{% endif %}
+    {% for g in v.groups %}
+    {% if g.chapter %}<li class="sw-grp">{{ g.chapter.title }}</li>{% endif %}
+    {% for s in g.sections %}{% set_global no = no + 1 %}
+    {% if s.id == node.id %}{% set_global here = no %}{% endif %}
+    <li><a href="/studio/{{ project.id }}/node/{{ s.id }}" data-id="{{ s.id }}"{% if s.id == node.id %} aria-current="page"{% endif %}><span class="n">{{ no }}</span><span class="t">{{ s.title }}</span><span class="s" data-s="{{ s.status }}">{{ t(key="st.w.s." ~ s.status, lang=lang) }}</span>{% if s.id == node.id and s.brief %}<span class="d">{{ s.brief }}</span>{% endif %}</a></li>
+    {% endfor %}{% endfor %}{% endfor %}
+  </ul>
+</aside>
+<div class="sw-scrim" id="sw-scrim"></div>
+<header class="sw-top">
+  <button type="button" class="sw-ib sw-phone" id="sw-burger" aria-label="{{ t(key="st.w.open_list", lang=lang) }}" aria-expanded="false" aria-controls="sw-left"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <span class="sw-save" id="sw-save" data-s="ok"><span class="dot"></span><span class="lbl"></span><button type="button" class="sw-link" hidden></button></span>
+  <span class="sp"></span>
+  <span class="cnt"><b id="sw-all">{{ node.char_count | num }}</b>{% if node.target_chars > 0 %} / {{ node.target_chars | num }}{% endif %}{{ t(key="st.chars_unit", lang=lang) }}</span>
+  <span class="cnt opt" id="sw-nosp" hidden></span>
+  {% if node.target_chars > 0 %}<span class="cnt opt" id="sw-rest" hidden></span>{% endif %}
+  <div class="sw-acts" id="sw-acts">
+    <span class="sw-un" id="sw-un">
+      <label class="sw-keep"><input type="checkbox" name="no_downstream_impact" form="sw-form" id="sw-keep">{{ t(key="st.w.keep", lang=lang) }}</label>
+      <button class="btn btn-sm" form="sw-form" id="sw-confirm">{{ t(key="st.w.confirm", lang=lang) }}</button>
+    </span>
+    {% if node.status != "approved" %}
+    <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/approve" class="sw-act">{% include "partials/csrf.html" %}<button class="btn btn-sm btn-primary">{{ t(key="st.canon_approve", lang=lang) }}</button></form>
+    {% endif %}
+  </div>
+  {% if node.target_chars > 0 %}<span class="sw-goal" id="sw-goal" role="progressbar" aria-label="{{ t(key="st.w.goal", lang=lang) }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></span>{% endif %}
+</header>
+<div class="sw-main" id="sw-main" tabindex="-1">
+  <div id="sw-edit">
+    <div class="sw-head">
+      <h1>{{ node.title }}</h1>
+      <p id="sw-meta">{% if here > 0 %}{% set hs = here ~ "" %}<span>{{ ep_label | replace(from="{n}", to=hs) }}</span>{% endif %}<span class="sw-st" data-s="{{ node.status }}">{{ t(key="st.w.s." ~ node.status, lang=lang) }}</span></p>
+      <div id="sw-notes">
+        {% if err_msg %}<p class="sw-note bad" role="alert">{{ err_msg }}</p>{% endif %}
+        {% if node.status == "generating" or node.status == "reviewing" %}<p class="sw-note">{{ t(key="st.w.working", lang=lang) }}</p>{% endif %}
+        {% if node.status == "stale" %}<p class="sw-note">{{ t(key="st.stale_warn", lang=lang) }}</p>{% endif %}
+        {% if node.status == "needs_review" %}<p class="sw-note bad"><b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}{% if review_reason_h %}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}{% endif %}</p>{% endif %}
+        {% if review_error %}<p class="sw-note bad"><b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}<br>{{ t(key="st.review_rejected_hint", lang=lang) }}</p>{% endif %}
+      </div>
+      <p class="sw-note bad" id="sw-fail" hidden></p>
+    </div>
+    <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" id="sw-form" data-hidden-after-edit="{{ hidden_after_edit }}" autocomplete="off">
+      {% include "partials/csrf.html" %}
+      <input type="hidden" name="base_version" value="{% if draft %}{{ draft.base_version }}{% else %}{{ node.content_version }}{% endif %}">
+      {% if draft %}<input type="hidden" name="draft_version" value="{{ draft.draft_version }}">{% endif %}
+      <div class="sw-sheet">
+        <div class="mirror" id="sw-mirror" aria-hidden="true"></div>
+        {# 여는 태그 뒤 줄바꿈 하나는 브라우저가 버린다 — 줄바꿈으로 시작하는 글이 깎이지 않게 하나 둔다. #}
+        <textarea name="content" id="sw-ta" aria-label="{{ node.title }} {{ t(key="st.w.manuscript", lang=lang) }}" spellcheck="false">
+{% if draft %}{{ draft.content }}{% else %}{{ node.content }}{% endif %}</textarea>
+        <button type="button" class="sw-goon" id="sw-goon" data-tool="continue" aria-label="{{ t(key="st.w.continue_here", lang=lang) }}" title="{{ t(key="st.w.continue_here", lang=lang) }}"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h9M4 17h6M16 12v8M13 17l3 3 3-3"/></svg></button>
+        <div class="sw-float" id="sw-float" role="toolbar" aria-label="{{ t(key="st.w.fix_selection", lang=lang) }}" hidden>
+          {% for m in ["polish", "expand", "dialogue", "tone"] %}<button type="button" data-tool="{{ m }}">{{ t(key="st.w.m." ~ m, lang=lang) }}</button>{% endfor %}
+          <span class="c"><span class="sw-sel-n"></span>{{ t(key="st.chars_unit", lang=lang) }}</span>
         </div>
-      </form>
-      <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
-        <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" style="display:inline"
-              onsubmit="return confirm('{{ t(key="st.confirm_regen", lang=lang) }}');">
-          {% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.regen_btn", lang=lang) }}</button>
-        </form>
-        {% if node.content %}
-        <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/clear" style="display:inline"
-              onsubmit="return confirm('{{ t(key="st.confirm_clear_body", lang=lang) }}');">
-          {% include "partials/csrf.html" %}<button class="btn">{{ t(key="st.clear_body", lang=lang) }}</button>
-        </form>
-        {% endif %}
-        <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/approve" style="display:inline">
-          {% include "partials/csrf.html" %}<button class="btn btn-primary">{{ t(key="st.approve_btn", lang=lang) }}</button>
-        </form>
       </div>
-      {% if node.summary %}<p class="desc" style="font-size:12px;margin-top:10px"><b>{{ t(key="st.rolling_summary", lang=lang) }}</b> {{ node.summary }}</p>{% endif %}
-    </div>
+    </form>
+    {% if draft %}<textarea id="sw-body" hidden readonly>
+{{ node.content }}</textarea>{% endif %}
   </div>
-  <div>
-    <div class="card">
-      <h3 style="margin:0 0 8px">{{ t(key="st.versions", lang=lang) }}</h3>
-      {% if revs | length == 0 %}<p class="empty">{{ t(key="st.no_versions", lang=lang) }}</p>{% endif %}
-      {% for r in revs %}
-      <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)">
-        <span class="badge">{% if r.source == "human" %}{{ t(key="st.src_human", lang=lang) }}{% else %}AI{% endif %}</span>
-        <span style="flex:1;font-size:12px">{{ r.reason }} · {{ r.chars | num }}{{ t(key="st.chars_unit", lang=lang) }}<br>
-          <span class="desc">{{ r.created_at | date(format="%m-%d %H:%M", timezone=tz | default(value="Asia/Seoul")) }}</span></span>
-        {% if not r.current %}
-        <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" style="display:inline"
-              onsubmit="return confirm('{{ t(key="st.confirm_revert", lang=lang) }}');">
-          {% include "partials/csrf.html" %}<input type="hidden" name="base_version" value="{{ node.content_version }}"><button class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button>
-        </form>
-        {% else %}<span class="desc" style="font-size:11px">{{ t(key="st.current", lang=lang) }}</span>{% endif %}
-      </div>
-      {% endfor %}
-      <p class="desc" style="font-size:11px;margin-top:8px">{{ t(key="st.stale_note", lang=lang) }}</p>
-    </div>
-  </div>
+  <div id="sw-stage" hidden></div>
 </div>
-{% endblock studio %}
+<aside class="sw-side" id="sw-side" aria-label="{{ t(key="st.w.panel", lang=lang) }}">
+  <div class="ph"><h2 id="sw-ph"></h2><button type="button" class="sw-ib" id="sw-shut" aria-label="{{ t(key="st.w.close_panel", lang=lang) }}"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="sw-panel" id="sw-p-bible" role="tabpanel" aria-labelledby="sw-t-bible" tabindex="0">
+    <section class="sec"><h3>{{ t(key="st.character", lang=lang) }} <small>{{ bible.characters | length }}</small></h3>
+      {% for c in bible.characters %}
+      <details class="who"><summary><b>{{ c.name }}</b><span class="role">{{ c.role }}</span><svg class="sw-i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>{% if c.voice %}<span class="say">{{ c.voice }}</span>{% endif %}</summary>
+        <dl>{% if c.personality %}<dt>{{ t(key="st.char_personality", lang=lang) }}</dt><dd>{{ c.personality }}</dd>{% endif %}{% if c.motivation %}<dt>{{ t(key="st.char_motivation", lang=lang) }}</dt><dd>{{ c.motivation }}</dd>{% endif %}{% if c.flaw %}<dt>{{ t(key="st.char_flaw", lang=lang) }}</dt><dd>{{ c.flaw }}</dd>{% endif %}{% if c.appearance %}<dt>{{ t(key="st.char_appearance", lang=lang) }}</dt><dd>{{ c.appearance }}</dd>{% endif %}{% if c.arc %}<dt>{{ t(key="st.char_arc", lang=lang) }}</dt><dd>{{ c.arc }}</dd>{% endif %}{% if c.relationships %}<dt>{{ t(key="st.char_relationships", lang=lang) }}</dt><dd>{{ c.relationships }}</dd>{% endif %}</dl>
+      </details>
+      {% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endfor %}
+    </section>
+    <section class="sec"><h3>{{ t(key="st.canon", lang=lang) }} <small>{{ t(key="st.w.canon_note", lang=lang) }}</small></h3>
+      {% if bible.canon %}<ul class="canon">{% for c in bible.canon %}<li>{{ c.statement }}{% if c.status == "pending" %} <span class="sw-st" data-s="stale">{{ t(key="st.canon_pending", lang=lang) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
+    </section>
+    {% if bible.lore %}<section class="sec"><h3>{{ t(key="st.lore", lang=lang) }}</h3><ul class="canon">{% for l in bible.lore %}<li><b>{{ l.key }}</b> {{ l.value }}</li>{% endfor %}</ul></section>{% endif %}
+    <section class="sec"><h3>{{ t(key="st.w.threads", lang=lang) }} <small>{{ t(key="st.w.threads_note", lang=lang) }}</small></h3>
+      {% if threads %}<ul class="thread">{% for h in threads %}<li>{{ h.label }}{% if h.planted_no %}{% set ps = h.planted_no ~ "" %}{% set pl = ep_label | replace(from="{n}", to=ps) %}<span class="sw-st" data-s="drafted">{{ t(key="st.w.planted", lang=lang) | replace(from="{at}", to=pl) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
+    </section>
+  </div>
+  <div class="sw-panel" id="sw-p-ai" role="tabpanel" aria-labelledby="sw-t-ai" tabindex="0">
+    <div class="sw-jsonly">
+    <section class="sec">
+      <div class="pick" id="sw-pick-off"><b>{{ t(key="st.w.no_selection", lang=lang) }}</b><br>{{ t(key="st.w.no_selection_hint", lang=lang) }}</div>
+      <div class="pick" id="sw-pick-on" hidden><b>{{ t(key="st.w.selection", lang=lang) }}</b> <span class="muted"><span class="sw-sel-n"></span>{{ t(key="st.chars_unit", lang=lang) }}</span><blockquote id="sw-pick"></blockquote></div>
+    </section>
+    <section class="sec"><h3>{{ t(key="st.w.fix_selection", lang=lang) }}</h3><div class="tools">
+      {% for m in ["polish", "expand", "dialogue", "tone"] %}<button type="button" class="tool" data-tool="{{ m }}" disabled><b>{{ t(key="st.w.m." ~ m, lang=lang) }}</b><span>{{ t(key="st.w.d." ~ m, lang=lang) }}</span></button>{% endfor %}
+    </div></section>
+    <section class="sec"><h3>{{ t(key="st.w.continue_here", lang=lang) }}</h3>
+      <div class="f"><label for="sw-dir">{{ t(key="st.w.next_label", lang=lang) }}</label><textarea id="sw-dir" rows="2" maxlength="2000" placeholder="{{ t(key="st.w.next_ph", lang=lang) }}"></textarea></div>
+      <button type="button" class="btn btn-primary wide" data-tool="continue">{{ t(key="st.w.m.continue", lang=lang) }}</button>
+    </section>
+    <section class="sec"><h3>{{ t(key="st.w.reads", lang=lang) }}</h3><ul class="reads">
+      {% if here > 1 %}{% set before = here - 1 %}{% set hb = before ~ "" %}{% set upto = ep_label | replace(from="{n}", to=hb) %}<li><span>{{ t(key="st.w.reads_summaries", lang=lang) }}</span><span>1~{{ upto }}</span></li>{% endif %}
+      <li><span>{{ t(key="st.character", lang=lang) }}</span><span>{{ bible.characters | length }}</span></li>
+      <li><span>{{ t(key="st.canon", lang=lang) }}</span><span>{{ bible.canon | filter(attribute="status", value="approved") | length }}</span></li>
+      <li><span>{{ t(key="st.lore", lang=lang) }}</span><span>{{ bible.lore | length }}</span></li>
+      <li><span>{{ t(key="st.w.threads", lang=lang) }}</span><span>{{ threads | length }}</span></li>
+    </ul></section>
+    </div>
+    <section class="sec"><h3>{{ t(key="st.w.whole", lang=lang) }}</h3>
+      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/review" class="sw-act f" data-confirm="{{ t(key="st.confirm_review_section", lang=lang) }}">{% include "partials/csrf.html" %}
+        <label for="sw-rev-dir">{{ t(key="st.section_review_ph", lang=lang) }}</label><input type="text" id="sw-rev-dir" name="directive" maxlength="2000">
+        <button class="btn btn-sm">{{ t(key="st.w.review", lang=lang) }}</button></form>
+      <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/regenerate" class="sw-act" data-confirm="{{ t(key="st.confirm_regen_brief", lang=lang) }}">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.w.rewrite", lang=lang) }}</button></form>
+      {% if node.summary %}<details class="sum"><summary>{{ t(key="st.w.summary", lang=lang) }}</summary><p>{{ node.summary }}</p></details>{% endif %}
+    </section>
+  </div>
+  <div class="sw-panel" id="sw-p-ver" role="tabpanel" aria-labelledby="sw-t-ver" tabindex="0">
+    <div id="sw-acts-slot"></div>
+    <section class="sec"><h3>{{ t(key="st.versions", lang=lang) }} <small>{{ t(key="st.w.ver_note", lang=lang) }}</small></h3>
+      <ul class="ver" id="sw-vers">
+        <li aria-current="true"><span class="t">{{ t(key="st.w.now", lang=lang) }}</span><span class="m">{{ t(key="st.w.writing", lang=lang) }}</span></li>
+        {% for r in revs %}
+        <li data-rev="{{ r.id }}"{% if r.current %} data-current{% endif %}><span class="t">{% if r.source == "ai_review" %}{{ t(key="st.w.src_review", lang=lang) }}{% elif r.source == "ai" %}AI {{ r.reason }}{% else %}{{ r.reason }}{% endif %}</span><span class="m"><time datetime="{{ r.created_at }}">{{ r.created_at | date(format="%m-%d %H:%M", timezone=tzone) }}</time> · {{ r.chars | num }}{{ t(key="st.chars_unit", lang=lang) }}{% if r.current %} · {{ t(key="st.w.is_body", lang=lang) }}{% endif %}</span>
+          {% if r.source == "ai_review" and r.reason %}<span class="m">{{ r.reason }}</span>{% endif %}
+          <span class="acts"><a class="btn btn-sm sw-cmp" href="/studio/{{ project.id }}/node/{{ node.id }}/revision/{{ r.id }}" data-rev="{{ r.id }}">{{ t(key="st.w.compare", lang=lang) }}</a>
+          {% if not r.current %}<form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/revert/{{ r.id }}" class="sw-nojs">{% include "partials/csrf.html" %}<input type="hidden" name="base_version" value="{{ node.content_version }}"><button class="btn btn-sm">{{ t(key="st.revert_btn", lang=lang) }}</button></form>{% endif %}</span></li>
+        {% endfor %}
+      </ul>
+    </section>
+    <div id="sw-clear">{% if node.content %}<section class="sec"><form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/clear" class="sw-act" data-confirm="{{ t(key="st.confirm_clear_body", lang=lang) }}">{% include "partials/csrf.html" %}<button class="btn btn-sm">{{ t(key="st.clear_body", lang=lang) }}</button></form></section>{% endif %}</div>
+  </div>
+</aside>
+<div class="sw-dock">
+  <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="{{ t(key="st.w.panel", lang=lang) }}">
+    <button type="button" role="tab" id="sw-t-bible" data-p="bible" aria-controls="sw-p-bible" aria-selected="false"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/></svg>{{ t(key="st.w.tab_bible", lang=lang) }}</button>
+    <button type="button" role="tab" id="sw-t-ai" data-p="ai" aria-controls="sw-p-ai" aria-selected="false" tabindex="-1"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19l9-9M11 8l5 5M17 3v4M15 5h4M20 11v3M18.5 12.5h3"/></svg>AI</button>
+    <button type="button" role="tab" id="sw-t-ver" data-p="ver" aria-controls="sw-p-ver" aria-selected="false" tabindex="-1"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>{{ t(key="st.w.tab_ver", lang=lang) }}</button>
+  </div>
+  <button type="button" class="nc" data-tool="continue"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h9M4 17h6M16 12v8M13 17l3 3 3-3"/></svg>{{ t(key="st.w.m.continue", lang=lang) }}</button>
+</div>
+<div class="sw-sr" id="sw-live" role="status"></div>
+</div>
+{# 정적 JS 가 읽는 번역 — 속성·본문 이스케이프를 그대로 쓰려고 JSON 대신 숨은 글로 둔다. #}
+<div id="sw-text" hidden>
+  {% for k in ["saved", "saved_draft", "blank", "dirty", "saving", "save_fail", "stopped", "empty", "empty_hint", "retry", "do_compare", "restore", "confirm", "fail_note", "nosp", "rest", "reached", "goal_text", "confirmed", "typed", "not_saved", "leave_conflict", "leaving_slow", "keep_writing", "hidden_confirm", "today", "original", "result", "before_caret", "continued", "estimating", "est_in", "est_out", "est_calls", "est_note", "will_confirm", "run", "running", "cost_note", "omitted", "om_canon", "om_summaries", "om_stale", "apply", "discard", "close", "again", "changed", "load", "applied", "applied_aside", "undo", "keep", "tone_label", "tone_cool", "tone_calm", "tone_light", "compare", "changed_n", "no_change", "only_old", "only_now", "revert", "next", "reverted", "undo_revert", "too_large", "now", "cf_title", "cf_note", "cf_later", "cf_all_mine", "cf_all_theirs", "cf_save", "cf_mine", "cf_theirs", "cf_none", "cf_pair", "cf_same", "cf_done", "new_version", "loaded", "m.polish", "m.expand", "m.dialogue", "m.tone", "m.continue", "s.pending", "s.generating", "s.drafted", "s.needs_review", "s.reviewing", "s.reviewed", "s.approved", "s.stale"] %}<i data-k="{{ k }}">{{ t(key="st.w." ~ k, lang=lang) }}</i>
+  {% endfor %}
+  {% for k in ["ai", "auth", "busy", "conflict", "empty", "fail", "form", "mode", "not_found", "output_limit", "parse", "quota", "too_long"] %}<i data-k="e.{{ k }}">{{ t(key="st.assist.err." ~ k, lang=lang) }}</i>
+  {% endfor %}
+  <i data-k="e.too_big">{{ t(key="st.w.too_big", lang=lang) }}</i>
+  <i data-k="may_exceed">{{ t(key="st.assist.warn.may_exceed_output", lang=lang) }}</i>
+  <i data-k="node_busy">{{ t(key="st.banner.node_busy", lang=lang) }}</i>
+  <i data-k="revert_conflict">{{ t(key="st.banner.revert_conflict", lang=lang) }}</i>
+  <i data-k="request_fail">{{ t(key="st.js.request_fail", lang=lang) }}</i>
+  <i data-k="chars">{{ t(key="st.chars_unit", lang=lang) }}</i>
+</div>
+{% endblock content %}

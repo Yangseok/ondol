@@ -8,6 +8,8 @@ use std::collections::HashMap;
 const SEPARATOR: &str = "\n\n";
 /// 앞뒤 공통 문단을 뗀 뒤 남은 문단 수의 곱이 이보다 크면 견주지 않는다 — 표가 이만큼 커진다.
 const MAX_CELLS: usize = 4_000_000;
+/// 두 글의 문단 수의 합이 이보다 많으면 견주지 않는다 — 조각마다 글을 한 벌 만든다.
+const MAX_PARAGRAPHS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -34,6 +36,9 @@ pub enum DiffResult {
 
 pub fn diff_paragraphs(old: &str, new: &str) -> DiffResult {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.split(SEPARATOR).collect(), new.split(SEPARATOR).collect());
+    if a.len() + b.len() > MAX_PARAGRAPHS {
+        return DiffResult::TooLarge;
+    }
     let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
     let (mid_a, mid_b) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
@@ -184,5 +189,9 @@ mod tests {
         // 크기는 앞뒤 공통 문단을 뗀 뒤에 잰다.
         let long = many("가", 50_000);
         assert_eq!(changed_paragraphs(&parts(&long, &long.replace("가25000\n", "고침\n"))), 1);
+        // 같은 글이어도 문단이 너무 많으면 조각을 만들지 않는다 — 빈 줄만 이어진 1MB 글이 수백 MB 를 쓴다.
+        let blanks = |n: usize| "\n\n".repeat(n - 1);
+        assert_eq!(parts(&blanks(50_000), &blanks(50_000)).len(), 50_000);
+        assert!(matches!(diff_paragraphs(&blanks(50_001), &blanks(50_000)), DiffResult::TooLarge));
     }
 }

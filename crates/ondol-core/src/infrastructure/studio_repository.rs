@@ -6,7 +6,7 @@
 use sqlx::PgPool;
 
 use crate::application::studio_draft::{AutosaveRequest, DraftFacts, DraftRepository};
-use crate::application::studio_section::{ApplyResult, ContentChange, SectionFacts, SectionRepository};
+use crate::application::studio_section::{ApplyResult, ContentChange, RevisionText, SectionFacts, SectionRepository};
 use crate::domain::text::text_counts;
 
 pub struct SqlxSectionRepository {
@@ -25,7 +25,7 @@ const MAX_CONFLICT_REVISIONS: i64 = 50;
 const BLANKS: &str = " \t\n\u{a0}\u{3000}";
 
 /// 확정하지 않은 초안을 지우고 그 글이 있는 버전의 번호를 돌려준다. 같은 글이 이미 이력에 있으면 새로
-/// 남기지 않는다. 지우면서 읽으므로 막 저장된 초안도 놓치지 않는다.
+/// 남기지 않는다. 충돌 버전은 오래되면 지워지므로 "이미 있는 글"로 치지 않는다. 지우면서 읽으므로 막 저장된 초안도 놓치지 않는다.
 async fn move_draft_to_history(tx: &mut sqlx::PgConnection, node_id: i64) -> anyhow::Result<Option<i64>> {
     let draft: Option<String> = sqlx::query_scalar("DELETE FROM book_node_drafts WHERE node_id=$1 RETURNING content")
         .bind(node_id)
@@ -36,7 +36,7 @@ async fn move_draft_to_history(tx: &mut sqlx::PgConnection, node_id: i64) -> any
         sqlx::query_scalar(
             "WITH found AS (
                  SELECT max(id) AS id FROM book_node_revisions
-                  WHERE node_id=$1 AND btrim(content, $3) = btrim($2, $3)),
+                  WHERE node_id=$1 AND reason <> 'st.rev.conflict' AND btrim(content, $3) = btrim($2, $3)),
              added AS (
                  INSERT INTO book_node_revisions (node_id, content, source, reason)
                  SELECT $1, $2, 'human', 'st.rev.draft' FROM found WHERE id IS NULL RETURNING id)
@@ -135,9 +135,9 @@ impl SectionRepository for SqlxSectionRepository {
         &self,
         node_id: i64,
         revision_id: i64,
-    ) -> anyhow::Result<Option<(String, String)>> {
+    ) -> anyhow::Result<Option<RevisionText>> {
         Ok(sqlx::query_as(
-            "SELECT content, summary FROM book_node_revisions WHERE id=$1 AND node_id=$2",
+            "SELECT content, summary, reason FROM book_node_revisions WHERE id=$1 AND node_id=$2",
         )
         .bind(revision_id)
         .bind(node_id)

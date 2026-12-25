@@ -130,8 +130,8 @@
   .sg-intro label{display:block;font-size:12px;color:var(--c-muted,#93939f);margin:0 0 5px}
   .sg-intro textarea{width:100%;min-height:60px;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;resize:vertical}
 </style>
-<div class="studio-modal" id="node-modal" aria-hidden="true">
-  <div class="studio-modal-box" id="node-modal-box"><div id="node-modal-content"></div></div>
+<div class="studio-modal" id="node-modal" role="dialog" aria-modal="true" aria-labelledby="np-drag-handle">
+  <div class="studio-modal-box" id="node-modal-box" tabindex="-1" style="outline:none"><div id="node-modal-content"></div></div>
 </div>
 <script>
 (function(){
@@ -151,12 +151,32 @@
     requestAnimationFrame(function(){ t.style.opacity='1'; });
     setTimeout(function(){ t.style.opacity='0'; setTimeout(function(){ t.remove(); }, 200); }, 4500);
   }
-  window.closeNodeModal = function(){ modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); } };
+  // 모달에서 고치고 아직 저장하지 않은 글이 있으면 그 폼.
+  function unsaved(){
+    var f = content.querySelector('form[action$="/edit"]');
+    return f && f.elements.content.value !== f.elements.content.defaultValue ? f : null;
+  }
+  // 열려 있는 동안 뒤 화면은 초점도 낭독도 받지 않는다. 닫으면 열었던 곳으로 돌아간다.
+  var opener = null, behind = [];
+  function blockBehind(){
+    if(behind.length) return;
+    opener = document.activeElement;
+    for(var el = modal; el !== document.body; el = el.parentElement)
+      [].forEach.call(el.parentElement.children, function(x){ if(x !== el && !x.inert){ x.inert = true; behind.push(x); } });
+  }
+  window.closeNodeModal = function(){
+    if(!modal.classList.contains('open')) return;
+    if(unsaved() && !confirm('{{ t(key=`st.w.modal_unsaved`, lang=lang) }}')) return;
+    modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); return; }
+    behind.forEach(function(x){ x.inert = false; }); behind = [];
+    if(opener) opener.focus(); };
   window.openNodePanel = function(href){ openPanel(href); };
 
   async function refresh(){
     var html = await fetch(panelUrl, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();});
     content.innerHTML = html; bindForms(); bindDrag(); bindRevView();
+    // 다시 그리면 누른 버튼이 사라져 초점이 빠진다.
+    if(modal.classList.contains('open') && !content.contains(document.activeElement)) box.focus();
   }
   async function openPanel(nodeUrl){
     nodePath = nodeUrl;
@@ -166,6 +186,8 @@
       box.style.left=''; box.style.top=''; box.style.transform='';
       await refresh();
       modal.classList.add('open');
+      blockBehind();
+      box.focus();
     }catch(e){ alert('{{ t(key=`st.js.load_fail`, lang=lang) }}'); }
   }
   var EDIT_ERRORS = {
@@ -174,30 +196,60 @@
     empty: '{{ t(key=`st.banner.node_empty`, lang=lang) }}'
   };
   var REVERT_CONFLICT = '{{ t(key=`st.banner.revert_conflict`, lang=lang) }}';
+  // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
+  function send(action, body, wantsJson){
+    var headers = {'Content-Type':'application/x-www-form-urlencoded'};
+    // 저장·되돌리기는 거절될 수 있어 결과를 JSON 으로 받는다. Accept 가 없으면 4xx 본문이 HTML 에러 화면으로 바뀐다.
+    if(wantsJson){ headers['X-Requested-With'] = 'fetch'; headers['Accept'] = 'application/json'; }
+    return fetch(action, {method:'POST', headers:headers, body:body, redirect:'manual'});
+  }
+  // 확정하면 독자 화면에서 내려가는 뒤 절이 있으면 물어본다 (D-315).
+  function hidingOk(edit){
+    // 예전 패널 템플릿을 덮어쓴 사이트에는 이 칸이 없다.
+    var keep = edit.elements.no_downstream_impact;
+    var n = keep && keep.checked ? 0 : Number(edit.dataset.hiddenAfterEdit);
+    return !n || confirm('{{ t(key=`st.w.hidden_confirm`, lang=lang) }}'.replace('{n}', n));
+  }
+  // 승인·되돌리기 같은 동작은 고친 글을 함께 보내지 않는다 — 먼저 저장하고, 안 되면 글을 둔 채 멈춘다.
+  async function saveFirst(edit){
+    if(!hidingOk(edit)) return false;
+    var res = await send(edit.action, new URLSearchParams(new FormData(edit)), true);
+    var saved = await res.json().catch(function(){ return {}; });
+    if(!res.ok){ nodeToast(EDIT_ERRORS[saved.error] || '{{ t(key=`st.js.request_fail`, lang=lang) }}', true); return false; }
+    dirty = true;
+    edit.elements.content.defaultValue = edit.elements.content.value;
+    content.querySelectorAll('input[name="base_version"]').forEach(function(i){ i.value = saved.content_version; });
+    return true;
+  }
+  // 답을 받아 다시 그릴 때까지 글을 고치지 못하게 한다 — 그사이 친 글은 어디에도 남지 않는다.
+  var sending = false;
+  function hold(on){
+    sending = on;
+    var edit = content.querySelector('form[action$="/edit"]');
+    if(edit) edit.elements.content.readOnly = on;
+  }
   function bindForms(){
     content.querySelectorAll('form').forEach(function(f){
       f.addEventListener('submit', async function(ev){
         ev.preventDefault();
-        if(f.dataset.sending) return; // 응답을 기다리는 중에 또 누른 것
+        if(sending) return; // 응답을 기다리는 중에 또 누른 것
         var btn = ev.submitter;
         var action = (btn && btn.getAttribute('formaction')) || f.action;
         var conf = (btn && btn.getAttribute('data-confirm')) || f.getAttribute('data-confirm');
         if(conf && !confirm(conf)) return;
-        // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
-        var body = new URLSearchParams(new FormData(f));
         var isRevert = /\/revert\/\d+$/.test(action);
         var wantsJson = isRevert || /\/edit$/.test(action);
-        var headers = {'Content-Type':'application/x-www-form-urlencoded'};
-        // 저장·되돌리기는 거절될 수 있어 결과를 JSON 으로 받는다. Accept 가 없으면 4xx 본문이 HTML 에러 화면으로 바뀐다.
-        if(wantsJson){ headers['X-Requested-With'] = 'fetch'; headers['Accept'] = 'application/json'; }
-        f.dataset.sending = '1';
+        hold(true);
         try{
-          var res = await fetch(action, {method:'POST', headers:headers, body:body, redirect:'manual'});
+          var edit = unsaved();
+          if(edit && !/\/edit$/.test(action)){ if(!await saveFirst(edit)){ hold(false); return; } }
+          else if(edit && !hidingOk(edit)){ hold(false); return; }
+          var res = await send(action, new URLSearchParams(new FormData(f)), wantsJson);
           if(wantsJson && !res.ok){
             var why = (await res.json().catch(function(){ return {}; })).error;
             nodeToast((isRevert && why === 'conflict' && REVERT_CONFLICT) || EDIT_ERRORS[why] || '{{ t(key=`st.js.request_fail`, lang=lang) }}', true);
             // 충돌이면 보낸 글이 버전 이력에 있다 — 새로 그려 두 글을 보인다. 그 밖에는 쓰던 글을 화면에 둔다.
-            if(why !== 'conflict') return;
+            if(why !== 'conflict'){ hold(false); return; }
           }
           dirty = true;
           // 백그라운드 잡(퇴고·재생성)은 즉시 변화가 안 보이므로 진행 중임을 알린다.
@@ -205,9 +257,8 @@
           else if(action.indexOf('/regenerate')>=0) nodeToast('{{ t(key=`st.js.regen_started`, lang=lang) }}');
           else if(action.indexOf('/revert')>=0) nodeToast('{{ t(key=`st.js.reverted`, lang=lang) }}');
           else if(action.indexOf('/approve')>=0) nodeToast('{{ t(key=`st.js.approved`, lang=lang) }}');
-        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); if(wantsJson) return; }
-        finally{ delete f.dataset.sending; }
-        await refresh();
+        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); if(wantsJson || unsaved()){ hold(false); return; } }
+        try{ await refresh(); } finally{ hold(false); }
       });
     });
   }

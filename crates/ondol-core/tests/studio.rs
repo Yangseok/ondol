@@ -4854,6 +4854,7 @@ async fn assist_result_fits_the_place_it_came_from() {
         ("polish", "selection", "\u{3000}문단.\r\n\r\n", "\u{3000}새 글이다.\n\n"),
         ("tone", "selection", "문장.", "새 글이다."),
         ("continue", "before", "앞 문단.", "\n\n새 글이다."),
+        ("continue", "before", "앞 문단.\r\n\r\n", "새 글이다."),
     ] {
         let (_, body) = node_fetch(&app, &admin, pid, nid, "assist", &[("mode", mode), (field, sent), ("base_version", "0")]).await;
         assert_eq!(body["text"], expected, "{mode}");
@@ -4878,9 +4879,19 @@ async fn assist_asks_in_the_writing_language_without_embeddings() {
         assert_eq!(node_fetch(&app, &admin, pid, target, "assist", &fields).await.1["text"], "ok");
         assert!(llm.prompts().last().unwrap().contains(ondol_core::book::lang_directive(lang)), "{lang}");
     }
-    assert_eq!(llm.embeds.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let embeds = || llm.embeds.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(embeds(), 0);
     let (code, body) = node_fetch(&app, &admin, pid, chapter, "assist", &fields).await;
     assert_eq!((code, body["error"].as_str()), (404, Some("not_found")));
+    // 대조 — 같은 책의 집필은 임베딩을 부른다. 임베딩을 못 쓰는 환경이라 0 이었던 것이 아니다.
+    let has_vector: bool = ondol_core::sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")
+        .fetch_one(&app.pool).await.unwrap();
+    if has_vector {
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')")
+            .bind(pid).bind(target).execute(&app.pool).await.unwrap();
+        ondol_core::book::process_queue(&app.state).await.unwrap();
+        assert!(embeds() > 0, "집필도 임베딩을 부르지 않았다 — 위 0 회가 아무것도 말해 주지 않는다");
+    }
     llm.finish(&app, pid).await;
 }
 
@@ -5158,4 +5169,148 @@ async fn outline_status_reports_the_content_version() {
         node_fetch(&app, &admin, pid, nid, "edit", &[("content", "고친 본문"), ("base_version", "0")]).await;
     }
     pause(&app, pid).await;
+}
+
+/// "이어가기"가 잡을 갈아 끼우는 사이 절을 지워도 서로를 기다리며 멈추지 않는다 — 잡 → 절 순서 (D-321).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn deleting_a_section_while_its_job_is_replaced_does_not_deadlock() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "삭제교착QA").await;
+    pause(&app, pid).await;
+    let nid = ai_section(&app, pid, 1, "", "", "pending").await;
+    let job = "INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')";
+    ondol_core::sqlx::query(job).bind(pid).bind(nid).execute(&app.pool).await.unwrap();
+    // 이어가기가 하는 두 문장 — 대기 잡을 지우고 새로 넣는다.
+    let mut resume = app.pool.begin().await.unwrap();
+    let me: i32 = ondol_core::sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *resume).await.unwrap();
+    ondol_core::sqlx::query("DELETE FROM book_jobs WHERE project_id=$1").bind(pid).execute(&mut *resume).await.unwrap();
+    let (path, page) = (format!("/studio/{pid}/outline/node/{nid}/delete"), format!("/studio/{pid}/outline"));
+    let (res, resumed) = ondol_core::tokio::join!(app.post_form(&admin.client, &path, &page, &[]), async {
+        wait_blocked(&app, me).await;
+        let resumed = ondol_core::sqlx::query(job).bind(pid).bind(nid).execute(&mut *resume).await.map(|_| ());
+        if resumed.is_ok() { resume.commit().await.unwrap() } else { resume.rollback().await.unwrap() }
+        resumed
+    });
+    assert_eq!((res.status().as_u16(), resumed.map_err(|e| e.to_string())), (303, Ok(())));
+    let left: i64 = ondol_core::sqlx::query_scalar("SELECT (SELECT count(*) FROM book_nodes WHERE project_id=$1) + (SELECT count(*) FROM book_jobs WHERE project_id=$1)")
+        .bind(pid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+/// 절을 지우는 사이 초기화해도 멈추지 않는다 — 버전은 절을 잠근 뒤에 지운다 (D-321).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn resetting_while_a_section_is_deleted_does_not_deadlock() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "초기화교착QA").await;
+    let nid = ai_section(&app, pid, 1, "글", "", "needs_review").await;
+    let mut delete = app.pool.begin().await.unwrap();
+    let me: i32 = ondol_core::sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *delete).await.unwrap();
+    ondol_core::sqlx::query("SELECT id FROM book_nodes WHERE project_id=$1 FOR NO KEY UPDATE").bind(pid).execute(&mut *delete).await.unwrap();
+    let (path, page) = (format!("/studio/{pid}/reset"), format!("/studio/{pid}/outline"));
+    let (res, deleted) = ondol_core::tokio::join!(app.post_form(&admin.client, &path, &page, &[]), async {
+        wait_blocked(&app, me).await;
+        let deleted = ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nid).execute(&mut *delete).await.map(|_| ());
+        if deleted.is_ok() { delete.commit().await.unwrap() } else { delete.rollback().await.unwrap() }
+        deleted
+    });
+    assert_eq!((res.status().as_u16(), deleted.map_err(|e| e.to_string())), (303, Ok(())));
+    assert!(location(&res).contains("err=busy"), "{}", location(&res));
+    pause(&app, pid).await;
+}
+
+/// 충돌 버전은 오래되면 지워진다 — 초안을 남길 때 그것을 "이미 있는 글"로 치면 초안이 함께 사라진다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_kept_draft_does_not_rely_on_a_conflict_version() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "초안충돌QA").await;
+    let nid = ai_section(&app, pid, 1, "AI 글", "", "drafted").await;
+    let first = latest_revision(&app, nid).await.0;
+    ondol_core::sqlx::query("INSERT INTO book_node_revisions (node_id,content,source,reason) VALUES ($1,'내 초안','human','st.rev.conflict')").bind(nid).execute(&app.pool).await.unwrap();
+    autosave(&app, &admin, pid, nid, "내 초안", 0, 0).await;
+    node_fetch(&app, &admin, pid, nid, &format!("revert/{first}"), &[("base_version", "0")]).await;
+    assert_eq!(revisions_of(&app, nid, "내 초안").await, vec!["st.rev.conflict", "st.rev.draft"]);
+    pause(&app, pid).await;
+}
+
+/// 본문이었던 적이 없는 버전은 뒤 회차가 처음 보는 글이다 — 되돌려도 "앞 절 수정 영향"을 풀지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn reverting_to_a_text_that_was_never_the_body_keeps_later_sections_stale() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "되돌리기영향QA").await;
+    let nid = ai_section(&app, pid, 1, "1절", "", "drafted").await;
+    let later = ai_section(&app, pid, 2, "2절", "", "stale").await;
+    for (reason, expected) in [("st.rev.draft", "stale"), ("st.rev.conflict", "stale"), ("st.rev.late", "stale"), ("st.rev.edited", "drafted")] {
+        let rev: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_node_revisions (node_id,content,source,reason) VALUES ($1,$2,'human',$2) RETURNING id")
+            .bind(nid).bind(reason).fetch_one(&app.pool).await.unwrap();
+        assert_eq!(node_fetch(&app, &admin, pid, nid, &format!("revert/{rev}"), &[]).await.0, 200);
+        assert_eq!(node_row(&app, later).await.2, expected, "{reason}");
+    }
+    pause(&app, pid).await;
+}
+
+/// 충돌을 풀며 다른 탭의 초안 위에 저장할 때, 덮이는 초안을 버전에 남긴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn resolving_a_conflict_keeps_the_draft_it_replaces() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "충돌해결QA").await;
+    let nid = ai_section(&app, pid, 1, "본문", "", "drafted").await;
+    let theirs = autosave(&app, &admin, pid, nid, "다른 탭의 초안", 0, 0).await.1["draft_version"].to_string();
+    let merged = |keep: &'static str| [("content", "합친 글"), ("base_version", "0"), ("draft_version", theirs.as_str()), ("keep_replaced", keep)];
+    let (code, body) = node_fetch(&app, &admin, pid, nid, "draft", &merged("1")).await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(draft_row(&app, nid).await.unwrap().0, "합친 글");
+    assert_eq!(revisions_of(&app, nid, "다른 탭의 초안").await, vec!["st.rev.conflict"], "덮인 초안이 어디에도 없다");
+    // 그사이 초안이 또 바뀌었으면 덮지 않는다 — 다시 충돌이다.
+    let (code, _) = node_fetch(&app, &admin, pid, nid, "draft", &[("content", "또 합친 글"), ("base_version", "0"), ("draft_version", &theirs), ("keep_replaced", "1")]).await;
+    assert_eq!((code, draft_row(&app, nid).await.unwrap().0.as_str()), (409, "합친 글"));
+    // 평소 자동 저장은 버전을 만들지 않는다.
+    let now = draft_row(&app, nid).await.unwrap().2.to_string();
+    node_fetch(&app, &admin, pid, nid, "draft", &[("content", "이어 쓴 글"), ("base_version", "0"), ("draft_version", &now)]).await;
+    assert!(revisions_of(&app, nid, "합친 글").await.is_empty());
+    pause(&app, pid).await;
+}
+
+/// 집필 화면은 쓰다 만 초안을 원고 칸에 되살리고, 확정 본문·판·복선·퇴고 실패를 함께 보인다 (D-322).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn writing_screen_restores_the_draft_with_its_versions() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "집필화면QA").await;
+    let first = ai_section(&app, pid, 1, "첫 글", "", "drafted").await;
+    let nid = ai_section(&app, pid, 2, "확정한 글", "", "drafted").await;
+    ondol_core::sqlx::query("INSERT INTO book_threads (project_id,label,planted_node,status) VALUES ($1,'우산 <b>손잡이</b>',$2,'open'),($1,'거둔 복선',$2,'resolved')")
+        .bind(pid).bind(first).execute(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind,status,last_error) VALUES ($1,$2,'review','failed','글이 너무 짧아졌습니다')")
+        .bind(pid).bind(nid).execute(&app.pool).await.unwrap();
+    let url = format!("/studio/{pid}/node/{nid}");
+    let area = |html: &str, id: &str| {
+        let tag = html.split(&format!("id=\"{id}\"")).nth(1).unwrap_or_else(|| panic!("{id} 가 없다")).to_string();
+        tag.split_once('>').unwrap().1.split("</textarea>").next().unwrap().to_string()
+    };
+
+    let html = app.cget_text(&admin.client, &url).await;
+    assert_eq!(area(&html, "sw-ta"), "\n확정한 글");
+    assert!(!html.contains("id=\"sw-body\""), "초안이 없으면 본문을 두 번 싣지 않는다");
+    assert_eq!(html.matches("role=\"tab\"").count(), 3);
+    assert!(html.contains("우산 &lt;b&gt;손잡이") && !html.contains("거둔 복선"), "거두지 않은 복선만");
+    assert!(html.contains("1화에 심음") || html.contains("1절에 심음"));
+    assert!(html.contains("글이 너무 짧아졌습니다"), "퇴고가 실패한 까닭");
+
+    // 줄바꿈으로 시작하는 글도 깎이지 않게 여는 태그 뒤에 줄바꿈이 하나 더 있다.
+    let saved = autosave(&app, &admin, pid, nid, "\n쓰다 만 </textarea><script>글", 0, 0).await.1["draft_version"].clone();
+    let html = app.cget_text(&admin.client, &url).await;
+    assert_eq!(area(&html, "sw-ta"), "\n\n쓰다 만 &lt;&#x2F;textarea&gt;&lt;script&gt;글");
+    assert_eq!(area(&html, "sw-body"), "\n확정한 글");
+    assert!(html.contains(r#"name="base_version" value="0""#) && html.contains(&format!(r#"name="draft_version" value="{saved}""#)));
 }

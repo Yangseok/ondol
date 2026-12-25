@@ -29,6 +29,16 @@ pub struct SectionFacts {
     pub content_version: i64,
 }
 
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct RevisionText {
+    pub content: String,
+    pub summary: String,
+    pub reason: String,
+}
+
+/// 본문이었던 적이 없는 글의 사유 — 뒤 회차는 이 글을 본 적이 없다.
+const NEVER_THE_BODY: [&str; 3] = ["st.rev.draft", "st.rev.conflict", "st.rev.late"];
+
 /// 본문을 바꾸는 한 번의 조작 — 리포지토리가 **한 트랜잭션**으로 반영한다.
 pub struct ContentChange<'a> {
     pub project_id: i64,
@@ -134,12 +144,12 @@ pub trait SectionRepository: Send + Sync {
         node_id: i64,
     ) -> impl Future<Output = anyhow::Result<Option<SectionFacts>>> + Send;
 
-    /// 리비전 하나의 (본문, 요약).
+    /// 리비전 하나의 글과 남은 까닭.
     fn revision(
         &self,
         node_id: i64,
         revision_id: i64,
-    ) -> impl Future<Output = anyhow::Result<Option<(String, String)>>> + Send;
+    ) -> impl Future<Output = anyhow::Result<Option<RevisionText>>> + Send;
 
     /// 리비전 보관 + 본문 갱신 + (요청 시)임베딩 정리를 한 트랜잭션으로.
     fn apply_change(
@@ -378,7 +388,7 @@ impl<R: SectionRepository> SectionService<R> {
         revision_id: i64,
         base_version: Option<i64>,
     ) -> anyhow::Result<SectionOutcome> {
-        let Some((content, summary)) = self.repo.revision(node_id, revision_id).await? else {
+        let Some(RevisionText { content, summary, reason }) = self.repo.revision(node_id, revision_id).await? else {
             return Ok(SectionOutcome::Skipped);
         };
         let Some(facts) = self.repo.section(project_id, node_id).await? else {
@@ -410,7 +420,9 @@ impl<R: SectionRepository> SectionService<R> {
             .await?;
         match applied {
             ApplyResult::Applied { version, kept_draft } => {
-                self.repo.clear_downstream_stale(project_id, facts.order_index).await?;
+                if !NEVER_THE_BODY.contains(&reason.as_str()) {
+                    self.repo.clear_downstream_stale(project_id, facts.order_index).await?;
+                }
                 Ok(SectionOutcome::Reverted { version, kept_draft })
             }
             ApplyResult::VersionMismatch { current_version } if base_version.is_some() => {
@@ -459,7 +471,7 @@ mod tests {
         node_busy: bool,
         project_busy: bool,
         section: Option<SectionFacts>,
-        revision: Option<(String, String)>,
+        revision: Option<RevisionText>,
         rec: Mutex<Recorded>,
         /// 읽은 뒤 저장하기 전에 다른 손이 끼어들었을 때의 결과.
         raced: Option<ApplyResult>,
@@ -476,7 +488,7 @@ mod tests {
                     summary: "요약".into(),
                     content_version: 5,
                 }),
-                revision: Some(("옛 본문".into(), "옛 요약".into())),
+                revision: Some(RevisionText { content: "옛 본문".into(), summary: "옛 요약".into(), reason: "st.rev.edited".into() }),
                 rec: Mutex::new(Recorded::default()),
                 raced: None,
             }
@@ -502,7 +514,7 @@ mod tests {
         async fn section(&self, _p: i64, _n: i64) -> anyhow::Result<Option<SectionFacts>> {
             Ok(self.section.clone())
         }
-        async fn revision(&self, _n: i64, _r: i64) -> anyhow::Result<Option<(String, String)>> {
+        async fn revision(&self, _n: i64, _r: i64) -> anyhow::Result<Option<RevisionText>> {
             Ok(self.revision.clone())
         }
         async fn apply_change(&self, c: &ContentChange<'_>) -> anyhow::Result<ApplyResult> {

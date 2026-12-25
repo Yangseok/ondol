@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-321)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-323)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -22,7 +22,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 게시판·연재로 초안을 보내도 책이 공개되지 않고, 공개 중인 책은 "이어가기"를 눌러도 공개로 남는다.
 - **Added**: 마이그레이션 `0057_studio_outdated_summaries`(기동 시 자동 적용, studio) — 예전에 사람이 고친 절에 남은 옛 요약을 한 번 비운다. 원문은 버전 이력에 남아 있고, 확실하지 않은 행은 건드리지 않는다.
 - **동작 변경**: 두 탭에서 같은 절을 고치면 늦게 저장한 쪽이 거절되고, 거절된 글은 버전 기록에 남는다. 내용이 있는 절에 빈 글을 저장하지 않으며, 고치지 않은 글을 저장하면 버전도 뒤 절 `stale` 도 생기지 않는다(`stale` 을 풀려면 승인).
-- **Added**: 절 초안 자동 저장 API(`POST …/node/{nid}/draft`, `…/draft/discard`), 저장할 때 "뒤 회차에 영향 없음"(`no_downstream_impact`). 화면은 다음 항목에서 붙는다. `…/edit` 는 `X-Requested-With: fetch` 면 JSON 으로 답한다.
+- **Added**: 절 초안 자동 저장 API(`POST …/node/{nid}/draft`, `…/draft/discard`), 저장할 때 "뒤 회차에 영향 없음"(`no_downstream_impact`). `…/edit` 는 `X-Requested-With: fetch` 면 JSON 으로 답한다.
 - **Added**: 마이그레이션 `0058_studio_drafts`(기동 시 자동 적용, studio) — `book_nodes.content_version` 과 그 값을 올리는 트리거, `book_node_drafts` 표. DB 계정에 트리거를 만들 권한이 필요하다(테이블 소유자면 된다).
 - 템플릿 오버레이로 `studio/node.html`·`node_panel.html` 을 바꾼 파생 사이트는 편집 폼에 숨은 칸 `base_version`(`node.content_version`)을 넣어야 충돌을 알아챈다. 없어도 종전처럼 저장되고 서버 로그에 경고가 남는다.
 - **BREAKING**: `SectionService::edit` 가 `EditRequest` 를 받고 `Saved`·`Unchanged`·`Conflict`·`EmptyRejected` 를 돌려준다. `book::generate_outline` 이 잡 번호를 받고 `OutlineOutcome` 을 돌려준다. `OutlineGenParams` 에 `manuscript` 가 생겼다. 워커 밖에서 직접 부르던 코드만 해당한다.
@@ -32,11 +32,16 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 재시도용 짧은 퇴고 프롬프트에서 비평이 만든 지시를 "최우선"으로 올리지 않는다(D-158).
 - **BREAKING**: `book::build_review_prompt_minimal` 이 `directive_from_model` 을 받는다.
 - **Added**: `book::PromptBible`(모델에 보내는 설정 자료, D-318), `domain::ai_cost::estimate_tokens`.
-- **Added**: 버전 비교 API(`GET …/revision/{rev}/diff`, D-319)와 `domain::text_diff`. 화면은 다음 항목에서 붙는다.
+- **Added**: 버전 비교 API(`GET …/revision/{rev}/diff`, D-319)와 `domain::text_diff`.
 - **동작 변경**: 되돌리기가 `base_version` 을 받아 그사이 본문이 바뀌었으면 거절하고, 확정하지 않은 초안을 버전으로 남긴다(D-320). `X-Requested-With: fetch` 면 JSON 으로 답한다. `studio/node.html`·`node_panel.html` 을 덮어쓴 테마는 되돌리기 폼에도 숨은 칸 `base_version`(`node.content_version`)을 넣을 것(없으면 종전처럼 되돌린다). `studio/base.html` 을 덮어썼으면 되돌리기도 JSON 으로 받아 거절을 알릴 것.
 - **버그 수정**: 목차 조작이 겹치면 순서 번호가 겹치거나 앞의 이동이 사라지던 문제, 장 삭제·목차 비우기가 확정 저장과 겹치면 500 으로 끝나던 교착(D-321).
 - **BREAKING**: `SectionService::revert` 가 `base_version` 을 받고 `Reverted`·`Conflict` 를 돌려준다.
 - **템플릿 컨텍스트 추가**: 절 화면의 `volumes`(목차)·`bible`(작가용 바이블)·`draft`(확정하지 않은 초안 또는 null). `outline/status` 의 `content_version`.
+- **동작 변경**: 절 화면(`studio/node.html`)이 한 화면 집필로 바뀌었다(D-322) — 회차 목록·원고·바이블/AI/버전 탭, 자동 저장, 고른 문장 AI, 버전 비교, 충돌 풀기, 지운 글 되살리기. 이 화면은 `Cache-Control: no-store` 로 답한다. `/static/studio-write.{css,js}` 를 쓰므로 `STATIC_DIR` 를 따로 두는 사이트는 두 파일을 복사할 것. `studio/node.html` 을 덮어쓴 테마는 예전 화면 그대로 동작한다.
+- **동작 변경**: 목차의 본문 모달은 승인·되돌리기·퇴고·다시 쓰기 전에 고친 글을 먼저 저장하고, 저장이 안 되면 그 동작을 하지 않는다. 고친 글을 둔 채 닫으면 묻는다. 답을 받아 다시 그릴 때까지 글 칸은 읽기 전용이다(그사이 친 글이 사라졌다). `studio/base.html` 을 덮어쓴 테마는 `saveFirst`·`unsaved`·`hold` 를 옮겨 올 것.
+- **Added**: 자동 저장 API 의 `keep_replaced=1`(D-323) — 충돌을 풀며 저장할 때 덮이는 초안을 버전으로 남긴다.
+- **BREAKING**: `AutosaveRequest` 에 `keep_replaced`, `studio_repository` 의 `revision()` 이 `RevisionText` 를 돌려준다.
+- **템플릿 컨텍스트 추가**: 절 화면의 `threads`(거두지 않은 복선, `planted_no`)·`review_error`, `node.updated_at`.
 - **템플릿 컨텍스트 추가**: 절 화면·패널의 `revs[].current`. `studio/node.html`·`studio/node_panel.html` 을 덮어쓴 테마는 `loop.first` 대신 이 값으로 "현재"를 표시할 것.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
