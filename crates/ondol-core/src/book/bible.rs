@@ -196,7 +196,8 @@ impl PromptBible {
 
 /// 이름을 견줄 때의 모양 — 앞뒤·사이 공백과 대소문자 차이는 같은 이름으로 본다.
 fn fold(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    // 보이지 않는 글자·풀어 쓴 자모·전각 글자는 설정 제안의 "같은 내용"과 같은 함수로 맞춘다 (D-325).
+    crate::domain::quote::plain(s).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 /// "이름표: 설명" — 설명이 없으면 이름표만.
@@ -235,6 +236,22 @@ mod tests {
         // 캐논 제안은 글자열로 온다. 객체로 와도 같은 규칙이다.
         let kept = b.without_hidden("canon", vec![json!("역장은 살아 있다"), json!({"statement": "역장은  살아 있다"}), json!("새 사실")]);
         assert_eq!(kept, vec![json!("새 사실")]);
+    }
+
+    /// 숨긴 이름을 보이지 않는 글자나 풀어 쓴 자모로 바꿔 내도 같은 이름이다 (D-325 검수 1).
+    #[test]
+    fn a_hidden_name_is_matched_through_invisible_and_decomposed_letters() {
+        let b = bible();
+        let kept = b.without_hidden("character", vec![
+            json!({"name": "윤\u{200b} 역장"}),
+            json!({"name": "\u{feff}윤 역장\u{202c}"}),
+            json!({"name": "\u{110b}\u{1172}\u{11ab} \u{110b}\u{1167}\u{11a8}\u{110c}\u{1161}\u{11bc}"}),
+            json!({"name": "윤　역장"}),
+            json!({"name": "윤 역장님"}),
+        ]);
+        assert_eq!(kept, vec![json!({"name": "윤 역장님"})]);
+        assert_eq!(b.without_hidden("thread", vec![json!({"label": "ｒｅｄ ｋｅｙ"})]), Vec::<serde_json::Value>::new());
+        assert!(b.has_canon("역장은\u{200b} 살아 있다"));
     }
 
     #[test]

@@ -25,7 +25,8 @@ pub use assist::{
 };
 pub use bible::{PromptBible, CHARACTER_FIELDS};
 pub use extract::{
-    build_extract_prompt, extract_schema, parse_extract, payload_text, readable, ExtractResult, ProposalKind, ProposedItem,
+    build_extract_prompt, content_key_of, extract_schema, parse_extract, payload_text, readable, ExtractResult, ProposalKind,
+    ProposedItem,
 };
 
 /// 비평에서 나온 퇴고를 돌리지 않고 버린 까닭 — `book_jobs.last_error` 에 남기는 문구 키다 (D-324).

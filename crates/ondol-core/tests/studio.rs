@@ -2663,11 +2663,13 @@ struct FakeReply {
     hold: bool,
     /// 구조화 출력을 못 지키는 백엔드 — 퇴고 결과를 JSON 없이 맨 글로 답한다.
     plain: bool,
+    /// 짝수 번째 요청에는 `body` 의 `items` 를 거꾸로 답한다 — 두 요청이 같은 것을 다른 순서로 받게 한다.
+    flip: bool,
 }
 
 impl Default for FakeReply {
     fn default() -> Self {
-        Self { body: long_text("에이아이"), revised: long_text("퇴고본"), fail_first: 0, hold: false, plain: false }
+        Self { body: long_text("에이아이"), revised: long_text("퇴고본"), fail_first: 0, hold: false, plain: false, flip: false }
     }
 }
 
@@ -2721,6 +2723,10 @@ impl FakeLlm {
                     } else if props.get("summary").is_some() {
                         json!({"summary": "새로 만든 요약", "canon": ["에이아이가 뽑은 설정"],
                                "resolved": ["붉은 열쇠"], "contradictions": []}).to_string()
+                    } else if reply.flip && nth % 2 == 0 {
+                        let mut body: Value = ondol_core::serde_json::from_str(&reply.body).unwrap();
+                        body["items"].as_array_mut().unwrap().reverse();
+                        body.to_string()
                     } else {
                         reply.body.clone()
                     };
@@ -6281,23 +6287,42 @@ async fn dismissed_proposal_does_not_come_back() {
     llm.finish(&app, pid).await;
 
     // 모델이 같은 것을 표기만 바꿔 다시 냈다. 다른 회차에서 뽑아도 같다.
-    let again = r#"{"kind":"character","name":" 문 하진 ","role":"학생","quote":"미수령, 문하진, 보관 기한 없음."},
+    // 같은 내용은 이름과 설명이 모두 같은 것이다(2026-12-25 사용자 결정) — 설명이 달라졌으면 다시 카드가 된다.
+    let again = r#"{"kind":"character","name":" 문하진 ","role":"승객.","personality":"거침없다","voice":"짧게  끊어 말한다","quote":"미수령, 문하진, 보관 기한 없음."},
         {"kind":"canon","statement":"밤 열차를  타고 온 사람의 그림자는 불빛 쪽으로 눕는다.","quote":"청운역은 육 년 전에 폐역이 됐다."},
-        {"kind":"lore","key":"미수령장부","value":"다른 설명","quote":"청운역은 육 년 전에 폐역이 됐다."},
+        {"kind":"lore","key":"미수령  장부","value":"주인이 찾아가지 않은 물건을 적는 장부","quote":"청운역은 육 년 전에 폐역이 됐다."},
+        {"kind":"character","name":"문하진","role":"학생","personality":"거침없다","voice":"짧게 끊어 말한다","quote":"청운역은 육 년 전에 폐역이 됐다."},
         {"kind":"character","name":"문하진은","quote":"청운역은 육 년 전에 폐역이 됐다."},
         {"kind":"thread","label":"문하진","quote":"청운역은 육 년 전에 폐역이 됐다."},
-        {"kind":"canon","statement":"밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 누웠다","quote":"청운역은 육 년 전에 폐역이 됐다."}"#;
+        {"kind":"canon","statement":"밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 누웠다","quote":"청운역은 육 년 전에 폐역이 됐다."},
+        {"kind":"canon","statement":"밤열차를 타고 온 사람의 그림자는 불빛 쪽으로 눕는다","quote":"청운역은 육 년 전에 폐역이 됐다."}"#;
     let llm = FakeLlm::start(&app, items_reply(again)).await;
     let next = ai_section(&app, pid, 2, STORY, "", "drafted").await;
     let (code, body) = extract(&app, &admin, pid, next).await;
-    // 조사가 붙은 이름, 종류가 다른 같은 이름, 낱말이 다른 문장은 다른 내용이다.
-    assert_eq!((code, body["added"].as_i64(), body["dropped"].as_i64()), (200, Some(3), Some(0)), "{body}");
-    assert_eq!(titles(&cards(&app, &admin, pid, next).await), ["canon:밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 누웠다", "character:문하진은", "thread:문하진"]);
+    // 다시 나오는 것: 역할이 달라진 인물, 조사가 붙은 이름, 종류가 다른 같은 이름, 낱말이 다른 문장, 띄어쓰기 자리가 다른 문장.
+    assert_eq!((code, body["added"].as_i64(), body["dropped"].as_i64()), (200, Some(5), Some(0)), "{body}");
+    let back = cards(&app, &admin, pid, next).await;
+    assert_eq!(titles(&back), [
+        "canon:밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 누웠다", "canon:밤열차를 타고 온 사람의 그림자는 불빛 쪽으로 눕는다",
+        "character:문하진", "character:문하진은", "thread:문하진",
+    ]);
+    let who = back.iter().find(|c| c["title"] == "문하진").unwrap();
+    assert_eq!(who["fields"][0], serde_json::json!(["role", "학생"]), "설명이 달라진 제안이 돌아와야 한다: {who}");
+    // 설명이 달라진 세계관도 돌아온다 — 설명이 틀려서 버린 이름이 영영 막히지 않는다.
+    llm.finish(&app, pid).await;
+    let llm = FakeLlm::start(&app, items_reply(r#"{"kind":"lore","key":"미수령 장부","value":"역장이 밤마다 쓰는 장부","quote":"청운역은 육 년 전에 폐역이 됐다."}"#)).await;
+    assert_eq!(extract(&app, &admin, pid, next).await.1["added"].as_i64(), Some(1));
+    // 그것도 버리면 두 설명 모두 기억한다.
+    let lore = card_id(&cards(&app, &admin, pid, next).await, "미수령 장부");
+    assert_eq!(decide(&app, &admin, pid, &lore, "dismiss").await.0, 200);
+    assert_eq!(extract(&app, &admin, pid, next).await.1["added"].as_i64(), Some(0));
+    llm.finish(&app, pid).await;
+    let llm = FakeLlm::start(&app, items_reply(again)).await;
     // 회차를 지워도 버린 기억은 남는다.
     ondol_core::sqlx::query("DELETE FROM book_nodes WHERE id=$1").bind(nid).execute(&app.pool).await.unwrap();
     ondol_core::sqlx::query("DELETE FROM book_proposals WHERE project_id=$1 AND status='pending'").bind(pid).execute(&app.pool).await.unwrap();
     let (_, body) = extract(&app, &admin, pid, next).await;
-    assert_eq!(body["added"].as_i64(), Some(3), "{body}");
+    assert_eq!(body["added"].as_i64(), Some(5), "{body}");
     llm.finish(&app, pid).await;
 }
 
@@ -6597,6 +6622,130 @@ async fn pending_canon_from_writing_is_decided_as_a_card() {
     let (code, body) = decide(&app, &admin, pid, &format!("c{pending}"), "dismiss").await;
     assert_eq!((code, body["error"].as_str()), (409, Some("accepted")), "{body}");
     assert_eq!(canon().await.len(), 1);
+    llm.finish(&app, pid).await;
+}
+
+/// 두 탭에서 같은 회차를 한꺼번에 뽑아도 둘 다 끝난다 — 같은 제안을 다른 순서로 받아도 서로 물고 서지 않는다 (D-325 검수 6).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial]
+async fn extracting_from_two_tabs_at_once_does_not_deadlock() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 한 번에 받는 상한(30장)만큼. 짝수 번째 요청은 거꾸로 받는다.
+    let many: Vec<String> = (0..30).map(|i| format!(r#"{{"kind":"lore","key":"겹치는 용어 {i:02}","value":"설명","quote":"청운역은 육 년 전에 폐역이 됐다."}}"#)).collect();
+    let llm = FakeLlm::start(&app, FakeReply { flip: true, hold: true, ..items_reply(&many.join(",")) }).await;
+    let pid = new_book(&app, &admin, "동시뽑기QA").await;
+    let nid = ai_section(&app, pid, 1, STORY, "", "drafted").await;
+    let token = app.csrf(&admin.client, "/studio/new").await;
+    let pull = || {
+        let (app, admin, token) = (&app, &admin, token.clone());
+        async move {
+            let res = admin.client.post(app.url(&format!("/studio/{pid}/node/{nid}/extract"))).header("X-Requested-With", "fetch").header("Accept", "application/json")
+                .form(&[("csrf_token", token)]).send().await.unwrap();
+            let code = res.status().as_u16();
+            (code, res.json::<serde_json::Value>().await.ok().and_then(|b| b["added"].as_i64()))
+        }
+    };
+    for round in 0..12 {
+        // 두 요청이 모두 모델까지 간 뒤에 함께 풀어 준다 — 쌓는 일이 겹치게.
+        let both = async { ondol_core::tokio::join!(pull(), pull()) };
+        let open_gate = async {
+            llm.arrived.acquire_many(2).await.unwrap().forget();
+            llm.gate.add_permits(2);
+        };
+        let ((a, b), ()) = ondol_core::tokio::join!(both, open_gate);
+        assert_eq!((a.0, b.0), (200, 200), "{round}번째: 한쪽이 실패했다 {a:?} {b:?}");
+        assert_eq!(a.1.unwrap_or(0) + b.1.unwrap_or(0), 30, "{round}번째: 새 카드는 한 번씩만 센다 {a:?} {b:?}");
+        assert_eq!(cards(&app, &admin, pid, nid).await.len(), 30, "{round}번째");
+        ondol_core::sqlx::query("DELETE FROM book_proposals WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    }
+    llm.release();
+    llm.finish(&app, pid).await;
+}
+
+/// "뽑은 적이 있는가"는 뽑은 일만 본다 — 새 카드가 없어도 뽑은 것이고, 대기 캐논을 버린 것은 뽑은 것이 아니다 (D-325 검수 4).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn having_extracted_is_remembered_apart_from_the_cards() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, items_reply("")).await;
+    let pid = new_book(&app, &admin, "뽑은적QA").await;
+    let nid = ai_section(&app, pid, 1, STORY, "", "drafted").await;
+    let other = ai_section(&app, pid, 2, STORY, "", "drafted").await;
+    let ran = |node: i64| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let page = app.cget_text(&admin.client, &format!("/studio/{pid}/proposals?node={node}")).await;
+            let write = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{node}")).await;
+            let json: serde_json::Value = admin.client.get(app.url(&format!("/studio/{pid}/node/{node}/proposals"))).header("Accept", "application/json").send().await.unwrap().json().await.unwrap();
+            let on = |html: &str| html.split(r#"id="sp-root""#).nth(1).unwrap().split('>').next().unwrap().contains(r#"data-ran="true""#);
+            (on(&page), on(&write), json["ran"].as_bool())
+        }
+    };
+    assert_eq!(ran(nid).await, (false, false, Some(false)));
+    // 예상만 물은 것은 뽑은 것이 아니다.
+    studio_fetch(&app, &admin, pid, &format!("node/{nid}/extract"), &[("estimate", "1")]).await;
+    assert_eq!(ran(nid).await, (false, false, Some(false)));
+    // 대기 캐논 카드를 버렸다 — 뽑은 적은 여전히 없다.
+    let pending: i64 = ondol_core::sqlx::query_scalar("INSERT INTO book_canon (project_id, statement, source, locked, node_id, status) VALUES ($1,'집필이 남긴 사실','writing',false,$2,'pending') RETURNING id")
+        .bind(pid).bind(nid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!(ran(nid).await, (false, false, Some(false)), "대기 캐논 카드가 있다고 뽑은 것은 아니다");
+    assert_eq!(decide(&app, &admin, pid, &format!("c{pending}"), "dismiss").await.0, 200);
+    assert_eq!(ran(nid).await, (false, false, Some(false)), "대기 캐논을 버린 것이 뽑은 것으로 남았다");
+    // 뽑았는데 새 카드가 없다 — 그래도 뽑은 것이다.
+    let (code, body) = extract(&app, &admin, pid, nid).await;
+    assert_eq!((code, body["added"].as_i64()), (200, Some(0)), "{body}");
+    assert!(cards(&app, &admin, pid, nid).await.is_empty());
+    assert_eq!(ran(nid).await, (true, true, Some(true)), "새 카드가 없으면 뽑은 적이 없는 것으로 돌아갔다");
+    // 다른 회차는 따로다.
+    assert_eq!(ran(other).await, (false, false, Some(false)));
+    llm.finish(&app, pid).await;
+    // 모델이 답하지 못한 뽑기는 뽑은 것이 아니다.
+    let llm = FakeLlm::start(&app, FakeReply { fail_first: 2, ..items_reply("") }).await;
+    let (_, body) = extract(&app, &admin, pid, other).await;
+    assert_eq!(body["error"].as_str(), Some("fail"), "{body}");
+    assert_eq!(ran(other).await, (false, false, Some(false)));
+    llm.finish(&app, pid).await;
+}
+
+/// 회차를 잃어 화면에 없는 대기 카드는 집필이 남기는 같은 캐논을 막지 않는다 (D-325 검수 7).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_orphaned_pending_card_does_not_block_the_same_canon() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // 가짜 모델의 후처리 답: canon ["에이아이가 뽑은 설정"].
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let (pid, _, target) = book_with_full_bible(&app, &admin, "잃은카드QA").await;
+    let propose = |node: Option<i64>, status: &'static str| {
+        let app = &app;
+        async move {
+            ondol_core::sqlx::query("DELETE FROM book_proposals WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+            ondol_core::sqlx::query("INSERT INTO book_proposals (project_id, node_id, kind, payload, dedupe_key, quote_found, content_version, status) VALUES ($1,$2,'canon','{\"statement\":\"에이아이가 뽑은 설정\"}','에이아이가뽑은설정',false,1,$3)")
+                .bind(pid).bind(node).bind(status).execute(&app.pool).await.unwrap();
+        }
+    };
+    let write = || async {
+        ondol_core::sqlx::query("DELETE FROM book_canon WHERE project_id=$1 AND source='writing'").bind(pid).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_nodes SET status='pending', content='' WHERE id=$1").bind(target).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("INSERT INTO book_jobs (project_id,node_id,kind) VALUES ($1,$2,'section')").bind(pid).bind(target).execute(&app.pool).await.unwrap();
+        ondol_core::sqlx::query("UPDATE book_projects SET paused=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+        ondol_core::book::process_queue(&app.state).await.unwrap();
+        ondol_core::sqlx::query_scalar::<_, i64>("SELECT count(*) FROM book_canon WHERE project_id=$1 AND source='writing' AND status='pending'").bind(pid).fetch_one(&app.pool).await.unwrap()
+    };
+    // 화면에 보이는 대기 카드가 있으면 쌓지 않는다 — 같은 것이 두 장이 된다.
+    propose(Some(target), "pending").await;
+    assert_eq!(write().await, 0, "카드로 기다리는 사실을 또 쌓았다");
+    // 회차를 잃은 대기 카드는 어느 화면에도 없다 — 그것 때문에 빠지면 작가는 볼 길이 없다.
+    propose(None, "pending").await;
+    assert_eq!(write().await, 1, "보이지 않는 카드가 대기 캐논을 막았다");
+    // 버린 기억은 회차를 잃어도 막는다.
+    propose(None, "dismissed").await;
+    assert_eq!(write().await, 0, "버린 사실이 다시 쌓였다");
+    // 버린 것이 띄어쓰기 자리가 다른 문장이면 다른 내용이다 — 막지 않는다.
+    ondol_core::sqlx::query("UPDATE book_proposals SET payload='{\"statement\":\"에이아이가 뽑은설정\"}' WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    assert_eq!(write().await, 1, "다른 문장을 버렸는데 이 문장이 막혔다");
     llm.finish(&app, pid).await;
 }
 

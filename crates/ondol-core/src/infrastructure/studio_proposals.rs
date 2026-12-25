@@ -9,7 +9,7 @@
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool};
 
-use crate::book::{payload_text, ProposalKind, ProposedItem, PromptBible};
+use crate::book::{content_key_of, payload_text, ProposalKind, ProposedItem, PromptBible};
 use crate::domain::quote::item_key;
 
 /// 카드 번호 — 제안 표의 행이거나, 집필이 남긴 대기 캐논이다.
@@ -86,6 +86,38 @@ async fn in_bible(conn: &mut PgConnection, project_id: i64, kind: ProposalKind, 
     Ok(bible_names(conn, project_id, kind).await?.iter().any(|name| item_key(name) == key))
 }
 
+/// 한 책의 제안을 쌓는 일과 버리는 일을 한 줄로 세운다 — 트랜잭션이 끝나면 풀린다.
+///
+/// 두 탭이 같은 제안을 다른 순서로 쌓으면 유일 색인을 서로 기다리다 한쪽이 죽는다. 또 쌓는 쪽이 버린 목록을 읽은 뒤에
+/// 다른 탭이 버리면 그 내용이 곧바로 다시 대기로 들어간다. 줄을 세우면 둘 다 없다. 넣기(accept)는 서지 않는다.
+async fn queue_up(conn: &mut PgConnection, project_id: i64) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('book_proposals:' || $1::text, 0))").bind(project_id).execute(conn).await?;
+    Ok(())
+}
+
+/// 작가가 버린 내용들 — (종류, 내용의 열쇠). 이름과 설명이 모두 같아야 같은 내용이다(2026-12-25 사용자 결정).
+///
+/// 열쇠는 저장해 둔 payload 로 그때그때 만든다. 그래서 규칙이 바뀌기 전에 버린 기록도 새 규칙으로 견준다.
+/// `name_key` 를 주면 그 이름의 기록만 읽는다(같은 내용이면 이름의 열쇠도 같다).
+async fn dismissed_contents(conn: &mut PgConnection, project_id: i64, name_key: Option<&str>) -> sqlx::Result<Vec<(ProposalKind, String)>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, payload FROM book_proposals WHERE project_id=$1 AND status='dismissed' AND ($2::text IS NULL OR dedupe_key=$2)",
+    )
+    .bind(project_id)
+    .bind(name_key)
+    .fetch_all(conn)
+    .await?;
+    // 아직 받지 않는 종류나 깨진 기록은 아무것도 막지 않는다.
+    Ok(rows
+        .into_iter()
+        .filter_map(|(kind, payload)| {
+            let kind = ProposalKind::parse(&kind)?;
+            let payload: Value = serde_json::from_str(&payload).ok()?;
+            Some((kind, content_key_of(kind, &payload)))
+        })
+        .collect())
+}
+
 /// 모델이 낸 제안을 대기 카드로 쌓고 새로 생긴 장수를 돌려준다. 설정 자료는 건드리지 않는다.
 ///
 /// 카드가 되지 않는 것: 작가가 숨긴 항목과 같은 이름(D-324), 이미 설정 자료에 있는 것, 버린 적이 있는 것,
@@ -99,16 +131,22 @@ pub async fn record(
     bible: &PromptBible,
 ) -> sqlx::Result<usize> {
     let mut tx = pool.begin().await?;
-    let dismissed: Vec<(String, String)> =
-        sqlx::query_as("SELECT kind, dedupe_key FROM book_proposals WHERE project_id=$1 AND status='dismissed'")
-            .bind(project_id)
-            .fetch_all(&mut *tx)
-            .await?;
+    queue_up(&mut tx, project_id).await?;
+    // 뽑은 일 자체를 적는다 — 새 카드가 없어도 뽑은 것이다.
+    sqlx::query("INSERT INTO book_proposal_runs (node_id, project_id) VALUES ($1,$2) ON CONFLICT (node_id) DO UPDATE SET ran_at=now()")
+        .bind(node_id)
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+    // 줄을 선 뒤에 읽는다 — 그 사이에 버린 것이 빠지지 않게.
+    let dismissed = dismissed_contents(&mut tx, project_id, None).await?;
+    // 모델이 낸 순서(원고에 나온 순서)대로 쌓는다 — 카드는 번호 순서로 보인다. 순서를 맞춰 정렬하지 않아도
+    // 위에서 줄을 섰으므로 두 요청이 서로 물지 않는다.
     let mut added = 0;
     for (item, quote_found) in items {
         let (kind, key) = (item.kind, item.key());
         if bible.without_hidden(kind.as_str(), vec![item.payload.clone()]).is_empty()
-            || dismissed.iter().any(|(k, d)| k == kind.as_str() && *d == key)
+            || dismissed.contains(&(kind, item.content_key()))
             || in_bible(&mut tx, project_id, kind, &key).await?
         {
             continue;
@@ -193,8 +231,9 @@ pub async fn pending_counts(pool: &PgPool, project_id: i64) -> sqlx::Result<Vec<
 }
 
 /// 그 회차에서 설정을 뽑은 적이 있는가 — 화면이 "뽑기"와 "다시 뽑기"를 가른다.
+/// 카드가 있는지와는 따로다: 새 카드가 없어도 뽑은 것이고, 집필이 남긴 대기 캐논을 버린 것은 뽑은 것이 아니다.
 pub async fn ever_extracted(pool: &PgPool, project_id: i64, node_id: i64) -> sqlx::Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM book_proposals WHERE project_id=$1 AND node_id=$2)")
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM book_proposal_runs WHERE project_id=$1 AND node_id=$2)")
         .bind(project_id)
         .bind(node_id)
         .fetch_one(pool)
@@ -202,15 +241,23 @@ pub async fn ever_extracted(pool: &PgPool, project_id: i64, node_id: i64) -> sql
 }
 
 /// 집필이 뽑은 캐논을 대기로 쌓아도 되는가 — 작가가 버렸거나 이미 카드로 기다리는 사실이면 쌓지 않는다.
+/// 회차를 잃은 대기 카드는 세지 않는다 — 어느 화면에도 없는 카드 때문에 빠지면 작가는 그 사실을 볼 길이 없다.
 pub async fn canon_already_proposed(pool: &PgPool, project_id: i64, statement: &str) -> sqlx::Result<bool> {
-    sqlx::query_scalar(
+    let key = item_key(statement);
+    let waiting: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM book_proposals
-                        WHERE project_id=$1 AND kind='canon' AND dedupe_key=$2 AND status IN ('pending','dismissed'))",
+                        WHERE project_id=$1 AND kind='canon' AND dedupe_key=$2 AND status='pending' AND node_id IS NOT NULL)",
     )
     .bind(project_id)
-    .bind(item_key(statement))
+    .bind(&key)
     .fetch_one(pool)
-    .await
+    .await?;
+    if waiting {
+        return Ok(true);
+    }
+    let mut conn = pool.acquire().await?;
+    let payload = serde_json::json!({ "statement": statement });
+    Ok(dismissed_contents(&mut conn, project_id, Some(&key)).await?.contains(&(ProposalKind::Canon, content_key_of(ProposalKind::Canon, &payload))))
 }
 
 /// 결정이 이미 난 카드가 어떤 상태인가.
@@ -327,6 +374,7 @@ pub async fn accept(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Resul
 /// 카드 한 장을 버린다. 설정 자료는 그대로다. 버린 내용은 기억해 두어 다시 카드가 되지 않는다.
 pub async fn dismiss(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Result<Decision> {
     let mut tx = pool.begin().await?;
+    queue_up(&mut tx, project_id).await?;
     let decision = match card {
         CardId::Proposal(id) => {
             let done = sqlx::query(

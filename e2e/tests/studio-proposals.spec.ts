@@ -286,6 +286,58 @@ test.describe('설정 제안 카드', () => {
     await expect(page.getByRole('button', { name: '1화에서 설정 뽑기' })).toBeDisabled();
   });
 
+  test('누른 단추가 사라지는 길에서도 초점이 남고, 단추 문구는 뽑은 일을 따른다', async ({ page }) => {
+    const b = await book(page, STORY);
+    const lost = () => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
+    // 새 카드가 없는 뽑기 — 그래도 뽑은 것이다. 새로 열어도 "다시 뽑기"다.
+    reply = [];
+    await page.goto(`/studio/${b.pid}/proposals`);
+    await page.getByRole('button', { name: '1화에서 설정 뽑기' }).click();
+    await expect(page.locator('#sp-msg')).toContainText('새로 찾은 설정이 없습니다.');
+    await expect(page.getByRole('button', { name: '1화에서 다시 뽑기' })).toBeFocused();
+    await page.reload();
+    await expect(page.getByRole('button', { name: '1화에서 다시 뽑기' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '1화에서 설정 뽑기' })).toHaveCount(0);
+
+    // 뽑기가 실패했다 — 초점은 다시 누를 단추에 있다.
+    await page.route('**/extract', (r) => (new URLSearchParams(r.request().postData()!).get('estimate') ? r.fallback() : r.fulfill({ json: { error: 'fail' } })));
+    await page.getByRole('button', { name: '1화에서 다시 뽑기' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('alert')).toContainText('설정을 뽑지 못했습니다.');
+    await expect(page.getByRole('button', { name: '1화에서 다시 뽑기' })).toBeFocused();
+    expect(await lost()).toBe(false);
+    await page.unroute('**/extract');
+
+    // 다른 탭에서 이미 버린 카드를 눌렀다 — 목록을 새로 받고 초점은 다음 카드로 간다.
+    reply = ITEMS.slice(0, 2);
+    await page.keyboard.press('Enter');
+    const add = page.getByRole('button', { name: '문하진 인물에 추가' });
+    await expect(add).toBeFocused();
+    const id = await add.getAttribute('data-add');
+    expect((await post(page, `/studio/${b.pid}/proposals/${id}/dismiss`, {})).status()).toBe(200);
+    await page.keyboard.press('Enter');
+    await expect(toast(page)).toHaveText('다른 곳에서 이미 정한 카드입니다. 목록을 새로 받았습니다.');
+    await expect(row(page, '문하진')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '밤 열차를 타고 온 사람의 그림자는 불빛 쪽으로 눕는다 캐논에 추가' })).toBeFocused();
+
+    // 카드를 정한 뒤 목록을 다시 받지 못했다 — 초점은 "다시 불러오기"에 가고, 눌러도 실패하면 그 자리에 남는다.
+    const fact = await page.locator('[data-add]').getAttribute('data-add');
+    expect((await post(page, `/studio/${b.pid}/proposals/${fact}/dismiss`, {})).status()).toBe(200);
+    await page.route('**/node/*/proposals', (r) => r.abort());
+    await page.keyboard.press('Enter');
+    const retry = page.getByRole('button', { name: '다시 불러오기' });
+    await expect(page.getByRole('alert')).toContainText('제안을 불러오지 못했습니다.');
+    await expect(retry).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(retry).toBeFocused();
+    expect(await lost()).toBe(false);
+    // 다시 되면 남은 것이 없다고 알리고 초점은 다시 뽑기 단추로 간다.
+    await page.unroute('**/node/*/proposals');
+    await page.keyboard.press('Enter');
+    await expect(cards(page).getByText('남은 제안이 없습니다')).toBeVisible();
+    await expect(page.getByRole('button', { name: '1화에서 다시 뽑기' })).toBeFocused();
+  });
+
   test('휴대폰 폭 — 넘치지 않고, 회차 목록을 열어 옮겨 간다', async ({ page }) => {
     const b = await book(page, STORY, '둘째 회차의 글');
     await post(page, `/studio/${b.pid}/node/${b.ids[0]}/extract`, {});

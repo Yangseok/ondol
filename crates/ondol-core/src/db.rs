@@ -58,6 +58,7 @@ fn required_feature(version: &str) -> Option<&'static str> {
         ("0059_studio_ai_visibility", "studio"),
         ("0060_studio_ai_hidden_seq", "studio"),
         ("0061_studio_proposals", "studio"),
+        ("0062_studio_proposal_runs", "studio"),
     ];
     MAP.iter().find(|(p, _)| version.starts_with(p)).map(|(_, f)| *f)
 }

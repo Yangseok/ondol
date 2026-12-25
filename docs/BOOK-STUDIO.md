@@ -119,7 +119,10 @@
 - 뽑기: "설정 제안" 화면이나 집필 화면 바이블 탭의 "제안 N장"에서 회차마다 누른다. 확정된 본문을 읽고(초안은 읽지 않는다) 하루 한도에 한 번으로 센다. 누르기 전에 호출 수와 입력 토큰 예상을 보인다.
 - 카드: 종류·이름·칸(인물은 역할·성격·말투, 세계관은 설명)·근거 구절. 구절이 원고에 있는지는 서버가 본다. 없으면 "확인 안 됨"으로 따로 묶이고, 뽑은 뒤 원고가 바뀌면 "이전 판 기준"이 붙는다. 집필 화면에서는 펼친 카드의 구절을 원고에 칠한다.
 - 추가: 인물은 `book_characters`(비밀 칸은 비어 있고 숨김), 캐논은 승인된 `book_canon`, 세계관은 `book_lore`(`kind='setting'`), 복선은 그 회차에 심은 `book_threads`. 같은 이름이 이미 있으면 넣지 않고 카드를 남긴다.
-- 버리기: 바이블은 그대로다. 버린 내용은 표기만 다른 것(공백·대소문자·따옴표·끝 문장부호)까지 다시 카드가 되지 않는다. 조사나 낱말이 다르면 다른 내용이다.
+- 버리기: 바이블은 그대로다. 버린 내용은 표기만 다른 것(공백·대소문자·따옴표·끝 문장부호·보이지 않는 글자·풀어 쓴 한글·전각/반각)까지 다시 카드가 되지 않는다. **이름과 설명이 모두 같아야** 같은 내용이다 — 설명이 달라지면 다시 카드로 나온다(인물은 역할·성격·말투, 세계관은 설명까지 견준다). 조사나 낱말, 띄어쓰기 자리가 다르면 다른 내용이다. "이미 바이블에 있다"와 "숨긴 항목과 같다"는 이름만 본다.
+- 모델의 글에 든 보이지 않는 글자와 방향을 뒤집는 글자는 카드에 남기지 않는다.
+- "설정 뽑기"와 "다시 뽑기"는 카드가 있는지가 아니라 뽑은 적이 있는지로 가른다 — 새 카드가 없어도 뽑은 것이고, 대기 캐논 카드를 버린 것은 뽑은 것이 아니다.
+- 카드로 넣은 캐논은 집필이 남긴 캐논과 같은 출처(`writing`)라, 그 회차를 비우는 "완료 보존 초기화"에서 함께 지워진다. 바이블 화면에서 지운 승인 전 캐논은 버린 것으로 기억하지 않는다.
 - 숨긴 항목(D-324)은 뽑기 프롬프트에 가지 않고, 같은 이름의 제안은 카드가 되지 않는다.
 - 집필이 남긴 승인 전 캐논(D-158)도 같은 자리에 카드로 나온다(근거 구절 없음). 바이블 화면의 승인 단추도 그대로 쓸 수 있다.
 - 관계·사건은 아직 받지 않는다.
@@ -127,7 +130,7 @@
 | 길 | 답 |
 |---|---|
 | `POST /studio/{id}/node/{nid}/extract` (`estimate=1` 이면 예상만) | `{"added":n,"dropped":n,"unread":n}` 또는 `{"estimate":{"in_low","in_high","calls":1},"unread":n}`. 403 `auth`, 404 `not_found`, 422 `empty`, 409 `busy`, 모델 쪽 사정은 200 의 `error`: `ai`·`quota`·`fail`·`parse` |
-| `GET /studio/{id}/node/{nid}/proposals` | `{"cards":[{"id","kind","title","fields":[[칸,값]],"quote","quote_state","stale"}]}`. `quote_state` 는 `found`·`missing`·`gone`·`none` |
+| `GET /studio/{id}/node/{nid}/proposals` | `{"cards":[{"id","kind","title","fields":[[칸,값]],"quote","quote_state","stale"}],"ran":bool}`. `ran` 은 이 회차에서 뽑은 적이 있는가. `quote_state` 는 `found`·`missing`·`gone`·`none` |
 | `POST /studio/{id}/proposals/{card}/accept` | `{"ok":true}`(다시 눌렀으면 `"already":true`). 409 `duplicate`(같은 내용이 이미 있음)·`dismissed`, 404 `not_found` |
 | `POST /studio/{id}/proposals/{card}/dismiss` | `{"ok":true}`. 409 `accepted`, 404 `not_found` |
 | `GET /studio/{id}/proposals?node=` | 화면. 카드의 글은 싣지 않는다 — `/static/studio-proposals.js` 가 위 JSON 을 받아 글자로 넣는다 |
@@ -151,6 +154,13 @@ book_canon            id, project_id, statement, source(plan|writing), locked, c
 book_threads          id, project_id, label, planted_node, resolved_node,
                       status(open|resolved), created_at                                      -- 복선 추적(§3.5)
                       -- book_lore·book_plot_beats·book_canon·book_threads 에도 ai_hidden (D-324)
+book_proposals        id, project_id, node_id(회차를 지우면 NULL — 버린 기억은 남는다),
+                      kind(canon|character|lore|thread|relation|event — 뒤의 둘은 아직 받지 않는다),
+                      payload(JSON, 종류마다 정해 둔 칸만), dedupe_key(이름의 열쇠 — 대기 카드의 유일함. 버린 내용은 payload 로 견준다),
+                      quote, quote_found(서버가 원고와 견준 값), content_version(뽑을 때의 본문 판),
+                      status(pending|accepted|dismissed), created_at, decided_at             -- 설정 제안 카드(D-325)
+                      -- 같은 내용의 대기 카드는 책에 한 장(부분 유일 색인). 설정 자료 표에 쓰는 길은 "추가" 하나.
+book_proposal_runs    node_id, project_id, ran_at   -- 설정을 뽑은 회차. 단추 문구를 가른다(D-325)
 
 book_nodes            id, project_id, parent_id, order_index, depth,
                       kind(part|chapter|section), title, brief,

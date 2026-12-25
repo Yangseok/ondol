@@ -173,19 +173,24 @@
   }
 
   // ── 동작 ────────────────────────────────────────────────────────
-  async function load(keep) {
+  /** focus: 누른 단추가 사라지는 길에서 부른다 — 초점이 문서 맨 위로 떨어지지 않게 다음 자리로 옮긴다. */
+  async function load(keep, focus) {
     const { status, body } = await send(`/node/${node}/proposals`, null, 'GET');
     if (status !== 200 || !Array.isArray(body.cards)) {
       loaded = true;
-      note('bad', h('b', null, t('load_fail')), ' ', errText(body.error), h('button', { type: 'button', class: 'sw-link', onclick: () => { note(); load(); } }, t('retry')));
+      // 다시 시도를 누르면 그 단추가 사라진다 — 결과가 어느 쪽이든 초점을 옮긴다.
+      const retry = h('button', { type: 'button', class: 'sw-link', onclick: () => { note(); load(keep, true); } }, t('retry'));
+      note('bad', h('b', null, t('load_fail')), ' ', errText(body.error), retry);
       draw();
+      if (focus) retry.focus();
       return false;
     }
     loaded = true;
     cards = body.cards;
-    if (cards.length) root.dataset.ran = 'true';
+    // "설정 뽑기"와 "다시 뽑기"는 카드가 있는지가 아니라 뽑은 적이 있는지로 가른다.
+    if (typeof body.ran === 'boolean') root.dataset.ran = String(body.ran);
     if (!keep || !cards.some((c) => c.id === open)) open = (cards.find((c) => !lost(c)) || cards[0] || {}).id ?? null;
-    draw();
+    draw(focus);
     return true;
   }
   /** 다음에 펼칠 카드 — 같은 묶음에서 바로 다음 것. */
@@ -217,7 +222,7 @@
     if (status === 409 || status === 404) {
       // 다른 곳에서 이미 정한 카드다 — 서버의 지금 상태로 다시 그린다.
       toast(t('decided'));
-      await load(true);
+      await load(true, true);
       return;
     }
     c.err = errText(body.error);
@@ -244,14 +249,14 @@
     busy = false;
     if (status !== 200 || body.error) {
       note('bad', h('b', null, t('fail_head')), ' ', errText(body.error), ' ', t('keep'));
-      draw();
+      draw(true);
       return;
     }
     root.dataset.ran = 'true';
     estimated = null;
     const found = [body.added ? t('found', { n: fmt(body.added) }) : t('found_none')];
     if (body.dropped) found.push(' ', t('found_dropped', { n: fmt(body.dropped) }));
-    const ok = await load();
+    const ok = await load(false, true);
     if (!ok) return;
     const notes = [h('div', { class: 'sp-note' }, found)];
     if (body.unread) notes.push(h('div', { class: 'sp-note warn' }, h('b', null, t('unread', { ep, n: fmt(body.unread) })), ' ', t('unread_note')));

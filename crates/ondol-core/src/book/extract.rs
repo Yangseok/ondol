@@ -6,7 +6,7 @@
 use serde_json::{Map, Value};
 
 use super::{budget_for, canon_capped, extract_json, PromptBible};
-use crate::domain::quote::item_key;
+use crate::domain::quote::{content_key, item_key, visible};
 
 /// 한 번에 받는 제안의 상한. 넘는 것은 형식이 틀린 것과 함께 뺀 수로 센다.
 pub const ITEMS_MAX: usize = 30;
@@ -76,9 +76,28 @@ impl ProposedItem {
         payload_text(&self.payload, self.kind.title_field())
     }
 
+    /// 같은 이름의 열쇠 — 대기 카드의 유일함과 "이미 설정 자료에 있다"를 가른다.
     pub fn key(&self) -> String {
         item_key(self.title())
     }
+
+    /// 같은 내용의 열쇠 — 버린 제안과 견준다.
+    pub fn content_key(&self) -> String {
+        content_key_of(self.kind, &self.payload)
+    }
+}
+
+/// 버린 제안과 "같은 내용"인지 견주는 열쇠 — **카드에 보이는 칸 전부**(이름과 설명)다 (2026-12-25 사용자 결정).
+///
+/// 이름이 같아도 설명이 다르면 다른 내용이다: 설명이 틀려서 버린 이름이 맞는 설명으로 다시 나오면 카드가 된다.
+/// 설명 칸이 없는 종류(캐논·복선)는 이름이 곧 내용이다. 근거 구절은 내용이 아니다. 종류는 넣지 않는다 — 따로 견준다.
+/// 저장해 둔 payload 에서도 같은 열쇠가 나오므로, 이 규칙 전에 버린 기록도 그대로 견준다.
+pub fn content_key_of(kind: ProposalKind, payload: &Value) -> String {
+    std::iter::once(kind.title_field())
+        .chain(kind.detail_fields().iter().copied())
+        .map(|field| content_key(payload_text(payload, field)))
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
 }
 
 /// 저장해 둔 payload 에서 글자 칸 하나. 없거나 글자가 아니면 빈 글.
@@ -93,9 +112,10 @@ pub struct ExtractResult {
     pub dropped: usize,
 }
 
-/// 한 줄짜리 글자로 — 제어 문자를 빼고, 줄바꿈과 겹친 공백을 한 칸으로 줄이고, 상한에서 자른다.
+/// 한 줄짜리 글자로 — 제어 문자와 보이지 않는 글자(방향을 뒤집는 글자 포함)를 빼고, 줄바꿈과 겹친 공백을 한 칸으로 줄이고,
+/// 상한에서 자른다.
 fn clean(s: &str, max: usize) -> String {
-    let flat: String = s.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control()).collect();
+    let flat: String = visible(s).chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !c.is_control()).collect();
     flat.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ").chars().take(max).collect::<String>().trim_end().to_string()
 }
 
@@ -132,8 +152,9 @@ pub fn parse_extract(raw: &str) -> Option<ExtractResult> {
         });
         match parsed {
             Some(item) if out.items.len() < ITEMS_MAX => {
-                // 한 답 안에서 같은 내용을 두 번 냈으면 앞의 것만 둔다.
-                if !out.items.iter().any(|seen| seen.kind == item.kind && seen.key() == item.key()) {
+                // 한 답 안에서 같은 내용(이름과 설명)을 두 번 냈으면 앞의 것만 둔다. 이름만 같고 설명이 다른 것은 둘 다 넘긴다 —
+                // 앞의 것이 작가가 버린 내용이면 뒤의 것이 카드가 되어야 한다. 같은 이름의 대기 카드는 저장할 때 한 장으로 남는다.
+                if !out.items.iter().any(|seen| seen.kind == item.kind && seen.content_key() == item.content_key()) {
                     out.items.push(item);
                 }
             }
@@ -301,9 +322,11 @@ mod tests {
         let r = parse_extract(&json!({ "items": many }).to_string()).unwrap();
         assert_eq!((r.items.len(), r.dropped), (ITEMS_MAX, 2));
         // 표기만 다른 같은 내용은 한 장이다. 종류가 다르면 따로다.
-        let raw = json!([{"kind": "character", "name": "문하진"}, {"kind": "character", "name": " 문 하진"}, {"kind": "thread", "label": "문하진"}]).to_string();
+        // 띄어쓰기 자리가 다르거나 설명이 다른 것은 다른 내용이라 넘긴다(2026-12-25 사용자 결정) — 같은 이름의 대기 카드는 저장할 때 한 장이 된다.
+        let raw = json!([{"kind": "character", "name": "문하진"}, {"kind": "character", "name": " 문하진. "}, {"kind": "character", "name": " 문 하진"},
+                         {"kind": "character", "name": "문하진", "role": "승객"}, {"kind": "thread", "label": "문하진"}]).to_string();
         let r = parse_extract(&raw).unwrap();
-        assert_eq!((titles(&r), r.dropped), (vec![("character", "문하진"), ("thread", "문하진")], 0));
+        assert_eq!((titles(&r), r.dropped), (vec![("character", "문하진"), ("character", "문 하진"), ("character", "문하진"), ("thread", "문하진")], 0));
     }
 
     #[test]
@@ -335,5 +358,53 @@ mod tests {
         // 큰 모델은 더 읽는다.
         assert_eq!(readable(&over, 200_000).1, 0);
         assert_eq!(readable("", 0), ("", 0));
+    }
+
+    /// 버린 기억이 견주는 것은 카드에 보이는 칸 전부다 — 이름이 같아도 설명이 다르면 다른 내용이다 (2026-12-25 사용자 결정).
+    #[test]
+    fn the_same_content_is_the_name_and_every_shown_field() {
+        let one = |raw: &str| parse_extract(&format!("[{raw}]")).unwrap().items.remove(0);
+        let base = one(r#"{"kind":"lore","key":"미수령 장부","value":"주인이 찾아가지 않은 물건을 적는 장부","quote":"아무 구절"}"#);
+        // 표기만 다른 것 — 근거 구절은 내용이 아니다.
+        assert_eq!(base.content_key(), one(r#"{"kind":"lore","key":" 미수령  장부 ","value":"주인이 찾아가지  않은 물건을 적는 장부.","quote":"다른 구절"}"#).content_key());
+        // 설명이 다르다, 설명이 없다, 이름의 띄어쓰기가 다르다.
+        for other in [
+            r#"{"kind":"lore","key":"미수령 장부","value":"역장이 쓰는 일기"}"#,
+            r#"{"kind":"lore","key":"미수령 장부"}"#,
+            r#"{"kind":"lore","key":"미수령장부","value":"주인이 찾아가지 않은 물건을 적는 장부"}"#,
+        ] {
+            assert_ne!(base.content_key(), one(other).content_key(), "{other}");
+        }
+        // 인물은 역할·성격·말투까지.
+        let who = one(r#"{"kind":"character","name":"문하진","role":"승객","personality":"거침없다","voice":"짧게 끊어 말한다"}"#);
+        assert_eq!(who.content_key(), one(r#"{"kind":"character","name":"문하진","role":"승객.","personality":"거침없다","voice":"짧게  끊어 말한다","secret":"모델이 붙인 칸"}"#).content_key());
+        for other in [
+            r#"{"kind":"character","name":"문하진","role":"학생","personality":"거침없다","voice":"짧게 끊어 말한다"}"#,
+            r#"{"kind":"character","name":"문하진","role":"승객","personality":"거침없다"}"#,
+            // 칸이 서로 바뀐 것은 다른 내용이다.
+            r#"{"kind":"character","name":"문하진","role":"거침없다","personality":"승객","voice":"짧게 끊어 말한다"}"#,
+        ] {
+            assert_ne!(who.content_key(), one(other).content_key(), "{other}");
+        }
+        // 설명 칸이 없는 종류는 이름이 곧 내용이다. 저장해 둔 payload 로도 같은 열쇠가 나온다.
+        let thread = one(r#"{"kind":"thread","label":"접수일이 내일인 꼬리표"}"#);
+        assert_eq!(thread.content_key(), content_key_of(ProposalKind::Thread, &serde_json::json!({"label": "접수일이  내일인 꼬리표."})));
+        assert_eq!(content_key_of(ProposalKind::Canon, &serde_json::json!({"statement": "가"})), content_key_of(ProposalKind::Canon, &serde_json::json!({"statement": "가", "value": "캐논에 없는 칸"})));
+        // 종류는 열쇠에 넣지 않는다 — 견줄 때 종류를 따로 본다.
+        assert_eq!(who.kind, ProposalKind::Character);
+    }
+
+    /// 방향을 뒤집는 글자·보이지 않는 글자는 카드에 남지 않는다 (D-325 검수 1).
+    #[test]
+    fn direction_overrides_and_invisible_letters_are_removed() {
+        let raw = "{\"items\":[{\"kind\":\"character\",\"name\":\"\u{202e}진하문\u{202c}\",\"role\":\"승\u{200b}객\u{2066}\",\"quote\":\"\u{feff}접수일은 내일이었다.\"},\
+                   {\"kind\":\"lore\",\"key\":\"\u{200b}\u{202e}\",\"value\":\"이름이 보이지 않는다\"},\
+                   {\"kind\":\"character\",\"name\":\"진하문\u{200b}\",\"role\":\"승객\"}]}";
+        let got = parse_extract(raw).unwrap();
+        assert_eq!(got.items.len(), 1, "보이지 않는 글자만 다른 이름은 같은 제안이다: {:?}", got.items);
+        assert_eq!(got.dropped, 1, "보이는 글자가 없는 이름은 이름이 없는 것이다");
+        assert_eq!(got.items[0].title(), "진하문");
+        assert_eq!(payload_text(&got.items[0].payload, "role"), "승객");
+        assert_eq!(got.items[0].quote, "접수일은 내일이었다.");
     }
 }

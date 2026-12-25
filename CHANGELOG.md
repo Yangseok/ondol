@@ -50,8 +50,10 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 집필 화면의 "AI가 함께 읽는 것"이 숨기지 않은 설정 자료만 센다. `studio/node.html` 을 덮어쓴 테마는 `bible.*[].ai_hidden`·`threads[].ai_hidden` 으로 같은 처리를 해야 한다.
 - **Added**: `book::{CHARACTER_FIELDS, REVIEW_DROPPED_HIDDEN}`, `PromptBible::{has_canon, without_hidden}`.
 - **템플릿 컨텍스트 추가**: `studio/bible.html` 의 `threads`(복선 번호·라벨·`ai_hidden`), 캐논·인물·세계관·비트 행의 `ai_hidden`, 인물의 `secret`·`ai_hidden_fields`. `studio/threads.html` 의 복선 행에 `ai_hidden`. `studio/bible.html` 을 덮어쓴 테마는 새 탭이 없어 숨길 수 없다(보내는 동작은 종전과 같다). 인물 폼에 `secret` 칸이 없으면 적어 둔 비밀은 그대로 둔다.
-- **Added**: 설정 제안 카드(D-325) — 원고에서 인물·캐논·세계관·복선을 뽑아 카드로 보이고, 작가가 누른 카드만 한 장씩 바이블에 들어간다. 버린 내용은 다시 나오지 않는다. 길: `POST …/node/{nid}/extract`, `GET …/node/{nid}/proposals`, `GET /studio/{id}/proposals`, `POST …/proposals/{card}/accept|dismiss`. 마이그레이션 `0061_studio_proposals`(기동 시 자동 적용, studio, 추가만). 새 템플릿 `studio/proposals.html`·`studio/proposal_text.html`, 새 스크립트 `static/studio-proposals.js`. `studio/node.html` 을 덮어쓴 파생 사이트는 바이블 탭의 `#sp-root`·`#sp-bible` 묶음과 스크립트 줄을 옮겨야 제안이 보인다(옮기지 않아도 집필은 그대로 된다). 스튜디오 메뉴에 "설정 제안"이 생겼다.
+- **Added**: 설정 제안 카드(D-325) — 원고에서 인물·캐논·세계관·복선을 뽑아 카드로 보이고, 작가가 누른 카드만 한 장씩 바이블에 들어간다. 버린 내용은 이름과 설명이 모두 같으면 다시 나오지 않는다. 길: `POST …/node/{nid}/extract`, `GET …/node/{nid}/proposals`, `GET /studio/{id}/proposals`, `POST …/proposals/{card}/accept|dismiss`. 마이그레이션 `0061_studio_proposals`·`0062_studio_proposal_runs`(기동 시 자동 적용, studio, 추가만). 새 템플릿 `studio/proposals.html`·`studio/proposal_text.html`, 새 스크립트 `static/studio-proposals.js`. `studio/node.html` 을 덮어쓴 파생 사이트는 바이블 탭의 `#sp-root`·`#sp-bible` 묶음과 스크립트 줄을 옮겨야 제안이 보인다(옮기지 않아도 집필은 그대로 된다). 스튜디오 메뉴에 "설정 제안"이 생겼다.
 - **동작 변경**: 집필 후처리는 작가가 카드에서 버린 사실을 승인 전 캐논으로 다시 쌓지 않는다(D-325).
+- **템플릿 컨텍스트 추가**(D-325, 기존 키는 유지): `studio/node.html` 에 `proposal_count`(이 회차의 남은 카드 수)·`proposal_ran`(이 회차에서 뽑은 적이 있는가). 새 `studio/proposals.html` 은 `project`, `episodes[]`(`id`·`no`·`title`·`has_text`·`cards`), `current`(고른 회차, 없으면 null), `ran`, `studio_screen = "proposals"` 를 받는다.
+- **동작 변경**: 숨긴 항목과 "같은 이름"을 견줄 때(D-324) 보이지 않는 글자·풀어 쓴 한글 자모·전각/반각 차이를 같은 이름으로 본다(D-325). 더 많이 걸러지는 쪽으로만 바뀐다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

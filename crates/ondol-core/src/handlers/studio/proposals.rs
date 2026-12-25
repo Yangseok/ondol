@@ -133,7 +133,7 @@ fn card_view(card: PendingCard, content: &str, version: i64) -> Card {
     }
 }
 
-/// GET .../node/{nid}/proposals — 그 회차의 남은 카드. 읽기만 한다.
+/// GET .../node/{nid}/proposals — 그 회차의 남은 카드와 뽑은 적이 있는지. 읽기만 한다.
 pub async fn node_proposals(
     State(state): State<AppState>,
     session: Session,
@@ -147,7 +147,9 @@ pub async fn node_proposals(
     };
     let cards: Vec<Card> =
         store::pending_cards(&state.pool, id, nid).await?.into_iter().map(|c| card_view(c, &content, version)).collect();
-    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(serde_json::json!({ "cards": cards }))).into_response())
+    // 단추 문구("설정 뽑기"/"다시 뽑기")는 카드가 아니라 뽑은 일을 본다.
+    let ran = store::ever_extracted(&state.pool, id, nid).await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(serde_json::json!({ "cards": cards, "ran": ran }))).into_response())
 }
 
 async fn decide(state: &AppState, session: &Session, id: i64, card: &str, accept: bool) -> Result<Response> {
