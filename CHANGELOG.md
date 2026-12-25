@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-324)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-325)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -50,6 +50,8 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**: 집필 화면의 "AI가 함께 읽는 것"이 숨기지 않은 설정 자료만 센다. `studio/node.html` 을 덮어쓴 테마는 `bible.*[].ai_hidden`·`threads[].ai_hidden` 으로 같은 처리를 해야 한다.
 - **Added**: `book::{CHARACTER_FIELDS, REVIEW_DROPPED_HIDDEN}`, `PromptBible::{has_canon, without_hidden}`.
 - **템플릿 컨텍스트 추가**: `studio/bible.html` 의 `threads`(복선 번호·라벨·`ai_hidden`), 캐논·인물·세계관·비트 행의 `ai_hidden`, 인물의 `secret`·`ai_hidden_fields`. `studio/threads.html` 의 복선 행에 `ai_hidden`. `studio/bible.html` 을 덮어쓴 테마는 새 탭이 없어 숨길 수 없다(보내는 동작은 종전과 같다). 인물 폼에 `secret` 칸이 없으면 적어 둔 비밀은 그대로 둔다.
+- **Added**: 설정 제안 카드(D-325) — 원고에서 인물·캐논·세계관·복선을 뽑아 카드로 보이고, 작가가 누른 카드만 한 장씩 바이블에 들어간다. 버린 내용은 다시 나오지 않는다. 길: `POST …/node/{nid}/extract`, `GET …/node/{nid}/proposals`, `GET /studio/{id}/proposals`, `POST …/proposals/{card}/accept|dismiss`. 마이그레이션 `0061_studio_proposals`(기동 시 자동 적용, studio, 추가만). 새 템플릿 `studio/proposals.html`·`studio/proposal_text.html`, 새 스크립트 `static/studio-proposals.js`. `studio/node.html` 을 덮어쓴 파생 사이트는 바이블 탭의 `#sp-root`·`#sp-bible` 묶음과 스크립트 줄을 옮겨야 제안이 보인다(옮기지 않아도 집필은 그대로 된다). 스튜디오 메뉴에 "설정 제안"이 생겼다.
+- **동작 변경**: 집필 후처리는 작가가 카드에서 버린 사실을 승인 전 캐논으로 다시 쌓지 않는다(D-325).
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

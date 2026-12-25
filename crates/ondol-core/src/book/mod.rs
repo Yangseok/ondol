@@ -13,6 +13,7 @@ mod assist;
 mod bible;
 mod compile;
 mod context;
+mod extract;
 mod outline_gen;
 mod outline_ops;
 mod prompts;
@@ -23,6 +24,9 @@ pub use assist::{
     OutputFit,
 };
 pub use bible::{PromptBible, CHARACTER_FIELDS};
+pub use extract::{
+    build_extract_prompt, extract_schema, parse_extract, payload_text, readable, ExtractResult, ProposalKind, ProposedItem,
+};
 
 /// 비평에서 나온 퇴고를 돌리지 않고 버린 까닭 — `book_jobs.last_error` 에 남기는 문구 키다 (D-324).
 /// 비평을 받은 뒤 작가가 설정 자료를 숨겼다. 화면이 표시 언어로 바꾼다.

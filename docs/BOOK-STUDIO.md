@@ -112,6 +112,26 @@
   답은 `{"ok":true,"hidden":…,"critiques_stale":…,"dropped_reviews":n}` 또는 `{"error":…}`(403 `auth`, 404 `not_found`, 400 `field`·`hidden`). `dropped_reviews` 는 이번에 거둔 대기 퇴고의 수.
 - 숨긴 항목은 설정 자료 탭·복선 화면·집필 화면의 설정 탭에 그대로 보이고 "AI에 보내지 않음" 표시가 붙는다. 집필 화면의 "AI가 함께 읽는 것"은 숨기지 않은 것만 센다.
 
+### 설정 제안 카드 (D-325)
+
+원고에 새로 나온 인물·캐논·세계관·복선을 모델이 찾아 카드로 보여 준다. **작가가 누른 카드만, 한 장씩** 바이블에 들어간다.
+
+- 뽑기: "설정 제안" 화면이나 집필 화면 바이블 탭의 "제안 N장"에서 회차마다 누른다. 확정된 본문을 읽고(초안은 읽지 않는다) 하루 한도에 한 번으로 센다. 누르기 전에 호출 수와 입력 토큰 예상을 보인다.
+- 카드: 종류·이름·칸(인물은 역할·성격·말투, 세계관은 설명)·근거 구절. 구절이 원고에 있는지는 서버가 본다. 없으면 "확인 안 됨"으로 따로 묶이고, 뽑은 뒤 원고가 바뀌면 "이전 판 기준"이 붙는다. 집필 화면에서는 펼친 카드의 구절을 원고에 칠한다.
+- 추가: 인물은 `book_characters`(비밀 칸은 비어 있고 숨김), 캐논은 승인된 `book_canon`, 세계관은 `book_lore`(`kind='setting'`), 복선은 그 회차에 심은 `book_threads`. 같은 이름이 이미 있으면 넣지 않고 카드를 남긴다.
+- 버리기: 바이블은 그대로다. 버린 내용은 표기만 다른 것(공백·대소문자·따옴표·끝 문장부호)까지 다시 카드가 되지 않는다. 조사나 낱말이 다르면 다른 내용이다.
+- 숨긴 항목(D-324)은 뽑기 프롬프트에 가지 않고, 같은 이름의 제안은 카드가 되지 않는다.
+- 집필이 남긴 승인 전 캐논(D-158)도 같은 자리에 카드로 나온다(근거 구절 없음). 바이블 화면의 승인 단추도 그대로 쓸 수 있다.
+- 관계·사건은 아직 받지 않는다.
+
+| 길 | 답 |
+|---|---|
+| `POST /studio/{id}/node/{nid}/extract` (`estimate=1` 이면 예상만) | `{"added":n,"dropped":n,"unread":n}` 또는 `{"estimate":{"in_low","in_high","calls":1},"unread":n}`. 403 `auth`, 404 `not_found`, 422 `empty`, 409 `busy`, 모델 쪽 사정은 200 의 `error`: `ai`·`quota`·`fail`·`parse` |
+| `GET /studio/{id}/node/{nid}/proposals` | `{"cards":[{"id","kind","title","fields":[[칸,값]],"quote","quote_state","stale"}]}`. `quote_state` 는 `found`·`missing`·`gone`·`none` |
+| `POST /studio/{id}/proposals/{card}/accept` | `{"ok":true}`(다시 눌렀으면 `"already":true`). 409 `duplicate`(같은 내용이 이미 있음)·`dismissed`, 404 `not_found` |
+| `POST /studio/{id}/proposals/{card}/dismiss` | `{"ok":true}`. 409 `accepted`, 404 `not_found` |
+| `GET /studio/{id}/proposals?node=` | 화면. 카드의 글은 싣지 않는다 — `/static/studio-proposals.js` 가 위 JSON 을 받아 글자로 넣는다 |
+
 ## 4. 데이터 모델
 
 ```

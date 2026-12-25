@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/static/studio-write.css?v={{ asset_version }}">
 <script>document.documentElement.classList.add('sw-js')</script>
 <script defer src="/static/studio-write.js?v={{ asset_version }}"></script>
+<script defer src="/static/studio-proposals.js?v={{ asset_version }}"></script>
 {% endblock head %}
 {% block content %}
 {% set tzone = tz | default(value="Asia/Seoul") %}
@@ -28,6 +29,7 @@
         <a href="/studio/{{ project.id }}">{{ t(key="st.dashboard", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/proposals?node={{ node.id }}">{{ t(key="st.proposals", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/threads">{{ t(key="st.threads", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a>
         <a href="/studio/{{ project.id }}/report">{{ t(key="st.report", lang=lang) }}</a>
@@ -104,6 +106,12 @@
 <aside class="sw-side" id="sw-side" aria-label="{{ t(key="st.w.panel", lang=lang) }}">
   <div class="ph"><h2 id="sw-ph"></h2><button type="button" class="sw-ib" id="sw-shut" aria-label="{{ t(key="st.w.close_panel", lang=lang) }}"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="sw-panel" id="sw-p-bible" role="tabpanel" aria-labelledby="sw-t-bible" tabindex="0">
+    {# 설정 제안 (D-325) — 같은 탭 안에서 바이블과 제안 카드를 오간다. 카드의 글은 스크립트가 받아 글자로 넣는다. #}
+    {% set here_s = here ~ "" %}{% set count_s = proposal_count ~ "" %}
+    <div class="sp-in" id="sp-root" data-mode="panel" data-base="/studio/{{ project.id }}" data-node="{{ node.id }}" data-ep="{{ ep_label | replace(from="{n}", to=here_s) }}" data-has-text="{% if node.content | trim %}true{% else %}false{% endif %}" data-ran="{{ proposal_ran }}">
+    <div class="sp-seg"><button type="button" class="sw-link" data-sp-show="bible" aria-pressed="true">{{ t(key="st.p.view_bible", lang=lang) }}</button><button type="button" class="sw-link" data-sp-show="cards" aria-pressed="false" data-sp-count="view_cards" data-sp-zero="view_cards">{{ t(key="st.p.view_cards", lang=lang) | replace(from="{n}", to=count_s) }}</button><a class="sw-link sp-wide" href="/studio/{{ project.id }}/proposals?node={{ node.id }}">{{ t(key="st.p.wide", lang=lang) }}</a></div>
+    <div id="sp-view" hidden><div class="sp-msg" id="sp-msg"></div><div id="sp-cards"></div></div>
+    <div id="sp-bible">
     <section class="sec"><h3>{{ t(key="st.character", lang=lang) }} <small>{{ bible.characters | length }}</small></h3>
       {% for c in bible.characters %}
       <details class="who"><summary><b>{{ c.name }}</b><span class="role">{{ c.role }}{% if c.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</span><svg class="sw-i chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>{% if c.voice %}<span class="say">{{ c.voice }}</span>{% endif %}</summary>
@@ -127,6 +135,8 @@
     <section class="sec"><h3>{{ t(key="st.w.threads", lang=lang) }} <small>{{ t(key="st.w.threads_note", lang=lang) }}</small></h3>
       {% if threads %}<ul class="thread">{% for h in threads %}<li><span>{{ h.label }}{% if h.ai_hidden %} <span class="sw-st" data-s="ai_hidden">{{ t(key="st.ai.badge", lang=lang) }}</span>{% endif %}</span>{% if h.planted_no %}{% set ps = h.planted_no ~ "" %}{% set pl = ep_label | replace(from="{n}", to=ps) %}<span class="sw-st" data-s="drafted">{{ t(key="st.w.planted", lang=lang) | replace(from="{at}", to=pl) }}</span>{% endif %}</li>{% endfor %}</ul>{% else %}<p class="none">{{ t(key="st.w.none", lang=lang) }}</p>{% endif %}
     </section>
+    </div>
+    </div>
   </div>
   <div class="sw-panel" id="sw-p-ai" role="tabpanel" aria-labelledby="sw-t-ai" tabindex="0">
     <div class="sw-jsonly">
@@ -184,6 +194,7 @@
 <div class="sw-sr" id="sw-live" role="status"></div>
 </div>
 {# 정적 JS 가 읽는 번역 — 속성·본문 이스케이프를 그대로 쓰려고 JSON 대신 숨은 글로 둔다. #}
+{% include "studio/proposal_text.html" %}
 <div id="sw-text" hidden>
   {% for k in ["saved", "saved_draft", "blank", "dirty", "saving", "save_fail", "stopped", "empty", "empty_hint", "retry", "do_compare", "restore", "confirm", "fail_note", "nosp", "rest", "reached", "goal_text", "confirmed", "typed", "not_saved", "leave_conflict", "leaving_slow", "keep_writing", "hidden_confirm", "today", "original", "result", "before_caret", "continued", "estimating", "est_in", "est_out", "est_calls", "est_note", "will_confirm", "run", "running", "cost_note", "omitted", "om_canon", "om_summaries", "om_stale", "apply", "discard", "close", "again", "changed", "load", "applied", "applied_aside", "undo", "keep", "tone_label", "tone_cool", "tone_calm", "tone_light", "compare", "changed_n", "no_change", "only_old", "only_now", "revert", "next", "reverted", "undo_revert", "too_large", "now", "cf_title", "cf_note", "cf_later", "cf_all_mine", "cf_all_theirs", "cf_save", "cf_mine", "cf_theirs", "cf_none", "cf_pair", "cf_same", "cf_done", "new_version", "loaded", "m.polish", "m.expand", "m.dialogue", "m.tone", "m.continue", "s.pending", "s.generating", "s.drafted", "s.needs_review", "s.reviewing", "s.reviewed", "s.approved", "s.stale"] %}<i data-k="{{ k }}">{{ t(key="st.w." ~ k, lang=lang) }}</i>
   {% endfor %}

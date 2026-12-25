@@ -286,3 +286,73 @@ html:not(.sw-js) .sw-side { width: auto; max-width: 720px; margin: 0 auto; borde
 html:not(.sw-js) .sw-sheet textarea { height: 60vh; overflow: auto; padding-bottom: 20px; border: 1px solid var(--c-border); }
 html:not(.sw-js) .sw-side { position: static; height: auto; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .sw * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
+
+/* ── 설정 제안 카드 (D-325) — 제안 화면(.sp-page)과 집필 화면 바이블 탭(.sp-in)이 함께 쓴다 ── */
+.sw.sp-page { grid-template: 60px minmax(0, 1fr) / 244px minmax(0, 1fr); grid-template-areas: "left top" "left main"; }
+.sp-page .sw-top .bt { font-size: 15px; font-weight: 600; color: var(--c-ink); }
+.sw-eps .s.has { color: #fff; font-weight: 600; }
+.sp-wrap { max-width: 760px; margin: 0 auto; padding: 0 0 96px; }
+.sp-wrap .sw-head { max-width: none; margin-top: 40px; }
+.sp-wrap .sw-head p { margin-top: 8px; font-size: 14px; color: var(--c-muted); max-width: 60ch; }
+.sp-msg:empty { display: none; }
+.sp-note { margin-top: 20px; padding: 12px 16px; border-radius: 8px; background: var(--c-surface-2); font-size: 14px; color: var(--c-text); }
+.sp-note b { color: var(--c-ink); font-weight: 600; }
+.sp-note.warn { background: #fff3bf; color: #4d3d00; }
+.sp-note.bad { background: color-mix(in srgb, var(--c-danger) 9%, var(--c-bg)); color: var(--c-danger-dark); }
+.sp-note.bad b, .sp-note.warn b { color: inherit; }
+.sp-note .sw-link { margin-left: 8px; color: inherit; }
+.sp-list { margin-top: 14px; }
+.sp-pc { border-bottom: 1px solid var(--c-border-light); }
+.sp-pc > .row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; text-align: left; border: 0; background: none; padding: 14px 0; align-items: baseline; }
+.sp-pc > .row:hover .ttl { text-decoration: underline; text-underline-offset: 3px; }
+.sp-pc .kind { font-size: 13px; color: var(--c-muted); }
+.sp-pc .ttl { font-weight: 600; color: var(--c-ink); font-size: 15px; }
+.sp-pc.on { border: 1px solid var(--c-ink); border-radius: 12px; margin: 14px -24px; padding: 20px 24px 0; background: var(--c-bg); }
+.sp-pc.on .hd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--c-muted); }
+.sp-pc.on .pt { font-family: var(--font-body); font-size: 20px; line-height: 1.4; font-weight: 600; color: var(--c-ink); margin: 6px 0 0; letter-spacing: 0; }
+.sp-pc dl { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 12px; margin-top: 10px; font-size: 14px; }
+.sp-pc dt { color: var(--c-muted); }
+.sp-pc .ev { margin: 16px 0 0; padding-left: 14px; border-left: 3px solid var(--c-coral); font-size: 16px; line-height: 1.85; color: var(--c-text); }
+.sp-pc .ev.no { border-left-style: dashed; border-left-color: var(--c-muted); }
+.sp-pc .evm { display: flex; gap: 4px 14px; flex-wrap: wrap; align-items: center; margin: 6px 0 0 17px; font-size: 13px; color: var(--c-muted); }
+.sp-pc .evm.solo { margin-left: 0; margin-top: 14px; }
+.sp-pc .ac { display: flex; gap: 8px; align-items: center; margin: 18px -24px 0; padding: 12px 24px; border-top: 1px solid var(--c-border-light); flex-wrap: wrap; }
+.sp-pc .ac .err { flex-basis: 100%; margin: 0; font-size: 14px; }
+.sp-quiet summary { cursor: pointer; padding: 14px 0; font-size: 14px; color: var(--c-ink); font-weight: 600; }
+.sp-none { padding: 56px 0; text-align: center; color: var(--c-muted); font-size: 14px; }
+.sp-none b { display: block; font-size: 17px; font-weight: 600; color: var(--c-ink); margin-bottom: 6px; }
+.sp-none .btn { margin-top: 18px; }
+.sp-none .est { margin-top: 12px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sp-busy { display: flex; gap: 10px; align-items: center; padding: 20px 0; color: var(--c-muted); font-size: 14px; }
+.sp-spin { width: 18px; height: 18px; border: 2px solid var(--c-border); border-top-color: var(--c-ink); border-radius: 50%; animation: sp-rot .8s linear infinite; flex: none; }
+@keyframes sp-rot { to { transform: rotate(360deg); } }
+::highlight(sw-quote) { background-color: color-mix(in srgb, var(--c-coral) 26%, transparent); }
+/* 집필 화면 바이블 탭 안 */
+.sp-seg { display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--c-border-light); padding-bottom: 10px; margin-bottom: 6px; font-size: 14px; }
+.sp-seg .sw-link { font-size: 14px; }
+.sp-seg [aria-pressed=true] { font-weight: 600; text-decoration: none; cursor: default; }
+.sp-seg .sp-wide { margin-left: auto; }
+.sp-in .sp-pc.on { margin: 8px -8px; padding: 14px 14px 0; }
+.sp-in .sp-pc.on .pt { font-size: 16px; }
+.sp-in .sp-pc .ac { margin: 14px -14px 0; padding: 10px 14px; }
+.sp-in .sp-pc .ac .btn { flex: 1; }
+.sp-in .sp-pc .ev { font-size: 14px; line-height: 1.75; margin-top: 12px; }
+.sp-in .sp-pc > .row { grid-template-columns: 44px minmax(0, 1fr); }
+.sp-in .sp-pc .row .sw-st { grid-column: 2; justify-self: start; }
+.sp-in .sp-pc .ttl { font-size: 14px; }
+.sp-in .sp-pc dl { font-size: 13px; grid-template-columns: 44px minmax(0, 1fr); }
+.sp-in .sp-none { padding: 28px 0; }
+.sp-in .sp-note { margin-top: 10px; font-size: 13px; }
+@media (max-width: 820px) {
+  .sw.sp-page { grid-template: 56px minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: "top" "main"; }
+  .sp-wrap { padding-bottom: 72px; }
+  .sp-wrap .sw-head { margin-top: 24px; }
+  .sp-none { padding: 36px 0; }
+  .sp-pc.on { margin: 12px -8px; padding: 16px 14px 0; }
+  .sp-pc .ac { margin: 16px -14px 0; padding: 10px 14px; }
+  .sp-pc .ac .btn { flex: 1; }
+  .sp-pc > .row { grid-template-columns: 44px minmax(0, 1fr); }
+  .sp-pc .row .sw-st { grid-column: 2; justify-self: start; }
+  .sp-page .sw-toast { bottom: 16px; }
+}
+html:not(.sw-js) .sp-seg { display: none; }

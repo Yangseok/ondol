@@ -1,0 +1,67 @@
+{# 설정 제안 (D-325) — 원고에서 뽑은 설정을 카드로 보고 한 장씩 넣거나 버린다.
+   집필 화면과 같은 틀(왼쪽 회차 목록 · 위 막대 · 가운데)을 쓴다. 카드의 글은 서버가 HTML 로 그리지 않는다 —
+   /static/studio-proposals.js 가 JSON 으로 받아 글자로 넣는다. #}
+{% extends "base.html" %}
+{% block title %}{{ t(key="st.proposals", lang=lang) }} — {{ project.title }}{% endblock title %}
+{% block main_class %}workspace{% endblock main_class %}
+{% block header %}{% endblock header %}
+{% block aside %}{% endblock aside %}
+{% block footer %}{% endblock footer %}
+{% block head %}
+<link rel="stylesheet" href="/static/studio-write.css?v={{ asset_version }}">
+<script>document.documentElement.classList.add('sw-js')</script>
+<script defer src="/static/studio-proposals.js?v={{ asset_version }}"></script>
+{% endblock head %}
+{% block content %}
+{% if project.kind == "fiction" %}{% set ep_label = t(key="st.w.episode", lang=lang) %}{% else %}{% set ep_label = t(key="st.w.section", lang=lang) %}{% endif %}
+{% if current %}{% set cur_no = current.no ~ "" %}{% set cur_ep = ep_label | replace(from="{n}", to=cur_no) %}{% else %}{% set cur_ep = "" %}{% endif %}
+<div class="sw sp-page" id="sw-app">
+<aside class="sw-left" id="sw-left" aria-label="{{ t(key="st.w.list", lang=lang) }}">
+  <header>
+    <details class="sw-menu">
+      <summary><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>{{ t(key="st.w.menu", lang=lang) }}</summary>
+      <nav aria-label="{{ t(key="st.w.menu", lang=lang) }}">
+        <a href="/studio">{{ t(key="st.my_books", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}">{{ t(key="st.dashboard", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/proposals" aria-current="page">{{ t(key="st.proposals", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/threads">{{ t(key="st.threads", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/report">{{ t(key="st.report", lang=lang) }}</a>
+        <a href="/studio/{{ project.id }}/publish">{{ t(key="st.publish", lang=lang) }}</a>
+      </nav>
+    </details>
+    <h2>{{ project.title }}</h2>
+  </header>
+  <ul class="sw-eps" id="sw-eps">
+    {% for e in episodes %}
+    {% if e.no == 0 %}<li class="sw-grp">{{ e.title }}</li>
+    {% else %}{% set cards_s = e.cards ~ "" %}
+    <li><a href="/studio/{{ project.id }}/proposals?node={{ e.id }}" data-id="{{ e.id }}"{% if current and e.id == current.id %} aria-current="page"{% endif %}><span class="n">{{ e.no }}</span><span class="t">{{ e.title }}</span><span class="s{% if e.cards > 0 %} has{% endif %}" data-sp-badge>{% if e.cards > 0 %}{{ t(key="st.p.badge", lang=lang) | replace(from="{n}", to=cards_s) }}{% endif %}</span></a></li>
+    {% endif %}
+    {% endfor %}
+  </ul>
+</aside>
+<div class="sw-scrim" id="sw-scrim"></div>
+<header class="sw-top">
+  <button type="button" class="sw-ib sw-phone" id="sp-burger" aria-label="{{ t(key="st.w.open_list", lang=lang) }}" aria-expanded="false" aria-controls="sw-left"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <span class="bt">{{ t(key="st.proposals", lang=lang) }}</span>
+  <span class="sp"></span>
+  <span class="cnt" data-sp-count="left"></span>
+</header>
+<div class="sw-main" id="sw-main" tabindex="-1">
+  <div class="sp-wrap" id="sp-root" data-mode="page" data-base="/studio/{{ project.id }}"{% if current %} data-node="{{ current.id }}" data-ep="{{ cur_ep }}" data-has-text="{{ current.has_text }}" data-ran="{{ ran }}"{% endif %}>
+    {% if current %}
+    <div class="sw-head"><h1 id="sp-h1" data-found="{{ t(key="st.p.title", lang=lang) | replace(from="{ep}", to=cur_ep) }}" data-plain="{{ cur_ep }} {{ current.title }}">{{ cur_ep }} {{ current.title }}</h1><p id="sp-desc" hidden>{{ t(key="st.p.desc", lang=lang) }}</p></div>
+    <p class="sp-note sw-nojs">{{ t(key="st.p.noscript", lang=lang) }} <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a></p>
+    <div class="sp-msg" id="sp-msg"></div>
+    <div id="sp-cards"></div>
+    {% else %}
+    <div class="sp-none"><b>{{ t(key="st.p.none_title", lang=lang) }}</b>{{ t(key="st.p.no_sections", lang=lang) }}<br><a class="btn" href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a></div>
+    {% endif %}
+  </div>
+</div>
+</div>
+{% include "studio/proposal_text.html" %}
+{% endblock content %}

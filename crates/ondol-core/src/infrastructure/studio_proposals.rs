@@ -1,0 +1,397 @@
+//! 설정 제안 카드의 저장과 결정 (D-325).
+//!
+//! 모델이 낸 제안은 `book_proposals` 에만 쌓인다. 설정 자료 표에 행이 생기는 길은 [`accept`] 하나이고,
+//! 그것은 작가가 카드를 눌렀을 때만 불린다. 한 장은 한 번만 들어간다 — 대기 상태를 한 문장으로 거머쥔
+//! 요청만 넣는다.
+//!
+//! 집필이 남긴 대기 캐논(`book_canon.status='pending'`, D-158)도 같은 카드로 다룬다. 번호 앞에 `c` 가 붙는다.
+
+use serde_json::Value;
+use sqlx::{PgConnection, PgPool};
+
+use crate::book::{payload_text, ProposalKind, ProposedItem, PromptBible};
+use crate::domain::quote::item_key;
+
+/// 카드 번호 — 제안 표의 행이거나, 집필이 남긴 대기 캐논이다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardId {
+    Proposal(i64),
+    PendingCanon(i64),
+}
+
+impl CardId {
+    /// `"12"` 또는 `"c34"`. 그 밖의 글은 카드가 아니다.
+    pub fn parse(s: &str) -> Option<Self> {
+        let (digits, canon) = match s.strip_prefix('c') {
+            Some(rest) => (rest, true),
+            None => (s, false),
+        };
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let id: i64 = digits.parse().ok()?;
+        Some(if canon { Self::PendingCanon(id) } else { Self::Proposal(id) })
+    }
+}
+
+impl std::fmt::Display for CardId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Proposal(id) => write!(f, "{id}"),
+            Self::PendingCanon(id) => write!(f, "c{id}"),
+        }
+    }
+}
+
+/// 화면에 보일 대기 카드 한 장.
+#[derive(Debug)]
+pub struct PendingCard {
+    pub id: CardId,
+    pub kind: String,
+    pub payload: Value,
+    pub quote: String,
+    /// 뽑을 때의 원고에 근거 구절이 있었는가. 대기 캐논은 구절이 없다(`None`).
+    pub quote_found: Option<bool>,
+    /// 뽑을 때의 본문 판. 대기 캐논은 `None`.
+    pub content_version: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// 방금 했다.
+    Done,
+    /// 이미 같은 결정이 나 있다 — 답을 잃고 다시 보낸 요청이다.
+    Already,
+    /// 반대 결정이 이미 났다: 버린 카드를 넣으려 했다.
+    Dismissed,
+    /// 반대 결정이 이미 났다: 넣은 카드를 버리려 했다.
+    Accepted,
+    /// 같은 내용이 설정 자료에 이미 있다. 카드는 그대로 둔다.
+    Duplicate,
+    NotFound,
+}
+
+/// 그 종류의 설정 자료에 있는 이름 전부 — 숨긴 것, 승인 전 캐논도 센다.
+async fn bible_names(conn: &mut PgConnection, project_id: i64, kind: ProposalKind) -> sqlx::Result<Vec<String>> {
+    let sql = match kind {
+        ProposalKind::Canon => "SELECT statement FROM book_canon WHERE project_id=$1",
+        ProposalKind::Character => "SELECT name FROM book_characters WHERE project_id=$1",
+        ProposalKind::Lore => "SELECT \"key\" FROM book_lore WHERE project_id=$1",
+        ProposalKind::Thread => "SELECT label FROM book_threads WHERE project_id=$1",
+    };
+    sqlx::query_scalar(sql).bind(project_id).fetch_all(conn).await
+}
+
+async fn in_bible(conn: &mut PgConnection, project_id: i64, kind: ProposalKind, key: &str) -> sqlx::Result<bool> {
+    Ok(bible_names(conn, project_id, kind).await?.iter().any(|name| item_key(name) == key))
+}
+
+/// 모델이 낸 제안을 대기 카드로 쌓고 새로 생긴 장수를 돌려준다. 설정 자료는 건드리지 않는다.
+///
+/// 카드가 되지 않는 것: 작가가 숨긴 항목과 같은 이름(D-324), 이미 설정 자료에 있는 것, 버린 적이 있는 것,
+/// 이미 대기 중인 것. 회차가 지워져 주인을 잃은 대기 카드는 이 회차의 카드로 되살린다.
+pub async fn record(
+    pool: &PgPool,
+    project_id: i64,
+    node_id: i64,
+    content_version: i64,
+    items: Vec<(ProposedItem, bool)>,
+    bible: &PromptBible,
+) -> sqlx::Result<usize> {
+    let mut tx = pool.begin().await?;
+    let dismissed: Vec<(String, String)> =
+        sqlx::query_as("SELECT kind, dedupe_key FROM book_proposals WHERE project_id=$1 AND status='dismissed'")
+            .bind(project_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut added = 0;
+    for (item, quote_found) in items {
+        let (kind, key) = (item.kind, item.key());
+        if bible.without_hidden(kind.as_str(), vec![item.payload.clone()]).is_empty()
+            || dismissed.iter().any(|(k, d)| k == kind.as_str() && *d == key)
+            || in_bible(&mut tx, project_id, kind, &key).await?
+        {
+            continue;
+        }
+        let stored: Option<i64> = sqlx::query_scalar(
+            "INSERT INTO book_proposals (project_id, node_id, kind, payload, dedupe_key, quote, quote_found, content_version)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (project_id, kind, dedupe_key) WHERE status='pending'
+             DO UPDATE SET node_id=EXCLUDED.node_id, payload=EXCLUDED.payload, quote=EXCLUDED.quote,
+                           quote_found=EXCLUDED.quote_found, content_version=EXCLUDED.content_version, created_at=now()
+                     WHERE book_proposals.node_id IS NULL
+             RETURNING id",
+        )
+        .bind(project_id)
+        .bind(node_id)
+        .bind(kind.as_str())
+        .bind(item.payload.to_string())
+        .bind(&key)
+        .bind(&item.quote)
+        .bind(quote_found)
+        .bind(content_version)
+        .fetch_optional(&mut *tx)
+        .await?;
+        added += usize::from(stored.is_some());
+    }
+    tx.commit().await?;
+    Ok(added)
+}
+
+/// 그 회차의 대기 카드 — 뽑은 제안 다음에 집필이 남긴 대기 캐논.
+pub async fn pending_cards(pool: &PgPool, project_id: i64, node_id: i64) -> sqlx::Result<Vec<PendingCard>> {
+    let rows: Vec<(i64, String, String, String, bool, i64)> = sqlx::query_as(
+        "SELECT id, kind, payload, quote, quote_found, content_version FROM book_proposals
+          WHERE project_id=$1 AND status='pending' AND node_id=$2 ORDER BY id",
+    )
+    .bind(project_id)
+    .bind(node_id)
+    .fetch_all(pool)
+    .await?;
+    let mut cards: Vec<PendingCard> = rows
+        .into_iter()
+        .map(|(id, kind, payload, quote, found, version)| PendingCard {
+            id: CardId::Proposal(id),
+            kind,
+            // 저장할 때 서버가 만든 JSON 이다. 그래도 깨져 있으면 빈 카드로 둔다 — 지어내지 않는다.
+            payload: serde_json::from_str(&payload).unwrap_or(Value::Null),
+            quote,
+            quote_found: Some(found),
+            content_version: Some(version),
+        })
+        .collect();
+    let canon: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, statement FROM book_canon WHERE project_id=$1 AND status='pending' AND source='writing' AND node_id=$2 ORDER BY id",
+    )
+    .bind(project_id)
+    .bind(node_id)
+    .fetch_all(pool)
+    .await?;
+    cards.extend(canon.into_iter().map(|(id, statement)| PendingCard {
+        id: CardId::PendingCanon(id),
+        kind: ProposalKind::Canon.as_str().to_string(),
+        payload: serde_json::json!({ "statement": statement }),
+        quote: String::new(),
+        quote_found: None,
+        content_version: None,
+    }));
+    Ok(cards)
+}
+
+/// 회차마다 남은 카드 수 (회차 번호, 장수).
+pub async fn pending_counts(pool: &PgPool, project_id: i64) -> sqlx::Result<Vec<(i64, i64)>> {
+    sqlx::query_as(
+        "SELECT node_id, count(*) FROM (
+             SELECT node_id FROM book_proposals WHERE project_id=$1 AND status='pending' AND node_id IS NOT NULL
+             UNION ALL
+             SELECT node_id FROM book_canon WHERE project_id=$1 AND status='pending' AND source='writing' AND node_id IS NOT NULL) c
+          GROUP BY node_id",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// 그 회차에서 설정을 뽑은 적이 있는가 — 화면이 "뽑기"와 "다시 뽑기"를 가른다.
+pub async fn ever_extracted(pool: &PgPool, project_id: i64, node_id: i64) -> sqlx::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM book_proposals WHERE project_id=$1 AND node_id=$2)")
+        .bind(project_id)
+        .bind(node_id)
+        .fetch_one(pool)
+        .await
+}
+
+/// 집필이 뽑은 캐논을 대기로 쌓아도 되는가 — 작가가 버렸거나 이미 카드로 기다리는 사실이면 쌓지 않는다.
+pub async fn canon_already_proposed(pool: &PgPool, project_id: i64, statement: &str) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM book_proposals
+                        WHERE project_id=$1 AND kind='canon' AND dedupe_key=$2 AND status IN ('pending','dismissed'))",
+    )
+    .bind(project_id)
+    .bind(item_key(statement))
+    .fetch_one(pool)
+    .await
+}
+
+/// 결정이 이미 난 카드가 어떤 상태인가.
+async fn proposal_status(conn: &mut PgConnection, project_id: i64, id: i64) -> sqlx::Result<Option<String>> {
+    // 회차를 잃은 대기 카드는 화면에 없다 — 없는 카드로 답한다.
+    sqlx::query_scalar("SELECT status FROM book_proposals WHERE id=$1 AND project_id=$2 AND (status<>'pending' OR node_id IS NOT NULL)")
+        .bind(id)
+        .bind(project_id)
+        .fetch_optional(conn)
+        .await
+}
+
+async fn canon_status(conn: &mut PgConnection, project_id: i64, id: i64) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT status FROM book_canon WHERE id=$1 AND project_id=$2 AND source='writing'")
+        .bind(id)
+        .bind(project_id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// 카드 한 장을 설정 자료에 넣는다. 대기 상태를 거머쥔 요청 하나만 넣으므로 동시에 여러 번 와도 행은 하나다.
+pub async fn accept(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Result<Decision> {
+    let mut tx = pool.begin().await?;
+    let id = match card {
+        CardId::Proposal(id) => id,
+        CardId::PendingCanon(id) => {
+            let done = sqlx::query("UPDATE book_canon SET status='approved' WHERE id=$1 AND project_id=$2 AND status='pending' AND source='writing'")
+                .bind(id)
+                .bind(project_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            let decision = match (done, canon_status(&mut tx, project_id, id).await?) {
+                (1, _) => Decision::Done,
+                (_, Some(_)) => Decision::Already,
+                (_, None) => Decision::NotFound,
+            };
+            tx.commit().await?;
+            return Ok(decision);
+        }
+    };
+    let claimed: Option<(String, String, i64)> = sqlx::query_as(
+        "UPDATE book_proposals SET status='accepted', decided_at=now()
+          WHERE id=$1 AND project_id=$2 AND status='pending' AND node_id IS NOT NULL
+          RETURNING kind, payload, node_id",
+    )
+    .bind(id)
+    .bind(project_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((kind, payload, node_id)) = claimed else {
+        return Ok(match proposal_status(&mut tx, project_id, id).await?.as_deref() {
+            Some("accepted") => Decision::Already,
+            Some("dismissed") => Decision::Dismissed,
+            _ => Decision::NotFound,
+        });
+    };
+    let (Some(kind), Ok(payload)) = (ProposalKind::parse(&kind), serde_json::from_str::<Value>(&payload)) else {
+        // 아직 받지 않는 종류이거나 깨진 카드다. 넣지 않는다(트랜잭션을 버려 대기로 남는다).
+        return Ok(Decision::NotFound);
+    };
+    let field = |name: &str| payload_text(&payload, name).to_string();
+    let title = field(kind.title_field());
+    if item_key(&title).is_empty() {
+        return Ok(Decision::NotFound);
+    }
+    if in_bible(&mut tx, project_id, kind, &item_key(&title)).await? {
+        return Ok(Decision::Duplicate);
+    }
+    match kind {
+        // 작가가 읽고 누른 것이다 — 승인된 캐논으로 바로 쓰인다.
+        ProposalKind::Canon => {
+            sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked, node_id, status) VALUES ($1,$2,'writing',false,$3,'approved')")
+                .bind(project_id)
+                .bind(&title)
+                .bind(node_id)
+                .execute(&mut *tx)
+                .await?
+        }
+        ProposalKind::Character => {
+            sqlx::query(
+                "INSERT INTO book_characters (project_id, name, role, personality, voice, order_index)
+                 VALUES ($1,$2,$3,$4,$5,(SELECT COALESCE(max(order_index),0)+1 FROM book_characters WHERE project_id=$1))",
+            )
+            .bind(project_id)
+            .bind(&title)
+            .bind(field("role"))
+            .bind(field("personality"))
+            .bind(field("voice"))
+            .execute(&mut *tx)
+            .await?
+        }
+        ProposalKind::Lore => {
+            sqlx::query("INSERT INTO book_lore (project_id, kind, \"key\", value) VALUES ($1,'setting',$2,$3)")
+                .bind(project_id)
+                .bind(&title)
+                .bind(field("value"))
+                .execute(&mut *tx)
+                .await?
+        }
+        ProposalKind::Thread => {
+            sqlx::query("INSERT INTO book_threads (project_id, label, planted_node, status) VALUES ($1,$2,$3,'open')")
+                .bind(project_id)
+                .bind(&title)
+                .bind(node_id)
+                .execute(&mut *tx)
+                .await?
+        }
+    };
+    tx.commit().await?;
+    Ok(Decision::Done)
+}
+
+/// 카드 한 장을 버린다. 설정 자료는 그대로다. 버린 내용은 기억해 두어 다시 카드가 되지 않는다.
+pub async fn dismiss(pool: &PgPool, project_id: i64, card: CardId) -> sqlx::Result<Decision> {
+    let mut tx = pool.begin().await?;
+    let decision = match card {
+        CardId::Proposal(id) => {
+            let done = sqlx::query(
+                "UPDATE book_proposals SET status='dismissed', decided_at=now()
+                  WHERE id=$1 AND project_id=$2 AND status='pending' AND node_id IS NOT NULL",
+            )
+            .bind(id)
+            .bind(project_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            match (done, proposal_status(&mut tx, project_id, id).await?.as_deref()) {
+                (1, _) => Decision::Done,
+                (_, Some("dismissed")) => Decision::Already,
+                (_, Some("accepted")) => Decision::Accepted,
+                _ => Decision::NotFound,
+            }
+        }
+        CardId::PendingCanon(id) => {
+            // 승인 전이라 프롬프트에 간 적이 없는 문장이다. 지우고, 같은 사실이 다시 쌓이지 않게 적어 둔다.
+            let gone: Option<(String, Option<i64>)> = sqlx::query_as(
+                "DELETE FROM book_canon WHERE id=$1 AND project_id=$2 AND status='pending' AND source='writing' RETURNING statement, node_id",
+            )
+            .bind(id)
+            .bind(project_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match gone {
+                Some((statement, node_id)) => {
+                    sqlx::query(
+                        "INSERT INTO book_proposals (project_id, node_id, kind, payload, dedupe_key, quote_found, content_version, status, decided_at)
+                         VALUES ($1,$2,'canon',$3,$4,false,0,'dismissed',now())",
+                    )
+                    .bind(project_id)
+                    .bind(node_id)
+                    .bind(serde_json::json!({ "statement": statement }).to_string())
+                    .bind(item_key(&statement))
+                    .execute(&mut *tx)
+                    .await?;
+                    Decision::Done
+                }
+                None if canon_status(&mut tx, project_id, id).await?.is_some() => Decision::Accepted,
+                None => Decision::NotFound,
+            }
+        }
+    };
+    tx.commit().await?;
+    Ok(decision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_id_is_a_number_or_c_number() {
+        assert_eq!(CardId::parse("12"), Some(CardId::Proposal(12)));
+        assert_eq!(CardId::parse("c34"), Some(CardId::PendingCanon(34)));
+        assert_eq!(CardId::parse("0"), Some(CardId::Proposal(0)));
+        assert_eq!(CardId::parse("9223372036854775807"), Some(CardId::Proposal(i64::MAX)));
+        for bad in ["", "c", "x", "C1", "cc1", "-1", "+1", "c-1", " 1", "1 ", "1.0", "１", "1 OR 1=1", "9223372036854775808", "c9223372036854775808"] {
+            assert_eq!(CardId::parse(bad), None, "{bad:?}");
+        }
+        for id in [CardId::Proposal(7), CardId::PendingCanon(7)] {
+            assert_eq!(CardId::parse(&id.to_string()), Some(id));
+        }
+    }
+}

@@ -35,6 +35,9 @@ pub mod post;
 pub mod throttle;
 pub mod profile;
 pub mod promotion;
+/// 설정 제안의 근거 구절 대조와 "같은 내용" 판정 (D-325)
+#[cfg(feature = "studio")]
+pub mod quote;
 #[cfg(feature = "reserve")]
 pub mod localize;
 pub mod reservation;

@@ -641,6 +641,16 @@ async fn process_one(
         if f.is_empty() || ctx.bible.has_canon(f) {
             continue;
         }
+        // 작가가 카드에서 버린 사실, 이미 카드로 기다리는 사실도 다시 쌓지 않는다 (D-325).
+        // 확인하지 못했으면 쌓지 않는다 — 버린 것이 되돌아오는 쪽보다 한 번 빠지는 쪽이 낫다.
+        match crate::infrastructure::studio_proposals::canon_already_proposed(&state.pool, project_id, f).await {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(e) => {
+                tracing::error!("[book] 버린 설정 확인 실패(project {project_id}): {e}");
+                continue;
+            }
+        }
         // 승격 실패는 집필을 막지 않되(best-effort) 침묵하지 않는다 — 바이블에서 누락 발견이 어렵다
         // 출처 절(node_id) 기록 — 완료 보존 초기화가 리셋 본문 출신 캐논만 걷어내게(D-106).
         if let Err(e) = sqlx::query("INSERT INTO book_canon (project_id, statement, source, locked, node_id, status) VALUES ($1,$2,'writing',false,$3,'pending')")

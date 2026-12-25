@@ -203,6 +203,10 @@ pub async fn node_view(
     ctx.insert("threads", &load_open_threads(&state, id).await?);
     ctx.insert("review_error", &load_review_error(&state, &ui, nid).await?);
     ctx.insert("draft", &load_draft(&state, nid).await?);
+    // 설정 제안 (D-325) — 장수만 싣는다. 카드의 글은 화면이 따로 받는다.
+    let proposals = crate::infrastructure::studio_proposals::pending_cards(&state.pool, id, nid).await?.len();
+    ctx.insert("proposal_count", &proposals);
+    ctx.insert("proposal_ran", &crate::infrastructure::studio_proposals::ever_extracted(&state.pool, id, nid).await?);
     ctx.insert("studio_screen", "node");
     // 뒤로 와도 새로 받게 한다 — 브라우저가 담아 둔 옛 글에 이어 쓰면 자기 초안과 충돌한다.
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], render(&state, "studio/node.html", &ctx)?).into_response())
@@ -263,12 +267,12 @@ fn back_to_node(outcome: SectionOutcome, id: i64, nid: i64) -> Redirect {
     Redirect::to(&format!("/studio/{id}/node/{nid}{query}"))
 }
 
-fn json(status: StatusCode, body: serde_json::Value) -> Response {
+pub(super) fn json(status: StatusCode, body: serde_json::Value) -> Response {
     (status, axum::Json(body)).into_response()
 }
 
 /// JSON 으로 답하는 요청의 인가 실패 — 리다이렉트를 주면 화면의 `r.json()` 이 깨진다 (D-231).
-fn json_auth() -> Response {
+pub(super) fn json_auth() -> Response {
     json(StatusCode::FORBIDDEN, serde_json::json!({ "error": "auth" }))
 }
 

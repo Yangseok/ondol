@@ -199,6 +199,7 @@ mod outline_edit;
 mod write;
 mod critique;
 mod media;
+mod proposals;
 pub use projects::*;
 pub use outline::*;
 pub use bible::*;
@@ -208,6 +209,7 @@ pub use outline_edit::*;
 pub use write::*;
 pub use critique::*;
 pub use media::*;
+pub use proposals::*;
 
 /// AI 장편 저작 스튜디오 라우트 (D-070, Capability::Studio) — `core_router()`가 merge한다 (라우트 분산).
 pub fn routes() -> axum::Router<crate::AppState> {
@@ -265,6 +267,11 @@ pub fn routes() -> axum::Router<crate::AppState> {
         .route("/studio/{id}/node/{nid}/draft", post(node_draft))
         .route("/studio/{id}/node/{nid}/draft/discard", post(node_draft_discard))
         .route("/studio/{id}/node/{nid}/assist", post(node_assist))
+        .route("/studio/{id}/node/{nid}/extract", post(proposals_extract))
+        .route("/studio/{id}/node/{nid}/proposals", get(node_proposals))
+        .route("/studio/{id}/proposals", get(proposals_page))
+        .route("/studio/{id}/proposals/{card}/accept", post(proposal_accept))
+        .route("/studio/{id}/proposals/{card}/dismiss", post(proposal_dismiss))
         .route("/studio/{id}/node/{nid}/clear", post(node_clear))
         .route("/studio/{id}/node/{nid}/regenerate", post(node_regenerate))
         .route("/studio/{id}/node/{nid}/review", post(node_review))
