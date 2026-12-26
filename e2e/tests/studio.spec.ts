@@ -1105,6 +1105,7 @@ test.describe('한 화면 집필', () => {
     await page.getByRole('button', { name: '만들기' }).click();
     await page.getByRole('button', { name: '적용' }).click();
     await expect(ta(page)).toHaveValue('AI 글');
+    await expect(ta(page)).toBeFocused(); // 글은 카드가 닫히기 전에 먼저 바뀐다 — 그때 누른 키는 원고에 닿지 않는다
     await back('AI 글');
     await kind(page, 'ok');
 
