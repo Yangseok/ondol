@@ -81,7 +81,14 @@ pub enum OutlineOutcome {
 pub fn extract_json(s: &str) -> &str {
     let t = s.trim();
     let t = t.strip_prefix("```json").or_else(|| t.strip_prefix("```")).unwrap_or(t);
-    t.trim().trim_end_matches("```").trim()
+    let t = t.trim().trim_end_matches("```").trim();
+    // 앞뒤에 설명 글이나 코드 울타리가 붙어 와도 첫 여는 괄호부터 그 짝의 마지막 닫는 괄호까지만 본다.
+    let Some(start) = t.find(['{', '[']) else { return t };
+    let close = if t.as_bytes()[start] == b'{' { '}' } else { ']' };
+    match t.rfind(close) {
+        Some(end) if end > start => &t[start..=end],
+        _ => t,
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -407,6 +414,9 @@ mod tests {
         assert_eq!(extract_json("```json\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("```\n{\"a\":1}\n```"), "{\"a\":1}");
         assert_eq!(extract_json("  {\"a\":1}  "), "{\"a\":1}");
+        assert_eq!(extract_json("결과입니다:\n```json\n{\"a\":[1]}\n```\n끝."), "{\"a\":[1]}");
+        assert_eq!(extract_json("목록: [{\"a\":1}] 입니다"), "[{\"a\":1}]");
+        assert_eq!(extract_json("글만 있음"), "글만 있음");
     }
 
     #[test]

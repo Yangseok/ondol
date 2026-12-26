@@ -395,10 +395,17 @@ pub async fn bible_suggest(
                 serde_json::Value::Array(items) => {
                     Ok(axum::Json(serde_json::json!({"items": bible.without_hidden(target, items)})).into_response())
                 }
-                _ => Ok(axum::Json(serde_json::json!({"error":"parse"})).into_response()),
+                _ => {
+                    // 원고·설정이 섞일 수 있어 본문은 남기지 않고 길이만 남긴다.
+                    tracing::warn!(project = id, target, chars = text.chars().count(), "설정 제안: 모델 답을 JSON 으로 읽지 못함");
+                    Ok(axum::Json(serde_json::json!({"error":"parse"})).into_response())
+                }
             }
         }
-        Err(_) => Ok(axum::Json(serde_json::json!({"error":"fail"})).into_response()),
+        Err(e) => {
+            tracing::warn!(project = id, target, error = %e, "설정 제안: 모델 호출 실패");
+            Ok(axum::Json(serde_json::json!({"error":"fail"})).into_response())
+        }
     }
 }
 

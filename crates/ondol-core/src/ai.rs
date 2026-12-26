@@ -593,10 +593,7 @@ impl AiWriter for AnthropicWriter {
                 anyhow::bail!("AI 요청 실패({status})");
             }
             let v: Value = serde_json::from_str(&text)?;
-            let out = v["content"][0]["text"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("AI 응답 형식 오류"))?;
-            Ok(out.trim().to_string())
+            anthropic_text(&v)
         })
     }
     /// Claude는 `response_format`이 없으므로 **tool-use**로 스키마를 강제한다: 스키마를 input_schema로
@@ -648,6 +645,21 @@ impl AiWriter for AnthropicWriter {
     }
 }
 
+/// Anthropic 응답에서 글만 모은다. 생각을 하는 모델은 첫 조각이 `thinking` 이고 글은 그 뒤에 온다 —
+/// 첫 조각만 읽으면 어려운 요청에서만 실패한다(D-334).
+fn anthropic_text(v: &Value) -> anyhow::Result<String> {
+    let out: String = v["content"]
+        .as_array()
+        .map(|blocks| blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect())
+        .unwrap_or_default();
+    let out = out.trim();
+    if out.is_empty() {
+        let why = v["stop_reason"].as_str().unwrap_or("?");
+        anyhow::bail!("AI 응답에 글이 없음(stop_reason={why})");
+    }
+    Ok(out.to_string())
+}
+
 /// 모델 미배정 폴백(D-071) — 기능 비활성. UI는 `is_enabled()==false`로 버튼을 숨긴다.
 pub struct DisabledWriter;
 
@@ -665,6 +677,20 @@ impl AiWriter for DisabledWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anthropic_text_skips_thinking_blocks() {
+        let v = json!({"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": " 가"}, {"type": "text", "text": "나 "}]});
+        assert_eq!(anthropic_text(&v).unwrap(), "가나");
+        let plain = json!({"content": [{"type": "text", "text": "x"}]});
+        assert_eq!(anthropic_text(&plain).unwrap(), "x");
+    }
+
+    #[test]
+    fn anthropic_text_without_text_names_stop_reason() {
+        let v = json!({"content": [{"type": "thinking", "thinking": ""}], "stop_reason": "max_tokens"});
+        assert!(anthropic_text(&v).unwrap_err().to_string().contains("max_tokens"));
+    }
 
     #[test]
     fn disabled_reports_off() {

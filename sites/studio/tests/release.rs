@@ -464,7 +464,8 @@ async fn panel_tells_what_will_happen() {
     let html = panel("reserve=1".into()).await;
     assert!(html.contains(&format!("<option value=\"{}\" selected>2화", s[1])), "예약하지 않은 첫 회차: {html}");
     assert!(!html.contains(&format!("value=\"{}\"", s[0])), "이미 공개된 회차를 고르게 했다");
-    assert!(html.contains("T20:00\"") && html.contains("(한국 시간)") && !html.contains("함께 공개"));
+    // 기본 시각은 오늘 20시, 그때가 지났으면 다음 정시다 — 20시 뒤에 돌려도 통과해야 한다.
+    assert!(html.contains(":00\"") && html.contains("(한국 시간)") && !html.contains("함께 공개"), "{html}");
     let html = panel(format!("reserve=1&node={}&at=2040-12-30T20:00", s[3])).await;
     assert!(html.contains("2~4화가 함께 공개됩니다.") && html.contains("이대로면 예약이 막힙니다.") && html.contains("3화: 재검토"), "{html}");
     let html = panel(format!("reserve=1&node={}&at=2040-12-30T20:00", s[4])).await;
