@@ -96,7 +96,7 @@ test.describe('원고 가져오기 · 내보내기', () => {
     const size = page.viewportSize()!;
     for (const width of [320, 390, 1440]) {
       await page.setViewportSize({ width, height: 844 });
-      const wide = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.studio-main *')]
+      const wide = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.sw-main *')]
         .filter((e) => e.checkVisibility() && !e.closest('.tr-sr') && e.getBoundingClientRect().right > innerWidth + 1).map((e) => e.className || e.tagName));
       expect(wide, `${width}`).toEqual([]);
       if (width < 800) {
@@ -120,9 +120,10 @@ test.describe('원고 가져오기 · 내보내기', () => {
   test('파일을 고르면 나눈 결과를 보이고, 눌러야 들어간다', async ({ page }) => {
     const b = await book(page);
     await page.goto(`/studio/${b.pid}`);
-    await page.getByRole('link', { name: '가져오기 · 내보내기' }).click();
+    await page.locator('.sw-rail').getByRole('link', { name: '가져오기' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('원고 가져오기');
-    await expect(page.locator('.studio-nav a.active')).toContainText('가져오기 · 내보내기');
+    await expect(page.locator('.sw-rail [aria-current]')).toHaveText('가져오기');
+    await expect(page.locator('.sw-top .bt')).toHaveText('가져오기 · 내보내기');
     await fits(page, '#tr-p-in');
     await shot(page, '가져오기-고르기전');
 

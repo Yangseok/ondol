@@ -7,7 +7,7 @@ import { uniq } from '../helpers';
 
 // 한 화면 집필의 저장(D-322)을 무작위 순서로 시험한다(모델 기반).
 //
-// 진짜 화면(node.html)과 진짜 studio-write.js 를 틀(iframe)에 넣고, 시계와 서버만 가짜로 바꾼다. 서버 모형의 판정은
+// 진짜 화면(node.html)과 진짜 스크립트(studio-frame.js·studio-write.js)를 틀(iframe)에 넣고, 시계와 서버만 가짜로 바꾼다. 서버 모형의 판정은
 // application/studio_draft.rs·studio_section.rs 와 같다. 씨앗이 같으면 행동도 같다. 매 걸음 보는 것:
 //   (가) 사용자가 쓴 글은 화면에서 바뀌거나, 초안에서 덮이거나, 화면을 떠날 때 서버 어딘가에 남아 있다.
 //        이어 고친 글이 자기 앞 초안을 덮는 것과, 다른 탭이 그 초안을 보고 고쳐 덮는 것만 예외다.
@@ -21,7 +21,8 @@ import { uniq } from '../helpers';
 //
 // 재현: STUDIO_SEED=123 npx playwright test studio-model   많이: STUDIO_SEEDS=20000 …   다른 코드로: STUDIO_JS=/path.js …
 
-const FILE = process.env.STUDIO_JS ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '../../static/studio-write.js');
+const STATIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../static');
+const FILE = process.env.STUDIO_JS ?? path.join(STATIC, 'studio-write.js');
 const ONE = Number(process.env.STUDIO_SEED ?? 0);
 const SEEDS = ONE ? 1 : Number(process.env.STUDIO_SEEDS ?? 800);
 const FIRST = ONE || Number(process.env.STUDIO_FIRST ?? 1);
@@ -469,7 +470,7 @@ test.describe('한 화면 집필 — 무작위 순서', () => {
     const html = await screen(page);
     await page.route('**/*', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
     await page.goto('/model');
-    const { failures, count } = await page.evaluate(explore, { html, js: fs.readFileSync(FILE, 'utf8'), first: FIRST, seeds: SEEDS, steps: STEPS });
+    const { failures, count } = await page.evaluate(explore, { html, js: fs.readFileSync(path.join(STATIC, 'studio-frame.js'), 'utf8') + '\n' + fs.readFileSync(FILE, 'utf8'), first: FIRST, seeds: SEEDS, steps: STEPS });
     const report = failures.map((f) => `\n씨앗 ${f.seed}: ${f.why}\n${f.log.map((x) => '    ' + x).join('\n')}`).join('\n');
     if (process.env.STUDIO_SEEDS || ONE) console.log(JSON.stringify(count), report);
     expect(failures.length, `씨앗 ${FIRST}~${FIRST + SEEDS - 1} 중 실패${report}`).toBe(0);

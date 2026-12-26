@@ -1,6 +1,5 @@
 /* 원고 가져오기 · 내보내기 화면 (D-328). */
-.studio-wrap{overflow-x:clip} /* hidden 이면 스크롤 틀이 되어 .tr-act 가 화면 아래에 붙지 않는다 */
-.tr-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none}
+.tr-tabs{display:flex;gap:24px;min-width:0;margin:0 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none}
 .tr-tabs button{height:52px;border:0;border-top:3px solid transparent;border-bottom:3px solid transparent;background:none;padding:0;color:var(--c-muted);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;border-radius:0}
 .tr-tabs button:hover{color:var(--c-ink)}
 .tr-tabs [aria-selected=true]{color:var(--c-ink);font-weight:600;border-bottom-color:var(--c-coral)}

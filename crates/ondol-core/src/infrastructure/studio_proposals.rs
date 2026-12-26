@@ -262,7 +262,7 @@ pub async fn pending_counts(pool: &PgPool, project_id: i64) -> sqlx::Result<Vec<
     .await
 }
 
-/// 그 회차에서 설정을 뽑은 적이 있는가 — 화면이 "뽑기"와 "다시 뽑기"를 가른다.
+/// 그 회차에서 설정을 뽑은 적이 있는가 — 화면이 "찾기"와 "다시 찾기"를 가른다.
 /// 카드가 있는지와는 따로다: 새 카드가 없어도 뽑은 것이고, 집필이 남긴 대기 캐논을 버린 것은 뽑은 것이 아니다.
 pub async fn ever_extracted(pool: &PgPool, project_id: i64, node_id: i64) -> sqlx::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM book_proposal_runs WHERE project_id=$1 AND node_id=$2)")

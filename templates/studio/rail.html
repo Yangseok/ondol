@@ -1,0 +1,24 @@
+{# 메뉴 띠 (D-335) — 모든 스튜디오 화면이 같은 것을 쓴다. .sw 의 첫 자식이어야 한다. 지금 있는 곳은 studio_screen 으로 정한다:
+   집필 화면(node)은 "목차·본문", 원고에서 설정 찾기(proposals)는 "바이블" 안에 있다. 고른 책이 없으면 "내 책"과 "새 책"뿐이다. #}
+{% if studio_screen == "node" %}{% set rail_on = "outline" %}{% elif studio_screen == "proposals" %}{% set rail_on = "bible" %}{% else %}{% set rail_on = studio_screen %}{% endif %}
+<script>/* 접어 둔 모양을 첫 그림부터 — /static/studio-frame.js 와 같은 저장 자리 */
+(function(a){try{var s=JSON.parse(localStorage.getItem('ondol.studio.fold.'+a.dataset.fold))||{};['menu','list','tools'].forEach(function(k){if(s[k])a.classList.add('f-'+k)})}catch(e){}})(document.currentScript.parentNode)</script>
+<nav class="sw-rail" id="sw-rail" aria-label="{{ t(key="st.w.menu", lang=lang) }}">
+  <a href="/studio"{% if rail_on == "home" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4v16H5zM9 4h4v16H9zM14 5l4-1 3 15-4 1z"/></svg>{{ t(key="st.rail.books", lang=lang) }}</a>
+  {% if project %}
+  <hr>
+  {% include "studio/site_nav.html" %}
+  <a href="/studio/{{ project.id }}"{% if rail_on == "dashboard" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>{{ t(key="st.rail.dashboard", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/plan"{% if rail_on == "plan" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20l1-4L16 6l3 3L9 19zM14 8l3 3"/></svg>{{ t(key="st.rail.plan", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/bible"{% if rail_on == "bible" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11"/></svg>{{ t(key="st.rail.bible", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/outline"{% if rail_on == "outline" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10"/></svg>{{ t(key="st.rail.outline", lang=lang) }}</a>
+  <hr>
+  <a href="/studio/{{ project.id }}/report"{% if rail_on == "report" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16 16l5 5"/></svg>{{ t(key="st.rail.report", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/import"{% if rail_on == "transfer" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v14M4 8l4-4 4 4M16 20V6M12 16l4 4 4-4"/></svg>{{ t(key="st.rail.io", lang=lang) }}</a>
+  <a href="/studio/{{ project.id }}/publish"{% if rail_on == "publish" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 17-3-7z"/></svg>{{ t(key="st.publish", lang=lang) }}</a>
+  <hr>
+  <a href="/admin/ai"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg>{{ t(key="st.rail.models", lang=lang) }}</a>
+  {% else %}
+  <a href="/studio/new"{% if rail_on == "new" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{ t(key="st.rail.new", lang=lang) }}</a>
+  {% endif %}
+</nav>

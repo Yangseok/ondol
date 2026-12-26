@@ -80,6 +80,9 @@ pub async fn bible_page(
     ctx.insert("beats", &bible.beats);
     // 관계·사건·복선 탭과 "AI에 보내지 않기" 탭이 함께 쓴다.
     ctx.insert("story", &story);
+    // "원고에서 찾기" 탭에 붙이는 남은 카드 수 (D-335).
+    let cards = crate::infrastructure::studio_proposals::pending_counts(&state.pool, project.id).await?;
+    ctx.insert("cards_total", &cards.iter().map(|(_, n)| n).sum::<i64>());
     ctx.insert("studio_screen", "bible");
     Ok(render(&state, "studio/bible.html", &ctx)?.into_response())
 }

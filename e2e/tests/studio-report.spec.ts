@@ -404,7 +404,7 @@ test.describe('일관성 점검', () => {
     await expect.poll(() => sent).toEqual([`/studio/${done.pid}/write/start`]);
   });
 
-  test('확인 창 — 집필 화면과 목차 모달에서 한 번만 묻고, 지시문도 센다', async ({ page }) => {
+  test('확인 창 — 집필 화면과 목차에서 한 번만 묻고, 지시문도 센다', async ({ page }) => {
     const b = await book(page);
     const sent: string[] = [];
     page.on('request', (r) => { if (r.method() === 'POST') sent.push(`${new URL(r.url()).pathname}?${r.postData() ?? ''}`); });
@@ -431,13 +431,17 @@ test.describe('일관성 점검', () => {
     expect(decodeURIComponent(sent.find((s) => s.includes('/review'))!)).toContain('directive=');
 
     await page.goto(`/studio/${b.pid}/outline`);
-    await page.locator('a.node-open').nth(2).click();
-    await page.getByRole('dialog').locator('form[action$="/regenerate"] button').click();
+    // 글이 있는 절은 목차에서 집필 화면으로 가서 다시 쓴다.
+    await page.locator('.ol-row').nth(2).getByRole('link', { name: '집필 화면 열기' }).click();
+    await expect(page.locator('#sw-p-ai'), '마지막에 연 AI 탭이 열려 있다').toBeVisible();
+    const write = page.locator('#sw-p-ai form[action$="/regenerate"] button');
+    await write.click();
     await expect(dlg(page).getByRole('heading')).toHaveText('‘장부’ 집필을 시작할까요?');
     await page.keyboard.press('Escape');
     await expect(dlg(page)).toBeHidden();
-    await expect(page.locator('#node-modal'), '뒤의 모달은 닫히지 않는다').toBeVisible();
-    await page.locator('#node-modal form[action$="/regenerate"] button').click();
+    await expect(write, '초점은 누른 단추로 돌아온다').toBeFocused();
+    expect(sent.filter((s) => s.includes('/regenerate'))).toHaveLength(0);
+    await write.click();
     await dlg(page).getByRole('button', { name: '집필 시작' }).click();
     await expect.poll(() => sent.filter((s) => s.includes('/regenerate')).length).toBe(1);
     release();

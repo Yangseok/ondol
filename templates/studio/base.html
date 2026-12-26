@@ -1,5 +1,5 @@
 {# AI 저작 스튜디오 전용 워크스페이스 셸 (D-070) — base.html 상속(인증·세션·토큰 공유),
-   공개 헤더/aside/footer는 숨기고 자체 사이드바. Ondol 디자인 토큰(--c-*) 재사용. #}
+   공개 헤더/aside/footer는 숨기고 스튜디오의 틀(D-335: 메뉴 띠·머리줄, /static/studio-frame.css·js)을 쓴다. Ondol 디자인 토큰(--c-*) 재사용. #}
 {% extends "base.html" %}
 {# 본문 셸은 컨테이너가 아니라 워크스페이스 (D-254) — 폭 상한·좌우 패딩·--page-top 을 상속하지 않는다. #}
 {% block main_class %}workspace{% endblock main_class %}
@@ -7,25 +7,10 @@
 {% block aside %}{% endblock aside %}
 {% block footer %}{% endblock footer %}
 {% block content %}
+<link rel="stylesheet" href="/static/studio-frame.css?v={{ asset_version }}">
+<script>document.documentElement.classList.add('sw-js')</script>
+<script defer src="/static/studio-frame.js?v={{ asset_version }}"></script>
 <style>
-  /* 풀블리드는 main.workspace(D-254)가 이미 만든다 — 여기서 상쇄할 여백이 없다.
-     100vw 를 쓰지 않으므로 세로 스크롤바 폭이 가로 스크롤을 만들지 않는다(D-070). */
-  .studio-wrap{overflow-x:hidden}
-  .studio-app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
-  .studio-app > *{min-width:0}  /* 그리드 자식이 내용 때문에 넘치지 않도록 축소 허용 */
-  .studio-side{background:var(--c-admin-band,#17171c);color:#cbd5e1;padding:18px 14px}
-  .studio-brand{color:#fff;font-weight:700;font-size:15px;margin-bottom:12px}
-  .studio-proj{background:rgba(255,255,255,.08);border-radius:8px;padding:8px 10px;font-size:12px;color:#e2e8f0;margin-bottom:12px}
-  .studio-proj b{color:#fff}
-  .studio-pill{display:inline-block;background:rgba(255,255,255,.14);border-radius:6px;padding:1px 7px;margin-top:4px;font-size:11px}
-  .studio-nav{display:flex;flex-direction:column;gap:2px}
-  .studio-nav .ph{font-size:10px;color:#7b8494;text-transform:uppercase;letter-spacing:.06em;margin:12px 0 3px 8px}
-  .studio-nav a{color:#cbd5e1;padding:8px 10px;border-radius:7px;text-decoration:none;font-size:13px}
-  .studio-nav a:hover{background:rgba(255,255,255,.08)}
-  .studio-nav a.active{background:var(--c-coral,#ff7759);color:#fff}
-  .studio-main{padding:22px 28px;max-width:100%}
-  .studio-main h1{font-size:20px;margin:0 0 4px}
-  .studio-burger{display:none}
   .studio-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px;margin-top:14px}
   /* studio 전역 카드 — 전역 style.css엔 .card가 없어 여백/테두리가 빠져 있었음. 섹션 간 간격 확보. */
   .card{background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;padding:16px 18px;margin:0 0 18px}
@@ -60,69 +45,35 @@
   #studio-tip.below::after{top:-12px;border-bottom-color:#1f2430}
   #studio-tip.above::after{bottom:-12px;border-top-color:#1f2430}
   .studio-cols{display:flex;gap:16px;flex-wrap:wrap}.studio-cols > div{flex:1;min-width:240px}
-  @media(max-width:768px){
-    .studio-app{grid-template-columns:1fr}
-    .studio-side{display:none}
-    #studio-nav-cb:checked ~ .studio-wrap .studio-app .studio-side{display:block}
-    .studio-burger{display:inline-block;margin-bottom:12px;cursor:pointer;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;padding:6px 12px;font-size:13px}
-    .studio-main{max-width:100%}
-  }
 </style>
-<input type="checkbox" id="studio-nav-cb" hidden>
-<div class="studio-wrap">
-<div class="studio-app">
-  <aside class="studio-side">
-    <div class="studio-brand">📚 {{ t(key="st.brand", lang=lang) }}</div>
-    {% if project %}
-    <div class="studio-proj">{{ t(key="st.current_book", lang=lang) }}<br><b>{{ project.title }}</b><br>
-      <span class="studio-pill">{% if project.kind == "fiction" %}{{ t(key="st.fiction", lang=lang) }}{% else %}{{ t(key="st.nonfiction", lang=lang) }}{% endif %} · {{ project.status }}</span></div>
-    <nav class="studio-nav">
-      <a href="/studio">📚 {{ t(key="st.my_books", lang=lang) }}</a>
-      {% include "studio/site_nav.html" %}
-      <a href="/studio/{{ project.id }}" class="{% if studio_screen == 'dashboard' %}active{% endif %}">📊 {{ t(key="st.dashboard", lang=lang) }}</a>
-      <div class="ph">{{ t(key="st.phase_plan", lang=lang) }}</div>
-      <a href="/studio/{{ project.id }}/plan" class="{% if studio_screen == 'plan' %}active{% endif %}">📝 {{ t(key="st.plan", lang=lang) }}</a>
-      <a href="/studio/{{ project.id }}/bible" class="{% if studio_screen == 'bible' %}active{% endif %}">📖 {{ t(key="st.bible", lang=lang) }}</a>
-      <a href="/studio/{{ project.id }}/proposals" class="{% if studio_screen == 'proposals' %}active{% endif %}">🗂 {{ t(key="st.proposals", lang=lang) }}</a>
-      <div class="ph">{{ t(key="st.phase_write", lang=lang) }}</div>
-      <a href="/studio/{{ project.id }}/outline" class="{% if studio_screen == 'outline' %}active{% endif %}">🧭 {{ t(key="st.outline", lang=lang) }}</a>
-      <div class="ph">{{ t(key="st.phase_publish", lang=lang) }}</div>
-      <a href="/studio/{{ project.id }}/report" class="{% if studio_screen == 'report' %}active{% endif %}">🔎 {{ t(key="st.report", lang=lang) }}</a>
-      <a href="/studio/{{ project.id }}/import" class="{% if studio_screen == 'transfer' %}active{% endif %}">📁 {{ t(key="st.io.nav", lang=lang) }}</a>
-      <a href="/studio/{{ project.id }}/publish" class="{% if studio_screen == 'publish' %}active{% endif %}">📤 {{ t(key="st.publish", lang=lang) }}</a>
-      <div class="ph">{{ t(key="adm.cat_settings", lang=lang) }}</div>
-      <a href="/admin/ai" class="{% if studio_screen == 'settings' %}active{% endif %}">⚙️ {{ t(key="st.model_ctx", lang=lang) }}</a>
-    </nav>
-    {% else %}
-    <nav class="studio-nav">
-      <a href="/studio" class="{% if studio_screen == 'home' %}active{% endif %}">📚 {{ t(key="st.my_books", lang=lang) }}</a>
-      <a href="/studio/new" class="{% if studio_screen == 'new' %}active{% endif %}">＋ {{ t(key="st.new_book", lang=lang) }}</a>
-    </nav>
-    {% endif %}
-  </aside>
-  <main class="studio-main">
-    <label for="studio-nav-cb" class="studio-burger">☰ {{ t(key="st.menu", lang=lang) }}</label>
-    {% block studio %}{% endblock studio %}
-  </main>
+{# 회차 목록은 목차 화면에만 붙는다. 집필 화면과 원고에서 설정 찾기는 이 틀을 상속하지 않고 같은 조각을 쓴다. #}
+{% set studio_screen = studio_screen | default(value="") %}{% set fold_list = studio_screen == "outline" %}{% set fold_side = "left" %}
+<div class="sw sw-doc{% if not fold_list %} sw-solo{% endif %}" id="sw-app" data-fold="other">
+{% include "studio/rail.html" %}
+{% block studio_list %}{% endblock studio_list %}
+<div class="sw-scrim"></div>
+<header class="sw-top">
+  <button type="button" class="sw-ib sw-phone sw-burger" aria-label="{% if fold_list %}{{ t(key="st.w.open_both", lang=lang) }}{% else %}{{ t(key="st.w.open_menu", lang=lang) }}{% endif %}" aria-expanded="false" aria-controls="sw-rail"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  {% include "studio/folds.html" %}
+  {% block studio_title %}<span class="bt">{% if studio_screen == "home" %}{{ t(key="st.my_books", lang=lang) }}{% elif studio_screen == "new" %}{{ t(key="st.new_book", lang=lang) }}{% elif studio_screen == "transfer" %}{{ t(key="st.io.nav", lang=lang) }}{% elif studio_screen in ["dashboard", "plan", "bible", "outline", "report", "publish"] %}{{ t(key="st." ~ studio_screen, lang=lang) }}{% elif project %}{{ project.title }}{% endif %}</span>{% endblock studio_title %}
+  <span class="sp"></span>
+  {% block studio_top %}{% endblock studio_top %}
+</header>
+<div class="sw-main">
+{% block studio %}{% endblock studio %}
 </div>
 </div>
 
-{# 본문 보기 레이어 팝업(드래그 이동·닫기). 목차의 "본문 보기"(a.node-open) 클릭 시 fetch로 채운다. #}
+{# 떠 있는 창 — AI 제안 창이 쓴다. #}
 <style>
   .studio-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:1000}
   .studio-modal.open{display:block}
   .studio-modal-box{position:absolute;top:6vh;left:50%;transform:translateX(-50%);width:min(780px,94vw);max-height:88vh;
     background:var(--c-surface,#fff);border:1px solid var(--c-border,#d9d9dd);border-radius:12px;
     box-shadow:0 18px 50px rgba(0,0,0,.3);display:flex;flex-direction:column;overflow:hidden}
-  /* 래퍼(#node-modal-content)가 박스 높이를 채우고, np-body만 스크롤되도록 플렉스 체인 연결 */
-  #node-modal-content{display:flex;flex-direction:column;min-height:0;flex:1 1 auto;overflow:hidden}
-  .np-head{flex:0 0 auto;padding:11px 14px;border-bottom:1px solid var(--c-border,#eee);cursor:move;display:flex;align-items:center;gap:8px;background:var(--c-surface-2,#f6f5f2);user-select:none}
-  .np-meta{color:var(--c-muted,#93939f);font-size:12px}
+  .np-head{flex:0 0 auto;padding:11px 14px;border-bottom:1px solid var(--c-border,#eee);display:flex;align-items:center;gap:8px;background:var(--c-surface-2,#f6f5f2);user-select:none}
   .np-close{margin-left:auto;border:none;background:transparent;font-size:18px;cursor:pointer;color:var(--c-muted,#93939f);line-height:1}
   .np-body{flex:1 1 auto;min-height:0;padding:14px;overflow-y:auto}
-  .np-warn{border:1px solid #fca5a5;background:#fff5f5;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}
-  .np-rev{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)}
-  .rev-body{white-space:pre-wrap;background:var(--c-surface-2,#f6f5f2);border:1px solid var(--c-border,#eee);border-radius:8px;padding:10px;margin:0 0 6px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
   /* AI 제안 모달 — 입력칸·스피너 */
   .sg-edit{padding:7px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:7px;font:inherit;background:var(--c-surface,#fff);color:var(--c-text,#212121)}
   .sg-cb{flex:0 0 auto;width:17px;height:17px;margin-top:3px;accent-color:var(--c-accent,#4263eb);cursor:pointer}
@@ -134,175 +85,8 @@
   .sg-intro label{display:block;font-size:12px;color:var(--c-muted,#93939f);margin:0 0 5px}
   .sg-intro textarea{width:100%;min-height:60px;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;resize:vertical}
 </style>
-<div class="studio-modal" id="node-modal" role="dialog" aria-modal="true" aria-labelledby="np-drag-handle">
-  <div class="studio-modal-box" id="node-modal-box" tabindex="-1" style="outline:none"><div id="node-modal-content"></div></div>
-</div>
 <script>
 (function(){
-  var modal = document.getElementById('node-modal');
-  var box = document.getElementById('node-modal-box');
-  var content = document.getElementById('node-modal-content');
-  var panelUrl = null;
-  var nodePath = null;  // /studio/{id}/node/{nid} — 버전 본문 조회용
-  var dirty = false;  // 모달 안에서 상태를 바꾸면(재생성/수정/승인/되돌리기) 닫을 때 목록을 새로고침해 반영
-  // 백그라운드 작업(퇴고/재생성)은 즉시 결과가 안 보이므로 토스트로 "시작됨"을 알린다.
-  function nodeToast(msg, err){
-    var t=document.createElement('div'); t.textContent=msg;
-    t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;max-width:90vw;'
-      +'background:'+(err?'#c92a2a':'#1f2430')+';color:#fff;padding:11px 16px;border-radius:9px;font-size:13px;'
-      +'line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.3);opacity:0;transition:opacity .15s';
-    document.body.appendChild(t);
-    requestAnimationFrame(function(){ t.style.opacity='1'; });
-    setTimeout(function(){ t.style.opacity='0'; setTimeout(function(){ t.remove(); }, 200); }, 4500);
-  }
-  // 모달에서 고치고 아직 저장하지 않은 글이 있으면 그 폼.
-  function unsaved(){
-    var f = content.querySelector('form[action$="/edit"]');
-    return f && f.elements.content.value !== f.elements.content.defaultValue ? f : null;
-  }
-  // 열려 있는 동안 뒤 화면은 초점도 낭독도 받지 않는다. 닫으면 열었던 곳으로 돌아간다.
-  var opener = null, behind = [];
-  function blockBehind(){
-    if(behind.length) return;
-    opener = document.activeElement;
-    for(var el = modal; el !== document.body; el = el.parentElement)
-      [].forEach.call(el.parentElement.children, function(x){ if(x !== el && !x.inert){ x.inert = true; behind.push(x); } });
-  }
-  window.closeNodeModal = function(){
-    if(!modal.classList.contains('open')) return;
-    if(unsaved() && !confirm('{{ t(key=`st.w.modal_unsaved`, lang=lang) }}')) return;
-    modal.classList.remove('open'); if(dirty){ dirty=false; location.reload(); return; }
-    behind.forEach(function(x){ x.inert = false; }); behind = [];
-    if(opener) opener.focus(); };
-  window.openNodePanel = function(href){ openPanel(href); };
-
-  async function refresh(){
-    var html = await fetch(panelUrl, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();});
-    content.innerHTML = html; bindForms(); bindDrag(); bindRevView();
-    // 다시 그리면 누른 버튼이 사라져 초점이 빠진다.
-    if(modal.classList.contains('open') && !content.contains(document.activeElement)) box.focus();
-  }
-  async function openPanel(nodeUrl){
-    nodePath = nodeUrl;
-    panelUrl = nodeUrl + '/panel';
-    dirty = false;
-    try{
-      box.style.left=''; box.style.top=''; box.style.transform='';
-      await refresh();
-      modal.classList.add('open');
-      blockBehind();
-      box.focus();
-    }catch(e){ alert('{{ t(key=`st.js.load_fail`, lang=lang) }}'); }
-  }
-  var EDIT_ERRORS = {
-    busy: '{{ t(key=`st.banner.node_busy`, lang=lang) }}',
-    conflict: '{{ t(key=`st.banner.node_conflict`, lang=lang) }}',
-    empty: '{{ t(key=`st.banner.node_empty`, lang=lang) }}'
-  };
-  var REVERT_CONFLICT = '{{ t(key=`st.banner.revert_conflict`, lang=lang) }}';
-  // urlencoded로 보내 CSRF 미들웨어(본문 검사, D-016)와 핸들러(axum::Form)에 맞춘다.
-  function send(action, body, wantsJson){
-    var headers = {'Content-Type':'application/x-www-form-urlencoded'};
-    // 저장·되돌리기는 거절될 수 있어 결과를 JSON 으로 받는다. Accept 가 없으면 4xx 본문이 HTML 에러 화면으로 바뀐다.
-    if(wantsJson){ headers['X-Requested-With'] = 'fetch'; headers['Accept'] = 'application/json'; }
-    return fetch(action, {method:'POST', headers:headers, body:body, redirect:'manual'});
-  }
-  // 확정하면 독자 화면에서 내려가는 뒤 절이 있으면 물어본다 (D-315).
-  function hidingOk(edit){
-    // 예전 패널 템플릿을 덮어쓴 사이트에는 이 칸이 없다.
-    var keep = edit.elements.no_downstream_impact;
-    var n = keep && keep.checked ? 0 : Number(edit.dataset.hiddenAfterEdit);
-    return !n || confirm('{{ t(key=`st.w.hidden_confirm`, lang=lang) }}'.replace('{n}', n));
-  }
-  // 승인·되돌리기 같은 동작은 고친 글을 함께 보내지 않는다 — 먼저 저장하고, 안 되면 글을 둔 채 멈춘다.
-  async function saveFirst(edit){
-    if(!hidingOk(edit)) return false;
-    var res = await send(edit.action, new URLSearchParams(new FormData(edit)), true);
-    var saved = await res.json().catch(function(){ return {}; });
-    if(!res.ok){ nodeToast(EDIT_ERRORS[saved.error] || '{{ t(key=`st.js.request_fail`, lang=lang) }}', true); return false; }
-    dirty = true;
-    edit.elements.content.defaultValue = edit.elements.content.value;
-    content.querySelectorAll('input[name="base_version"]').forEach(function(i){ i.value = saved.content_version; });
-    return true;
-  }
-  // 답을 받아 다시 그릴 때까지 글을 고치지 못하게 한다 — 그사이 친 글은 어디에도 남지 않는다.
-  var sending = false;
-  function hold(on){
-    sending = on;
-    var edit = content.querySelector('form[action$="/edit"]');
-    if(edit) edit.elements.content.readOnly = on;
-  }
-  function bindForms(){
-    content.querySelectorAll('form').forEach(function(f){
-      f.addEventListener('submit', async function(ev){
-        ev.preventDefault();
-        if(sending) return; // 응답을 기다리는 중에 또 누른 것
-        var btn = ev.submitter;
-        var action = (btn && btn.getAttribute('formaction')) || f.action;
-        var conf = (btn && btn.getAttribute('data-confirm')) || f.getAttribute('data-confirm');
-        if(conf && !confirm(conf)) return;
-        var isRevert = /\/revert\/\d+$/.test(action);
-        var wantsJson = isRevert || /\/edit$/.test(action);
-        hold(true);
-        try{
-          var edit = unsaved();
-          if(edit && !/\/edit$/.test(action)){ if(!await saveFirst(edit)){ hold(false); return; } }
-          else if(edit && !hidingOk(edit)){ hold(false); return; }
-          var res = await send(action, new URLSearchParams(new FormData(f)), wantsJson);
-          if(wantsJson && !res.ok){
-            var why = (await res.json().catch(function(){ return {}; })).error;
-            nodeToast((isRevert && why === 'conflict' && REVERT_CONFLICT) || EDIT_ERRORS[why] || '{{ t(key=`st.js.request_fail`, lang=lang) }}', true);
-            // 충돌이면 보낸 글이 버전 이력에 있다 — 새로 그려 두 글을 보인다. 그 밖에는 쓰던 글을 화면에 둔다.
-            if(why !== 'conflict'){ hold(false); return; }
-          }
-          dirty = true;
-          // 백그라운드 잡(퇴고·재생성)은 즉시 변화가 안 보이므로 진행 중임을 알린다.
-          if(action.indexOf('/review')>=0) nodeToast('{{ t(key=`st.js.review_started`, lang=lang) }}');
-          else if(action.indexOf('/regenerate')>=0) nodeToast('{{ t(key=`st.js.regen_started`, lang=lang) }}');
-          else if(action.indexOf('/revert')>=0) nodeToast('{{ t(key=`st.js.reverted`, lang=lang) }}');
-          else if(action.indexOf('/approve')>=0) nodeToast('{{ t(key=`st.js.approved`, lang=lang) }}');
-        }catch(e){ nodeToast('{{ t(key=`st.js.request_fail`, lang=lang) }}', true); if(wantsJson || unsaved()){ hold(false); return; } }
-        try{ await refresh(); } finally{ hold(false); }
-      });
-    });
-  }
-  function bindRevView(){
-    // 버전 "보기" — 펼칠 때만 해당 버전 본문을 가져와 토글(되돌리기 전에 내용 확인).
-    content.querySelectorAll('.rev-view').forEach(function(b){
-      b.addEventListener('click', async function(){
-        var rev = b.getAttribute('data-rev');
-        var pre = content.querySelector('#rev-body-'+rev);
-        if(!pre) return;
-        if(!pre.hasAttribute('hidden')){ pre.setAttribute('hidden',''); b.textContent='{{ t(key=`st.js.view`, lang=lang) }}'; return; }
-        if(!pre.dataset.loaded){
-          b.textContent='…';
-          try{ pre.textContent = await fetch(nodePath+'/revision/'+rev, {headers:{'X-Requested-With':'fetch'}}).then(function(r){return r.text();}); pre.dataset.loaded='1'; }
-          catch(e){ pre.textContent='{{ t(key=`st.js.fetch_fail`, lang=lang) }}'; }
-        }
-        pre.removeAttribute('hidden'); b.textContent='{{ t(key=`st.js.collapse`, lang=lang) }}';
-      });
-    });
-  }
-  function bindDrag(){
-    var handle = content.querySelector('#np-drag-handle');
-    if(!handle) return;
-    handle.addEventListener('mousedown', function(e){
-      if(e.target.closest('button')) return;
-      var rect = box.getBoundingClientRect();
-      box.style.transform='none'; box.style.left=rect.left+'px'; box.style.top=rect.top+'px';
-      var ox = e.clientX-rect.left, oy = e.clientY-rect.top;
-      function move(me){ box.style.left=(me.clientX-ox)+'px'; box.style.top=(me.clientY-oy)+'px'; }
-      function up(){ document.removeEventListener('mousemove',move); document.removeEventListener('mouseup',up); }
-      document.addEventListener('mousemove',move); document.addEventListener('mouseup',up);
-    });
-  }
-  document.addEventListener('click', function(e){
-    var a = e.target.closest('a.node-open');
-    if(a){ e.preventDefault(); openPanel(a.getAttribute('href')); }
-  });
-  document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeNodeModal(); });
-  modal.addEventListener('mousedown', function(e){ if(e.target===modal) closeNodeModal(); });
-
   /* 도움말(?) 부동 툴팁 — 화면 가장자리를 감지해 위/아래로 뒤집고 좌우로 클램프 */
   var tip = document.createElement('div'); tip.id='studio-tip'; document.body.appendChild(tip);
   function showTip(el){
@@ -337,7 +121,7 @@
   modal.className = 'studio-modal'; modal.id = 'suggest-modal';
   modal.innerHTML =
     '<div class="studio-modal-box" style="width:min(680px,94vw)">'
-    + '<div class="np-head" style="cursor:default"><b id="sg-title">{{ t(key=`st.js.ai_suggest`, lang=lang) }}</b>'
+    + '<div class="np-head"><b id="sg-title">{{ t(key=`st.js.ai_suggest`, lang=lang) }}</b>'
     +   '<button type="button" class="np-close" id="sg-close">×</button></div>'
     + '<div class="np-body" id="sg-body"></div>'
     + '<div style="flex:0 0 auto;padding:10px 14px;border-top:1px solid var(--c-border,#eee);display:flex;gap:8px;align-items:center">'

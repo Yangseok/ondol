@@ -198,7 +198,11 @@ pub async fn node_view(
         ctx.insert("err_msg", &crate::i18n::translate(&ui, key));
     }
     // 한 화면 집필(S1-C) — 목차 목록·작가용 바이블·확정하지 않은 초안.
-    ctx.insert("volumes", &group_volumes(&load_outline(&state, &ui, id).await?));
+    let nodes = load_outline(&state, &ui, id).await?;
+    let (list_all, list_done) = section_counts(&nodes);
+    ctx.insert("list_all", &list_all);
+    ctx.insert("list_done", &list_done);
+    ctx.insert("volumes", &group_volumes(&nodes));
     ctx.insert("bible", &load_author_bible(&state, id).await?);
     ctx.insert("threads", &load_open_threads(&state, id).await?);
     // "AI가 함께 읽는 것" — 이 회차를 쓸 때 실제로 보내는 관계·사건의 수 (D-326). 모델에 보내는 것과 같은 곳에서 센다.
@@ -209,53 +213,13 @@ pub async fn node_view(
     ctx.insert("sent_events", &crate::book::capped_lines(sent.events_at(node.order_index), cap).0.len());
     ctx.insert("review_error", &load_review_error(&state, &ui, nid).await?);
     ctx.insert("draft", &load_draft(&state, nid).await?);
-    // 설정 제안 (D-325) — 장수만 싣는다. 카드의 글은 화면이 따로 받는다.
+    // 원고에서 찾은 설정 (D-325) — 장수만 싣는다. 카드의 글은 화면이 따로 받는다.
     let proposals = crate::infrastructure::studio_proposals::pending_cards(&state.pool, id, nid).await?.len();
     ctx.insert("proposal_count", &proposals);
     ctx.insert("proposal_ran", &crate::infrastructure::studio_proposals::ever_extracted(&state.pool, id, nid).await?);
     ctx.insert("studio_screen", "node");
     // 뒤로 와도 새로 받게 한다 — 브라우저가 담아 둔 옛 글에 이어 쓰면 자기 초안과 충돌한다.
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], render(&state, "studio/node.html", &ctx)?).into_response())
-}
-
-/// GET /studio/{id}/node/{nid}/panel — 모달용 본문 fragment(base 미상속).
-/// 목차 화면의 레이어 팝업이 fetch로 가져온다. 폼은 같은 핸들러(edit/regenerate/approve/revert)를 쓴다.
-pub async fn node_panel(
-    State(state): State<AppState>,
-    session: Session,
-    Path((id, nid)): Path<(i64, i64)>,
-) -> Result<Response> {
-    let ui = crate::handlers::ui_lang(&state, &session).await;
-    // 여기도 추출기를 쓰지 않는다 (D-231) — 이 응답은 모달에 그대로 꽂히는 **HTML 조각**이라
-    // (`base.html` 의 `refresh()` 가 `r.text()` 로 읽어 innerHTML 에 넣는다) 리다이렉트를
-    // 돌려주면 모달 안에 로그인 페이지가 통째로 그려진다. 짧은 번역 문구로 답한다.
-    let Some((user, project)) = guard_project(&state, &session, id).await? else {
-        return Ok((
-            axum::http::StatusCode::FORBIDDEN,
-            crate::i18n::translate(&ui, "st.err.forbidden"),
-        )
-            .into_response());
-    };
-    let Some(node) = load_node(&state, id, nid).await? else {
-        return Ok((
-            axum::http::StatusCode::NOT_FOUND,
-            crate::i18n::translate(&ui, "st.err.no_section"),
-        )
-            .into_response());
-    };
-    let revs = load_revisions(&state, &ui, nid).await?;
-    let reason_h = humanized_reason(&ui, &node.status, &node.review_reason);
-    let review_error = load_review_error(&state, &ui, nid).await?;
-    // csrf_token이 필요해 page_context를 재사용(나머지 컨텍스트는 fragment에서 미사용).
-    let hidden = hidden_after_edit(&state, &project, nid).await?;
-    let mut ctx = page_context(&state, &session, &Some(user)).await?;
-    ctx.insert("project", &project);
-    ctx.insert("node", &node);
-    ctx.insert("hidden_after_edit", &hidden);
-    ctx.insert("revs", &revs);
-    ctx.insert("review_error", &review_error);
-    ctx.insert("review_reason_h", &reason_h);
-    Ok(render(&state, "studio/node_panel.html", &ctx)?.into_response())
 }
 
 /// 절 화면으로 — 거부됐으면 `?err=` 를 달아 사람이 이유를 안다.

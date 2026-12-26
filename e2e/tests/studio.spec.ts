@@ -428,41 +428,27 @@ test.describe('한 화면 집필', () => {
     await ctx.close();
   });
 
-  test('목차 모달 — 저장 두 번 누르기, 고친 글을 둔 채 승인·되돌리기·닫기', async ({ page }) => {
-    const b = await book(page, '모달 첫 글');
+  test('목차에서 키보드로 열어, 확정을 두 번 눌러도 버전은 하나만 늘고 뒤로 가면 목차다', async ({ page }) => {
+    const b = await book(page, '첫 글');
     await page.goto(`/studio/${b.pid}/outline`);
-    await page.locator('a.node-open').first().click();
-    const modal = page.getByRole('dialog');
-    const area = page.locator('textarea[name="content"]');
-    await area.fill('모달에서 고친 글');
-    await modal.getByRole('button', { name: '저장(수정)' }).dblclick();
+    await page.getByRole('link', { name: '집필 화면 열기' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(b.url());
+    await ta(page).fill('고친 글');
+    await page.getByRole('button', { name: '확정' }).dblclick();
+    await expect(toast(page)).toContainText('확정했습니다');
     await expect.poll(async () => (await versions(page, b)).length).toBe(2);
-
-    await area.fill('승인 직전에 모달에서 쓴 글');
-    await page.locator('button[formaction$="/approve"], form[action$="/approve"] button').first().click();
-    await expect.poll(async () => versions(page, b)).toContain('승인 직전에 모달에서 쓴 글');
-    await expect(area).toHaveValue('승인 직전에 모달에서 쓴 글');
-
-    page.on('dialog', (d) => d.accept());
-    await area.fill('되돌리기 직전에 모달에서 쓴 글');
-    await page.locator('form[action*="/revert/"] button').last().click();
-    await expect(area).toHaveValue('모달 첫 글');
-    expect(await versions(page, b)).toContain('되돌리기 직전에 모달에서 쓴 글');
-
-    // 저장이 거절되면 되돌리지 않고 쓰던 글을 둔다
-    expect((await post(page, `${b.url()}/edit`, { content: '다른 탭의 글', base_version: '5' })).status()).toBe(200);
-    await area.fill('충돌하는 글');
-    await page.locator('form[action*="/revert/"] button').last().click();
-    await expect(page.getByText('다른 곳에서', { exact: false }).last()).toBeVisible();
-    await expect(area).toHaveValue('충돌하는 글');
-    expect(await versions(page, b)).toContain('다른 탭의 글');
-
-    page.removeAllListeners('dialog');
-    let kinds = 0;
-    page.once('dialog', (d) => { kinds++; return d.dismiss(); });
+    await page.goBack();
+    await expect(page).toHaveURL(`/studio/${b.pid}/outline`);
+    expect(await versions(page, b)).toHaveLength(2);
+    // 저장이 거절되면 되돌리지 않고, 쓰던 글과 다른 탭의 글이 모두 남는다.
+    await page.goto(b.url());
+    expect((await post(page, `${b.url()}/edit`, { content: '다른 탭의 글', base_version: '2' })).status()).toBe(200);
+    await ta(page).fill('충돌하는 글');
+    await expect(compare(page)).toBeFocused();
     await page.keyboard.press('Escape');
-    expect(kinds).toBe(1);
-    await expect(area).toBeVisible();
+    await expect(ta(page)).toHaveValue('충돌하는 글');
+    expect(await versions(page, b)).toContain('다른 탭의 글');
   });
 
   // ── 글을 잃지 않는다: 화면의 글과 서버의 초안은 서버에 남은 뒤에만 바뀐다 ──
@@ -806,36 +792,6 @@ test.describe('한 화면 집필', () => {
     await page.getByRole('button', { name: '확정' }).click();
     await expect(toast(page)).toContainText('확정했습니다');
     await expect(page.getByRole('button', { name: '본문 비우기' })).toBeVisible();
-  });
-
-  test('목차 모달 — 초점이 안에 머물고 닫으면 누른 곳으로 돌아온다', async ({ page }) => {
-    const b = await book(page, '글');
-    await page.goto(`/studio/${b.pid}/outline`);
-    const link = page.locator('a.node-open').first();
-    await link.focus();
-    await page.keyboard.press('Enter');
-    const inside = () => page.evaluate(() => !!document.activeElement!.closest('#node-modal') || document.activeElement === document.body);
-    await expect(page.getByRole('dialog')).toBeVisible();
-    await expect.poll(() => page.evaluate(() => !!document.activeElement!.closest('#node-modal'))).toBe(true);
-    for (let i = 0; i < 25; i++) {
-      await page.keyboard.press('Tab');
-      expect(await inside()).toBe(true);
-    }
-    await page.keyboard.press('Escape');
-    await expect(link).toBeFocused();
-  });
-
-  test('목차 모달 — 예전 패널 템플릿을 덮어쓴 사이트에서도 저장된다', async ({ page }) => {
-    const b = await book(page, '글');
-    await page.route('**/panel', async (r) => {
-      const res = await r.fetch();
-      await r.fulfill({ response: res, body: (await res.text()).replace(/<input[^>]*name="no_downstream_impact"[^>]*>/, '') });
-    });
-    await page.goto(`/studio/${b.pid}/outline`);
-    await page.locator('a.node-open').first().click();
-    await page.locator('textarea[name="content"]').fill('모달에서 고친 글');
-    await page.getByRole('dialog').getByRole('button', { name: '저장(수정)' }).click();
-    await expect.poll(async () => versions(page, b)).toContain('모달에서 고친 글');
   });
 
   // ── 서로 독립인 사실(멈춤·충돌·빈 글·보내는 중·떠나는 중)은 서로를 가리지 않는다 ──
@@ -1212,25 +1168,21 @@ test.describe('한 화면 집필', () => {
     expect(await versions(page, b)).toContain('내 글, 닫고 더 쓴 글');
   });
 
-  for (const [what, button, path] of [['저장', '저장(수정)', /\/edit$/], ['승인', '승인', /\/approve$/]] as const) {
-    test(`목차 모달 — ${what}의 답을 기다리는 동안에는 글을 고칠 수 없다`, async ({ page }) => {
-      const b = await book(page, '글');
-      await page.goto(`/studio/${b.pid}/outline`);
-      await page.locator('a.node-open').first().click();
-      const area = page.locator('textarea[name="content"]');
-      await area.fill('모달에서 고친 글');
-      const reply = await hold(page, path), redraw = await hold(page, /\/panel$/);
-      await page.getByRole('dialog').getByRole('button', { name: button }).first().click();
-      await reply.arrived;
-      await expect(area).toHaveJSProperty('readOnly', true);
-      reply.go();
-      await redraw.arrived;
-      await expect(area).toHaveJSProperty('readOnly', true);
-      redraw.go();
-      await expect(area).toHaveJSProperty('readOnly', false);
-      await expect(area).toHaveValue('모달에서 고친 글');
-    });
-  }
+  test('확정의 답을 기다리는 동안 더 쓴 글을 옛 글로 덮지 않는다', async ({ page }) => {
+    const b = await book(page, '글');
+    await page.goto(b.url());
+    await ta(page).fill('확정할 글');
+    const reply = await hold(page, /\/edit$/);
+    await page.getByRole('button', { name: '확정' }).click();
+    await reply.arrived;
+    await ta(page).fill('확정할 글, 그사이 쓴 글');
+    reply.go();
+    await expect(state(page)).toContainText('임시 저장됨');
+    await expect(ta(page)).toHaveValue('확정할 글, 그사이 쓴 글');
+    expect(await versions(page, b)).toContain('확정할 글');
+    await page.reload();
+    await expect(ta(page)).toHaveValue('확정할 글, 그사이 쓴 글');
+  });
 });
 
 // AI에 보내지 않기 (D-324). 모델은 부르지 않는다 — 스위치가 저장되고 화면이 그 상태를 말하는지만 본다.

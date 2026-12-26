@@ -403,7 +403,7 @@ async fn outline_add_chapter_scoped_write_and_stop() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
-async fn node_panel_fragment_renders() {
+async fn editor_shows_text_and_versions_and_the_old_panel_is_gone() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let res = app
@@ -422,16 +422,16 @@ async fn node_panel_fragment_renders() {
         "INSERT INTO book_node_revisions (node_id, content, summary, source, reason) VALUES ($1,'옛 버전 본문','','ai','집필') RETURNING id",
     ).bind(nid).fetch_one(&app.pool).await.unwrap();
 
-    // 모달 fragment: 200 + 본문/드래그핸들/버전 영역 포함, base(헤더) 미상속
-    let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/panel")).await;
+    // 집필 화면: 본문·편집칸·버전 기록과, 모든 화면이 함께 쓰는 틀(메뉴 띠·회차 목록)이 있다 (D-335).
+    let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}")).await;
     assert_eq!(res.status(), 200);
     let html = res.text().await.unwrap();
-    assert!(html.contains("np-drag-handle"), "드래그 핸들");
     assert!(html.contains("name=\"content\""), "본문 편집칸");
     assert!(html.contains("본문 내용입니다."), "본문 로드");
-    assert!(html.contains("버전 기록"), "버전 영역");
-    assert!(html.contains("rev-view"), "버전별 '보기' 버튼");
-    assert!(!html.contains("studio-app"), "fragment라 셸(헤더) 미포함");
+    assert!(html.contains(&format!("data-rev=\"{revid}\"")), "버전을 견줄 길");
+    assert!(html.contains("class=\"sw-rail\"") && html.contains("id=\"sw-eps\""), "메뉴 띠와 회차 목록");
+    // 목차의 옆 패널은 없어졌다 — 집필 화면 하나로 연다.
+    assert_eq!(app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/panel")).await.status(), 404);
 
     // 버전 본문 조회 엔드포인트: 그 버전의 content를 평문으로
     let res = app.cget(&admin.client, &format!("/studio/{pid}/node/{nid}/revision/{revid}")).await;
@@ -444,7 +444,7 @@ async fn node_panel_fragment_renders() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
-async fn outline_status_json_and_pending_view_link() {
+async fn outline_status_json_and_editor_link_on_every_section() {
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let res = app
@@ -467,13 +467,17 @@ async fn outline_status_json_and_pending_view_link() {
     let body = res.text().await.unwrap();
     assert!(body.contains(&format!("\"id\":{nid}")) && body.contains("\"status\":\"pending\""), "절 상태 JSON: {body}");
 
-    // outline 화면: 대기 절이어도 본문 있으면 본문보기 링크 노출(hidden 아님)
+    // outline 화면: 글이 있든 없든 집필 화면으로 가는 링크가 보인다(hidden 아님)
+    let empty: i64 = ondol_core::sqlx::query_scalar(
+        "INSERT INTO book_nodes (project_id,parent_id,order_index,depth,kind,title,status) VALUES ($1,$2,2,1,'section','빈 절','pending') RETURNING id",
+    ).bind(pid).bind(chap).fetch_one(&app.pool).await.unwrap();
     let html = app.cget(&admin.client, &format!("/studio/{pid}/outline")).await.text().await.unwrap();
-    let anchor = format!("/studio/{pid}/node/{nid}\" class=\"btn btn-sm node-open sec-view\"");
-    let pos = html.find(&anchor).expect("본문보기 링크 존재");
-    // 링크 태그 안에 hidden 속성이 없어야 함(가시)
-    let tag_end = html[pos..].find('>').unwrap();
-    assert!(!html[pos..pos + tag_end].contains("hidden"), "대기지만 본문 있으면 본문보기 보임");
+    for id in [nid, empty] {
+        let anchor = format!("/studio/{pid}/node/{id}\" class=\"btn btn-sm ol-open\"");
+        let pos = html.find(&anchor).expect("집필 화면 열기 링크 존재");
+        let tag_end = html[pos..].find('>').unwrap();
+        assert!(!html[pos..pos + tag_end].contains("hidden"), "늘 보인다");
+    }
 }
 
 /// 워커가 집필을 시작/완료할 때 진행 이벤트를 브로드캐스트하는지(WebSocket의 데이터원)를
@@ -521,7 +525,7 @@ async fn write_progress_broadcasts_generating_then_review() {
     assert!(saw_review, "재시도 소진 후 needs_review 이벤트 발신");
 }
 
-/// "이어가기"/"이 장 집필"이 실패(needs_review)한 절도 재집필 대상으로 적재하는지,
+/// "이어가기"/"이 장 AI로 쓰기"가 실패(needs_review)한 절도 재집필 대상으로 적재하는지,
 /// 그리고 장 단위는 그 장만 적재하는지(전체로 새지 않음) 검증.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
@@ -555,7 +559,7 @@ async fn enqueue_includes_needs_review_and_scopes_by_chapter() {
     let c2 = mk_chap(3, "2장").await;
     let c2_review = mk_sec(c2, 4, "needs_review").await;
 
-    // 이 장 집필(1장): 1장의 needs_review만 적재, 2장은 손대지 않음, 완료 절도 제외
+    // 이 장 AI로 쓰기(1장): 1장의 needs_review만 적재, 2장은 손대지 않음, 완료 절도 제외
     let n = ondol_core::book::enqueue_sections(&app.pool, pid, Some(c1)).await.unwrap();
     assert_eq!(n, 1, "1장의 needs_review 1개만 적재");
     let queued: Vec<i64> = ondol_core::sqlx::query_scalar(
@@ -1208,9 +1212,6 @@ async fn another_writer_cannot_reach_any_project_scoped_endpoint() {
         // 없는 주소(404)를 "막혔다"로 세지 않는다.
         assert!([303, 403].contains(&res.status().as_u16()), "{path} — {} 남의 프로젝트가 열렸다", res.status());
     }
-    // 패널 조각은 응답 모양이 달라(403 + 문구) 별도로 본다.
-    let panel = app.cget(&b.client, &format!("/studio/{pid}/node/1/panel")).await;
-    assert_ne!(panel.status(), 200, "패널 조각이 열렸다");
 
     // 폴링 엔드포인트 2종은 **일부러 200 을 준다** (D-231) — 리다이렉트를 주면 클라이언트의
     // `r.json()` 이 깨져 폴링이 안 멎기 때문이다. 그래서 상태코드가 아니라 **내용이 비었는가**로
@@ -3029,11 +3030,9 @@ async fn late_ai_result_after_stop_is_kept_as_revision_only() {
         ).bind(pid).fetch_one(&app.pool).await.unwrap();
         assert_eq!((canon, open), (0, 1), "{kind}: 캐논 제안·복선 회수가 일어나면 안 된다");
         // 화면: "현재"는 늦은 결과가 아니라 지금 본문의 버전이고, 늦은 결과는 되돌리기로 꺼낼 수 있다.
-        for view in ["", "/panel"] {
-            let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}{view}")).await;
-            assert!(html.contains(&format!("/revert/{late_id}")), "{kind}{view}: 늦은 결과를 고를 수 없다");
-            assert!(!html.contains("st.rev.late"), "번역 키가 그대로 보인다");
-        }
+        let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}")).await;
+        assert!(html.contains(&format!("/revert/{late_id}")), "{kind}: 늦은 결과를 고를 수 없다");
+        assert!(!html.contains("st.rev.late"), "번역 키가 그대로 보인다");
         llm.finish(&app, pid).await;
     }
 }
@@ -3298,7 +3297,6 @@ async fn child_ids_of_another_project_are_rejected_under_my_project() {
     assert_eq!((own.status().as_u16(), own.text().await.unwrap()), (200, "남의비밀원고".to_string()), "주인은 읽는다");
     for path in [
         format!("node/{nid}"),
-        format!("node/{nid}/panel"),
         format!("export/markdown?chapter={chapter}"),
     ] {
         let body = app.cget_text(&me.client, &format!("/studio/{pid}/{path}")).await;
@@ -3759,7 +3757,7 @@ async fn review_never_stores_several_versions_or_chatter() {
             }
             if expected.is_none() {
                 // 거부한 이유가 절 화면에 보인다.
-                let html = admin.client.get(app.url(&format!("/studio/{pid}/node/{nid}/panel"))).send().await.unwrap().text().await.unwrap();
+                let html = admin.client.get(app.url(&format!("/studio/{pid}/node/{nid}"))).send().await.unwrap().text().await.unwrap();
                 if !html.contains("원문 보존") {
                     wrong.push(format!("[{name}, 맨 글 {plain}] 거부 사유가 보이지 않는다"));
                 }
@@ -4184,15 +4182,10 @@ async fn author_can_keep_later_sections_when_saving() {
     let nid = ai_section(&app, pid, 1, "첫 절", "첫 요약", "drafted").await;
     let later = [ai_section(&app, pid, 2, "둘째", "요약", "approved").await, ai_section(&app, pid, 3, "셋째", "요약", "reviewed").await];
     let hidden = || async {
-        let mut n = Vec::new();
-        for view in ["", "/panel"] {
-            let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}{view}")).await;
-            let version = content_version(&app, nid).await;
-            assert!(html.contains(&format!(r#"name="base_version" value="{version}""#)), "{view}: 폼이 판을 보내지 않는다");
-            n.push(html.split("data-hidden-after-edit=\"").nth(1).unwrap().split('"').next().unwrap().to_string());
-        }
-        assert_eq!(n[0], n[1]);
-        n.remove(0)
+        let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}")).await;
+        let version = content_version(&app, nid).await;
+        assert!(html.contains(&format!(r#"name="base_version" value="{version}""#)), "폼이 판을 보내지 않는다");
+        html.split("data-hidden-after-edit=\"").nth(1).unwrap().split('"').next().unwrap().to_string()
     };
     assert_eq!(hidden().await, "0", "공개하지 않은 책");
     ondol_core::sqlx::query("UPDATE book_projects SET status='published' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
@@ -5125,12 +5118,10 @@ async fn revert_with_old_version_conflicts() {
     let (code, body) = node_fetch(&app, &admin, pid, nid, &revert, &[("base_version", "0")]).await;
     assert_eq!((code, body), (409, serde_json::json!({"error": "conflict", "current_version": 1})));
 
-    // 두 화면의 되돌리기 폼은 본문의 판을 보낸다.
-    for view in ["", "/panel"] {
-        let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}{view}")).await;
-        let form = html.split(&format!("/node/{nid}/{revert}\"")).nth(1).unwrap_or_else(|| panic!("{view}: 되돌리기 폼이 없다")).split("</form>").next().unwrap();
-        assert!(form.contains(r#"name="base_version" value="1""#), "{view}: 되돌리기 폼이 판을 보내지 않는다");
-    }
+    // 되돌리기 폼은 본문의 판을 보낸다.
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{nid}")).await;
+    let form = html.split(&format!("/node/{nid}/{revert}\"")).nth(1).expect("되돌리기 폼이 없다").split("</form>").next().unwrap();
+    assert!(form.contains(r#"name="base_version" value="1""#), "되돌리기 폼이 판을 보내지 않는다");
     let (code, body) = node_fetch(&app, &admin, pid, nid, &revert, &[("base_version", "1")]).await;
     assert_eq!((code, body), (200, serde_json::json!({"ok": true, "content_version": 2, "content": "처음 글", "draft_revision_id": null})));
     assert_eq!(node_row(&app, nid).await.0, "처음 글");
@@ -6801,7 +6792,33 @@ async fn an_orphaned_pending_card_does_not_block_the_same_canon() {
     llm.finish(&app, pid).await;
 }
 
-/// 제안 화면은 회차마다 남은 카드 수를 보이고, 카드의 글은 화면이 따로 받아 그린다.
+/// 파생 사이트의 자기 화면이 `studio/base.html` 만 이어 써도 열리고, 머리줄에 번역 키가 아니라 책 제목이 나온다 (D-335).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn derived_studio_page_falls_back_to_the_book_title() {
+    use ondol_core::axum::{extract::{Path, State}, response::Html, routing::get, Router};
+    use ondol_core::{handlers::{page_context, render}, studio::StudioProject, tower_sessions::Session, AppState};
+    async fn page(State(state): State<AppState>, session: Session, Path((_, screen)): Path<(i64, String)>, StudioProject { user, project, .. }: StudioProject) -> Html<String> {
+        let mut ctx = page_context(&state, &session, &Some(user)).await.unwrap();
+        ctx.insert("project", &project);
+        if screen != "none" {
+            ctx.insert("studio_screen", &screen);
+        }
+        render(&state, "studio/base.html", &ctx).unwrap()
+    }
+    let Some(app) = TestApp::spawn_with(Router::new().route("/derived/{id}/{screen}", get(page))).await else { return };
+    let admin = app.register_admin().await;
+    let pid = new_book(&app, &admin, "파생화면QA").await;
+    // 사이트가 지은 이름, 이름을 주지 않은 화면, 코어의 화면.
+    for (screen, title) in [("stats", "파생화면QA"), ("none", "파생화면QA"), ("plan", "작품 기획")] {
+        let res = app.cget(&admin.client, &format!("/derived/{pid}/{screen}")).await;
+        assert_eq!(res.status(), 200, "{screen}");
+        let html = res.text().await.unwrap();
+        assert!(html.contains(&format!(r#"<span class="bt">{title}</span>"#)), "{screen}: 머리줄 {:?}", html.split(r#"class="bt""#).nth(1).map(|s| &s[..s.find("</span>").unwrap()]));
+    }
+}
+
+/// "원고에서 설정 찾기"는 회차마다 남은 카드 수를 보이고, 카드의 글은 화면이 따로 받아 그린다.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn proposals_page_lists_sections_with_card_counts() {
@@ -6822,9 +6839,9 @@ async fn proposals_page_lists_sections_with_card_counts() {
     // 없는 회차·남의 회차 번호는 무시한다.
     let html = app.cget_text(&admin.client, &format!("/studio/{pid}/proposals?node=999999999")).await;
     assert!(html.contains(&format!(r#"data-node="{nid}""#)));
-    // 집필 화면과 메뉴에서 이 화면으로 갈 수 있다.
+    // 집필 화면과 작품 바이블에서 이 화면으로 갈 수 있다.
     for url in [format!("/studio/{pid}/node/{nid}"), format!("/studio/{pid}/bible")] {
-        assert!(app.cget_text(&admin.client, &url).await.contains(&format!("/studio/{pid}/proposals")), "{url}: 제안 화면으로 가는 길이 없다");
+        assert!(app.cget_text(&admin.client, &url).await.contains(&format!("/studio/{pid}/proposals")), "{url}: 찾기 화면으로 가는 길이 없다");
     }
     llm.finish(&app, pid).await;
 }
@@ -8405,7 +8422,7 @@ async fn a_failed_summary_retry_still_keeps_the_text() {
         assert_eq!(reason_of(&app, node).await, "st.rr.pp_retry", "{round}: 한도가 아니라 고장이라고 말한다");
         assert_eq!(llm.prompts().len(), round * 2);
     }
-    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{node}/panel")).await;
+    let html = app.cget_text(&admin.client, &format!("/studio/{pid}/node/{node}")).await;
     assert!(html.contains("본문은 그대로 두고 요약부터"), "사유를 문장으로 보인다");
     start_writing(&app, &admin, pid).await;
     ondol_core::book::process_queue(&app.state).await.unwrap();

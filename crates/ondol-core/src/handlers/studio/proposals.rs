@@ -1,4 +1,4 @@
-//! 설정 제안 카드 — `/studio/{id}/node/{nid}/extract`, `/studio/{id}/proposals*` (D-325).
+//! 원고에서 찾은 설정 카드 — `/studio/{id}/node/{nid}/extract`, `/studio/{id}/proposals*` (D-325).
 //!
 //! 원고에서 설정을 뽑는 모델 호출은 제안 카드만 만든다. 설정 자료에 넣는 것은 작가가 카드를 한 장씩 눌렀을 때뿐이고,
 //! 그 규칙은 [`crate::infrastructure::studio_proposals`] 가 갖는다. 여기서는 요청을 읽고 결과를 JSON 으로 옮긴다.
@@ -41,7 +41,7 @@ async fn section_text(state: &AppState, id: i64, nid: i64) -> Result<Option<(Str
         .await?)
 }
 
-/// POST .../node/{nid}/extract — 확정된 본문에서 설정 제안을 뽑아 카드로 쌓는다. **설정 자료와 원고는 건드리지 않는다.**
+/// POST .../node/{nid}/extract — 확정된 본문에서 설정을 찾아 카드로 쌓는다. **설정 자료와 원고는 건드리지 않는다.**
 ///
 /// 요청이 잘못됐으면 4xx, 모델 쪽 사정(ai·quota·fail·parse)은 200 의 `error` 로 답한다(`assist` 와 같다).
 pub async fn proposals_extract(
@@ -147,7 +147,7 @@ pub async fn node_proposals(
     };
     let cards: Vec<Card> =
         store::pending_cards(&state.pool, id, nid).await?.into_iter().map(|c| card_view(c, &content, version)).collect();
-    // 단추 문구("설정 뽑기"/"다시 뽑기")는 카드가 아니라 뽑은 일을 본다.
+    // 단추 문구("원고에서 찾기"/"다시 찾기")는 카드가 아니라 찾아본 일을 본다.
     let ran = store::ever_extracted(&state.pool, id, nid).await?;
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], axum::Json(serde_json::json!({ "cards": cards, "ran": ran }))).into_response())
 }
@@ -199,7 +199,7 @@ struct EpisodeRow {
     cards: i64,
 }
 
-/// GET /studio/{id}/proposals — 설정 제안 화면. 회차 목록과 남은 장수만 그린다. 카드의 글은 화면이 따로 받는다.
+/// GET /studio/{id}/proposals — 원고에서 설정 찾기. 회차 목록과 남은 장수만 그린다. 카드의 글은 화면이 따로 받는다.
 pub async fn proposals_page(
     State(state): State<AppState>,
     session: Session,
@@ -207,16 +207,19 @@ pub async fn proposals_page(
     Query(q): Query<ProposalsQuery>,
 ) -> Result<Response> {
     let id = project.id;
-    let nodes: Vec<(i64, String, String, bool)> =
-        sqlx::query_as("SELECT id, kind, title, btrim(content, E' \\t\\n\\r') <> '' FROM book_nodes WHERE project_id=$1 ORDER BY order_index")
+    let nodes: Vec<(i64, String, String, String, bool)> =
+        sqlx::query_as("SELECT id, kind, title, status, btrim(content, E' \\t\\n\\r') <> '' FROM book_nodes WHERE project_id=$1 ORDER BY order_index")
             .bind(id)
             .fetch_all(&state.pool)
             .await?;
+    let sections = nodes.iter().filter(|(_, kind, ..)| kind == "section");
+    let list_all = sections.clone().count();
+    let list_done = sections.filter(|(_, _, _, status, _)| crate::book::is_complete_status(status)).count();
     let counts: std::collections::HashMap<i64, i64> = store::pending_counts(&state.pool, id).await?.into_iter().collect();
     let mut no = 0;
     let rows: Vec<EpisodeRow> = nodes
         .into_iter()
-        .map(|(node_id, kind, title, has_text)| {
+        .map(|(node_id, kind, title, _, has_text)| {
             let section = kind == "section";
             no += usize::from(section);
             EpisodeRow { id: node_id, no: if section { no } else { 0 }, title, has_text, cards: counts.get(&node_id).copied().unwrap_or(0) }
@@ -233,6 +236,9 @@ pub async fn proposals_page(
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
     ctx.insert("project", &project);
     ctx.insert("episodes", &rows);
+    ctx.insert("list_all", &list_all);
+    ctx.insert("list_done", &list_done);
+    ctx.insert("cards_total", &counts.values().sum::<i64>());
     ctx.insert("current", &current);
     let ran = match current {
         Some(row) => store::ever_extracted(&state.pool, id, row.id).await?,

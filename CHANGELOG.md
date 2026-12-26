@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-333)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-335)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -103,6 +103,12 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**(D-332): 절을 지우거나 옮겨 공개 범위가 줄면 목차 화면이 몇 개에서 몇 개로 줄었는지 말한다(`range_shrunk`). `studio/outline.html` 을 덮어쓴 테마는 이 값을 보여야 나온다.
 - **버그 수정**(D-332): 어두운 테마에서 스튜디오 폼의 입력 칸 글자가 보이지 않던 문제. 바탕이 `--c-surface`, 안내 글자가 `--c-muted` 를 따른다.
 - **BREAKING**: 재노출하는 `ondol_core::zip` 이 2 에서 9 로 올랐다(D-333, 보안 권고). `ZipFile::name()` 이 `Result<Cow<str>>` 를 돌려준다. 직접 쓰는 사이트만 해당한다.
+- **동작 변경**(D-335): 모든 스튜디오 화면이 같은 틀(왼쪽 메뉴 띠, 접기 단추)을 쓴다. 새 파일 `static/studio-frame.{css,js}`, `templates/studio/{rail,left_head,folds}.html`. `STATIC_DIR` 를 따로 두는 사이트는 새 두 파일과 바뀐 `studio-write.{css,js}`·`studio-proposals.js`·`studio-transfer.css` 를 복사할 것.
+- **BREAKING**(D-335, 템플릿): `studio/base.html` 의 클래스 `.studio-app`·`.studio-side`·`.studio-nav`·`.studio-main` 이 없어지고 `.sw`·`.sw-rail`·`.sw-main` 이 대신한다. 블록 `studio` 는 그대로이고 `studio_title`·`studio_top`·`studio_list` 가 더해졌다. `studio/base.html`·`node.html`·`outline.html`·`proposals.html` 을 덮어쓴 테마는 새 틀로 다시 만들 것. `studio/site_nav.html` 은 메뉴 띠에 맞게 아이콘과 글자를 넣고 `active` 대신 `aria-current="page"` 를 쓴다.
+- **Removed**(D-335): 목차의 옆 패널 — `GET …/node/{nid}/panel`, 템플릿 `studio/node_panel.html`, `openNodePanel`. 집필 화면(`…/node/{nid}`)으로 링크할 것. 이 문서의 위 항목에서 `node_panel.html` 을 말하는 것은 더 해당하지 않는다.
+- **동작 변경**(D-335): "설정 제안" 화면이 "원고에서 설정 찾기"가 되어 작품 바이블의 탭으로 옮겨졌다. 주소 `/studio/{id}/proposals` 는 그대로다. 왼쪽 메뉴의 항목은 없앴다. 목차의 "본문 보기"는 "집필 화면 열기", AI 가 쓰는 단추는 "AI로 쓰기"가 됐다.
+- **템플릿 컨텍스트 추가**(D-335): 목차·집필·찾기 화면의 `list_all`·`list_done`(절 수·끝난 절 수), 작품 바이블과 찾기 화면의 `cards_total`(책 전체의 남은 카드 수).
+- **Removed**(D-335): 쓰지 않게 된 번역 키 약 40개(`st.*`, 옛 메뉴·패널·제안 화면의 것). 테마가 쓰면 키 이름이 그대로 보인다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

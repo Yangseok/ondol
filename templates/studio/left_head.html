@@ -1,0 +1,3 @@
+{# 회차 목록의 머리 (D-335) — 책 제목과 "목차 전체". list_all·list_done 은 절 수와 끝난 절 수. #}
+  <header><h2>{{ project.title }}</h2></header>
+  <a class="sw-all" href="/studio/{{ project.id }}/outline"{% if studio_screen == "outline" %} aria-current="page"{% endif %}><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10"/></svg>{{ t(key="st.w.all", lang=lang) }}{% if list_all > 0 %}<span class="sw-n" id="sw-n" data-t="{{ t(key="st.w.all_done", lang=lang) }}">{{ t(key="st.w.all_done", lang=lang) | replace(from="{n}", to=list_done ~ "") | replace(from="{m}", to=list_all ~ "") }}</span>{% endif %}</a>

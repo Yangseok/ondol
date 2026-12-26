@@ -85,11 +85,17 @@ pub(super) fn group_volumes(nodes: &[NodeRow]) -> Vec<VolumeGroup> {
         .collect()
 }
 
+/// 절 수와 그중 끝난 절 수 — 회차 목록과 머리줄의 "3/5 완료" (D-335).
+pub(super) fn section_counts(nodes: &[NodeRow]) -> (usize, usize) {
+    let sections = || nodes.iter().filter(|n| n.kind == "section");
+    (sections().count(), sections().filter(|n| crate::book::is_complete_status(&n.status)).count())
+}
+
 #[derive(Deserialize)]
 pub struct OutlineQuery {
     #[serde(default)]
     pub err: Option<String>,
-    /// write_start 직후 안내 배너용("이 장 집필"/"이어가기"를 눌러 큐에 적재했음).
+    /// write_start 직후 안내 배너용("이 장 AI로 쓰기"/"이어가기"를 눌러 큐에 적재했음).
     #[serde(default)]
     pub started: Option<i64>,
     /// 목차를 고쳐 공개 범위가 줄었을 때 — 몇 개에서 몇 개로 (D-332).
@@ -142,12 +148,8 @@ pub async fn outline(
     };
     let nodes = load_outline(&state, &ui, id).await?;
     let volumes = group_volumes(&nodes);
-    // 진행 스트립 초기값(D-106) — 이후 갱신은 WS/폴링이 담당.
-    let strip_total = nodes.iter().filter(|n| n.kind == "section").count() as i64;
-    let strip_done = nodes
-        .iter()
-        .filter(|n| n.kind == "section" && crate::book::is_complete_status(&n.status))
-        .count() as i64;
+    // 완료 수와 진행 줄의 초기값(D-106) — 이후 갱신은 WS/폴링이 담당.
+    let (list_all, list_done) = section_counts(&nodes);
     let strip_current = nodes
         .iter()
         .find(|n| n.kind == "section" && (n.status == "generating" || n.status == "reviewing"))
@@ -156,8 +158,8 @@ pub async fn outline(
     ctx.insert("project", &project);
     ctx.insert("nodes", &nodes);
     ctx.insert("volumes", &volumes);
-    ctx.insert("strip_total", &strip_total);
-    ctx.insert("strip_done", &strip_done);
+    ctx.insert("list_all", &list_all);
+    ctx.insert("list_done", &list_done);
     ctx.insert("strip_current", &strip_current);
     // 장별 최신 비평(D-107) — 장 푸터에 표시, "지적된 절만 퇴고" 버튼의 근거.
     ctx.insert("critiques", &super::latest_critiques(&state, id).await?);
@@ -183,7 +185,8 @@ pub async fn outline(
     ctx.insert("gen_error", &gen_error);
     ctx.insert("started", &q.started);
     ctx.insert("studio_screen", "outline");
-    Ok(render(&state, "studio/outline.html", &ctx)?.into_response())
+    // 집필 화면에서 확정하고 뒤로 와도 새로 받게 한다 — 담아 둔 옛 상태가 보이지 않게 (D-335).
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], render(&state, "studio/outline.html", &ctx)?).into_response())
 }
 
 #[derive(sqlx::FromRow, Serialize)]

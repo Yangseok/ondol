@@ -1,5 +1,5 @@
 {# 한 화면 집필 (D-322) — 왼쪽 회차 목록 · 가운데 원고 · 오른쪽 바이블/AI/버전.
-   스튜디오 셸(studio/base.html)의 사이드바 대신 화면 전체를 쓴다. 동작은 /static/studio-write.js.
+   틀(메뉴 띠·접기·서랍)은 다른 스튜디오 화면과 같은 조각을 쓴다(D-335). 동작은 /static/studio-write.js.
    스크립트가 없어도 아래 폼으로 읽고 확정·승인·되돌리기를 할 수 있다. #}
 {% extends "base.html" %}
 {% block title %}{{ node.title }} — {{ project.title }}{% endblock title %}
@@ -8,8 +8,10 @@
 {% block aside %}{% endblock aside %}
 {% block footer %}{% endblock footer %}
 {% block head %}
+<link rel="stylesheet" href="/static/studio-frame.css?v={{ asset_version }}">
 <link rel="stylesheet" href="/static/studio-write.css?v={{ asset_version }}">
 <script>document.documentElement.classList.add('sw-js')</script>
+<script defer src="/static/studio-frame.js?v={{ asset_version }}"></script>
 <script defer src="/static/studio-write.js?v={{ asset_version }}"></script>
 <script defer src="/static/studio-proposals.js?v={{ asset_version }}"></script>
 {% endblock head %}
@@ -17,29 +19,12 @@
 {% set tzone = tz | default(value="Asia/Seoul") %}
 {% if project.kind == "fiction" %}{% set ep_label = t(key="st.w.episode", lang=lang) %}{% else %}{% set ep_label = t(key="st.w.section", lang=lang) %}{% endif %}
 {% set_global no = 0 %}{% set_global here = 0 %}
-<div class="sw" id="sw-app" data-url="/studio/{{ project.id }}/node/{{ node.id }}" data-status-url="/studio/{{ project.id }}/outline/status" data-node="{{ node.id }}" data-status="{{ node.status }}"
+<div class="sw sw-write" id="sw-app" data-fold="write" data-url="/studio/{{ project.id }}/node/{{ node.id }}" data-status-url="/studio/{{ project.id }}/outline/status" data-node="{{ node.id }}" data-status="{{ node.status }}"
      data-version="{{ node.content_version }}" data-target="{{ node.target_chars }}" data-saved="{% if draft %}{{ draft.updated_at }}{% else %}{{ node.updated_at }}{% endif %}"
      {% if draft %}data-draft="{{ draft.draft_version }}" data-draft-base="{{ draft.base_version }}"{% endif %} data-tz="{{ tzone }}">
+{% include "studio/rail.html" %}
 <aside class="sw-left" id="sw-left" aria-label="{{ t(key="st.w.list", lang=lang) }}">
-  <header>
-    <details class="sw-menu">
-      <summary><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>{{ t(key="st.w.menu", lang=lang) }}</summary>
-      <nav aria-label="{{ t(key="st.w.menu", lang=lang) }}">
-        <a href="/studio">{{ t(key="st.my_books", lang=lang) }}</a>
-        {% include "studio/site_nav.html" %}
-        <a href="/studio/{{ project.id }}">{{ t(key="st.dashboard", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/plan">{{ t(key="st.plan", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/bible">{{ t(key="st.bible", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/proposals?node={{ node.id }}">{{ t(key="st.proposals", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/bible#threads">{{ t(key="st.threads", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/outline">{{ t(key="st.outline", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/report">{{ t(key="st.report", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/import">{{ t(key="st.io.nav", lang=lang) }}</a>
-        <a href="/studio/{{ project.id }}/publish">{{ t(key="st.publish", lang=lang) }}</a>
-      </nav>
-    </details>
-    <h2>{{ project.title }}</h2>
-  </header>
+  {% include "studio/left_head.html" %}
   <ul class="sw-eps" id="sw-eps">
     {% for v in volumes %}
     {% if v.part %}<li class="sw-grp">{{ v.part.title }}</li>{% endif %}
@@ -51,9 +36,10 @@
     {% endfor %}{% endfor %}{% endfor %}
   </ul>
 </aside>
-<div class="sw-scrim" id="sw-scrim"></div>
+<div class="sw-scrim"></div>
 <header class="sw-top">
-  <button type="button" class="sw-ib sw-phone" id="sw-burger" aria-label="{{ t(key="st.w.open_list", lang=lang) }}" aria-expanded="false" aria-controls="sw-left"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <button type="button" class="sw-ib sw-phone sw-burger" aria-label="{{ t(key="st.w.open_list", lang=lang) }}" aria-expanded="false" aria-controls="sw-left"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  {% set fold_list = true %}{% set fold_side = "left" %}{% include "studio/folds.html" %}
   <span class="sw-save" id="sw-save" data-s="ok"><span class="dot"></span><span class="lbl"></span><button type="button" class="sw-link" hidden></button></span>
   <span class="sp"></span>
   <span class="cnt"><b id="sw-all">{{ node.char_count | num }}</b>{% if node.target_chars > 0 %} / {{ node.target_chars | num }}{% endif %}{{ t(key="st.chars_unit", lang=lang) }}</span>
@@ -68,6 +54,7 @@
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/approve" class="sw-act">{% include "partials/csrf.html" %}<button class="btn btn-sm btn-primary">{{ t(key="st.canon_approve", lang=lang) }}</button></form>
     {% endif %}
   </div>
+  {% set fold_side = "right" %}{% include "studio/folds.html" %}
   {% if node.target_chars > 0 %}<span class="sw-goal" id="sw-goal" role="progressbar" aria-label="{{ t(key="st.w.goal", lang=lang) }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></span>{% endif %}
 </header>
 <div class="sw-main" id="sw-main" tabindex="-1">
@@ -81,7 +68,10 @@
         {% if node.status == "stale" %}<p class="sw-note">{{ t(key="st.stale_warn", lang=lang) }}</p>{% endif %}
         {% if node.status == "needs_review" %}<p class="sw-note bad"><b>{{ t(key="st.needs_review_head", lang=lang) }}</b> {{ t(key="st.needs_review_note", lang=lang) }}{% if review_reason_h %}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_reason_h }}{% endif %}</p>{% endif %}
         {% if review_error %}<p class="sw-note bad"><b>{{ t(key="st.review_rejected", lang=lang) }}</b> {{ t(key="st.review_rejected_note", lang=lang) }}<br>{{ t(key="st.reason_label", lang=lang) }}{{ review_error }}{% if review_error != t(key="st.review.dropped_hidden", lang=lang) %}<br>{{ t(key="st.review_rejected_hint", lang=lang) }}{% endif %}</p>{% endif %}
+        {% if node.status == "reviewed" %}<p class="sw-note">{{ t(key="st.reviewed_note", lang=lang) }}</p>{% endif %}
       </div>
+      {# 확정할 글이 있을 때만 보인다 — "확정" 단추와 함께 나온다. #}
+      {% if here < list_all %}<p class="sw-note" id="sw-after" hidden>{{ t(key="st.stale_note", lang=lang) }}</p>{% endif %}
       <p class="sw-note bad" id="sw-fail" hidden></p>
     </div>
     <form method="post" action="/studio/{{ project.id }}/node/{{ node.id }}/edit" id="sw-form" data-hidden-after-edit="{{ hidden_after_edit }}" autocomplete="off">
@@ -108,7 +98,7 @@
 <aside class="sw-side" id="sw-side" aria-label="{{ t(key="st.w.panel", lang=lang) }}">
   <div class="ph"><h2 id="sw-ph"></h2><button type="button" class="sw-ib" id="sw-shut" aria-label="{{ t(key="st.w.close_panel", lang=lang) }}"><svg class="sw-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="sw-panel" id="sw-p-bible" role="tabpanel" aria-labelledby="sw-t-bible" tabindex="0">
-    {# 설정 제안 (D-325) — 같은 탭 안에서 바이블과 제안 카드를 오간다. 카드의 글은 스크립트가 받아 글자로 넣는다. #}
+    {# 원고에서 찾은 설정 (D-325) — 같은 탭 안에서 바이블과 카드를 오간다. 카드의 글은 스크립트가 받아 글자로 넣는다. #}
     {% set here_s = here ~ "" %}{% set count_s = proposal_count ~ "" %}
     <div class="sp-in" id="sp-root" data-mode="panel" data-base="/studio/{{ project.id }}" data-node="{{ node.id }}" data-ep="{{ ep_label | replace(from="{n}", to=here_s) }}" data-has-text="{% if node.content | trim %}true{% else %}false{% endif %}" data-ran="{{ proposal_ran }}">
     <div class="sp-seg"><button type="button" class="sw-link" data-sp-show="bible" aria-pressed="true">{{ t(key="st.p.view_bible", lang=lang) }}</button><button type="button" class="sw-link" data-sp-show="cards" aria-pressed="false" data-sp-count="view_cards" data-sp-zero="view_cards">{{ t(key="st.p.view_cards", lang=lang) | replace(from="{n}", to=count_s) }}</button><a class="sw-link sp-wide" href="/studio/{{ project.id }}/proposals?node={{ node.id }}">{{ t(key="st.p.wide", lang=lang) }}</a></div>

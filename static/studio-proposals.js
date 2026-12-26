@@ -1,4 +1,4 @@
-/* 설정 제안 카드 (D-325) — 제안 화면과 집필 화면 바이블 탭이 함께 쓴다.
+/* 원고에서 찾은 설정 카드 (D-325) — 찾기 화면과 집필 화면 바이블 탭이 함께 쓴다.
    모델이 낸 글은 모두 글자로만 넣는다(textContent). 카드는 한 장씩만 넣거나 버린다 — 누르기 전에는 아무것도 바뀌지 않는다. */
 (function () {
   'use strict';
@@ -115,7 +115,7 @@
       c.fields.length ? h('dl', null, c.fields.map(([k, v]) => [h('dt', null, t('f.' + k)), h('dd', null, v)])) : null,
       evidence(c),
       h('div', { class: 'ac' },
-        h('button', { type: 'button', class: 'btn' + (lost(c) ? '' : ' btn-primary'), 'data-add': c.id, disabled: busy, 'aria-label': t('add_label', { title: c.title, kind }), onclick: () => decide(c, 'accept') }, t('add', { kind })),
+        h('button', { type: 'button', class: 'btn' + (lost(c) ? '' : ' btn-primary'), 'data-add': c.id, disabled: busy, 'aria-label': t('add_label', { title: c.title, kind }), onclick: () => decide(c, 'accept') }, t('add')),
         h('button', { type: 'button', class: 'btn', 'data-drop': c.id, disabled: busy, 'aria-label': t('drop_label', { title: c.title }), onclick: () => decide(c, 'dismiss') }, t('drop')),
         c.err ? h('p', { class: 'err', role: 'alert' }, c.err) : null));
   }
@@ -126,8 +126,9 @@
     if (!loaded) return h('p', { class: 'sp-busy', role: 'status' }, h('span', { class: 'sp-spin' }), t('loading'));
     const first = root.dataset.ran !== 'true';
     const est = h('p', { class: 'est', id: 'sp-est' });
+    const body = !hasText() ? t('e.empty') : !first ? t('done_body') : inPanel ? t('none_body') : null;
     const el = h('div', { class: 'sp-none' }, h('b', null, t(first ? 'none_title' : 'done_title')),
-      hasText() ? t(first ? 'none_body' : 'done_body') : t('e.empty'), h('br'), runButton(first ? 'run' : 'rerun', first), est);
+      body, body && h('br'), runButton(first ? 'run' : 'rerun', first), est);
     if (hasText()) estimate(est);
     return el;
   }
@@ -140,21 +141,24 @@
     }
     el.textContent = t('est', { calls: fmt(estimated.calls), low: fmt(estimated.in_low), high: fmt(estimated.in_high) });
   }
+  let counted = Number(root.dataset.cards || 0), known = false;
   function count() {
     const n = cards.length;
     $$('[data-sp-count]').forEach((e) => { e.textContent = n ? t(e.dataset.spCount, { n: fmt(n) }) : e.dataset.spZero ? t(e.dataset.spZero, { n: '0' }) : ''; });
     const badge = $(`#sw-eps a[data-id="${node}"] .s[data-sp-badge]`);
+    const total = $('#sp-total');
+    if (total && known) {
+      // 탭의 수는 책 전체의 것이다 — 이 회차에서 달라진 만큼만 옮긴다.
+      total.dataset.n = Number(total.dataset.n) + n - counted;
+      total.textContent = total.dataset.n === '0' ? '' : total.dataset.n;
+      counted = n;
+    }
     if (badge) { badge.textContent = n ? t('badge', { n: fmt(n) }) : ''; badge.classList.toggle('has', n > 0); }
   }
   function draw(focus) {
     count();
-    const h1 = $('#sp-h1');
-    if (h1) {
-      // 아직 뽑은 적이 없으면 회차 이름만 보인다.
-      const found = cards.length > 0 || root.dataset.ran === 'true';
-      h1.textContent = found ? h1.dataset.found : h1.dataset.plain;
-      $('#sp-desc').hidden = !found;
-    }
+    const where = $('#sp-ep');
+    if (where) where.textContent = cards.length ? where.dataset.found.replace('{n}', () => fmt(cards.length)) : where.dataset.plain;
     if (busy === 'run') return;
     const main = cards.filter((c) => !lost(c)), quiet = cards.filter(lost);
     const kids = [];
@@ -187,7 +191,8 @@
     }
     loaded = true;
     cards = body.cards;
-    // "설정 뽑기"와 "다시 뽑기"는 카드가 있는지가 아니라 뽑은 적이 있는지로 가른다.
+    known = true;
+    // "찾기"와 "다시 찾기"는 카드가 있는지가 아니라 찾은 적이 있는지로 가른다.
     if (typeof body.ran === 'boolean') root.dataset.ran = String(body.ran);
     if (!keep || !cards.some((c) => c.id === open)) open = (cards.find((c) => !lost(c)) || cards[0] || {}).id ?? null;
     draw(focus);
@@ -265,7 +270,7 @@
     draw(true);
   }
 
-  // ── 집필 화면: 바이블 보기 ↔ 제안 보기 ──────────────────────────
+  // ── 집필 화면: 바이블 보기 ↔ 찾은 카드 보기 ──────────────────────────
   const bible = $('#sp-bible'), view = $('#sp-view');
   function showing() { return !inPanel || (view && !view.hidden); }
   function show(what) {
@@ -280,12 +285,13 @@
     $$('[data-sp-show]', root).forEach((b) => { b.onclick = () => show(b.dataset.spShow); });
     $('#sw-ta')?.addEventListener('input', () => requestAnimationFrame(() => mark(false)));
     const want = /^#proposal(?:s|-(c?\d+))$/.exec(location.hash);
-    // 장수는 서버가 그려 둔 값으로 시작하고, 제안 보기를 열 때 카드를 받는다.
+    // 장수는 서버가 그려 둔 값으로 시작하고, 카드 보기를 열 때 카드를 받는다.
     if (want) {
       const tab = $('#sw-t-bible');
       // 탭은 집필 스크립트가 마지막에 연 것을 되살린 뒤에 누른다.
       setTimeout(async () => {
         if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+        window.studioFrame.openTools();
         view.hidden = false; bible.hidden = true;
         $$('[data-sp-show]', root).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.spShow === 'cards')));
         await load();
@@ -293,18 +299,5 @@
         draw(true);
       }, 0);
     }
-  } else {
-    const burger = $('#sp-burger'), app = root.closest('.sw');
-    const drawer = (on) => {
-      app.classList.toggle('nav-open', on);
-      burger.setAttribute('aria-expanded', on);
-      [$('.sw-main', app), $('.sw-top', app)].forEach((e) => { e.inert = on; });
-      (on ? $('#sw-eps [aria-current]') || $('summary', $('#sw-left')) : burger).focus();
-    };
-    burger.onclick = () => drawer(true);
-    $('#sw-scrim').onclick = () => drawer(false);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app.classList.contains('nav-open')) drawer(false); });
-    $('#sw-eps [aria-current]')?.scrollIntoView({ block: 'center' });
-    if (node) load();
-  }
+  } else if (node) load();
 })();

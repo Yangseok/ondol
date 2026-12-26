@@ -35,7 +35,7 @@
 
   const form = id('form'), ta = id('ta'), mirror = id('mirror'), main = id('main'), stage = id('stage');
   const float = id('float'), goon = id('goon'), side = id('side'), keep = id('keep');
-  const phone = matchMedia('(max-width:820px)');
+  const phone = matchMedia('(max-width:820px)'), frame = window.studioFrame;
 
   // ── 상태 ────────────────────────────────────────────────────────
   const num = (v) => Number(v || 0);
@@ -146,6 +146,7 @@
     act.hidden = !label;
     act.textContent = label || '';
     id('un').hidden = same(ta.value, S.body) || kind === 'empty' || kind === 'conflict';
+    if (id('after')) id('after').hidden = id('un').hidden;
     // 실패한 까닭은 저장될 때까지 둔다 — 다시 보낼 때마다 지웠다 띄우면 화면도 낭독도 되풀이된다.
     const note = kind === 'empty' ? t('empty_hint') : S.fail && dirty() ? why() : '';
     id('fail').textContent = note;
@@ -204,7 +205,7 @@
 
   /** 상태·알림·버전 기록을 서버가 그린 것으로 갈아 끼운다. 원고는 건드리지 않는다. */
   function swap(doc) {
-    for (const x of ['meta', 'notes', 'vers', 'eps', 'clear']) {
+    for (const x of ['meta', 'notes', 'vers', 'eps', 'clear', 'n']) {
       const now = id(x), next = doc.getElementById('sw-' + x);
       if (now && next) { const y = now.scrollTop; now.replaceWith(document.adoptNode(next)); id(x).scrollTop = y; }
     }
@@ -417,6 +418,19 @@
     const r = span(i, i + 1).getBoundingClientRect(), box = main.getBoundingClientRect();
     main.scrollTop += r.top - box.top - main.clientHeight / 2;
   }
+  /** 가운데 폭이 바뀌는 일(접기, 도구 칸 열고 닫기) 앞뒤로 맨 윗줄에 있던 글자를 그 자리에 둔다. */
+  function keepLine(change) {
+    const edge = main.getBoundingClientRect().top;
+    if (stageNow || mirror.getBoundingClientRect().top >= edge) { change(); if (!stageNow) paint(); return; }
+    const y = (i) => span(i, i + 1).getBoundingClientRect().bottom;
+    let lo = 0, hi = glass.data.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (y(mid) > edge) hi = mid; else lo = mid + 1; }
+    const before = y(lo);
+    change();
+    paint();
+    main.scrollTop += y(lo) - before;
+  }
+  frame.around = keepLine;
   function picked() {
     const text = ta.value.slice(sel.s, sel.e), n = chars(text);
     $$('.sw-sel-n').forEach((e) => { e.textContent = fmt(n); });
@@ -977,7 +991,7 @@
     if (kind === 'fail') resume();
     else if (kind === 'conflict') { if (!stageNow) flush(true); }
     else if (kind === 'empty') { if (S.leaving) return; S.keep++; S.early ||= S.unsure || S.sending; replaceText(ta.value, S.last); plan(); ta.focus(); }
-    else { setPanel('ver'); id('confirm').focus(); }
+    else { frame.openTools(); setPanel('ver'); id('confirm').focus(); }
   };
 
   // ── 다른 곳에서 바뀐 것 ─────────────────────────────────────────
@@ -995,6 +1009,8 @@
           const s = $(`#sw-eps a[data-id="${n.id}"] .s`);
           if (s && s.dataset.s !== n.status) { s.dataset.s = n.status; s.textContent = t('s.' + n.status); }
         }
+        const n = id('n');
+        if (n) n.textContent = n.dataset.t.replace('{n}', rows.filter((x) => ['drafted', 'reviewed', 'approved'].includes(x.status)).length).replace('{m}', rows.length);
         const me = rows.find((n) => String(n.id) === app.dataset.node);
         if (me && !writing && S.base === base) {
           if (me.status !== app.dataset.status) await refresh();
@@ -1014,13 +1030,16 @@
     else if (unsaved()) hurry();
   });
 
-  // ── 옆 패널·회차 목록 ───────────────────────────────────────────
+  // ── 옆 패널 ───────────────────────────────────────────
   const TAB = 'ondol.studio.tab';
   const tabs = $$('[role=tab]', app);
   let panel = null;
   function setPanel(p, passing) {
     panel = p;
-    if (p) side.dataset.open = p; else delete side.dataset.open;
+    keepLine(() => {
+      if (p) side.dataset.open = p; else delete side.dataset.open;
+      frame.sync();
+    });
     tabs.forEach((b) => {
       const on = b.dataset.p === p;
       b.setAttribute('aria-selected', on);
@@ -1028,8 +1047,8 @@
       if (on) id('ph').textContent = b.textContent.trim();
     });
     if (!passing) try { localStorage.setItem(TAB, p || ''); } catch (e) { /* 저장소가 막힌 브라우저 */ }
-    if (!stageNow) paint();
   }
+  frame.closePanel = () => setPanel(null);
   tabs.forEach((b, i) => {
     b.onclick = () => setPanel(b.dataset.p === panel ? null : b.dataset.p);
     b.onkeydown = (e) => {
@@ -1044,19 +1063,10 @@
   function shut() { const b = id('t-' + panel); setPanel(null); b.focus(); }
   id('shut').onclick = shut;
 
-  function drawer(open) {
-    app.classList.toggle('nav-open', open);
-    id('burger').setAttribute('aria-expanded', open);
-    [main, $('.sw-top'), $('.sw-dock'), side].forEach((e) => { e.inert = open; });
-    (open ? $('#sw-eps [aria-current]') || $('summary', id('left')) : id('burger')).focus();
-  }
-  id('burger').onclick = () => drawer(true);
-  id('scrim').onclick = () => drawer(false);
-
   // 좁은 화면에는 위 막대에 자리가 없어 확정·승인을 버전 패널로 옮긴다.
   function layout() {
     if (phone.matches) id('acts-slot').append(id('acts'));
-    else { $('.sw-top').insertBefore(id('acts'), id('goal')); if (app.classList.contains('nav-open')) drawer(false); }
+    else $('.sw-top').insertBefore(id('acts'), $('[data-fold=tools]').parentElement);
     render();
     paint();
   }
@@ -1080,11 +1090,10 @@
       e.preventDefault();
       readSel();
       if (!float.hidden) $('button', float).focus();
-      else { setPanel('ai'); id('dir').focus(); }
+      else { frame.openTools(); setPanel('ai'); id('dir').focus(); }
     } else if (e.key === 'Escape') {
-      if (app.classList.contains('nav-open')) drawer(false);
-      else if (stageNow) dismiss();
-      else if (panel) shut();
+      if (stageNow) dismiss();
+      else if (panel && side.checkVisibility()) shut(); // 접혀 안 보이는 도구 칸은 그대로 둔다
     }
   });
 

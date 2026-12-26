@@ -94,7 +94,7 @@ test.describe('작품 바이블: 관계·사건·복선', () => {
     await expect(tab(page, '설정 자료')).toHaveAttribute('aria-selected', 'true');
     await shot(page, '설정자료');
     // 왼쪽 메뉴에는 복선 화면이 따로 없다.
-    await expect(page.locator('.studio-nav a[href$="/threads"]')).toHaveCount(0);
+    await expect(page.locator('.sw-rail a[href$="/threads"]')).toHaveCount(0);
 
     await tab(page, '설정 자료').focus();
     await page.keyboard.press('ArrowRight');

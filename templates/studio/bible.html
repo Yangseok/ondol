@@ -29,12 +29,13 @@
 {% block studio %}
 <style>
   /* 글자 폭은 소수인데 스크롤 자리는 정수라, 끝에 1px 를 두지 않으면 끝 탭이 1px 미만으로 잘린다. */
-  .bv-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none;padding-inline-end:1px;scroll-padding-inline:1px}
-  .bv-tabs button{height:52px;border:0;border-top:3px solid transparent;border-bottom:3px solid transparent;background:none;padding:0;color:var(--c-muted);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;border-radius:0}
-  .bv-tabs button:hover{color:var(--c-ink)}
+  .bv-tabs{display:flex;gap:24px;min-width:0;margin:0 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none;padding-inline-end:1px;scroll-padding-inline:1px}
+  .bv-tabs :is(button,a){display:flex;align-items:center;gap:6px;height:52px;border:0;border-top:3px solid transparent;border-bottom:3px solid transparent;background:none;padding:0;color:var(--c-muted);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;border-radius:0}
+  .bv-tabs :is(button,a):hover{color:var(--c-ink)}
   .bv-tabs [aria-selected=true]{color:var(--c-ink);font-weight:600;border-bottom-color:var(--c-coral)}
-  .bv-tabs button:focus-visible{box-shadow:inset var(--ring)}
+  .bv-tabs :is(button,a):focus-visible{box-shadow:inset var(--ring)}
   .bv-wrap{max-width:760px;margin:0 auto;padding:0 0 72px}
+  .bv-n{font-size:12px;font-weight:600;line-height:1.4;background:var(--c-primary);color:var(--c-on-primary);border-radius:99px;padding:1px 7px}
   .bv-wrap[hidden],.bv-badge[hidden]{display:none}
   .bv-head h1{font-size:30px;font-weight:500;letter-spacing:-.02em;line-height:1.25;color:var(--c-ink);margin:18px 0 0}
   .bv-head p{margin:8px 0 0;max-width:60ch;font-size:14px;color:var(--c-muted)}
@@ -146,7 +147,7 @@
   .bv-err[hidden]{display:none}
   .bv-fixed{font-size:14px;color:var(--c-ink);font-weight:600;margin:14px 0 0}
   .bv-toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:60;background:var(--c-ink);color:var(--c-surface,#fff);border-radius:8px;padding:11px 16px;font-size:14px;box-shadow:0 10px 30px rgba(17,23,41,.25);max-width:calc(100vw - 32px)}
-  @media(min-width:821px){body.bv-side-on .bv-wide{margin-right:calc(336px - 28px)}}
+  @media(min-width:821px){body.bv-side-on .bv-wide{margin-right:calc(336px - 32px)}}
   @media(max-width:1240px) and (min-width:821px){.bv-side{width:320px}}
   @media(max-width:820px){
     .bv-pair{grid-template-columns:minmax(0,1fr)}
@@ -178,14 +179,16 @@
 </style>
 <div class="bv-tabs" role="tablist" aria-label="{{ t(key="st.bible", lang=lang) }}">
   <button type="button" role="tab" id="bv-t-set" aria-controls="bv-p-set" aria-selected="true" tabindex="0">{{ t(key="st.ai.tab_bible", lang=lang) }}</button>
+  {# 이 화면 안의 판이 아니라 다른 주소로 가는 탭이다 — 링크로 두고 탭 이동(화살표)에는 넣지 않는다 (D-335). #}
+  <a href="/studio/{{ project.id }}/proposals">{{ t(key="st.find.tab", lang=lang) }}{% if cards_total > 0 %}<span class="bv-n">{{ cards_total }}</span>{% endif %}</a>
   <button type="button" role="tab" id="bv-t-rel" aria-controls="bv-p-rel" aria-selected="false" tabindex="-1" data-hash="#relations">{{ t(key="st.rel.tab", lang=lang) }}</button>
   <button type="button" role="tab" id="bv-t-ev" aria-controls="bv-p-ev" aria-selected="false" tabindex="-1" data-hash="#events">{{ t(key="st.ev.tab", lang=lang) }}</button>
   <button type="button" role="tab" id="bv-t-th" aria-controls="bv-p-th" aria-selected="false" tabindex="-1" data-hash="#threads">{{ t(key="st.w.threads", lang=lang) }}</button>
   <button type="button" role="tab" id="bv-t-ai" aria-controls="bv-p-ai" aria-selected="false" tabindex="-1" data-hash="#ai">{{ t(key="st.ai.tab", lang=lang) }}</button>
 </div>
 <section id="bv-p-set" role="tabpanel" aria-labelledby="bv-t-set">
-<h1>{{ t(key="st.bible", lang=lang) }} <span class="studio-help" title="{{ t(key="st.bible_tip", lang=lang) }}">?</span></h1>
-<p class="desc">{{ t(key="st.bible_desc", lang=lang) }}</p>
+<h1 class="sw-sr">{{ t(key="st.ai.tab_bible", lang=lang) }}</h1>
+<p class="desc">{{ t(key="st.bible_desc", lang=lang) }} <span class="studio-help" title="{{ t(key="st.bible_tip", lang=lang) }}">?</span></p>
 
 {# 캐논 #}
 <div class="card">

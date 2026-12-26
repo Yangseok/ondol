@@ -129,7 +129,7 @@ test.describe('작업대', () => {
     await page.goto(`/studio/${b.pid}`);
     await page.getByRole('link', { name: '작업대' }).click();
     await expect(page).toHaveURL(`/desk/${b.pid}`);
-    await expect(page.locator('.studio-nav a.active')).toContainText('작업대');
+    await expect(page.locator('.sw-rail [aria-current]')).toContainText('작업대');
     const rows = page.locator('.dk-ep');
     await expect(rows.locator('.n')).toHaveText(['3', '2', '1']);
     await expect(stage(page, 3)).toHaveValue('idea');
@@ -152,7 +152,6 @@ test.describe('작업대', () => {
     const go = page.getByRole('link', { name: '3화 이어 쓰기' });
     await expect(go).toHaveAttribute('href', `/studio/${b.pid}/node/${b.ids[2]}`);
     await go.click();
-    await page.locator('.sw-menu summary').click();
     await page.getByRole('link', { name: '작업대' }).click();
     await expect(page).toHaveURL(`/desk/${b.pid}`);
   });
@@ -626,7 +625,7 @@ test.describe('작업대', () => {
 
   // ── 옛 값으로 덮어쓰지 않기, 줄어든 범위 알리기, 폼의 입력 칸 (D-332) ──
 
-  /** `.studio-main` 안이 세 폭에서 옆으로 넘치지 않는지, `within` 이 두 테마에서 읽히는지. */
+  /** `.sw-main` 안이 세 폭에서 옆으로 넘치지 않는지, `within` 이 두 테마에서 읽히는지. */
   async function readable(page: Page, within: string) {
     const size = page.viewportSize()!;
     for (const width of [320, 390, 1440]) {
@@ -692,7 +691,7 @@ test.describe('작업대', () => {
 
   /** 폼의 입력 칸마다 글자·자리표시·못 쓰는 칸의 대비(WCAG 2.x)와 바탕색. */
   async function controls(page: Page) {
-    return page.locator('.studio-main').evaluate((root) => {
+    return page.locator('.sw-main').evaluate((root) => {
       const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!;
       const rgba = (c: string) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
       const over = (top: number[], under: number[]) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
