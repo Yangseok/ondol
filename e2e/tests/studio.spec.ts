@@ -830,6 +830,58 @@ test.describe('한 화면 집필', () => {
     await kind(page, 'draft');
   });
 
+  // 느린 회선에서는 원고 칸이 스크립트보다 먼저 보인다. 그때 친 글을 "저장됨"으로 여기면 글을 잃는다.
+  for (const [name, body, draft] of [['빈 절', '', ''], ['본문이 있는 절', '첫 글', ''], ['초안이 있는 절', '첫 글', '쓰던 초안']]) {
+    test(`스크립트가 늦게 와도 그 전에 친 글을 저장한다 — ${name}`, async ({ page }) => {
+      const b = await book(page, body), served = draft || body;
+      if (draft) expect((await post(page, `${b.url()}/draft`, { content: draft, base_version: '1', draft_version: '0' })).status()).toBe(200);
+      const script = await hold(page, /\/studio-write\.js/);
+      await page.goto(b.url(), { waitUntil: 'commit' });
+      await script.arrived;
+      await expect(ta(page)).toHaveValue(served);
+      await ta(page).fill('먼저 친 글');
+      script.go();
+      await expect.poll(async () => (await page.request.get(b.url())).text()).toContain('먼저 친 글');
+      await kind(page, 'draft');
+      await page.getByRole('button', { name: '확정' }).click();
+      await expect(toast(page)).toContainText('확정했습니다');
+      await page.reload();
+      await kind(page, 'ok');
+      await expect(ta(page)).toHaveValue('먼저 친 글');
+      await expect(page.getByRole('button', { name: '확정' })).toBeHidden();
+    });
+  }
+
+  test('뒤로 돌아오면 브라우저가 옛 글을 되살리지 않고, 새 글을 덮지 않는다', async ({ page }) => {
+    const b = await book(page, '첫 글');
+    await page.goto(b.url());
+    await ta(page).fill('내가 쓴 초안');
+    await kind(page, 'draft');
+    const draft_version = (await (await page.request.get(b.url())).text()).match(/data-draft="(\d+)"/)![1];
+    await page.goto(`/studio/${b.pid}/outline`);
+    expect((await post(page, `${b.url()}/edit`, { content: '다른 기기의 글', base_version: '1', draft_version })).status()).toBe(200);
+    const sent: string[] = [];
+    page.on('request', (r) => { if (r.method() === 'POST' && /\/(draft|edit)$/.test(r.url())) sent.push(r.url()); });
+    await page.goBack();
+    await expect(ta(page)).toHaveValue('다른 기기의 글');
+    await kind(page, 'ok');
+    await page.waitForResponse(/\/outline\/status$/); // 저장을 미루는 1초를 넘긴다
+    expect(sent).toEqual([]);
+  });
+
+  test('스크립트가 오기 전에 다 지운 글도 되살린다', async ({ page }) => {
+    const b = await book(page, '첫 글');
+    const script = await hold(page, /\/studio-write\.js/);
+    await page.goto(b.url(), { waitUntil: 'commit' });
+    await script.arrived;
+    await ta(page).fill('');
+    script.go();
+    await kind(page, 'empty');
+    await page.getByRole('button', { name: '글 되살리기' }).click();
+    await expect(ta(page)).toHaveValue('첫 글');
+    await kind(page, 'ok');
+  });
+
   const restore = (p: Page) => p.getByRole('button', { name: '글 되살리기' });
   const toEnd = (p: Page) => ta(p).evaluate((e: HTMLTextAreaElement) => { e.focus(); e.setSelectionRange(e.value.length, e.value.length); });
   const wipe = async (p: Page, key = 'Backspace') => { await ta(p).focus(); await p.keyboard.press('ControlOrMeta+a'); await p.keyboard.press(key); await expect(ta(p)).toHaveValue(''); };

@@ -39,6 +39,9 @@
 
   // ── 상태 ────────────────────────────────────────────────────────
   const num = (v) => Number(v || 0);
+  // 서버가 보낸 글. 느린 회선에서는 이 스크립트보다 먼저 쓸 수 있어 화면의 글(ta.value)과 다를 수 있다.
+  // (폼이 autocomplete="off" 라 브라우저가 옛 글을 되살려 둔 것은 아니다.)
+  const served = ta.defaultValue;
   /**
    * 서로 독립인 사실만 둔다. 화면에 보일 상태와 버튼(mode), 다음 저장(plan)은 여기서 계산만 한다 — 하나를 바꾸려고
    * 다른 하나를 덮는 일이 없게.
@@ -61,11 +64,11 @@
   const S = {
     base: num(form.elements.base_version.value),
     draft: num(app.dataset.draft),
-    sent: ta.value,
+    sent: served,
     unsure: false,
-    body: id('body') ? id('body').value : ta.value,
+    body: id('body') ? id('body').value : served,
     at: new Date(app.dataset.saved),
-    last: ta.value,
+    last: served,
     keep: 0,
     early: false,
     lost: new Set(),
@@ -91,7 +94,7 @@
   const dirty = () => S.unsure || ta.value !== S.sent;
   /** 본문이 있는 절의 글을 다 지웠다 — 빈 글은 저장하지 않는다. */
   const erased = () => blank() && !!S.body.trim();
-  let sel = { s: 0, e: 0 }, fresh = null, stageNow = null, timer = 0, limit = 0, retries = 0, composing = null, writing = 0, onScreen = ta.value, erasedAt = 0;
+  let sel = { s: 0, e: 0 }, fresh = null, stageNow = null, timer = 0, limit = 0, retries = 0, composing = null, writing = 0, onScreen = served, erasedAt = 0;
 
   // ── 시각·글자 수 ────────────────────────────────────────────────
   const clock = (opt) => new Intl.DateTimeFormat('en-CA', { timeZone: app.dataset.tz, hourCycle: 'h23', ...opt });
@@ -1111,5 +1114,6 @@
   document.fonts?.ready.then(() => { if (!stageNow) paint(); });
   // 초안을 쓴 뒤 본문이 바뀌었다 — 충돌 화면으로.
   if (S.base !== num(app.dataset.version)) flush(true);
+  else if (dirty()) { noteText(false); plan(true); } // 스크립트가 오기 전에 쓴 글
   lookTimer = setTimeout(look, 4000);
 })();
