@@ -98,8 +98,9 @@ async fn release_is_invisible_before_time_on_web_and_api() {
     assert_eq!(soon, Ok(3));
     StudioSite.minutely(&app.state).await.unwrap();
     assert_eq!(guests_read(&app, &token, pid, &ids).await, [1], "정한 때 전에 열렸다");
+    // 차례에는 제목이 보인다 — 예약은 본문을 가리지 제목을 가리지 않는다.
     let page = app.get_text(&format!("/books/{pid}")).await;
-    assert!(!page.contains("3화의 본문"));
+    assert!(page.contains("회차 3") && !page.contains("3화의 본문"), "차례: {page}");
 
     sqlx::query("UPDATE studio_releases SET publish_at = now() WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
     StudioSite.minutely(&app.state).await.unwrap();
@@ -648,4 +649,124 @@ async fn a_tick_is_bounded_and_deleted_books_leave_nothing() {
     sqlx::query("DELETE FROM book_projects WHERE id = ANY($1)").bind(&books).execute(&app.pool).await.unwrap();
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM studio_releases WHERE project_id = ANY($1)").bind(&books).fetch_one(&app.pool).await.unwrap();
     assert_eq!(rows, 0);
+}
+
+/// 회차를 바꾸는 화면은 제목이 이미 보인다는 것을 말한다 (D-332).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn panel_says_titles_are_already_visible() {
+    let Some(app) = desk().await else { return };
+    let owner = writer(&app).await;
+    let (pid, _) = serial(&app, &owner, Some(1), &["approved"; 2]).await;
+    let html = app.cget_text(&owner.client, &format!("/desk/{pid}/calendar?reserve=1")).await;
+    let panel = html.split("id=\"dk-rel\"").nth(1).unwrap().split("</dialog>").next().unwrap();
+    assert!(panel.contains("회차 제목은 지금도 책의 차례에 보입니다."), "{panel}");
+    // 비공개인 책은 제목도 보이지 않는다.
+    sqlx::query("UPDATE book_projects SET status='drafted' WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    assert!(!app.cget_text(&owner.client, &format!("/desk/{pid}/calendar?reserve=1")).await.contains("회차 제목은 지금도"));
+}
+
+/// 스크립트 없이 보낸 시각이 글자 수로 자를 수 없는 모양이어도 서버 오류가 나지 않는다 (D-332).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn odd_spaces_in_the_time_do_not_break_the_redirect() {
+    let Some(app) = desk().await else { return };
+    let owner = writer(&app).await;
+    let (pid, s) = serial(&app, &owner, Some(0), &["approved"; 2]).await;
+    // 전각 공백은 세 바이트라 이 글은 16바이트이고, 7번째 바이트가 그 안에 있다.
+    let typed = "2032-\u{3000}2-3T4:05";
+    assert!(typed.len() == 16 && !typed.is_char_boundary(7));
+    for (at, node, month) in [(typed, s[0], "2032-02"), ("2032-03-01T00:00", s[1], "2032-03")] {
+        let res = app.post_form(&owner.client, &format!("/desk/{pid}/release"), &format!("/desk/{pid}"), &[("node", &node.to_string()), ("publish_at", at)]).await;
+        assert_eq!((res.status().as_u16(), common::location(&res)), (303, format!("/desk/{pid}/calendar?month={month}")), "{at}");
+    }
+}
+
+/// 완료 보존 초기화로 비공개가 된 책은 예약이 다시 공개하지 않는다 — 걸어 둔 예약을 취소한다 (D-332).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn resetting_a_public_book_cancels_its_releases() {
+    let Some(app) = desk().await else { return };
+    let _one = site::hook_turn(&app.pool).await;
+    let owner = writer(&app).await;
+    let reset = |pid: i64| {
+        let (app, owner) = (&app, &owner);
+        async move {
+            let res = app.post_form(&owner.client, &format!("/studio/{pid}/reset"), &format!("/studio/{pid}"), &[]).await;
+            assert_eq!((res.status().as_u16(), common::location(&res)), (303, format!("/studio/{pid}")));
+        }
+    };
+    let tomorrow = || Utc::now() + Duration::days(1);
+    let add = |pid: i64, node: i64| release::schedule(&app.pool, pid, node, tomorrow(), Utc::now());
+
+    // 2화는 완성돼 있어 초기화 뒤에도 남는다. 예약이 살아 있으면 비공개로 돌린 책이 그때 다시 열린다.
+    let (pid, s) = serial(&app, &owner, Some(1), &["approved", "approved", ""]).await;
+    add(pid, s[1]).await.unwrap().unwrap();
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!(all_releases(&app.pool, pid).await, [(s[1], "pending".to_string())], "초기화하기 전에 취소했다");
+    reset(pid).await;
+    assert_eq!(boundary(&app.pool, pid).await.0, "writing");
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!(all_releases(&app.pool, pid).await, [(s[1], "canceled".to_string())]);
+
+    // 다음 분이 오기 전에 때가 된 예약도 열지 않는다.
+    let (pid, s) = serial(&app, &owner, Some(1), &["approved", "approved", ""]).await;
+    add(pid, s[1]).await.unwrap().unwrap();
+    reset(pid).await;
+    sqlx::query("UPDATE studio_releases SET publish_at = now() WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    release::run_due(&app.pool).await.unwrap();
+    assert_eq!((all_releases(&app.pool, pid).await, boundary(&app.pool, pid).await), (vec![(s[1], "canceled".to_string())], ("writing".to_string(), Some(1))));
+
+    // 초기화한 뒤에 걸거나 바꾼 예약은 산다 — 비공개 책의 예약은 작가가 정한 대로 책을 연다.
+    let (again, a) = serial(&app, &owner, Some(1), &["approved", "approved", ""]).await;
+    add(again, a[1]).await.unwrap().unwrap();
+    reset(again).await;
+    for (pid, node) in [(pid, s[1]), (again, a[1])] {
+        add(pid, node).await.unwrap().unwrap();
+    }
+    StudioSite.minutely(&app.state).await.unwrap();
+    assert_eq!((waiting(&app.pool, pid).await.len(), waiting(&app.pool, again).await.len()), (1, 1));
+
+    // 처음부터 비공개이던 책과, 발행 화면에서 비공개로 바꾼 책(그 화면이 예약이 남는다고 말한다)의 예약은 그대로다.
+    let (private, p) = serial(&app, &owner, Some(1), &["approved", "approved", ""]).await;
+    sqlx::query("UPDATE book_projects SET status='writing' WHERE id=$1").bind(private).execute(&app.pool).await.unwrap();
+    add(private, p[1]).await.unwrap().unwrap();
+    reset(private).await;
+    let (closed, c) = serial(&app, &owner, Some(1), &["approved", "approved"]).await;
+    add(closed, c[1]).await.unwrap().unwrap();
+    app.post_form(&owner.client, &format!("/studio/{closed}/publish/reader"), &format!("/studio/{closed}/publish"), &[("upto", "1")]).await;
+    assert_eq!(boundary(&app.pool, closed).await.0, "drafted");
+    for _ in 0..2 {
+        StudioSite.minutely(&app.state).await.unwrap();
+    }
+    assert_eq!((waiting(&app.pool, private).await.len(), waiting(&app.pool, closed).await.len()), (1, 1));
+}
+async fn all_releases(pool: &PgPool, pid: i64) -> Vec<(i64, String)> {
+    sqlx::query_as("SELECT node_id, status FROM studio_releases WHERE project_id=$1 ORDER BY id").bind(pid).fetch_all(pool).await.unwrap()
+}
+
+/// 예약을 실행하는 바로 그때 초기화가 끝나도 책을 다시 열지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reset_that_lands_during_the_run_still_cancels() {
+    let Some(app) = desk().await else { return };
+    let _one = site::hook_turn(&app.pool).await;
+    let owner = writer(&app).await;
+    let (pid, s) = serial(&app, &owner, Some(1), &["approved", "approved"]).await;
+    release::schedule(&app.pool, pid, s[1], Utc::now() + Duration::days(1), Utc::now()).await.unwrap().unwrap();
+    sqlx::query("UPDATE studio_releases SET publish_at = now() WHERE project_id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    // 초기화가 책 행을 쥔 채 아직 커밋하지 않았다.
+    let mut reset = app.pool.begin().await.unwrap();
+    let me: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *reset).await.unwrap();
+    sqlx::query("UPDATE book_projects SET status='writing' WHERE id=$1").bind(pid).execute(&mut *reset).await.unwrap();
+    let pool = app.pool.clone();
+    let run = tokio::spawn(async move { release::run_due(&pool).await });
+    let mut waited = false;
+    for _ in 0..100 {
+        waited = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(me).fetch_one(&app.pool).await.unwrap();
+        if waited {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(waited, "실행이 초기화를 기다리지 않았다");
+    reset.commit().await.unwrap();
+    run.await.unwrap().unwrap();
+    assert_eq!((all_releases(&app.pool, pid).await, boundary(&app.pool, pid).await), (vec![(s[1], "canceled".to_string())], ("writing".to_string(), Some(1))));
 }

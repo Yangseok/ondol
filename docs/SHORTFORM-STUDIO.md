@@ -99,7 +99,7 @@
 ## 11. 권한 · 할당량
 
 - 권한: 기존 RBAC(쓰기 권한/관리자) — D-064 compose와 동일. 필요 시 `Capability` 신설.
-- 남용 방지: D-064 **daily_limit/quota_peek** 재사용(변형 N개 = N회 과금 고려), 워커 동시성 제한.
+- 남용 방지: D-064 **daily_limit/quota_peek** 재사용(변형 N개 = N회 과금 고려, `AI_DAILY_LIMIT` 의 기본은 한도 없음 — D-332), 워커 동시성 제한.
 
 ## 12. 단계 로드맵
 

@@ -15,6 +15,10 @@
 </div>
 {% endif %}
 
+{% if range_shrunk %}
+<div class="card" id="range-shrunk" role="status" style="border-color:var(--c-danger,#b30000)">{{ range_shrunk }} <a href="/studio/{{ project.id }}/publish" style="text-decoration:underline">{{ t(key="st.range_shrunk_go", lang=lang) }}</a></div>
+{% endif %}
+
 {% if started is defined and started %}
 <div class="card" id="started-banner" style="border-color:#86efac;background:#f0fdf4">
   {% if started > 0 %}{{ t(key="st.write_started_pre", lang=lang) }}{{ started }}{{ t(key="st.write_started_post", lang=lang) }}

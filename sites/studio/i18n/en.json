@@ -65,6 +65,7 @@
   "dk.rel.option": "Episode {n} {title}",
   "dk.rel.at": "Release time ({tz})",
   "dk.rel.late": "It may go out about a minute late.",
+  "dk.rel.titles": "Episode titles already show in the book’s contents. A scheduled release hides only the text.",
   "dk.rel.save": "Schedule",
   "dk.rel.change": "Change release",
   "dk.rel.cancel": "Cancel release",

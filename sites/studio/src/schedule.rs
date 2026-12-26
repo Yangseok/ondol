@@ -303,7 +303,7 @@ async fn reserve(
                 return Ok(if is_fetch(&headers) {
                     Json(json!({ "ok": true, "say": say })).into_response()
                 } else {
-                    Redirect::to(&format!("/desk/{project_id}/calendar?month={}", &typed[..7])).into_response()
+                    Redirect::to(&format!("/desk/{project_id}/calendar?month={}", at.with_timezone(&words.tz).format("%Y-%m"))).into_response()
                 });
             }
             Err(why) => words.refusal(why),

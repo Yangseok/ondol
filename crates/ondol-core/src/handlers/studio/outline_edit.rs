@@ -75,20 +75,26 @@ async fn section_order(tx: &mut sqlx::PgConnection, project_id: i64) -> Result<V
 }
 
 /// 목차를 바꾼 트랜잭션의 끝에서 공개 범위를 다시 맞춘다 (D-331) — 비공개이던 절이 앞당겨져 열리지 않게.
-/// `before` 는 [`lock_nodes`] 다음에 읽은 순서다. 책 행은 절 다음에 잠근다.
-async fn keep_boundary(tx: &mut sqlx::PgConnection, project_id: i64, before: &[i64]) -> Result<()> {
+/// `before` 는 [`lock_nodes`] 다음에 읽은 순서다. 책 행은 절 다음에 잠근다. 범위가 줄었으면 (전, 뒤)를 준다.
+async fn keep_boundary(tx: &mut sqlx::PgConnection, project_id: i64, before: &[i64]) -> Result<Option<(i64, i64)>> {
     let upto: Option<i64> = sqlx::query_scalar("SELECT published_upto FROM book_projects WHERE id=$1 FOR NO KEY UPDATE")
         .bind(project_id)
         .fetch_optional(&mut *tx)
         .await?
         .flatten();
-    let Some(upto) = upto else { return Ok(()) }; // 제한 없이 공개한 책
+    let Some(upto) = upto else { return Ok(None) }; // 제한 없이 공개한 책
     let after = section_order(&mut *tx, project_id).await?;
     let kept = crate::book::boundary_after(before, &after, upto);
     if kept != upto {
         sqlx::query("UPDATE book_projects SET published_upto=$2 WHERE id=$1").bind(project_id).bind(kept).execute(tx).await?;
     }
-    Ok(())
+    Ok((kept < upto).then_some((upto, kept)))
+}
+
+/// 목차 화면으로 돌아간다. 공개 범위가 줄었으면 화면이 몇 개에서 몇 개로 줄었는지 말한다 (D-332).
+fn back_to_outline(project_id: i64, shrunk: Option<(i64, i64)>) -> Redirect {
+    let note = shrunk.map(|(from, to)| format!("?upto_from={from}&upto_to={to}")).unwrap_or_default();
+    Redirect::to(&format!("/studio/{project_id}/outline{note}"))
 }
 
 /// 새 노드가 들어갈 자리를 비운다 — `pos` 이후를 한 칸씩 민다.
@@ -234,7 +240,9 @@ async fn insert_section(
     .bind(title_or_default(ui, title, "st.new_section"))
     .execute(&mut *tx)
     .await?;
-    keep_boundary(tx, project_id, &before).await
+    // 끼워 넣기는 범위를 줄이지 않는다.
+    keep_boundary(tx, project_id, &before).await?;
+    Ok(())
 }
 
 /// POST /studio/{id}/outline/node/{nid}/delete — 절/장 삭제(장이면 하위 절 CASCADE).
@@ -288,14 +296,14 @@ pub async fn node_delete(
         .bind(nid)
         .execute(&mut *tx)
         .await?;
-    keep_boundary(&mut tx, id, &before).await?;
+    let shrunk = keep_boundary(&mut tx, id, &before).await?;
     tx.commit().await?;
     if !is_part {
         if let Some(oi) = max_oi {
             state.sections().stale_after(id, oi).await?;
         }
     }
-    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+    Ok(back_to_outline(id, shrunk))
 }
 
 #[derive(Deserialize)]
@@ -339,6 +347,7 @@ pub async fn node_move(
     let Some(new_ids) = crate::book::plan_move(&items, nid, form.dir == "up") else {
         return Ok(Redirect::to(&format!("/studio/{id}/outline")));
     };
+    let mut shrunk = None;
     if crate::book::first_changed_pos(&items, &new_ids).is_some() {
         let before = section_order(&mut tx, id).await?;
         for (pos, node_id) in new_ids.iter().enumerate() {
@@ -349,7 +358,7 @@ pub async fn node_move(
                 .execute(&mut *tx)
                 .await?;
         }
-        keep_boundary(&mut tx, id, &before).await?;
+        shrunk = keep_boundary(&mut tx, id, &before).await?;
         tx.commit().await?;
         // 파급(stale)은 **절의 상대 순서**가 바뀐 경우에만 — 권 구분자만 움직인
         // 이동은 이야기 흐름이 그대로라 제외한다(D-108).
@@ -357,5 +366,5 @@ pub async fn node_move(
             state.sections().stale_after(id, first as i64 - 1).await?;
         }
     }
-    Ok(Redirect::to(&format!("/studio/{id}/outline")))
+    Ok(back_to_outline(id, shrunk))
 }

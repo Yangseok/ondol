@@ -44,7 +44,7 @@
     </div>
     <noscript><p class="dk-sub">{{ t(key="dk.rel.together_note", lang=lang) }}</p></noscript>
     <button class="btn btn-primary" id="dk-rel-save">{% if panel.old %}{{ t(key="dk.rel.change", lang=lang) }}{% else %}{{ t(key="dk.rel.save", lang=lang) }}{% endif %}</button>
-    <p class="dk-sub">{{ t(key="dk.rel.late", lang=lang) }}</p>
+    <p class="dk-sub">{{ t(key="dk.rel.late", lang=lang) }}{% if project.status == "published" %} {{ t(key="dk.rel.titles", lang=lang) }}{% endif %}</p>
   </form>
   <div id="dk-rel-old">{% if panel.old %}<form class="dk-f dk-f2" method="post" action="/desk/{{ project.id }}/release/{{ panel.old }}/cancel" id="dk-rel-cancel">{% include "partials/csrf.html" %}<button class="btn">{{ t(key="dk.rel.cancel", lang=lang) }}</button></form>{% endif %}</div>
   {% else %}<p class="dk-f">{{ t(key="dk.rel.none_left", lang=lang) }}</p>{% endif %}

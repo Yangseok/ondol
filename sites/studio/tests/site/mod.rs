@@ -18,8 +18,13 @@ pub const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
 /// 사이트의 라우트·화면·문구·표를 얹은 서버.
 pub async fn desk() -> Option<TestApp> {
+    desk_with(|_| {}).await
+}
+
+/// 설정을 바꿔 띄운 작업대.
+pub async fn desk_with(change: impl FnOnce(&mut ondol_core::config::Config)) -> Option<TestApp> {
     static TABLES: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-    let app = TestApp::spawn_with(StudioSite.routes()).await?;
+    let app = TestApp::spawn_configured(StudioSite.routes(), change).await?;
     TABLES.get_or_init(|| async { studio_site::create_tables(&app.state.db).await.unwrap() }).await;
     ondol_core::i18n::load_site_overlay(&format!("{ROOT}/i18n"));
     let mut config = app.state.config.clone();

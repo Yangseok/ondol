@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::config::AiDailyLimit;
+
 /// 생성 작업의 박싱된 future — 트레이트 객체(`Arc<dyn AiWriter>`)로 쓰기 위해
 /// (async-trait 의존성 없이 dyn 호환 확보, 메일과 동일 방식 — D-026)
 pub type AiFuture<'a> = Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'a>>;
@@ -217,23 +219,23 @@ pub fn is_quota_exceeded(e: &anyhow::Error) -> bool {
     e.downcast_ref::<QuotaExceeded>().is_some()
 }
 
-/// 오늘 이 사용자의 호출을 1건 차감한다. 한도를 넘으면 `Ok(false)`(차감하지 않음).
+/// 오늘 이 사용자의 호출을 1건 차감한다. 한도를 넘으면 `Ok(false)`(차감하지 않음). 한도가 없어도 센다 (D-332).
 ///
 /// 조건부 UPSERT 한 방이라 **동시 호출에도 원자적**이다 — 여러 워커/요청이 같은 사용자를
 /// 동시에 세도 한도를 넘겨 통과시키지 않는다. 하루 경계는 UTC(저장 시각 기준, D-006).
-pub async fn consume_quota(pool: &sqlx::PgPool, user_id: i64, limit: u32) -> anyhow::Result<bool> {
-    if limit == 0 {
-        return Ok(false); // 한도 0 = 사용 금지(인메모리 카운터와 같은 의미)
+pub async fn consume_quota(pool: &sqlx::PgPool, user_id: i64, limit: AiDailyLimit) -> anyhow::Result<bool> {
+    if limit.reached(0) {
+        return Ok(false); // 한도 0 = 사용 금지
     }
     let row: Option<(i32,)> = sqlx::query_as(
         "INSERT INTO ai_usage_daily(user_id, day, calls)
          VALUES($1, (now() AT TIME ZONE 'UTC')::date, 1)
          ON CONFLICT (user_id, day) DO UPDATE SET calls = ai_usage_daily.calls + 1
-           WHERE ai_usage_daily.calls < $2
+           WHERE $2::bigint IS NULL OR ai_usage_daily.calls < $2
          RETURNING calls",
     )
     .bind(user_id)
-    .bind(limit as i64)
+    .bind(limit.calls().map(i64::from))
     .fetch_optional(pool)
     .await?;
     Ok(row.is_some())
@@ -259,7 +261,7 @@ pub struct MeteredWriter {
     inner: Arc<dyn AiWriter>,
     pool: sqlx::PgPool,
     user_id: i64,
-    limit: u32,
+    limit: AiDailyLimit,
 }
 
 impl MeteredWriter {
@@ -267,7 +269,7 @@ impl MeteredWriter {
         if consume_quota(&self.pool, self.user_id, self.limit).await? {
             Ok(())
         } else {
-            Err(QuotaExceeded { limit: self.limit }.into())
+            Err(QuotaExceeded { limit: self.limit.calls().unwrap_or_default() }.into())
         }
     }
 }
@@ -303,7 +305,7 @@ pub fn metered(
     writer: Arc<dyn AiWriter>,
     pool: &sqlx::PgPool,
     user_id: Option<i64>,
-    limit: u32,
+    limit: AiDailyLimit,
 ) -> Arc<dyn AiWriter> {
     match user_id {
         Some(uid) => Arc::new(MeteredWriter {
@@ -324,7 +326,7 @@ pub async fn resolve_writer_metered(
     http: &reqwest::Client,
     timeout: Duration,
     user_id: i64,
-    limit: u32,
+    limit: AiDailyLimit,
 ) -> anyhow::Result<Option<Arc<dyn AiWriter>>> {
     Ok(resolve_writer(pool, app_secret, purpose, http, timeout)
         .await?

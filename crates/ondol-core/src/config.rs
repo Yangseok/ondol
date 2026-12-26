@@ -5,6 +5,53 @@ fn env_or(key: &str, default: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+/// 사용자별 하루 AI 호출 한도 (`AI_DAILY_LIMIT`, D-332).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiDailyLimit {
+    /// 막지 않는다. 쓴 수는 그래도 센다.
+    Unlimited,
+    /// 하루에 이만큼. `0` 은 AI 금지다.
+    Calls(u32),
+}
+
+impl AiDailyLimit {
+    /// 적지 않았으면 한도 없음. 읽을 수 없는 값은 오류다 — 기동할 때 부른다.
+    pub fn from_env() -> anyhow::Result<Self> {
+        match std::env::var("AI_DAILY_LIMIT") {
+            Ok(text) => text.parse(),
+            Err(std::env::VarError::NotPresent) => Ok(Self::Unlimited),
+            Err(std::env::VarError::NotUnicode(raw)) => raw.to_string_lossy().parse(),
+        }
+    }
+
+    /// 오늘 `used` 번 불렀으면 더 부를 수 없는가.
+    pub fn reached(self, used: u32) -> bool {
+        self.calls().is_some_and(|limit| used >= limit)
+    }
+
+    /// 정한 횟수. 한도가 없으면 `None`.
+    pub fn calls(self) -> Option<u32> {
+        match self {
+            Self::Unlimited => None,
+            Self::Calls(n) => Some(n),
+        }
+    }
+}
+
+impl std::str::FromStr for AiDailyLimit {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> anyhow::Result<Self> {
+        let value = text.trim();
+        if value.is_empty() || value.eq_ignore_ascii_case("unlimited") {
+            return Ok(Self::Unlimited);
+        }
+        value.parse().map(Self::Calls).map_err(|_| {
+            anyhow::anyhow!("AI_DAILY_LIMIT 을 읽을 수 없습니다: {value:?} — 하루 호출 수(0 은 AI 금지)나 unlimited(한도 없음)를 적으세요")
+        })
+    }
+}
+
 /// 소셜 로그인 제공자 자격 (D-087). 엔드포인트/스코프는 제공자별 상수(handlers/social/mod.rs).
 #[derive(Clone, Debug)]
 pub struct OauthProviderCfg {
@@ -117,10 +164,10 @@ pub struct Config {
     /// 기본 UI 언어 (.env DEFAULT_LANG, **미설정 시 "en"**) — 세션 미선택 방문자가 처음 보는 언어 (D-075/D-095).
     /// 파생 사이트가 국내향이면 `.env`에 `DEFAULT_LANG=ko`로 덮어쓴다. i18n/<lang>.json 카탈로그 존재 언어만 유효.
     pub default_lang: String,
-    /// 사용자별 **일일 LLM 호출** 한도 (AI_DAILY_LIMIT, 기본 50) — D-064/D-090/D-149.
+    /// 사용자별 **일일 LLM 호출** 한도 (AI_DAILY_LIMIT, 기본 한도 없음) — D-064/D-090/D-149/D-332.
     /// 관리자 보조·GEO·저작 스튜디오(집필·퇴고·목차·비평·바이블)에 모두 적용된다.
     /// 세는 단위는 요청이 아니라 **generate 호출 1회**(`ai_usage_daily`). 0이면 사용 금지.
-    pub ai_daily_limit: u32,
+    pub ai_daily_limit: AiDailyLimit,
     /// AI 요청 타임아웃(초) (AI_TIMEOUT_SECS, 기본 300) — 로컬 LLM의 긴 출력 대비. D-090.
     pub ai_timeout_secs: u64,
     /// Typst CLI 경로 (TYPST_BIN, 기본 "typst") — 스튜디오 PDF 발행. D-090.
@@ -240,7 +287,8 @@ impl Config {
                 private_key: env_or("APPLE_PRIVATE_KEY", "").replace("\\n", "\n"),
             },
             default_lang: env_or("DEFAULT_LANG", "en"),
-            ai_daily_limit: env_or("AI_DAILY_LIMIT", "50").parse().unwrap_or(50),
+            // 잘못 적은 값은 기동할 때 이미 멈춘다(startup::run). 그 길을 지나지 않는 도구에서는 부르지 않는 쪽으로 읽는다.
+            ai_daily_limit: AiDailyLimit::from_env().unwrap_or(AiDailyLimit::Calls(0)),
             ai_timeout_secs: env_or("AI_TIMEOUT_SECS", "300")
                 .parse()
                 .ok()
@@ -319,5 +367,53 @@ mod tz_tests {
         // 조용히 UTC 로 떨어지면 예약 업무일이 하루 밀린다 — 기존 동작(KST)으로 폴백한다.
         assert_eq!(cfg("Not/AZone").timezone(), chrono_tz::Asia::Seoul);
         assert_eq!(cfg("").timezone(), chrono_tz::Asia::Seoul);
+    }
+}
+
+#[cfg(test)]
+mod ai_limit_tests {
+    use super::AiDailyLimit::{self, Calls, Unlimited};
+
+    #[test]
+    fn reads_unlimited_numbers_and_blank() {
+        for (text, expected) in [
+            ("unlimited", Unlimited),
+            ("UNLIMITED", Unlimited),
+            (" Unlimited ", Unlimited),
+            // 적지 않은 것과 같다 — `AI_DAILY_LIMIT=` 만 남긴 줄이나 compose 의 빈 대입.
+            ("", Unlimited),
+            ("  ", Unlimited),
+            ("0", Calls(0)),
+            ("1", Calls(1)),
+            ("50", Calls(50)),
+            (" 200 ", Calls(200)),
+            ("4294967295", Calls(u32::MAX)),
+        ] {
+            assert_eq!(text.parse::<AiDailyLimit>().unwrap(), expected, "{text:?}");
+        }
+    }
+
+    /// 잘못 적은 값은 한도 없음으로도 50 으로도 읽지 않는다 — 까닭과 적은 값을 말하고 기동을 멈춘다.
+    #[test]
+    fn refuses_what_it_cannot_read() {
+        for text in ["-1", "50회", "5O", "1.5", "1,000", "4294967296", "none", "off", "unlimitted", "５０"] {
+            let why = text.parse::<AiDailyLimit>().unwrap_err().to_string();
+            assert!(why.contains("AI_DAILY_LIMIT") && why.contains(text) && why.contains("unlimited"), "{text}: {why}");
+        }
+        assert!(include_str!("startup.rs").contains("config::AiDailyLimit::from_env()?;"), "기동할 때 확인하지 않는다");
+    }
+
+    #[test]
+    fn reached_only_at_a_number() {
+        for (limit, used, reached) in [
+            (Unlimited, 0, false),
+            (Unlimited, u32::MAX, false),
+            (Calls(0), 0, true),
+            (Calls(3), 2, false),
+            (Calls(3), 3, true),
+            (Calls(3), 4, true),
+        ] {
+            assert_eq!(limit.reached(used), reached, "{limit:?} {used}");
+        }
     }
 }

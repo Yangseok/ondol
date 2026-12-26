@@ -3,7 +3,7 @@
 {% block content %}
 <div class="kicker"><span class="mono-label">{{ t(key="cp.kicker", lang=lang) }}</span></div>
 <h1>{{ t(key="cp.heading", lang=lang) }}</h1>
-<p class="desc">{{ t(key="cp.desc", lang=lang) }}{% if ai_enabled %} <span class="badge">{{ t(key="cp.today", lang=lang) }}{{ ai_used }}/{{ ai_limit }}{{ t(key="cp.times", lang=lang) }}</span>{% endif %}</p>
+<p class="desc">{{ t(key="cp.desc", lang=lang) }}{% if ai_enabled %} <span class="badge">{{ t(key="cp.today", lang=lang) }}{{ ai_used }}{% if ai_limit is number %}/{{ ai_limit }}{% endif %}{{ t(key="cp.times", lang=lang) }}</span>{% endif %}</p>
 
 {% if not ai_enabled %}
 <div class="error">{{ t(key="cp.not_configured", lang=lang) }}</div>

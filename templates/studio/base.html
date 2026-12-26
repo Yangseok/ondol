@@ -41,7 +41,9 @@
   .studio-pgr{height:8px;background:var(--c-surface-2,#f6f5f2);border-radius:99px;overflow:hidden;margin-top:8px}
   .studio-pgr > i{display:block;height:100%;background:var(--c-coral,#ff7759)}
   .studio-form label.f{display:block;font-size:12px;color:var(--c-muted,#93939f);margin:10px 0 4px}
-  .studio-form input:not([type=checkbox]):not([type=radio]),.studio-form textarea,.studio-form select{width:100%;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;background:#fff;color:var(--c-text,#212121)}
+  .studio-form input:not([type=checkbox]):not([type=radio]),.studio-form textarea,.studio-form select{width:100%;padding:8px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:8px;font:inherit;background-color:var(--c-surface,#fff);color:var(--c-text,#212121)}
+  .studio-form ::placeholder{color:var(--c-muted,#6c6c76);opacity:1}
+  .studio-form input:not([type=checkbox]):not([type=radio]):disabled,.studio-form textarea:disabled,.studio-form select:disabled{background-color:var(--c-surface-2,#f6f5f2);color:var(--c-muted,#6c6c76);opacity:1}
   .studio-form input[type=checkbox],.studio-form input[type=radio]{width:auto;margin:0;vertical-align:middle}
   .studio-form textarea{min-height:70px;resize:vertical}
   .studio-form select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:32px;
@@ -122,7 +124,7 @@
   .np-rev{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--c-border,#eee)}
   .rev-body{white-space:pre-wrap;background:var(--c-surface-2,#f6f5f2);border:1px solid var(--c-border,#eee);border-radius:8px;padding:10px;margin:0 0 6px;font-size:13px;line-height:1.6;max-height:40vh;overflow:auto}
   /* AI 제안 모달 — 입력칸·스피너 */
-  .sg-edit{padding:7px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:7px;font:inherit;background:#fff;color:var(--c-text,#212121)}
+  .sg-edit{padding:7px 10px;border:1px solid var(--c-border,#d9d9dd);border-radius:7px;font:inherit;background:var(--c-surface,#fff);color:var(--c-text,#212121)}
   .sg-cb{flex:0 0 auto;width:17px;height:17px;margin-top:3px;accent-color:var(--c-accent,#4263eb);cursor:pointer}
   .sg-edit:focus{outline:none;border-color:var(--c-accent,#4263eb);box-shadow:0 0 0 2px rgba(66,99,235,.15)}
   .sg-load{text-align:center;padding:30px 12px;color:var(--c-muted,#6b7280)}

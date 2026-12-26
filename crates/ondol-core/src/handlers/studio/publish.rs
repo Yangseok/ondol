@@ -20,6 +20,7 @@ pub async fn publish(
     State(state): State<AppState>,
     session: Session,
     StudioProject { user, project }: StudioProject,
+    axum::extract::Query(asked): axum::extract::Query<ReaderRefused>,
 ) -> Result<Response> {
     let id = project.id;
     let boards = sqlx::query_as::<_, BoardOpt>("SELECT slug, name FROM boards WHERE audience = 'site' ORDER BY id")
@@ -38,7 +39,14 @@ pub async fn publish(
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+    let ui = crate::handlers::ui_lang(&state, &session).await;
     let mut ctx = page_context(&state, &session, &Some(user)).await?;
+    if asked.changed.is_some() {
+        let now = shelf_text(&ui, project.status == "published", project.published_upto);
+        let wanted = shelf_text(&ui, asked.public.is_some(), read_upto(&asked.upto));
+        let text = crate::i18n::translate(&ui, "st.reader_changed_body").replace("{now}", &now).replace("{wanted}", &wanted);
+        ctx.insert("reader_changed", &text);
+    }
     ctx.insert("project", &project);
     ctx.insert("boards", &boards);
     ctx.insert("sections", &sections);
@@ -276,6 +284,38 @@ pub struct ReaderForm {
     /// 공개할 절 수(연재분). 비우면 제한 없음(완성 구간 전체), 0 이면 표지와 목차만.
     #[serde(default)]
     pub upto: String,
+    /// 화면을 그릴 때의 공개 여부("1"·"0")와 공개 절 수 — 지금 값과 다르면 저장하지 않고 다시 묻는다 (D-332).
+    #[serde(default)]
+    pub was_public: Option<String>,
+    #[serde(default)]
+    pub was_upto: Option<String>,
+}
+
+/// 저장하지 않고 돌아온 발행 화면 — 저장하려던 값을 함께 받는다.
+#[derive(Deserialize)]
+pub struct ReaderRefused {
+    #[serde(default)]
+    pub changed: Option<String>,
+    #[serde(default)]
+    pub public: Option<String>,
+    #[serde(default)]
+    pub upto: String,
+}
+
+/// 빈 값·음수·숫자 아님 = 제한 없음(NULL). 0 은 0 이다 — 화면이 "공개한 회차 없음(0)"이라고 말하므로
+/// 그대로 저장했을 때 전체 공개로 바뀌면 안 된다 (D-328).
+fn read_upto(text: &str) -> Option<i64> {
+    text.trim().parse().ok().filter(|n| *n >= 0)
+}
+
+/// 공개 설정 한 줄 — "공개, 절 3개까지".
+fn shelf_text(ui: &str, public: bool, upto: Option<i64>) -> String {
+    let word = |key| crate::i18n::translate(ui, key);
+    let range = match upto {
+        Some(n) => word("st.reader_sum_upto").replace("{n}", &n.to_string()),
+        None => word("st.reader_sum_all"),
+    };
+    word(if public { "st.reader_sum_public" } else { "st.reader_sum_private" }).replace("{range}", &range)
 }
 
 /// POST /studio/{id}/publish/reader — 리더(`/books/{id}`) 공개 여부·범위 설정 (D-149).
@@ -289,17 +329,34 @@ pub async fn publish_reader(
 ) -> Result<Redirect> {
     let id = project.id;
     let public = form.public.is_some();
-    // 빈 값·음수·숫자 아님 = 제한 없음(NULL). 0 은 0 이다 — 화면이 "공개한 회차 없음(0)"이라고 말하므로
-    // 그대로 저장했을 때 전체 공개로 바뀌면 안 된다 (D-328).
-    let upto: Option<i64> = form.upto.trim().parse::<i64>().ok().filter(|n| *n >= 0);
+    let upto = read_upto(&form.upto);
+    let seen = form.was_public.as_deref().zip(form.was_upto.as_deref()).map(|(public, upto)| (public == "1", read_upto(upto)));
+    if seen.is_none() {
+        tracing::warn!(project = id, "공개 설정 폼에 was_public·was_upto 가 없다 — 그사이 바뀐 값을 덮어쓸 수 있다(발행 템플릿을 덮어쓴 테마)");
+    }
     // 공개를 끌 때는 발행 상태만 되돌린다 — 원고(status='drafted')는 그대로 둔다.
     let new_status = if public { "published" } else { "drafted" };
-    sqlx::query("UPDATE book_projects SET status=$2, published_upto=$3 WHERE id=$1")
-        .bind(id)
-        .bind(new_status)
-        .bind(upto)
-        .execute(&state.pool)
-        .await?;
+    // 견주는 일과 쓰는 일을 한 문장에서 한다 — 그 사이에 예약이 실행되거나 목차가 바뀌어도 덮어쓰지 않는다.
+    // 이미 보내는 값과 같으면 그대로 된다(두 번 누른 저장).
+    let saved = sqlx::query(
+        "UPDATE book_projects SET status=$2, published_upto=$3
+          WHERE id=$1 AND ($4::boolean IS NULL
+             OR ((status='published') = $4 AND published_upto IS NOT DISTINCT FROM $5)
+             OR ((status='published') = $6 AND published_upto IS NOT DISTINCT FROM $3))",
+    )
+    .bind(id)
+    .bind(new_status)
+    .bind(upto)
+    .bind(seen.map(|s| s.0))
+    .bind(seen.and_then(|s| s.1))
+    .bind(public)
+    .execute(&state.pool)
+    .await?;
+    if saved.rows_affected() == 0 {
+        let public = if public { "&public=1" } else { "" };
+        let upto = upto.map(|n| n.to_string()).unwrap_or_default();
+        return Ok(Redirect::to(&format!("/studio/{id}/publish?changed=1{public}&upto={upto}")));
+    }
     Ok(Redirect::to(&format!("/studio/{id}/publish")))
 }
 

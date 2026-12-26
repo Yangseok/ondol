@@ -502,7 +502,7 @@ test.describe('작업대', () => {
   });
 
   test('때가 되면 손님에게 보이고, 공개할 수 없으면 막히고 까닭을 말한다', async ({ page, browser, baseURL }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     const b = await serial(page);
     // 앞 회차를 고쳐 뒤가 모두 재검토가 된 책 — 같은 때에 걸어도 이쪽은 열리지 않아야 한다.
     const stuck = await serial(page);
@@ -535,12 +535,13 @@ test.describe('작업대', () => {
     const before = await shown();
     expect(before[2]).toContain('야간 근무 첫날');
 
-    // 서버의 1분 작업이 여는 것을 그대로 기다린다 — 분 단위 입력이라 가장 이른 때는 다음다음 분이다.
-    const soon = new Date(Date.now() + 9 * 3_600_000 + 70_000).toISOString().slice(0, 16);
+    // 서버의 1분 작업이 여는 것을 그대로 기다린다. 입력이 분 단위라 초를 버리므로 적어도 70초 뒤다 —
+    // 그 안에 아래의 "아직 보이지 않는다"를 다 본다.
+    const soon = new Date(Date.now() + 9 * 3_600_000 + 130_000).toISOString().slice(0, 16);
     for (const x of [b, stuck]) expect(await (await reserve(page, x.pid, x.ids[2], soon)).json()).toMatchObject({ ok: true });
     for (const n of [1, 2, 3]) expect(await seen(n), `${n + 1}화`).toEqual([404, 404]);
     expect(await shown(), '예약한 것이 드러난다').toEqual(before);
-    await expect.poll(() => seen(2), { timeout: 200_000, intervals: [3_000] }).toEqual([200, 200]);
+    await expect.poll(() => seen(2), { timeout: 270_000, intervals: [3_000] }).toEqual([200, 200]);
     expect(Date.now() + 9 * 3_600_000, '정한 때보다 먼저 열렸다').toBeGreaterThanOrEqual(Date.parse(`${soon}:00Z`));
     expect(await seen(1)).toEqual([200, 200]);
     expect(await seen(3)).toEqual([404, 404]);
@@ -609,6 +610,157 @@ test.describe('작업대', () => {
     await Promise.all([page.waitForEvent('load'), save.click()]);
     expect(asked).toHaveLength(4);
     expect(await guestSees()).toBe('4');
+  });
+
+  test('예약 패널은 제목이 이미 보인다고 말한다', async ({ page }) => {
+    const b = await serial(page);
+    await page.goto(`/desk/${b.pid}/calendar?reserve=1`);
+    await expect(panel(page)).toContainText('회차 제목은 지금도 책의 차례에 보입니다. 예약은 본문만 가립니다.');
+    await fits(page);
+    await shot(page, '예약-제목안내');
+    await post(page, `/studio/${b.pid}/publish/reader`, { upto: '1' });
+    await page.reload();
+    await expect(panel(page)).toContainText('지금 이 책은 비공개입니다.');
+    await expect(panel(page)).not.toContainText('회차 제목은');
+  });
+
+  // ── 옛 값으로 덮어쓰지 않기, 줄어든 범위 알리기, 폼의 입력 칸 (D-332) ──
+
+  /** `.studio-main` 안이 세 폭에서 옆으로 넘치지 않는지, `within` 이 두 테마에서 읽히는지. */
+  async function readable(page: Page, within: string) {
+    const size = page.viewportSize()!;
+    for (const width of [320, 390, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      const box = (await page.locator(within).boundingBox())!;
+      expect(box.x >= 0 && box.x + box.width <= width + 1, `${width}: ${JSON.stringify(box)}`).toBe(true);
+      for (const dark of [false, true]) {
+        await theme(page, dark);
+        expect(await faint(page, within), `${width} ${dark ? '어두운' : '밝은'}`).toEqual([]);
+      }
+    }
+    await theme(page, false);
+    await page.setViewportSize(size);
+  }
+
+  test('발행 화면을 연 뒤 공개 범위가 바뀌었으면 덮어쓰지 않고 다시 묻는다', async ({ page }) => {
+    const b = await serial(page);
+    const upto = page.locator('form[action$="/publish/reader"] [name=upto]');
+    const save = page.getByRole('button', { name: '공개 설정 저장' });
+    const notice = page.locator('#pub-changed');
+    const range = async () => (await (await page.request.get(`/desk/${b.pid}/calendar`)).text()).match(/지금 독자는 (\d+)화까지/)?.[1];
+    for (const [now, typed] of [['3', '2'], ['1', '4']]) { // 예약이 넓힌 것을 닫지 않고, 다른 창이 줄인 것을 열지 않는다
+      await open(page, b.pid, 2);
+      await page.goto(`/studio/${b.pid}/publish`);
+      await expect(notice).toHaveCount(0);
+      await open(page, b.pid, Number(now));
+      await upto.fill(typed);
+      await save.focus();
+      await Promise.all([page.waitForEvent('load'), page.keyboard.press('Enter')]);
+      await expect(notice).toContainText('저장하지 않았습니다.');
+      await expect(notice).toContainText(`지금은 ‘공개, 절 ${now}개까지’입니다. 저장하려던 것은 ‘공개, 절 ${typed}개까지’입니다.`);
+      expect(await range()).toBe(now);
+      await expect(upto).toHaveValue(now);
+    }
+    await readable(page, '#pub-changed');
+    await shot(page, '발행-다시묻기', '#pub-changed');
+    // 보고 나서 다시 저장하면 그대로 된다.
+    await upto.fill('4');
+    await Promise.all([page.waitForEvent('load'), save.click()]);
+    await expect(notice).toHaveCount(0);
+    expect(await range()).toBe('4');
+  });
+
+  test('목차를 고쳐 공개 회차가 줄면 목차 화면이 말한다', async ({ page }) => {
+    const b = await serial(page);
+    await open(page, b.pid, 3);
+    const notice = page.locator('#range-shrunk');
+    await page.goto(`/studio/${b.pid}/outline`);
+    const down = (n: number) => page.locator(`form[action$="/node/${b.ids[n]}/move"]:has(input[value=down]) button`);
+    await down(0).focus();
+    await Promise.all([page.waitForEvent('load'), page.keyboard.press('Enter')]);
+    await expect(notice).toHaveCount(0); // 공개한 것끼리 바꾼 자리다
+    await down(2).focus();
+    await Promise.all([page.waitForEvent('load'), page.keyboard.press('Enter')]);
+    await expect(notice).toContainText('공개 회차가 3개에서 2개로 줄었습니다.');
+    await expect(notice).toHaveRole('status');
+    await readable(page, '#range-shrunk');
+    await shot(page, '목차-범위줄어듦', '#range-shrunk');
+    await notice.getByRole('link', { name: '발행 화면' }).click();
+    await expect(page).toHaveURL(`/studio/${b.pid}/publish`);
+    await expect(page.locator('form[action$="/publish/reader"] [name=upto]')).toHaveValue('2');
+  });
+
+  /** 폼의 입력 칸마다 글자·자리표시·못 쓰는 칸의 대비(WCAG 2.x)와 바탕색. */
+  async function controls(page: Page) {
+    return page.locator('.studio-main').evaluate((root) => {
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!;
+      const rgba = (c: string) => { pen.clearRect(0, 0, 1, 1); pen.fillStyle = c; pen.fillRect(0, 0, 1, 1); const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data; return [r, g, b, a / 255]; };
+      const over = (top: number[], under: number[]) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+      const lum = (c: number[]) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const under = (el: Element) => {
+        const layers: number[][] = [];
+        for (let n: Element | null = el; n; n = n.parentElement) {
+          const bg = rgba(getComputedStyle(n).backgroundColor);
+          if (bg[3] > 0) layers.push(bg);
+          if (bg[3] === 1) break;
+        }
+        return layers.reduceRight((low, top) => over(top, low), [255, 255, 255, 1]);
+      };
+      const ratio = (el: Element, pseudo?: string) => {
+        const s = getComputedStyle(el, pseudo);
+        const ink = rgba(s.color);
+        ink[3] *= Number(s.opacity);
+        const back = under(el);
+        const [hi, lo] = [lum(over(ink, back)), lum(back)].sort((a, b) => b - a);
+        return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+      };
+      type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+      return [...root.querySelectorAll<Control>('.studio-form input:not([type=hidden], [type=checkbox], [type=radio]), .studio-form textarea, .studio-form select')].map((el) => {
+        const was = el.disabled;
+        el.disabled = false;
+        const text = ratio(el);
+        const hint = el instanceof HTMLSelectElement ? null : ratio(el, '::placeholder');
+        const back = under(el).slice(0, 3).join(',');
+        el.disabled = true;
+        const off = ratio(el);
+        const offHint = el instanceof HTMLSelectElement ? null : ratio(el, '::placeholder');
+        el.disabled = was;
+        return { name: `${el.tagName.toLowerCase()}[${el.name}]`, back, text, hint, off, offHint };
+      });
+    });
+  }
+
+  test('스튜디오 폼의 입력 칸은 두 테마에서 글자가 읽힌다', async ({ page }) => {
+    test.setTimeout(90_000);
+    const b = await serial(page);
+    const found: Record<string, number[]> = {};
+    const bad: string[] = [];
+    const kinds = new Set<string>();
+    for (const [name, url] of [['새책', '/studio/new'], ['기획', `/studio/${b.pid}/plan`], ['목차', `/studio/${b.pid}/outline`], ['바이블', `/studio/${b.pid}/bible`], ['발행', `/studio/${b.pid}/publish`]]) {
+      await page.goto(url);
+      if (name !== '바이블') await shot(page, `입력칸-${name}`);
+      for (const dark of [false, true]) {
+        await theme(page, dark);
+        const list = await controls(page);
+        expect(list.length, name).toBeGreaterThan(0);
+        for (const c of list) {
+          kinds.add(c.name.split('[')[0]);
+          if (!dark && c.back !== '255,255,255') bad.push(`${name} 밝은 ${c.name} 바탕 ${c.back}`);
+          for (const part of ['text', 'hint', 'off', 'offHint'] as const) {
+            const n = c[part];
+            if (n === null) continue;
+            (found[`${dark ? '어두운' : '밝은'} ${part}`] ??= []).push(n);
+            if (n < 4.5) bad.push(`${name} ${dark ? '어두운' : '밝은'} ${c.name} ${part} ${n}`);
+          }
+        }
+      }
+    }
+    expect([...kinds].sort()).toEqual(['input', 'select', 'textarea']);
+    if (process.env.STUDIO_SHOTS) {
+      const least = Object.fromEntries(Object.entries(found).map(([k, v]) => [k, Math.min(...v)]));
+      fs.writeFileSync(path.join(process.env.STUDIO_SHOTS, '입력칸-대비.json'), `${JSON.stringify(least, null, 1)}\n`);
+    }
+    expect(bad).toEqual([]);
   });
 
   test('자바스크립트가 없어도 예약을 걸고 취소한다', async ({ page, browser, baseURL }) => {

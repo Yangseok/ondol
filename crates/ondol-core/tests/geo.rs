@@ -199,6 +199,8 @@ async fn summary_field_available_on_all_boards_and_displayed() {
 /// 점검기(P3): AI 프리셋 미배정이면 503 안내, 비관리자는 차단.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn geo_audit_requires_model_and_admin() {
+    // 배정을 바꾸는 시험이 도는 동안에는 읽지 않는다.
+    let _gate = common::lock_read(common::LOCK_AI_ASSIGNMENTS).await;
     let Some(app) = TestApp::spawn().await else { return };
     let admin = app.register_admin().await;
     let u = app.register().await;

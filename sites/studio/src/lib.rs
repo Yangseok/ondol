@@ -112,6 +112,8 @@ pub async fn create_tables(db: &DatabaseConnection) -> anyhow::Result<()> {
              reason TEXT NOT NULL DEFAULT '',
              done_at TIMESTAMPTZ,
              created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+         -- 지난번에 보았을 때 그 책이 공개 중이었는가 (D-332).
+         ALTER TABLE studio_releases ADD COLUMN IF NOT EXISTS book_public BOOLEAN NOT NULL DEFAULT false;
          CREATE UNIQUE INDEX IF NOT EXISTS uq_studio_releases_pending ON studio_releases(node_id) WHERE status = 'pending';
          CREATE INDEX IF NOT EXISTS idx_studio_releases_due ON studio_releases(publish_at) WHERE status = 'pending';
          CREATE INDEX IF NOT EXISTS idx_studio_releases_project ON studio_releases(project_id);

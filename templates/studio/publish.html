@@ -32,8 +32,11 @@
       — <a href="/books/{{ project.id }}">/books/{{ project.id }}</a>
     {% else %}🔒 {{ t(key="st.reader_state_private", lang=lang) }}{% endif %}
   </p>
-  <form method="post" action="/studio/{{ project.id }}/publish/reader" class="studio-form" style="max-width:420px">
+  {% if reader_changed %}<div class="card" id="pub-changed" role="alert" style="border-color:var(--c-danger,#b30000);margin:0 0 12px"><b>{{ t(key="st.reader_changed", lang=lang) }}</b><br>{{ reader_changed }}</div>{% endif %}
+  <form method="post" action="/studio/{{ project.id }}/publish/reader" class="studio-form" style="max-width:420px" autocomplete="off">
     {% include "partials/csrf.html" %}
+    <input type="hidden" name="was_public" value="{% if project.status == "published" %}1{% else %}0{% endif %}">
+    <input type="hidden" name="was_upto" value="{% if project.published_upto is number %}{{ project.published_upto }}{% endif %}">
     <label class="f"><input type="checkbox" name="public" value="1"{% if project.status == "published" %} checked{% endif %}>
       {{ t(key="st.reader_public", lang=lang) }}</label>
     <label class="f">{{ t(key="st.reader_upto", lang=lang) }}</label>

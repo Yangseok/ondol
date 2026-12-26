@@ -88,7 +88,7 @@ mod tests {
             app_secret: String::new(),
             oauth: vec![],
             default_lang: "ko".to_string(),
-            ai_daily_limit: 50,
+            ai_daily_limit: crate::config::AiDailyLimit::Unlimited,
             ai_timeout_secs: 300,
             typst_bin: "typst".to_string(),
             slow_request_ms: 500,

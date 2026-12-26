@@ -71,6 +71,8 @@ export default defineConfig({
       // 조용히 `?error=secret` 으로 튕기고, 30초 뒤 엉뚱한 `nochannel` 로 나타났다(D-255).
       // DEFAULT_LANG 과 같은 병 — dev 머신은 .env 라 티가 안 나고 CI 신선 환경만 깨진다.
       APP_SECRET: process.env.APP_SECRET ?? 'e2e-app-secret',
+      // 하루 AI 한도의 기본은 "한도 없음"이다(D-332) — 한도를 다 쓴 화면을 보는 시험이 있어 숫자를 준다.
+      AI_DAILY_LIMIT: process.env.AI_DAILY_LIMIT ?? '50',
       SMTP_HOST: process.env.SMTP_HOST ?? '127.0.0.1',
       SMTP_PORT: process.env.SMTP_PORT ?? '2525',
       SMTP_USER: process.env.SMTP_USER ?? 'e2e',

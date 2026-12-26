@@ -1,6 +1,6 @@
 //! 예약 공개 (D-331) — 회차 하나를 정한 때에 독자에게 연다.
 //!
-//! 지키는 것: 정한 때 전에는 어디에서도 보이지 않는다(I1). 예약 하나는 한 번만 실행된다(I2). 공개 범위를 줄이지
+//! 지키는 것: 정한 때 전에는 본문이 어디에서도 보이지 않는다(I1) — 제목은 차례와 공개 API 에 보인다. 예약 하나는 한 번만 실행된다(I2). 공개 범위를 줄이지
 //! 않는다(I3). 그때 공개할 수 없으면 까닭을 남기고 끝낸다 — 나중에 저절로 열리지 않는다(I4). 예약은 회차를
 //! 가리키고, 몇 번째인지는 실행할 때 다시 센다(I5).
 //!
@@ -129,20 +129,21 @@ async fn reader_sections(conn: &mut PgConnection, project_id: i64) -> sqlx::Resu
 pub async fn run_due(pool: &PgPool) -> anyhow::Result<()> {
     let mut tried: Vec<i64> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
+    follow_books(pool).await?;
     while tried.len() < PER_TICK {
         let mut tx = pool.begin().await?;
-        let due: Option<(i64, i64, i64)> = sqlx::query_as(
-            "SELECT id, project_id, node_id FROM studio_releases
+        let due: Option<(i64, i64, i64, bool)> = sqlx::query_as(
+            "SELECT id, project_id, node_id, book_public FROM studio_releases
               WHERE status = 'pending' AND publish_at <= now() AND id <> ALL($1)
               ORDER BY publish_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
         )
         .bind(&tried)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((id, project_id, node_id)) = due else { break };
+        let Some((id, project_id, node_id, was_public)) = due else { break };
         tried.push(id);
         let done = async {
-            run_one(&mut tx, id, project_id, node_id).await?;
+            run_one(&mut tx, id, project_id, node_id, was_public).await?;
             tx.commit().await
         };
         if let Err(e) = done.await {
@@ -153,7 +154,28 @@ pub async fn run_due(pool: &PgPool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_one(tx: &mut PgConnection, id: i64, project_id: i64, node_id: i64) -> sqlx::Result<()> {
+/// 예약마다 그 책이 공개 중인지 적어 둔다. 공개 중이던 책이 다시 "쓰는 중"이 됐으면 완료 보존 초기화가 비공개로
+/// 되돌린 것이다(D-332) — 그대로 두면 정한 때에 책이 다시 열리므로 예약을 취소한다. 발행 화면에서 비공개로 바꾼
+/// 책은 `drafted` 라 여기 걸리지 않는다. 그 화면은 예약이 남는다고 말한다.
+async fn follow_books(pool: &PgPool) -> sqlx::Result<()> {
+    // 목차 편집은 회차와 책을 쥐고 예약을 기다린다. 잠긴 예약은 기다리지 않고 다음 분에 본다.
+    sqlx::query(
+        "WITH seen AS (
+            SELECT r.id, r.book_public, p.status FROM studio_releases r JOIN book_projects p ON p.id = r.project_id
+             WHERE r.status = 'pending' AND r.book_public <> (p.status = 'published')
+             FOR UPDATE OF r SKIP LOCKED)
+         UPDATE studio_releases r
+            SET book_public = (s.status = 'published'),
+                status = CASE WHEN s.book_public AND s.status IN ('outlined', 'writing') THEN 'canceled' ELSE r.status END,
+                done_at = CASE WHEN s.book_public AND s.status IN ('outlined', 'writing') THEN now() END
+           FROM seen s WHERE r.id = s.id",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn run_one(tx: &mut PgConnection, id: i64, project_id: i64, node_id: i64, was_public: bool) -> sqlx::Result<()> {
     // 목차 편집은 순서를 바꾼 뒤 이 행을 잠그고 범위를 다시 센다. 여기서 먼저 잠근 다음 순서를 읽어야 서로 어긋나지 않는다.
     let (status, upto): (String, Option<i64>) =
         sqlx::query_as("SELECT status, published_upto FROM book_projects WHERE id = $1 FOR NO KEY UPDATE").bind(project_id).fetch_one(&mut *tx).await?;
@@ -163,6 +185,8 @@ async fn run_one(tx: &mut PgConnection, id: i64, project_id: i64, node_id: i64) 
         .fetch_all(&mut *tx)
         .await?;
     let (state, reason) = match judge(&sections, &status, upto, &later, node_id) {
+        // 위에서 본 뒤에 초기화가 끝났다.
+        _ if was_public && matches!(status.as_str(), "outlined" | "writing") => ("canceled", String::new()),
         Verdict::Open(new) => {
             if new.is_some() && (new != upto || status != "published") {
                 sqlx::query("UPDATE book_projects SET status = 'published', published_upto = $2 WHERE id = $1").bind(project_id).bind(new).execute(&mut *tx).await?;
@@ -232,8 +256,9 @@ pub async fn schedule(pool: &PgPool, project_id: i64, node: i64, at: DateTime<Ut
         Err(why) => return Ok(Err(why)),
     };
     sqlx::query(
-        "INSERT INTO studio_releases (project_id, node_id, publish_at) VALUES ($1, $2, $3)
-         ON CONFLICT (node_id) WHERE status = 'pending' DO UPDATE SET publish_at = EXCLUDED.publish_at",
+        "INSERT INTO studio_releases (project_id, node_id, publish_at, book_public)
+         SELECT id, $2, $3, status = 'published' FROM book_projects WHERE id = $1
+         ON CONFLICT (node_id) WHERE status = 'pending' DO UPDATE SET publish_at = EXCLUDED.publish_at, book_public = EXCLUDED.book_public",
     )
     .bind(project_id)
     .bind(node)

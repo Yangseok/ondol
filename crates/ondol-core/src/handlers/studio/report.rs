@@ -137,7 +137,7 @@ fn reads_line(ui: &str, lead: Option<&str>, r: &Reads) -> String {
 /// 이 사람이 오늘 쓸 수 있는 호출을 다 썼는가. 소유자가 없는 책의 집필은 세지 않는다 (D-149).
 async fn out_of_quota(state: &AppState, payer: Option<i64>) -> anyhow::Result<bool> {
     let Some(payer) = payer else { return Ok(false) };
-    Ok(crate::ai::today_usage(&state.pool, payer).await? >= state.config.ai_daily_limit)
+    Ok(state.config.ai_daily_limit.reached(crate::ai::today_usage(&state.pool, payer).await?))
 }
 
 /// 점검 한 번에 보낼 글과 그 예상.

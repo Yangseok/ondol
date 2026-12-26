@@ -265,3 +265,22 @@ async fn reader_is_for_the_owner_and_sections_are_checked() {
     assert!(model.prompts().is_empty() && reviews(&app.pool, own).await.is_empty() && reviews(&app.pool, foreign).await.is_empty());
     model.stop(&app).await;
 }
+
+/// 한도가 없는 사이트에서는 몇 번을 썼든 평을 받는다 (D-332).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlimited_reader_is_never_out_of_quota() {
+    let Some(app) = site::desk_with(|c| c.ai_daily_limit = ondol_core::config::AiDailyLimit::Unlimited).await else { return };
+    let _one = MODEL.lock().await;
+    let owner = writer(&app).await;
+    let model = Model::start(&app, ANSWER).await;
+    let pid = book(&app, &owner, "writing", None).await;
+    let node = section(&app.pool, pid, 1, "본문이다.", "approved").await;
+    let uid = app.user_id(&owner.username).await;
+    sqlx::query("INSERT INTO ai_usage_daily (user_id, day, calls) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1000000)").bind(uid).execute(&app.pool).await.unwrap();
+    let est: Value = serde_json::from_str(&app.cget_text(&owner.client, &format!("/desk/{pid}/reader/estimate?action=reader&node={node}")).await).unwrap();
+    assert!(est["quota"] == false && !est["html"].as_str().unwrap().contains("다 썼습니다"), "{est}");
+    assert_eq!(ask(&app, &owner, pid, node, "new").await.0, 200);
+    let used: i32 = sqlx::query_scalar("SELECT calls FROM ai_usage_daily WHERE user_id=$1").bind(uid).fetch_one(&app.pool).await.unwrap();
+    assert_eq!((used, reviews(&app.pool, node).await.len()), (1_000_001, 1));
+    model.stop(&app).await;
+}

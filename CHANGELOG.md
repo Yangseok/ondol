@@ -9,7 +9,7 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 공개 API = `SiteHooks` · `run()`/`build_app()` · `ondol_core::` 재노출 · 핸들러 모듈 `routes()` ·
 `AppState` 공개 필드 (D-081). 폐기 표시된 릴리스의 **다음** 릴리스부터 제거할 수 있다(한 버전 유예).
 
-## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-331)
+## 미출시 — 집필 스튜디오 원고 보호와 AI 문장 제안 (D-308 ~ D-332)
 
 - **보안**: `/studio/{id}/node/{nid}/revision/{rev}` 가 자기 책 번호에 남의 절·버전 번호를 붙이면 남의 원고를 내보내던 누출을 막았다. 스튜디오를 회원에게 연 파생 사이트는 바로 머지할 것. 복선에도 이 책의 절만 붙는다.
 - **버그 수정**: AI 퇴고를 마친 절(`reviewed`)과 그 뒤 절이 독자 화면·공개 API 에서 사라지던 문제, 영어·일본어 책의 퇴고가 항상 실패하던 문제.
@@ -96,6 +96,12 @@ Deprecated(폐기 표시) · Removed(제거) · BREAKING(즉시 파괴) · Added
 - **동작 변경**(D-331): `SiteHooks::minutely` 가 받는 `state` 의 `pool`·`db` 는 훅 전용 풀(커넥션 셋)이다. 문장은 30초, 잠금 기다림은 10초에서 끊긴다.
 - **Added**(D-331): `book::boundary_after`, 템플릿 자리 `studio/site_publish.html`(발행 화면). `studio/publish.html` 을 덮어쓴 테마는 리더 공개 폼 뒤에 `{% include "studio/site_publish.html" %}` 를 넣어야 나온다.
 - **Added**(D-331): `sites/studio` 에 예약 공개와 가상 독자. 표 셋은 그 사이트의 `init_db` 가 만든다.
+- **동작 변경**(D-332): `AI_DAILY_LIMIT` 를 적지 않으면 **한도가 없다**. 예전 기본값은 50 이었다. **가입이 열려 있거나 회원에게 AI 를 연 사이트는 숫자를 적을 것.** `unlimited`(대소문자 무시)와 빈 값도 한도 없음, `0` 은 그대로 AI 금지다. 쓴 횟수는 한도가 없어도 센다.
+- **동작 변경**(D-332): `AI_DAILY_LIMIT` 에 읽을 수 없는 값(음수, 소수, 글자)이 있으면 기동하지 않는다. 예전에는 조용히 50 이 되었다. 머지하기 전에 `.env` 를 확인할 것.
+- **BREAKING**(D-332): `Config.ai_daily_limit` 와 `ai::{consume_quota, metered, resolve_writer_metered}` 가 받는 한도의 타입이 `u32` 에서 `config::AiDailyLimit`(`Unlimited`·`Calls(n)`)로 바뀌었다. `today_usage(..) >= limit` 로 견주던 곳은 `limit.reached(used)` 로 고칠 것. `compose.html` 의 `ai_limit` 는 한도가 없으면 null 이다.
+- **동작 변경**(D-332): 발행 화면을 연 뒤 공개 설정이 바뀌었으면 저장하지 않고 지금 값과 저장하려던 값을 보인다. `studio/publish.html` 을 덮어쓴 테마는 리더 공개 폼에 숨은 칸 `was_public`(`1`·`0`)과 `was_upto`(개수 또는 빈 값), 폼 위에 `reader_changed` 를 넣어야 한다. 두 칸이 없으면 예전처럼 덮어쓰고 경고 로그를 남긴다.
+- **동작 변경**(D-332): 절을 지우거나 옮겨 공개 범위가 줄면 목차 화면이 몇 개에서 몇 개로 줄었는지 말한다(`range_shrunk`). `studio/outline.html` 을 덮어쓴 테마는 이 값을 보여야 나온다.
+- **버그 수정**(D-332): 어두운 테마에서 스튜디오 폼의 입력 칸 글자가 보이지 않던 문제. 바탕이 `--c-surface`, 안내 글자가 `--c-muted` 를 따른다.
 
 ## 미출시 — 이메일 변경 확인 대기 · 앱 생성 PRG (D-306, D-307)
 

@@ -133,6 +133,8 @@ pub async fn run<S: SiteHooks>(site: S) -> anyhow::Result<()> {
     let _log_guard = init_logging();
     // 메트릭 recorder 전역 설치 (D-123) — request_timing이 기록, /metrics가 렌더(옵트인).
     observability::init();
+    // 잘못 적은 한도를 짐작해서 뜨지 않는다 — 한도 없음으로 읽으면 요금이, 금지로 읽으면 기능이 조용히 바뀐다 (D-332).
+    config::AiDailyLimit::from_env()?;
     let config = config::Config::from_env();
 
     // 사이트 i18n 오버레이 적재 (D-146) — 컴포지션 루트에서 1회. 번역 조회보다 먼저 와야 한다.

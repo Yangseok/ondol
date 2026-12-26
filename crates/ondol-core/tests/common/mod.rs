@@ -130,6 +130,11 @@ impl TestApp {
 
     /// 파생 사이트의 라우트를 얹어 띄운다 — `run()` 이 `SiteHooks::routes()` 를 넘기는 자리와 같다 (D-329).
     pub async fn spawn_with(site_routes: Router<AppState>) -> Option<TestApp> {
+        Self::spawn_configured(site_routes, |_| {}).await
+    }
+
+    /// 설정을 바꿔 띄운다 — 다른 시험이 함께 보는 환경 변수를 건드리지 않는다 (D-332).
+    pub async fn spawn_configured(site_routes: Router<AppState>, change: impl FnOnce(&mut Config)) -> Option<TestApp> {
         // 개발 DB와 분리된 전용 테스트 DB를 쓴다 (D-044). 없으면 자동 생성하므로
         // 별도 셋업 없이 동작한다. TEST_DATABASE_URL로 재정의 가능.
         let database_url = std::env::var("TEST_DATABASE_URL")
@@ -174,7 +179,7 @@ impl TestApp {
             .to_string_lossy()
             .to_string();
 
-        let config = Config {
+        let mut config = Config {
             // Apple 자격증명은 **일부러 비운다** — 자격증명 없는 사이트가 정상 동작하는 것이
             // 뼈대의 기본값이다(D-026). 설정된 경로는 단위 테스트가 실제 키쌍으로 덮는다.
             apple: ondol_core::config::AppleCfg::default(),
@@ -214,7 +219,7 @@ impl TestApp {
             app_secret: "test-app-secret".into(),
             oauth: vec![],
             default_lang: "ko".to_string(),
-            ai_daily_limit: 50,
+            ai_daily_limit: ondol_core::config::AiDailyLimit::Calls(50),
             ai_timeout_secs: 300,
             typst_bin: "typst".to_string(),
             slow_request_ms: 500,
@@ -229,6 +234,7 @@ impl TestApp {
             reserve_max_holds_per_user: 4,
             ml_model_dir: "models".to_string(),
         };
+        change(&mut config);
         // run()과 동일한 템플릿 해석 체인(코어+테마+스킨 오버레이, 필터 등록)을 사용 (D-066)
         let tera = ondol_core::build_tera(&config, None).expect("템플릿 로드 실패");
 

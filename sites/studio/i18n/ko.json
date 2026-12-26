@@ -65,6 +65,7 @@
   "dk.rel.option": "{n}화 {title}",
   "dk.rel.at": "공개할 때 ({tz})",
   "dk.rel.late": "정한 때보다 1분쯤 늦을 수 있습니다.",
+  "dk.rel.titles": "회차 제목은 지금도 책의 차례에 보입니다. 예약은 본문만 가립니다.",
   "dk.rel.save": "예약하기",
   "dk.rel.change": "예약 바꾸기",
   "dk.rel.cancel": "예약 취소",

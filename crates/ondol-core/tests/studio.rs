@@ -9283,3 +9283,146 @@ async fn a_new_outline_starts_with_nothing_public() {
     outline_post(&app, &admin, pid, "clear", &[]).await;
     assert_eq!(boundary(&app, pid).await, Some(0));
 }
+
+// ── 한도 없음 · 발행 화면의 옛 값 · 범위가 준 알림 (S3-C, D-332) ─────────────────
+
+/// 한도가 없으면 몇 번을 썼든 한도 알림도, 막힘도, 멈춤도 없다. 쓴 수는 계속 센다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn unlimited_book_is_never_stopped_by_quota() {
+    use ondol_core::config::AiDailyLimit;
+    let Some(app) = TestApp::spawn_configured(ondol_core::axum::Router::new(), |c| c.ai_daily_limit = AiDailyLimit::Unlimited).await else { return };
+    let admin = app.register_admin().await;
+    let llm = FakeLlm::start(&app, FakeReply::default()).await;
+    let pid = new_book(&app, &admin, "한도없음QA").await;
+    ondol_core::sqlx::query("UPDATE book_projects SET pause_on_review=false WHERE id=$1").bind(pid).execute(&app.pool).await.unwrap();
+    let node = ai_section(&app, pid, 1, "", "", "pending").await;
+    set_calls_today(&app, &admin, 1_000_000).await;
+    let (code, e) = estimate(&app, &admin, pid, "action=write").await;
+    let html = e["html"].as_str().unwrap();
+    assert!(code == 200 && !html.contains("다 썼습니다") && html.contains("금액을 알 수 없습니다"), "예상은 그대로, 한도 알림은 없다: {html}");
+    let page = app.cget_text(&admin.client, &format!("/studio/{pid}/report")).await;
+    assert!(!page.contains("다 썼습니다") && page.contains("id=\"rp-go\"") && !page.contains("id=\"rp-go\" disabled"), "점검 단추를 막았다");
+
+    ondol_core::book::enqueue_sections(&app.pool, pid, None).await.unwrap();
+    ondol_core::book::process_queue(&app.state).await.unwrap();
+    assert_eq!(node_row(&app, node).await.2, "drafted", "한도 때문에 멈췄다");
+    assert_eq!(ai_calls_today(&app, &admin).await, 1_000_002, "집필 한 번, 요약 한 번 — 한도가 없어도 센다");
+    llm.finish(&app, pid).await;
+}
+
+async fn shelf(app: &TestApp, pid: i64) -> (bool, Option<i64>) {
+    ondol_core::sqlx::query_as("SELECT status='published', published_upto FROM book_projects WHERE id=$1").bind(pid).fetch_one(&app.pool).await.unwrap()
+}
+
+/// 발행 화면이 보여 준 공개 설정 — 폼에 숨겨 함께 보내는 값.
+async fn shown_shelf(app: &TestApp, u: &common::User, pid: i64) -> (String, String) {
+    let html = app.cget_text(&u.client, &format!("/studio/{pid}/publish")).await;
+    let value = |name: &str| html.split(&format!("name=\"{name}\" value=\"")).nth(1).unwrap_or_else(|| panic!("{name} 칸이 없다")).split('"').next().unwrap().to_string();
+    (value("was_public"), value("was_upto"))
+}
+
+/// 화면을 연 뒤 공개 설정이 바뀌었으면 — 예약이 실행됐든 다른 창에서 줄였든 — 덮어쓰지 않고 다시 묻는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn stale_publish_page_asks_instead_of_overwriting() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // (열 때, 그사이 바뀐 값, 보내는 값, 저장되는가)
+    let public = |n| (true, n);
+    for (at_open, meanwhile, sent, saved) in [
+        // 바뀌지 않았으면 그대로 저장한다 — 제한 없음과 0 을 섞지 않는다.
+        (public(Some(2)), public(Some(2)), public(Some(3)), true),
+        (public(None), public(None), public(Some(0)), true),
+        (public(Some(0)), public(Some(0)), public(None), true),
+        ((false, None), (false, None), public(Some(1)), true),
+        // 예약이 실행돼 넓어진 것을 닫지 않는다.
+        (public(Some(2)), public(Some(3)), public(Some(2)), false),
+        (public(Some(2)), public(Some(3)), (false, Some(2)), false),
+        // 다른 창에서 줄인 것을 다시 열지 않는다.
+        (public(Some(3)), public(Some(1)), public(Some(3)), false),
+        (public(None), public(Some(0)), public(None), false),
+        (public(Some(0)), public(None), public(Some(0)), false),
+        // 다른 창에서 비공개로 바꾼 책을 다시 공개하지 않는다. 공개한 책도 마찬가지다.
+        (public(Some(2)), (false, Some(2)), public(Some(2)), false),
+        ((false, Some(2)), public(Some(2)), (false, Some(2)), false),
+        // 이미 보내는 값과 같아졌으면 물을 것이 없다 — 두 번 누른 저장이 그렇다.
+        (public(Some(2)), public(Some(3)), public(Some(3)), true),
+    ] {
+        let case = format!("{at_open:?} → {meanwhile:?}, 보냄 {sent:?}");
+        let (pid, _, _) = serial_book(&app, &admin, 4, None).await;
+        let set = |(public, upto): (bool, Option<i64>)| {
+            ondol_core::sqlx::query("UPDATE book_projects SET status=CASE WHEN $2 THEN 'published' ELSE 'drafted' END, published_upto=$3 WHERE id=$1").bind(pid).bind(public).bind(upto).execute(&app.pool)
+        };
+        set(at_open).await.unwrap();
+        let (was_public, was_upto) = shown_shelf(&app, &admin, pid).await;
+        set(meanwhile).await.unwrap();
+        let upto = sent.1.map(|n: i64| n.to_string()).unwrap_or_default();
+        let mut form = vec![("was_public", was_public.as_str()), ("was_upto", was_upto.as_str()), ("upto", upto.as_str())];
+        if sent.0 {
+            form.push(("public", "1"));
+        }
+        let res = app.post_form(&admin.client, &format!("/studio/{pid}/publish/reader"), &format!("/studio/{pid}/publish"), &form).await;
+        assert_eq!(res.status(), 303, "{case}");
+        let to = location(&res);
+        assert_eq!(shelf(&app, pid).await, if saved { sent } else { meanwhile }, "{case}");
+        assert_eq!(to.contains("changed=1"), !saved, "{case}: {to}");
+        let html = app.cget_text(&admin.client, &to).await;
+        assert_eq!(html.contains("id=\"pub-changed\""), !saved, "{case}");
+        // 다시 물을 때 화면은 지금 값을 들고 있다 — 확인하고 한 번 더 보내면 저장된다.
+        let (now_public, now_upto) = shown_shelf(&app, &admin, pid).await;
+        let now = if saved { sent } else { meanwhile };
+        assert_eq!((now_public == "1", now_upto), (now.0, now.1.map(|n| n.to_string()).unwrap_or_default()), "{case}");
+    }
+}
+
+/// 다시 묻는 화면은 지금 값과 저장하려던 값을 둘 다 말한다. 주소에 넣은 글자는 나오지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stale_publish_notice_names_both_values() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    let (pid, _, _) = serial_book(&app, &admin, 4, Some(3)).await;
+    let notice = |q: &'static str| {
+        let (app, admin) = (&app, &admin);
+        async move {
+            let html = app.cget_text(&admin.client, &format!("/studio/{pid}/publish{q}")).await;
+            html.split("id=\"pub-changed\"").nth(1).map(|h| h.split("</div>").next().unwrap().to_string())
+        }
+    };
+    assert_eq!(notice("").await, None);
+    let text = notice("?changed=1&public=1&upto=2").await.unwrap();
+    assert!(text.contains("지금은 ‘공개, 절 3개까지’") && text.contains("저장하려던 것은 ‘공개, 절 2개까지’"), "{text}");
+    let text = notice("?changed=1&upto=").await.unwrap();
+    assert!(text.contains("저장하려던 것은 ‘비공개, 절 수 제한 없음’"), "{text}");
+    let text = notice("?changed=1&public=1&upto=%3Cb%3Ezz").await.unwrap();
+    assert!(!text.contains("zz"), "{text}");
+}
+
+/// 목차를 고쳐 공개 회차가 줄면 목차 화면이 몇 개에서 몇 개로 줄었는지 말한다. 줄지 않았으면 말하지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn outline_says_when_the_public_range_shrinks() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let admin = app.register_admin().await;
+    // (범위, 조작, 줄었다는 말) — 회차는 다섯이고 `s` 는 0부터 센다.
+    for (upto, at, action, dir, says) in [
+        (Some(3), 1, "delete", "", Some("공개 회차가 3개에서 2개로 줄었습니다.")),
+        (Some(3), 2, "move", "down", Some("공개 회차가 3개에서 2개로 줄었습니다.")),
+        (Some(1), 0, "move", "down", Some("공개 회차가 1개에서 0개로 줄었습니다.")),
+        (Some(3), 3, "delete", "", None),
+        (Some(3), 0, "move", "down", None),
+        (Some(0), 0, "delete", "", None),
+        (None, 0, "delete", "", None),
+    ] {
+        let case = format!("{upto:?} {at} {action} {dir}");
+        let (pid, _, s) = serial_book(&app, &admin, 5, upto).await;
+        let res = app.post_form(&admin.client, &format!("/studio/{pid}/outline/node/{}/{action}", s[at]), &format!("/studio/{pid}/outline"), &[("dir", dir)]).await;
+        assert_eq!(res.status(), 303, "{case}");
+        let html = app.cget_text(&admin.client, &location(&res)).await;
+        let said = html.split("id=\"range-shrunk\"").nth(1).map(|h| h.split("</div>").next().unwrap());
+        assert_eq!(said.is_some(), says.is_some(), "{case}");
+        assert!(says.is_none_or(|text| said.unwrap().contains(text)), "{case}: {said:?}");
+        // 새로 연 화면에는 남지 않는다.
+        assert!(!app.cget_text(&admin.client, &format!("/studio/{pid}/outline")).await.contains("range-shrunk"), "{case}");
+    }
+}

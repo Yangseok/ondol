@@ -134,7 +134,7 @@ async fn model(state: &AppState) -> anyhow::Result<Option<(&'static str, Preset)
 }
 
 async fn out_of_quota(state: &AppState, user_id: i64) -> anyhow::Result<bool> {
-    Ok(ai::today_usage(&state.pool, user_id).await? >= state.config.ai_daily_limit)
+    Ok(state.config.ai_daily_limit.reached(ai::today_usage(&state.pool, user_id).await?))
 }
 
 fn tokens(request: &Request) -> TokenRange {

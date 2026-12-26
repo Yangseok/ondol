@@ -65,6 +65,7 @@
   "dk.rel.option": "第{n}話 {title}",
   "dk.rel.at": "公開する時刻({tz})",
   "dk.rel.late": "決めた時刻より1分ほど遅れることがあります。",
+  "dk.rel.titles": "話のタイトルは今も本の目次に表示されています。予約で隠れるのは本文だけです。",
   "dk.rel.save": "予約する",
   "dk.rel.change": "予約を変更",
   "dk.rel.cancel": "予約を取り消す",

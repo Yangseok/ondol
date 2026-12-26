@@ -92,6 +92,11 @@ pub struct OutlineQuery {
     /// write_start 직후 안내 배너용("이 장 집필"/"이어가기"를 눌러 큐에 적재했음).
     #[serde(default)]
     pub started: Option<i64>,
+    /// 목차를 고쳐 공개 범위가 줄었을 때 — 몇 개에서 몇 개로 (D-332).
+    #[serde(default)]
+    pub upto_from: Option<i64>,
+    #[serde(default)]
+    pub upto_to: Option<i64>,
 }
 
 pub async fn outline(
@@ -160,6 +165,10 @@ pub async fn outline(
     ctx.insert("media", &super::media_map(&state, id).await?);
     ctx.insert("err_msg", &err_msg);
     ctx.insert("err_kind", &q.err);
+    if let Some((from, to)) = q.upto_from.zip(q.upto_to) {
+        let text = crate::i18n::translate(&ui, "st.range_shrunk").replace("{from}", &from.to_string()).replace("{to}", &to.to_string());
+        ctx.insert("range_shrunk", &text);
+    }
     ctx.insert("gen_state", &gen_state);
     // 목차 재생성이 지울 집필 분량 — 0보다 크면 확인 체크박스를 노출한다 (D-138)
     let written_sections = written_count(&crate::book::manuscript_stamps(&state.pool, id).await?);

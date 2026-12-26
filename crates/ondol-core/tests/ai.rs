@@ -4,6 +4,7 @@
 mod common;
 #[allow(unused_imports)]
 use common::{location, new_client, uniq, TestApp};
+use ondol_core::config::AiDailyLimit;
 
 /// `/admin/ai/assign` 은 용도(purpose)를 하드코딩된 화이트리스트로 검증한다. 새 용도를
 /// 추가하고 이 목록을 함께 고치지 않으면, 폼 제출이 **오류 없이 조용히 무시**된다
@@ -78,6 +79,8 @@ async fn assist_forbidden_for_non_admin() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn assist_disabled_without_key() {
+    // 배정을 바꾸는 시험이 도는 동안에는 읽지 않는다.
+    let _gate = common::lock_read(common::LOCK_AI_ASSIGNMENTS).await;
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register_admin().await; // 관리자
     let res = app
@@ -164,6 +167,8 @@ async fn compose_wiki_dest_redirects_to_new_editor() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compose_page_renders_for_admin() {
+    // 배정이 없는 화면을 본다 — 배정을 만드는 시험과 겹치지 않게 (D-332).
+    let _serialize = common::lock_shared(common::LOCK_AI_ASSIGNMENTS).await;
     let Some(app) = TestApp::spawn().await else { return };
     let u = app.register_admin().await;
     let html = app.cget_text(&u.client, "/admin/compose").await;
@@ -327,12 +332,12 @@ async fn daily_quota_counts_in_db_and_blocks_at_limit() {
 
     for i in 1..=3 {
         assert!(
-            ondol_core::ai::consume_quota(&app.pool, uid, 3).await.unwrap(),
+            ondol_core::ai::consume_quota(&app.pool, uid, AiDailyLimit::Calls(3)).await.unwrap(),
             "{i}번째 호출은 한도 안"
         );
     }
     assert!(
-        !ondol_core::ai::consume_quota(&app.pool, uid, 3).await.unwrap(),
+        !ondol_core::ai::consume_quota(&app.pool, uid, AiDailyLimit::Calls(3)).await.unwrap(),
         "한도 초과 호출은 차단"
     );
     assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 3, "차단분은 세지 않는다");
@@ -340,7 +345,7 @@ async fn daily_quota_counts_in_db_and_blocks_at_limit() {
     // 한도 0 = 사용 금지 — 첫 호출부터 막힌다.
     let v = app.register().await;
     let vid = app.user_id(&v.username).await;
-    assert!(!ondol_core::ai::consume_quota(&app.pool, vid, 0).await.unwrap());
+    assert!(!ondol_core::ai::consume_quota(&app.pool, vid, AiDailyLimit::Calls(0)).await.unwrap());
     assert_eq!(ondol_core::ai::today_usage(&app.pool, vid).await.unwrap(), 0);
 }
 
@@ -362,7 +367,7 @@ async fn metered_writer_charges_per_call_and_reports_quota_error() {
         }
     }
 
-    let w = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, Some(uid), 2);
+    let w = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, Some(uid), AiDailyLimit::Calls(2));
     assert_eq!(w.generate("s", "1회", 100).await.unwrap(), "1회");
     assert_eq!(w.generate("s", "2회", 100).await.unwrap(), "2회");
     let e = w.generate("s", "3회", 100).await.unwrap_err();
@@ -370,7 +375,7 @@ async fn metered_writer_charges_per_call_and_reports_quota_error() {
     assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 2);
 
     // 계량하지 않는 경로(시스템 작업)는 그대로 통과한다.
-    let sys = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, None, 0);
+    let sys = ondol_core::ai::metered(std::sync::Arc::new(EchoWriter), &app.pool, None, AiDailyLimit::Calls(0));
     assert_eq!(sys.generate("s", "시스템", 100).await.unwrap(), "시스템");
 }
 
@@ -412,4 +417,44 @@ async fn synthesize_rejects_oversized_input_before_calling_the_model() {
     // 사용량은 늘지 않는다 — 모델을 부르기 전에 막았다는 뜻.
     let uid = app.user_id(&admin.username).await;
     assert_eq!(ondol_core::ai::today_usage(&app.pool, uid).await.unwrap(), 0);
+}
+
+/// 한도 없음 (D-332) — 막지 않고 세기만 한다. 숫자로 되돌리면 그날 쓴 것부터 센다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlimited_never_blocks_but_keeps_counting() {
+    let Some(app) = TestApp::spawn().await else { return };
+    let u = app.register().await;
+    let uid = app.user_id(&u.username).await;
+    let used = || async { ondol_core::ai::today_usage(&app.pool, uid).await.unwrap() };
+    let consume = |limit| ondol_core::ai::consume_quota(&app.pool, uid, limit);
+    for i in 1..=60 {
+        assert!(consume(AiDailyLimit::Unlimited).await.unwrap(), "{i}번째 호출을 막았다");
+    }
+    assert_eq!(used().await, 60, "한도가 없어도 쓴 만큼은 남는다");
+    assert!(!consume(AiDailyLimit::Calls(60)).await.unwrap(), "n번을 쓴 뒤 한도 n");
+    assert!(consume(AiDailyLimit::Calls(61)).await.unwrap(), "n번을 쓴 뒤 한도 n+1");
+    assert!(!consume(AiDailyLimit::Calls(0)).await.unwrap(), "0 은 금지다");
+    assert_eq!(used().await, 61);
+}
+
+/// 작성기의 오늘 쓴 수 — 한도가 없으면 분모를 지어내지 않는다 (D-332).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compose_badge_shows_a_limit_only_when_there_is_one() {
+    let _serialize = common::lock_shared(common::LOCK_AI_ASSIGNMENTS).await;
+    let Some(app) = TestApp::spawn().await else { return };
+    let preset: i64 = ondol_core::sqlx::query_scalar("INSERT INTO ai_presets (name, provider, model, base_url) VALUES ($1, 'openai_compat', 'fake', 'http://127.0.0.1:9/v1') RETURNING id")
+        .bind(format!("한도QA{}", uniq())).fetch_one(&app.pool).await.unwrap();
+    ondol_core::sqlx::query("INSERT INTO ai_assignments (purpose, preset_id) VALUES ('admin_assist', $1) ON CONFLICT (purpose) DO UPDATE SET preset_id = EXCLUDED.preset_id")
+        .bind(preset).execute(&app.pool).await.unwrap();
+    let mut seen = Vec::new();
+    for limit in [AiDailyLimit::Unlimited, AiDailyLimit::Calls(9), AiDailyLimit::Calls(0)] {
+        let app = TestApp::spawn_configured(ondol_core::axum::Router::new(), |c| c.ai_daily_limit = limit).await.unwrap();
+        let admin = app.register_admin().await;
+        ondol_core::sqlx::query("INSERT INTO ai_usage_daily (user_id, day, calls) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 7)")
+            .bind(app.user_id(&admin.username).await).execute(&app.pool).await.unwrap();
+        let html = app.cget_text(&admin.client, "/admin/compose").await;
+        seen.push(html.split("오늘 ").nth(1).unwrap_or_default().split('<').next().unwrap().to_string());
+    }
+    ondol_core::sqlx::query("DELETE FROM ai_presets WHERE id=$1").bind(preset).execute(&app.pool).await.unwrap();
+    assert_eq!(seen, ["7회", "7/9회", "7/0회"]);
 }
