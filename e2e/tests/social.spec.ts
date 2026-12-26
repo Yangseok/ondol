@@ -32,7 +32,11 @@ test.describe('SNS 마케팅 — AI 초안', () => {
     await expect(page.locator('#ai-topic')).toBeVisible();
     // 실제 모델은 죽은 주소라 응답하지 않는다. 여기서 확인하는 것은
     // "버튼이 요청을 쏘고 결과 영역이 응답으로 바뀌는가" 까지다.
-    await page.locator('[data-ai=""]').click();
+    const go = page.locator('[data-ai=""]');
+    await go.click();
+    // 누르자마자 "만드는 중" 문구가 들어간다 — 그것이 응답으로 바뀔 때까지 기다린다.
+    // 아니면 늦게 온 응답이 아래에서 심은 카드를 지운다.
+    await expect(page.locator('#social-ai-out')).not.toContainText((await go.getAttribute('data-loading'))!);
     await expect(page.locator('#social-ai-out')).not.toBeEmpty();
 
     // 채택 흐름은 서버 응답과 무관하게 검증할 수 있어야 한다 —

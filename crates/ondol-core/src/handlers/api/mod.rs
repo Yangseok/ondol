@@ -1,6 +1,10 @@
 //! 외부 연동 API (D-057) — OAuth2 기반 JSON API. 세션 웹 인증과 분리된 토큰 인증.
 //! Phase 1: client_credentials 토큰 발급 + 읽기 엔드포인트 + 인증/스코프/레이트리밋/감사 미들웨어.
 
+// 이 모듈의 함수는 Err 에 완성된 JSON 오류 응답을 담는다([`ApiResult`]·`require_scope` 의 관례).
+// clippy 1.101 부터 이 린트가 async 함수도 보므로 함수마다 적지 않고 모듈 전체에 둔다.
+#![allow(clippy::result_large_err)]
+
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;

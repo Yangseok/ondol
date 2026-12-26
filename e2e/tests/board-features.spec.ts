@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { ADMIN_STATE } from '../fixtures';
-import { ensureBoard, fillEditor, uniq } from '../helpers';
+import { ensureBoard, fillEditor, submitForm, uniq } from '../helpers';
 
 // 공지 고정 / 카테고리 / 태그.
 test.use({ storageState: ADMIN_STATE });
@@ -9,13 +9,12 @@ test.beforeEach(async ({ page }) => {
   page.on('dialog', (d) => d.accept());
 });
 
-async function writeWith(page, opts: { title: string; category?: string; tags?: string; notice?: boolean }) {
+async function writeWith(page, opts: { title: string; category?: string; tags?: string }) {
   await page.goto('/board/free/write', { waitUntil: 'networkidle' });
   await page.fill('input[name="title"]', opts.title);
   await fillEditor(page, '본문');
   if (opts.category) await page.locator('select[name="category"]').selectOption({ label: opts.category }).catch(() => {});
   if (opts.tags) await page.fill('input[name="tags"]', opts.tags);
-  if (opts.notice) await page.locator('input[name="is_notice"]').check();
   await Promise.all([
     page.waitForLoadState('networkidle'),
     page.locator('#post-form button.btn-primary[type="submit"]').click(),
@@ -31,7 +30,10 @@ async function del(page, postUrl: string) {
 
 test('공지 고정 — is_notice 글이 목록 공지 영역에 노출', async ({ page }) => {
   const title = `E2E공지 ${uniq()}`;
-  const url = await writeWith(page, { title, notice: true });
+  const url = await writeWith(page, { title });
+  // 공지 지정은 글쓰기 폼이 아니라 관리자 글 상세에서 한다 (D-287/D-292)
+  await page.goto(`/admin/posts/${new URL(url).pathname.split('/').pop()}`, { waitUntil: 'networkidle' });
+  await submitForm(page, page.locator('button[name="action"][value="notice_on"]'));
   await page.goto('/board/free', { waitUntil: 'networkidle' });
   // 공지 행(tr.notice-row)에 해당 글 + '공지' 배지
   const row = page.locator('tr.notice-row', { hasText: title });

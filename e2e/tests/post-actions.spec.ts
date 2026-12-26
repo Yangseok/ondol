@@ -74,10 +74,10 @@ test('대댓글(답글) 작성', async ({ page }) => {
 test('게시글 다른 게시판으로 복사', async ({ page }) => {
   const title = `E2E복사 ${uniq()}`;
   const postUrl = await writePost(page, 'free', title);
-  // 복사 대상: 다른 게시판(qna) 선택 후 복사 버튼(formaction=/copy)
-  const sel = page.locator('form.move-form select[name="board_id"]');
-  await sel.selectOption({ label: '질문답변' }).catch(() => {});
-  await submitForm(page, page.locator('form.move-form button[formaction$="/copy"]'));
+  // 복사는 글보기가 아니라 관리자 글 상세에서 한다 (D-287/D-292) — 대상 게시판(qna)을 고르고 복사
+  await page.goto(`/admin/posts/${new URL(postUrl).pathname.split('/').pop()}`, { waitUntil: 'networkidle' });
+  await page.locator('select[name="target_board_id"]').selectOption({ label: '질문답변' });
+  await submitForm(page, page.locator('button[name="action"][value="copy"]'));
   // qna 게시판에 복사본 존재
   await page.goto('/board/qna', { waitUntil: 'networkidle' });
   await expect(page.getByText(title)).toBeVisible();

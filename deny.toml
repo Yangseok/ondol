@@ -10,10 +10,17 @@
 [advisories]
 # 취약점(vulnerability)은 기본 deny로 게이트 — 새 CVE 공개 시 PR/푸시에서 드러난다.
 # unmaintained는 **워크스페이스 직접 의존만** 검사(트랜지티브 정보성 경고는 즉시 조치 불가라 제외).
-# yanked는 신호로만(warn). 특정 권고 예외는 ignore에 사유와 함께 추가한다(현재 없음).
+# yanked는 신호로만(warn). 특정 권고 예외는 ignore에 사유·재검토 기한과 함께 추가한다.
 unmaintained = "workspace"
 yanked = "warn"
-ignore = []
+# chrono·chrono-tz(2026-09-14 권고)는 취약점이 아니라 "관리 중단" 알림이고 고친 판이 없다("No safe upgrade").
+# 직접 의존을 걷어도 sea-orm 1·sqlx 0.8·tera 1 이 chrono 를 끌어와 트리에 남는다 — 대체(jiff/time)는 이들의
+# 큰 판 올리기와 함께 할 일이다. 여기 적은 두 번호만 넘기므로 chrono 에 취약점 권고가 새로 나오면 그대로 막힌다.
+# 재검토 기한: 2027-03-31.
+ignore = [
+  { id = "RUSTSEC-2026-0543", reason = "chrono 관리 중단 — 고친 판 없음, sea-orm/sqlx/tera 가 함께 의존. 재검토 2027-03-31" },
+  { id = "RUSTSEC-2026-0555", reason = "chrono-tz 관리 중단 — 고친 판 없음, tera 가 함께 의존. 재검토 2027-03-31" },
+]
 
 [licenses]
 # 허용 목록에 없는 라이선스는 거부(기본 deny). 현재 트리에 실제로 등장하는 permissive 라이선스 +

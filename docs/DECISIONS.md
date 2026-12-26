@@ -10030,3 +10030,18 @@ AI 가 그 절을 다시 집필하면 새로 만들어진다. 0057 은 버전 �
 - 독자 화면과 공개 API 는 공개 범위와 절 순서를 따로 읽는다. 그 사이에 목차가 바뀌면 한 번의 응답이 어긋날 수 있다(검수 5번).
 - 1분 훅의 풀을 닫을 때 돌아오지 않은 커넥션을 기다린다(`maintenance.rs`, 검수 7번).
 - `studio/publish.html` 을 덮어쓴 테마가 숨은 칸을 넣지 않으면 예전처럼 덮어쓴다(경고 로그만 남는다).
+
+## D-333: 의존성 권고와 새 clippy 로 막힌 CI (2026-12-26)
+
+**결정**
+
+1. **권고(RUSTSEC)는 판을 올려 푼다.** `zip` 2 → 9, `quick-xml`(테스트 전용) 0.37 → 0.41 은 `Cargo.toml` 을, 나머지(ammonia·rustls·rustls-webpki·webpki-roots·tokio·lettre·url·cookie·serde_json)는 `Cargo.lock` 만 올렸다.
+   - `zip` 9 의 `name()` 은 `Result` 를 돌려주지만, UTF-8 이 아닌 이름은 예전처럼 CP437 로 읽으므로 패키지 설치 동작은 그대로다.
+2. **`chrono`·`chrono-tz` 의 "관리 중단" 권고 둘만 `deny.toml` 에서 넘긴다.** 취약점이 아니고 고친 판이 없으며, sea-orm 1·sqlx 0.8·tera 1 이 함께 의존해 직접 의존만 걷어서는 사라지지 않는다. 번호로만 넘기므로 취약점 권고가 새로 나오면 그대로 막힌다. 재검토 기한 2027-03-31.
+3. **`handlers/api` 는 `clippy::result_large_err` 를 모듈 단위로 끈다.** Err 에 완성된 응답을 담는 것이 이 계층의 관례이고, 동기 함수에는 전부터 같은 이유로 하나씩 꺼 두었다. clippy 1.101 이 async 함수 78개까지 보기 시작했다.
+
+**대안**: Err 를 `Box<Response>` 로 바꾸기 — 모든 호출부가 바뀌는데 얻는 것이 없다. `clippy.toml` 의 크기 기준 올리기 — 다른 모듈까지 느슨해진다. chrono 를 jiff·time 으로 바꾸기 — ORM·템플릿 엔진의 큰 판 올리기와 함께 할 일이다.
+
+**남은 위험**
+- CI 는 `stable` 을 고정하지 않는다. 새 Rust 나 새 권고가 나오면 코드가 그대로여도 다시 빨개질 수 있다.
+- 기본값이 아닌 feature `objectstore` 는 `object_store` 0.11 을 거쳐 `quick-xml` 0.37 을 쓴다. CI 의 deny 는 기본 feature 만 보므로 드러나지 않는다.

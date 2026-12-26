@@ -28,7 +28,8 @@
 {% endmacro thread %}
 {% block studio %}
 <style>
-  .bv-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none}
+  /* 글자 폭은 소수인데 스크롤 자리는 정수라, 끝에 1px 를 두지 않으면 끝 탭이 1px 미만으로 잘린다. */
+  .bv-tabs{display:flex;gap:24px;min-width:0;margin:-6px 0 22px;border-bottom:1px solid var(--c-border);overflow-x:auto;scrollbar-width:none;padding-inline-end:1px;scroll-padding-inline:1px}
   .bv-tabs button{height:52px;border:0;border-top:3px solid transparent;border-bottom:3px solid transparent;background:none;padding:0;color:var(--c-muted);font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;border-radius:0}
   .bv-tabs button:hover{color:var(--c-ink)}
   .bv-tabs [aria-selected=true]{color:var(--c-ink);font-weight:600;border-bottom-color:var(--c-coral)}

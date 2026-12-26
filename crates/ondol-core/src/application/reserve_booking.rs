@@ -274,10 +274,7 @@ pub fn filter_cards(
                     }
                 }
             }
-            if guests > 1 && c.remaining < guests {
-                return false;
-            }
-            true
+            guests <= 1 || c.remaining >= guests
         })
         .collect()
 }

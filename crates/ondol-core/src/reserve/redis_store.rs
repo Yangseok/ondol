@@ -294,7 +294,7 @@ impl ReservationStore for RedisReservationStore {
         Box::pin(async move {
             let mut c = self.conn.clone();
             let flat: Vec<String> = self.helds.key(k_helds(slot)).invoke_async(&mut c).await?;
-            Ok(flat.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())).collect())
+            Ok(flat.as_chunks::<2>().0.iter().map(|[s, u]| (s.clone(), u.clone())).collect())
         })
     }
 

@@ -257,7 +257,7 @@ fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
     let mut manifest: Option<(String, String)> = None; // (kind, base prefix)
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
-        let name = f.name().to_string();
+        let name = f.name()?.into_owned();
         let (kind, fname) = if name.ends_with("theme.toml") {
             ("theme", "theme.toml")
         } else if name.ends_with("skin.toml") {
@@ -285,7 +285,7 @@ fn unpack_package(state: &AppState, bytes: &[u8]) -> anyhow::Result<()> {
     let _ = std::fs::remove_dir_all(&dest);
     for i in 0..zip.len() {
         let mut f = zip.by_index(i)?;
-        let name = f.name().to_string();
+        let name = f.name()?.into_owned();
         // 매니페스트 base 아래 항목만, 경로 탈출 차단
         let Some(rel) = name.strip_prefix(&base) else {
             continue;

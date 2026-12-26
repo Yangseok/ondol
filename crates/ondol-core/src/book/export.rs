@@ -140,7 +140,7 @@ pub(super) mod tests {
                 let mut f = z.by_index(i).unwrap();
                 let mut s = String::new();
                 std::io::Read::read_to_string(&mut f, &mut s).unwrap();
-                (f.name().to_string(), s)
+                (f.name().unwrap().into_owned(), s)
             })
             .collect()
     }
@@ -159,7 +159,18 @@ pub(super) mod tests {
                 }
                 Event::Empty(e) => els.push((String::from_utf8_lossy(e.name().0).into_owned(), attrs(name, &e))),
                 Event::End(_) => depth -= 1,
-                Event::Text(t) => text.push_str(&t.unescape().unwrap_or_else(|e| panic!("{name}: {e}"))),
+                Event::Text(t) => text.push_str(&t.decode().unwrap_or_else(|e| panic!("{name}: {e}"))),
+                // 글 속의 `&amp;`·`&#39;` 는 글과 따로 온다. 모르는 이름이면 깨진 XML 이다.
+                Event::GeneralRef(e) => match e.resolve_char_ref().unwrap_or_else(|e| panic!("{name}: {e}")) {
+                    Some(c) => text.push(c),
+                    None => {
+                        let ent = e.decode().unwrap();
+                        text.push_str(
+                            quick_xml::escape::resolve_predefined_entity(&ent)
+                                .unwrap_or_else(|| panic!("{name}: 모르는 개체 &{ent};")),
+                        );
+                    }
+                },
                 Event::Eof => break,
                 _ => {}
             }
@@ -172,7 +183,7 @@ pub(super) mod tests {
         e.attributes()
             .map(|a| {
                 let a = a.unwrap_or_else(|e| panic!("{name}: {e}"));
-                format!("{}={} ", String::from_utf8_lossy(a.key.0), a.unescape_value().unwrap())
+                format!("{}={} ", String::from_utf8_lossy(a.key.0), a.normalized_value(quick_xml::XmlVersion::Explicit1_0).unwrap())
             })
             .collect()
     }

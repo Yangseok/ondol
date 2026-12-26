@@ -61,6 +61,8 @@ pub mod caps {
 /// 세션에서 로그인 회원을 복원한다(없으면 None). 가드 추출기 공용.
 /// 인프라 오류(DB 장애 등)는 "비로그인"으로 위장하지 않고 500 응답으로 구분한다 (D-101) —
 /// 뭉개면 장애가 홈/로그인 리다이렉트로 보여 진단이 어렵고, 권한 판정도 오염된다.
+// Err 는 추출기가 그대로 돌려줄 완성된 응답이다(`handlers/api` 와 같은 관례).
+#[allow(clippy::result_large_err)]
 async fn load_user(parts: &mut Parts, state: &AppState) -> Result<Option<CurrentUser>, Response> {
     let session = Session::from_request_parts(parts, state)
         .await
